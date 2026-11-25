@@ -19,7 +19,7 @@ const logger = getLogger('rfs-skill');
 
 const FOCUSED_SKILLS = {
   http: ['agents', 'interactive-views', 'layout', 'pages', 'services', 'tasks'],
-  'rfs-cli': ['agents', 'layout', 'pages', 'services'],
+  'rfs-cli': ['agents', 'interactive-views', 'layout', 'pages', 'services'],
 } as const;
 
 function clientDirectory(client: RfsSkillClient) {

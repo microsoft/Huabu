@@ -162,8 +162,9 @@ const mergeNodeData: CommandDefinition<Cmd> = {
         placedTrackKeyIds.push(n.id);
       if ('paintKey' in patchRec && patchRec.paintKey !== undefined)
         placedPaintKeyIds.push(n.id);
-      // JSON transports cannot carry `undefined`, so `null` clears the cover.
+      // JSON transports cannot carry `undefined`, so `null` clears the cover or dataSchema.
       if (patchRec.coverUrl === null) delete mergedData.coverUrl;
+      if (patchRec.dataSchema === null) delete mergedData.dataSchema;
       if (patchRec.properties !== undefined) {
         mergedData.properties = mergeNodeProperties(
           dataRec.properties as NodeProperties | undefined,

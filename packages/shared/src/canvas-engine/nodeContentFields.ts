@@ -16,6 +16,7 @@
  */
 export const NODE_CONTENT_KEYS: ReadonlySet<string> = new Set([
   'content',
+  'dataSchema',
   'label',
   'labelSource',
   'src',
@@ -39,6 +40,7 @@ export const NODE_CONTENT_KEYS: ReadonlySet<string> = new Set([
  */
 export const MD_BACKED_NODE_TYPES: ReadonlySet<string> = new Set([
   'fileReference',
+  'data',
   'note',
   'text',
   'web',
@@ -59,6 +61,7 @@ export const MD_BACKED_NODE_TYPES: ReadonlySet<string> = new Set([
  * a note.
  */
 export const TEXT_BEARING_NODE_TYPES: ReadonlySet<string> = new Set([
+  'data',
   'note',
   'text',
   'web',
