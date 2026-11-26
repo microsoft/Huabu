@@ -7,9 +7,7 @@ import { dedupeName, toSafeFilename } from '../../utils/naming.js';
 import {
   applyDeltasOnServerAlreadyLocked,
   hydrateCanvasNodes,
-  canvasUpdateOf,
 } from '../canvas/canvas-executor.js';
-import { publishCanvasUpdate } from '../canvas/canvas-sync.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { space } from '../storage/index.js';
 
@@ -96,7 +94,7 @@ export const conversationTitleNodeStore = {
         node.data.conversationTitleSource === next.source
       )
         return true;
-      const output = await applyDeltasOnServerAlreadyLocked({
+      await applyDeltasOnServerAlreadyLocked({
         canvasId,
         deltas: [
           {
@@ -116,11 +114,6 @@ export const conversationTitleNodeStore = {
         originator: { source: 'system' },
         agentNodeProjection: true,
       });
-      if (output.toVersion > output.fromVersion)
-        publishCanvasUpdate(
-          canvasId,
-          canvasUpdateOf(output, { agentNodeProjection: true }),
-        );
       return true;
     };
     return alreadyLocked ? write() : withCanvasMutex(canvasId, write);

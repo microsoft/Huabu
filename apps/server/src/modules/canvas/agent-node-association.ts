@@ -8,9 +8,7 @@ import { initializeAgentNodeCreationAlreadyLocked } from './agent-node-edit.js';
 import {
   applyDeltasOnServerAlreadyLocked,
   hydrateCanvasNodes,
-  canvasUpdateOf,
 } from './canvas-executor.js';
-import { publishCanvasUpdate } from './canvas-sync.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { space } from '../storage/index.js';
 
@@ -109,10 +107,6 @@ export async function associateAgentNode(
       originator: { source: 'ui' },
       agentNodeProjection: true,
     });
-    publishCanvasUpdate(
-      canvasId,
-      canvasUpdateOf(output, { agentNodeProjection: true }),
-    );
     return {
       node,
       fromVersion: output.fromVersion,
