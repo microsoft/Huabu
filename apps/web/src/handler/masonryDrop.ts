@@ -6,12 +6,9 @@ import {
   FRAME_LAYOUT_CONFIG,
   getNodeSize,
   readFrameGridConfig,
-  readFrameGridRow,
-  readFrameTrack,
   solveStructuredFrameLayout,
   type FrameAxis,
   type StructuredDropTarget,
-  type StructuredDropRequest,
 } from '@huabu/shared/canvas-engine';
 
 import type { Edge, Node } from '@xyflow/react';
@@ -191,69 +188,4 @@ export function resolveGridDrop(
         ? { ...column.gap, axis: 'column' }
         : null;
   return { target: column.target, rowTarget: row.target, gap };
-}
-
-/** A selection within one Grid moves in cell space, independently of rendered sizes. */
-export function getGridDragGroup(
-  nodes: Node[],
-  frameId: string,
-  ids: readonly string[],
-): Node[] | null {
-  if (
-    ids.length < 2 ||
-    readFrameGridConfig(nodes.find((node) => node.id === frameId))?.axis !==
-      'grid'
-  )
-    return null;
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  const group: Node[] = [];
-  for (const id of ids) {
-    const node = byId.get(id);
-    if (
-      !node ||
-      node.parentId !== frameId ||
-      readFrameGridRow(node) === undefined ||
-      readFrameTrack(node, 'column') === undefined
-    )
-      return null;
-    group.push(node);
-  }
-  return new Set(
-    group.map(
-      (node) => `${readFrameTrack(node, 'column')}:${readFrameGridRow(node)}`,
-    ),
-  ).size === group.length
-    ? group
-    : null;
-}
-
-export function gridDragRequests(
-  group: Node[],
-  anchorId: string,
-  drop: { target: StructuredDropTarget; rowTarget: StructuredDropTarget },
-  count: number,
-): StructuredDropRequest[] {
-  const columns = group.map((node) => readFrameTrack(node, 'column') ?? 0);
-  const rows = group.map((node) => readFrameGridRow(node) ?? 0);
-  const anchor = group.findIndex((node) => node.id === anchorId);
-  const shift = Math.max(
-    -Math.min(...columns),
-    Math.min(
-      count - 1 - Math.max(...columns),
-      drop.target.slot - columns[Math.max(0, anchor)],
-    ),
-  );
-  // A gap names the top of the whole block; a cell names the grabbed member.
-  const rowShift = Math.max(
-    -Math.min(...rows),
-    drop.rowTarget.slot -
-      (drop.rowTarget.kind === 'insert-new'
-        ? Math.min(...rows)
-        : rows[Math.max(0, anchor)]),
-  );
-  return group.map((node, index) => ({
-    nodeId: node.id,
-    target: { kind: 'into-existing', slot: columns[index] + shift },
-    rowTarget: { ...drop.rowTarget, slot: rows[index] + rowShift },
-  }));
 }

@@ -303,6 +303,86 @@ describe.each(['column', 'row'] as const)(
       expectPreviewAgreement(committed, preview);
     });
 
+    it('lands the block where the grabbed node is released, not the leading one', () => {
+      const nodes = fixture(
+        frame('target', 0, [['a', 't1', 'b', 't2', 't3', 't4']]),
+      );
+      // `b` is grabbed and released between t3 and t4; `a` trails two
+      // places behind it, which on its own would put it before t2.
+      const { committed, preview } = drop(
+        nodes,
+        ['b', 'a'],
+        'target',
+        between(nodes, 't3', 't4'),
+      );
+      const expected = ['t1', 't2', 't3', 'a', 'b', 't4'];
+      expect(tracksOf(committed, 'target')).toEqual([expected]);
+      expect(laidOutOrder(committed, 'target')).toEqual(expected);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('leaves a nudged selection that spans two tracks in its tracks', () => {
+      const tracks = [
+        ['a', 'p1', 'p2'],
+        ['q1', 'b', 'q2'],
+      ];
+      const nodes = fixture(frame('target', 0, tracks));
+      const start = absolute(nodes, 'a');
+      const { committed, preview } = drop(nodes, ['a', 'b'], 'target', {
+        ...start,
+        [along]: start[along] + 5,
+      });
+      expect(tracksOf(committed, 'target')).toEqual(tracks);
+      for (const id of tracks.flat()) {
+        expect(find(committed, id).position).toEqual(find(nodes, id).position);
+      }
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('moves a selection that spans two tracks along them, each in its own', () => {
+      const nodes = fixture(
+        frame('target', 0, [
+          ['a', 'p1', 'p2'],
+          ['b', 'q1', 'q2'],
+        ]),
+      );
+      // Grabbed in track 0 and released further along track 0.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 'p1', 'p2'),
+      );
+      expect(tracksOf(committed, 'target')).toEqual([
+        ['p1', 'a', 'p2'],
+        ['q1', 'b', 'q2'],
+      ]);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('takes the whole selection to another track when the grabbed node goes there', () => {
+      const nodes = fixture(
+        frame('target', 0, [
+          ['a', 'p1', 'p2'],
+          ['q1', 'q2', 'q3'],
+          ['b', 'r1'],
+        ]),
+      );
+      // Grabbed in track 0 and released over track 1.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 'q1', 'q2'),
+      );
+      expect(tracksOf(committed, 'target')).toEqual([
+        ['p1', 'p2'],
+        ['q1', 'a', 'b', 'q2', 'q3'],
+        ['r1'],
+      ]);
+      expectPreviewAgreement(committed, preview);
+    });
+
     it('leaves a nudged non-adjacent selection where it was', () => {
       const ids = ['a', 't1', 'b', 't2'];
       const nodes = fixture(frame('target', 0, [ids]));

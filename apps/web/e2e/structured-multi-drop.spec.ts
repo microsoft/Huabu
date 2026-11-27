@@ -238,3 +238,117 @@ test('a small nudge of a non-adjacent selection changes nothing', async ({
   await expectLandedOnFootprints(page, footprints);
   await info.attach('nudge', { body: await page.screenshot() });
 });
+
+test('nodes dragged together into a Grid land side by side in dragged order', async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      'huabu-sketch-tools',
+      JSON.stringify({ state: { inputModePreference: 'mouse' }, version: 0 }),
+    );
+  });
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const note = (id: string, extra: Record<string, unknown>) => ({
+    id: `node-${id}` as CanvasNodeId,
+    nodeType: 'note' as const,
+    selectOnCreate: false,
+    size: { width: 160, height: 80 },
+    ...extra,
+  });
+  const commands: CanvasCommand[] = [
+    {
+      type: 'CREATE_NODES',
+      nodes: [
+        {
+          id: 'node-grid' as CanvasNodeId,
+          nodeType: 'frame',
+          selectOnCreate: false,
+          position: { x: 500, y: 100 },
+          size: { width: 440, height: 440 },
+          data: { layoutMode: 'grid', gridCount: 2, sizing: 'hug' },
+        },
+        ...Array.from({ length: 6 }, (_, index) =>
+          note(`g${index}`, {
+            parentId: 'node-grid' as CanvasNodeId,
+            position: { x: 0, y: 0 },
+            data: {
+              label: `g${index}`,
+              content: `g${index}`,
+              frameColumn: index % 2,
+              frameRow: Math.floor(index / 2),
+            },
+          }),
+        ),
+        // Two free notes, `a` above `b`.
+        note('a', {
+          position: { x: 100, y: 140 },
+          data: { label: 'a', content: 'a' },
+        }),
+        note('b', {
+          position: { x: 100, y: 300 },
+          data: { label: 'b', content: 'b' },
+        }),
+      ],
+    },
+  ];
+  const response = await page.request.post(
+    `/api/canvas/${canvasId(page)}/execute`,
+    { data: { edits: personEdits(commands) } },
+  );
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.addInitScript((id) => {
+    localStorage.setItem(
+      `huabu.viewport.${id}`,
+      JSON.stringify({ x: 80, y: 40, zoom: 1 }),
+    );
+  }, canvasId(page));
+  await page.reload();
+  await expect(page.locator('.react-flow__node')).toHaveCount(9);
+  await expect.poll(() => readViewportTransform(page)).toContain('scale(1)');
+
+  const a = await box(page, 'a');
+  const b = await box(page, 'b');
+  await page.mouse.move(a.x - 20, a.y - 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width + 20, b.y + b.height + 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('.react-flow__node.selected')).toHaveCount(2);
+
+  // Grab the lower note and release it over g3 (column 1, row 1): it takes
+  // that cell and `a` the one to its left; the row makes way for both.
+  const g3 = await box(page, 'g3');
+  await page.mouse.move(b.x + 50, b.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(g3.x + 50, g3.y + 8, { steps: 12 });
+  const footprints = new Map<string, Rect>();
+  for (const name of ['a', 'b']) {
+    const marker = page.locator(`[data-structured-drop-node="node-${name}"]`);
+    await expect(marker).toBeVisible();
+    const rect = await marker.boundingBox();
+    if (!rect) throw new Error(`Missing footprint for ${name}`);
+    footprints.set(name, rect);
+  }
+  await page.mouse.up();
+
+  const cells = async () =>
+    Object.fromEntries(
+      (await savedNodes(page))
+        .filter((node) => node.parentId === 'node-grid')
+        .map((node) => [
+          node.id.replace('node-', ''),
+          `${node.data.frameColumn},${node.data.frameRow}`,
+        ]),
+    );
+  await expect(async () =>
+    expect(await cells()).toMatchObject({
+      a: '0,1',
+      b: '1,1',
+      g2: '0,2',
+      g3: '1,2',
+    }),
+  ).toPass();
+  await expectLandedOnFootprints(page, footprints);
+  await info.attach('into-grid', { body: await page.screenshot() });
+});

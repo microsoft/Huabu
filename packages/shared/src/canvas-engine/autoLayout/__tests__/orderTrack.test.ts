@@ -7,13 +7,19 @@ import { orderTrack } from '../layoutOrder.js';
 
 type Item = { id: string; at: number };
 
-const order = (items: Item[], ranked: string[], block?: string[]): string[] =>
+const order = (
+  items: Item[],
+  ranked: string[],
+  block?: string[],
+  anchorId?: string,
+): string[] =>
   orderTrack(
     items,
     (item) => item.id,
     (item) => item.at,
     new Map(ranked.map((id, index) => [id, index])),
     block ? new Set(block) : undefined,
+    anchorId,
   ).map((item) => item.id);
 
 describe('orderTrack with a block of newcomers', () => {
@@ -60,5 +66,38 @@ describe('orderTrack with a block of newcomers', () => {
     ];
     expect(order(items, ['t1'], ['u', 'v'])).toEqual(['t1', 'u', 'v']);
     expect(order(items.slice(0, 2), ['t1'])).toEqual(['t1', 'u']);
+  });
+
+  it('places the block where its anchor stands rather than its leading member', () => {
+    const items = [
+      { id: 'u', at: 50 },
+      { id: 'v', at: 250 },
+      { id: 't1', at: 100 },
+      { id: 't2', at: 200 },
+      { id: 't3', at: 300 },
+    ];
+    const ranked = ['t1', 't2', 't3'];
+    expect(order(items, ranked, ['u', 'v'])).toEqual([
+      'u',
+      'v',
+      't1',
+      't2',
+      't3',
+    ]);
+    expect(order(items, ranked, ['u', 'v'], 'v')).toEqual([
+      't1',
+      't2',
+      'u',
+      'v',
+      't3',
+    ]);
+    // An anchor that is not in this track leaves the leading member's place.
+    expect(order(items, ranked, ['u', 'v'], 'elsewhere')).toEqual([
+      'u',
+      'v',
+      't1',
+      't2',
+      't3',
+    ]);
   });
 });

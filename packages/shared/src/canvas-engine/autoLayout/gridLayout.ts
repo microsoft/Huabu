@@ -44,6 +44,11 @@ import {
   FRAME_GRID_MIN_COUNT,
 } from '../../types/canvas/node.js';
 import {
+  createAbsolutePositionGetter,
+  indexById,
+  type NestableNode,
+} from '../container/tree.js';
+import {
   FRAME_LAYOUT_CONFIG,
   frameResponsiveMetricsForSize,
   resolveFrameResponsiveLayout,
@@ -613,6 +618,8 @@ export interface StructuredLayoutOptions {
   masonryMovedNodeIds?: ReadonlySet<string>;
   /** Moved members that enter a track as one contiguous block rather than one by one. */
   masonryBlockNodeIds?: ReadonlySet<string>;
+  /** The block member the others land with: the grabbed node of a drag. */
+  masonryBlockAnchorId?: string;
   edges?: readonly Edge[];
   /** Insets shared by the resize inverse and its forward layout. */
   responsiveMetrics?: FrameResponsiveMetrics;
@@ -810,6 +817,7 @@ export function applyColumnLayout(
       (item) => item.node.position.y,
       orderRanks,
       options.masonryBlockNodeIds,
+      options.masonryBlockAnchorId,
     );
   }
 
@@ -954,6 +962,7 @@ export function applyRowLayout(
       (item) => item.node.position.x,
       orderRanks,
       options.masonryBlockNodeIds,
+      options.masonryBlockAnchorId,
     );
   }
 
@@ -1734,12 +1743,53 @@ export interface StructuredDropAssignment {
  * which happened to agree only because opening a track and swapping a
  * cell cannot occur in the same gesture.
  */
+/**
+ * The nodes of `requests` that arrive in the Frame from outside it: `run` in
+ * the order they stand on the canvas (top to bottom, then left to right),
+ * `grabbed` the first of them requested. `null` unless there are several.
+ */
+function arrivingRun(
+  nodes: Node[],
+  frameId: string,
+  requests: readonly StructuredDropRequest[],
+): { run: StructuredDropRequest[]; grabbed: StructuredDropRequest } | null {
+  const byId = indexById(nodes as NestableNode[]);
+  const arriving = requests.filter(
+    (request) => byId.get(request.nodeId)?.parentId !== frameId,
+  );
+  if (arriving.length < 2) return null;
+  const canvasPosition = createAbsolutePositionGetter(byId);
+  const run = arriving
+    .map((request) => ({
+      request,
+      at: canvasPosition(request.nodeId) ?? { x: 0, y: 0 },
+    }))
+    .sort((a, b) => a.at.y - b.at.y || a.at.x - b.at.x)
+    .map(({ request }) => request);
+  return { run, grabbed: arriving[0] };
+}
+
 export function planStructuredDrop(
   nodes: Node[],
   frameId: string,
   axis: FrameGridAxis,
   count: number,
   requests: readonly StructuredDropRequest[],
+  options: {
+    /**
+     * The requests are one drag, as the live preview and the committed drop
+     * both state. Nodes that arrive in a Grid from outside
+     * it then take consecutive cells in reading order, left to right and
+     * on to the next row, in the order they stand on the canvas. The run
+     * starts in the row under the cursor, on the cell that puts the grabbed
+     * node (the first request) under the cursor when the row has room to
+     * its left. If any of those cells is taken, the rows from there down
+     * make way for the whole run at once. Taken one after another, each
+     * node would push the one before it down and the selection would land
+     * in reverse, one node to a row.
+     */
+    underOneCursor?: boolean;
+  } = {},
 ): StructuredDropAssignment {
   const trackAxis: FrameAxis = axis === 'row' ? 'row' : 'column';
   const isGrid = axis === 'grid';
@@ -1877,7 +1927,47 @@ export function planStructuredDrop(
         rows.set(request.nodeId, targetRows[index]),
       );
     } else {
+      const arrival =
+        options.underOneCursor && !insertRequest
+          ? arrivingRun(nodes, frameId, requests)
+          : null;
+      const inRun = new Set(arrival?.run.map((request) => request.nodeId));
+      if (arrival) {
+        const { run, grabbed } = arrival;
+        const row = grabbed.rowTarget?.slot ?? 0;
+        const first = Math.max(
+          row * count,
+          row * count +
+            (tracks.get(grabbed.nodeId) ?? 0) -
+            run.indexOf(grabbed),
+        );
+        const cells = run.map((_, index) => ({
+          track: (first + index) % count,
+          row: Math.floor((first + index) / count),
+        }));
+        const taken = childIds.some(
+          (id) =>
+            !inRun.has(id) &&
+            cells.some(
+              (cell) =>
+                tracks.get(id) === cell.track && rows.get(id) === cell.row,
+            ),
+        );
+        if (taken || grabbed.rowTarget?.kind === 'insert-new') {
+          const span = cells[cells.length - 1].row - row + 1;
+          for (const id of childIds) {
+            const at = rows.get(id);
+            if (!inRun.has(id) && at !== undefined && at >= row)
+              rows.set(id, at + span);
+          }
+        }
+        run.forEach((request, index) => {
+          tracks.set(request.nodeId, cells[index].track);
+          rows.set(request.nodeId, cells[index].row);
+        });
+      }
       for (const request of requests) {
+        if (inRun.has(request.nodeId)) continue;
         const targetRow = request.rowTarget?.slot ?? 0;
         const targetTrack = tracks.get(request.nodeId) ?? 0;
         // Column insertion already creates empty cells; explicit row requests work in batches too.
@@ -1962,124 +2052,306 @@ export function planStructuredDrop(
   return { tracks, rows, count };
 }
 
-function describeGridDropZone(
+/**
+ * `nodes` as a drop would leave them before the layout runs: each dragged
+ * node a child of the Frame at its dragged rect with the placement `dataOf`
+ * names, added when it is not among `nodes`; every other node as `other`
+ * returns it.
+ */
+function withDraggedInFrame(
   nodes: Node[],
   frameId: string,
-  count: number,
-  target: StructuredDropTarget,
-  rowTarget: StructuredDropTarget,
-  dragged: DraggedNodeRect,
-  options: StructuredLayoutOptions,
-  requests: readonly StructuredDropRequest[] = [
-    { nodeId: dragged.id, target, rowTarget },
-  ],
-): StructuredDropZone | null {
+  dragged: readonly DraggedNodeRect[],
+  dataOf: (id: string) => Record<string, unknown>,
+  other: (node: Node) => Node,
+): Node[] {
+  const rects = new Map(dragged.map((rect) => [rect.id, rect]));
+  const placed = (rect: DraggedNodeRect, node?: Node): Node =>
+    ({
+      type: 'text',
+      ...node,
+      id: rect.id,
+      parentId: frameId,
+      position: { x: rect.x, y: rect.y },
+      data: { ...node?.data, ...dataOf(rect.id) },
+      style: { ...node?.style, width: rect.width, height: rect.height },
+      measured: { width: rect.width, height: rect.height },
+    }) as Node;
+  const found = new Set<string>();
+  const result = nodes.map((node) => {
+    const rect = rects.get(node.id);
+    if (!rect) return other(node);
+    found.add(node.id);
+    return placed(rect, node);
+  });
+  for (const rect of dragged) {
+    if (!found.has(rect.id)) result.push(placed(rect));
+  }
+  return result;
+}
+
+/** A drag released over a structured Frame. */
+export interface StructuredDrag {
+  /** Parents, cells and track keys from before the drag. */
+  nodes: Node[];
+  frameId: string;
+  axis: FrameGridAxis;
+  /** The Frame's track count before the drop. */
+  count: number;
+  /**
+   * Every dragged node that lands in the Frame, the grabbed one first, at
+   * its frame-local rect.
+   */
+  dragged: readonly DraggedNodeRect[];
+  /** The track under the cursor, or the gap it opens. */
+  target: StructuredDropTarget;
+  /** `grid` only: the row under the cursor, or the gap it opens. */
+  rowTarget?: StructuredDropTarget;
+}
+
+/** What a {@link StructuredDrag} does to its Frame. */
+export interface StructuredDragPlan {
+  /** The cell of every child after the drop, and the track count. */
+  assignment: StructuredDropAssignment;
+  /**
+   * The drag's nodes as the drop leaves them, before layout: the dragged
+   * nodes in the Frame, cells written, and in a Column / Row the track keys
+   * that give the children their reading order.
+   */
+  nodes: Node[];
+  /** The Frame solved from `nodes`; `null` when it cannot be laid out. */
+  layout: FrameGridLayoutResult | null;
+  /** Whether the drop opens a new track or, in a Grid, a new row. */
+  opens: 'track' | 'row' | null;
+}
+
+/**
+ * Decide what a drag does to the structured Frame it is released over. The
+ * live preview and the committed drop both call this and nothing else to
+ * make that decision: the preview draws `layout`, the commit turns
+ * `assignment` and the keys on `nodes` into commands. A rule about where
+ * dragged nodes land belongs in here, so that it cannot hold for one of
+ * them only.
+ *
+ * - **Grid.** A selection inside the Grid moves in cell space and keeps its
+ *   shape; nodes arriving from outside take a run of cells from the one
+ *   under the cursor ({@link planStructuredDrop}, `underOneCursor`).
+ * - **Column / Row.** The selection follows the grabbed node to another
+ *   track or stays in its own ({@link masonryDragTrack}), and within a
+ *   track lands as one block where the grabbed node is released
+ *   ({@link solveMasonryPlacement}).
+ */
+export function planStructuredDrag(
+  drag: StructuredDrag,
+  layoutOptions: StructuredLayoutOptions = {},
+): StructuredDragPlan {
+  const { nodes, frameId, axis, count, dragged, target } = drag;
+  const ids = dragged.map((rect) => rect.id);
+  const grabbedId = ids[0];
   const opensTrack =
     target.kind === 'insert-new' && count < FRAME_GRID_MAX_COUNT;
-  // A track break outranks a row break (see `planStructuredDrop`), so the
-  // mark only advertises a new row when no new column is being opened.
-  const opensRow = !opensTrack && rowTarget.kind === 'insert-new';
-
-  // The drop's meaning is resolved once, by the same planner the commit
-  // path uses, so the preview cannot describe a different outcome.
-  const plan = planStructuredDrop(nodes, frameId, 'grid', count, requests);
-  const movingIds = new Set(requests.map((request) => request.nodeId));
-
-  let foundDragged = false;
-  const simulated = nodes.map((node) => {
-    if (node.id === frameId && plan.count !== count) {
-      return { ...node, data: { ...node.data, gridCount: plan.count } };
-    }
-    if (node.id === dragged.id) {
-      foundDragged = true;
+  // Every other child of the Frame, and the Frame itself, as the plan
+  // leaves them.
+  const settled =
+    (assignment: StructuredDropAssignment, trackField: string) =>
+    (node: Node): Node => {
+      if (node.id === frameId) {
+        return assignment.count === count
+          ? node
+          : { ...node, data: { ...node.data, gridCount: assignment.count } };
+      }
+      if (node.parentId !== frameId) return node;
+      const track = assignment.tracks.get(node.id);
+      const row = assignment.rows.get(node.id);
+      if (track === undefined && row === undefined) return node;
       return {
         ...node,
-        parentId: frameId,
-        position: { x: dragged.x, y: dragged.y },
         data: {
           ...node.data,
-          frameColumn: plan.tracks.get(dragged.id) ?? 0,
-          frameRow: plan.rows.get(dragged.id) ?? rowTarget.slot,
+          ...(track === undefined ? {} : { [trackField]: track }),
+          ...(row === undefined ? {} : { frameRow: row }),
         },
-        style: { ...node.style, width: dragged.width, height: dragged.height },
-        measured: { width: dragged.width, height: dragged.height },
       };
-    }
-    if (node.parentId !== frameId) return node;
-    const nextTrack = plan.tracks.get(node.id);
-    const nextRow = plan.rows.get(node.id);
-    if (nextTrack === undefined && nextRow === undefined) return node;
-    return {
-      ...node,
-      data: {
-        ...node.data,
-        ...(nextTrack === undefined ? {} : { frameColumn: nextTrack }),
-        ...(nextRow === undefined ? {} : { frameRow: nextRow }),
-      },
     };
-  });
 
-  if (!foundDragged) {
-    simulated.push({
-      id: dragged.id,
-      type: 'text',
-      parentId: frameId,
-      position: { x: dragged.x, y: dragged.y },
-      data: {
-        frameColumn: plan.tracks.get(dragged.id) ?? 0,
-        frameRow: plan.rows.get(dragged.id) ?? rowTarget.slot,
-      },
-      style: { width: dragged.width, height: dragged.height },
-      measured: { width: dragged.width, height: dragged.height },
-    } as Node);
-  }
-
-  const layout = solveStructuredFrameLayout(
-    simulated,
-    frameId,
-    'compact',
-    options,
-  );
-  const position = layout?.childPositions.get(dragged.id);
-  if (!layout || !position) return null;
-  const bands = describeTrackBands(layout, 'grid');
-
-  return {
-    kind: opensTrack || opensRow ? 'insert-new' : 'into-existing',
-    x: position.x,
-    y: position.y,
-    width: dragged.width,
-    height: dragged.height,
-    frameSize: layout.frameSize,
-    reflow: collectReflowPositions(
+  if (axis === 'grid') {
+    const rowTarget = drag.rowTarget ?? { kind: 'into-existing', slot: 0 };
+    const group = getGridDragGroup(nodes, frameId, ids);
+    const assignment = planStructuredDrop(
       nodes,
       frameId,
-      new Set([dragged.id, ...movingIds]),
-      layout,
-    ),
-    ...(requests.length > 1
-      ? {
-          placements: simulated
-            .filter((node) => movingIds.has(node.id))
-            .flatMap((node) => {
-              const position = layout.childPositions.get(node.id);
-              return position
-                ? [{ id: node.id, ...position, ...getNodeSize(node) }]
-                : [];
-            }),
-        }
-      : {}),
-    context: {
-      axis: 'grid',
-      tracks: bands.tracks,
-      activeTrack:
-        layout.slotAssignments.get(dragged.id) ??
-        plan.tracks.get(dragged.id) ??
-        0,
-      rows: bands.rows,
-      activeRow: layout.rowAssignments?.get(dragged.id) ?? rowTarget.slot,
-    },
+      'grid',
+      count,
+      group
+        ? gridDragRequests(group, grabbedId, { target, rowTarget }, count)
+        : ids.map((nodeId) => ({ nodeId, target, rowTarget })),
+      { underOneCursor: true },
+    );
+    const placed = withDraggedInFrame(
+      nodes,
+      frameId,
+      dragged,
+      (id) => ({
+        frameColumn: assignment.tracks.get(id) ?? 0,
+        frameRow: assignment.rows.get(id) ?? rowTarget.slot,
+      }),
+      settled(assignment, 'frameColumn'),
+    );
+    return {
+      assignment,
+      nodes: placed,
+      layout: solveStructuredFrameLayout(
+        placed,
+        frameId,
+        'compact',
+        layoutOptions,
+      ),
+      // A track break outranks a row break (see `planStructuredDrop`).
+      opens: opensTrack
+        ? 'track'
+        : rowTarget.kind === 'insert-new'
+          ? 'row'
+          : null,
+    };
+  }
+
+  // Masonry modes own exactly one axis, and it is the one the mode is
+  // named after, so the cell field follows directly from `axis`.
+  const trackAxis: FrameAxis = axis === 'row' ? 'row' : 'column';
+  const trackField = axis === 'row' ? 'frameRow' : 'frameColumn';
+  // A Frame already at the maximum track count cannot open another.
+  const cursorTrack = Math.min(target.slot, count - 1);
+  const assignment = planStructuredDrop(
+    nodes,
+    frameId,
+    axis,
+    count,
+    ids.map((nodeId) => ({
+      nodeId,
+      target: opensTrack
+        ? target
+        : {
+            kind: 'into-existing',
+            slot: masonryDragTrack(
+              nodes,
+              frameId,
+              trackAxis,
+              count,
+              grabbedId,
+              nodeId,
+              cursorTrack,
+            ),
+          },
+    })),
+  );
+  const placed = withDraggedInFrame(
+    nodes,
+    frameId,
+    dragged,
+    (id) => ({ [trackField]: assignment.tracks.get(id) ?? 0 }),
+    settled(assignment, trackField),
+  );
+  const movedIds = new Set(ids);
+  const layout = solveMasonryPlacement(
+    placed,
+    frameId,
+    movedIds,
+    { ids: movedIds, anchorId: grabbedId, previous: nodes },
+    layoutOptions,
+  );
+  // A moved child reads where its coordinate puts it and is keyed for that
+  // place; the children it passed keep their keys.
+  const keys = layout?.layoutOrder
+    ? trackKeyChanges(
+        layout.layoutOrder,
+        new Map(placed.map((node) => [node.id, node])),
+        movedIds,
+      )
+    : new Map<string, string>();
+  return {
+    assignment,
+    nodes:
+      keys.size === 0
+        ? placed
+        : placed.map((node) => {
+            const key = keys.get(node.id);
+            return key === undefined
+              ? node
+              : { ...node, data: { ...node.data, trackKey: key } };
+          }),
+    layout,
+    opens: opensTrack ? 'track' : null,
   };
+}
+
+/**
+ * A selection inside one Grid, which moves in cell space independently of
+ * rendered sizes: `ids` when each is a child of the Grid in a cell of its
+ * own, else `null`.
+ */
+export function getGridDragGroup(
+  nodes: Node[],
+  frameId: string,
+  ids: readonly string[],
+): Node[] | null {
+  if (
+    ids.length < 2 ||
+    readFrameGridConfig(nodes.find((node) => node.id === frameId))?.axis !==
+      'grid'
+  )
+    return null;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const group: Node[] = [];
+  for (const id of ids) {
+    const node = byId.get(id);
+    if (
+      !node ||
+      node.parentId !== frameId ||
+      readFrameGridRow(node) === undefined ||
+      readFrameTrack(node, 'column') === undefined
+    )
+      return null;
+    group.push(node);
+  }
+  return new Set(
+    group.map(
+      (node) => `${readFrameTrack(node, 'column')}:${readFrameGridRow(node)}`,
+    ),
+  ).size === group.length
+    ? group
+    : null;
+}
+
+/** The cell each member of a Grid selection moves to, the block kept whole. */
+export function gridDragRequests(
+  group: Node[],
+  anchorId: string,
+  drop: { target: StructuredDropTarget; rowTarget: StructuredDropTarget },
+  count: number,
+): StructuredDropRequest[] {
+  const columns = group.map((node) => readFrameTrack(node, 'column') ?? 0);
+  const rows = group.map((node) => readFrameGridRow(node) ?? 0);
+  const anchor = group.findIndex((node) => node.id === anchorId);
+  const shift = Math.max(
+    -Math.min(...columns),
+    Math.min(
+      count - 1 - Math.max(...columns),
+      drop.target.slot - columns[Math.max(0, anchor)],
+    ),
+  );
+  // A gap names the top of the whole block; a cell names the grabbed member.
+  const rowShift = Math.max(
+    -Math.min(...rows),
+    drop.rowTarget.slot -
+      (drop.rowTarget.kind === 'insert-new'
+        ? Math.min(...rows)
+        : rows[Math.max(0, anchor)]),
+  );
+  return group.map((node, index) => ({
+    nodeId: node.id,
+    target: { kind: 'into-existing', slot: columns[index] + shift },
+    rowTarget: { ...drop.rowTarget, slot: rows[index] + rowShift },
+  }));
 }
 
 /**
@@ -2117,11 +2389,9 @@ export function describeStructuredDropZone(
   options: StructuredLayoutOptions & {
     target?: StructuredDropTarget;
     rowTarget?: StructuredDropTarget;
-    requests?: readonly StructuredDropRequest[];
     /**
-     * Column / Row only: frame-local rects of the other nodes dragged
-     * with `dragged` that land in this Frame too. They join the same
-     * track and are ordered with it exactly as the commit orders them.
+     * Frame-local rects of the other nodes dragged with `dragged` that land
+     * in this Frame too.
      */
     companions?: readonly DraggedNodeRect[];
   } = {},
@@ -2134,120 +2404,59 @@ export function describeStructuredDropZone(
     !options.target || (axis === 'grid' && !options.rowTarget)
       ? solveStructuredFrameLayout(nodes, frameId, 'compact', options)
       : null;
-  const isCol = axis !== 'row';
   const target =
     options.target ??
-    (isCol
+    (axis !== 'row'
       ? pickAxisDropTarget(preDrop, 'x', framePoint.x)
       : pickAxisDropTarget(preDrop, 'y', framePoint.y));
-
-  if (axis === 'grid') {
-    return describeGridDropZone(
-      nodes,
-      frameId,
-      count,
-      target,
-      options.rowTarget ?? pickAxisDropTarget(preDrop, 'y', framePoint.y),
-      dragged,
-      options,
-      options.requests,
-    );
-  }
-
-  // Masonry modes own exactly one axis, and it is the one the mode is
-  // named after, so the cell field follows directly from `axis`.
-  const trackAxis: FrameAxis = isCol ? 'column' : 'row';
-  const trackField = isCol ? 'frameColumn' : 'frameRow';
-
-  // Demote exactly as the commit path does, so a frame already at the
-  // maximum track count never previews a break it cannot honour.
-  const opensTrack =
-    target.kind === 'insert-new' && count < FRAME_GRID_MAX_COUNT;
-  const effectiveCount = opensTrack ? count + 1 : count;
-  const targetSlot = opensTrack
-    ? target.slot
-    : Math.min(target.slot, count - 1);
-  const moved = new Map(
-    [dragged, ...(options.companions ?? [])].map((rect) => [rect.id, rect]),
-  );
-  const found = new Set<string>();
-  const simulated = nodes.map((node) => {
-    if (node.id === frameId && effectiveCount !== count) {
-      return {
-        ...node,
-        data: { ...node.data, gridCount: effectiveCount },
-      };
-    }
-    const rect = moved.get(node.id);
-    if (rect) {
-      found.add(node.id);
-      return {
-        ...node,
-        parentId: frameId,
-        position: { x: rect.x, y: rect.y },
-        data: { ...node.data, [trackField]: targetSlot },
-        style: { ...node.style, width: rect.width, height: rect.height },
-        measured: { width: rect.width, height: rect.height },
-      };
-    }
-    if (!opensTrack || node.parentId !== frameId) {
-      return node;
-    }
-    const slot = clampInt(readFrameTrack(node, trackAxis) ?? 0, 0, count - 1);
-    return slot < targetSlot
-      ? node
-      : { ...node, data: { ...node.data, [trackField]: slot + 1 } };
-  });
-  for (const rect of moved.values()) {
-    if (found.has(rect.id)) continue;
-    simulated.push({
-      id: rect.id,
-      type: 'text',
-      parentId: frameId,
-      position: { x: rect.x, y: rect.y },
-      data: { [trackField]: targetSlot },
-      style: { width: rect.width, height: rect.height },
-      measured: { width: rect.width, height: rect.height },
-    } as Node);
-  }
-  // Reading order comes from the same solve the commit makes, so the
-  // footprints drawn here are the ones the release will produce.
-  const movedIds = new Set(moved.keys());
-  const simulatedLayout = solveMasonryPlacement(
-    simulated,
-    frameId,
-    movedIds,
-    { ids: movedIds, previous: nodes },
-    options,
-  );
-  const position = simulatedLayout?.childPositions.get(dragged.id);
-  if (!simulatedLayout || !position) return null;
-  const placements =
-    moved.size > 1
-      ? [...moved.values()].flatMap((rect) => {
-          const next = simulatedLayout.childPositions.get(rect.id);
-          return next ? [{ ...rect, x: next.x, y: next.y }] : [];
-        })
+  const rowTarget =
+    axis === 'grid'
+      ? (options.rowTarget ?? pickAxisDropTarget(preDrop, 'y', framePoint.y))
       : undefined;
 
-  const bands = describeTrackBands(simulatedLayout, axis);
+  // What the drop does is decided by the one planner the commit runs too;
+  // this function only reads the outcome back as rects to draw.
+  const moved = [dragged, ...(options.companions ?? [])];
+  const { assignment, layout, opens } = planStructuredDrag(
+    { nodes, frameId, axis, count, dragged: moved, target, rowTarget },
+    options,
+  );
+  const position = layout?.childPositions.get(dragged.id);
+  if (!layout || !position) return null;
+  const bands = describeTrackBands(layout, axis);
 
   return {
-    kind: opensTrack ? 'insert-new' : 'into-existing',
+    kind: opens ? 'insert-new' : 'into-existing',
     x: position.x,
     y: position.y,
     width: dragged.width,
     height: dragged.height,
-    frameSize: simulatedLayout.frameSize,
-    reflow: collectReflowPositions(nodes, frameId, movedIds, simulatedLayout),
-    ...(placements ? { placements } : {}),
+    frameSize: layout.frameSize,
+    reflow: collectReflowPositions(
+      nodes,
+      frameId,
+      new Set(moved.map((rect) => rect.id)),
+      layout,
+    ),
+    ...(moved.length > 1
+      ? {
+          placements: moved.flatMap((rect) => {
+            const next = layout.childPositions.get(rect.id);
+            return next ? [{ ...rect, x: next.x, y: next.y }] : [];
+          }),
+        }
+      : {}),
     context: {
       axis,
       tracks: bands.tracks,
       activeTrack:
-        simulatedLayout.slotAssignments.get(dragged.id) ?? targetSlot,
+        layout.slotAssignments.get(dragged.id) ??
+        assignment.tracks.get(dragged.id) ??
+        0,
       rows: bands.rows,
-      activeRow: -1,
+      activeRow: rowTarget
+        ? (layout.rowAssignments?.get(dragged.id) ?? rowTarget.slot)
+        : -1,
     },
   };
 }
@@ -2477,9 +2686,39 @@ function masonryOrderRanks(
   );
 }
 
+/**
+ * The track a node dragged with others lands in. A selection follows the grabbed node: released
+ * over another track than the grabbed node's own, all of it goes there;
+ * released over its own, every node already in the Frame keeps the track it
+ * is in, so moving a selection that spans tracks along them does not pull
+ * it into one. `nodes` must carry the parents and tracks from before the
+ * drag.
+ */
+function masonryDragTrack(
+  nodes: readonly Node[],
+  frameId: string,
+  axis: FrameAxis,
+  count: number,
+  grabbedId: string,
+  nodeId: string,
+  cursorTrack: number,
+): number {
+  const own = (id: string): number | undefined => {
+    const node = nodes.find((candidate) => candidate.id === id);
+    return node?.parentId === frameId
+      ? clampInt(readFrameTrack(node, axis) ?? 0, 0, count - 1)
+      : undefined;
+  };
+  return own(grabbedId) === cursorTrack
+    ? (own(nodeId) ?? cursorTrack)
+    : cursorTrack;
+}
+
 /** Which moved nodes travel as one block, and the state their move is measured against. */
-export interface MasonryGather {
+interface MasonryGather {
   ids: ReadonlySet<string>;
+  /** The grabbed node: the block lands where it does. */
+  anchorId?: string;
   /** The nodes as they stood before the move: parents, tracks and track keys. */
   previous: readonly Node[];
 }
@@ -2537,8 +2776,7 @@ function keepsReadingOrder(
 }
 
 /**
- * Solve a Column / Row Frame for a pointer placement. This is the single
- * ordering rule behind both the live drop preview and the committed drop:
+ * Solve a Column / Row Frame for a drag, for {@link planStructuredDrag}:
  * `movedIds` are read by their live coordinate instead of their track key,
  * and those also named in `gather.ids` enter each track as one contiguous
  * block.
@@ -2550,7 +2788,7 @@ function solveMasonryPlacement(
   nodes: Node[],
   frameId: string,
   movedIds: ReadonlySet<string>,
-  gather: MasonryGather | undefined,
+  gather: MasonryGather,
   options: StructuredLayoutOptions = {},
 ): FrameGridLayoutResult | null {
   const solve = (block?: ReadonlySet<string>) =>
@@ -2558,11 +2796,11 @@ function solveMasonryPlacement(
       ...options,
       masonryMovedNodeIds: movedIds,
       masonryBlockNodeIds: block,
+      masonryBlockAnchorId: gather.anchorId,
     });
   const individual = solve();
   if (
     !individual?.layoutOrder ||
-    !gather ||
     gather.ids.size < 2 ||
     keepsReadingOrder(nodes, frameId, gather, individual.layoutOrder)
   )
@@ -2574,21 +2812,20 @@ function solveMasonryPlacement(
  * Give the children of a Column / Row Frame their track keys in the order
  * they read in now, without changing geometry. `movedIds` are read by their
  * coordinate instead of their key: this is how a moved child takes its new
- * place. `gather` makes nodes that were dragged together land as one block
- * ({@link solveMasonryPlacement}).
+ * place.
  */
 export function withMasonryLayoutOrder(
   nodes: Node[],
   frameId: string,
   movedIds: ReadonlySet<string> = new Set(),
   edges: readonly Edge[] = [],
-  gather?: MasonryGather,
 ): Node[] {
   const frame = nodes.find((node) => node.id === frameId);
   const mode = frame?.data.layoutMode;
   if (!frame || (mode !== 'column' && mode !== 'row')) return nodes;
-  const order = solveMasonryPlacement(nodes, frameId, movedIds, gather, {
+  const order = solveStructuredFrameLayout(nodes, frameId, 'compact', {
     edges,
+    masonryMovedNodeIds: movedIds,
   })?.layoutOrder;
   if (!order) return nodes;
   // A moved child reads where its coordinate puts it and is keyed for that

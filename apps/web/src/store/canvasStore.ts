@@ -59,6 +59,7 @@ import {
   rerouteAllEdges,
   resolveFrameTrackCount,
   describeStructuredDropZone,
+  getGridDragGroup,
   getNodeSize,
   moveNodeIntoContainer as projectNodeIntoFrame,
   moveNodeOutOfFrame as projectNodeOutOfFrame,
@@ -85,8 +86,6 @@ import {
 import {
   isPointInTrackGap,
   resolveGridDrop,
-  getGridDragGroup,
-  gridDragRequests,
   resolveMasonryDrop,
 } from '@/handler/masonryDrop';
 import { projectStructuredTargetGeometry } from '@/handler/projectStructuredTargetGeometry';
@@ -5371,33 +5370,32 @@ const useCanvasStore = create<RFState>()(
               : undefined;
 
           // The rest of the selection that lands in this Frame with it, so
-          // a Column / Row previews the whole block the release will place.
-          const companions =
-            frameAbs && gridCfg.axis !== 'grid'
-              ? draggedNodes.flatMap((node) => {
-                  if (
-                    node.id === draggedNode.id ||
-                    landingFrameById.get(node.id) !== targetFrameId
-                  )
-                    return [];
-                  const abs = getFrameAbsolutePosition(
-                    projectedGestureNodes,
-                    node.id,
-                  );
-                  const projected = projectedGestureNodes.find(
-                    (candidate) => candidate.id === node.id,
-                  );
-                  if (!abs || !projected) return [];
-                  return [
-                    {
-                      id: node.id,
-                      x: abs.x - frameAbs.x,
-                      y: abs.y - frameAbs.y,
-                      ...getNodeSize(projected),
-                    },
-                  ];
-                })
-              : [];
+          // the preview covers every node the release will place.
+          const companions = frameAbs
+            ? draggedNodes.flatMap((node) => {
+                if (
+                  node.id === draggedNode.id ||
+                  landingFrameById.get(node.id) !== targetFrameId
+                )
+                  return [];
+                const abs = getFrameAbsolutePosition(
+                  projectedGestureNodes,
+                  node.id,
+                );
+                const projected = projectedGestureNodes.find(
+                  (candidate) => candidate.id === node.id,
+                );
+                if (!abs || !projected) return [];
+                return [
+                  {
+                    id: node.id,
+                    x: abs.x - frameAbs.x,
+                    y: abs.y - frameAbs.y,
+                    ...getNodeSize(projected),
+                  },
+                ];
+              })
+            : [];
 
           const draggedNodeIds = [
             draggedNode.id,
@@ -5454,15 +5452,6 @@ const useCanvasStore = create<RFState>()(
             projectedGestureNodes,
             targetFrameId,
           );
-          const requests =
-            gridGroup && masonry && rowTarget
-              ? gridDragRequests(
-                  gridGroup,
-                  draggedNode.id,
-                  { target: masonry.target, rowTarget },
-                  count,
-                )
-              : undefined;
           const zone = framePoint
             ? describeStructuredDropZone(
                 projectedGestureNodes,
@@ -5475,7 +5464,6 @@ const useCanvasStore = create<RFState>()(
                   edges,
                   target: masonry?.target,
                   rowTarget,
-                  requests,
                   companions,
                 },
               )

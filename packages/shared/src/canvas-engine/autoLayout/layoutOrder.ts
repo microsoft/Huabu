@@ -226,8 +226,9 @@ export function withDistinctTrackKeys<
 
 /**
  * Existing members keep explicit order; newcomers are inserted by their placement coordinate.
- * Newcomers named in `block` enter together: they share the block's leading coordinate, so
- * established members never end up between them.
+ * Newcomers named in `block` enter together, so established members never end up between
+ * them: they all enter where `anchorId` does (the grabbed node of a drag), or where the
+ * leading one does when the anchor is not among them.
  */
 export function orderTrack<T>(
   items: T[],
@@ -235,6 +236,7 @@ export function orderTrack<T>(
   positionOf: (item: T) => number,
   ranks: ReadonlyMap<string, number>,
   block?: ReadonlySet<string>,
+  anchorId?: string,
 ): T[] {
   const known = items
     .flatMap((item) => {
@@ -244,11 +246,11 @@ export function orderTrack<T>(
     .sort((a, b) => a.rank - b.rank)
     .map(({ item }) => item);
   const newcomers = items.filter((item) => !ranks.has(idOf(item)));
-  const blockStart = Math.min(
-    ...newcomers
-      .filter((item) => block?.has(idOf(item)))
-      .map((item) => positionOf(item)),
-  );
+  const members = newcomers.filter((item) => block?.has(idOf(item)));
+  const anchor = members.find((item) => idOf(item) === anchorId);
+  const blockStart = anchor
+    ? positionOf(anchor)
+    : Math.min(...members.map((item) => positionOf(item)));
   const inBlock = (item: T) => (block?.has(idOf(item)) ? 1 : 0);
   const anchorOf = (item: T) => (inBlock(item) ? blockStart : positionOf(item));
   // A newcomer standing exactly where the block starts goes before it, as an
