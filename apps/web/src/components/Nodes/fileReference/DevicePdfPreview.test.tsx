@@ -515,4 +515,126 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     });
     await vi.waitFor(() => expect(mocks.loadPdf).toHaveBeenCalledTimes(3));
   });
+
+  it('toggles between built-in and browser PDF viewer modes reusing the loaded Blob, revokes blob URLs on Activity hide, and hides the toggle when unsupported', async () => {
+    mocks.loadPdf.mockResolvedValue({
+      bytes: samplePdfBytes,
+      size: samplePdfBytes.length,
+      contentVersion: 'b'.repeat(64),
+      path: '/papers/browser-toggle.pdf',
+    });
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation(() => {
+        const next = `blob:http://localhost/pdf-${createdUrls.length + 1}`;
+        createdUrls.push(next);
+        return next;
+      });
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation((url) => {
+        revokedUrls.push(url);
+      });
+
+    try {
+      Object.defineProperty(window.navigator, 'pdfViewerEnabled', {
+        value: false,
+        configurable: true,
+      });
+      const ref = {
+        agentletId: 'dev-linux',
+        path: '/papers/browser-toggle.pdf',
+      };
+
+      await act(async () => {
+        root.render(<FileReferencePreview data={{ fileReference: ref }} />);
+      });
+      await vi.waitFor(() =>
+        expect(
+          host.querySelector('[data-testid="pdf-document"]'),
+        ).not.toBeNull(),
+      );
+      expect(
+        host.querySelector('button[aria-label="node.browserPdfViewer"]'),
+      ).toBeNull();
+
+      Object.defineProperty(window.navigator, 'pdfViewerEnabled', {
+        value: true,
+        configurable: true,
+      });
+      await act(async () => {
+        root.render(
+          <Activity mode="visible">
+            <FileReferencePreview data={{ fileReference: ref }} />
+          </Activity>,
+        );
+      });
+
+      const toggleButton = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="node.browserPdfViewer"]',
+      );
+      expect(toggleButton).not.toBeNull();
+      expect(toggleButton?.getAttribute('aria-pressed')).toBe('false');
+      expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        toggleButton?.click();
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+          'blob:http://localhost/pdf-1',
+        ),
+      );
+      expect(toggleButton?.getAttribute('aria-pressed')).toBe('true');
+      expect(host.querySelector('[data-testid="pdf-document"]')).toBeNull();
+      expect(host.querySelector('iframe')?.hasAttribute('sandbox')).toBe(false);
+      expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+
+      // Activity hide revokes the active object URL while preserving viewerMode + Blob.
+      await act(async () => {
+        root.render(
+          <Activity mode="hidden">
+            <FileReferencePreview data={{ fileReference: ref }} />
+          </Activity>,
+        );
+      });
+      expect(revokedUrls).toEqual(['blob:http://localhost/pdf-1']);
+
+      // Activity wake mints a fresh blob URL from memory without re-reading device bytes.
+      await act(async () => {
+        root.render(
+          <Activity mode="visible">
+            <FileReferencePreview data={{ fileReference: ref }} />
+          </Activity>,
+        );
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+          'blob:http://localhost/pdf-2',
+        ),
+      );
+      expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+
+      // Switching back to built-in revokes the second blob URL and mounts react-pdf with the same Blob.
+      const visibleToggle = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="node.browserPdfViewer"]',
+      );
+      await act(async () => {
+        visibleToggle?.click();
+      });
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/pdf-1',
+        'blob:http://localhost/pdf-2',
+      ]);
+      expect(host.querySelector('iframe')).toBeNull();
+      expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull();
+      expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+      Reflect.deleteProperty(window.navigator, 'pdfViewerEnabled');
+    }
+  });
 });

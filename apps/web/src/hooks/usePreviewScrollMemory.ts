@@ -39,6 +39,7 @@ export function usePreviewScrollMemory(
     let desiredScrollTop = readPreviewScrollPosition(viewKey, headerHeight());
     let isRestoring = desiredScrollTop !== undefined;
     const isActive = () =>
+      container.isConnected &&
       container.closest('[data-preview-active="false"]') === null;
     const restore = () => {
       if (!isRestoring || desiredScrollTop === undefined || !isActive()) return;

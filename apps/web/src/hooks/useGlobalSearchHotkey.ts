@@ -39,27 +39,43 @@ function resolveScopeFromFocus(active: Element | null): SearchScopeAttr | null {
   return null;
 }
 
-function resolveNodeIdFromFocus(active: Element | null): string | null {
+function resolveNodeScopeFromFocus(active: Element | null): {
+  scope: 'node';
+  nodeId: string | null;
+  scopeEl: Element;
+} | null {
   if (!active) return null;
   const matched = active.closest('[data-search-scope="node"]');
   if (!matched) return null;
-  return matched.getAttribute('data-search-node-id');
+  return {
+    scope: 'node',
+    nodeId: matched.getAttribute('data-search-node-id'),
+    scopeEl: matched,
+  };
 }
 
 /**
  * When no node-scope ancestor is found from focus (e.g. focus is on
  * `<body>` because the PDF / react-pdf viewer hasn't taken focus),
  * fall back to any currently-mounted expanded-preview panel. Only one
- * `data-search-scope="node"` is ever mounted at a time, so this is
- * an unambiguous DOM probe.
+ * active `data-search-scope="node"` is visible in a group, so prefer
+ * non-hidden panels first.
  */
 function findMountedNodeScope(): {
   scope: 'node';
   nodeId: string | null;
+  scopeEl: Element;
 } | null {
-  const el = document.querySelector('[data-search-scope="node"]');
+  const el =
+    document.querySelector(
+      '[data-search-scope="node"]:not([data-preview-active="false"] *)',
+    ) ?? document.querySelector('[data-search-scope="node"]');
   if (!el) return null;
-  return { scope: 'node', nodeId: el.getAttribute('data-search-node-id') };
+  return {
+    scope: 'node',
+    nodeId: el.getAttribute('data-search-node-id'),
+    scopeEl: el,
+  };
 }
 
 function focusCanvasSearchInput(canvasId: string): void {
@@ -80,8 +96,6 @@ export function useGlobalSearchHotkey(): void {
       const canvasId = useCanvasStore.getState().canvasId;
       if (!canvasId) return;
 
-      e.preventDefault();
-
       // Prefer focus scope when it resolves. Otherwise, if an expanded
       // preview panel is mounted (e.g. PDF view where focus stays on
       // `<body>` because the embedded viewer doesn't accept keyboard
@@ -90,15 +104,22 @@ export function useGlobalSearchHotkey(): void {
       // they're looking at.
       const resolved = focusScope
         ? focusScope === 'node'
-          ? { scope: 'node' as const, nodeId: resolveNodeIdFromFocus(active) }
+          ? (resolveNodeScopeFromFocus(active) ?? { scope: 'canvas' as const })
           : { scope: 'canvas' as const }
         : (findMountedNodeScope() ?? { scope: 'canvas' as const });
 
       if (resolved.scope === 'node' && resolved.nodeId) {
+        if (
+          resolved.scopeEl.querySelector('[data-pdf-viewer-mode="browser"]')
+        ) {
+          return;
+        }
+        e.preventDefault();
         usePreviewSearchStore.getState().open(resolved.nodeId);
         return;
       }
 
+      e.preventDefault();
       focusCanvasSearchInput(canvasId);
     };
 
