@@ -136,6 +136,36 @@ export function DevicePdfPreview({
 
   const activePdf = loadedPdf?.identity === fileIdentity ? loadedPdf : null;
   const activeError = errorState?.identity === fileIdentity ? errorState : null;
+  const activeBlob = activePdf?.blob ?? null;
+  const [pdfObjectUrlState, setPdfObjectUrlState] = useState<{
+    blob: Blob;
+    url: string;
+  } | null>(null);
+
+  // Pass an ephemeral `blob:` URL string rather than a raw `Blob` to `<Document>`.
+  // Under React `<Activity>`, `react-pdf` preserves its internal `FileReader`
+  // `ArrayBuffer` state across hide/show even after `pdf.js` transfers and
+  // detaches that buffer on initial load, throwing synchronously on reactivation.
+  useEffect(() => {
+    if (!activeBlob) {
+      setPdfObjectUrlState(null);
+      return;
+    }
+    const url = URL.createObjectURL(activeBlob);
+    setPdfObjectUrlState({ blob: activeBlob, url });
+    return () => {
+      setPdfObjectUrlState((current) =>
+        current?.url === url ? null : current,
+      );
+      URL.revokeObjectURL(url);
+    };
+  }, [activeBlob]);
+
+  const activePdfObjectUrl =
+    activeBlob && pdfObjectUrlState?.blob === activeBlob
+      ? pdfObjectUrlState.url
+      : null;
+
   const sourceKey = activePdf
     ? `${fileIdentity}\0${activePdf.contentVersion}`
     : fileIdentity;
@@ -530,62 +560,65 @@ export function DevicePdfPreview({
             {!docLoaded ? (
               <Loading layout="overlay" variant="skeleton" />
             ) : null}
-            <div
-              className="mx-auto shrink-0"
-              style={{
-                width: pageWidth > 0 ? pageWidth : undefined,
-                minWidth: '100%',
-              }}
-            >
-              <Document
-                key={sourceKey}
-                file={activePdf.blob}
-                options={PDF_DOCUMENT_OPTIONS}
-                onLoadSuccess={onDocumentLoadSuccess}
-                onPassword={handlePassword}
-                onLoadError={handleDocumentError}
-                onSourceError={handleDocumentError}
-                loading=""
-                error=""
-                className="flex flex-col items-center gap-2"
+            {activePdfObjectUrl ? (
+              <div
+                className="mx-auto shrink-0"
+                style={{
+                  width: pageWidth > 0 ? pageWidth : undefined,
+                  minWidth: '100%',
+                }}
               >
-                {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
-                  <div
-                    key={`page_${index + 1}`}
-                    data-pdf-page-shell={index}
-                    className="bg-bg-default shrink-0"
-                    style={{
-                      width: pageWidth > 0 ? pageWidth : '100%',
-                      aspectRatio:
-                        pageAspectRatios.get(index) ??
-                        pageAspectRatios.get(0) ??
-                        DEFAULT_PDF_PAGE_ASPECT_RATIO,
-                    }}
-                  >
-                    {visiblePageIndexes.has(index) ||
-                    retainedPageIndexes.has(index) ? (
-                      <div
-                        style={{
-                          width: renderedWidth > 0 ? renderedWidth : undefined,
-                          transformOrigin: 'top left',
-                          transform: `scale(${scaleFactor})`,
-                        }}
-                      >
-                        <PDFPageWithOverlay
-                          pageNumber={index + 1}
-                          pageIndex={index}
-                          pageWidth={
-                            renderedWidth > 0 ? renderedWidth : undefined
-                          }
-                          selectionScale={scaleFactor}
-                          onAspectRatioResolved={handleAspectRatioResolved}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </Document>
-            </div>
+                <Document
+                  key={sourceKey}
+                  file={activePdfObjectUrl}
+                  options={PDF_DOCUMENT_OPTIONS}
+                  onLoadSuccess={onDocumentLoadSuccess}
+                  onPassword={handlePassword}
+                  onLoadError={handleDocumentError}
+                  onSourceError={handleDocumentError}
+                  loading=""
+                  error=""
+                  className="flex flex-col items-center gap-2"
+                >
+                  {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
+                    <div
+                      key={`page_${index + 1}`}
+                      data-pdf-page-shell={index}
+                      className="bg-bg-default shrink-0"
+                      style={{
+                        width: pageWidth > 0 ? pageWidth : '100%',
+                        aspectRatio:
+                          pageAspectRatios.get(index) ??
+                          pageAspectRatios.get(0) ??
+                          DEFAULT_PDF_PAGE_ASPECT_RATIO,
+                      }}
+                    >
+                      {visiblePageIndexes.has(index) ||
+                      retainedPageIndexes.has(index) ? (
+                        <div
+                          style={{
+                            width:
+                              renderedWidth > 0 ? renderedWidth : undefined,
+                            transformOrigin: 'top left',
+                            transform: `scale(${scaleFactor})`,
+                          }}
+                        >
+                          <PDFPageWithOverlay
+                            pageNumber={index + 1}
+                            pageIndex={index}
+                            pageWidth={
+                              renderedWidth > 0 ? renderedWidth : undefined
+                            }
+                            selectionScale={scaleFactor}
+                            onAspectRatioResolved={handleAspectRatioResolved}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </Document>
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>
