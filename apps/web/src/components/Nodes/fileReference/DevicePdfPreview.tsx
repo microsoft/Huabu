@@ -143,6 +143,7 @@ export function DevicePdfPreview({
 
   const activePdf = loadedPdf?.identity === fileIdentity ? loadedPdf : null;
   const activeError = errorState?.identity === fileIdentity ? errorState : null;
+
   const sourceKey = activePdf
     ? `${fileIdentity}\0${activePdf.contentVersion}`
     : fileIdentity;
@@ -425,9 +426,13 @@ export function DevicePdfPreview({
     }
   }, [activeError, t]);
 
-  const browserBlobUrl = usePdfBlobUrl(
+  // Share a single lifecycle-managed `blob:` URL across both the browser-native
+  // `<iframe>` and `react-pdf` `<Document>`. Under React `<Activity>`, passing
+  // a raw `Blob` causes `react-pdf` to retain a `FileReader` `ArrayBuffer` that
+  // `pdf.js` detaches on initial worker transfer, throwing on reactivation.
+  const pdfBlobUrl = usePdfBlobUrl(
     activePdf && !errorMessage ? activePdf.blob : null,
-    isBrowserMode,
+    Boolean(activePdf && !errorMessage),
   );
 
   return (
@@ -584,9 +589,9 @@ export function DevicePdfPreview({
           className="bg-surface relative flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           {activePdf && !errorMessage ? (
-            browserBlobUrl ? (
+            pdfBlobUrl ? (
               <iframe
-                src={browserBlobUrl}
+                src={pdfBlobUrl}
                 title={deviceFileName(path) || t('files.readOnlyPdf')}
                 className="bg-surface block min-h-0 w-full flex-1 border-0"
               />
@@ -607,63 +612,65 @@ export function DevicePdfPreview({
               {!docLoaded ? (
                 <Loading layout="overlay" variant="skeleton" />
               ) : null}
-              <div
-                className="mx-auto shrink-0"
-                style={{
-                  width: pageWidth > 0 ? pageWidth : undefined,
-                  minWidth: '100%',
-                }}
-              >
-                <Document
-                  key={sourceKey}
-                  file={activePdf.blob}
-                  options={PDF_DOCUMENT_OPTIONS}
-                  onLoadSuccess={onDocumentLoadSuccess}
-                  onPassword={handlePassword}
-                  onLoadError={handleDocumentError}
-                  onSourceError={handleDocumentError}
-                  loading=""
-                  error=""
-                  className="flex flex-col items-center gap-2"
+              {pdfBlobUrl ? (
+                <div
+                  className="mx-auto shrink-0"
+                  style={{
+                    width: pageWidth > 0 ? pageWidth : undefined,
+                    minWidth: '100%',
+                  }}
                 >
-                  {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
-                    <div
-                      key={`page_${index + 1}`}
-                      data-pdf-page-shell={index}
-                      className="bg-bg-default shrink-0"
-                      style={{
-                        width: pageWidth > 0 ? pageWidth : '100%',
-                        aspectRatio:
-                          pageAspectRatios.get(index) ??
-                          pageAspectRatios.get(0) ??
-                          DEFAULT_PDF_PAGE_ASPECT_RATIO,
-                      }}
-                    >
-                      {visiblePageIndexes.has(index) ||
-                      retainedPageIndexes.has(index) ? (
-                        <div
-                          style={{
-                            width:
-                              renderedWidth > 0 ? renderedWidth : undefined,
-                            transformOrigin: 'top left',
-                            transform: `scale(${scaleFactor})`,
-                          }}
-                        >
-                          <PDFPageWithOverlay
-                            pageNumber={index + 1}
-                            pageIndex={index}
-                            pageWidth={
-                              renderedWidth > 0 ? renderedWidth : undefined
-                            }
-                            selectionScale={scaleFactor}
-                            onAspectRatioResolved={handleAspectRatioResolved}
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </Document>
-              </div>
+                  <Document
+                    key={sourceKey}
+                    file={pdfBlobUrl}
+                    options={PDF_DOCUMENT_OPTIONS}
+                    onLoadSuccess={onDocumentLoadSuccess}
+                    onPassword={handlePassword}
+                    onLoadError={handleDocumentError}
+                    onSourceError={handleDocumentError}
+                    loading=""
+                    error=""
+                    className="flex flex-col items-center gap-2"
+                  >
+                    {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
+                      <div
+                        key={`page_${index + 1}`}
+                        data-pdf-page-shell={index}
+                        className="bg-bg-default shrink-0"
+                        style={{
+                          width: pageWidth > 0 ? pageWidth : '100%',
+                          aspectRatio:
+                            pageAspectRatios.get(index) ??
+                            pageAspectRatios.get(0) ??
+                            DEFAULT_PDF_PAGE_ASPECT_RATIO,
+                        }}
+                      >
+                        {visiblePageIndexes.has(index) ||
+                        retainedPageIndexes.has(index) ? (
+                          <div
+                            style={{
+                              width:
+                                renderedWidth > 0 ? renderedWidth : undefined,
+                              transformOrigin: 'top left',
+                              transform: `scale(${scaleFactor})`,
+                            }}
+                          >
+                            <PDFPageWithOverlay
+                              pageNumber={index + 1}
+                              pageIndex={index}
+                              pageWidth={
+                                renderedWidth > 0 ? renderedWidth : undefined
+                              }
+                              selectionScale={scaleFactor}
+                              onAspectRatioResolved={handleAspectRatioResolved}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </Document>
+                </div>
+              ) : null}
             </>
           ) : null}
         </div>

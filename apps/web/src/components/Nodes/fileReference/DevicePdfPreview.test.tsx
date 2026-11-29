@@ -174,7 +174,8 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       '/papers/attention.PDF',
       expect.objectContaining({ maxBytes: 33_554_432 }),
     );
-    expect(mocks.documentProps?.file).toBeInstanceOf(Blob);
+    expect(typeof mocks.documentProps?.file).toBe('string');
+    expect(String(mocks.documentProps?.file)).toMatch(/^blob:/);
 
     await act(async () => {
       mocks.documentProps?.onLoadSuccess?.({ numPages: 3 });
@@ -410,13 +411,24 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
 
     expect(mocks.loadBytes).not.toHaveBeenCalled();
     expect(mocks.triggerDownload).toHaveBeenCalledOnce();
-    expect(mocks.triggerDownload.mock.calls[0]?.[0]).toBe(
-      mocks.documentProps?.file,
-    );
+    expect(mocks.triggerDownload.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
     expect(mocks.triggerDownload.mock.calls[0]?.[1]).toBe('attention.pdf');
   });
 
-  it('retains the PDF Blob across Activity hide/show and cold remounts without re-fetching, and invalidates on Refresh or encryption error', async () => {
+  it('passes a scoped blob: URL (never a raw Blob) to Document across Activity hide/show and cold remounts, revoking on hide and invalidating cache on Refresh or encryption error', async () => {
+    let urlCounter = 0;
+    const createdBlobs: Blob[] = [];
+    const createUrlSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation((obj: Blob | MediaSource) => {
+        createdBlobs.push(obj as Blob);
+        urlCounter += 1;
+        return `blob:mock-pdf-${urlCounter}`;
+      });
+    const revokeUrlSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation(() => undefined);
+
     const updatedPdfBytes = new Uint8Array([
       0x25, 0x50, 0x44, 0x46, 0x2d, 0x32, 0x2e, 0x30,
     ]);
@@ -452,11 +464,13 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     await vi.waitFor(() =>
       expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull(),
     );
-    const firstBlob = mocks.documentProps?.file;
+    expect(mocks.documentProps?.file).toBe('blob:mock-pdf-1');
+    const firstBlob = createdBlobs[0];
     expect(firstBlob).toBeInstanceOf(Blob);
     expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
 
-    // Warm tab switch (Activity visible -> hidden -> visible) must not re-fetch.
+    // Warm tab switch (Activity visible -> hidden -> visible) revokes the hidden URL
+    // and mints a fresh blob: URL from the same cached Blob without re-fetching.
     await act(async () => {
       root.render(
         <Activity mode="hidden">
@@ -464,6 +478,8 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
         </Activity>,
       );
     });
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-pdf-1');
+
     await act(async () => {
       root.render(
         <Activity mode="visible">
@@ -472,19 +488,26 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       );
     });
     expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
-    expect(mocks.documentProps?.file).toBe(firstBlob);
+    expect(mocks.documentProps?.file).toBe('blob:mock-pdf-2');
+    expect(createdBlobs[1]).toBe(firstBlob);
 
-    // Cold unmount + remount as a Space fileReference node hits cache synchronously.
+    // Cold unmount + remount as a Space fileReference node hits cache without RPC.
     await act(async () => {
       root.render(null);
     });
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:mock-pdf-2');
+
     await act(async () => {
       root.render(
         <FileReferencePreview id="space-node" data={{ fileReference: ref }} />,
       );
     });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull(),
+    );
     expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
-    expect(mocks.documentProps?.file).toBe(firstBlob);
+    expect(mocks.documentProps?.file).toBe('blob:mock-pdf-3');
+    expect(createdBlobs[2]).toBe(firstBlob);
 
     // Manual Refresh invalidates cache and loads updated bytes from disk.
     const refreshButton = [...host.querySelectorAll('button')].find(
@@ -495,8 +518,9 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     });
     await vi.waitFor(() => expect(mocks.loadPdf).toHaveBeenCalledTimes(2));
     await vi.waitFor(() =>
-      expect(mocks.documentProps?.file).not.toBe(firstBlob),
+      expect(mocks.documentProps?.file).toBe('blob:mock-pdf-4'),
     );
+    expect(createdBlobs[3]).not.toBe(firstBlob);
 
     // Encrypted PDF detected during react-pdf parsing evicts the cached Blob.
     await act(async () => {
@@ -514,6 +538,9 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       );
     });
     await vi.waitFor(() => expect(mocks.loadPdf).toHaveBeenCalledTimes(3));
+
+    createUrlSpy.mockRestore();
+    revokeUrlSpy.mockRestore();
   });
 
   it('toggles between built-in and browser PDF viewer modes reusing the loaded Blob, revokes blob URLs on Activity hide, and hides the toggle when unsupported', async () => {
@@ -578,13 +605,17 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       expect(toggleButton).not.toBeNull();
       expect(toggleButton?.getAttribute('aria-pressed')).toBe('false');
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() =>
+        expect(mocks.documentProps?.file).toBe('blob:http://localhost/pdf-2'),
+      );
+      expect(revokedUrls).toEqual(['blob:http://localhost/pdf-1']);
 
       await act(async () => {
         toggleButton?.click();
       });
       await vi.waitFor(() =>
         expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-          'blob:http://localhost/pdf-1',
+          'blob:http://localhost/pdf-2',
         ),
       );
       expect(toggleButton?.getAttribute('aria-pressed')).toBe('true');
@@ -600,7 +631,10 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
           </Activity>,
         );
       });
-      expect(revokedUrls).toEqual(['blob:http://localhost/pdf-1']);
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/pdf-1',
+        'blob:http://localhost/pdf-2',
+      ]);
 
       // Activity wake mints a fresh blob URL from memory without re-reading device bytes.
       await act(async () => {
@@ -612,12 +646,12 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       });
       await vi.waitFor(() =>
         expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-          'blob:http://localhost/pdf-2',
+          'blob:http://localhost/pdf-3',
         ),
       );
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
 
-      // Switching back to built-in revokes the second blob URL and mounts react-pdf with the same Blob.
+      // Switching back to built-in reuses the active blob URL for react-pdf without extra reads.
       const visibleToggle = host.querySelector<HTMLButtonElement>(
         'button[aria-label="node.browserPdfViewer"]',
       );
@@ -630,6 +664,7 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       ]);
       expect(host.querySelector('iframe')).toBeNull();
       expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull();
+      expect(mocks.documentProps?.file).toBe('blob:http://localhost/pdf-3');
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
     } finally {
       createObjectURLSpy.mockRestore();
