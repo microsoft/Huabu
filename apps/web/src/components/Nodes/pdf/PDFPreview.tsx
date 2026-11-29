@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import { Download, Highlighter, Scan, Trash2 } from 'lucide-react';
+import { Download, Globe, Highlighter, Scan, Trash2 } from 'lucide-react';
 import {
   startTransition,
   useCallback,
@@ -53,6 +53,12 @@ import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import { FloatingDragHandle } from '../FloatingDragHandle';
 import { getMissingFileKind } from '../MissingFileBanner';
+import {
+  isBrowserPdfViewerSupported,
+  loadSpacePdfBlob,
+  usePdfBlobUrl,
+  type PdfViewerMode,
+} from './browserPdfViewer';
 import {
   DEFAULT_PDF_PAGE_ASPECT_RATIO,
   updateRetainedPdfPages,
@@ -129,15 +135,80 @@ export const PDFPreview = ({
   const isPreviewSearchOpen = usePreviewSearchStore((s) =>
     embedded ? false : s.isOpen,
   );
+  const hasSearchNavigationRequest = usePreviewSearchStore(
+    (s) =>
+      !embedded && s.isOpen && s.nodeId === id && s.navigationRequest !== null,
+  );
+  const isMissing = Boolean(getMissingFileKind(data));
+  const canUseBrowserViewer =
+    !embedded && !isMissing && Boolean(src) && isBrowserPdfViewerSupported();
+  const [viewerMode, setViewerMode] = useState<PdfViewerMode>('built-in');
+  const effectiveViewerMode: PdfViewerMode = canUseBrowserViewer
+    ? viewerMode
+    : 'built-in';
+  const isBrowserMode = effectiveViewerMode === 'browser';
+
+  useEffect(() => {
+    if (hasSearchNavigationRequest && viewerMode === 'browser') {
+      setViewerMode('built-in');
+    }
+  }, [hasSearchNavigationRequest, viewerMode]);
+
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const loadError = failedSource === src;
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const blobSourceKey = `${canvasId ?? ''}\0${src}\0${loadAttempt}`;
+  const [spacePdfBlobState, setSpacePdfBlobState] = useState<{
+    key: string;
+    blob: Blob;
+  } | null>(null);
+  const [browserErrorKey, setBrowserErrorKey] = useState<string | null>(null);
+  const activeSpacePdfBlob =
+    spacePdfBlobState?.key === blobSourceKey ? spacePdfBlobState.blob : null;
+  const browserLoadError = browserErrorKey === blobSourceKey;
+
+  useEffect(() => {
+    if (
+      !isBrowserMode ||
+      !src ||
+      isMissing ||
+      activeSpacePdfBlob ||
+      browserLoadError
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    void loadSpacePdfBlob(src, canvasId, controller.signal)
+      .then((blob) => {
+        if (controller.signal.aborted) return;
+        setSpacePdfBlobState({ key: blobSourceKey, blob });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setBrowserErrorKey(blobSourceKey);
+      });
+    return () => controller.abort();
+  }, [
+    activeSpacePdfBlob,
+    blobSourceKey,
+    browserLoadError,
+    canvasId,
+    isBrowserMode,
+    isMissing,
+    src,
+  ]);
+
+  const browserBlobUrl = usePdfBlobUrl(
+    activeSpacePdfBlob,
+    isBrowserMode && !browserLoadError,
+  );
+
   const {
     document: pdfDocument,
     numPages,
     isLoaded: docLoaded,
     handleLoadSuccess: onDocumentLoadSuccess,
-  } = usePdfDocumentLifecycle(src);
+  } = usePdfDocumentLifecycle(src, !isBrowserMode);
   const [forcedPageIndex, setForcedPageIndex] = useState<number | null>(null);
   const searchNavigationCancelRef = useRef<(() => void) | null>(null);
   const [visiblePageIndexes, setVisiblePageIndexes] = useState<
@@ -229,7 +300,7 @@ export const PDFPreview = ({
   );
   usePreviewScrollMemory(
     scrollContainerRef,
-    embedded ? undefined : scrollViewKey,
+    embedded || isBrowserMode ? undefined : scrollViewKey,
     scrollHeaderRef,
   );
   const zoom = usePdfZoom({
@@ -238,6 +309,7 @@ export const PDFPreview = ({
     source: src,
     viewKey: scrollViewKey,
     embedded,
+    enabled: !isBrowserMode,
     naturalWidth: naturalPageWidth,
     aspectRatio: pageAspectRatios.get(0) ?? DEFAULT_PDF_PAGE_ASPECT_RATIO,
   });
@@ -255,7 +327,7 @@ export const PDFPreview = ({
 
   useEffect(() => {
     const root = scrollContainerRef.current;
-    if (!root || !numPages) return;
+    if (isBrowserMode || !root || !numPages) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -283,7 +355,7 @@ export const PDFPreview = ({
       .querySelectorAll<HTMLElement>('[data-pdf-page-shell]')
       .forEach((page) => observer.observe(page));
     return () => observer.disconnect();
-  }, [numPages]);
+  }, [isBrowserMode, numPages]);
 
   // Dismiss the floating drag handle on scroll
   useEffect(() => {
@@ -299,7 +371,7 @@ export const PDFPreview = ({
   // ---------------------------------------------------------------------------
   useEffect(() => {
     if (editingComment) return;
-    if (embedded || captureMode) {
+    if (embedded || isBrowserMode || captureMode) {
       setPendingTextSelection(null);
       return;
     }
@@ -365,7 +437,15 @@ export const PDFPreview = ({
       el.removeEventListener('keyup', handleKeyUp);
       if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
     };
-  }, [embedded, captureMode, openHighlight, src, id, editingComment]);
+  }, [
+    embedded,
+    isBrowserMode,
+    captureMode,
+    openHighlight,
+    src,
+    id,
+    editingComment,
+  ]);
 
   // Dismiss selection actions when selection is cleared or on scroll.
   useEffect(() => {
@@ -420,6 +500,7 @@ export const PDFPreview = ({
 
   const isPdfSearchActive =
     !embedded &&
+    !isBrowserMode &&
     isPreviewSearchOpen &&
     previewSearchNodeId === id &&
     searchQuery.trim().length > 0;
@@ -705,7 +786,6 @@ export const PDFPreview = ({
   // slot (e.g. the canvas node form), `el` is null and the toolbar
   // simply isn't rendered.
   const { el: headerSlotEl } = usePreviewHeaderSlot();
-  const isMissing = Boolean(getMissingFileKind(data));
   const canDownload = canDownloadMediaSource(src, isMissing);
   const handleDownload = useCallback(() => {
     triggerMediaDownload({
@@ -718,26 +798,64 @@ export const PDFPreview = ({
     });
   }, [src, canvasId, data.label, isMissing]);
 
+  const handleToggleViewerMode = useCallback(() => {
+    setViewerMode((prev) => {
+      const next: PdfViewerMode = prev === 'browser' ? 'built-in' : 'browser';
+      if (next === 'browser') {
+        setCaptureMode(false);
+        setPendingCapture(null);
+        setPendingTextSelection(null);
+        setEditingComment(false);
+        if (id && usePreviewSearchStore.getState().nodeId === id) {
+          usePreviewSearchStore.getState().close();
+        }
+      }
+      return next;
+    });
+  }, [id]);
+
   const headerActions = (
     <>
-      <PDFZoomControls zoom={zoom} disabled={!docLoaded} />
-      <div
-        aria-hidden="true"
-        className="bg-edge-default mx-1 h-4 w-px shrink-0"
-      />
-      <PreviewHeaderButton
-        title={t('node.selectArea')}
-        aria-label={t('node.selectAreaToCapture')}
-        aria-pressed={captureMode}
-        className={clsx(captureMode && 'text-info-fg bg-bg-default')}
-        onClick={() => {
-          const next = !captureMode;
-          setCaptureMode(next);
-          if (!next) setPendingCapture(null);
-        }}
-      >
-        <Scan />
-      </PreviewHeaderButton>
+      {canUseBrowserViewer ? (
+        <PreviewHeaderButton
+          title={
+            isBrowserMode
+              ? t('node.switchToBuiltInPdfViewer')
+              : t('node.switchToBrowserPdfViewer')
+          }
+          aria-label={t('node.browserPdfViewer')}
+          aria-pressed={isBrowserMode}
+          className={clsx(
+            isBrowserMode &&
+              'text-info-fg bg-info-bg enabled:hover:bg-info-bg-hover',
+          )}
+          onClick={handleToggleViewerMode}
+        >
+          <Globe />
+        </PreviewHeaderButton>
+      ) : null}
+      {!isBrowserMode ? (
+        <>
+          <PDFZoomControls zoom={zoom} disabled={!docLoaded} />
+          <div
+            aria-hidden="true"
+            className="bg-edge-default mx-1 h-4 w-px shrink-0"
+          />
+          <PreviewHeaderButton
+            title={t('node.selectArea')}
+            aria-label={t('node.selectAreaToCapture')}
+            aria-pressed={captureMode}
+            className={clsx(captureMode && 'text-info-fg bg-bg-default')}
+            onClick={() => {
+              const next = !captureMode;
+              setCaptureMode(next);
+              if (!next) setPendingCapture(null);
+            }}
+          >
+            <Scan />
+          </PreviewHeaderButton>
+        </>
+      ) : null}
       {canDownload ? (
         <PreviewHeaderButton
           title={t('node.download')}
@@ -759,6 +877,7 @@ export const PDFPreview = ({
           (interactive ? 'nodrag nopan' : 'pointer-events-none select-none'),
       )}
       data-pdf-reader={embedded ? 'embedded' : 'preview'}
+      data-pdf-viewer-mode={!embedded ? effectiveViewerMode : undefined}
       data-keyboard-interactive={embedded && interactive ? '' : undefined}
       inert={embedded && !interactive}
       onKeyDown={
@@ -772,160 +891,208 @@ export const PDFPreview = ({
       {!embedded && headerSlotEl
         ? createPortal(headerActions, headerSlotEl)
         : null}
-      {/* Loading overlay — visible until document metadata is parsed */}
-      {src && !docLoaded && !loadError && (
-        <Loading layout="overlay" variant="skeleton" />
-      )}
-      {/* ── PDF pages ── */}
-      <div
-        ref={scrollContainerRef}
-        data-pdf-scroll-viewport
-        onDragStart={(event) => {
-          if (embedded || captureMode || !id) return;
-          const selection = readPdfSelection(
-            event.currentTarget,
-            window.getSelection(),
-          );
-          if (!selection) return;
-          setDragPayload(event, {
-            kind: 'note',
-            origin: { type: 'user-excerpt', excerptFromNodeId: id },
-            data: { content: selection.text },
-          });
-          event.dataTransfer.setData('text/plain', selection.text);
-          setPendingTextSelection(null);
-        }}
-        onDragEnd={() => setPendingTextSelection(null)}
-        role={embedded ? 'region' : undefined}
-        aria-label={
-          embedded ? String(data.label || t('node.untitledPdf')) : undefined
-        }
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The selected document viewport supports native keyboard scrolling.
-        tabIndex={embedded && interactive ? 0 : undefined}
-        className={clsx(
-          'bg-surface min-h-0 flex-1 overflow-x-auto overflow-y-auto p-1',
-          !embedded && 'pl-8',
-          embedded && interactive && 'overscroll-contain',
-        )}
-      >
-        <div className="flex min-h-full flex-col">
-          {scrollHeader && (
-            <div ref={scrollHeaderRef} className="-mr-1 -ml-8 shrink-0">
+      {isBrowserMode ? (
+        <div className="bg-surface relative flex min-h-0 flex-1 flex-col overflow-hidden">
+          {scrollHeader ? (
+            <div
+              ref={scrollHeaderRef}
+              className="border-edge-default max-h-[40%] shrink-0 overflow-y-auto has-[>:not([hidden])]:border-b"
+            >
               {scrollHeader}
             </div>
-          )}
-          {src ? (
-            <div
-              className="shrink-0"
-              style={{
-                width: pageWidth > 0 ? pageWidth : undefined,
-                minWidth: '100%',
-              }}
-            >
-              <Document
-                key={loadAttempt}
-                file={resolvedSrc}
-                options={PDF_DOCUMENT_OPTIONS}
-                onLoadSuccess={onDocumentLoadSuccess}
-                onLoadError={() => setFailedSource(src)}
-                onSourceError={() => setFailedSource(src)}
-                loading=""
-                error={
-                  <div className="text-danger-fg p-4 text-xs">
-                    {t('node.errorLoadingPdf')}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setFailedSource(null);
-                        setLoadAttempt((attempt) => attempt + 1);
-                      }}
-                    >
-                      {t('messages.retry')}
-                    </Button>
-                  </div>
-                }
-                className={clsx('flex flex-col items-center gap-0')}
-              >
-                {Array.from(new Array(numPages ?? 0), (_el, index) => (
-                  <div
-                    key={`page_${index + 1}`}
-                    data-pdf-page-shell={index}
-                    className={clsx(
-                      'bg-bg-default shrink-0',
-                      embedded && 'overflow-hidden',
-                    )}
-                    style={{
-                      width: pageWidth > 0 ? pageWidth : '100%',
-                      aspectRatio:
-                        pageAspectRatios.get(index) ??
-                        pageAspectRatios.get(0) ??
-                        DEFAULT_PDF_PAGE_ASPECT_RATIO,
-                    }}
-                  >
-                    {visiblePageIndexes.has(index) ||
-                    retainedPageIndexes.has(index) ||
-                    forcedPageIndex === index ? (
-                      <div
-                        style={{
-                          width: renderedWidth > 0 ? renderedWidth : undefined,
-                          transformOrigin: 'top left',
-                          transform: `scale(${scaleFactor})`,
-                        }}
-                      >
-                        <PDFPageWithOverlay
-                          pageNumber={index + 1}
-                          pageIndex={index}
-                          pageWidth={
-                            renderedWidth > 0 ? renderedWidth : undefined
-                          }
-                          captureEnabled={!embedded && captureMode}
-                          onAreaCaptured={handleAreaCaptured}
-                          persistedRect={
-                            pendingCapture && pendingCapture.pageIndex === index
-                              ? pendingCapture.captureRect
-                              : undefined
-                          }
-                          highlights={highlights.filter(
-                            (h) => h.pageIndex === index,
-                          )}
-                          textSelection={
-                            !embedded &&
-                            !captureMode &&
-                            !editingComment &&
-                            id &&
-                            pendingTextSelection &&
-                            !pendingTextSelection.highlightId &&
-                            !pendingCapture
-                              ? {
-                                  text: pendingTextSelection.text,
-                                  rects:
-                                    pendingTextSelection.rects.get(index) ?? [],
-                                  excerptFromNodeId: id,
-                                }
-                              : undefined
-                          }
-                          selectionScale={scaleFactor}
-                          onHighlightActivate={
-                            !embedded && !captureMode
-                              ? openHighlight
-                              : undefined
-                          }
-                          onAspectRatioResolved={handlePageAspectRatioResolved}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </Document>
-            </div>
-          ) : (
+          ) : null}
+          {!src ? (
             <div className="text-fg-subtle flex w-full flex-1 items-center justify-center text-sm">
               {t('node.noPdfSource')}
             </div>
+          ) : browserLoadError ? (
+            <div className="text-danger-fg p-4 text-xs">
+              {t('node.errorLoadingPdf')}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setBrowserErrorKey(null);
+                  setFailedSource(null);
+                  setLoadAttempt((attempt) => attempt + 1);
+                }}
+              >
+                {t('messages.retry')}
+              </Button>
+            </div>
+          ) : browserBlobUrl ? (
+            <iframe
+              src={browserBlobUrl}
+              title={String(data.label || t('node.untitledPdf'))}
+              className="bg-surface block min-h-0 w-full flex-1 border-0"
+            />
+          ) : (
+            <Loading layout="overlay" variant="skeleton" />
           )}
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Loading overlay — visible until document metadata is parsed */}
+          {src && !docLoaded && !loadError && (
+            <Loading layout="overlay" variant="skeleton" />
+          )}
+          {/* ── PDF pages ── */}
+          <div
+            ref={scrollContainerRef}
+            data-pdf-scroll-viewport
+            onDragStart={(event) => {
+              if (embedded || captureMode || !id) return;
+              const selection = readPdfSelection(
+                event.currentTarget,
+                window.getSelection(),
+              );
+              if (!selection) return;
+              setDragPayload(event, {
+                kind: 'note',
+                origin: { type: 'user-excerpt', excerptFromNodeId: id },
+                data: { content: selection.text },
+              });
+              event.dataTransfer.setData('text/plain', selection.text);
+              setPendingTextSelection(null);
+            }}
+            onDragEnd={() => setPendingTextSelection(null)}
+            role={embedded ? 'region' : undefined}
+            aria-label={
+              embedded ? String(data.label || t('node.untitledPdf')) : undefined
+            }
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The selected document viewport supports native keyboard scrolling.
+            tabIndex={embedded && interactive ? 0 : undefined}
+            className={clsx(
+              'bg-surface min-h-0 flex-1 overflow-x-auto overflow-y-auto p-1',
+              !embedded && 'pl-8',
+              embedded && interactive && 'overscroll-contain',
+            )}
+          >
+            <div className="flex min-h-full flex-col">
+              {scrollHeader && (
+                <div ref={scrollHeaderRef} className="-mr-1 -ml-8 shrink-0">
+                  {scrollHeader}
+                </div>
+              )}
+              {src ? (
+                <div
+                  className="shrink-0"
+                  style={{
+                    width: pageWidth > 0 ? pageWidth : undefined,
+                    minWidth: '100%',
+                  }}
+                >
+                  <Document
+                    key={loadAttempt}
+                    file={activeSpacePdfBlob ?? resolvedSrc}
+                    options={PDF_DOCUMENT_OPTIONS}
+                    onLoadSuccess={onDocumentLoadSuccess}
+                    onLoadError={() => setFailedSource(src)}
+                    onSourceError={() => setFailedSource(src)}
+                    loading=""
+                    error={
+                      <div className="text-danger-fg p-4 text-xs">
+                        {t('node.errorLoadingPdf')}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setFailedSource(null);
+                            setLoadAttempt((attempt) => attempt + 1);
+                          }}
+                        >
+                          {t('messages.retry')}
+                        </Button>
+                      </div>
+                    }
+                    className={clsx('flex flex-col items-center gap-0')}
+                  >
+                    {Array.from(new Array(numPages ?? 0), (_el, index) => (
+                      <div
+                        key={`page_${index + 1}`}
+                        data-pdf-page-shell={index}
+                        className={clsx(
+                          'bg-bg-default shrink-0',
+                          embedded && 'overflow-hidden',
+                        )}
+                        style={{
+                          width: pageWidth > 0 ? pageWidth : '100%',
+                          aspectRatio:
+                            pageAspectRatios.get(index) ??
+                            pageAspectRatios.get(0) ??
+                            DEFAULT_PDF_PAGE_ASPECT_RATIO,
+                        }}
+                      >
+                        {visiblePageIndexes.has(index) ||
+                        retainedPageIndexes.has(index) ||
+                        forcedPageIndex === index ? (
+                          <div
+                            style={{
+                              width:
+                                renderedWidth > 0 ? renderedWidth : undefined,
+                              transformOrigin: 'top left',
+                              transform: `scale(${scaleFactor})`,
+                            }}
+                          >
+                            <PDFPageWithOverlay
+                              pageNumber={index + 1}
+                              pageIndex={index}
+                              pageWidth={
+                                renderedWidth > 0 ? renderedWidth : undefined
+                              }
+                              captureEnabled={!embedded && captureMode}
+                              onAreaCaptured={handleAreaCaptured}
+                              persistedRect={
+                                pendingCapture &&
+                                pendingCapture.pageIndex === index
+                                  ? pendingCapture.captureRect
+                                  : undefined
+                              }
+                              highlights={highlights.filter(
+                                (h) => h.pageIndex === index,
+                              )}
+                              textSelection={
+                                !embedded &&
+                                !captureMode &&
+                                !editingComment &&
+                                id &&
+                                pendingTextSelection &&
+                                !pendingTextSelection.highlightId &&
+                                !pendingCapture
+                                  ? {
+                                      text: pendingTextSelection.text,
+                                      rects:
+                                        pendingTextSelection.rects.get(index) ??
+                                        [],
+                                      excerptFromNodeId: id,
+                                    }
+                                  : undefined
+                              }
+                              selectionScale={scaleFactor}
+                              onHighlightActivate={
+                                !embedded && !captureMode
+                                  ? openHighlight
+                                  : undefined
+                              }
+                              onAspectRatioResolved={
+                                handlePageAspectRatioResolved
+                              }
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </Document>
+                </div>
+              ) : (
+                <div className="text-fg-subtle flex w-full flex-1 items-center justify-center text-sm">
+                  {t('node.noPdfSource')}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* ── Floating drag handle (area capture) */}
       {!embedded && pendingCapture && (

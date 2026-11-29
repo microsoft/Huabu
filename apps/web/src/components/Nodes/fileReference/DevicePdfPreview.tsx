@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import clsx from 'clsx';
+import { Globe } from 'lucide-react';
 import {
   startTransition,
   useCallback,
@@ -26,6 +28,11 @@ import {
 } from '@/api/deviceFileCache';
 import { Button } from '@/components/Common/Button';
 import { Loading } from '@/components/Common/Loading';
+import {
+  isBrowserPdfViewerSupported,
+  usePdfBlobUrl,
+  type PdfViewerMode,
+} from '@/components/Nodes/pdf/browserPdfViewer';
 import {
   DEFAULT_PDF_PAGE_ASPECT_RATIO,
   updateRetainedPdfPages,
@@ -136,45 +143,23 @@ export function DevicePdfPreview({
 
   const activePdf = loadedPdf?.identity === fileIdentity ? loadedPdf : null;
   const activeError = errorState?.identity === fileIdentity ? errorState : null;
-  const activeBlob = activePdf?.blob ?? null;
-  const [pdfObjectUrlState, setPdfObjectUrlState] = useState<{
-    blob: Blob;
-    url: string;
-  } | null>(null);
-
-  // Pass an ephemeral `blob:` URL string rather than a raw `Blob` to `<Document>`.
-  // Under React `<Activity>`, `react-pdf` preserves its internal `FileReader`
-  // `ArrayBuffer` state across hide/show even after `pdf.js` transfers and
-  // detaches that buffer on initial load, throwing synchronously on reactivation.
-  useEffect(() => {
-    if (!activeBlob) {
-      setPdfObjectUrlState(null);
-      return;
-    }
-    const url = URL.createObjectURL(activeBlob);
-    setPdfObjectUrlState({ blob: activeBlob, url });
-    return () => {
-      setPdfObjectUrlState((current) =>
-        current?.url === url ? null : current,
-      );
-      URL.revokeObjectURL(url);
-    };
-  }, [activeBlob]);
-
-  const activePdfObjectUrl =
-    activeBlob && pdfObjectUrlState?.blob === activeBlob
-      ? pdfObjectUrlState.url
-      : null;
 
   const sourceKey = activePdf
     ? `${fileIdentity}\0${activePdf.contentVersion}`
     : fileIdentity;
 
+  const canUseBrowserViewer = isBrowserPdfViewerSupported();
+  const [viewerMode, setViewerMode] = useState<PdfViewerMode>('built-in');
+  const effectiveViewerMode: PdfViewerMode = canUseBrowserViewer
+    ? viewerMode
+    : 'built-in';
+  const isBrowserMode = effectiveViewerMode === 'browser';
+
   const {
     numPages,
     isLoaded: docLoaded,
     handleLoadSuccess: onDocumentLoadSuccess,
-  } = usePdfDocumentLifecycle(sourceKey);
+  } = usePdfDocumentLifecycle(sourceKey, !isBrowserMode);
 
   const [visiblePageIndexes, setVisiblePageIndexes] = useState<
     ReadonlySet<number>
@@ -207,13 +192,17 @@ export function DevicePdfPreview({
     setNaturalPageWidth(saved?.source === sourceKey ? saved.naturalWidth : 612);
   }, [sourceKey, scrollViewKey]);
 
-  usePreviewScrollMemory(scrollContainerRef, scrollViewKey);
+  usePreviewScrollMemory(
+    scrollContainerRef,
+    isBrowserMode ? undefined : scrollViewKey,
+  );
 
   const zoom = usePdfZoom({
     containerRef: scrollContainerRef,
     source: sourceKey,
     viewKey: scrollViewKey,
     embedded: false,
+    enabled: !isBrowserMode,
     naturalWidth: naturalPageWidth,
     aspectRatio: pageAspectRatios.get(0) ?? DEFAULT_PDF_PAGE_ASPECT_RATIO,
   });
@@ -221,7 +210,12 @@ export function DevicePdfPreview({
 
   useEffect(() => {
     const root = scrollContainerRef.current;
-    if (!root || !numPages || typeof IntersectionObserver === 'undefined')
+    if (
+      isBrowserMode ||
+      !root ||
+      !numPages ||
+      typeof IntersectionObserver === 'undefined'
+    )
       return;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -248,7 +242,7 @@ export function DevicePdfPreview({
       .querySelectorAll<HTMLElement>('[data-pdf-page-shell]')
       .forEach((page) => observer.observe(page));
     return () => observer.disconnect();
-  }, [numPages]);
+  }, [isBrowserMode, numPages]);
 
   useEffect(() => {
     const current = ++generation.current;
@@ -432,21 +426,61 @@ export function DevicePdfPreview({
     }
   }, [activeError, t]);
 
+  // Share a single lifecycle-managed `blob:` URL across both the browser-native
+  // `<iframe>` and `react-pdf` `<Document>`. Under React `<Activity>`, passing
+  // a raw `Blob` causes `react-pdf` to retain a `FileReader` `ArrayBuffer` that
+  // `pdf.js` detaches on initial worker transfer, throwing on reactivation.
+  const pdfBlobUrl = usePdfBlobUrl(
+    activePdf && !errorMessage ? activePdf.blob : null,
+    Boolean(activePdf && !errorMessage),
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div
+      className="flex h-full min-h-0 flex-col"
+      data-pdf-viewer-mode={effectiveViewerMode}
+    >
       <div className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs">
         <span className="text-fg-muted min-w-0 flex-1 break-all">
           {reference.deviceName ?? agentletId} · {path}
         </span>
-        {docLoaded && numPages ? (
+        {!isBrowserMode && docLoaded && numPages ? (
           <span className="text-fg-subtle shrink-0 tabular-nums">
             {t('files.pdfPageCount', { count: numPages })}
           </span>
         ) : null}
-        <PDFZoomControls
-          zoom={zoom}
-          disabled={!docLoaded || Boolean(errorMessage)}
-        />
+        {!isBrowserMode ? (
+          <PDFZoomControls
+            zoom={zoom}
+            disabled={!docLoaded || Boolean(errorMessage)}
+          />
+        ) : null}
+        {canUseBrowserViewer ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={t('node.browserPdfViewer')}
+            aria-pressed={isBrowserMode}
+            disabled={!activePdf || Boolean(errorMessage)}
+            title={
+              isBrowserMode
+                ? t('node.switchToBuiltInPdfViewer')
+                : t('node.switchToBrowserPdfViewer')
+            }
+            className={clsx(
+              isBrowserMode &&
+                'text-info-fg bg-info-bg enabled:hover:bg-info-bg-hover',
+            )}
+            onClick={() =>
+              setViewerMode((prev) =>
+                prev === 'browser' ? 'built-in' : 'browser',
+              )
+            }
+          >
+            <Globe className="size-3.5" aria-hidden="true" />
+            {t('node.browserPdfViewerShort')}
+          </Button>
+        ) : null}
         {id || !canWrite || !canvasId ? null : (
           // Opened straight from the file browser: nothing is in the Space yet.
           // Adding a reference hands this Preview over to the new fileReference node.
@@ -549,79 +583,98 @@ export function DevicePdfPreview({
             : t('files.loading')}
         </div>
       ) : null}
-      <div
-        ref={scrollContainerRef}
-        data-pdf-scroll-viewport
-        aria-label={t('files.readOnlyPdf')}
-        className="bg-surface relative min-h-0 flex-1 overflow-x-auto overflow-y-auto p-2"
-      >
-        {activePdf && !errorMessage ? (
-          <>
-            {!docLoaded ? (
+      {isBrowserMode ? (
+        <div
+          aria-label={t('files.readOnlyPdf')}
+          className="bg-surface relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          {activePdf && !errorMessage ? (
+            pdfBlobUrl ? (
+              <iframe
+                src={pdfBlobUrl}
+                title={deviceFileName(path) || t('files.readOnlyPdf')}
+                className="bg-surface block min-h-0 w-full flex-1 border-0"
+              />
+            ) : (
               <Loading layout="overlay" variant="skeleton" />
-            ) : null}
-            {activePdfObjectUrl ? (
-              <div
-                className="mx-auto shrink-0"
-                style={{
-                  width: pageWidth > 0 ? pageWidth : undefined,
-                  minWidth: '100%',
-                }}
-              >
-                <Document
-                  key={sourceKey}
-                  file={activePdfObjectUrl}
-                  options={PDF_DOCUMENT_OPTIONS}
-                  onLoadSuccess={onDocumentLoadSuccess}
-                  onPassword={handlePassword}
-                  onLoadError={handleDocumentError}
-                  onSourceError={handleDocumentError}
-                  loading=""
-                  error=""
-                  className="flex flex-col items-center gap-2"
+            )
+          ) : null}
+        </div>
+      ) : (
+        <div
+          ref={scrollContainerRef}
+          data-pdf-scroll-viewport
+          aria-label={t('files.readOnlyPdf')}
+          className="bg-surface relative min-h-0 flex-1 overflow-x-auto overflow-y-auto p-2"
+        >
+          {activePdf && !errorMessage ? (
+            <>
+              {!docLoaded ? (
+                <Loading layout="overlay" variant="skeleton" />
+              ) : null}
+              {pdfBlobUrl ? (
+                <div
+                  className="mx-auto shrink-0"
+                  style={{
+                    width: pageWidth > 0 ? pageWidth : undefined,
+                    minWidth: '100%',
+                  }}
                 >
-                  {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
-                    <div
-                      key={`page_${index + 1}`}
-                      data-pdf-page-shell={index}
-                      className="bg-bg-default shrink-0"
-                      style={{
-                        width: pageWidth > 0 ? pageWidth : '100%',
-                        aspectRatio:
-                          pageAspectRatios.get(index) ??
-                          pageAspectRatios.get(0) ??
-                          DEFAULT_PDF_PAGE_ASPECT_RATIO,
-                      }}
-                    >
-                      {visiblePageIndexes.has(index) ||
-                      retainedPageIndexes.has(index) ? (
-                        <div
-                          style={{
-                            width:
-                              renderedWidth > 0 ? renderedWidth : undefined,
-                            transformOrigin: 'top left',
-                            transform: `scale(${scaleFactor})`,
-                          }}
-                        >
-                          <PDFPageWithOverlay
-                            pageNumber={index + 1}
-                            pageIndex={index}
-                            pageWidth={
-                              renderedWidth > 0 ? renderedWidth : undefined
-                            }
-                            selectionScale={scaleFactor}
-                            onAspectRatioResolved={handleAspectRatioResolved}
-                          />
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </Document>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-      </div>
+                  <Document
+                    key={sourceKey}
+                    file={pdfBlobUrl}
+                    options={PDF_DOCUMENT_OPTIONS}
+                    onLoadSuccess={onDocumentLoadSuccess}
+                    onPassword={handlePassword}
+                    onLoadError={handleDocumentError}
+                    onSourceError={handleDocumentError}
+                    loading=""
+                    error=""
+                    className="flex flex-col items-center gap-2"
+                  >
+                    {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
+                      <div
+                        key={`page_${index + 1}`}
+                        data-pdf-page-shell={index}
+                        className="bg-bg-default shrink-0"
+                        style={{
+                          width: pageWidth > 0 ? pageWidth : '100%',
+                          aspectRatio:
+                            pageAspectRatios.get(index) ??
+                            pageAspectRatios.get(0) ??
+                            DEFAULT_PDF_PAGE_ASPECT_RATIO,
+                        }}
+                      >
+                        {visiblePageIndexes.has(index) ||
+                        retainedPageIndexes.has(index) ? (
+                          <div
+                            style={{
+                              width:
+                                renderedWidth > 0 ? renderedWidth : undefined,
+                              transformOrigin: 'top left',
+                              transform: `scale(${scaleFactor})`,
+                            }}
+                          >
+                            <PDFPageWithOverlay
+                              pageNumber={index + 1}
+                              pageIndex={index}
+                              pageWidth={
+                                renderedWidth > 0 ? renderedWidth : undefined
+                              }
+                              selectionScale={scaleFactor}
+                              onAspectRatioResolved={handleAspectRatioResolved}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </Document>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

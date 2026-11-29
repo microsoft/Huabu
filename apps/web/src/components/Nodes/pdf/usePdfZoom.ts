@@ -27,6 +27,7 @@ export function usePdfZoom({
   source,
   viewKey,
   embedded,
+  enabled = true,
   naturalWidth,
   aspectRatio,
 }: {
@@ -35,10 +36,11 @@ export function usePdfZoom({
   source: string;
   viewKey: string | undefined;
   embedded: boolean;
+  enabled?: boolean;
   naturalWidth: number;
   aspectRatio: number;
 }) {
-  const memoryKey = embedded ? undefined : viewKey;
+  const memoryKey = embedded || !enabled ? undefined : viewKey;
   const [zoom, setZoom] = useState(() => {
     const saved = readPdfPreviewView(memoryKey);
     return {
@@ -74,6 +76,7 @@ export function usePdfZoom({
   );
 
   useEffect(() => {
+    if (!enabled) return;
     const viewport = containerRef.current;
     if (!viewport) return;
     const observer = new ResizeObserver(([entry]) => {
@@ -83,7 +86,7 @@ export function usePdfZoom({
     });
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, [containerRef]);
+  }, [containerRef, enabled]);
 
   const mode = embedded ? 'width' : zoom.mode;
   const scale =
@@ -232,7 +235,7 @@ export function usePdfZoom({
 
   useEffect(() => {
     const viewport = containerRef.current;
-    if (embedded || !viewport) return;
+    if (embedded || !enabled || !viewport) return;
     const onWheel = (event: WheelEvent) => {
       // Chromium sends trackpad pinch as Ctrl+wheel, including on macOS.
       if (!event.ctrlKey || pageWidth <= 0) return;
@@ -258,6 +261,7 @@ export function usePdfZoom({
     captureAnchor,
     containerRef,
     embedded,
+    enabled,
     memoryKey,
     pageWidth,
     scale,
@@ -269,7 +273,12 @@ export function usePdfZoom({
     const viewport = containerRef.current;
     if (!viewport || !memoryKey || size.width <= 0) return;
     const remember = () => {
-      if (viewport.closest('[data-preview-active="false"]')) return;
+      if (
+        !viewport.isConnected ||
+        viewport.closest('[data-preview-active="false"]')
+      ) {
+        return;
+      }
       rememberPdfPreviewView(memoryKey, {
         source,
         mode: zoom.mode,
