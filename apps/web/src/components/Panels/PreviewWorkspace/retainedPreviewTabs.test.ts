@@ -74,8 +74,9 @@ describe('selectRetainedPreviewTabs', () => {
     ).toEqual(['note']);
   });
 
-  it('retains ordinary Questions but not view-only Space previews', () => {
+  it('retains ordinary Questions and file references, but not view-only Space previews', () => {
     expect(canRetainPreviewNode(node('question', 'question'))).toBe(true);
+    expect(canRetainPreviewNode(node('fileRef', 'fileReference'))).toBe(true);
     expect(canRetainPreviewNode(node('preview', 'spacePreview'))).toBe(false);
   });
 });

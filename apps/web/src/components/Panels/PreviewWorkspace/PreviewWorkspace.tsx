@@ -48,6 +48,7 @@ import { openNewChat as createWorkspaceChat } from '@/store/previewWorkspace/act
 import {
   messageListViewKey,
   nodePreviewViewKey,
+  previewTargetKey,
   reconcilePreviewScrollTargets,
 } from '@/store/previewWorkspace/scrollMemory';
 import {
@@ -226,9 +227,9 @@ export function PreviewWorkspace({
         if (target.kind === 'chat' || target.kind === 'conversation') {
           return messageListViewKey(target.canvasId, target.threadId);
         }
+        if (target.kind === 'file') return previewTargetKey(target);
         // Cross-origin frame scroll state is neither accessible nor retained.
-        // Neither has a node to key by, and a device file is re-read on open.
-        if (target.kind === 'url' || target.kind === 'file') return undefined;
+        if (target.kind === 'url') return undefined;
 
         const node = state.nodes.find(
           (candidate) => candidate.id === target.nodeId,

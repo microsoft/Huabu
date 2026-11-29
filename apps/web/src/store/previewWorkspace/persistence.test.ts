@@ -20,7 +20,11 @@ import {
 } from './persistence';
 import {
   messageListViewKey,
+  previewTargetKey,
+  readPdfPreviewView,
+  reconcilePreviewScrollTargets,
   rememberMessageListScrollPosition,
+  rememberPdfPreviewView,
   restoreMessageListScrollPosition,
 } from './scrollMemory';
 
@@ -427,7 +431,26 @@ describe('canvas index', () => {
     writeWorkspace('c1', sampleWorkspace());
     writeWorkspace('c2', sampleWorkspace());
     const viewKey = messageListViewKey('c1', 'thread-1');
+    const fileTarget: PreviewTarget = {
+      kind: 'file',
+      canvasId: 'c1',
+      agentletId: 'dev-1',
+      path: '/docs/paper.pdf',
+    };
+    const fileKey = previewTargetKey(fileTarget);
     rememberMessageListScrollPosition(viewKey, 100);
+    reconcilePreviewScrollTargets('c1', [
+      { target: fileTarget, viewKey: fileKey },
+    ]);
+    rememberPdfPreviewView(fileKey, {
+      source: 'dev-1\0/docs/paper.pdf\0v1',
+      mode: 'width',
+      scale: 1.25,
+      scrollLeft: 0,
+      naturalWidth: 612,
+      aspectRatio: 612 / 792,
+    });
+    expect(readPdfPreviewView(fileKey)).toBeDefined();
 
     deleteWorkspace('c1');
 
@@ -436,6 +459,7 @@ describe('canvas index', () => {
     expect(
       restoreMessageListScrollPosition(document.createElement('div'), viewKey),
     ).toBe(false);
+    expect(readPdfPreviewView(fileKey)).toBeUndefined();
   });
 
   it('survives a corrupt index', () => {
