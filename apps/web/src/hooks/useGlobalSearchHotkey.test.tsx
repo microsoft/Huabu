@@ -22,8 +22,10 @@ let root: Root;
 
 function SearchHotkeyProbe({
   scope,
+  pdfViewerMode,
 }: {
   scope: 'canvas' | 'node';
+  pdfViewerMode?: 'built-in' | 'browser';
 }): React.JSX.Element {
   useGlobalSearchHotkey();
   return (
@@ -31,19 +33,21 @@ function SearchHotkeyProbe({
       data-search-scope={scope}
       data-search-node-id={scope === 'node' ? 'pdf-1' : undefined}
       tabIndex={-1}
-    />
+    >
+      {pdfViewerMode ? <div data-pdf-viewer-mode={pdfViewerMode} /> : null}
+    </div>
   );
 }
 
-function pressFind(): void {
-  window.dispatchEvent(
-    new KeyboardEvent('keydown', {
-      key: 'f',
-      bubbles: true,
-      cancelable: true,
-      ...(isMac ? { metaKey: true } : { ctrlKey: true }),
-    }),
-  );
+function pressFind(): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', {
+    key: 'f',
+    bubbles: true,
+    cancelable: true,
+    ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+  });
+  window.dispatchEvent(event);
+  return event;
 }
 
 beforeEach(() => {
@@ -105,5 +109,22 @@ describe('useGlobalSearchHotkey search layers', () => {
       query: 'pdf query',
       isOpen: true,
     });
+  });
+
+  it('lets native browser Find pass through when a PDF preview is in browser viewer mode', () => {
+    act(() =>
+      root.render(<SearchHotkeyProbe scope="node" pdfViewerMode="browser" />),
+    );
+    const target = container.querySelector<HTMLElement>('[data-search-scope]');
+    target?.focus();
+
+    let dispatched: KeyboardEvent | undefined;
+    act(() => {
+      dispatched = pressFind();
+    });
+
+    expect(dispatched?.defaultPrevented).toBe(false);
+    expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    expect(useSearchStore.getState().scope).toBeNull();
   });
 });
