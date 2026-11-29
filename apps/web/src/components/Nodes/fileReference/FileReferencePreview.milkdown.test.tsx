@@ -8,6 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import '@/i18n';
+import { clearDeviceFileCache } from '@/api/deviceFileCache';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
@@ -27,6 +28,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDeviceFileCache();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.append(host);

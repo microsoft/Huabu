@@ -1,11 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act, type ReactNode } from 'react';
+import { Activity, act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
+import { clearDeviceFileCache } from '@/api/deviceFileCache';
 import useCanvasStore from '@/store/canvasStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
@@ -96,6 +97,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDeviceFileCache();
   mocks.documentProps = null;
   mocks.pageProps = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -412,5 +414,105 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       mocks.documentProps?.file,
     );
     expect(mocks.triggerDownload.mock.calls[0]?.[1]).toBe('attention.pdf');
+  });
+
+  it('retains the PDF Blob across Activity hide/show and cold remounts without re-fetching, and invalidates on Refresh or encryption error', async () => {
+    const updatedPdfBytes = new Uint8Array([
+      0x25, 0x50, 0x44, 0x46, 0x2d, 0x32, 0x2e, 0x30,
+    ]);
+    mocks.loadPdf
+      .mockResolvedValueOnce({
+        bytes: samplePdfBytes,
+        size: samplePdfBytes.length,
+        contentVersion: 'v1'.repeat(32),
+        path: '/papers/cached.pdf',
+      })
+      .mockResolvedValueOnce({
+        bytes: updatedPdfBytes,
+        size: updatedPdfBytes.length,
+        contentVersion: 'v2'.repeat(32),
+        path: '/papers/cached.pdf',
+      })
+      .mockResolvedValueOnce({
+        bytes: samplePdfBytes,
+        size: samplePdfBytes.length,
+        contentVersion: 'v3'.repeat(32),
+        path: '/papers/cached.pdf',
+      });
+
+    const ref = { agentletId: 'dev-linux', path: '/papers/cached.pdf' };
+
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <FileReferencePreview data={{ fileReference: ref }} />
+        </Activity>,
+      );
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull(),
+    );
+    const firstBlob = mocks.documentProps?.file;
+    expect(firstBlob).toBeInstanceOf(Blob);
+    expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+
+    // Warm tab switch (Activity visible -> hidden -> visible) must not re-fetch.
+    await act(async () => {
+      root.render(
+        <Activity mode="hidden">
+          <FileReferencePreview data={{ fileReference: ref }} />
+        </Activity>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <FileReferencePreview data={{ fileReference: ref }} />
+        </Activity>,
+      );
+    });
+    expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+    expect(mocks.documentProps?.file).toBe(firstBlob);
+
+    // Cold unmount + remount as a Space fileReference node hits cache synchronously.
+    await act(async () => {
+      root.render(null);
+    });
+    await act(async () => {
+      root.render(
+        <FileReferencePreview id="space-node" data={{ fileReference: ref }} />,
+      );
+    });
+    expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+    expect(mocks.documentProps?.file).toBe(firstBlob);
+
+    // Manual Refresh invalidates cache and loads updated bytes from disk.
+    const refreshButton = [...host.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === 'files.refresh',
+    );
+    await act(async () => {
+      refreshButton?.click();
+    });
+    await vi.waitFor(() => expect(mocks.loadPdf).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(mocks.documentProps?.file).not.toBe(firstBlob),
+    );
+
+    // Encrypted PDF detected during react-pdf parsing evicts the cached Blob.
+    await act(async () => {
+      mocks.documentProps?.onPassword?.(vi.fn(), 1);
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'files.pdfEncrypted',
+    );
+    await act(async () => {
+      root.render(null);
+    });
+    await act(async () => {
+      root.render(
+        <FileReferencePreview id="space-node" data={{ fileReference: ref }} />,
+      );
+    });
+    await vi.waitFor(() => expect(mocks.loadPdf).toHaveBeenCalledTimes(3));
   });
 });

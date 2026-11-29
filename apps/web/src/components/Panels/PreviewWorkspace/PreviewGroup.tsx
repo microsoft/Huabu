@@ -157,9 +157,13 @@ export function PreviewGroup({
       group.tabIds.flatMap((tabId) => {
         const tab = workspace.tabs[tabId];
         if (!tab) return [];
-        if (tab.target.kind === 'chat' || tab.target.kind === 'conversation')
+        if (
+          tab.target.kind === 'chat' ||
+          tab.target.kind === 'conversation' ||
+          tab.target.kind === 'file'
+        )
           return [tabId];
-        if (tab.target.kind === 'url' || tab.target.kind === 'file') return [];
+        if (tab.target.kind === 'url') return [];
         const nodeId = tab.target.nodeId;
         const node = state.nodes.find((candidate) => candidate.id === nodeId);
         return node && canRetainPreviewNode(node) ? [tabId] : [];

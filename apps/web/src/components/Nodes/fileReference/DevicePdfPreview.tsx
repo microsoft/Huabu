@@ -18,6 +18,12 @@ import {
   MAX_DEVICE_PDF_BYTES,
   type DevicePdfErrorKind,
 } from '@/api/device-files';
+import {
+  getCachedDevicePdfFile,
+  getDeviceFileCacheEpoch,
+  invalidateCachedDeviceFile,
+  setCachedDevicePdfFile,
+} from '@/api/deviceFileCache';
 import { Button } from '@/components/Common/Button';
 import { Loading } from '@/components/Common/Loading';
 import {
@@ -72,7 +78,12 @@ export function DevicePdfPreview({
   const canvasId = useCanvasStore((state) => state.canvasId);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
 
-  const [refresh, setRefresh] = useState(0);
+  const [refreshState, setRefreshState] = useState<{
+    identity: string;
+    count: number;
+  }>({ identity: fileIdentity, count: 0 });
+  const refresh =
+    refreshState.identity === fileIdentity ? refreshState.count : 0;
   const [pending, setPending] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -82,10 +93,26 @@ export function DevicePdfPreview({
   } | null>(null);
   const [loadedPdf, setLoadedPdf] = useState<{
     identity: string;
+    refresh: number;
     blob: Blob;
     contentVersion: string;
     size: number;
-  } | null>(null);
+    path: string;
+  } | null>(() => {
+    const cached = getCachedDevicePdfFile(agentletId, path);
+    return cached
+      ? {
+          identity: fileIdentity,
+          refresh: 0,
+          blob: cached.blob,
+          contentVersion: cached.contentVersion,
+          size: cached.size,
+          path: cached.path,
+        }
+      : null;
+  });
+  const loadedPdfRef = useRef(loadedPdf);
+  loadedPdfRef.current = loadedPdf;
   const [errorState, setErrorState] = useState<{
     identity: string;
     kind: PdfViewerErrorKind;
@@ -110,7 +137,7 @@ export function DevicePdfPreview({
   const activePdf = loadedPdf?.identity === fileIdentity ? loadedPdf : null;
   const activeError = errorState?.identity === fileIdentity ? errorState : null;
   const sourceKey = activePdf
-    ? `${fileIdentity}\0${activePdf.contentVersion}\0${refresh}`
+    ? `${fileIdentity}\0${activePdf.contentVersion}`
     : fileIdentity;
 
   const {
@@ -196,6 +223,45 @@ export function DevicePdfPreview({
   useEffect(() => {
     const current = ++generation.current;
     const abort = new AbortController();
+    const cleanup = () => {
+      generation.current = current + 1;
+      abort.abort();
+    };
+    const currentLoaded = loadedPdfRef.current;
+    if (
+      currentLoaded?.identity === fileIdentity &&
+      currentLoaded.refresh === refresh
+    ) {
+      if (!getCachedDevicePdfFile(agentletId, path)) {
+        setCachedDevicePdfFile(agentletId, path, {
+          blob: currentLoaded.blob,
+          size: currentLoaded.size,
+          contentVersion: currentLoaded.contentVersion,
+          path: currentLoaded.path,
+        });
+      }
+      setPending(false);
+      setProgress(null);
+      return cleanup;
+    }
+    if (refresh === 0) {
+      const cached = getCachedDevicePdfFile(agentletId, path);
+      if (cached) {
+        setErrorState(null);
+        setProgress(null);
+        setPending(false);
+        setLoadedPdf({
+          identity: fileIdentity,
+          refresh: 0,
+          blob: cached.blob,
+          contentVersion: cached.contentVersion,
+          size: cached.size,
+          path: cached.path,
+        });
+        return cleanup;
+      }
+    }
+    const cacheEpoch = getDeviceFileCacheEpoch();
     setLoadedPdf(null);
     setErrorState(null);
     setProgress(null);
@@ -212,11 +278,24 @@ export function DevicePdfPreview({
       .then((value) => {
         if (current !== generation.current || abort.signal.aborted) return;
         const blob = new Blob([value.bytes], { type: 'application/pdf' });
+        setCachedDevicePdfFile(
+          agentletId,
+          path,
+          {
+            blob,
+            size: value.size,
+            contentVersion: value.contentVersion,
+            path: value.path,
+          },
+          cacheEpoch,
+        );
         setLoadedPdf({
           identity: fileIdentity,
+          refresh,
           blob,
           contentVersion: value.contentVersion,
           size: value.size,
+          path: value.path,
         });
       })
       .catch((failure: unknown) => {
@@ -242,10 +321,7 @@ export function DevicePdfPreview({
         }
       });
 
-    return () => {
-      generation.current = current + 1;
-      abort.abort();
-    };
+    return cleanup;
   }, [agentletId, fileIdentity, path, refresh]);
 
   const handleAspectRatioResolved = useCallback(
@@ -276,11 +352,19 @@ export function DevicePdfPreview({
   );
 
   const handlePassword = useCallback(() => {
+    invalidateCachedDeviceFile(agentletId, path);
     setErrorState({ identity: fileIdentity, kind: 'encrypted' });
-  }, [fileIdentity]);
+  }, [agentletId, fileIdentity, path]);
 
   const handleDocumentError = useCallback(
     (error?: Error) => {
+      if (
+        error?.name === 'AbortException' ||
+        /Transport destroyed|Worker was destroyed/i.test(error?.message ?? '')
+      ) {
+        return;
+      }
+      invalidateCachedDeviceFile(agentletId, path);
       const isPasswordError =
         error?.name === 'PasswordException' ||
         /password/i.test(error?.message ?? '');
@@ -290,7 +374,7 @@ export function DevicePdfPreview({
         detail: error?.message,
       });
     },
-    [fileIdentity],
+    [agentletId, fileIdentity, path],
   );
 
   const errorMessage = useMemo(() => {
@@ -404,8 +488,13 @@ export function DevicePdfPreview({
           variant="ghost"
           disabled={pending}
           onClick={() => {
+            invalidateCachedDeviceFile(agentletId, path);
             setDownloadError(null);
-            setRefresh((value) => value + 1);
+            setRefreshState((previous) => ({
+              identity: fileIdentity,
+              count:
+                (previous.identity === fileIdentity ? previous.count : 0) + 1,
+            }));
           }}
         >
           {t('files.refresh')}

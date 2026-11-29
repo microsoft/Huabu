@@ -1,11 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act } from 'react';
+import { Activity, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
+import { clearDeviceFileCache } from '@/api/deviceFileCache';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
@@ -67,6 +68,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDeviceFileCache();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.append(host);
@@ -370,5 +372,131 @@ it('downloads the full original file from the preview toolbar via fs-read-bytes 
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
       'files.downloadTooLarge:32',
     ),
+  );
+});
+
+it('preserves Source mode and loaded content across Activity hide/show without refetching, and re-reads on manual Refresh', async () => {
+  mocks.read
+    .mockResolvedValueOnce({
+      ...result('# Initial Markdown'),
+      path: '/README.md',
+      nextCursor: undefined,
+    })
+    .mockResolvedValueOnce({
+      ...result('# Updated Markdown'),
+      path: '/README.md',
+      nextCursor: undefined,
+    });
+
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(host.querySelector('article')?.textContent).toBe(
+        '# Initial Markdown',
+      ),
+    );
+  });
+  await act(async () => button('files.source').click());
+  expect(host.querySelector('pre')?.textContent).toBe('# Initial Markdown');
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+
+  await act(async () =>
+    root.render(
+      <Activity mode="hidden">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+
+  // Source mode and loaded content remain intact with zero extra RPCs.
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('article')).toBeNull();
+  expect(host.querySelector('pre')?.textContent).toBe('# Initial Markdown');
+
+  await act(async () => button('files.refresh').click());
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(host.querySelector('pre')?.textContent).toBe('# Updated Markdown'),
+    );
+  });
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it('hydrates expanded Read more content from the in-memory cache across cold remounts without caching errors', async () => {
+  mocks.read.mockResolvedValueOnce(result('chunk-1\n')).mockResolvedValueOnce({
+    ...result('chunk-2'),
+    nextCursor: undefined,
+  });
+
+  await open();
+  await act(async () => button('files.readMore').click());
+  expect(host.querySelector('pre')?.textContent).toBe('chunk-1\nchunk-2');
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+
+  // Cold unmount (e.g., 3+ tab eviction or Add to Space handoff) then remount:
+  await act(async () => root.render(null));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        id="promoted-node"
+        data={{ fileReference: reference }}
+      />,
+    ),
+  );
+  expect(host.querySelector('pre')?.textContent).toBe('chunk-1\nchunk-2');
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+
+  // Failed reads on another file must never be cached.
+  mocks.read
+    .mockRejectedValueOnce(new Error('Device offline'))
+    .mockResolvedValueOnce({
+      ...result('recovered'),
+      path: '/offline.ts',
+      nextCursor: undefined,
+    });
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        data={{ fileReference: { ...reference, path: '/offline.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Device offline',
+    ),
+  );
+  await act(async () => root.render(null));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        data={{ fileReference: { ...reference, path: '/offline.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('pre')?.textContent).toBe('recovered'),
   );
 });

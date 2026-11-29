@@ -313,7 +313,12 @@ export function forgetPreviewScrollCanvas(canvasId: string): void {
     removeReference(registration.viewKey);
   }
 
-  const viewKeyPrefixes = [`chat:${canvasId}:`, `node:${canvasId}:`];
+  const fileTargetPrefix = `${JSON.stringify(['file', canvasId]).slice(0, -1)},`;
+  const viewKeyPrefixes = [
+    `chat:${canvasId}:`,
+    `node:${canvasId}:`,
+    fileTargetPrefix,
+  ];
   for (const viewKey of scrollPositionByViewKey.keys()) {
     if (viewKeyPrefixes.some((prefix) => viewKey.startsWith(prefix))) {
       removedViewKeys.add(viewKey);

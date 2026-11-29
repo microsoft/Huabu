@@ -14,6 +14,7 @@ const RETAINABLE_NODE_TYPES = new Set([
   'pdf',
   'office',
   'question',
+  'fileReference',
 ]);
 
 export function canRetainPreviewNode(node: Node): boolean {
