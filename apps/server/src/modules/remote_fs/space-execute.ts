@@ -21,7 +21,11 @@ import {
   readStoredOutcome,
   replayedOutput,
 } from '../canvas/execute-outcome.js';
-import { placementReportOf } from '../canvas/execute-placement.js';
+import {
+  placementOf,
+  withPlacedSizes,
+  type Placement,
+} from '../canvas/execute-placement.js';
 import { space } from '../storage/index.js';
 import { normalizeSaveKey, type SaveKey } from '../storage/ports/save.js';
 
@@ -150,14 +154,25 @@ export async function executeRfsCommands(
       : {}),
     issueBasis: true,
   });
-  return {
-    ...projectRfsExecuteResponse(output, runId),
+  return withPlacement(
+    projectRfsExecuteResponse(output, runId),
     // Read from the Space as it is now, so a repeated request is told where
     // its nodes stand today rather than where the first call left them.
-    ...(await placementReportOf(canvasId, outcomeOf(output, true), {
+    await placementOf(canvasId, outcomeOf(output, true), {
       wait: !output.replayed,
       settle: !output.replayed,
-    })),
+    }),
+  );
+}
+
+function withPlacement(
+  response: RfsExecuteResponse,
+  placement: Placement,
+): RfsExecuteResponse {
+  return {
+    ...response,
+    results: withPlacedSizes(response.results, placement),
+    ...placement.report,
   };
 }
 
@@ -193,13 +208,10 @@ export async function lookupRfsExecuteResponse(
     );
   }
   try {
-    return {
-      ...projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
-      ...(await placementReportOf(canvasId, outcome, {
-        wait: false,
-        settle: false,
-      })),
-    };
+    return withPlacement(
+      projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
+      await placementOf(canvasId, outcome, { wait: false, settle: false }),
+    );
   } catch (error) {
     throw new NotAnRfsExecuteResultError(key.operationId, error);
   }

@@ -29,7 +29,7 @@ import { getCanvasStore, resetStorageCache, space } from '../storage/index.js';
 import { setWorkspacePath } from '../workspace.js';
 
 import type { CanvasNodeId } from '@huabu/shared';
-import type { CanvasNode } from '@huabu/shared/canvas-engine';
+import type { CanvasNode, Delta } from '@huabu/shared/canvas-engine';
 
 const CANVAS = 'canvas-placement';
 let tmp: string;
@@ -258,6 +258,40 @@ describe('placement report and content-driven heights', () => {
     const note = await storedNode(nodeId);
     expect(note.data.heightMode).toBe('fixed');
     expect(note.style).toMatchObject({ width: 400, height: 300 });
+    // The response states the height the Note ended up with.
+    expect(response.results[0]?.nodes?.[0]).toMatchObject({
+      width: 400,
+      height: 300,
+    });
+  });
+
+  it('states the height a page measured while the request waited', async () => {
+    // A page: measures every Note it is told was created.
+    const leave = subscribeCanvasUpdates(CANVAS, (event) => {
+      if (event.type !== 'update') return;
+      for (const delta of event.data.deltas as Delta[]) {
+        if (delta.type === 'INSERT_NODE') void measure(delta.node.id, 600);
+      }
+    });
+    try {
+      const { nodeId, response } = await createNote(
+        'Plan',
+        { x: 0, y: 0 },
+        { width: 400, height: 'auto' },
+      );
+
+      const stored = getLayoutNodeSize(await storedNode(nodeId));
+      expect(stored.h).toBeGreaterThan(500);
+      expect(response.results[0]?.nodes?.[0]).toMatchObject({
+        width: 400,
+        height: stored.h,
+      });
+      expect(response.fixedHeight).toBeUndefined();
+      expect(response.unmeasured).toBeUndefined();
+      expect((await storedNode(nodeId)).data.heightMode).toBe('auto');
+    } finally {
+      leave();
+    }
   });
 
   it('reports overlaps with the fixed height the Note ends up with', async () => {
@@ -427,6 +461,12 @@ describe('placement report and Text nodes no page measured', () => {
     const box = estimateNodeTextBox(hydrated);
     expect(box?.height).toBeGreaterThan(300);
     expect(getLayoutNodeSize(text)).toEqual({ w: box?.width, h: box?.height });
+    // One size in the response: the estimate, not the placeholder the write
+    // recorded.
+    expect(response.results[0]?.nodes?.[0]).toMatchObject({
+      width: box?.width,
+      height: box?.height,
+    });
     // A footprint, not a measurement: a page that renders it still reports.
     expect(text.data.measuredSize).toMatchObject({
       measuredFor: estimatedSizeKey(hydrated),

@@ -31,7 +31,10 @@ import { prepareAgentCanvasCommands } from '../../../canvas/agent-command-prepar
 import { executeOnServer } from '../../../canvas/canvas-executor.js';
 import { CanvasNotFoundError } from '../../../canvas/canvas-executor.js';
 import { outcomeOf } from '../../../canvas/execute-outcome.js';
-import { placementReportOf } from '../../../canvas/execute-placement.js';
+import {
+  placementOf,
+  withPlacedSizes,
+} from '../../../canvas/execute-placement.js';
 
 import type {
   BuiltInAgentOperationCommand,
@@ -119,7 +122,7 @@ export async function handleCanvasCommands(
       ...(opts?.threadId ? { computeChanges: true } : {}),
     });
 
-    const placement = await placementReportOf(
+    const placement = await placementOf(
       args.canvasId,
       outcomeOf(result, false),
     );
@@ -134,14 +137,14 @@ export async function handleCanvasCommands(
       // web can render the per-message command list.
       commands: result.commands,
       deltas: result.deltas,
-      results: result.results,
+      results: withPlacedSizes(result.results, placement),
       ...(result.conflicts && result.conflicts.length > 0
         ? {
             conflicts: result.conflicts,
             conflictHint: buildConflictHint(result.conflicts),
           }
         : {}),
-      ...placement,
+      ...placement.report,
       pendingEffects: {
         mutatedNodes: result.pendingEffects.mutatedNodes,
         deletedNodeIds: result.pendingEffects.deletedNodeIds,

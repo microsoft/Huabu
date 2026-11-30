@@ -37,6 +37,7 @@ import {
   estimatedSizeKey,
   getHeightPolicy,
   getNodeDefaultSize,
+  getNodeSize,
   measuredSizeKey,
   pdfNoteIds,
   resolveHeightMode,
@@ -282,10 +283,31 @@ export async function placementReport(
   placedNodeIds: readonly string[] | undefined,
   options: PlacementReportOptions = {},
 ): Promise<PlacementReport> {
-  if (!placedNodeIds || placedNodeIds.length === 0) return {};
+  return (await readPlacement(canvasId, placedNodeIds, options)).report;
+}
+
+/** A placement report, with the boxes the placed nodes have now. */
+export interface Placement {
+  report: PlacementReport;
+  /**
+   * Current box of each placed node that has one. A request's per-command
+   * results state sizes as the write left them; these are the sizes after
+   * measuring or settling, which is what the report was computed from.
+   */
+  sizes: ReadonlyMap<string, { width: number; height: number }>;
+}
+
+const NO_PLACEMENT: Placement = { report: {}, sizes: new Map() };
+
+async function readPlacement(
+  canvasId: string,
+  placedNodeIds: readonly string[] | undefined,
+  options: PlacementReportOptions,
+): Promise<Placement> {
+  if (!placedNodeIds || placedNodeIds.length === 0) return NO_PLACEMENT;
   const handle = space(canvasId);
   let canvas = await handle.read();
-  if (!canvas) return {};
+  if (!canvas) return NO_PLACEMENT;
   const placed = new Set(placedNodeIds);
 
   let awaited = await awaitedMeasurements(canvasId, nodesOf(canvas), placed);
@@ -299,7 +321,7 @@ export async function placementReport(
     while (awaited.length > 0 && Date.now() < deadline) {
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       const next = await handle.read();
-      if (!next) return {};
+      if (!next) return NO_PLACEMENT;
       canvas = next;
       const byId = new Map(nodesOf(canvas).map((node) => [node.id, node]));
       awaited = awaited.filter(
@@ -316,7 +338,7 @@ export async function placementReport(
   );
   if (settled.wrote) {
     const next = await handle.read();
-    if (!next) return {};
+    if (!next) return NO_PLACEMENT;
     canvas = next;
   }
 
@@ -341,33 +363,43 @@ export async function placementReport(
     return label ? { ...entry, label } : entry;
   };
 
+  const sizes = new Map<string, { width: number; height: number }>();
+  for (const node of nodes) {
+    if (!placed.has(node.id)) continue;
+    const size = getNodeSize(node);
+    if (size.width > 0 && size.height > 0) sizes.set(node.id, size);
+  }
+
   return {
-    ...(report.overlaps.length > 0
-      ? {
-          overlaps: report.overlaps.map((entry) => ({
-            ...labelled(entry),
-            overlaps: entry.overlaps.map(labelled),
-          })),
-        }
-      : {}),
-    ...(report.truncated ? { overlapsTruncated: true as const } : {}),
-    ...(settled.estimated.length > 0 ? { estimated: settled.estimated } : {}),
-    ...(settled.fixedHeight.length > 0
-      ? { fixedHeight: settled.fixedHeight }
-      : {}),
-    ...(settled.unmeasured.length > 0
-      ? { unmeasured: settled.unmeasured }
-      : {}),
+    sizes,
+    report: {
+      ...(report.overlaps.length > 0
+        ? {
+            overlaps: report.overlaps.map((entry) => ({
+              ...labelled(entry),
+              overlaps: entry.overlaps.map(labelled),
+            })),
+          }
+        : {}),
+      ...(report.truncated ? { overlapsTruncated: true as const } : {}),
+      ...(settled.estimated.length > 0 ? { estimated: settled.estimated } : {}),
+      ...(settled.fixedHeight.length > 0
+        ? { fixedHeight: settled.fixedHeight }
+        : {}),
+      ...(settled.unmeasured.length > 0
+        ? { unmeasured: settled.unmeasured }
+        : {}),
+    },
   };
 }
 
-/** The report for the request `outcome` records. */
-export function placementReportOf(
+/** The placement of the nodes the request `outcome` records placed. */
+export function placementOf(
   canvasId: string,
   outcome: Pick<ExecuteOutcome, 'placedNodeIds' | 'results'>,
   options: Omit<PlacementReportOptions, 'createdNodeIds'> = {},
-): Promise<PlacementReport> {
-  return placementReport(canvasId, outcome.placedNodeIds, {
+): Promise<Placement> {
+  return readPlacement(canvasId, outcome.placedNodeIds, {
     ...options,
     createdNodeIds: outcome.results.flatMap((result) =>
       result.type === 'CREATE_NODES'
@@ -375,4 +407,27 @@ export function placementReportOf(
         : [],
     ),
   });
+}
+
+/**
+ * Per-command results with the sizes of `placement` in place of the ones the
+ * write recorded, so a response states one size for a node, the one its
+ * report was computed from.
+ */
+export function withPlacedSizes<
+  R extends {
+    nodes?: Array<{ nodeId: string; width: number; height: number }>;
+  },
+>(results: readonly R[], placement: Placement): R[] {
+  return results.map((result) =>
+    result.nodes
+      ? {
+          ...result,
+          nodes: result.nodes.map((node) => ({
+            ...node,
+            ...placement.sizes.get(node.nodeId),
+          })),
+        }
+      : result,
+  );
 }
