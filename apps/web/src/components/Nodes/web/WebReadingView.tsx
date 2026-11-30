@@ -24,7 +24,6 @@ interface WebReadingViewProps {
   src: string;
   interactive: boolean;
   isInteractiveView: boolean;
-  zoom: number;
   /** Whether the Server has extracted this page's text yet. */
   hasContent: boolean;
   /** Shown for another site's page that has no reader view. */
@@ -41,6 +40,9 @@ interface WebReadingViewProps {
  *
  * A page stored in the Space (an Agent's, or an upload) is shown live, and
  * reuses the expanded preview's capability bridge.
+ *
+ * Either is laid out at the node's authored size and scales with the Canvas
+ * like any other node, so its layout never changes while zooming.
  */
 export function WebReadingView({
   nodeId,
@@ -48,7 +50,6 @@ export function WebReadingView({
   src,
   interactive,
   isInteractiveView,
-  zoom,
   hasContent,
   fallback,
 }: WebReadingViewProps) {
@@ -134,12 +135,6 @@ export function WebReadingView({
     <div
       className="bg-surface flex h-full min-h-0 w-full flex-col"
       data-web-reading
-      style={{
-        width: `${zoom * 100}%`,
-        height: `${zoom * 100}%`,
-        transform: `scale(${1 / zoom})`,
-        transformOrigin: 'top left',
-      }}
     >
       <div className="relative min-h-0 flex-1">
         {remoteHref && reader ? (

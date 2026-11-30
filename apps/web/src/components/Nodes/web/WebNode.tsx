@@ -50,7 +50,7 @@ export const WebNode = memo(
   ({ id, data, selected, width, height }: NodeProps<WebNodeType>) => {
     const { t } = useTranslation();
     const cardSize = usePreviewCardSize(id, 'web', width, height);
-    const presentation = useNodePresentation(id, 'web', 'reading');
+    const presentation = useNodePresentation(id, 'web', 'none');
     const isMinimalLOD = presentation.mode === 'minimal';
     const canvasId = useCanvasStore((s) => s.canvasId);
     const ingestion = useCanvasStore((state) => state.ingestionByNodeId[id]);
@@ -278,7 +278,6 @@ export const WebNode = memo(
             src={src}
             interactive={presentation.isSoleSelected}
             isInteractiveView={isInteractiveView}
-            zoom={presentation.zoom}
             hasContent={
               typeof data.content === 'string' && data.content.length > 0
             }
