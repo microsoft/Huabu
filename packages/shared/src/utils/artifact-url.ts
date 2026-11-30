@@ -13,6 +13,13 @@
  * where `<key>` is `<artifactId><ext>` (the on-disk filename).
  */
 
+import {
+  fromMarkdown,
+  type Extension as FromMarkdownExtension,
+} from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
+import { gfm } from 'micromark-extension-gfm';
+
 /**
  * Regex capturing `(canvasId, key)` from a canvas-scoped artifact URL.
  * Matches both relative paths and absolute URLs that embed the same path.
@@ -108,13 +115,11 @@ export function parseArtifactRef(
   return { canvasId: null, key: value };
 }
 
-/**
- * Markdown image syntax, splitting the leading `![alt](` from the link
- * destination so the destination alone can be rewritten in place.
- * The destination is either `<…>`-wrapped or a bare run of characters;
- * any trailing title and the closing paren are left untouched.
- */
-const MARKDOWN_IMAGE_REGEX = /(!\[[^\]]*\]\(\s*)(<[^<>]*>|[^\s()]+)/g;
+interface MarkdownImageDestinationSpan {
+  start: number;
+  end: number;
+  destination: string;
+}
 
 /** Strip the optional `<…>` wrapper from a Markdown link destination. */
 function unwrapDestination(destination: string): string {
@@ -124,15 +129,78 @@ function unwrapDestination(destination: string): string {
 }
 
 /**
+ * Locate raw destination slices (`[start, end)`) for real CommonMark/GFM
+ * inline `image` nodes, skipping code spans, fenced/indented code blocks,
+ * escaped `!\[`, links, and reference-style images.
+ */
+function findMarkdownImageDestinations(
+  markdown: string,
+): MarkdownImageDestinationSpan[] {
+  if (!markdown || !markdown.includes('![')) return [];
+
+  const destinationByNode = new WeakMap<
+    object,
+    { start: number; end: number }
+  >();
+  const captureDestinationSpan: FromMarkdownExtension = {
+    exit: {
+      resourceDestination(token) {
+        const current = this.stack[this.stack.length - 1];
+        if (current) {
+          destinationByNode.set(current, {
+            start: token.start.offset,
+            end: token.end.offset,
+          });
+        }
+      },
+    },
+  };
+
+  const tree = fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown(), captureDestinationSpan],
+  });
+
+  const spans: MarkdownImageDestinationSpan[] = [];
+  const visit = (node: { type: string; children?: unknown[] }): void => {
+    if (node.type === 'image') {
+      const range = destinationByNode.get(node);
+      if (range && range.end > range.start) {
+        const destination = unwrapDestination(
+          markdown.slice(range.start, range.end),
+        );
+        if (destination) {
+          spans.push({
+            start: range.start,
+            end: range.end,
+            destination,
+          });
+        }
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        if (child && typeof child === 'object' && 'type' in child) {
+          visit(child as { type: string; children?: unknown[] });
+        }
+      }
+    }
+  };
+  visit(tree as { type: string; children?: unknown[] });
+  spans.sort((a, b) => a.start - b.start);
+  return spans;
+}
+
+/**
  * Collect the distinct artifact references embedded in a Markdown body,
  * in their raw (unwrapped) source form. External and inline images are
  * skipped — see `parseArtifactRef`.
  */
 export function collectMarkdownArtifactRefs(markdown: string): string[] {
-  if (!markdown) return [];
+  const spans = findMarkdownImageDestinations(markdown);
+  if (spans.length === 0) return [];
   const refs = new Set<string>();
-  for (const match of markdown.matchAll(MARKDOWN_IMAGE_REGEX)) {
-    const destination = unwrapDestination(match[2] ?? '');
+  for (const { destination } of spans) {
     if (parseArtifactRef(destination)) refs.add(destination);
   }
   return [...refs];
@@ -143,9 +211,9 @@ export function collectMarkdownArtifactRefs(markdown: string): string[] {
  * receives the raw (unwrapped) destination and returns its replacement,
  * or `null` / `undefined` to leave it as-is.
  *
- * Only inline image syntax is covered — reference-style images
- * (`![alt][ref]`) and raw `<img>` HTML are left alone, since neither is
- * produced by the editor. The replacement is written unwrapped, so a
+ * Only real CommonMark/GFM inline `image` nodes are rewritten — code
+ * spans/blocks, reference-style images (`![alt][ref]`), and raw `<img>`
+ * HTML are left untouched. The replacement is written unwrapped, so a
  * resolver must not return a destination containing whitespace or
  * parentheses (artifact keys never do).
  */
@@ -153,12 +221,18 @@ export function rewriteMarkdownArtifactRefs(
   markdown: string,
   resolve: (ref: string) => string | null | undefined,
 ): string {
-  if (!markdown) return markdown;
-  return markdown.replace(
-    MARKDOWN_IMAGE_REGEX,
-    (whole, prefix: string, destination: string) => {
-      const next = resolve(unwrapDestination(destination));
-      return next ? `${prefix}${next}` : whole;
-    },
-  );
+  const spans = findMarkdownImageDestinations(markdown);
+  if (spans.length === 0) return markdown;
+
+  let cursor = 0;
+  let output = '';
+  for (const span of spans) {
+    if (span.start < cursor) continue;
+    const next = resolve(span.destination);
+    if (!next) continue;
+    output += markdown.slice(cursor, span.start) + next;
+    cursor = span.end;
+  }
+  if (cursor === 0) return markdown;
+  return output + markdown.slice(cursor);
 }
