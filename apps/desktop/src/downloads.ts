@@ -197,13 +197,18 @@ async function publish(from: string, to: string): Promise<boolean> {
   return true;
 }
 
-/** Whether anything, even a link to nothing, is at `filePath`. */
+/**
+ * Whether anything, even a link to nothing, is at `filePath`. Only "no such
+ * file" says it is free: any other failure leaves that unknown, and is thrown
+ * so nothing is saved over a file that may be there.
+ */
 async function occupied(filePath: string): Promise<boolean> {
   try {
     await lstat(filePath);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') return false;
+    throw error;
   }
 }
 

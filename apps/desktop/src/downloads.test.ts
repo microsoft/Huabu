@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { copyFile, link, rename } from 'node:fs/promises';
+import { copyFile, link, lstat, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -39,6 +39,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...actual,
     rename: vi.fn(actual.rename),
     link: vi.fn(actual.link),
+    lstat: vi.fn(actual.lstat),
     copyFile: vi.fn(actual.copyFile),
   };
 });
@@ -707,6 +708,30 @@ describe('manageDownloads', () => {
       expect(seenAtRename).toBe(false);
       expect(readFileSync(final, 'utf8')).toBe('all of it');
       expect(readdirSync(dir)).toEqual(['chosen.mp4']);
+    });
+
+    it('keeps the part when it cannot tell whether the name is taken', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      await settle();
+      vi.mocked(link).mockRejectedValueOnce(failure('ENOTSUP'));
+      vi.mocked(lstat).mockRejectedValueOnce(failure('EACCES'));
+      const renames = vi.mocked(rename).mock.calls.length;
+      item.finish('completed');
+      await settle();
+
+      // Nothing was renamed onto a name that may hold a file.
+      expect(vi.mocked(rename).mock.calls).toHaveLength(renames);
+      expect(readdirSync(dir)).toEqual([path.basename(item.savePath)]);
+      expect(notices).toEqual([
+        {
+          title: 'clip.mp4',
+          body: `Could not save the file. It is at ${item.savePath}`,
+          reveal: item.savePath,
+        },
+      ]);
     });
 
     it('leaves nothing but the part when the save fails', async () => {
