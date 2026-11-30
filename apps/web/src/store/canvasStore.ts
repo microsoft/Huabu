@@ -62,9 +62,9 @@ import {
   getGridDragGroup,
   getNodeSize,
   moveNodeIntoContainer as projectNodeIntoFrame,
-  moveNodeOutOfFrame as projectNodeOutOfFrame,
   normalizeTreeOrder,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
   type AlignDirection,
   type Delta,
   type ExecutorOptions,
@@ -5170,20 +5170,12 @@ const useCanvasStore = create<RFState>()(
           );
         }
 
-        let projectedSourceNodes = liveNodes;
-        for (const leavingIds of leavingByFrame.values()) {
-          for (const leavingId of leavingIds) {
-            projectedSourceNodes = projectNodeOutOfFrame(
-              projectedSourceNodes,
-              leavingId,
-            );
-          }
-        }
-        let projectedGestureNodes = projectAffectedFrameGeometry(
-          projectedSourceNodes,
-          leavingByFrame.keys(),
+        // The canvas the release would find, shared with the committed drop.
+        let projectedGestureNodes = projectDragDepartures(
+          liveNodes,
+          [...leavingByFrame.values()].flatMap((ids) => [...ids]),
           edges,
-        ).nodes;
+        );
         const liveById = new Map(liveNodes.map((node) => [node.id, node]));
         const publishGeometryProjection = (projection: NestableNode[]) => {
           const geometryPreviews = projection.flatMap((node) => {

@@ -1783,8 +1783,9 @@ export function planStructuredDrop(
      * on to the next row, in the order they stand on the canvas. The run
      * starts in the row under the cursor, on the cell that puts the grabbed
      * node (the first request) under the cursor when the row has room to
-     * its left. If any of those cells is taken, the rows from there down
-     * make way for the whole run at once. Taken one after another, each
+     * its left, and moves up whole rows when it would run past the last row
+     * the solver has. If any of those cells is taken, the rows from there
+     * down make way for the whole run at once. Taken one after another, each
      * node would push the one before it down and the selection would land
      * in reverse, one node to a row.
      */
@@ -1982,13 +1983,23 @@ export function planStructuredDrop(
       }
       if (arrival) {
         const { run, grabbed } = arrival;
-        const row = grabbed.rowTarget?.slot ?? 0;
-        const first = Math.max(
-          row * count,
-          row * count +
+        const cursorRow = grabbed.rowTarget?.slot ?? 0;
+        const wanted = Math.max(
+          cursorRow * count,
+          cursorRow * count +
             (tracks.get(grabbed.nodeId) ?? 0) -
             run.indexOf(grabbed),
         );
+        // Bound the whole run, never its cells one by one, to the rows the
+        // solver has: a cell past them is pulled back beside the ones before
+        // it, which would put the end of the run ahead of its start.
+        const overflow = Math.max(
+          0,
+          Math.floor((wanted + run.length - 1) / count) -
+            gridRowLimit(childIds.length),
+        );
+        const first = Math.max(0, wanted - overflow * count);
+        const row = Math.floor(first / count);
         const cells = run.map((_, index) => ({
           track: (first + index) % count,
           row: Math.floor((first + index) / count),

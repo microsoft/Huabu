@@ -327,6 +327,7 @@ export {
   fitFrameToChildren,
   fitFrames,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
   getFrameSizing,
   moveNodeOutOfFrame,
 } from './frame/index.js';

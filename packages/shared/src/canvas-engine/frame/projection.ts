@@ -4,6 +4,7 @@
 import { fitFrameToChildren } from './fit.js';
 import { getFrameSizing } from './sizing.js';
 import { applyStructuredFrameRelayout } from '../autoLayout/gridLayout.js';
+import { moveNodeOutOfContainer } from '../container/mutation.js';
 import {
   getAncestorIds,
   indexById,
@@ -66,4 +67,32 @@ export function projectAffectedFrameGeometry(
   }
 
   return { nodes: projected, affectedFrameIds };
+}
+
+/**
+ * The canvas a drag is released into, before the dragged nodes land: each of
+ * `leavingIds` is taken out of the Frame it is in, at the same place on the
+ * canvas, and the Frames they left are laid out without them.
+ *
+ * The live drop preview and the committed drop both plan from this one
+ * snapshot, so a track or a cell means the same thing to each. A Frame that
+ * loses the only child of a track renumbers the tracks after it; planned
+ * against the tracks as stored, the cursor would name a different one.
+ */
+export function projectDragDepartures(
+  nodes: NestableNode[],
+  leavingIds: Iterable<string>,
+  edges: readonly Edge[] = [],
+): NestableNode[] {
+  let projected = nodes;
+  const left = new Set<string>();
+  for (const id of leavingIds) {
+    const parentId = projected.find((node) => node.id === id)?.parentId;
+    if (!parentId) continue;
+    left.add(parentId);
+    projected = moveNodeOutOfContainer(projected, id);
+  }
+  return left.size === 0
+    ? nodes
+    : projectAffectedFrameGeometry(projected, left, edges).nodes;
 }

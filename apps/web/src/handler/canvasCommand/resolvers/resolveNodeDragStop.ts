@@ -17,6 +17,7 @@ import {
   readFrameTrack,
   resolveFrameTrackCount,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
   wouldStickToStructuredFrame,
   type FrameAxis,
   type FrameGridAxis,
@@ -416,6 +417,18 @@ function planStructuredDrags(
   zoom = 1,
 ): FrameDrag[] {
   const drags: FrameDrag[] = [];
+  const parentOf = (nodes: readonly Node[], id: string) =>
+    nodes.find((node) => node.id === id)?.parentId;
+  // The canvas the release finds, which is what the live preview planned
+  // from: nodes that leave the Frame they were in are out of it and that
+  // Frame is laid out without them, so its tracks are the ones that remain.
+  const released = projectDragDepartures(
+    preDragNodes as NestableNode[],
+    draggedIds.filter(
+      (id) => parentOf(preDragNodes, id) !== parentOf(postDragNodes, id),
+    ),
+    edges,
+  );
   const landingIn = (frameId: string) =>
     draggedIds.flatMap((id) => {
       const node = postDragNodes.find((n) => n.id === id);
@@ -425,22 +438,22 @@ function planStructuredDrags(
     const post = postDragNodes.find((n) => n.id === id);
     if (!post?.parentId) continue;
     if (drags.some((drag) => drag.frameId === post.parentId)) continue;
-    const frame = preDragNodes.find((n) => n.id === post.parentId);
+    const frame = released.find((n) => n.id === post.parentId);
     if (!frame) continue;
     const cfg = readFrameGridConfig(frame);
     if (!cfg) continue;
-    const count = resolveFrameTrackCount(preDragNodes, frame.id);
+    const count = resolveFrameTrackCount(released, frame.id);
     const landing = landingIn(frame.id);
     // A whole selection moved inside one Grid may open a row with it.
     const gridGroup =
       landing.length === draggedIds.length &&
-      getGridDragGroup(preDragNodes, frame.id, draggedIds);
+      getGridDragGroup(released, frame.id, draggedIds);
 
     // Convert cursor → frame-local space; fall back to child top-left.
     const framePoint = pointerFlowPosition
       ? {
-          x: pointerFlowPosition.x - absoluteX(preDragNodes, frame.id),
-          y: pointerFlowPosition.y - absoluteY(preDragNodes, frame.id),
+          x: pointerFlowPosition.x - absoluteX(released, frame.id),
+          y: pointerFlowPosition.y - absoluteY(released, frame.id),
         }
       : { x: post.position.x, y: post.position.y };
 
@@ -458,7 +471,7 @@ function planStructuredDrags(
     const previous = cached?.target;
     const grid =
       cfg.axis === 'grid'
-        ? resolveGridDrop(preDragNodes, frame.id, framePoint, {
+        ? resolveGridDrop(released, frame.id, framePoint, {
             edges,
             zoom,
             allowInsert: false,
@@ -470,7 +483,7 @@ function planStructuredDrags(
         ? previous
         : (grid?.target ??
           resolveMasonryDrop(
-            preDragNodes,
+            released,
             frame.id,
             cfg.axis === 'row' ? 'row' : 'column',
             framePoint,
@@ -490,27 +503,22 @@ function planStructuredDrags(
     drags.push({
       frameId: frame.id,
       axis: cfg.axis,
-      count,
+      // Commands state the difference from what is stored.
+      count: resolveFrameTrackCount(preDragNodes, frame.id),
       plan: planStructuredDrag(
         {
-          // The Frame as the release finds it: the nodes landing in it with
-          // the parent and cell they had, the rest of the selection where
-          // it went. A dragged child that left is no peer of the ones that
-          // stayed.
-          nodes: preDragNodes.map((node) =>
-            draggedIds.includes(node.id) &&
-            !landing.some((landed) => landed.id === node.id)
-              ? (postDragNodes.find((post) => post.id === node.id) ?? node)
-              : node,
-          ),
+          nodes: released,
           frameId: frame.id,
           axis: cfg.axis,
           count,
-          // Reparenting kept each node where it is on the canvas, so its
-          // position is already local to the Frame it landed in.
+          // Each node where it was released on the canvas, local to the
+          // Frame as laid out in `released`.
           dragged: landing.map((node) => ({
             id: node.id,
-            ...node.position,
+            x:
+              absoluteX(postDragNodes, node.id) - absoluteX(released, frame.id),
+            y:
+              absoluteY(postDragNodes, node.id) - absoluteY(released, frame.id),
             ...getNodeSize(node),
           })),
           target,

@@ -248,4 +248,66 @@ describe('resolveNodeDragStop nodes dragged together into a Grid', () => {
       ),
     ).toEqual(['0,0', '1,0']);
   });
+
+  it('keeps the run in order at the last row the Grid can hold', () => {
+    // Two columns, twelve rows pinned, two children in row 0. A run released
+    // on the last column of row 11 would wrap to row 12, which the solver
+    // does not have: it would pull the second node back beside the first,
+    // ahead of it.
+    const nodes: Node[] = [
+      {
+        id: 'grid',
+        type: 'frame',
+        position: origin,
+        data: {
+          layoutMode: 'grid',
+          gridCount: 2,
+          gridRowCount: 12,
+          sizing: 'hug',
+        },
+        style: { width: 400, height: 400 },
+        measured: { width: 400, height: 400 },
+      },
+      ...['g0', 'g1'].map((id, column) => ({
+        id,
+        type: 'note',
+        parentId: 'grid',
+        position: { x: 0, y: 0 },
+        data: { frameColumn: column, frameRow: 0 },
+        style: size,
+        measured: size,
+      })),
+      ...(['a', 'b'] as const).map((id, index) => ({
+        id,
+        type: 'note',
+        position: { x: 0, y: index * 200 },
+        data: {},
+        style: size,
+        measured: size,
+      })),
+    ];
+    const { assignment, layout } = planStructuredDrag({
+      nodes,
+      frameId: 'grid',
+      axis: 'grid',
+      count: 2,
+      dragged: (['a', 'b'] as const).map((id) => ({
+        id,
+        ...find(nodes, id).position,
+        ...size,
+      })),
+      target: { kind: 'into-existing', slot: 1 },
+      rowTarget: { kind: 'into-existing', slot: 11 },
+    });
+    if (!layout) throw new Error('Missing layout');
+    // Reading position, as planned and as the solver lays it out.
+    const planned = (id: string) =>
+      (assignment.rows.get(id) ?? 0) * 2 + (assignment.tracks.get(id) ?? 0);
+    const solved = (id: string) =>
+      (layout.rowAssignments?.get(id) ?? 0) * 2 +
+      (layout.slotAssignments.get(id) ?? 0);
+    expect(planned('b') - planned('a')).toBe(1);
+    expect(solved('b') - solved('a')).toBe(1);
+    expect(['a', 'b'].map(solved)).toEqual(['a', 'b'].map(planned));
+  });
 });

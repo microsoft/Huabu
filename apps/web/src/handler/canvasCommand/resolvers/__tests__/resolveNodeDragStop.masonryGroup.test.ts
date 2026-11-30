@@ -7,6 +7,7 @@ import {
   describeFrameLayout,
   describeStructuredDropZone,
   executeCanvasCommands,
+  projectDragDepartures,
   seedNodeOrder,
   solveStructuredFrameLayout,
 } from '@huabu/shared/canvas-engine';
@@ -146,27 +147,24 @@ describe.each(['column', 'row'] as const)(
 
       // The preview sees a node that is leaving its Frame as already out of
       // it, at the same place on the canvas.
-      const origin = find(nodes, frameId).position;
+      // The canvas the preview plans from: nodes that leave the Frame they
+      // are in are out of it, and that Frame is laid out without them.
+      const live = projectDragDepartures(
+        dragged,
+        ids.filter((id) => entering || leaving.includes(id)),
+      );
+      const origin = find(live, frameId).position;
       const local = (id: string) => {
         const at = absolute(dragged, id);
         return { id, x: at.x - origin.x, y: at.y - origin.y, ...size };
       };
-      const live = dragged.map((node) =>
-        (entering && ids.includes(node.id)) || leaving.includes(node.id)
-          ? {
-              ...node,
-              parentId: undefined,
-              position: absolute(dragged, node.id),
-            }
-          : node,
-      );
       const framePoint = { x: pointer.x - origin.x, y: pointer.y - origin.y };
       const preview = describeStructuredDropZone(
         live,
         frameId,
         framePoint,
         axis,
-        find(nodes, frameId).data.gridCount as number,
+        find(live, frameId).data.gridCount as number,
         local(ids[0]),
         {
           // The track under the pointer, picked as the canvas picks it: a
@@ -392,8 +390,10 @@ describe.each(['column', 'row'] as const)(
 
     it('orders a node that stays among the peers that stay, when the rest of the selection leaves', () => {
       const nodes = fixture(frame('target', 0, [['a', 'b', 't1', 't2']]));
-      // Both are dragged; `a` is released between t1 and t2 and `b`, which
-      // trails it, outside the Frame. `b` is no peer of `a` any more.
+      // Both are dragged; `a` is released between where t1 and t2 stand and
+      // `b`, which trails it, outside the Frame. With `b` gone the peers
+      // close up, so that point is past t2: `a` is ordered against the
+      // peers as they stand without `b`, never against `b`.
       const { committed, preview } = drop(
         nodes,
         ['a', 'b'],
@@ -402,7 +402,8 @@ describe.each(['column', 'row'] as const)(
         ['b'],
       );
       expect(find(committed, 'b').parentId).toBeUndefined();
-      expect(tracksOf(committed, 'target')).toEqual([['t1', 'a', 't2']]);
+      expect(tracksOf(committed, 'target')).toEqual([['t1', 't2', 'a']]);
+      expect(laidOutOrder(committed, 'target')).toEqual(['t1', 't2', 'a']);
       expect(find(committed, 'a').position).toEqual({
         x: preview.x,
         y: preview.y,
@@ -413,6 +414,25 @@ describe.each(['column', 'row'] as const)(
           y: peer.y,
         });
       }
+    });
+
+    it('plans from the tracks that remain when a departing node empties one', () => {
+      // `solo` is released outside and its track closes up, so the tracks
+      // of `a` and `b` are renumbered under the cursor. Preview and commit
+      // have to read the cursor against the same numbering.
+      const nodes = fixture(
+        frame('target', 0, [['solo'], ['a', 'p'], ['b', 'q']]),
+      );
+      const start = absolute(nodes, 'a');
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b', 'solo'],
+        'target',
+        { ...start, [along]: start[along] + 5 },
+        ['solo'],
+      );
+      expect(find(committed, 'solo').parentId).toBeUndefined();
+      expectPreviewAgreement(committed, preview);
     });
 
     it('leaves a nudged non-adjacent selection where it was', () => {
