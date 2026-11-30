@@ -73,6 +73,15 @@ export function publishCanvasUpdate(
 }
 
 /**
+ * Whether anything in this process is listening to `canvasId` — in practice
+ * a page showing the Space. A page connected to another server instance is
+ * not seen from here.
+ */
+export function hasCanvasSubscribers(canvasId: string): boolean {
+  return (listenersByCanvas.get(canvasId)?.size ?? 0) > 0;
+}
+
+/**
  * Subscribe to sync events for `canvasId`. Returns an unsubscribe fn.
  *
  * The listener runs in its subscriber's async context, not the writer's: an

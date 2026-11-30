@@ -1174,6 +1174,17 @@ const executeResultNodeSchema = z
   })
   .strict();
 
+const executeOverlapNodeSchema = z
+  .object({
+    nodeId: z.string(),
+    label: z.string().optional(),
+  })
+  .strict();
+
+const executeOverlapSchema = executeOverlapNodeSchema
+  .extend({ overlaps: z.array(executeOverlapNodeSchema) })
+  .strict();
+
 const executeResultEdgeSchema = z
   .object({
     edgeId: z.string(),
@@ -1240,6 +1251,19 @@ export const rfsExecuteResponseSchema = z
         deletedEdgeIds: z.array(z.string()),
       })
       .strict(),
+    /**
+     * Nodes this request placed (created, moved, resized, reparented, or
+     * given new content) that now cover a sibling. Absent when none does.
+     */
+    overlaps: z.array(executeOverlapSchema).optional(),
+    /** More nodes overlap than `overlaps` lists. */
+    overlapsTruncated: z.literal(true).optional(),
+    /**
+     * Placed nodes whose content-driven height no page measured in time.
+     * Their stored height is not their real one, so `overlaps` may miss
+     * what they cover.
+     */
+    unmeasured: z.array(z.string()).optional(),
     conflicts: z
       .array(
         z

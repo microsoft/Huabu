@@ -21,6 +21,7 @@ import {
   readStoredOutcome,
   replayedOutput,
 } from '../canvas/execute-outcome.js';
+import { placementReport } from '../canvas/execute-placement.js';
 import { space } from '../storage/index.js';
 import { normalizeSaveKey, type SaveKey } from '../storage/ports/save.js';
 
@@ -149,7 +150,14 @@ export async function executeRfsCommands(
       : {}),
     issueBasis: true,
   });
-  return projectRfsExecuteResponse(output, runId);
+  return {
+    ...projectRfsExecuteResponse(output, runId),
+    // Read from the Space as it is now, so a repeated request is told where
+    // its nodes stand today rather than where the first call left them.
+    ...(await placementReport(canvasId, outcomeOf(output, true).placedNodeIds, {
+      wait: !output.replayed,
+    })),
+  };
 }
 
 /** A stored result exists, but it is not the result of an RFS execute. */
@@ -184,7 +192,12 @@ export async function lookupRfsExecuteResponse(
     );
   }
   try {
-    return projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId);
+    return {
+      ...projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
+      ...(await placementReport(canvasId, outcome.placedNodeIds, {
+        wait: false,
+      })),
+    };
   } catch (error) {
     throw new NotAnRfsExecuteResultError(key.operationId, error);
   }

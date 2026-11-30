@@ -1276,6 +1276,70 @@ describe('SNAPSHOT_NODES Space query', () => {
 });
 
 describe('POST /api/rfs/:canvasId/execute', () => {
+  it('tells the caller which node a new node covers', async () => {
+    getCanvasStore('placement').write({
+      canvasId: 'placement',
+      title: 'Placement',
+      version: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      state: {
+        nodes: [
+          {
+            id: 'node-diagram',
+            type: 'image',
+            position: { x: 0, y: 0 },
+            style: { width: 400, height: 300 },
+            data: {},
+          },
+        ],
+        edges: [],
+      },
+    });
+    const app = await buildApp();
+    try {
+      const create = (x: number) =>
+        app.inject({
+          method: 'POST',
+          url: '/rfs/placement/execute',
+          payload: {
+            commands: [
+              {
+                type: 'CREATE_NODES',
+                nodes: [
+                  {
+                    nodeType: 'note',
+                    data: { label: 'Summary', content: '# Summary' },
+                    position: { x, y: 100 },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+      const covering = await create(200);
+      expect(covering.statusCode).toBe(200);
+      expect(rfsExecuteResponseSchema.safeParse(covering.json()).success).toBe(
+        true,
+      );
+      expect(covering.json().overlaps).toEqual([
+        {
+          nodeId: covering.json().results[0].nodes[0].nodeId,
+          label: 'Summary',
+          overlaps: [{ nodeId: 'node-diagram' }],
+        },
+      ]);
+
+      const clear = await create(900);
+      expect(clear.statusCode).toBe(200);
+      expect(clear.json()).not.toHaveProperty('overlaps');
+      expect(clear.json()).not.toHaveProperty('unmeasured');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('persists relative reading placement across reload, rejects stale anchors and keeps layer moves independent', async () => {
     getCanvasStore('layout-placement').write({
       canvasId: 'layout-placement',
