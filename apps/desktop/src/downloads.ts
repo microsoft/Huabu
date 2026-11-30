@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { copyFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -110,8 +109,7 @@ async function moveFile(from: string, to: string): Promise<void> {
  * The places downloads in progress will be saved to. The Save dialog warns of
  * a file that exists, but two downloads still under way can be given the same
  * name with neither file there yet, and the later one would replace the
- * earlier. The later one is saved beside it as `name (1).ext`, as a browser
- * does.
+ * earlier. A place is therefore held until its download ends.
  */
 class Destinations {
   readonly #taken = new Set<string>();
@@ -121,20 +119,12 @@ class Destinations {
     return path.resolve(filePath).normalize('NFC').toLowerCase();
   }
 
-  /** Reserve `chosen`, or the first free numbered name beside it. */
-  reserve(chosen: string): string {
-    const { dir, name, ext } = path.parse(chosen);
-    let candidate = chosen;
-    for (
-      let n = 1;
-      this.#taken.has(this.#key(candidate)) ||
-      // The user agreed to replace `chosen` only, not a numbered neighbour.
-      (candidate !== chosen && existsSync(candidate));
-      n += 1
-    )
-      candidate = path.join(dir, `${name} (${n})${ext}`);
-    this.#taken.add(this.#key(candidate));
-    return candidate;
+  /** Hold `chosen` for one download; false when another already holds it. */
+  reserve(chosen: string): boolean {
+    const key = this.#key(chosen);
+    if (this.#taken.has(key)) return false;
+    this.#taken.add(key);
+    return true;
   }
 
   release(reserved: string): void {
@@ -200,13 +190,20 @@ function handleDownload(
   item.setSavePath(part);
   progress.start(item);
 
-  const destination = host
-    .chooseDestination(path.join(downloads, filename))
-    .then((chosen) => chosen && destinations.reserve(chosen))
-    .catch((error: unknown) => {
-      console.error('[desktop] The Save dialog failed:', error);
-      return undefined;
-    });
+  // A place another download still under way holds is asked for again, so
+  // every file is saved under a name the user chose in the dialog.
+  const choose = async (): Promise<string | undefined> => {
+    for (;;) {
+      const chosen = await host.chooseDestination(
+        path.join(downloads, filename),
+      );
+      if (!chosen || destinations.reserve(chosen)) return chosen;
+    }
+  };
+  const destination = choose().catch((error: unknown) => {
+    console.error('[desktop] The Save dialog failed:', error);
+    return undefined;
+  });
   let chosenAt = 0;
   void destination.then((chosen) => {
     chosenAt = Date.now();

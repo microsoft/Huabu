@@ -304,8 +304,9 @@ describe('manageDownloads', () => {
   });
 
   describe('two downloads given the same place', () => {
-    it('saves the later one under a numbered name and keeps both', async () => {
+    it('asks again for the later one, so both files are kept', async () => {
       const final = path.join(dir, 'report.pdf');
+      const other = path.join(dir, 'report-b.pdf');
       const first = start('a.pdf');
       const pickFirst = chosen;
       const second = start('b.pdf');
@@ -315,21 +316,46 @@ describe('manageDownloads', () => {
       // Neither file exists yet, so neither dialog warned of the other.
       pickFirst(final);
       pickSecond(path.join(dir, 'REPORT.pdf'));
-      // A numbered neighbour the user never agreed to replace.
-      writeFileSync(path.join(dir, 'REPORT (1).pdf'), 'someone else');
+      await settle();
+
+      // The second download's dialog opened once more, with its own name.
+      expect(offered).toEqual([
+        path.join(dir, 'a.pdf'),
+        path.join(dir, 'b.pdf'),
+        path.join(dir, 'b.pdf'),
+      ]);
+
+      chosen(other);
       await settle();
       second.finish('completed');
       first.finish('completed');
       await settle();
 
       expect(readFileSync(final, 'utf8')).toBe('first file');
-      expect(readFileSync(path.join(dir, 'REPORT (1).pdf'), 'utf8')).toBe(
-        'someone else',
-      );
-      expect(readFileSync(path.join(dir, 'REPORT (2).pdf'), 'utf8')).toBe(
-        'second file',
-      );
-      expect(finished).toEqual([path.join(dir, 'REPORT (2).pdf'), final]);
+      expect(readFileSync(other, 'utf8')).toBe('second file');
+      expect(readdirSync(dir).sort()).toEqual(['report-b.pdf', 'report.pdf']);
+      expect(finished).toEqual([other, final]);
+    });
+
+    it('cancels the later one when its second dialog is cancelled', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const first = start('a.pdf');
+      const pickFirst = chosen;
+      const second = start('b.pdf');
+      const pickSecond = chosen;
+      writeFileSync(first.savePath, 'first file');
+      writeFileSync(second.savePath, 'second file');
+      pickFirst(final);
+      pickSecond(final);
+      await settle();
+      chosen(undefined);
+      await settle();
+      first.finish('completed');
+      await settle();
+
+      expect(second.cancel).toHaveBeenCalledOnce();
+      expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(readdirSync(dir)).toEqual(['report.pdf']);
     });
 
     it('lets a later download take the place once the earlier one has ended', async () => {
