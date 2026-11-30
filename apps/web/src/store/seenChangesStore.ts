@@ -3,6 +3,7 @@
 
 import { create } from 'zustand';
 
+import { ApiError } from '@/api/_client';
 import { getSeenChanges, markSeenChanges } from '@/api/threadChanges';
 
 import type { SeenChange, SeenChanges } from '@huabu/shared';
@@ -41,13 +42,15 @@ interface SeenChangesState {
 
 /**
  * When a read of the server began. A read is fresh while the page still
- * shows the Space it was made for and no write has started or ended since:
+ * shows the Space it was made for, no write has started or ended since —
  * the answer of a read that crossed a write may lack what the write stored,
- * and would take a mark the server holds back off the page.
+ * and would take a mark the server holds back off the page — and no read
+ * begun after it has been taken, which knows more than it does.
  */
 export interface ReadStamp {
   space: number;
   writes: number;
+  read: number;
 }
 
 function overlay(stored: SeenChanges, pending: readonly SeenChange[]) {
@@ -78,6 +81,11 @@ let writing = false;
 let writes = 0;
 /** A read was asked for while a write was out: made when the write ends. */
 let wanted = false;
+/** Counts the reads begun, and the latest of them that was taken. */
+let reads = 0;
+let taken = 0;
+/** Spaces whose last write failed: left alone until the wait is over. */
+const waiting = new Set<string>();
 let failures = 0;
 let retry: ReturnType<typeof setTimeout> | undefined;
 
@@ -86,32 +94,63 @@ export const useSeenChangesStore = create<SeenChangesState>((set, get) => {
     set({ stored, pending, seen: overlay(stored, pending) });
 
   const fresh = (stamp: ReadStamp) =>
-    stamp.space === space && stamp.writes === writes && !writing;
+    stamp.space === space &&
+    stamp.writes === writes &&
+    !writing &&
+    stamp.read > taken;
+  /** A read that a write crossed: what it brings is to be read again. */
+  const crossed = (stamp: ReadStamp) =>
+    stamp.space === space && (stamp.writes !== writes || writing);
 
   const flush = async (): Promise<void> => {
     if (writing) return;
-    const [canvasId, queued] = outbox.entries().next().value ?? [];
+    const [canvasId, queued] =
+      [...outbox].find(([id]) => !waiting.has(id)) ?? [];
     if (canvasId === undefined || !queued) return;
     const sent = queued.slice(0, WRITE_BATCH);
-    const shown = space;
     writing = true;
     writes += 1;
     let stored: SeenChanges;
     try {
       stored = await markSeenChanges(canvasId, sent);
     } catch (error) {
+      console.error('[seenChanges] Could not record what was seen', error);
+      // With what was marked while the write was on its way.
+      const unsent = outbox.get(canvasId) ?? [];
+      outbox.delete(canvasId);
+      if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.status !== 408 &&
+        error.status !== 429
+      ) {
+        // Refused, as for a Space that is gone: sending again would be
+        // refused again. The cells were not stored, and no longer show so.
+        if (canvasId === current)
+          settle(
+            get().stored,
+            get().pending.filter((cell) => !unsent.includes(cell)),
+          );
+        queueMicrotask(() => void flush());
+        return;
+      }
       // The cells stay queued, and this page keeps showing them as seen.
       // They are sent again after a wait that grows with each failure in a
-      // row, and at once with the next mark.
-      console.error('[seenChanges] Could not record what was seen', error);
+      // row, and at once with the next mark in that Space. Other Spaces
+      // are not held up by one that is out of reach.
+      outbox.set(canvasId, unsent);
+      waiting.add(canvasId);
       failures += 1;
       retry ??= setTimeout(
         () => {
           retry = undefined;
+          waiting.clear();
           void flush();
         },
         Math.min(RETRY_MS * 2 ** (failures - 1), RETRY_MAX_MS),
       );
+      queueMicrotask(() => void flush());
       return;
     } finally {
       writing = false;
@@ -130,7 +169,7 @@ export const useSeenChangesStore = create<SeenChangesState>((set, get) => {
     else outbox.delete(canvasId);
     // The answer is the Space's it was sent to: a page that has moved on
     // holds another Space's cells now.
-    if (shown === space)
+    if (canvasId === current)
       settle(
         stored,
         get().pending.filter((cell) => !sent.includes(cell)),
@@ -143,12 +182,17 @@ export const useSeenChangesStore = create<SeenChangesState>((set, get) => {
     pending: [],
     seen: {},
 
-    beginRead: () => ({ space, writes }),
+    beginRead: () => {
+      reads += 1;
+      return { space, writes, read: reads };
+    },
 
     adopt: (stamp, seen) => {
+      // Its cells are taken; it says nothing of the others, so a whole read
+      // begun before it may still be taken after it.
       if (fresh(stamp)) settle({ ...get().stored, ...seen }, get().pending);
       // Not taken: the whole record is read instead, once no write is out.
-      else if (stamp.space === space) void get().refresh();
+      else if (crossed(stamp)) void get().refresh();
     },
 
     refresh: async () => {
@@ -161,8 +205,10 @@ export const useSeenChangesStore = create<SeenChangesState>((set, get) => {
       const stamp = get().beginRead();
       try {
         const stored = await getSeenChanges(current);
-        if (fresh(stamp)) settle(stored, get().pending);
-        else if (stamp.space === space) void get().refresh();
+        if (fresh(stamp)) {
+          taken = stamp.read;
+          settle(stored, get().pending);
+        } else if (crossed(stamp)) void get().refresh();
       } catch (error) {
         console.error('[seenChanges] Could not read what was seen', error);
       }
@@ -177,6 +223,7 @@ export const useSeenChangesStore = create<SeenChangesState>((set, get) => {
       if (marked.length === 0) return;
       settle(stored, [...pending, ...marked]);
       outbox.set(current, [...(outbox.get(current) ?? []), ...marked]);
+      waiting.delete(current);
       void flush();
     },
 

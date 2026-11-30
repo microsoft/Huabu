@@ -12,6 +12,15 @@ const mocks = vi.hoisted(() => ({
   >(),
 }));
 
+vi.mock('@/api/_client', () => ({
+  ApiError: class ApiError extends Error {
+    readonly status: number;
+    constructor(status: number, _body: object, fallback: string) {
+      super(fallback);
+      this.status = status;
+    }
+  },
+}));
 vi.mock('@/api/threadChanges', () => ({
   getSeenChanges: mocks.read,
   markSeenChanges: mocks.mark,
@@ -71,7 +80,9 @@ it('stores what was marked in a Space the page has left there, and keeps the ans
   expect(store.getState().seen).toEqual(stored(cell('n9', 't9')));
 
   mocks.mark.mockImplementation((canvasId, cells) =>
-    Promise.resolve(canvasId === 'b' ? stored(...cells) : {}),
+    Promise.resolve(
+      canvasId === 'b' ? stored(...cells) : stored(cell('n1'), cell('n2')),
+    ),
   );
   first.end(stored(cell('n1')));
   await settled();
@@ -81,6 +92,7 @@ it('stores what was marked in a Space the page has left there, and keeps the ans
     ['a', [cell('n2')]],
     ['b', [cell('n9', 't9')]],
   ]);
+  // Neither of the old Space's two answers was taken for the new one.
   expect(store.getState().stored).toEqual(stored(cell('n9', 't9')));
   expect(store.getState().pending).toEqual([]);
 });
@@ -147,4 +159,54 @@ it('does not take a read made for a Space the page has left', async () => {
   store.getState().adopt(stamp, stored(cell('n2')));
   await settled();
   expect(store.getState().seen).toEqual({});
+});
+
+it('gives up what a Space refuses, and does not let a Space out of reach hold another up', async () => {
+  vi.useFakeTimers();
+  const { ApiError } = await import('@/api/_client');
+  const store = await open('gone');
+  mocks.mark.mockImplementation((canvasId, cells) =>
+    canvasId === 'gone'
+      ? Promise.reject(new ApiError(404, {}, 'gone'))
+      : canvasId === 'down'
+        ? Promise.reject(new Error('offline'))
+        : Promise.resolve(stored(...cells)),
+  );
+  store.getState().markSeen([cell('n1')]);
+  await settled();
+  // Refused: not stored, and no longer shown as seen.
+  expect(store.getState().seen).toEqual({});
+
+  store.getState().reset('down');
+  store.getState().markSeen([cell('n2')]);
+  await settled();
+  store.getState().reset('b');
+  store.getState().markSeen([cell('n3')]);
+  await settled();
+  expect(store.getState().stored).toEqual(stored(cell('n3')));
+  expect(store.getState().pending).toEqual([]);
+  expect(mocks.mark.mock.calls.map(([canvasId]) => canvasId)).toEqual([
+    'gone',
+    'down',
+    'b',
+  ]);
+  await vi.advanceTimersByTimeAsync(2_000);
+  expect(mocks.mark.mock.calls.at(-1)?.[0]).toBe('down');
+});
+
+it('does not let an older read take the place of a newer one', async () => {
+  const store = await open();
+  const older = held<SeenChanges>();
+  mocks.read.mockReturnValueOnce(older.promise);
+  const first = store.getState().refresh();
+  // Another device marks a node; the read it calls for answers first.
+  mocks.read.mockResolvedValueOnce(stored(cell('n1')));
+  await store.getState().refresh();
+  expect(store.getState().seen).toEqual(stored(cell('n1')));
+
+  older.end({});
+  await first;
+  await settled();
+  expect(store.getState().seen).toEqual(stored(cell('n1')));
+  expect(mocks.read).toHaveBeenCalledTimes(2);
 });
