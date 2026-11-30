@@ -52,7 +52,11 @@ import {
   session,
   shell,
 } from 'electron';
-import { utilityProcess, type UtilityProcess } from 'electron';
+import {
+  utilityProcess,
+  type SaveDialogOptions,
+  type UtilityProcess,
+} from 'electron';
 
 import {
   DesktopCloseCancelledError,
@@ -1084,9 +1088,14 @@ const downloadNotices = new Set<Notification>();
 const downloadHost: DownloadHost = {
   downloadsDir: () => app.getPath('downloads'),
   chooseDestination: async (defaultPath) => {
+    // Linux asks before replacing a file only when told to.
+    const options: SaveDialogOptions = {
+      defaultPath,
+      properties: ['showOverwriteConfirmation'],
+    };
     const { canceled, filePath } = mainWindow
-      ? await dialog.showSaveDialog(mainWindow, { defaultPath })
-      : await dialog.showSaveDialog({ defaultPath });
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options);
     return canceled ? undefined : filePath;
   },
   setProgress: (progress) => {

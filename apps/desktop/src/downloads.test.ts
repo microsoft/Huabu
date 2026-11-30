@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   manageDownloads,
+  partName,
   proposedFilename,
   retryDelayMs,
   type DownloadHost,
@@ -136,6 +137,28 @@ describe('proposedFilename', () => {
     ['..', 'download'],
   ])('reduces %j to %j', (raw, expected) => {
     expect(proposedFilename(raw)).toBe(expected);
+  });
+});
+
+describe('partName', () => {
+  it('keeps the name recognisable and adds a unique .part suffix', () => {
+    expect(partName('clip.mp4')).toMatch(/^clip\.mp4\.[0-9a-f]{8}\.part$/);
+    expect(partName('clip.mp4')).not.toBe(partName('clip.mp4'));
+  });
+
+  it.each([
+    ['a long ASCII name', `${'a'.repeat(246)}.mp4`],
+    ['a long CJK name', `${'视'.repeat(83)}.mp4`],
+    ['a long name of surrogate pairs', '🎬'.repeat(63)],
+  ])('fits the file system limit for %s', (_label, name) => {
+    expect(Buffer.byteLength(name)).toBeGreaterThanOrEqual(250);
+    const part = partName(name);
+
+    expect(Buffer.byteLength(part)).toBeLessThanOrEqual(255);
+    expect(part).toMatch(/\.[0-9a-f]{8}\.part$/);
+    // Cut between characters, never inside one.
+    expect(part).not.toContain('\uFFFD');
+    expect(Buffer.from(part).toString()).toBe(part);
   });
 });
 
@@ -280,6 +303,55 @@ describe('manageDownloads', () => {
     expect(finished).toEqual([]);
   });
 
+  describe('two downloads given the same place', () => {
+    it('saves the later one under a numbered name and keeps both', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const first = start('a.pdf');
+      const pickFirst = chosen;
+      const second = start('b.pdf');
+      const pickSecond = chosen;
+      writeFileSync(first.savePath, 'first file');
+      writeFileSync(second.savePath, 'second file');
+      // Neither file exists yet, so neither dialog warned of the other.
+      pickFirst(final);
+      pickSecond(path.join(dir, 'REPORT.pdf'));
+      // A numbered neighbour the user never agreed to replace.
+      writeFileSync(path.join(dir, 'REPORT (1).pdf'), 'someone else');
+      await settle();
+      second.finish('completed');
+      first.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(readFileSync(path.join(dir, 'REPORT (1).pdf'), 'utf8')).toBe(
+        'someone else',
+      );
+      expect(readFileSync(path.join(dir, 'REPORT (2).pdf'), 'utf8')).toBe(
+        'second file',
+      );
+      expect(finished).toEqual([path.join(dir, 'REPORT (2).pdf'), final]);
+    });
+
+    it('lets a later download take the place once the earlier one has ended', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const first = start('a.pdf');
+      writeFileSync(first.savePath, 'first file');
+      chosen(final);
+      first.finish('completed');
+      await settle();
+
+      // The dialog warned of the existing file and the user agreed.
+      const second = start('b.pdf');
+      writeFileSync(second.savePath, 'second file');
+      chosen(final);
+      second.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('second file');
+      expect(readdirSync(dir)).toEqual(['report.pdf']);
+    });
+  });
+
   describe('saving to another volume', () => {
     it('copies beside the destination and shows the final name only when whole', async () => {
       const item = start('clip.mp4');
@@ -295,6 +367,7 @@ describe('manageDownloads', () => {
       expect(path.basename(String(staged))).toMatch(
         /^chosen\.mp4\.[0-9a-f]{8}\.part$/,
       );
+      expect(staged).not.toBe(item.savePath);
       expect(readFileSync(final, 'utf8')).toBe('all of it');
       expect(readdirSync(dir)).toEqual(['chosen.mp4']);
       expect(finished).toEqual([final]);
