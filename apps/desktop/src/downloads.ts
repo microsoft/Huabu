@@ -62,18 +62,30 @@ export function proposedFilename(raw: string): string {
   return name && name !== '.' && name !== '..' ? name : 'download';
 }
 
-/** Move a finished file to its place, across volumes when need be. */
+/**
+ * Move a finished file to its place. On another volume it is copied beside the
+ * destination under a `.part` name first, so the chosen name only ever holds a
+ * whole file and a failed copy leaves a file already there untouched.
+ */
 async function moveFile(from: string, to: string): Promise<void> {
   try {
     await rename(from, to);
+    return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-    await copyFile(from, to);
-    await rm(from, { force: true });
   }
+  const staged = `${to}.${randomBytes(4).toString('hex')}.part`;
+  try {
+    await copyFile(from, staged);
+    await rename(staged, to);
+  } catch (error) {
+    await rm(staged, { force: true });
+    throw error;
+  }
+  await rm(from, { force: true });
 }
 
-/** The downloads of one session that have not ended. */
+/** The downloads that have not ended, in every session reporting to one host. */
 class Progress {
   readonly #active = new Set<DownloadItem>();
   readonly #waiting = new Set<DownloadItem>();
@@ -200,13 +212,24 @@ function handleDownload(
 /** A session's downloads outlive its Tab; each reopening finds them managed. */
 const managed = new WeakSet<Session>();
 
+/**
+ * Each Space has a session of its own, and they all show in one Dock or
+ * taskbar icon, so the downloads of every session are counted together.
+ */
+const progressByHost = new WeakMap<DownloadHost, Progress>();
+
 export function manageDownloads(webSession: Session, host: DownloadHost): void {
   if (managed.has(webSession)) return;
   managed.add(webSession);
-  const progress = new Progress(host);
+  let progress = progressByHost.get(host);
+  if (!progress) {
+    progress = new Progress(host);
+    progressByHost.set(host, progress);
+  }
+  const shared = progress;
   webSession.on('will-download', (event, item) => {
     // A download another handler refused is not saved.
     if (event.defaultPrevented) return;
-    handleDownload(item, host, progress);
+    handleDownload(item, host, shared);
   });
 }

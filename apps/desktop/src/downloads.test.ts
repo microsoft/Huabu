@@ -4,6 +4,7 @@
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, readdirSync } from 'node:fs';
+import { copyFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -18,6 +19,26 @@ import {
 } from './downloads';
 
 import type { Session } from 'electron';
+import type * as FsPromises from 'node:fs/promises';
+
+// The real functions, wrapped so one call can fail like another volume does.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  return {
+    ...actual,
+    rename: vi.fn(actual.rename),
+    copyFile: vi.fn(actual.copyFile),
+  };
+});
+
+/** The next `rename` fails as one between two volumes does. */
+function nextRenameCrossesVolumes(): void {
+  vi.mocked(rename).mockRejectedValueOnce(
+    Object.assign(new Error('cross-device link not permitted'), {
+      code: 'EXDEV',
+    }),
+  );
+}
 
 /** The parts of a `DownloadItem` the manager uses, with controllable state. */
 class FakeItem extends EventEmitter {
@@ -55,6 +76,8 @@ let notices: Array<{ title: string; body: string; reveal?: string }>;
 let finished: string[];
 let chosen: (path: string | undefined) => void;
 let offered: string[];
+/** The one host of a test: every session's downloads report to it. */
+let shell: DownloadHost;
 
 function host(): DownloadHost {
   return {
@@ -77,7 +100,7 @@ function start(
   options: { prevented?: boolean; session?: EventEmitter } = {},
 ) {
   const session = options.session ?? new EventEmitter();
-  manageDownloads(session as unknown as Session, host());
+  manageDownloads(session as unknown as Session, shell);
   const item = new FakeItem(name);
   session.emit(
     'will-download',
@@ -96,6 +119,7 @@ beforeEach(() => {
   notices = [];
   finished = [];
   offered = [];
+  shell = host();
 });
 
 afterEach(() => {
@@ -256,13 +280,63 @@ describe('manageDownloads', () => {
     expect(finished).toEqual([]);
   });
 
+  describe('saving to another volume', () => {
+    it('copies beside the destination and shows the final name only when whole', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      nextRenameCrossesVolumes();
+      item.finish('completed');
+      await settle();
+
+      const [, staged] = vi.mocked(copyFile).mock.lastCall ?? [];
+      expect(path.dirname(String(staged))).toBe(dir);
+      expect(path.basename(String(staged))).toMatch(
+        /^chosen\.mp4\.[0-9a-f]{8}\.part$/,
+      );
+      expect(readFileSync(final, 'utf8')).toBe('all of it');
+      expect(readdirSync(dir)).toEqual(['chosen.mp4']);
+      expect(finished).toEqual([final]);
+    });
+
+    it('leaves a file already there untouched when the copy fails', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(final, 'the earlier file');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      nextRenameCrossesVolumes();
+      vi.mocked(copyFile).mockImplementationOnce(async (_from, to) => {
+        // A disk that fills up part of the way through.
+        writeFileSync(String(to), 'all o');
+        throw new Error('no space left on device');
+      });
+      item.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('the earlier file');
+      expect(readdirSync(dir).sort()).toEqual(
+        ['chosen.mp4', path.basename(item.savePath)].sort(),
+      );
+      expect(notices).toEqual([
+        {
+          title: 'clip.mp4',
+          body: `Could not save the file. It is at ${item.savePath}`,
+          reveal: item.savePath,
+        },
+      ]);
+      expect(finished).toEqual([]);
+    });
+  });
+
   describe('progress', () => {
-    it('reports the fraction of every download together, then clears', async () => {
-      const session = new EventEmitter();
-      const first = start('a.mp4', { session });
+    it('reports the fraction of the downloads of every Space together', async () => {
+      // Each Space has its own session; both show in the one Dock icon.
+      const first = start('a.mp4');
       first.total = 1000;
       first.progress(250);
-      const second = start('b.mp4', { session });
+      const second = start('b.mp4');
       second.total = 3000;
       second.progress(750);
 
@@ -271,8 +345,10 @@ describe('manageDownloads', () => {
       first.progress(1000);
       expect(progress.at(-1)).toEqual({ fraction: 0.4375 });
 
-      chosen(undefined);
+      // One Space finishing leaves the other's progress showing.
       first.finish('completed');
+      expect(progress.at(-1)).toEqual({ fraction: 0.25 });
+
       second.finish('cancelled');
       await settle();
 
