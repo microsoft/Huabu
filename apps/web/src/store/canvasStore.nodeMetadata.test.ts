@@ -390,6 +390,63 @@ describe('durable node metadata actions', () => {
     dispatch.mockRestore();
   });
 
+  it('ignores Markdown image syntax inside Note code spans and code blocks on cross-Space paste', async () => {
+    seed('paste-code-destination');
+    vi.mocked(cloneArtifactToCanvas).mockClear();
+    vi.mocked(cloneArtifactToCanvas).mockResolvedValue('artifact-cloned.png');
+    const noteContent = [
+      'Inline guide: `![](<artifactKey>)` and `![](artifact-real.png)`',
+      '',
+      '```md',
+      '![code-block](missing-key.png)',
+      '```',
+      '',
+      '![diagram](artifact-real.png)',
+    ].join('\n');
+    const dispatch = vi.spyOn(useCanvasStore.getState(), 'dispatchUiIntent');
+    useCanvasStore.getState().pasteNodes(
+      { x: 0, y: 0 },
+      [
+        {
+          id: 'source-code-note',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { content: noteContent },
+        },
+      ],
+      [],
+      'paste-code-source',
+    );
+    await vi.waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'PASTE_CLIPBOARD',
+          clipboardNodes: [
+            expect.objectContaining({
+              data: {
+                content: [
+                  'Inline guide: `![](<artifactKey>)` and `![](artifact-real.png)`',
+                  '',
+                  '```md',
+                  '![code-block](missing-key.png)',
+                  '```',
+                  '',
+                  '![diagram](artifact-cloned.png)',
+                ].join('\n'),
+              },
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(cloneArtifactToCanvas).toHaveBeenCalledExactlyOnceWith(
+      'paste-code-source',
+      'artifact-real.png',
+      'paste-code-destination',
+    );
+    dispatch.mockRestore();
+  });
+
   it('retracts properties and only resubmits when the toast Retry action runs', async () => {
     seed('properties-retry');
     vi.mocked(putNodeContent).mockRejectedValueOnce(new Error('offline'));
