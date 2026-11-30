@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { randomBytes } from 'node:crypto';
-import { copyFile, open, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, link, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { DownloadItem, Session } from 'electron';
@@ -30,6 +30,9 @@ import type { DownloadItem, Session } from 'electron';
  * a browser does. Whether a name is taken is asked of the file system at the
  * moment of saving, which knows about links and letter case; names are not
  * compared here.
+ *
+ * Under its final name a file is always whole. Saving to another volume
+ * copies it beside the destination under a `.part` name first.
  */
 
 /**
@@ -131,11 +134,18 @@ async function moveFile(from: string, to: string): Promise<void> {
     await rm(staged, { force: true });
     throw error;
   }
-  // The file is saved; a leftover source is not a failure to save it.
-  await rm(from, { force: true }).catch((error: unknown) => {
+  await discard(from);
+}
+
+/** Remove a file no longer needed; the download is saved whether or not it goes. */
+async function discard(filePath: string): Promise<void> {
+  await rm(filePath, { force: true }).catch((error: unknown) => {
     console.error('[desktop] Could not remove a downloaded part:', error);
   });
 }
+
+const errorCode = (error: unknown): string | undefined =>
+  (error as NodeJS.ErrnoException).code;
 
 /** What tells one file at a path from another put there later. */
 interface FileIdentity {
@@ -166,17 +176,44 @@ function sameFile(a: FileIdentity | null, b: FileIdentity | null): boolean {
 }
 
 /**
- * Take `filePath` if no file is there, by creating it empty. The file system
- * decides in one step, so two savers can never both be told the name is free.
+ * Give the whole file `from` the name `to`, unless a file is there: false
+ * then. The file system decides in one step, so two savers can never both be
+ * told a name is free. `from` must be on the volume of `to`; from another
+ * volume this fails with `EXDEV`.
  */
-async function claim(filePath: string): Promise<boolean> {
+async function publish(from: string, to: string): Promise<boolean> {
   try {
-    await (await open(filePath, 'wx')).close();
-    return true;
+    // A hard link appears whole or not at all, and never over another file.
+    await link(from, to);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    if (errorCode(error) === 'EEXIST') return false;
+    if (errorCode(error) === 'EXDEV') throw error;
+    return publishWithoutLinks(from, to);
+  }
+  await discard(from);
+  return true;
+}
+
+/**
+ * {@link publish} where hard links cannot be made (FAT, some network shares):
+ * the name is taken with an empty file, and the whole file renamed onto it at
+ * once, both on one volume.
+ */
+async function publishWithoutLinks(from: string, to: string): Promise<boolean> {
+  try {
+    await (await open(to, 'wx')).close();
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') return false;
     throw error;
   }
+  try {
+    await rename(from, to);
+  } catch (error) {
+    // Only the empty file made above: nothing was moved onto it.
+    await rm(to, { force: true });
+    throw error;
+  }
+  return true;
 }
 
 /** Where the user chose to save, and the file they agreed to replace there. */
@@ -199,19 +236,31 @@ async function saveAt(part: string, destination: Destination): Promise<string> {
   }
   const dir = path.dirname(chosen);
   const name = path.basename(chosen);
-  for (let n = 0; n <= MAX_NUMBERED_NAMES; n += 1) {
-    const candidate = n === 0 ? chosen : path.join(dir, numberedName(name, n));
-    if (!(await claim(candidate))) continue;
-    try {
-      await moveFile(part, candidate);
-    } catch (error) {
-      // Only the empty file made by the claim: nothing was moved onto it.
-      await rm(candidate, { force: true });
-      throw error;
+  // The whole file on the destination's volume: the part itself, or a copy.
+  let whole = part;
+  try {
+    for (let n = 0; n <= MAX_NUMBERED_NAMES; n += 1) {
+      const candidate =
+        n === 0 ? chosen : path.join(dir, numberedName(name, n));
+      let published: boolean;
+      try {
+        published = await publish(whole, candidate);
+      } catch (error) {
+        if (errorCode(error) !== 'EXDEV' || whole !== part) throw error;
+        // Another volume: no name is given until the copy beside it is whole.
+        whole = path.join(dir, partName(name));
+        await copyFile(part, whole);
+        published = await publish(whole, candidate);
+      }
+      if (!published) continue;
+      if (whole !== part) await discard(part);
+      return candidate;
     }
-    return candidate;
+    throw new Error(`No free name beside ${chosen}`);
+  } catch (error) {
+    if (whole !== part) await rm(whole, { force: true });
+    throw error;
   }
-  throw new Error(`No free name beside ${chosen}`);
 }
 
 /** The downloads that have not ended, in every session reporting to one host. */

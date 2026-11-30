@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { copyFile, rename } from 'node:fs/promises';
+import { copyFile, link, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -37,16 +37,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     rename: vi.fn(actual.rename),
+    link: vi.fn(actual.link),
     copyFile: vi.fn(actual.copyFile),
   };
 });
 
-/** The next `rename` fails as one between two volumes does. */
-function nextRenameCrossesVolumes(): void {
-  vi.mocked(rename).mockRejectedValueOnce(
-    Object.assign(new Error('cross-device link not permitted'), {
-      code: 'EXDEV',
-    }),
+const failure = (code: string) =>
+  Object.assign(new Error(`${code}: simulated`), { code });
+
+/**
+ * The next save crosses volumes. A file the user agreed to replace is renamed
+ * over; any other is given its name by a hard link.
+ */
+function nextSaveCrossesVolumes(by: 'rename' | 'link'): void {
+  vi.mocked(by === 'rename' ? rename : link).mockRejectedValueOnce(
+    failure('EXDEV'),
   );
 }
 
@@ -124,6 +129,7 @@ function start(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 beforeEach(() => {
+  vi.mocked(link).mockClear();
   dir = mkdtempSync(path.join(tmpdir(), 'huabu-downloads-'));
   progress = [];
   notices = [];
@@ -547,7 +553,17 @@ describe('manageDownloads', () => {
       const final = path.join(dir, 'chosen.mp4');
       writeFileSync(item.savePath, 'all of it');
       chosen(final);
-      nextRenameCrossesVolumes();
+      await settle();
+      nextSaveCrossesVolumes('link');
+      // A copy slow enough to look at the folder while it runs.
+      let finishCopy = () => {};
+      vi.mocked(copyFile).mockImplementationOnce(async (from, to) => {
+        writeFileSync(String(to), 'all o');
+        await new Promise<void>((resolve) => {
+          finishCopy = resolve;
+        });
+        writeFileSync(String(to), readFileSync(String(from)));
+      });
       item.finish('completed');
       await settle();
 
@@ -557,9 +573,58 @@ describe('manageDownloads', () => {
         /^chosen\.mp4\.[0-9a-f]{8}\.part$/,
       );
       expect(staged).not.toBe(item.savePath);
+      // Nothing under the final name yet, not even an empty file.
+      expect(existsSync(final)).toBe(false);
+      expect(finished).toEqual([]);
+
+      finishCopy();
+      await settle();
+
       expect(readFileSync(final, 'utf8')).toBe('all of it');
       expect(readdirSync(dir)).toEqual(['chosen.mp4']);
       expect(finished).toEqual([final]);
+    });
+
+    it('numbers the copy when the name was taken meanwhile, leaving no part', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'the download');
+      chosen(final);
+      await settle();
+      writeFileSync(final, 'another program');
+      nextSaveCrossesVolumes('link');
+      item.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('another program');
+      expect(readFileSync(path.join(dir, 'chosen (1).mp4'), 'utf8')).toBe(
+        'the download',
+      );
+      expect(readdirSync(dir).sort()).toEqual(['chosen (1).mp4', 'chosen.mp4']);
+    });
+
+    it('removes a copy that failed and keeps the part', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      await settle();
+      nextSaveCrossesVolumes('link');
+      vi.mocked(copyFile).mockImplementationOnce(async (_from, to) => {
+        writeFileSync(String(to), 'all o');
+        throw new Error('no space left on device');
+      });
+      item.finish('completed');
+      await settle();
+
+      expect(readdirSync(dir)).toEqual([path.basename(item.savePath)]);
+      expect(notices).toEqual([
+        {
+          title: 'clip.mp4',
+          body: `Could not save the file. It is at ${item.savePath}`,
+          reveal: item.savePath,
+        },
+      ]);
     });
 
     it('leaves a file already there untouched when the copy fails', async () => {
@@ -568,7 +633,8 @@ describe('manageDownloads', () => {
       writeFileSync(final, 'the earlier file');
       writeFileSync(item.savePath, 'all of it');
       chosen(final);
-      nextRenameCrossesVolumes();
+      await settle();
+      nextSaveCrossesVolumes('rename');
       vi.mocked(copyFile).mockImplementationOnce(async (_from, to) => {
         // A disk that fills up part of the way through.
         writeFileSync(String(to), 'all o');
@@ -589,6 +655,52 @@ describe('manageDownloads', () => {
         },
       ]);
       expect(finished).toEqual([]);
+    });
+  });
+
+  describe('a file system without hard links', () => {
+    it('still keeps both of two downloads given one name', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const first = start('a.pdf');
+      const pickFirst = chosen;
+      const second = start('b.pdf');
+      const pickSecond = chosen;
+      writeFileSync(first.savePath, 'first file');
+      writeFileSync(second.savePath, 'second file');
+      pickFirst(final);
+      pickSecond(final);
+      await settle();
+      // One link for the first save; two for the second, which finds the
+      // name taken and tries the numbered one.
+      vi.mocked(link)
+        .mockRejectedValueOnce(failure('ENOTSUP'))
+        .mockRejectedValueOnce(failure('EPERM'))
+        .mockRejectedValueOnce(failure('ENOTSUP'));
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
+      expect(vi.mocked(link)).toHaveBeenCalledTimes(3);
+      expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(readFileSync(path.join(dir, 'report (1).pdf'), 'utf8')).toBe(
+        'second file',
+      );
+      expect(readdirSync(dir).sort()).toEqual(['report (1).pdf', 'report.pdf']);
+    });
+
+    it('leaves no empty file behind when the save fails', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      await settle();
+      vi.mocked(link).mockRejectedValueOnce(failure('ENOTSUP'));
+      vi.mocked(rename).mockRejectedValueOnce(failure('EACCES'));
+      item.finish('completed');
+      await settle();
+
+      expect(readdirSync(dir)).toEqual([path.basename(item.savePath)]);
+      expect(notices).toHaveLength(1);
     });
   });
 
