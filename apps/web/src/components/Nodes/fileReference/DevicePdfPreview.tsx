@@ -30,6 +30,7 @@ import { Button } from '@/components/Common/Button';
 import { Loading } from '@/components/Common/Loading';
 import {
   isBrowserPdfViewerSupported,
+  useBrowserPdfBlobUrl,
   usePdfBlobUrl,
   type PdfViewerMode,
 } from '@/components/Nodes/pdf/browserPdfViewer';
@@ -54,7 +55,11 @@ import {
   closePreviewFile,
   openFileReference,
 } from '@/store/previewWorkspace/actions';
-import { readPdfPreviewView } from '@/store/previewWorkspace/scrollMemory';
+import {
+  readPdfPreviewView,
+  readPdfViewerMode,
+  rememberPdfViewerMode,
+} from '@/store/previewWorkspace/scrollMemory';
 import { deviceFileName } from '@/utils/deviceFile';
 import {
   downloadDeviceFile,
@@ -156,12 +161,22 @@ export function DevicePdfPreview({
     : fileIdentity;
 
   const canUseBrowserViewer = isBrowserPdfViewerSupported();
-  const [viewerMode, setViewerMode] = useState<PdfViewerMode>('built-in');
+  const [viewerMode, setViewerMode] = useState<PdfViewerMode>(
+    () => readPdfViewerMode(scrollViewKey) ?? 'built-in',
+  );
+  const prevScrollViewKeyRef = useRef(scrollViewKey);
+  if (prevScrollViewKeyRef.current !== scrollViewKey) {
+    prevScrollViewKeyRef.current = scrollViewKey;
+    setViewerMode(readPdfViewerMode(scrollViewKey) ?? 'built-in');
+  }
   const effectiveViewerMode: PdfViewerMode = canUseBrowserViewer
     ? viewerMode
     : 'built-in';
   const isBrowserMode = effectiveViewerMode === 'browser';
-  const requestBuiltInViewer = useCallback(() => setViewerMode('built-in'), []);
+  const requestBuiltInViewer = useCallback(() => {
+    rememberPdfViewerMode(scrollViewKey, 'built-in');
+    setViewerMode('built-in');
+  }, [scrollViewKey]);
 
   const {
     document: pdfDocument,
@@ -435,13 +450,17 @@ export function DevicePdfPreview({
     }
   }, [activeError, t]);
 
-  // Share a single lifecycle-managed `blob:` URL across both the browser-native
-  // `<iframe>` and `react-pdf` `<Document>`. Under React `<Activity>`, passing
-  // a raw `Blob` causes `react-pdf` to retain a `FileReader` `ArrayBuffer` that
-  // `pdf.js` detaches on initial worker transfer, throwing on reactivation.
-  const pdfBlobUrl = usePdfBlobUrl(
+  // Keep built-in `react-pdf` `<Document>` on an ephemeral `<Activity>`-scoped
+  // `blob:` URL (avoiding detached `ArrayBuffer` reactivation crashes) while
+  // keeping the browser-native `<iframe>` on a tab-retained `blob:` URL so
+  // native reading position survives tab switches inside `RetainedPreviewTabScope`.
+  const builtInBlobUrl = usePdfBlobUrl(
     activePdf && !errorMessage ? activePdf.blob : null,
-    Boolean(activePdf && !errorMessage),
+    !isBrowserMode && Boolean(activePdf && !errorMessage),
+  );
+  const browserBlobUrl = useBrowserPdfBlobUrl(
+    activePdf && !errorMessage ? activePdf.blob : null,
+    isBrowserMode && Boolean(activePdf && !errorMessage),
   );
 
   const { forcedPageIndex, searchAdapter } = usePdfPreviewSearch({
@@ -513,6 +532,7 @@ export function DevicePdfPreview({
               setViewerMode((prev) => {
                 const next: PdfViewerMode =
                   prev === 'browser' ? 'built-in' : 'browser';
+                rememberPdfViewerMode(scrollViewKey, next);
                 if (
                   next === 'browser' &&
                   searchNodeId &&
@@ -636,9 +656,9 @@ export function DevicePdfPreview({
           className="bg-surface relative flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           {activePdf && !errorMessage ? (
-            pdfBlobUrl ? (
+            browserBlobUrl ? (
               <iframe
-                src={pdfBlobUrl}
+                src={browserBlobUrl}
                 title={deviceFileName(path) || t('files.readOnlyPdf')}
                 className="bg-surface block min-h-0 w-full flex-1 border-0"
               />
@@ -660,7 +680,7 @@ export function DevicePdfPreview({
               {!docLoaded ? (
                 <Loading layout="overlay" variant="skeleton" />
               ) : null}
-              {pdfBlobUrl ? (
+              {builtInBlobUrl ? (
                 <div
                   className="mx-auto shrink-0"
                   style={{
@@ -670,7 +690,7 @@ export function DevicePdfPreview({
                 >
                   <Document
                     key={sourceKey}
-                    file={pdfBlobUrl}
+                    file={builtInBlobUrl}
                     options={PDF_DOCUMENT_OPTIONS}
                     onLoadSuccess={onDocumentLoadSuccess}
                     onPassword={handlePassword}

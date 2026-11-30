@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
 import { clearDeviceFileCache } from '@/api/deviceFileCache';
+import { RetainedPreviewTabScope } from '@/components/Nodes/pdf/browserPdfViewer';
 import { PreviewSearchBody } from '@/components/Panels/ExpandedNodePanel/PreviewSearchBody';
 import useCanvasStore from '@/store/canvasStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
@@ -545,7 +546,7 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     revokeUrlSpy.mockRestore();
   });
 
-  it('toggles between built-in and browser PDF viewer modes reusing the loaded Blob, revokes blob URLs on Activity hide, and hides the toggle when unsupported', async () => {
+  it('toggles between built-in and browser PDF viewer modes reusing the loaded Blob, preserves the browser iframe across Activity tab switches, and revokes on hidden eviction', async () => {
     mocks.loadPdf.mockResolvedValue({
       bytes: samplePdfBytes,
       size: samplePdfBytes.length,
@@ -593,12 +594,20 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
         value: true,
         configurable: true,
       });
-      await act(async () => {
-        root.render(
-          <Activity mode="visible">
+      const renderInScope = (isActive: boolean) => (
+        <RetainedPreviewTabScope
+          tabId="tab-device-pdf"
+          targetKey='["file","dev-linux","/papers/browser-toggle.pdf"]'
+          isActive={isActive}
+        >
+          <Activity mode={isActive ? 'visible' : 'hidden'}>
             <FileReferencePreview data={{ fileReference: ref }} />
-          </Activity>,
-        );
+          </Activity>
+        </RetainedPreviewTabScope>
+      );
+
+      await act(async () => {
+        root.render(renderInScope(true));
       });
 
       const toggleButton = host.querySelector<HTMLButtonElement>(
@@ -617,43 +626,44 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       });
       await vi.waitFor(() =>
         expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-          'blob:http://localhost/pdf-2',
+          'blob:http://localhost/pdf-3',
         ),
       );
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/pdf-1',
+        'blob:http://localhost/pdf-2',
+      ]);
+      const initialIframe = host.querySelector('iframe');
+      expect(initialIframe).not.toBeNull();
       expect(toggleButton?.getAttribute('aria-pressed')).toBe('true');
       expect(host.querySelector('[data-testid="pdf-document"]')).toBeNull();
       expect(host.querySelector('iframe')?.hasAttribute('sandbox')).toBe(false);
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
 
-      // Activity hide revokes the active object URL while preserving viewerMode + Blob.
+      // Activity hide inside RetainedPreviewTabScope keeps the exact iframe DOM node and unrevoked blob URL so reading position survives tab switches.
       await act(async () => {
-        root.render(
-          <Activity mode="hidden">
-            <FileReferencePreview data={{ fileReference: ref }} />
-          </Activity>,
-        );
+        root.render(renderInScope(false));
       });
       expect(revokedUrls).toEqual([
         'blob:http://localhost/pdf-1',
         'blob:http://localhost/pdf-2',
       ]);
+      expect(host.querySelector('iframe')).toBe(initialIframe);
+      expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+        'blob:http://localhost/pdf-3',
+      );
 
-      // Activity wake mints a fresh blob URL from memory without re-reading device bytes.
+      // Activity wake preserves the identical iframe and blob URL without extra device reads.
       await act(async () => {
-        root.render(
-          <Activity mode="visible">
-            <FileReferencePreview data={{ fileReference: ref }} />
-          </Activity>,
-        );
+        root.render(renderInScope(true));
       });
-      await vi.waitFor(() =>
-        expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
-          'blob:http://localhost/pdf-3',
-        ),
+      expect(host.querySelector('iframe')).toBe(initialIframe);
+      expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+        'blob:http://localhost/pdf-3',
       );
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
 
-      // Switching back to built-in reuses the active blob URL for react-pdf without extra reads.
+      // Switching back to built-in revokes the browser blob URL and mints an Activity-safe built-in blob URL without extra reads.
       const visibleToggle = host.querySelector<HTMLButtonElement>(
         'button[aria-label="node.browserPdfViewer"]',
       );
@@ -663,11 +673,43 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       expect(revokedUrls).toEqual([
         'blob:http://localhost/pdf-1',
         'blob:http://localhost/pdf-2',
+        'blob:http://localhost/pdf-3',
       ]);
       expect(host.querySelector('iframe')).toBeNull();
       expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull();
-      expect(mocks.documentProps?.file).toBe('blob:http://localhost/pdf-3');
+      await vi.waitFor(() =>
+        expect(mocks.documentProps?.file).toBe('blob:http://localhost/pdf-4'),
+      );
       expect(mocks.loadPdf).toHaveBeenCalledTimes(1);
+
+      // Switch back to browser mode, hide the tab, then evict/unmount the scope while hidden: revokes the retained browser blob URL immediately.
+      await act(async () => {
+        visibleToggle?.click();
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('iframe')?.getAttribute('src')).toBe(
+          'blob:http://localhost/pdf-5',
+        ),
+      );
+      await act(async () => {
+        root.render(renderInScope(false));
+      });
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/pdf-1',
+        'blob:http://localhost/pdf-2',
+        'blob:http://localhost/pdf-3',
+        'blob:http://localhost/pdf-4',
+      ]);
+      await act(async () => {
+        root.render(null);
+      });
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/pdf-1',
+        'blob:http://localhost/pdf-2',
+        'blob:http://localhost/pdf-3',
+        'blob:http://localhost/pdf-4',
+        'blob:http://localhost/pdf-5',
+      ]);
     } finally {
       createObjectURLSpy.mockRestore();
       revokeObjectURLSpy.mockRestore();

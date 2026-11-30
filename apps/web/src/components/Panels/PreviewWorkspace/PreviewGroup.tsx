@@ -4,14 +4,16 @@
 /**
  * One preview group: a tab strip over a bounded set of rendered panels.
  *
- * The active tab and one recent eligible tab retain their component state.
- * Older and resource-heavy tabs are unmounted (§4).
+ * The active tab, one recent eligible warm tab, and up to
+ * `MAX_INACTIVE_BROWSER_PDF_TABS` recent browser-mode PDF tabs retain their
+ * component state. Older and resource-heavy tabs are unmounted (§4).
  */
 
 import { Activity, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { RetainedPreviewTabScope } from '@/components/Nodes/pdf/browserPdfViewer';
 import useCanvasStore from '@/store/canvasStore';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
@@ -170,10 +172,39 @@ export function PreviewGroup({
       }),
     ),
   );
+  const [browserPdfByTab, setBrowserPdfByTab] = useState<
+    Record<string, string>
+  >({});
+  const handleBrowserPdfActiveChange = useCallback(
+    (tabId: string, targetKey: string, active: boolean) => {
+      setBrowserPdfByTab((current) => {
+        if (active) {
+          return current[tabId] === targetKey
+            ? current
+            : { ...current, [tabId]: targetKey };
+        }
+        if (!(tabId in current)) return current;
+        const next = { ...current };
+        delete next[tabId];
+        return next;
+      });
+    },
+    [],
+  );
+  const browserPdfTabIds = new Set(
+    group.tabIds.filter((tabId) => {
+      const tab = workspace.tabs[tabId];
+      return (
+        tab !== undefined &&
+        browserPdfByTab[tabId] === previewTargetKey(tab.target)
+      );
+    }),
+  );
   const retainedTabs = selectRetainedPreviewTabs(
     group,
     workspace,
     new Set(retainableTabIds),
+    browserPdfTabIds,
   );
 
   return (
@@ -253,62 +284,68 @@ export function PreviewGroup({
       >
         {activeTab ? (
           retainedTabs.map((tab) => {
+            const targetKey = previewTargetKey(tab.target);
             const isActive = tab.id === activeTab.id;
             return (
-              <Activity
-                key={`${tab.id}:${previewTargetKey(tab.target)}`}
-                mode={isActive ? 'visible' : 'hidden'}
+              <RetainedPreviewTabScope
+                key={`${tab.id}:${targetKey}`}
+                tabId={tab.id}
+                targetKey={targetKey}
+                isActive={isActive}
+                onBrowserPdfActiveChange={handleBrowserPdfActiveChange}
               >
-                <div className="contents" data-preview-active={isActive}>
-                  <PreviewRenderer
-                    tabId={tab.id}
-                    isActive={isActive}
-                    activationId={isActive ? activation.id : undefined}
-                    target={tab.target}
-                    adjacentNodeTarget={
-                      isActive ? adjacentNodeTarget : undefined
-                    }
-                    onClose={() => onClose(tab.id)}
-                    onCommit={() => onPromote(tab.id)}
-                    renameRequestNonce={
-                      isActive && renameRequest?.tabId === tab.id
-                        ? renameRequest.nonce
-                        : undefined
-                    }
-                    onRenameRequestHandled={handleRenameRequestHandled}
-                    onChatConnectionChange={handleChatConnectionChange}
-                    titleEditorHost={
-                      isActive &&
-                      titleEditorHost?.dataset.previewTitleEditorTabId ===
-                        tab.id
-                        ? titleEditorHost
-                        : null
-                    }
-                    onRenameKeyboardEnd={() =>
-                      document
-                        .getElementById(tabElementId(group.id, tab.id))
-                        ?.focus({ preventScroll: true })
-                    }
-                    nodeFocusRequestNonce={
-                      isActive && nodeFocusRequest?.tabId === tab.id
-                        ? nodeFocusRequest.nonce
-                        : undefined
-                    }
-                    onNodeFocusRequestHandled={(nonce) =>
-                      onNodeFocusRequestHandled(tab.id, nonce)
-                    }
-                    chatOpenRequest={
-                      isActive && chatOpenRequest?.tabId === tab.id
-                        ? chatOpenRequest
-                        : undefined
-                    }
-                    onChatOpenRequestHandled={(nonce) =>
-                      onChatOpenRequestHandled(tab.id, nonce)
-                    }
-                    hasFocusPriority={isActive && isFocused}
-                  />
-                </div>
-              </Activity>
+                <Activity mode={isActive ? 'visible' : 'hidden'}>
+                  <div className="contents" data-preview-active={isActive}>
+                    <PreviewRenderer
+                      tabId={tab.id}
+                      isActive={isActive}
+                      activationId={isActive ? activation.id : undefined}
+                      target={tab.target}
+                      adjacentNodeTarget={
+                        isActive ? adjacentNodeTarget : undefined
+                      }
+                      onClose={() => onClose(tab.id)}
+                      onCommit={() => onPromote(tab.id)}
+                      renameRequestNonce={
+                        isActive && renameRequest?.tabId === tab.id
+                          ? renameRequest.nonce
+                          : undefined
+                      }
+                      onRenameRequestHandled={handleRenameRequestHandled}
+                      onChatConnectionChange={handleChatConnectionChange}
+                      titleEditorHost={
+                        isActive &&
+                        titleEditorHost?.dataset.previewTitleEditorTabId ===
+                          tab.id
+                          ? titleEditorHost
+                          : null
+                      }
+                      onRenameKeyboardEnd={() =>
+                        document
+                          .getElementById(tabElementId(group.id, tab.id))
+                          ?.focus({ preventScroll: true })
+                      }
+                      nodeFocusRequestNonce={
+                        isActive && nodeFocusRequest?.tabId === tab.id
+                          ? nodeFocusRequest.nonce
+                          : undefined
+                      }
+                      onNodeFocusRequestHandled={(nonce) =>
+                        onNodeFocusRequestHandled(tab.id, nonce)
+                      }
+                      chatOpenRequest={
+                        isActive && chatOpenRequest?.tabId === tab.id
+                          ? chatOpenRequest
+                          : undefined
+                      }
+                      onChatOpenRequestHandled={(nonce) =>
+                        onChatOpenRequestHandled(tab.id, nonce)
+                      }
+                      hasFocusPriority={isActive && isFocused}
+                    />
+                  </div>
+                </Activity>
+              </RetainedPreviewTabScope>
             );
           })
         ) : (
