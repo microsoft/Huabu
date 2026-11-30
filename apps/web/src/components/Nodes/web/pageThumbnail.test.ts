@@ -1,0 +1,211 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  isThumbnailUnavailable,
+  pageToSvg,
+  peekThumbnail,
+  requestThumbnail,
+  resetThumbnailCache,
+  retainThumbnail,
+  THUMBNAIL_CACHE_BYTES,
+  thumbnailWidthFor,
+  type ThumbnailRequest,
+} from './pageThumbnail';
+
+const request: ThumbnailRequest = {
+  pageUrl: '/api/canvas/canvas-1/artifact/board.html',
+  sourceId: 'board.html',
+  width: 960,
+  height: 720,
+  bitmapWidth: 256,
+  dark: false,
+};
+
+const PAGE = '<!doctype html><body><h1>Board</h1></body>';
+
+/** A browser that reads, draws and exports pages, as far as these tests go. */
+function stubBrowser({ blobBytes = 1024, exportRefused = false } = {}) {
+  const fetchPage = vi.fn(() =>
+    Promise.resolve({ ok: true, text: () => Promise.resolve(PAGE) }),
+  );
+  vi.stubGlobal('fetch', fetchPage);
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    fillRect: () => {},
+    drawImage: () => {},
+  } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
+    (callback) => {
+      if (exportRefused) throw new DOMException('tainted', 'SecurityError');
+      callback(new Blob([new Uint8Array(blobBytes)]));
+    },
+  );
+  let made = 0;
+  const revoked: string[] = [];
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(
+    () => `blob:thumbnail-${++made}`,
+  );
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+    revoked.push(url);
+  });
+  return { fetchPage, revoked };
+}
+
+beforeEach(() => resetThumbnailCache());
+afterEach(() => {
+  resetThumbnailCache();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('thumbnailWidthFor', () => {
+  it('uses the smallest bitmap that covers the node on screen', () => {
+    expect(thumbnailWidthFor(90)).toBe(256);
+    expect(thumbnailWidthFor(256)).toBe(256);
+    expect(thumbnailWidthFor(257)).toBe(512);
+    expect(thumbnailWidthFor(700)).toBe(1024);
+    expect(thumbnailWidthFor(4000)).toBe(1024);
+  });
+});
+
+describe('pageToSvg', () => {
+  it('wraps the page at its layout size without scripts or their fallbacks', () => {
+    const svg = pageToSvg(
+      `<!doctype html><html><head><style>.grid{display:grid}</style></head>
+       <body><h1>Board</h1><noscript>Enable JavaScript</noscript>
+       <script>document.title = 'ran'</script><br><p>35,526 &amp; more</p></body></html>`,
+      960,
+      720,
+    );
+    expect(svg).toContain('width="960" height="720"');
+    expect(svg).toContain('<foreignObject width="100%" height="100%">');
+    expect(svg).toContain('.grid{display:grid}');
+    expect(svg).toContain('<h1>Board</h1>');
+    expect(svg).toContain('35,526 &amp; more');
+    expect(svg).not.toContain('script');
+    expect(svg).not.toContain('Enable JavaScript');
+    // Well-formed XML: void elements are closed and the page is namespaced.
+    expect(svg).toMatch(/<br\s*\/>/);
+    expect(svg).toContain('xmlns="http://www.w3.org/1999/xhtml"');
+  });
+
+  it('lets the page background fill the image as it fills a frame', () => {
+    const svg = pageToSvg(
+      '<!doctype html><body style="background:#fff7e6"><p>42</p></body>',
+      420,
+      300,
+    );
+    const backdrop =
+      /<div style="position:fixed;inset:0;z-index:-\d+;background:inherit;pointer-events:none"><\/div>/g;
+    expect(svg?.match(backdrop)).toHaveLength(2);
+    // One inherits the root's background, the other the body's, each as the
+    // first thing painted in its parent.
+    expect(svg).toMatch(/<html[^>]*><div style="position:fixed/);
+    expect(svg).toMatch(/<body[^>]*><div style="position:fixed/);
+  });
+});
+
+describe('requestThumbnail', () => {
+  it('reads a page once for all the bitmaps drawn from it', async () => {
+    const { fetchPage } = stubBrowser();
+    const [small, large, again] = await Promise.all([
+      requestThumbnail(request),
+      requestThumbnail({ ...request, bitmapWidth: 512 }),
+      requestThumbnail(request),
+    ]);
+    expect(small).toBe(again);
+    expect(large).not.toBe(small);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(peekThumbnail(request)).toBe(small);
+    // Another width or layout of the page stands in until its own is drawn.
+    expect(peekThumbnail({ ...request, bitmapWidth: 1024 })).toBe(large);
+    expect(peekThumbnail({ ...request, width: 600 })).not.toBeNull();
+  });
+
+  it('keeps what one renderer URL showed for another file apart', async () => {
+    const { fetchPage } = stubBrowser();
+    const first = await requestThumbnail(request);
+    const replaced = { ...request, sourceId: 'board-v2.html' };
+    // Nothing drawn for the old file stands in for the new one.
+    expect(peekThumbnail(replaced)).toBeNull();
+    const second = await requestThumbnail(replaced);
+    expect(second).not.toBe(first);
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again for a page that could not be read', async () => {
+    const fetchPage = vi.fn(() => Promise.resolve({ ok: false }));
+    vi.stubGlobal('fetch', fetchPage);
+    expect(isThumbnailUnavailable(request)).toBe(false);
+    await expect(requestThumbnail(request)).resolves.toBeNull();
+    expect(peekThumbnail(request)).toBeNull();
+    // Known to be missing for now, so the node can show its title.
+    expect(isThumbnailUnavailable(request)).toBe(true);
+    expect(isThumbnailUnavailable({ ...request, width: 400 })).toBe(true);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('offline'))),
+    );
+    await expect(requestThumbnail(request)).resolves.toBeNull();
+
+    // The page is readable again: the failure is not remembered.
+    const { fetchPage: recovered } = stubBrowser();
+    const url = await requestThumbnail(request);
+    expect(url).not.toBeNull();
+    expect(recovered).toHaveBeenCalledTimes(1);
+    expect(isThumbnailUnavailable(request)).toBe(false);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops trying once the browser refuses to export a drawn page', async () => {
+    const { fetchPage } = stubBrowser({ exportRefused: true });
+    await expect(requestThumbnail(request)).resolves.toBeNull();
+    expect(isThumbnailUnavailable(request)).toBe(true);
+    // No page has a still image in this browser, read or not.
+    const other = { ...request, pageUrl: '/other.html', sourceId: 'other' };
+    expect(isThumbnailUnavailable(other)).toBe(true);
+    await expect(requestThumbnail(other)).resolves.toBeNull();
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands over a new bitmap even when shown ones fill the cache', async () => {
+    const third = Math.ceil(THUMBNAIL_CACHE_BYTES / 3) + 1;
+    const { revoked } = stubBrowser({ blobBytes: third });
+    const page = (index: number): ThumbnailRequest => ({
+      ...request,
+      pageUrl: `/page-${index}.html`,
+      sourceId: `page-${index}`,
+    });
+    // Three bitmaps on screen already exceed the budget.
+    const releases = [];
+    for (const index of [0, 1, 2]) {
+      const url = await requestThumbnail(page(index));
+      if (!url) throw new Error('Missing bitmap');
+      releases.push(retainThumbnail(url));
+    }
+    const fresh = await requestThumbnail(page(3));
+    expect(fresh).not.toBeNull();
+    expect(peekThumbnail(page(3))).toBe(fresh);
+    expect(revoked).toEqual([]);
+
+    // Once nothing shows them, the least recently used go first.
+    const releaseFresh = retainThumbnail(fresh ?? '');
+    for (const release of releases) release();
+    expect(peekThumbnail(page(0))).toBeNull();
+    expect(peekThumbnail(page(3))).toBe(fresh);
+    releaseFresh();
+  });
+});

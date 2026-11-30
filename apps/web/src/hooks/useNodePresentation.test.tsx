@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useNodePresentation } from './useNodePresentation';
 
+import type * as LivePages from '@/components/Nodes/web/livePages';
+
 const fixture = vi.hoisted(() => ({
+  // Whether the shared page budget lets this node stay live.
+  granted: true,
   viewport: { x: 0, y: 0, zoom: 1 },
   node: {
     selected: false,
@@ -17,6 +21,10 @@ const fixture = vi.hoisted(() => ({
     internals: { positionAbsolute: { x: 100, y: 100 } },
   },
   selectedCount: 0,
+}));
+vi.mock('@/components/Nodes/web/livePages', async (original) => ({
+  ...(await original<typeof LivePages>()),
+  isLivePageGranted: () => fixture.granted,
 }));
 vi.mock('@xyflow/react', () => ({
   useViewport: () => fixture.viewport,
@@ -50,6 +58,7 @@ describe('useNodePresentation', () => {
   }
   beforeEach(() => {
     fixture.viewport = { x: 0, y: 0, zoom: 1 };
+    fixture.granted = true;
     fixture.node.style = { width: 600, height: 400 };
     fixture.node.internals.positionAbsolute = { x: 100, y: 100 };
     fixture.node.selected = false;
@@ -70,6 +79,134 @@ describe('useNodePresentation', () => {
     render();
     expect(result.mode).toBe('minimal');
   });
+  it('keeps a page stored in the Space live down to a legible size', () => {
+    const node = fixture.node as typeof fixture.node & {
+      data?: { src: string };
+    };
+    node.data = { src: 'artifact-board.html' };
+    try {
+      fixture.viewport.zoom = 0.5;
+      render('web');
+      expect(result.mode).toBe('reading');
+      // 600 x 400 at 26% is 156 x 104: inside the band, so reading is kept.
+      fixture.viewport.zoom = 0.26;
+      render('web');
+      expect(result.mode).toBe('reading');
+      fixture.node.style = { width: 600, height: 300 };
+      render('web');
+      expect(result.mode).toBe('overview');
+      // Entering again needs 120px on the short side.
+      fixture.node.style = { width: 600, height: 440 };
+      render('web');
+      expect(result.mode).toBe('overview');
+      fixture.node.style = { width: 600, height: 480 };
+      render('web');
+      expect(result.mode).toBe('reading');
+      // 600 x 480 at 19% is 114 x 91: below the band, so zoom decides.
+      fixture.viewport.zoom = 0.19;
+      render('web');
+      expect(result.mode).toBe('minimal');
+      // A large node at the same zoom is still large on screen.
+      fixture.node.style = { width: 1600, height: 1800 };
+      render('web');
+      expect(result.mode).toBe('reading');
+
+      node.data = { src: 'https://example.com/' };
+      // 1600 x 1800 at 19% is 304 x 342: too small for a remote site.
+      render('web');
+      expect(result.mode).toBe('minimal');
+      fixture.node.style = { width: 3200, height: 2400 };
+      render('web');
+      expect(result.mode).toBe('reading');
+
+      // Remote sites go live at 480 x 320 on screen and hold to 400 x 260.
+      fixture.node.style = { width: 600, height: 400 };
+      fixture.viewport.zoom = 0.5;
+      render('web');
+      expect(result.mode).toBe('overview');
+      fixture.viewport.zoom = 0.79;
+      render('web');
+      expect(result.mode).toBe('overview');
+      fixture.viewport.zoom = 0.8;
+      render('web');
+      expect(result.mode).toBe('reading');
+      fixture.viewport.zoom = 0.67;
+      render('web');
+      expect(result.mode).toBe('reading');
+      fixture.viewport.zoom = 0.6;
+      render('web');
+      expect(result.mode).toBe('overview');
+      // The same node as a PDF still needs 560 x 360.
+      fixture.viewport.zoom = 0.9;
+      render('pdf');
+      expect(result.mode).toBe('overview');
+      fixture.viewport.zoom = 0.5;
+      fixture.node.style = { width: 600, height: 400 };
+      render('web');
+      expect(result.mode).toBe('overview');
+    } finally {
+      delete node.data;
+    }
+  });
+  it('shows a stored page over the budget as it would be were it too small to read', () => {
+    const node = fixture.node as typeof fixture.node & {
+      data?: { src: string };
+    };
+    node.data = { src: 'artifact-board.html' };
+    try {
+      fixture.node.style = { width: 3200, height: 2400 };
+      fixture.granted = false;
+      // Large enough to read, but denied a place: its still image shows,
+      // which is the overview presentation at this zoom.
+      fixture.viewport.zoom = 0.5;
+      render('web');
+      expect(result.mode).toBe('overview');
+      // Below the minimal band the stand-in is the far title, not the card.
+      fixture.viewport.zoom = 0.19;
+      render('web');
+      expect(result.mode).toBe('minimal');
+      // The stand-in keeps the band's hysteresis.
+      fixture.viewport.zoom = 0.26;
+      render('web');
+      expect(result.mode).toBe('minimal');
+      fixture.viewport.zoom = 0.28;
+      render('web');
+      expect(result.mode).toBe('overview');
+      // Granted a place again, it reads at once.
+      fixture.granted = true;
+      fixture.viewport.zoom = 0.19;
+      render('web');
+      expect(result.mode).toBe('reading');
+    } finally {
+      delete node.data;
+    }
+  });
+  it('names what stands in for a reading node at a zoom where a card is too small', () => {
+    const node = fixture.node as typeof fixture.node & {
+      data?: { src: string };
+    };
+    node.data = { src: 'https://example.com/' };
+    try {
+      // 2000 x 1600 at 24.9% is 498 x 398 on screen: large enough to read.
+      fixture.node.style = { width: 2000, height: 1600 };
+      fixture.viewport.zoom = 0.249;
+      render('web');
+      expect(result.mode).toBe('reading');
+      // But were it showing a card, that card would be the far title.
+      expect(result.standIn).toBe('minimal');
+      // The stand-in keeps the band's hysteresis.
+      fixture.viewport.zoom = 0.27;
+      render('web');
+      expect(result.standIn).toBe('minimal');
+      fixture.viewport.zoom = 0.28;
+      render('web');
+      expect(result.standIn).toBe('overview');
+      expect(result.mode).toBe('reading');
+    } finally {
+      delete node.data;
+    }
+  });
+
   it('gates visibility by absolute nested-node position, viewport and hidden state', () => {
     render();
     expect(result.isVisible).toBe(true);

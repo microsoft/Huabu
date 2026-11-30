@@ -1,0 +1,287 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+/**
+ * Still images of pages stored in the Space, shown wherever a Web node is
+ * not live.
+ *
+ * The page's HTML is rendered as an SVG image, so the browser runs none of
+ * its scripts and fetches none of its resources, and is then drawn to a
+ * bitmap once so the Canvas scales a plain image. Bitmaps are kept in memory
+ * only: they depend on the node's size and the colour scheme, and cost a few
+ * tens of milliseconds to make again.
+ */
+
+/** Bitmap widths in device pixels; a node uses the smallest that covers it. */
+export const THUMBNAIL_WIDTHS = [256, 512, 1024] as const;
+export type ThumbnailWidth = (typeof THUMBNAIL_WIDTHS)[number];
+
+/** Encoded bytes kept before the least recently used bitmaps are dropped. */
+export const THUMBNAIL_CACHE_BYTES = 16 * 1024 * 1024;
+
+const MAX_HTML_BYTES = 2 * 1024 * 1024;
+
+export function thumbnailWidthFor(devicePixels: number): ThumbnailWidth {
+  return (
+    THUMBNAIL_WIDTHS.find((width) => width >= devicePixels) ??
+    THUMBNAIL_WIDTHS[THUMBNAIL_WIDTHS.length - 1]
+  );
+}
+
+export interface ThumbnailRequest {
+  /** URL the page's HTML is read from. */
+  pageUrl: string;
+  /**
+   * What the page is, where the URL alone does not say: an Interactive View
+   * keeps one renderer URL while the file behind it changes.
+   */
+  sourceId: string;
+  /** Layout size of the page: the node's content box. */
+  width: number;
+  height: number;
+  bitmapWidth: ThumbnailWidth;
+  dark: boolean;
+}
+
+interface Entry {
+  url: string;
+  bytes: number;
+  users: number;
+}
+
+type Page = Omit<ThumbnailRequest, 'bitmapWidth'>;
+
+function contentKey(request: Pick<Page, 'pageUrl' | 'sourceId'>): string {
+  return `${request.pageUrl}\0${request.sourceId}`;
+}
+
+function pageKey(request: Page): string {
+  return `${contentKey(request)}\0${request.width}x${request.height}\0${request.dark ? 'dark' : 'light'}`;
+}
+
+function entryKey(request: ThumbnailRequest): string {
+  return `${pageKey(request)}\0${request.bitmapWidth}`;
+}
+
+// Insertion order is recency: a used entry is moved to the end.
+const entries = new Map<string, Entry>();
+const pending = new Map<string, Promise<Entry | null>>();
+const sources = new Map<string, Promise<string | null>>();
+// Pages whose HTML could not be read on the last try; a later try may succeed.
+const unreadable = new Set<string>();
+// The browser will not export a drawn page as a bitmap: no page has one.
+let exportRefused = false;
+let cachedBytes = 0;
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Drop the least recently used bitmaps nobody shows, down to the budget. */
+function evict(keep?: string): void {
+  for (const [key, entry] of entries) {
+    if (cachedBytes <= THUMBNAIL_CACHE_BYTES) return;
+    // A bitmap just drawn has no user yet: whoever asked for it is about to
+    // take it, and dropping it here would leave them with nothing.
+    if (entry.users > 0 || key === keep) continue;
+    entries.delete(key);
+    cachedBytes -= entry.bytes;
+    URL.revokeObjectURL(entry.url);
+  }
+}
+
+/** The page as an SVG image source, or `null` when it cannot be drawn. */
+export function pageToSvg(
+  html: string,
+  width: number,
+  height: number,
+): string | null {
+  const page = new DOMParser().parseFromString(html, 'text/html');
+  // An image runs no script, so `noscript` fallbacks would show instead of
+  // the content the page ships in its markup.
+  for (const element of page.querySelectorAll('script, noscript'))
+    element.remove();
+  // In a document, the root's background (or failing that the body's)
+  // fills the whole viewport. Inside an image it would stop at the end of
+  // the content, so a backdrop that inherits each one stands in for it.
+  const backdrop = (parent: Element, order: number) => {
+    const fill = page.createElement('div');
+    fill.setAttribute(
+      'style',
+      `position:fixed;inset:0;z-index:${order};background:inherit;pointer-events:none`,
+    );
+    parent.prepend(fill);
+  };
+  if (page.body) backdrop(page.body, -2147483647);
+  backdrop(page.documentElement, -2147483646);
+  const markup = new XMLSerializer().serializeToString(page.documentElement);
+  if (!markup) return null;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`;
+}
+
+async function readSource(request: Page): Promise<string | null> {
+  try {
+    const response = await fetch(request.pageUrl, { credentials: 'include' });
+    if (!response.ok) return null;
+    const html = await response.text();
+    if (html.length > MAX_HTML_BYTES) return null;
+    const svg = pageToSvg(html, request.width, request.height);
+    return svg
+      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = src;
+  });
+}
+
+type Drawn = Entry | 'unreadable' | 'unexportable';
+
+async function draw(request: ThumbnailRequest): Promise<Drawn> {
+  const key = pageKey(request);
+  let source = sources.get(key);
+  if (!source) {
+    source = readSource(request);
+    sources.set(key, source);
+    // Sources are only needed while a page's bitmaps are being drawn.
+    if (sources.size > 32) sources.delete(sources.keys().next().value ?? '');
+  }
+  const svg = await source;
+  if (!svg) {
+    // A failed read is not remembered: the next request reads again.
+    if (sources.get(key) === source) sources.delete(key);
+    return 'unreadable';
+  }
+  const image = await loadImage(svg);
+  if (!image) return 'unreadable';
+  const canvas = document.createElement('canvas');
+  canvas.width = request.bitmapWidth;
+  canvas.height = Math.max(
+    1,
+    Math.round((request.bitmapWidth * request.height) / request.width),
+  );
+  const context = canvas.getContext('2d');
+  if (!context) return 'unexportable';
+  // A page without a background of its own sits on white, as in a frame.
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  try {
+    // Throws where the browser treats a drawn SVG page as cross-origin.
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/webp', 0.9),
+    );
+    if (!blob) return 'unexportable';
+    return { url: URL.createObjectURL(blob), bytes: blob.size, users: 0 };
+  } catch {
+    return 'unexportable';
+  }
+}
+
+/**
+ * The best bitmap already drawn for this page: the requested one, else the
+ * same layout at another width, else any layout of the same page. A stretched
+ * or soft image for a moment is better than the page blinking out while the
+ * right bitmap is drawn.
+ */
+export function peekThumbnail(request: ThumbnailRequest): string | null {
+  const exact = entries.get(entryKey(request));
+  if (exact) return exact.url;
+  const base = pageKey(request);
+  let best: { width: number; url: string } | null = null;
+  for (const width of THUMBNAIL_WIDTHS) {
+    const entry = entries.get(`${base}\0${width}`);
+    if (!entry) continue;
+    if (
+      !best ||
+      Math.abs(width - request.bitmapWidth) <
+        Math.abs(best.width - request.bitmapWidth)
+    )
+      best = { width, url: entry.url };
+  }
+  if (best) return best.url;
+  let latest: string | null = null;
+  const page = `${contentKey(request)}\0`;
+  for (const [key, entry] of entries)
+    if (key.startsWith(page)) latest = entry.url;
+  return latest;
+}
+
+/**
+ * Whether this page has no still image to show: the browser exports none, or
+ * its HTML could not be read on the last try. The second is worth asking
+ * again; `requestThumbnail` always reads afresh.
+ */
+export function isThumbnailUnavailable(request: ThumbnailRequest): boolean {
+  return exportRefused || unreadable.has(contentKey(request));
+}
+
+/**
+ * Draw (or reuse) the bitmap for a page. Bitmaps are drawn one at a time so
+ * a Canvas full of pages never stalls a frame on them.
+ */
+export function requestThumbnail(
+  request: ThumbnailRequest,
+): Promise<string | null> {
+  const key = entryKey(request);
+  const existing = entries.get(key);
+  if (existing) {
+    entries.delete(key);
+    entries.set(key, existing);
+    return Promise.resolve(existing.url);
+  }
+  if (exportRefused) return Promise.resolve(null);
+  let job = pending.get(key);
+  if (!job) {
+    job = queue
+      .then(() => draw(request))
+      .then((drawn) => {
+        pending.delete(key);
+        const content = contentKey(request);
+        if (drawn === 'unexportable') {
+          exportRefused = true;
+          return null;
+        }
+        if (drawn === 'unreadable') {
+          unreadable.add(content);
+          return null;
+        }
+        unreadable.delete(content);
+        entries.set(key, drawn);
+        cachedBytes += drawn.bytes;
+        evict(key);
+        return drawn;
+      });
+    queue = job.catch(() => null);
+    pending.set(key, job);
+  }
+  return job.then((entry) => entry?.url ?? null);
+}
+
+/** Keep a bitmap alive while an element shows it. */
+export function retainThumbnail(url: string): () => void {
+  const entry = [...entries.values()].find((item) => item.url === url);
+  if (!entry) return () => {};
+  entry.users += 1;
+  return () => {
+    entry.users -= 1;
+    evict();
+  };
+}
+
+/** Test seam: forget every bitmap. */
+export function resetThumbnailCache(): void {
+  for (const entry of entries.values()) URL.revokeObjectURL(entry.url);
+  entries.clear();
+  pending.clear();
+  sources.clear();
+  unreadable.clear();
+  exportRefused = false;
+  cachedBytes = 0;
+  queue = Promise.resolve();
+}

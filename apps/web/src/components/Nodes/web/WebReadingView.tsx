@@ -28,6 +28,8 @@ interface WebReadingViewProps {
   hasContent: boolean;
   /** Shown for another site's page that has no reader view. */
   fallback: ReactNode;
+  /** The page has loaded, or failed and shows why. */
+  onReady?: () => void;
 }
 
 /**
@@ -52,6 +54,7 @@ export function WebReadingView({
   isInteractiveView,
   hasContent,
   fallback,
+  onReady,
 }: WebReadingViewProps) {
   const { t } = useTranslation();
   const remoteHref = normalizeSafeLinkHref(src);
@@ -126,6 +129,10 @@ export function WebReadingView({
     };
   }, [canvasId, nodeId, remoteHref, retryAttempt]);
 
+  useEffect(() => {
+    if (failed) onReady?.();
+  }, [failed, onReady]);
+
   const pageSrc = page?.src;
   const snapshot = page?.snapshot;
 
@@ -178,7 +185,10 @@ export function WebReadingView({
             sandbox={snapshot ? '' : 'allow-scripts allow-forms'}
             referrerPolicy="no-referrer"
             inert={!interactive}
-            onLoad={bridge.onLoad}
+            onLoad={() => {
+              bridge.onLoad();
+              onReady?.();
+            }}
             onErrorCapture={() => setFailure('page')}
             className={`bg-surface block h-full w-full border-0 ${interactive ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
             style={snapshot ? { colorScheme: 'light' } : undefined}

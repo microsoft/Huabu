@@ -8,6 +8,7 @@ import { expect, test } from '@playwright/test';
 import { openNewCanvas, personEdits } from './helpers';
 
 import type * as StoreModule from '../src/store/canvasStore';
+import type * as Thumbnails from '../src/components/Nodes/web/pageThumbnail';
 import type * as PreviewActions from '../src/store/previewWorkspace/actions';
 import type { Page } from '@playwright/test';
 
@@ -25,7 +26,7 @@ async function setViewport(page: Page, zoom: number, x = 0) {
 }
 
 for (const interactive of [false, true]) {
-  test(`${interactive ? 'Interactive View' : 'ordinary HTML'} retains structured overview and opens at the same zoom threshold`, async ({
+  test(`${interactive ? 'Interactive View' : 'ordinary HTML'} is live at its authored layout until too small to read`, async ({
     page,
   }, testInfo) => {
     const errors: string[] = [];
@@ -55,23 +56,30 @@ for (const interactive of [false, true]) {
     await page.route('**/api/web/preview**', (route) =>
       route.fulfill({ json: { label: 'Weekend guide', summary } }),
     );
-    await page.route('**/api/web/page**', (route) =>
-      route.fulfill({
+    // The page is live as soon as the node exists, before the test has read
+    // its ID, so each route answers for whichever node asks.
+    await page.route('**/api/web/page**', (route) => {
+      const requested = new URL(route.request().url()).searchParams.get(
+        'nodeId',
+      );
+      return route.fulfill({
         json: {
           kind: 'html',
           src: interactive
-            ? `/api/interactive-views/fixture/${nodeId}/renderer`
+            ? `/api/interactive-views/fixture/${requested}/renderer`
             : '/api/canvas/fixture/artifact/reading-fixture.html',
         },
-      }),
-    );
+      });
+    });
+    let viewNodeId = '';
     const resource = () => ({
-      nodeId,
+      nodeId: viewNodeId,
       rendererArtifact: 'reading-fixture.html',
       revision,
       definition,
     });
     await page.route('**/api/interactive-views/*/*/runtime', (route) => {
+      viewNodeId = route.request().url().split('/').at(-2) ?? '';
       runtimeRequests += 1;
       if (failNextRuntime) {
         failNextRuntime = false;
@@ -165,30 +173,10 @@ for (const interactive of [false, true]) {
     nodeId = (await node.getAttribute('data-id')) ?? '';
     expect(nodeId).not.toBe('');
     await setViewport(page, 1);
-    await expect(node.locator('.preview-card')).toHaveAttribute(
-      'data-orientation',
-      'text',
-    );
-    await expect(node.locator('.preview-card__summary li')).toHaveCount(4);
-    await expect(node.locator('iframe')).toHaveCount(0);
-    expect(runtimeRequests).toBe(0);
-    expect(await node.boundingBox()).toMatchObject({ width: 508, height: 401 });
-    const summaryBounds = await node
-      .locator('.preview-card__summary')
-      .boundingBox();
-    const cardBounds = await node.boundingBox();
-    if (!summaryBounds || !cardBounds) throw new Error('Missing card bounds');
-    expect(summaryBounds.y + summaryBounds.height).toBeLessThanOrEqual(
-      cardBounds.y + cardBounds.height,
-    );
-    await node.screenshot({
-      path: testInfo.outputPath('structured-overview.png'),
-    });
-
-    await setViewport(page, 1.1);
-    await expect(node.locator('iframe')).toHaveCount(0);
-    await setViewport(page, 1.11);
+    // A page stored in the Space is live at once; no summary card stands in.
     await expect(node.locator('[data-web-reading]')).toBeVisible();
+    await expect(node.locator('.preview-card')).toHaveCount(0);
+    expect(await node.boundingBox()).toMatchObject({ width: 508, height: 401 });
     if (interactive) {
       await expect(node.getByRole('status')).toHaveText(
         'Could not initialize page interactions. Try again.',
@@ -216,16 +204,8 @@ for (const interactive of [false, true]) {
     await frame.getByRole('button', { name: 'Choose Saturday' }).click();
     await expect(frame.locator('#state')).toHaveText('Saturday');
     expect(saves).toBe(interactive ? 1 : 0);
-    // The page keeps the node's authored size as its layout viewport: zoom
-    // scales it whole and never reflows it.
-    const layoutWidth = () =>
-      frame.locator('body').evaluate(() => window.innerWidth);
-    const authoredWidth = await layoutWidth();
-    expect(authoredWidth).toBeGreaterThan(480);
-    expect(authoredWidth).toBeLessThanOrEqual(508);
     await setViewport(page, 1.95);
     await expect(frame.locator('#state')).toHaveText('Saturday');
-    expect(await layoutWidth()).toBe(authoredWidth);
     expect(runtimeRequests).toBe(interactive ? 2 : 0);
     await node.screenshot({ path: testInfo.outputPath('reading.png') });
 
@@ -235,18 +215,43 @@ for (const interactive of [false, true]) {
     await expect(node.locator('iframe')).toHaveCount(1);
     if (interactive)
       await expect(frame.locator('#state')).toHaveText('Saturday');
-    await setViewport(page, 1);
-    // Reading hysteresis is retained until width drops below 480.
-    await expect(node.locator('iframe')).toHaveCount(1);
-    await setViewport(page, 0.9);
-    await expect(node.locator('.preview-card')).toBeVisible();
-    await expect(node.locator('iframe')).toHaveCount(0);
+    // The page keeps the node's authored size as its layout viewport: zoom
+    // scales it whole and never reflows it.
+    const layoutWidth = () =>
+      frame.locator('body').evaluate(() => window.innerWidth);
+    const requestsBeforeZoom = runtimeRequests;
+    const authoredWidth = await layoutWidth();
+    expect(authoredWidth).toBeGreaterThan(480);
+    expect(authoredWidth).toBeLessThanOrEqual(508);
+    for (const zoom of [1, 0.5, 0.3]) {
+      await setViewport(page, zoom);
+      await expect(node.locator('iframe')).toHaveCount(1);
+      expect(await layoutWidth()).toBe(authoredWidth);
+    }
+    if (interactive)
+      await expect(frame.locator('#state')).toHaveText('Saturday');
+    // Zooming keeps the same page mounted: nothing is loaded again.
+    expect(runtimeRequests).toBe(requestsBeforeZoom);
+    await node.screenshot({ path: testInfo.outputPath('zoomed-out.png') });
+    // 508 x 401 at 19% is 96 x 76: too small to read, so a still image of
+    // the page stands in rather than a title or a summary card.
     await setViewport(page, 0.19);
-    await expect(node.locator('.preview-card')).toHaveAttribute(
-      'data-far',
-      'true',
-    );
-    await expect(node.locator('.preview-card__summary ul')).toHaveCount(0);
+    await expect(node.locator('iframe')).toHaveCount(0);
+    const thumbnail = node.locator('[data-web-thumbnail]');
+    await expect(thumbnail).toBeVisible();
+    await expect
+      .poll(() =>
+        thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth),
+      )
+      .toBeGreaterThan(0);
+    await expect(node.locator('.preview-card')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('thumbnail.png') });
+    // Zooming back in swaps the live page in again.
+    await setViewport(page, 1);
+    await expect(node.locator('iframe')).toHaveCount(1);
+    await expect(thumbnail).toHaveCount(0);
+    await setViewport(page, 0.19);
+    await expect(thumbnail).toBeVisible();
     if (interactive) {
       failNextRuntime = true;
       await page.evaluate(async (id) => {
@@ -269,6 +274,61 @@ for (const interactive of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test("drawing a still image fetches none of the page's resources", async ({
+  page,
+}) => {
+  // The live page is framed under the application's policy. Its still image
+  // is drawn from the same HTML outside any frame, so nothing in that HTML
+  // may reach the network on the way.
+  const probe = 'https://thumbnail-probe.example.test';
+  const fetched: string[] = [];
+  await page.route(`${probe}/**`, (route) => {
+    fetched.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 204, body: '' });
+  });
+  await page.route('**/artifact/probe-page.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><html><head>
+        <link rel="stylesheet" href="${probe}/style.css">
+        <link rel="preload" as="image" href="${probe}/preload.png">
+        <style>@import url("${probe}/import.css"); body { background: url("${probe}/bg.png") }</style>
+        </head><body><h1>Board</h1>
+        <img src="${probe}/img.png"><img srcset="${probe}/srcset.png 2x">
+        <iframe src="${probe}/frame.html"></iframe>
+        <video poster="${probe}/poster.png" src="${probe}/video.mp4"></video>
+        <audio src="${probe}/audio.mp3" autoplay></audio>
+        <object data="${probe}/object.svg"></object><embed src="${probe}/embed.svg">
+        <input type="image" src="${probe}/input.png">
+        <svg><image href="${probe}/image.png"/></svg>
+        <script src="${probe}/script.js"></script>
+        </body></html>`,
+    }),
+  );
+  await openNewCanvas(page);
+  const drawn = await page.evaluate(async () => {
+    const path = '/src/components/Nodes/web/pageThumbnail.ts';
+    const { requestThumbnail } = (await import(path)) as typeof Thumbnails;
+    const url = await requestThumbnail({
+      pageUrl: '/api/canvas/fixture/artifact/probe-page.html',
+      sourceId: 'probe-page.html',
+      width: 600,
+      height: 400,
+      bitmapWidth: 256,
+      dark: false,
+    });
+    if (!url) return null;
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  });
+  expect(drawn).toEqual({ width: 256, height: 171 });
+  // Give a stray request time to leave before judging there was none.
+  await page.waitForTimeout(1000);
+  expect(fetched).toEqual([]);
+});
 
 test('bounds the lifecycle of twelve DOM-heavy interactive pages on one canvas', async ({
   page,
@@ -417,8 +477,11 @@ test('bounds the lifecycle of twelve DOM-heavy interactive pages on one canvas',
   );
   await setViewport(page, 1, -10000);
   await expect(frames).toHaveCount(0);
-  await setViewport(page, 0.5);
+  // 580 x 370 at 26% is 151 x 96: too small to read, so still images of the
+  // pages stand in and nothing stays mounted.
+  await setViewport(page, 0.26);
   await expect(frames).toHaveCount(0);
-  await expect(page.locator('.preview-card')).toHaveCount(12);
+  await expect(page.locator('[data-web-thumbnail]')).toHaveCount(12);
+  await expect(page.locator('.preview-card')).toHaveCount(0);
   expect(runtimeRequests).toBe(12);
 });
