@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { randomBytes } from 'node:crypto';
-import { copyFile, rename, rm } from 'node:fs/promises';
+import { copyFile, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { DownloadItem, Session } from 'electron';
@@ -22,6 +22,14 @@ import type { DownloadItem, Session } from 'electron';
  * The save path must be set while Electron's `will-download` event is still
  * being delivered; a path set after the user has chosen is ignored, so the file
  * cannot be written at the chosen place from the start.
+ *
+ * A finished file never replaces one the user did not agree to replace. The
+ * Save dialog asks about a file that is there when the place is chosen, but
+ * not about one that appears while the download runs, such as another download
+ * given the same name. Then the file is saved beside it as `name (1).ext`, as
+ * a browser does. Whether a name is taken is asked of the file system at the
+ * moment of saving, which knows about links and letter case; names are not
+ * compared here.
  */
 
 /**
@@ -64,6 +72,22 @@ export function proposedFilename(raw: string): string {
 
 /** The longest file name most file systems take, in bytes. */
 const MAX_NAME_BYTES = 255;
+/** A longer "extension" is part of the name, not a file type worth keeping. */
+const MAX_EXTENSION_BYTES = 32;
+/** How many numbered names are tried before saving gives up. */
+const MAX_NUMBERED_NAMES = 999;
+
+/** The start of `text` that fits `room` bytes, cut between characters. */
+function fit(text: string, room: number): string {
+  let kept = '';
+  let bytes = 0;
+  for (const character of text) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > room) break;
+    kept += character;
+  }
+  return kept;
+}
 
 /**
  * A `.part` name for bytes on their way to `name`: recognisable beside it,
@@ -71,15 +95,20 @@ const MAX_NAME_BYTES = 255;
  */
 export function partName(name: string): string {
   const suffix = `.${randomBytes(4).toString('hex')}.part`;
-  const room = MAX_NAME_BYTES - Buffer.byteLength(suffix);
-  let kept = '';
-  let bytes = 0;
-  for (const character of name) {
-    bytes += Buffer.byteLength(character);
-    if (bytes > room) break;
-    kept += character;
-  }
-  return `${kept}${suffix}`;
+  return `${fit(name, MAX_NAME_BYTES - Buffer.byteLength(suffix))}${suffix}`;
+}
+
+/**
+ * `name (n).ext`: the name a browser gives a download whose own is taken. The
+ * part before the extension is cut so the whole still fits the file system.
+ */
+export function numberedName(name: string, n: number): string {
+  const parsed = path.parse(name);
+  const ext =
+    Buffer.byteLength(parsed.ext) <= MAX_EXTENSION_BYTES ? parsed.ext : '';
+  const suffix = ` (${n})${ext}`;
+  const stem = ext ? parsed.name : name;
+  return `${fit(stem, MAX_NAME_BYTES - Buffer.byteLength(suffix))}${suffix}`;
 }
 
 /**
@@ -102,34 +131,87 @@ async function moveFile(from: string, to: string): Promise<void> {
     await rm(staged, { force: true });
     throw error;
   }
-  await rm(from, { force: true });
+  // The file is saved; a leftover source is not a failure to save it.
+  await rm(from, { force: true }).catch((error: unknown) => {
+    console.error('[desktop] Could not remove a downloaded part:', error);
+  });
+}
+
+/** What tells one file at a path from another put there later. */
+interface FileIdentity {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+}
+
+async function identify(filePath: string): Promise<FileIdentity | null> {
+  try {
+    const { dev, ino, size, mtimeMs } = await stat(filePath);
+    return { dev, ino, size, mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+function sameFile(a: FileIdentity | null, b: FileIdentity | null): boolean {
+  return (
+    !!a &&
+    !!b &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeMs === b.mtimeMs
+  );
 }
 
 /**
- * The places downloads in progress will be saved to. The Save dialog warns of
- * a file that exists, but two downloads still under way can be given the same
- * name with neither file there yet, and the later one would replace the
- * earlier. A place is therefore held until its download ends.
+ * Take `filePath` if no file is there, by creating it empty. The file system
+ * decides in one step, so two savers can never both be told the name is free.
  */
-class Destinations {
-  readonly #taken = new Set<string>();
-
-  /** Names differing only in case are one file on macOS and Windows. */
-  #key(filePath: string): string {
-    return path.resolve(filePath).normalize('NFC').toLowerCase();
-  }
-
-  /** Hold `chosen` for one download; false when another already holds it. */
-  reserve(chosen: string): boolean {
-    const key = this.#key(chosen);
-    if (this.#taken.has(key)) return false;
-    this.#taken.add(key);
+async function claim(filePath: string): Promise<boolean> {
+  try {
+    await (await open(filePath, 'wx')).close();
     return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw error;
   }
+}
 
-  release(reserved: string): void {
-    this.#taken.delete(this.#key(reserved));
+/** Where the user chose to save, and the file they agreed to replace there. */
+interface Destination {
+  path: string;
+  /** The file at `path` when it was chosen: the Save dialog asked about it. */
+  agreedToReplace: FileIdentity | null;
+}
+
+/**
+ * Save a finished download at its destination and return where it went: the
+ * chosen path, or a numbered name beside it when a file the user did not
+ * agree to replace is there.
+ */
+async function saveAt(part: string, destination: Destination): Promise<string> {
+  const chosen = destination.path;
+  if (sameFile(destination.agreedToReplace, await identify(chosen))) {
+    await moveFile(part, chosen);
+    return chosen;
   }
+  const dir = path.dirname(chosen);
+  const name = path.basename(chosen);
+  for (let n = 0; n <= MAX_NUMBERED_NAMES; n += 1) {
+    const candidate = n === 0 ? chosen : path.join(dir, numberedName(name, n));
+    if (!(await claim(candidate))) continue;
+    try {
+      await moveFile(part, candidate);
+    } catch (error) {
+      // Only the empty file made by the claim: nothing was moved onto it.
+      await rm(candidate, { force: true });
+      throw error;
+    }
+    return candidate;
+  }
+  throw new Error(`No free name beside ${chosen}`);
 }
 
 /** The downloads that have not ended, in every session reporting to one host. */
@@ -176,34 +258,36 @@ class Progress {
 /** What the downloads of every session reporting to one host share. */
 interface Shared {
   progress: Progress;
-  destinations: Destinations;
+  /**
+   * The last save. Saves run one after another, so a download that agreed to
+   * replace a file sees one another download has just put in its place.
+   */
+  saving: Promise<unknown>;
 }
 
 function handleDownload(
   item: DownloadItem,
   host: DownloadHost,
-  { progress, destinations }: Shared,
+  shared: Shared,
 ): void {
+  const { progress } = shared;
   const filename = proposedFilename(item.getFilename());
   const downloads = host.downloadsDir();
   const part = path.join(downloads, partName(filename));
   item.setSavePath(part);
   progress.start(item);
 
-  // A place another download still under way holds is asked for again, so
-  // every file is saved under a name the user chose in the dialog.
-  const choose = async (): Promise<string | undefined> => {
-    for (;;) {
-      const chosen = await host.chooseDestination(
-        path.join(downloads, filename),
-      );
-      if (!chosen || destinations.reserve(chosen)) return chosen;
-    }
-  };
-  const destination = choose().catch((error: unknown) => {
-    console.error('[desktop] The Save dialog failed:', error);
-    return undefined;
-  });
+  const destination: Promise<Destination | undefined> = host
+    .chooseDestination(path.join(downloads, filename))
+    .then(async (chosen) =>
+      chosen
+        ? { path: chosen, agreedToReplace: await identify(chosen) }
+        : undefined,
+    )
+    .catch((error: unknown) => {
+      console.error('[desktop] The Save dialog failed:', error);
+      return undefined;
+    });
   let chosenAt = 0;
   void destination.then((chosen) => {
     chosenAt = Date.now();
@@ -238,14 +322,6 @@ function handleDownload(
     progress.end(item);
     void (async () => {
       const chosen = await destination;
-      try {
-        await save(chosen);
-      } finally {
-        if (chosen) destinations.release(chosen);
-      }
-    })();
-
-    async function save(chosen: string | undefined): Promise<void> {
       if (state !== 'completed' || !chosen) {
         await rm(part, { force: true });
         // The user's own cancellation needs no report.
@@ -253,8 +329,11 @@ function handleDownload(
           host.notify({ title: filename, body: 'Download failed' });
         return;
       }
+      const save = shared.saving.then(() => saveAt(part, chosen));
+      shared.saving = save.catch(() => {});
+      let saved: string;
       try {
-        await moveFile(part, chosen);
+        saved = await save;
       } catch (error) {
         console.error('[desktop] Could not save a download:', error);
         host.notify({
@@ -266,12 +345,12 @@ function handleDownload(
       }
       if (Date.now() - chosenAt >= QUICK_DOWNLOAD_MS)
         host.notify({
-          title: path.basename(chosen),
+          title: path.basename(saved),
           body: 'Download complete',
-          reveal: chosen,
+          reveal: saved,
         });
-      host.finished(chosen);
-    }
+      host.finished(saved);
+    })();
   });
 }
 
@@ -289,10 +368,7 @@ export function manageDownloads(webSession: Session, host: DownloadHost): void {
   managed.add(webSession);
   let shared = sharedByHost.get(host);
   if (!shared) {
-    shared = {
-      progress: new Progress(host),
-      destinations: new Destinations(),
-    };
+    shared = { progress: new Progress(host), saving: Promise.resolve() };
     sharedByHost.set(host, shared);
   }
   const ofHost = shared;

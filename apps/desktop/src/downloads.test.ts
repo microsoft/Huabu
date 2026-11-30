@@ -2,8 +2,16 @@
 // Licensed under the MIT license.
 
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { existsSync, readdirSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { copyFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   manageDownloads,
+  numberedName,
   partName,
   proposedFilename,
   retryDelayMs,
@@ -162,6 +171,31 @@ describe('partName', () => {
   });
 });
 
+describe('numberedName', () => {
+  it.each([
+    ['report.pdf', 1, 'report (1).pdf'],
+    ['report.pdf', 12, 'report (12).pdf'],
+    ['archive.tar.gz', 2, 'archive.tar (2).gz'],
+    ['README', 1, 'README (1)'],
+    ['.bashrc', 1, '.bashrc (1)'],
+  ])('numbers %j as a browser does', (name, n, expected) => {
+    expect(numberedName(name, n)).toBe(expected);
+  });
+
+  it.each([
+    ['a long ASCII name', `${'a'.repeat(251)}.mp4`, '.mp4'],
+    ['a long CJK name', `${'视'.repeat(83)}.mp4`, '.mp4'],
+    ['a long name with no extension', 'a'.repeat(255), ''],
+    ['a name that is all "extension"', `a.${'b'.repeat(253)}`, ''],
+  ])('fits the file system limit for %s', (_label, name, ext) => {
+    const numbered = numberedName(name, 100);
+
+    expect(Buffer.byteLength(numbered)).toBeLessThanOrEqual(255);
+    expect(numbered.endsWith(` (100)${ext}`)).toBe(true);
+    expect(Buffer.from(numbered).toString()).toBe(numbered);
+  });
+});
+
 describe('retryDelayMs', () => {
   it('doubles from one second up to thirty', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 20].map(retryDelayMs)).toEqual([
@@ -303,59 +337,188 @@ describe('manageDownloads', () => {
     expect(finished).toEqual([]);
   });
 
-  describe('two downloads given the same place', () => {
-    it('asks again for the later one, so both files are kept', async () => {
-      const final = path.join(dir, 'report.pdf');
-      const other = path.join(dir, 'report-b.pdf');
+  describe('a name taken while the download ran', () => {
+    /** Two downloads under way at once, each with its own Save dialog. */
+    function startTwo() {
       const first = start('a.pdf');
       const pickFirst = chosen;
       const second = start('b.pdf');
       const pickSecond = chosen;
       writeFileSync(first.savePath, 'first file');
       writeFileSync(second.savePath, 'second file');
-      // Neither file exists yet, so neither dialog warned of the other.
+      return { first, pickFirst, second, pickSecond };
+    }
+
+    /** Every file in `folder` by its content: what was saved, whatever the names. */
+    function contents(folder: string): string[] {
+      return readdirSync(folder)
+        .map((name) => readFileSync(path.join(folder, name), 'utf8'))
+        .sort();
+    }
+
+    it('saves the later of two downloads given one name beside the earlier, numbered', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      // Neither file exists yet, so neither dialog asked about the other.
       pickFirst(final);
-      pickSecond(path.join(dir, 'REPORT.pdf'));
+      pickSecond(final);
       await settle();
-
-      // The second download's dialog opened once more, with its own name.
-      expect(offered).toEqual([
-        path.join(dir, 'a.pdf'),
-        path.join(dir, 'b.pdf'),
-        path.join(dir, 'b.pdf'),
-      ]);
-
-      chosen(other);
-      await settle();
+      // The download to finish first has the name.
       second.finish('completed');
       first.finish('completed');
       await settle();
 
-      expect(readFileSync(final, 'utf8')).toBe('first file');
-      expect(readFileSync(other, 'utf8')).toBe('second file');
-      expect(readdirSync(dir).sort()).toEqual(['report-b.pdf', 'report.pdf']);
-      expect(finished).toEqual([other, final]);
+      expect(readFileSync(final, 'utf8')).toBe('second file');
+      expect(readFileSync(path.join(dir, 'report (1).pdf'), 'utf8')).toBe(
+        'first file',
+      );
+      expect(readdirSync(dir).sort()).toEqual(['report (1).pdf', 'report.pdf']);
+      expect(finished).toEqual([final, path.join(dir, 'report (1).pdf')]);
     });
 
-    it('cancels the later one when its second dialog is cancelled', async () => {
+    it('names the file it saved, numbered, in the notification', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
       const final = path.join(dir, 'report.pdf');
-      const first = start('a.pdf');
-      const pickFirst = chosen;
-      const second = start('b.pdf');
-      const pickSecond = chosen;
-      writeFileSync(first.savePath, 'first file');
-      writeFileSync(second.savePath, 'second file');
+      const { first, pickFirst, second, pickSecond } = startTwo();
       pickFirst(final);
       pickSecond(final);
       await settle();
-      chosen(undefined);
-      await settle();
+      vi.setSystemTime(Date.now() + 10_000);
       first.finish('completed');
+      second.finish('completed');
       await settle();
 
-      expect(second.cancel).toHaveBeenCalledOnce();
+      expect(notices).toEqual([
+        { title: 'report.pdf', body: 'Download complete', reveal: final },
+        {
+          title: 'report (1).pdf',
+          body: 'Download complete',
+          reveal: path.join(dir, 'report (1).pdf'),
+        },
+      ]);
+    });
+
+    it('skips a numbered name that is taken too', async () => {
+      const final = path.join(dir, 'report.pdf');
+      writeFileSync(path.join(dir, 'report (1).pdf'), 'someone else');
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      pickFirst(final);
+      pickSecond(final);
+      await settle();
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
       expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(readFileSync(path.join(dir, 'report (1).pdf'), 'utf8')).toBe(
+        'someone else',
+      );
+      expect(readFileSync(path.join(dir, 'report (2).pdf'), 'utf8')).toBe(
+        'second file',
+      );
+    });
+
+    it('keeps a file another program put there after the place was chosen', async () => {
+      const final = path.join(dir, 'report.pdf');
+      const item = start('a.pdf');
+      writeFileSync(item.savePath, 'the download');
+      chosen(final);
+      await settle();
+      writeFileSync(final, 'another program');
+      item.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('another program');
+      expect(readFileSync(path.join(dir, 'report (1).pdf'), 'utf8')).toBe(
+        'the download',
+      );
+    });
+
+    it('replaces the file the user agreed to replace', async () => {
+      const final = path.join(dir, 'report.pdf');
+      writeFileSync(final, 'the earlier file');
+      const item = start('a.pdf');
+      writeFileSync(item.savePath, 'the download');
+      // The dialog asked about the file that is there, and the user agreed.
+      chosen(final);
+      await settle();
+      item.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('the download');
       expect(readdirSync(dir)).toEqual(['report.pdf']);
+    });
+
+    it('does not take agreeing to replace one file as agreeing to replace the next', async () => {
+      const final = path.join(dir, 'report.pdf');
+      writeFileSync(final, 'the earlier file');
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      // Both dialogs asked about the earlier file only.
+      pickFirst(final);
+      pickSecond(final);
+      await settle();
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(readFileSync(path.join(dir, 'report (1).pdf'), 'utf8')).toBe(
+        'second file',
+      );
+    });
+
+    it('sees one place behind two folder names', async () => {
+      const real = path.join(dir, 'real');
+      const alias = path.join(dir, 'alias');
+      mkdirSync(real);
+      symlinkSync(real, alias, 'dir');
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      pickFirst(path.join(real, 'report.pdf'));
+      pickSecond(path.join(alias, 'report.pdf'));
+      await settle();
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
+      expect(readdirSync(real).sort()).toEqual([
+        'report (1).pdf',
+        'report.pdf',
+      ]);
+      expect(contents(real)).toEqual(['first file', 'second file']);
+    });
+
+    it('leaves letter case to the file system, losing neither file', async () => {
+      const folder = path.join(dir, 'case');
+      mkdirSync(folder);
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      pickFirst(path.join(folder, 'report.pdf'));
+      pickSecond(path.join(folder, 'REPORT.pdf'));
+      await settle();
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
+      // One name on macOS and Windows, two on Linux: two files either way.
+      expect(contents(folder)).toEqual(['first file', 'second file']);
+      expect(readdirSync(folder)).toContain('report.pdf');
+    });
+
+    it('numbers a name already as long as the file system allows', async () => {
+      const name = `${'a'.repeat(251)}.pdf`;
+      const final = path.join(dir, name);
+      const { first, pickFirst, second, pickSecond } = startTwo();
+      pickFirst(final);
+      pickSecond(final);
+      await settle();
+      first.finish('completed');
+      second.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('first file');
+      expect(
+        readFileSync(path.join(dir, `${'a'.repeat(247)} (1).pdf`), 'utf8'),
+      ).toBe('second file');
+      expect(notices).toEqual([]);
     });
 
     it('lets a later download take the place once the earlier one has ended', async () => {
