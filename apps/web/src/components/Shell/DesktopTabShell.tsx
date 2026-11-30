@@ -435,6 +435,9 @@ export default function DesktopTabShell() {
             role="status"
             data-testid="desktop-version-mismatch"
             className="text-warning-fg ml-2 flex min-w-0 items-center gap-1 text-xs"
+            // Hover reaches nothing in the draggable strip, so the tooltip
+            // that shows a truncated message in full would never appear.
+            style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
             title={versionMismatch}
           >
             <AlertTriangle size={14} className="shrink-0" aria-hidden />

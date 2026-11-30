@@ -12,7 +12,6 @@ import {
 
 import DesktopTabShell from './DesktopTabShell';
 
-
 const mocks = vi.hoisted(() => ({
   getState: vi.fn(),
   onState: vi.fn(),
