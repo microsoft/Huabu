@@ -177,15 +177,33 @@ describe('unseenIn', () => {
       attention: 'done',
       unseen: 1,
     });
-    // A bare thread records no viewing; it can only await an approval.
+    // A node waits when the Server marked it; the messages this page
+    // happens to hold do not decide that.
+    expect(unseenIn(readAll(nodes, { t3: waiting }))).toEqual({
+      attention: 'done',
+      unseen: 1,
+    });
     expect(
       unseenIn(
-        readAll(nodes, {
-          t3: waiting,
-          t9: thread({ completedTurnId: 'm2' }),
-        }),
+        readAll(
+          [
+            ...nodes.slice(0, 2),
+            question('n3', {
+              status: 'running',
+              awaitingApproval: true,
+              threadId: 't3',
+            }),
+            nodes[3],
+          ],
+          { t9: thread({ completedTurnId: 'm2' }) },
+        ),
       ),
     ).toEqual({ attention: 'approval', unseen: 2 });
+    // A bare thread records no viewing; it can only await an approval.
+    expect(unseenIn(readAll([], { t9: waiting }))).toEqual({
+      attention: 'approval',
+      unseen: 1,
+    });
     expect(unseenIn(readAll([], {}))).toEqual({
       attention: null,
       unseen: 0,

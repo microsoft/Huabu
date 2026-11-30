@@ -32,6 +32,7 @@ import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { agenetes } from '../agenetes/index.js';
+import { agentThreadService } from '../agent-thread.service.js';
 
 import type { AcpWorkloadSpec } from '../agenetes/drivers.js';
 import type { AcpSessionEntry } from '@agenetes/acp-driver';
@@ -373,6 +374,17 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         decision: cancelled || !optionId ? { cancelled: true } : { optionId },
       },
     });
+    // The node stops saying it waits for the person; the turn's next event
+    // may be a long way off.
+    if (ack.ok)
+      await agentThreadService
+        .permissionAnswered(threadId, canvasId)
+        .catch((err: unknown) =>
+          request.log.warn(
+            { err, threadId },
+            '[acp/threads] approval projection after an answer failed',
+          ),
+        );
     return { resolved: ack.ok };
   });
 

@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { emptyAcpOverlay } from '@agenetes/acp-driver';
+import { acpSessionRegistry, emptyAcpOverlay } from '@agenetes/acp-driver';
 import { threadIdentityKey } from '@agenetes/runtime';
 
 import { isCanvasIntent } from '@huabu/shared';
@@ -101,6 +101,9 @@ interface AgentThreadServiceDependencies {
   startLifecycle: typeof agentNodeLifecycle.start;
   finishLifecycle: typeof agentNodeLifecycle.done;
   failLifecycle: typeof agentNodeLifecycle.error;
+  approvalLifecycle: typeof agentNodeLifecycle.approval;
+  /** Whether the thread has a permission request nobody has answered. */
+  hasPendingPermissions: (threadId: string, canvasId: string) => boolean;
   runExternal: typeof runAcpAgent;
   runInternal: typeof runAgent;
   closeHandle: (threadId: string, canvasId?: string) => void | Promise<void>;
@@ -195,6 +198,12 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
   },
   finishLifecycle: (...args) => agentNodeLifecycle.done(...args),
   failLifecycle: (...args) => agentNodeLifecycle.error(...args),
+  approvalLifecycle: (...args) => agentNodeLifecycle.approval(...args),
+  hasPendingPermissions: (threadId, canvasId) =>
+    acpSessionRegistry.hasPendingPermissions(
+      threadId,
+      canvasAcpNamespace(canvasId),
+    ),
   runExternal: runAcpAgent,
   runInternal: runAgent,
   closeHandle: async (threadId, canvasId) =>
@@ -286,6 +295,8 @@ interface ActiveAgentInvocation {
   phase: 'preparing' | 'dispatching' | 'executing' | 'stopping' | 'settled';
   outcome?: 'done' | 'error';
   errorMessage?: string;
+  /** Drop the node's waiting-for-approval mark once nothing is pending. */
+  refreshApproval?: () => Promise<void>;
 }
 
 interface PendingAgentPreparation {
@@ -656,6 +667,43 @@ export class AgentThreadService {
         releaseTurn();
       }
     };
+    // The node says when its turn is stopped at a permission request, so
+    // a page that is not streaming this conversation can show it.
+    let awaitingApproval = false;
+    const projectApproval = async (awaiting: boolean): Promise<void> => {
+      if (!projected || !agentTarget || settled) return;
+      if (awaiting === awaitingApproval) return;
+      awaitingApproval = awaiting;
+      try {
+        await this.dependencies.approvalLifecycle(
+          agentTarget,
+          invocationToken,
+          awaiting,
+        );
+      } catch (error) {
+        // The turn itself is unaffected; only the card is out of date.
+        options.logger.warn(
+          { err: error, threadId: options.threadId, awaiting },
+          'Agent Node approval projection failed',
+        );
+      }
+    };
+    const refreshApproval = async (): Promise<void> => {
+      if (!awaitingApproval || !agentTarget) return;
+      if (
+        this.dependencies.hasPendingPermissions(
+          agentTarget.threadId,
+          agentTarget.canvasId,
+        )
+      )
+        return;
+      await projectApproval(false);
+    };
+    active.refreshApproval = refreshApproval;
+    const observeEvent = (event: AgentStreamEvent): Promise<void> =>
+      event.type === AGENT_SSE_EVENTS.PermissionRequest
+        ? projectApproval(true)
+        : refreshApproval();
     let spacePrompt: string | undefined;
     let persistedSpacePrompt: PersistedSpacePrompt | undefined;
     try {
@@ -857,6 +905,7 @@ export class AgentThreadService {
         settle,
         active,
         () => settled,
+        observeEvent,
       ),
       dispose: (error) =>
         settle(
@@ -978,6 +1027,14 @@ export class AgentThreadService {
     };
   }
 
+  /**
+   * A permission request of this thread was answered: the node stops
+   * saying it waits for the person unless another request is still open.
+   */
+  async permissionAnswered(threadId: string, canvasId?: string): Promise<void> {
+    await this.currentInvocation(threadId, canvasId)?.refreshApproval?.();
+  }
+
   isActive(threadId: string, canvasId?: string): boolean {
     const active = this.currentInvocation(threadId, canvasId);
     if (!active) return false;
@@ -1003,6 +1060,7 @@ export class AgentThreadService {
     settle: (terminal: 'done' | 'error', message?: string) => Promise<void>,
     active: ActiveAgentInvocation,
     isSettled: () => boolean,
+    observeEvent: (event: AgentStreamEvent) => Promise<void>,
   ): AsyncGenerator<AgentStreamEvent, void> {
     let runError: unknown;
     let eventError: string | null = null;
@@ -1034,6 +1092,7 @@ export class AgentThreadService {
               active.errorMessage = eventError;
             }
           }
+          await observeEvent(event);
           yield event;
         }
       } catch (error) {

@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 
 import useCanvasStore from '@/store/canvasStore';
 import { selectThreadMessages, useChatStore } from '@/store/chatStore';
@@ -28,11 +31,16 @@ export function useConversationAttention(target: {
   );
   const thread =
     threadId ?? (typeof data?.threadId === 'string' ? data.threadId : null);
-  const needsApproval = useChatStore(
-    (state) =>
-      thread !== null &&
-      findPendingPermissionRequestId(selectThreadMessages(state, thread)) !==
-        null,
+  // A Question node carries the Server's mark. A conversation with no node
+  // has nowhere to carry one, so its own messages are read instead.
+  const awaitsApproval = questionNodeAwaitsApproval(data);
+  const hasNode = data !== undefined;
+  const needsApproval = useChatStore((state) =>
+    hasNode
+      ? awaitsApproval
+      : thread !== null &&
+        findPendingPermissionRequestId(selectThreadMessages(state, thread)) !==
+          null,
   );
   return conversationAttention(
     getQuestionNodeStatus(data),

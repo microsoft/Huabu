@@ -138,6 +138,9 @@ function createHarness(options?: {
     ? vi.fn().mockRejectedValue(options.finishError)
     : vi.fn().mockResolvedValue(undefined);
   const failLifecycle = vi.fn().mockResolvedValue(undefined);
+  const approvalLifecycle = vi.fn().mockResolvedValue(undefined);
+  /** Whether the thread has an unanswered permission request. */
+  const pendingPermissions = { value: false };
   const runExternal = vi.fn(
     (runOptions: {
       onTurnStarted?: (acceptance?: AgentTurnAccepted) => void;
@@ -229,6 +232,8 @@ function createHarness(options?: {
     startLifecycle,
     finishLifecycle,
     failLifecycle,
+    approvalLifecycle,
+    hasPendingPermissions: () => pendingPermissions.value,
     runExternal,
     runInternal,
     closeHandle: vi.fn(),
@@ -242,6 +247,8 @@ function createHarness(options?: {
     startLifecycle,
     finishLifecycle,
     failLifecycle,
+    approvalLifecycle,
+    pendingPermissions,
     runExternal,
     runInternal,
     collectSpacePrompt,
@@ -607,6 +614,60 @@ describe('AgentThreadService', () => {
       { consumePendingInkIntentLabel: true },
     );
     expect(h.release).toHaveBeenCalledOnce();
+  });
+
+  it('marks the node while a permission request is open and clears it on the next event after the answer', async () => {
+    const h = createHarness({
+      agentTarget: TARGET,
+      externalEvents: [
+        { type: 'permission_request', data: {} },
+        { type: 'text_delta', data: { content: 'Still waiting' } },
+        { type: 'text_delta', data: { content: 'Answered' } },
+        { type: 'done', data: { message: 'Done' } },
+      ] as AgentStreamEvent[],
+    });
+    const invocation = await h.service.invoke(invocationOptions());
+    const seen: boolean[][] = [];
+    for await (const event of invocation.events) {
+      seen.push(h.approvalLifecycle.mock.calls.map((call) => call[2]));
+      if (event.type === 'permission_request')
+        h.pendingPermissions.value = true;
+      if (event.type === 'text_delta' && event.data.content === 'Still waiting')
+        h.pendingPermissions.value = false;
+    }
+    expect(seen).toEqual([[true], [true], [true, false], [true, false]]);
+    expect(h.approvalLifecycle).toHaveBeenCalledWith(
+      TARGET,
+      expect.any(String),
+      true,
+    );
+  });
+
+  it('clears the mark as soon as the request is answered', async () => {
+    let release = (): void => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const h = createHarness({ agentTarget: TARGET });
+    h.runExternal.mockImplementation(async function* () {
+      yield { type: 'permission_request', data: {} } as AgentStreamEvent;
+      await gate;
+      yield { type: 'done', data: { message: 'Done' } } as AgentStreamEvent;
+    } as never);
+    const invocation = await h.service.invoke(invocationOptions());
+    const iterator = invocation.events[Symbol.asyncIterator]();
+    h.pendingPermissions.value = true;
+    await iterator.next();
+    await h.service.permissionAnswered('thread-a', 'canvas-a');
+    expect(h.approvalLifecycle).toHaveBeenCalledTimes(1);
+
+    h.pendingPermissions.value = false;
+    await h.service.permissionAnswered('thread-a', 'canvas-a');
+    expect(h.approvalLifecycle).toHaveBeenLastCalledWith(
+      TARGET,
+      expect.any(String),
+      false,
+    );
+    release();
+    while (!(await iterator.next()).done);
   });
 
   it('preserves an external Ink permission failure', async () => {
@@ -1686,6 +1747,8 @@ describe('AgentThreadService', () => {
       startLifecycle,
       finishLifecycle: vi.fn().mockResolvedValue(undefined),
       failLifecycle: vi.fn().mockResolvedValue(undefined),
+      approvalLifecycle: vi.fn().mockResolvedValue(undefined),
+      hasPendingPermissions: () => false,
       runExternal,
       runInternal: vi.fn(),
       closeHandle: vi.fn(),

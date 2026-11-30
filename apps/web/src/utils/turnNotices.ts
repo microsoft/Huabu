@@ -11,7 +11,10 @@
  * that belongs to whoever delivers the notice.
  */
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 
 import {
   assistantMessageText,
@@ -129,21 +132,28 @@ export function readConversations(
     const status = node ? getQuestionNodeStatus(node.data) : 'idle';
     const last = thread?.messages.at(-1);
     const failure = last?.role === 'status' && last.status === 'error';
+    // Which request, known only where this page has the conversation's
+    // messages.
     const approval = thread
       ? findPendingPermissionRequestId(thread.messages)
       : null;
+    // Whether it waits: a Question node carries the Server's mark. A
+    // conversation with no node has nowhere to carry one, so its own
+    // messages decide.
+    const waiting = node
+      ? questionNodeAwaitsApproval(node.data)
+      : approval !== null;
     // A conversation running elsewhere is known only through its node, so
     // the node's status counts wherever the thread says nothing newer.
-    const state =
-      approval !== null
-        ? 'approval'
-        : thread?.isStreaming || status === 'running'
-          ? 'running'
-          : failure || status === 'error'
-            ? 'error'
-            : thread?.completedTurnId || status === 'done'
-              ? 'done'
-              : 'idle';
+    const state = waiting
+      ? 'approval'
+      : thread?.isStreaming || status === 'running'
+        ? 'running'
+        : failure || status === 'error'
+          ? 'error'
+          : thread?.completedTurnId || status === 'done'
+            ? 'done'
+            : 'idle';
     readings.set(key, {
       nodeId: node?.id ?? null,
       label: typeof node?.data.label === 'string' ? node.data.label : '',
@@ -163,7 +173,7 @@ export function readConversations(
       attention: conversationAttention(
         status,
         node?.data.viewed === true,
-        approval !== null,
+        waiting,
       ),
     });
   };
