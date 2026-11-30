@@ -91,7 +91,15 @@
   "unseenChanges": {
     "create": "{{conversation}} · 新建",
     "update": "{{conversation}} · 改过",
-    "open": "点击查看对话"
+    "open": "点击查看对话",
+    "untitled": "未命名",
+    "kind": {
+      "create": "新建",
+      "update": "改过"
+    },
+    "others": "还有 {{count}} 条",
+    "go": "点击前往",
+    "dismiss": "右键：标为已看"
   },
   "turnNotices": {
     "done": "做完了",
@@ -490,10 +498,12 @@
     "showMiniMap": "显示小地图",
     "hideMiniMap": "隐藏小地图",
     "miniMapDescription": "在 Space 右下角显示概览。",
-    "notifyTurnDone": "Agent 做完时通知",
-    "notifyTurnDoneDescription": "一轮对话在你没有看着的 Space 里结束时，发一条系统通知。",
+    "notifyTurnDone": "Agent 完成时通知",
+    "notifyTurnDoneDescription": "Agent 完成一轮对话后发送系统通知。",
     "notifyNeedsYou": "Agent 需要你时通知",
-    "notifyNeedsYouDescription": "Agent 在你没有看着的 Space 里出错或等你批准时，发一条系统通知。",
+    "notifyNeedsYouDescription": "Agent 出错或等待批准时发送系统通知。",
+    "showEdgeTags": "画布边缘的未读提示",
+    "showEdgeTagsDescription": "未读内容在视野外时，在画布边缘显示圆点指向它。",
     "turnNoticesBlocked": "浏览器不允许这个页面发通知，请先在浏览器设置里允许。",
     "worldCanvas": "World Canvas",
     "worldCanvasDescription": "将 World 作为工作区入口，并显示 Space 快捷入口。",
