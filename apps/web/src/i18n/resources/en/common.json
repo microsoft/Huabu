@@ -79,7 +79,9 @@
     "newTab": "New tab",
     "noMatchingSpaces": "No matching Spaces.",
     "closeTab": "Close Tab",
-    "unseen": "Conversations with something you have not seen: {{count}}"
+    "unseen": "Conversations with something you have not seen: {{count}}",
+    "desktopOutdated": "This desktop app is older than the Server. Some features may not work; update the desktop app.",
+    "serverOutdated": "The Server is older than this desktop app. Some features may not work; update the Server."
   },
   "attention": {
     "done": "Finished, not seen yet",
@@ -1373,7 +1375,7 @@
     "resumeQueue": "Resume queue",
     "removeFromQueue": "Remove from queue",
     "queueSending": "Sending...",
-    "queueUncertain": "Delivery unconfirmed. Reopen this chat to reconnect, or use Stop before retrying.",
+    "sendNotDelivered": "The message was not sent. Check your connection and send it again.",
     "send": "Send",
     "aiContentDisclaimer": "AI Generated Content May Be Inaccurate.",
     "slashCommands": "Slash commands",

@@ -173,7 +173,6 @@ describe('ThreadChatInput', () => {
     );
     for (const [turnStatus, label] of [
       ['sending', 'chat.queueSending'],
-      ['uncertain', 'chat.queueUncertain'],
       ['pending', 'chat.queuePending'],
     ] as const) {
       act(() =>
@@ -190,6 +189,23 @@ describe('ThreadChatInput', () => {
       }
       expect(remove?.disabled).toBe(turnStatus !== 'pending');
     }
+    // Once the turn being sent is in the conversation it is not listed twice.
+    act(() => {
+      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'sending');
+      chat.addMessage(session.threadId, {
+        id: 'sent',
+        role: 'user',
+        content: 'Full queued request',
+        queuedTurnId: 'queued-1',
+      });
+    });
+    expect(container.querySelector('section')).toBeNull();
+    // Sent back to pending, it is listed again so it can be resumed or removed.
+    act(() =>
+      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'pending'),
+    );
+    expect(container.querySelector('section')).not.toBeNull();
+    act(() => chat.setMessages(session.threadId, []));
     act(() => chat.setQueuePaused(session.threadId, true));
     expect(container.textContent).toContain('chat.queuePaused');
     const resume = Array.from(container.querySelectorAll('button')).find(
@@ -197,7 +213,7 @@ describe('ThreadChatInput', () => {
     );
     expect(resume?.disabled).toBe(false);
     act(() =>
-      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'uncertain'),
+      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'sending'),
     );
     expect(resume?.disabled).toBe(true);
     act(() =>
