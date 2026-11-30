@@ -3679,6 +3679,46 @@ describe('shared Agent turn input', () => {
       },
     );
 
+    it('lets the queue carry on after a server error whose send is confirmed received', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) =>
+          callbacks.onError(new ApiError(503, {}, 'Unavailable')),
+      );
+      await act(async () => hook.startStream('Hello', 'operate'));
+      await act(async () => {
+        useChatStore.getState().setDraft(session.threadId, 'Next');
+        await hook.startStream('Next', 'operate');
+      });
+      const thread = () =>
+        useChatStore.getState().threadsById[session.threadId];
+      expect(thread()).toMatchObject({
+        queuePaused: false,
+        queuedTurns: [{ status: 'pending', prepared: { content: 'Next' } }],
+      });
+      mocks.stop.mockImplementationOnce(
+        async (_thread, _canvas, requestId) => ({
+          stopped: false,
+          acceptance: null,
+          request: { id: requestId, accepted: true },
+        }),
+      );
+      mocks.stream.mockImplementationOnce(
+        async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+          callbacks.onAccepted?.({ threadId, turnStartSeq: 40 });
+          callbacks.onEvent({ type: 'done', data: { message: 'Done' } });
+          callbacks.onComplete();
+        },
+      );
+      await act(async () => {
+        await reconcileAgentTurnAfterReconnect(
+          session.ownerCanvasId,
+          session.threadId,
+        );
+        await vi.waitFor(() => expect(thread().queuedTurns).toEqual([]));
+      });
+      expect(mocks.stream).toHaveBeenCalledTimes(2);
+    });
+
     it('leaves a queue paused by a failed turn paused when its send is confirmed', async () => {
       mocks.stream.mockRejectedValueOnce(new Error('Connection lost'));
       await act(async () => hook.startStream('Hello', 'operate'));

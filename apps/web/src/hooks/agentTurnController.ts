@@ -1839,11 +1839,14 @@ const THREAD_BUSY_RETRY_MS = 2000;
 
 /**
  * The turn is known to have ended badly (agent error, rejection, interruption).
- * A lost connection or a still-busy thread is not a failure: the turn may be
- * fine, so the queue waits instead.
+ * A lost connection, an unanswered send or a still-busy thread is not a
+ * failure: the turn may be fine, so the queue waits instead.
  */
 function agentTurnFailed(result: AgentTurnResult): boolean {
   if (result.status === 'busy' || isThreadBusyError(result.error)) return false;
+  // No answer either way, a 5xx included: its delivery is being confirmed, and
+  // a pause here would outlast a confirmation that it arrived.
+  if (result.status === 'unknown' && !result.accepted) return false;
   if (result.completedNormally === false) return true;
   return !!result.error && !result.connectionLost;
 }
