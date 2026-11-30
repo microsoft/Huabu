@@ -16,6 +16,7 @@ export interface PreviewScrollPosition {
   scrollTop: number;
   scrollHeaderHeight?: number;
   chatViewport?: ChatViewportSnapshot;
+  pdfViewerMode?: 'built-in' | 'browser';
   pdfView?: {
     source: string;
     mode: 'width' | 'page' | 'custom';
@@ -36,6 +37,27 @@ const registrationByTarget = new Map<
   { canvasId: string; viewKey: string }
 >();
 const referenceCountByViewKey = new Map<string, number>();
+
+export function readPdfViewerMode(
+  viewKey: string | undefined,
+): PreviewScrollPosition['pdfViewerMode'] {
+  return viewKey
+    ? scrollPositionByViewKey.get(viewKey)?.pdfViewerMode
+    : undefined;
+}
+
+export function rememberPdfViewerMode(
+  viewKey: string | undefined,
+  pdfViewerMode: NonNullable<PreviewScrollPosition['pdfViewerMode']>,
+): void {
+  if (!viewKey) return;
+  const previous = scrollPositionByViewKey.get(viewKey);
+  scrollPositionByViewKey.set(viewKey, {
+    ...previous,
+    scrollTop: previous?.scrollTop ?? 0,
+    pdfViewerMode,
+  });
+}
 
 export function readPdfPreviewView(
   viewKey: string | undefined,

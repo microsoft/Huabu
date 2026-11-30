@@ -37,7 +37,11 @@ import {
   findTabByTarget,
   groupOfTab,
 } from '@/store/previewWorkspace/model';
-import { readPdfPreviewView } from '@/store/previewWorkspace/scrollMemory';
+import {
+  readPdfPreviewView,
+  readPdfViewerMode,
+  rememberPdfViewerMode,
+} from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { setDragPayload } from '@/utils/io/dragDrop';
@@ -53,6 +57,7 @@ import { getMissingFileKind } from '../MissingFileBanner';
 import {
   isBrowserPdfViewerSupported,
   loadSpacePdfBlob,
+  useBrowserPdfBlobUrl,
   usePdfBlobUrl,
   type PdfViewerMode,
 } from './browserPdfViewer';
@@ -121,12 +126,24 @@ export const PDFPreview = ({
   const isMissing = Boolean(getMissingFileKind(data));
   const canUseBrowserViewer =
     !embedded && !isMissing && Boolean(src) && isBrowserPdfViewerSupported();
-  const [viewerMode, setViewerMode] = useState<PdfViewerMode>('built-in');
+  const [viewerMode, setViewerMode] = useState<PdfViewerMode>(
+    () =>
+      (!embedded ? readPdfViewerMode(scrollViewKey) : undefined) ?? 'built-in',
+  );
+  const prevScrollViewKeyRef = useRef(scrollViewKey);
+  if (prevScrollViewKeyRef.current !== scrollViewKey) {
+    prevScrollViewKeyRef.current = scrollViewKey;
+    const savedMode = !embedded ? readPdfViewerMode(scrollViewKey) : undefined;
+    setViewerMode(savedMode ?? 'built-in');
+  }
   const effectiveViewerMode: PdfViewerMode = canUseBrowserViewer
     ? viewerMode
     : 'built-in';
   const isBrowserMode = effectiveViewerMode === 'browser';
-  const requestBuiltInViewer = useCallback(() => setViewerMode('built-in'), []);
+  const requestBuiltInViewer = useCallback(() => {
+    rememberPdfViewerMode(scrollViewKey, 'built-in');
+    setViewerMode('built-in');
+  }, [scrollViewKey]);
 
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const loadError = failedSource === src;
@@ -172,10 +189,15 @@ export const PDFPreview = ({
     src,
   ]);
 
-  const browserBlobUrl = usePdfBlobUrl(
+  const browserBlobUrl = useBrowserPdfBlobUrl(
     activeSpacePdfBlob,
     isBrowserMode && !browserLoadError,
   );
+  const builtInBlobUrl = usePdfBlobUrl(
+    activeSpacePdfBlob,
+    !embedded && !isBrowserMode && Boolean(activeSpacePdfBlob),
+  );
+  const builtInDocumentFile = activeSpacePdfBlob ? builtInBlobUrl : resolvedSrc;
 
   const {
     document: pdfDocument,
@@ -657,6 +679,7 @@ export const PDFPreview = ({
   const handleToggleViewerMode = useCallback(() => {
     setViewerMode((prev) => {
       const next: PdfViewerMode = prev === 'browser' ? 'built-in' : 'browser';
+      rememberPdfViewerMode(scrollViewKey, next);
       if (next === 'browser') {
         setCaptureMode(false);
         setPendingCapture(null);
@@ -671,7 +694,7 @@ export const PDFPreview = ({
       }
       return next;
     });
-  }, [searchNodeId]);
+  }, [scrollViewKey, searchNodeId]);
 
   const headerActions = (
     <>
@@ -833,7 +856,7 @@ export const PDFPreview = ({
                   {scrollHeader}
                 </div>
               )}
-              {src ? (
+              {src && builtInDocumentFile ? (
                 <div
                   className="shrink-0"
                   style={{
@@ -843,7 +866,7 @@ export const PDFPreview = ({
                 >
                   <Document
                     key={loadAttempt}
-                    file={activeSpacePdfBlob ?? resolvedSrc}
+                    file={builtInDocumentFile}
                     options={PDF_DOCUMENT_OPTIONS}
                     onLoadSuccess={onDocumentLoadSuccess}
                     onLoadError={() => setFailedSource(src)}

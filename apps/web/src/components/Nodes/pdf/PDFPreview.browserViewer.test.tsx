@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreviewHeaderSlotContext } from '@/components/Nodes/PreviewHeaderSlot';
 import useCanvasStore from '@/store/canvasStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
+import { forgetPreviewScrollPosition } from '@/store/previewWorkspace/scrollMemory';
 
+import { RetainedPreviewTabScope } from './browserPdfViewer';
 import { PDFPreview } from './PDFPreview';
 
 import type * as ArtifactApi from '@/api/artifact';
@@ -67,9 +69,11 @@ const nonPdfBytes = new TextEncoder().encode('<html>not a pdf</html>');
 function PreviewWithHeaderSlot({
   embedded = false,
   src = 'paper.pdf',
+  scrollViewKey,
 }: {
   embedded?: boolean;
   src?: string;
+  scrollViewKey?: string;
 }) {
   const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
   return (
@@ -81,6 +85,7 @@ function PreviewWithHeaderSlot({
         <PDFPreview
           id="pdf-node-1"
           embedded={embedded}
+          scrollViewKey={scrollViewKey}
           data={{ src, label: 'Attention Paper' }}
           scrollHeader={<div data-testid="pdf-properties">Properties</div>}
         />
@@ -121,6 +126,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  forgetPreviewScrollPosition('node:canvas-1:pdf-node-1');
   Reflect.deleteProperty(window.navigator, 'pdfViewerEnabled');
   vi.unstubAllGlobals();
 });
@@ -222,12 +228,16 @@ describe('PDFPreview browser-native PDF viewer toggle', () => {
         container.querySelector('[data-testid="pdf-properties"]'),
       ).not.toBeNull();
 
-      // Switch back to built-in: revokes blob URL and passes the cached Blob to Document without re-fetching.
+      // Switch back to built-in: revokes browser blob URL and passes an Activity-safe blob URL string (never raw Blob) to Document without re-fetching.
       await act(async () => {
         toggleButton?.click();
       });
       expect(revokedUrls).toEqual(['blob:http://localhost/space-pdf-1']);
-      expect(mocks.documentFiles.at(-1)).toBeInstanceOf(Blob);
+      await vi.waitFor(() =>
+        expect(mocks.documentFiles.at(-1)).toBe(
+          'blob:http://localhost/space-pdf-2',
+        ),
+      );
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       // Switch to browser mode a second time: reuses in-memory Blob with zero network requests.
@@ -236,7 +246,7 @@ describe('PDFPreview browser-native PDF viewer toggle', () => {
       });
       await vi.waitFor(() =>
         expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
-          'blob:http://localhost/space-pdf-2',
+          'blob:http://localhost/space-pdf-3',
         ),
       );
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -254,7 +264,138 @@ describe('PDFPreview browser-native PDF viewer toggle', () => {
       expect(revokedUrls).toEqual([
         'blob:http://localhost/space-pdf-1',
         'blob:http://localhost/space-pdf-2',
+        'blob:http://localhost/space-pdf-3',
       ]);
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+    }
+  });
+
+  it('preserves the exact iframe DOM node and unrevoked blob URL across RetainedPreviewTabScope Activity hide/show, and revokes on hidden eviction', async () => {
+    Object.defineProperty(window.navigator, 'pdfViewerEnabled', {
+      value: true,
+      configurable: true,
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(samplePdfBytes, {
+        status: 200,
+        headers: { 'Content-Type': 'application/pdf' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    const activeTransitions: Array<[string, string, boolean]> = [];
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation(() => {
+        const next = `blob:http://localhost/retained-space-pdf-${createdUrls.length + 1}`;
+        createdUrls.push(next);
+        return next;
+      });
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation((url) => {
+        revokedUrls.push(url);
+      });
+
+    try {
+      const renderInScope = (isActive: boolean) => (
+        <RetainedPreviewTabScope
+          tabId="tab-pdf-1"
+          targetKey='["node","canvas-1","pdf-node-1"]'
+          isActive={isActive}
+          onBrowserPdfActiveChange={(tabId, targetKey, active) => {
+            activeTransitions.push([tabId, targetKey, active]);
+          }}
+        >
+          <Activity mode={isActive ? 'visible' : 'hidden'}>
+            <PreviewWithHeaderSlot scrollViewKey="node:canvas-1:pdf-node-1" />
+          </Activity>
+        </RetainedPreviewTabScope>
+      );
+
+      await act(async () => {
+        root.render(renderInScope(true));
+      });
+      await act(async () => {
+        container
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="node.browserPdfViewer"]',
+          )
+          ?.click();
+      });
+      await vi.waitFor(() =>
+        expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+          'blob:http://localhost/retained-space-pdf-1',
+        ),
+      );
+      const initialIframe = container.querySelector('iframe');
+      expect(initialIframe).not.toBeNull();
+      expect(activeTransitions).toEqual([
+        ['tab-pdf-1', '["node","canvas-1","pdf-node-1"]', true],
+      ]);
+
+      // Hide tab via Activity: iframe stays mounted with identical src and unrevoked blob URL.
+      await act(async () => {
+        root.render(renderInScope(false));
+      });
+      expect(revokedUrls).toEqual([]);
+      expect(container.querySelector('iframe')).toBe(initialIframe);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+        'blob:http://localhost/retained-space-pdf-1',
+      );
+      expect(activeTransitions).toEqual([
+        ['tab-pdf-1', '["node","canvas-1","pdf-node-1"]', true],
+      ]);
+
+      // Wake tab via Activity: exact same iframe instance and blob URL remain intact with zero network fetches.
+      await act(async () => {
+        root.render(renderInScope(true));
+      });
+      expect(container.querySelector('iframe')).toBe(initialIframe);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+        'blob:http://localhost/retained-space-pdf-1',
+      );
+      expect(createdUrls).toEqual([
+        'blob:http://localhost/retained-space-pdf-1',
+      ]);
+      expect(revokedUrls).toEqual([]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Hide again, then evict/close the retained scope while hidden: guarantees immediate revocation.
+      await act(async () => {
+        root.render(renderInScope(false));
+      });
+      expect(revokedUrls).toEqual([]);
+      await act(async () => {
+        root.render(null);
+      });
+      expect(revokedUrls).toEqual([
+        'blob:http://localhost/retained-space-pdf-1',
+      ]);
+      expect(activeTransitions).toEqual([
+        ['tab-pdf-1', '["node","canvas-1","pdf-node-1"]', true],
+        ['tab-pdf-1', '["node","canvas-1","pdf-node-1"]', false],
+      ]);
+
+      // Remounting with the same scrollViewKey (e.g. moving to Split View) restores browser mode automatically.
+      fetchMock.mockResolvedValueOnce(
+        new Response(samplePdfBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        }),
+      );
+      await act(async () => {
+        root.render(renderInScope(true));
+      });
+      await vi.waitFor(() =>
+        expect(container.querySelector('iframe')?.getAttribute('src')).toBe(
+          'blob:http://localhost/retained-space-pdf-2',
+        ),
+      );
     } finally {
       createObjectURLSpy.mockRestore();
       revokeObjectURLSpy.mockRestore();
