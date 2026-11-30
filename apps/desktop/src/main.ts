@@ -47,6 +47,7 @@ import {
   dialog,
   ipcMain,
   net as electronNet,
+  Notification,
   safeStorage,
   session,
   shell,
@@ -58,6 +59,7 @@ import {
   DesktopTabs,
   registerDesktopTabsIpc,
 } from './desktop-tabs.js';
+import { manageDownloads, type DownloadHost } from './downloads.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
 import { applyApplicationMenu, registerMenuIpc } from './mac-menu.js';
 import {
@@ -1075,6 +1077,41 @@ function closeSplashWindow(): void {
   if (!win.isDestroyed()) win.close();
 }
 
+/** A shown notification is kept until it closes; Electron may collect it. */
+const downloadNotices = new Set<Notification>();
+
+/** Where a download shows the Save dialog, its progress and its end. */
+const downloadHost: DownloadHost = {
+  downloadsDir: () => app.getPath('downloads'),
+  chooseDestination: async (defaultPath) => {
+    const { canceled, filePath } = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, { defaultPath })
+      : await dialog.showSaveDialog({ defaultPath });
+    return canceled ? undefined : filePath;
+  },
+  setProgress: (progress) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (progress === null) mainWindow.setProgressBar(-1, { mode: 'none' });
+    else if (progress === 'indeterminate')
+      mainWindow.setProgressBar(2, { mode: 'indeterminate' });
+    else mainWindow.setProgressBar(progress.fraction, { mode: 'normal' });
+  },
+  notify: ({ title, body, reveal }) => {
+    if (!Notification.isSupported()) return;
+    const notification = new Notification({ title, body });
+    const release = () => downloadNotices.delete(notification);
+    downloadNotices.add(notification);
+    notification.on('close', release);
+    notification.on('failed', release);
+    notification.on('click', () => {
+      release();
+      if (reveal) shell.showItemInFolder(reveal);
+    });
+    notification.show();
+  },
+  finished: (filePath) => app.dock?.downloadFinished(filePath),
+};
+
 /**
  * Allow cross-origin web pages to be embedded inside our renderer's
  * `<iframe>` elements.
@@ -1102,6 +1139,8 @@ function configureWebSession(
   // A remote Server's session is left as it was: this policy is part of
   // hardening the local one.
   if (!remoteServerOrigin) guardSession(webSession, serverOrigin);
+  // Whichever Server it is, a file saved from it reports its progress.
+  manageDownloads(webSession, downloadHost);
   if (launchToken)
     // With a development web server in front, the page reaches the Server
     // through that server's proxy as well as directly.

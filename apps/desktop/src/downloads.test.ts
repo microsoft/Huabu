@@ -1,0 +1,344 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  manageDownloads,
+  proposedFilename,
+  retryDelayMs,
+  type DownloadHost,
+  type DownloadProgress,
+} from './downloads';
+
+import type { Session } from 'electron';
+
+/** The parts of a `DownloadItem` the manager uses, with controllable state. */
+class FakeItem extends EventEmitter {
+  savePath = '';
+  received = 0;
+  total = 1000;
+  resumable = true;
+  cancel = vi.fn(() => this.finish('cancelled'));
+  resume = vi.fn();
+  constructor(private readonly name: string) {
+    super();
+  }
+  getFilename = () => this.name;
+  setSavePath = (value: string) => {
+    this.savePath = value;
+  };
+  getReceivedBytes = () => this.received;
+  getTotalBytes = () => this.total;
+  canResume = () => this.resumable;
+  progress(received: number) {
+    this.received = received;
+    this.emit('updated', {}, 'progressing');
+  }
+  interrupt() {
+    this.emit('updated', {}, 'interrupted');
+  }
+  finish(state: 'completed' | 'cancelled' | 'interrupted') {
+    this.emit('done', {}, state);
+  }
+}
+
+let dir: string;
+let progress: DownloadProgress[];
+let notices: Array<{ title: string; body: string; reveal?: string }>;
+let finished: string[];
+let chosen: (path: string | undefined) => void;
+let offered: string[];
+
+function host(): DownloadHost {
+  return {
+    downloadsDir: () => dir,
+    chooseDestination: (defaultPath) => {
+      offered.push(defaultPath);
+      return new Promise((resolve) => {
+        chosen = resolve;
+      });
+    },
+    setProgress: (value) => progress.push(value),
+    notify: (notice) => notices.push(notice),
+    finished: (filePath) => finished.push(filePath),
+  };
+}
+
+/** Start a download the way Electron announces one. */
+function start(
+  name: string,
+  options: { prevented?: boolean; session?: EventEmitter } = {},
+) {
+  const session = options.session ?? new EventEmitter();
+  manageDownloads(session as unknown as Session, host());
+  const item = new FakeItem(name);
+  session.emit(
+    'will-download',
+    { defaultPrevented: options.prevented ?? false },
+    item,
+  );
+  return item;
+}
+
+/** Let the asynchronous end of a download run. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+beforeEach(() => {
+  dir = mkdtempSync(path.join(tmpdir(), 'huabu-downloads-'));
+  progress = [];
+  notices = [];
+  finished = [];
+  offered = [];
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('proposedFilename', () => {
+  it.each([
+    ['clip.mp4', 'clip.mp4'],
+    ['../../etc/passwd', 'passwd'],
+    ['C:\\Users\\me\\clip.mp4', 'clip.mp4'],
+    ['', 'download'],
+    ['..', 'download'],
+  ])('reduces %j to %j', (raw, expected) => {
+    expect(proposedFilename(raw)).toBe(expected);
+  });
+});
+
+describe('retryDelayMs', () => {
+  it('doubles from one second up to thirty', () => {
+    expect([1, 2, 3, 4, 5, 6, 7, 20].map(retryDelayMs)).toEqual([
+      1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000,
+    ]);
+  });
+});
+
+describe('manageDownloads', () => {
+  it('writes to a .part file beside the Save dialog and offers the proposed name', () => {
+    const item = start('clip.mp4');
+
+    expect(path.dirname(item.savePath)).toBe(dir);
+    expect(path.basename(item.savePath)).toMatch(
+      /^clip\.mp4\.[0-9a-f]{8}\.part$/,
+    );
+    expect(offered).toEqual([path.join(dir, 'clip.mp4')]);
+  });
+
+  it('leaves a download another handler refused alone', () => {
+    const item = start('clip.mp4', { prevented: true });
+
+    expect(item.savePath).toBe('');
+    expect(offered).toEqual([]);
+  });
+
+  it('manages a session once, however often it is configured', () => {
+    const session = new EventEmitter();
+    manageDownloads(session as unknown as Session, host());
+    manageDownloads(session as unknown as Session, host());
+
+    expect(session.listenerCount('will-download')).toBe(1);
+  });
+
+  it('shows no file under the final name until the download is complete', async () => {
+    const item = start('clip.mp4');
+    const final = path.join(dir, 'chosen.mp4');
+    writeFileSync(item.savePath, 'partial');
+    chosen(final);
+    await settle();
+
+    expect(existsSync(final)).toBe(false);
+
+    writeFileSync(item.savePath, 'all of it');
+    item.finish('completed');
+    await settle();
+
+    expect(readFileSync(final, 'utf8')).toBe('all of it');
+    expect(readdirSync(dir)).toEqual(['chosen.mp4']);
+    expect(finished).toEqual([final]);
+  });
+
+  it('notifies of a download that took a while, and not of one that ended at once', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const slow = start('slow.mp4');
+    const slowFinal = path.join(dir, 'slow-chosen.mp4');
+    writeFileSync(slow.savePath, 'bytes');
+    chosen(slowFinal);
+    await settle();
+    vi.setSystemTime(Date.now() + 10_000);
+    slow.finish('completed');
+    await settle();
+
+    expect(notices).toEqual([
+      {
+        title: 'slow-chosen.mp4',
+        body: 'Download complete',
+        reveal: slowFinal,
+      },
+    ]);
+
+    notices.length = 0;
+    const quick = start('quick.md');
+    writeFileSync(quick.savePath, 'note');
+    chosen(path.join(dir, 'quick-chosen.md'));
+    await settle();
+    vi.setSystemTime(Date.now() + 500);
+    quick.finish('completed');
+    await settle();
+
+    expect(notices).toEqual([]);
+    expect(finished).toContain(path.join(dir, 'quick-chosen.md'));
+  });
+
+  it('still moves a download that completed before the user chose a place', async () => {
+    const item = start('clip.mp4');
+    const final = path.join(dir, 'late.mp4');
+    writeFileSync(item.savePath, 'bytes');
+    item.finish('completed');
+    await settle();
+
+    expect(existsSync(final)).toBe(false);
+
+    chosen(final);
+    await settle();
+
+    expect(readFileSync(final, 'utf8')).toBe('bytes');
+    expect(readdirSync(dir)).toEqual(['late.mp4']);
+  });
+
+  it('cancels the download and removes its file when the user cancels the dialog', async () => {
+    const item = start('clip.mp4');
+    writeFileSync(item.savePath, 'partial');
+    chosen(undefined);
+    await settle();
+
+    expect(item.cancel).toHaveBeenCalledOnce();
+    expect(readdirSync(dir)).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it('removes the partial file and reports a download that failed for good', async () => {
+    const item = start('clip.mp4');
+    writeFileSync(item.savePath, 'partial');
+    chosen(path.join(dir, 'chosen.mp4'));
+    item.finish('interrupted');
+    await settle();
+
+    expect(readdirSync(dir)).toEqual([]);
+    expect(notices).toEqual([{ title: 'clip.mp4', body: 'Download failed' }]);
+    expect(finished).toEqual([]);
+  });
+
+  it('keeps the partial file and says where it is when it cannot be moved', async () => {
+    const item = start('clip.mp4');
+    writeFileSync(item.savePath, 'all of it');
+    chosen(path.join(dir, 'missing-folder', 'chosen.mp4'));
+    item.finish('completed');
+    await settle();
+
+    expect(existsSync(item.savePath)).toBe(true);
+    expect(notices).toEqual([
+      {
+        title: 'clip.mp4',
+        body: `Could not save the file. It is at ${item.savePath}`,
+        reveal: item.savePath,
+      },
+    ]);
+    expect(finished).toEqual([]);
+  });
+
+  describe('progress', () => {
+    it('reports the fraction of every download together, then clears', async () => {
+      const session = new EventEmitter();
+      const first = start('a.mp4', { session });
+      first.total = 1000;
+      first.progress(250);
+      const second = start('b.mp4', { session });
+      second.total = 3000;
+      second.progress(750);
+
+      expect(progress.at(-1)).toEqual({ fraction: 0.25 });
+
+      first.progress(1000);
+      expect(progress.at(-1)).toEqual({ fraction: 0.4375 });
+
+      chosen(undefined);
+      first.finish('completed');
+      second.finish('cancelled');
+      await settle();
+
+      expect(progress.at(-1)).toBeNull();
+    });
+
+    it('is indeterminate while a length is unknown', () => {
+      const item = start('clip.mp4');
+      item.total = 0;
+      item.progress(500);
+
+      expect(progress.at(-1)).toBe('indeterminate');
+    });
+  });
+
+  describe('interruption', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    it('resumes with a growing delay while no bytes arrive, and starts over after progress', () => {
+      const item = start('clip.mp4');
+      item.progress(400);
+
+      item.interrupt();
+      expect(progress.at(-1)).toBe('indeterminate');
+      vi.advanceTimersByTime(999);
+      expect(item.resume).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(item.resume).toHaveBeenCalledTimes(1);
+
+      // Still no new bytes: the delay doubles.
+      item.interrupt();
+      vi.advanceTimersByTime(1999);
+      expect(item.resume).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(item.resume).toHaveBeenCalledTimes(2);
+
+      // The connection came back for a while, so the next wait is short again.
+      item.progress(600);
+      item.interrupt();
+      vi.advanceTimersByTime(1000);
+      expect(item.resume).toHaveBeenCalledTimes(3);
+    });
+
+    it('shows the fraction again once the download progresses', () => {
+      const item = start('clip.mp4');
+      item.progress(400);
+      item.interrupt();
+      item.progress(500);
+
+      expect(progress.at(-1)).toEqual({ fraction: 0.5 });
+    });
+
+    it('does not resume what cannot be resumed, nor after it ended', () => {
+      const item = start('clip.mp4');
+      item.resumable = false;
+      item.interrupt();
+      vi.advanceTimersByTime(60_000);
+      expect(item.resume).not.toHaveBeenCalled();
+
+      item.resumable = true;
+      item.interrupt();
+      item.finish('cancelled');
+      vi.advanceTimersByTime(60_000);
+      expect(item.resume).not.toHaveBeenCalled();
+    });
+  });
+});
