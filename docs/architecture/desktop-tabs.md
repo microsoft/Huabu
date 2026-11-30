@@ -119,6 +119,14 @@ Content reports still carry internal activity/error metadata and keep Space titl
 
 Content renderers compare computed report fields before sending, so dragging, panning, or streamed message updates that do not change title, running state, unseen attention, or error do not produce duplicate reports. Main also skips unchanged reports before broadcasting snapshots. Opening Settings from Shell or the native macOS Settings menu (`Cmd+,`) explicitly focuses the active content WebContents before dispatching the modal command, handing native keyboard input to the content view.
 
+### Version agreement
+
+The desktop app and the pages it loads are built and updated separately: against a remote Server, the Shell and content pages come from that Server's build, the preload bridge and main process from the installed desktop app. Either may be the older one, and main rejects a message whose shape it does not know. A rejected status report also loses the title it carries, so a Tab reads "Untitled".
+
+`DESKTOP_BRIDGE_PROTOCOL` in [desktop-tabs.ts](../../packages/shared/src/types/desktop-tabs.ts) numbers everything the two say to each other through `window.electronBridge`. Add one whenever a message either side sends changes in a way the other side's older build would reject or misread. Preload exposes the number the desktop app was built with as `electronBridge.protocol`. A sandboxed preload cannot import the shared constant, so it writes the number again, typed as the shared constant; a different number does not compile.
+
+The Shell compares that number with its own and shows a standing warning in the Tab strip naming the side to update. A desktop app that exposes no number predates it and counts as older. The comparison lives in the Shell because the Server's pages are what a person on an old desktop app receives. A Server built before the number existed serves a Shell without the comparison, so a newer desktop app connected to it shows no warning.
+
 ### Attention and notices
 
 A Space's page tells main two separate things about what its Agents did.
@@ -159,7 +167,7 @@ After the normal workspace dependency builds, `pnpm --filter @huabu/desktop test
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | [desktop-tabs.ts](../../apps/desktop/src/desktop-tabs.ts)                              | Main-process content views, Tab authority, scoped IPC, save and Workspace coordination.                                   |
 | [tab-session.ts](../../apps/desktop/src/tab-session.ts)                                | Validated identity/navigation inputs and persisted session parsing.                                                       |
-| [desktop-tabs.ts](../../packages/shared/src/types/desktop-tabs.ts)                     | Type-only IPC contract shared by main, preload and web.                                                                   |
+| [desktop-tabs.ts](../../packages/shared/src/types/desktop-tabs.ts)                     | IPC contract shared by main, preload and web, and the bridge protocol number.                                             |
 | [preload.ts](../../apps/desktop/src/preload.ts)                                        | Sandboxed role/context and narrow Tab API.                                                                                |
 | [DesktopTabShell.tsx](../../apps/web/src/components/Shell/DesktopTabShell.tsx)         | Accessible Tab strip and window chrome.                                                                                   |
 | [DesktopHomeMenu.tsx](../../apps/web/src/components/Shell/DesktopHomeMenu.tsx)         | Home-rendered Workspace menu, cross-view focus, keyboard navigation, Home switch-page entry and existing activation flow. |
