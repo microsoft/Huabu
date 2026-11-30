@@ -31,7 +31,7 @@ const record = (id: string): CanvasChangeRecord => ({
 beforeEach(() => {
   mocks.get.mockReset();
   mocks.query.mockReset();
-  useSeenChangesStore.getState().reset();
+  useSeenChangesStore.getState().reset('c1');
   useCanvasStore.setState({ canvasId: 'c1' });
   useAcpThreadChangesStore.setState({ byThread: {}, liveThreads: {} });
 });

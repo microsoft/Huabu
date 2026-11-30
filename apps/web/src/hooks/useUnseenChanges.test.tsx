@@ -85,7 +85,7 @@ beforeEach(() => {
           ]),
         ),
     );
-  useSeenChangesStore.getState().reset();
+  useSeenChangesStore.getState().reset('c1');
   useChatStore.setState({ threadsById: {} });
   useCanvasStore.setState({
     canvasId: 'c1',
@@ -191,7 +191,7 @@ describe('useTrackUnseenChanges', () => {
     expect([...readUnseenMarks().keys()]).toEqual(['n2']);
     // And again when the server says the record changed.
     mocks.read.mockResolvedValue({ t1: { n1: 'c1@f1', n2: 'c2@f1' } });
-    await act(async () => useSeenChangesStore.getState().refresh('c1'));
+    await act(async () => useSeenChangesStore.getState().refresh());
     expect(readUnseenMarks().size).toBe(0);
   });
 

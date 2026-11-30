@@ -143,6 +143,7 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
       try {
         // The route takes a bounded list; a Space may hold more.
         for (let at = 0; at < threadIds.length; at += SPACE_QUERY_BATCH) {
+          const stamp = useSeenChangesStore.getState().beginRead();
           const { threads, seen } = await querySpaceChanges(
             canvasId,
             threadIds.slice(at, at + SPACE_QUERY_BATCH),
@@ -150,7 +151,7 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
           if (useCanvasStore.getState().canvasId !== canvasId) return true;
           set((s) => ({ byThread: { ...threads, ...s.byThread } }));
           // What the person has seen of these conversations comes with them.
-          useSeenChangesStore.getState().adopt(seen);
+          useSeenChangesStore.getState().adopt(stamp, seen);
         }
         return true;
       } catch (err) {

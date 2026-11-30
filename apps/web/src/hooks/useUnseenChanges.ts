@@ -58,9 +58,7 @@ export function markNodesSeen(nodeIds: readonly string[]): void {
     })),
   );
   if (cells.length === 0) return;
-  useSeenChangesStore
-    .getState()
-    .markSeen(useCanvasStore.getState().canvasId, cells);
+  useSeenChangesStore.getState().markSeen(cells);
 }
 
 /** How often, at most, the tracker reads the stores it follows. */
@@ -82,10 +80,10 @@ export function useTrackUnseenChanges(canvasId: string | undefined): void {
   useEffect(() => {
     if (!canvasId) return;
     // What was seen is the Space's: another Space starts with nothing.
-    useSeenChangesStore.getState().reset();
+    useSeenChangesStore.getState().reset(canvasId);
     // All of it, not only what comes with the conversations asked for below:
     // a conversation without a Question node is seen through this alone.
-    void useSeenChangesStore.getState().refresh(canvasId);
+    void useSeenChangesStore.getState().refresh();
     let live = true;
     const asked = new Set<string>();
     /** Asked for, and not read: to be asked for again. */

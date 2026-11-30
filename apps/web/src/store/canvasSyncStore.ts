@@ -404,6 +404,9 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
         for (const nodeId of serverPreprocessing)
           canvasStore.clearNodeIngestion(nodeId);
         serverPreprocessing.clear();
+        // What the person saw elsewhere while this page was not connected
+        // was announced to no one here.
+        void useSeenChangesStore.getState().refresh();
         // Skip the catch-up reload while an initial/primary load is
         // still in flight. On fresh open the CanvasPage mount load
         // is already fetching the latest state, but it hasn't set
@@ -430,7 +433,7 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
         const { nodeIds, originPageId, reviewThreadId, seenChanged } =
           event.data;
         // The person may have seen something on another device.
-        if (seenChanged) void useSeenChangesStore.getState().refresh(canvasId);
+        if (seenChanged) void useSeenChangesStore.getState().refresh();
         // A review record kept or reverted on another page: the list this
         // page holds for that conversation is out of date.
         if (reviewThreadId)
