@@ -20,12 +20,9 @@ import { resolveArtifactUrl, uploadImage } from '@/api/artifact';
 import { TextSelectionToolbar } from '@/components/Messages/TextSelectionToolbar';
 import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
-import { useRegisterPreviewSearchAdapter } from '@/components/Panels/ExpandedNodePanel/PreviewSearchAdapterContext';
 import { computeHighlightUpdate } from '@/handler/pdfHighlight/highlight';
-import { scheduleScrollToMatch, findProjectedRange } from '@/hooks/searchDom';
 import { handleCanvasNavigationKey } from '@/hooks/shortcuts/handleCanvasNavigationKey';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
-import { hashSearchSource } from '@/hooks/useSearchSource';
 import {
   loadDefaultAgentBinding,
   toastConversationStartError,
@@ -70,11 +67,13 @@ import {
   readPdfHighlightText,
   type PdfTextSelection,
 } from './pdfSelection';
-import { findPdfTextMatches, findPdfSourceMatch } from './pdfTextIndex';
 import { PDF_DOCUMENT_OPTIONS } from './pdfWorker';
 import { PDFZoomControls } from './PDFZoomControls';
 import { usePdfDocumentLifecycle } from './usePdfDocumentLifecycle';
-import { usePdfTextIndex } from './usePdfTextIndex';
+import {
+  RegisterPdfPreviewSearch,
+  usePdfPreviewSearch,
+} from './usePdfPreviewSearch';
 import { usePdfZoom } from './usePdfZoom';
 import { Button } from '../../Common/Button';
 import { Loading } from '../../Common/Loading';
@@ -83,7 +82,6 @@ import { containNoteWheel } from '../note/noteScroll';
 
 import type { AreaCapturedEvent, NormalizedRect } from './PDFPageWithOverlay';
 import type { PreviewComponentProps } from '../note/NotePreview';
-import type { PreviewSearchAdapter } from '@/components/Panels/ExpandedNodePanel/PreviewSearchAdapterContext';
 import type { ChatAttachment, PdfHighlight } from '@huabu/shared';
 
 type PendingCaptureDrag = {
@@ -106,17 +104,9 @@ type PDFPreviewProps = PreviewComponentProps & {
   interactive?: boolean;
 };
 
-function RegisterPDFSearch({
-  adapter,
-}: {
-  adapter: PreviewSearchAdapter | null;
-}) {
-  useRegisterPreviewSearchAdapter(adapter);
-  return null;
-}
-
 export const PDFPreview = ({
   id,
+  searchNodeId = id,
   data,
   scrollViewKey,
   scrollHeader,
@@ -128,17 +118,6 @@ export const PDFPreview = ({
   const src = typeof data.src === 'string' ? data.src : '';
   const canvasId = useCanvasStore((s) => s.canvasId);
   const resolvedSrc = resolveArtifactUrl(src, canvasId);
-  const previewSearchNodeId = usePreviewSearchStore((s) =>
-    embedded ? null : s.nodeId,
-  );
-  const searchQuery = usePreviewSearchStore((s) => (embedded ? '' : s.query));
-  const isPreviewSearchOpen = usePreviewSearchStore((s) =>
-    embedded ? false : s.isOpen,
-  );
-  const hasSearchNavigationRequest = usePreviewSearchStore(
-    (s) =>
-      !embedded && s.isOpen && s.nodeId === id && s.navigationRequest !== null,
-  );
   const isMissing = Boolean(getMissingFileKind(data));
   const canUseBrowserViewer =
     !embedded && !isMissing && Boolean(src) && isBrowserPdfViewerSupported();
@@ -147,12 +126,7 @@ export const PDFPreview = ({
     ? viewerMode
     : 'built-in';
   const isBrowserMode = effectiveViewerMode === 'browser';
-
-  useEffect(() => {
-    if (hasSearchNavigationRequest && viewerMode === 'browser') {
-      setViewerMode('built-in');
-    }
-  }, [hasSearchNavigationRequest, viewerMode]);
+  const requestBuiltInViewer = useCallback(() => setViewerMode('built-in'), []);
 
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const loadError = failedSource === src;
@@ -209,8 +183,6 @@ export const PDFPreview = ({
     isLoaded: docLoaded,
     handleLoadSuccess: onDocumentLoadSuccess,
   } = usePdfDocumentLifecycle(src, !isBrowserMode);
-  const [forcedPageIndex, setForcedPageIndex] = useState<number | null>(null);
-  const searchNavigationCancelRef = useRef<(() => void) | null>(null);
   const [visiblePageIndexes, setVisiblePageIndexes] = useState<
     ReadonlySet<number>
   >(() => new Set([0]));
@@ -232,7 +204,6 @@ export const PDFPreview = ({
   // Reset loading state when the PDF source changes.
   useEffect(() => {
     setFailedSource(null);
-    setForcedPageIndex(null);
     setVisiblePageIndexes(new Set([0]));
     setRetainedPageIndexes(new Set([0]));
     const saved = readPdfPreviewView(embedded ? undefined : scrollViewKey);
@@ -498,135 +469,20 @@ export const PDFPreview = ({
     [],
   );
 
-  const isPdfSearchActive =
-    !embedded &&
-    !isBrowserMode &&
-    isPreviewSearchOpen &&
-    previewSearchNodeId === id &&
-    searchQuery.trim().length > 0;
-  const textIndex = usePdfTextIndex({
+  const { forcedPageIndex, searchAdapter } = usePdfPreviewSearch({
+    searchId: searchNodeId,
+    enabled: !embedded,
+    viewerMode,
+    onRequestBuiltInViewer: requestBuiltInViewer,
+    sourceKey: src,
+    hasSource: Boolean(src) && !isMissing,
     document: pdfDocument,
-    enabled: isPdfSearchActive,
+    docLoaded,
+    failed: loadError || isMissing,
+    scrollContainerRef,
     onPageAspectRatio: handlePageAspectRatioResolved,
+    markdownContent: typeof data.content === 'string' ? data.content : '',
   });
-  const searchMatches = useMemo(
-    () => findPdfTextMatches(textIndex.pages.values(), searchQuery),
-    [searchQuery, textIndex.pages],
-  );
-
-  const getSearchMatchRange = useCallback(
-    (matchIndex: number): Range | null => {
-      const match = searchMatches[matchIndex];
-      if (!match) return null;
-      const page = textIndex.pages.get(match.pageIndex);
-      const shell = scrollContainerRef.current?.querySelector<HTMLElement>(
-        `[data-pdf-page-shell="${match.pageIndex}"]`,
-      );
-      return page && shell
-        ? findProjectedRange(
-            shell.querySelector<HTMLElement>('.textLayer') ?? shell,
-            page.text,
-            match.start,
-            match.end,
-          )
-        : null;
-    },
-    [searchMatches, textIndex.pages],
-  );
-
-  const navigateToSearchMatch = useCallback(
-    (
-      matchIndex: number,
-      onResult: (visible: boolean, range?: Range) => void,
-    ) => {
-      const match = searchMatches[matchIndex];
-      const root = scrollContainerRef.current;
-      if (!match || !root) {
-        onResult(false);
-        return;
-      }
-
-      searchNavigationCancelRef.current?.();
-      setForcedPageIndex(match.pageIndex);
-      const pageShell = root.querySelector<HTMLElement>(
-        `[data-pdf-page-shell="${match.pageIndex}"]`,
-      );
-      pageShell?.scrollIntoView({ block: 'center', behavior: 'auto' });
-      searchNavigationCancelRef.current = scheduleScrollToMatch(
-        () =>
-          root.querySelector<HTMLElement>(
-            `[data-pdf-page-shell="${match.pageIndex}"]`,
-          ),
-        searchQuery.trim(),
-        match.pageOccurrenceIndex,
-        {
-          fallbackToFirst: false,
-          getMatchRange: () => getSearchMatchRange(matchIndex),
-          onMatch: (range) => onResult(true, range),
-          onTimeout: () => onResult(false),
-        },
-      );
-      return searchNavigationCancelRef.current;
-    },
-    [searchMatches, searchQuery, getSearchMatchRange],
-  );
-
-  useEffect(() => {
-    return () => {
-      searchNavigationCancelRef.current?.();
-      searchNavigationCancelRef.current = null;
-      setForcedPageIndex(null);
-    };
-  }, [searchQuery]);
-
-  const searchAdapter = useMemo(
-    () =>
-      isPdfSearchActive
-        ? {
-            query: searchQuery,
-            matchCount: searchMatches.length,
-            isSearching:
-              !loadError && !!src && (!docLoaded || textIndex.isIndexing),
-            canNavigate: !loadError && docLoaded && !textIndex.isIndexing,
-            failed: loadError || !src,
-            navigateToMatch: navigateToSearchMatch,
-            getMatchRange: getSearchMatchRange,
-            resolveSourceMatch: async (
-              source: Parameters<
-                NonNullable<PreviewSearchAdapter['resolveSourceMatch']>
-              >[0],
-            ) => {
-              const markdown =
-                typeof data.content === 'string' ? data.content : '';
-              if (
-                !markdown ||
-                (await hashSearchSource(markdown)) !== source.hash
-              )
-                return null;
-              return findPdfSourceMatch(
-                textIndex.pages.values(),
-                searchQuery.trim(),
-                markdown,
-                source.offset,
-                source.length,
-              );
-            },
-          }
-        : null,
-    [
-      isPdfSearchActive,
-      searchQuery,
-      navigateToSearchMatch,
-      getSearchMatchRange,
-      searchMatches.length,
-      textIndex.isIndexing,
-      docLoaded,
-      loadError,
-      src,
-      data.content,
-      textIndex.pages,
-    ],
-  );
 
   // ---------------------------------------------------------------------------
   // Area-capture handler
@@ -806,13 +662,16 @@ export const PDFPreview = ({
         setPendingCapture(null);
         setPendingTextSelection(null);
         setEditingComment(false);
-        if (id && usePreviewSearchStore.getState().nodeId === id) {
+        if (
+          searchNodeId &&
+          usePreviewSearchStore.getState().nodeId === searchNodeId
+        ) {
           usePreviewSearchStore.getState().close();
         }
       }
       return next;
     });
-  }, [id]);
+  }, [searchNodeId]);
 
   const headerActions = (
     <>
@@ -887,7 +746,7 @@ export const PDFPreview = ({
         embedded && interactive ? (event) => event.stopPropagation() : undefined
       }
     >
-      {!embedded && <RegisterPDFSearch adapter={searchAdapter} />}
+      {!embedded && <RegisterPdfPreviewSearch adapter={searchAdapter} />}
       {!embedded && headerSlotEl
         ? createPortal(headerActions, headerSlotEl)
         : null}

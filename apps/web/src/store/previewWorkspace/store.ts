@@ -18,6 +18,7 @@
 import { create } from 'zustand';
 
 import { usePanelStore } from '../panelStore';
+import { usePreviewSearchStore } from '../previewSearchStore';
 import { findObservedConversation } from '../remoteConversationOwner';
 import {
   activateTab,
@@ -185,6 +186,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
         nodeFocusRequest: null,
         chatOpenRequest: null,
       });
+      usePreviewSearchStore.getState().setPreferredSurface('canvas');
       // Open or closed belongs to the Canvas, like its tabs. One that never
       // recorded a choice starts closed when it has nothing to show (every
       // new Canvas) and otherwise keeps the panel as the user has it.
@@ -212,6 +214,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       set(commitWorkspace(state, opened.workspace, beforeTabRemoved));
       if (options?.markReadIntent !== false) {
         get().markTabInteracted(opened.tabId);
+        usePreviewSearchStore.getState().setPreferredSurface('preview');
       }
       return opened.tabId;
     },
@@ -231,6 +234,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
     activateTab: (tabId) => {
       set({ workspace: activateTab(get().workspace, tabId) });
       get().markTabInteracted(tabId);
+      usePreviewSearchStore.getState().setPreferredSurface('preview');
     },
 
     promoteTab: (tabId) =>
@@ -256,8 +260,10 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
     closeEmptyGroup: (groupId) =>
       set({ workspace: closeEmptyGroup(get().workspace, groupId) }),
 
-    setActiveGroup: (groupId) =>
-      set({ workspace: setActiveGroup(get().workspace, groupId) }),
+    setActiveGroup: (groupId) => {
+      set({ workspace: setActiveGroup(get().workspace, groupId) });
+      usePreviewSearchStore.getState().setPreferredSurface('preview');
+    },
 
     setSplitRatio: (ratio) =>
       set({ workspace: setSplitRatio(get().workspace, ratio) }),

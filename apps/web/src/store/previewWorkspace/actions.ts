@@ -18,8 +18,10 @@ import useCanvasStore from '../canvasStore';
 import { rememberPreviewedAgent } from '../commentDestinationMemory';
 import { createConversation } from '../conversationPreparation';
 import { usePanelStore } from '../panelStore';
+import { usePreviewSearchStore } from '../previewSearchStore';
 import { useWorkspaceStore } from '../workspaceStore';
 import { findTabByTarget, groupOfTab, normalizePreviewTarget } from './model';
+import { previewTargetKey } from './scrollMemory';
 import { selectActiveTab, usePreviewWorkspaceStore } from './store';
 
 import type { CanvasNodeId, FileReference } from '@huabu/shared';
@@ -84,7 +86,24 @@ export function openFileReference(
     (openMatch?.target.kind === 'node' ? openMatch.target.nodeId : undefined) ??
     matches[0]?.id ??
     addFileReferenceNode(canvasId, reference, label);
-  return openPreviewNode(nodeId, { transient: false, focusEditor: false });
+  const fileTarget = normalizePreviewTarget({
+    kind: 'file',
+    canvasId,
+    ...reference,
+  });
+  if (fileTarget) {
+    usePreviewSearchStore
+      .getState()
+      .transferTarget(previewTargetKey(fileTarget), nodeId);
+  }
+  const tabId = openPreviewNode(nodeId, {
+    transient: false,
+    focusEditor: false,
+  });
+  if (tabId) {
+    usePreviewSearchStore.getState().setPreferredSurface('preview');
+  }
+  return tabId;
 }
 
 function findConversationTab(
@@ -199,6 +218,11 @@ export function openPreviewNode(
   const openedNode = canvas.nodes.find((node) => node.id === nodeId);
   if (tabId && options?.userInitiated) {
     rememberPreviewedAgent({ kind: 'node', canvasId: canvas.canvasId, nodeId });
+  }
+  if (tabId && options?.focusEditor === false) {
+    usePreviewSearchStore.getState().setPreferredSurface('canvas');
+  } else if (tabId) {
+    usePreviewSearchStore.getState().setPreferredSurface('preview');
   }
   if (tabId && openedNode?.type === 'note' && options?.focusEditor !== false) {
     usePreviewWorkspaceStore.getState().requestNodeFocus(tabId);
@@ -393,12 +417,16 @@ export function openPreviewFile(
     : undefined;
   if (sourceTab) preview.promoteTab(sourceTab.id);
   usePanelStore.getState().requestOpenRightPanel();
-  return preview.openPreviewTarget(target, {
+  const tabId = preview.openPreviewTarget(target, {
     transient: true,
     groupId: sourceTab
       ? groupOfTab(preview.workspace, sourceTab.id)?.id
       : undefined,
   });
+  if (tabId) {
+    usePreviewSearchStore.getState().setPreferredSurface('preview');
+  }
+  return tabId;
 }
 
 /**
