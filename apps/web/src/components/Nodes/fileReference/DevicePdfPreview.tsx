@@ -42,9 +42,14 @@ import { PDFPageWithOverlay } from '@/components/Nodes/pdf/PDFPageWithOverlay';
 import { PDF_DOCUMENT_OPTIONS } from '@/components/Nodes/pdf/pdfWorker';
 import { PDFZoomControls } from '@/components/Nodes/pdf/PDFZoomControls';
 import { usePdfDocumentLifecycle } from '@/components/Nodes/pdf/usePdfDocumentLifecycle';
+import {
+  RegisterPdfPreviewSearch,
+  usePdfPreviewSearch,
+} from '@/components/Nodes/pdf/usePdfPreviewSearch';
 import { usePdfZoom } from '@/components/Nodes/pdf/usePdfZoom';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
   closePreviewFile,
   openFileReference,
@@ -70,12 +75,14 @@ function formatByteSize(bytes: number): string {
 
 export interface DevicePdfPreviewProps {
   id?: string;
+  searchNodeId?: string;
   reference: FileReference;
   scrollViewKey?: string;
 }
 
 export function DevicePdfPreview({
   id,
+  searchNodeId = id,
   reference,
   scrollViewKey,
 }: DevicePdfPreviewProps) {
@@ -154,8 +161,10 @@ export function DevicePdfPreview({
     ? viewerMode
     : 'built-in';
   const isBrowserMode = effectiveViewerMode === 'browser';
+  const requestBuiltInViewer = useCallback(() => setViewerMode('built-in'), []);
 
   const {
+    document: pdfDocument,
     numPages,
     isLoaded: docLoaded,
     handleLoadSuccess: onDocumentLoadSuccess,
@@ -435,12 +444,41 @@ export function DevicePdfPreview({
     Boolean(activePdf && !errorMessage),
   );
 
+  const { forcedPageIndex, searchAdapter } = usePdfPreviewSearch({
+    searchId: searchNodeId,
+    viewerMode,
+    onRequestBuiltInViewer: requestBuiltInViewer,
+    sourceKey,
+    hasSource: !errorMessage && Boolean(activePdf || pending),
+    document: pdfDocument,
+    docLoaded: Boolean(activePdf) && docLoaded,
+    failed: Boolean(errorMessage),
+    scrollContainerRef,
+    onPageAspectRatio: handleAspectRatioResolved,
+  });
+
+  useEffect(() => {
+    if (
+      errorMessage &&
+      searchNodeId &&
+      usePreviewSearchStore.getState().nodeId === searchNodeId
+    ) {
+      usePreviewSearchStore.getState().close();
+    }
+  }, [errorMessage, searchNodeId]);
+
   return (
     <div
       className="flex h-full min-h-0 flex-col"
+      data-search-renderer
       data-pdf-viewer-mode={effectiveViewerMode}
+      data-search-unavailable={errorMessage ? '' : undefined}
     >
-      <div className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs">
+      <RegisterPdfPreviewSearch adapter={searchAdapter} />
+      <div
+        data-search-exclude
+        className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs"
+      >
         <span className="text-fg-muted min-w-0 flex-1 break-all">
           {reference.deviceName ?? agentletId} · {path}
         </span>
@@ -472,9 +510,18 @@ export function DevicePdfPreview({
                 'text-info-fg bg-info-bg enabled:hover:bg-info-bg-hover',
             )}
             onClick={() =>
-              setViewerMode((prev) =>
-                prev === 'browser' ? 'built-in' : 'browser',
-              )
+              setViewerMode((prev) => {
+                const next: PdfViewerMode =
+                  prev === 'browser' ? 'built-in' : 'browser';
+                if (
+                  next === 'browser' &&
+                  searchNodeId &&
+                  usePreviewSearchStore.getState().nodeId === searchNodeId
+                ) {
+                  usePreviewSearchStore.getState().close();
+                }
+                return next;
+              })
             }
           >
             <Globe className="size-3.5" aria-hidden="true" />
@@ -604,6 +651,7 @@ export function DevicePdfPreview({
         <div
           ref={scrollContainerRef}
           data-pdf-scroll-viewport
+          data-preview-search-content
           aria-label={t('files.readOnlyPdf')}
           className="bg-surface relative min-h-0 flex-1 overflow-x-auto overflow-y-auto p-2"
         >
@@ -646,7 +694,8 @@ export function DevicePdfPreview({
                         }}
                       >
                         {visiblePageIndexes.has(index) ||
-                        retainedPageIndexes.has(index) ? (
+                        retainedPageIndexes.has(index) ||
+                        forcedPageIndex === index ? (
                           <div
                             style={{
                               width:

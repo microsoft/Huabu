@@ -179,6 +179,7 @@ export function PreviewGroup({
   return (
     <section
       aria-label={t('preview.group')}
+      data-preview-group-id={group.id}
       // Focus follows interaction so keyboard handlers can ask "am I the
       // focused group" rather than assuming a single instance.
       onFocusCapture={onFocus}

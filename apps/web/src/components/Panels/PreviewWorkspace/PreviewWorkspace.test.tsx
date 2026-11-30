@@ -31,12 +31,17 @@ import {
 import useCanvasStore from '@/store/canvasStore';
 import * as canvasModule from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
+  openFileReference,
   openPreviewNode,
   openPreviewUrl,
 } from '@/store/previewWorkspace/actions';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
-import { messageListViewKey } from '@/store/previewWorkspace/scrollMemory';
+import {
+  messageListViewKey,
+  previewTargetKey,
+} from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
@@ -2101,5 +2106,56 @@ describe('right panel host', () => {
     );
     expect(enterToggle?.getAttribute('aria-label')).toBe('Fullscreen');
     expect(enterToggle?.querySelector('.lucide-maximize')).not.toBeNull();
+  });
+
+  it('mounts InPreviewSearchBar for node-free file tabs and transfers open search state on openFileReference', () => {
+    const fileTarget = {
+      kind: 'file' as const,
+      canvasId: CANVAS_ID,
+      agentletId: 'dev-1',
+      path: '/docs/spec.md',
+    };
+    const fileKey = previewTargetKey(fileTarget);
+    store().openPreviewTarget(fileTarget, { transient: true });
+    usePreviewSearchStore.getState().open(fileKey);
+    usePreviewSearchStore.getState().setQuery('architecture');
+
+    render([
+      {
+        id: 'existing-file-ref',
+        type: 'fileReference',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'spec.md',
+          fileReference: { agentletId: 'dev-1', path: '/docs/spec.md' },
+        },
+      },
+    ]);
+
+    const groupEl = container?.querySelector(
+      '[data-preview-group-id="g1"] [data-preview-active="true"]',
+    );
+    expect(
+      groupEl
+        ?.querySelector('[data-search-scope="node"]')
+        ?.getAttribute('data-search-node-id'),
+    ).toBe(fileKey);
+    expect(groupEl?.querySelector('input')?.value).toBe('architecture');
+
+    // Promoting via Add to Space ("openFileReference") migrates the active search session to the fileReference nodeId.
+    act(() => {
+      openFileReference(
+        CANVAS_ID,
+        { agentletId: 'dev-1', path: '/docs/spec.md' },
+        'spec.md',
+      );
+    });
+
+    expect(usePreviewSearchStore.getState()).toMatchObject({
+      nodeId: 'existing-file-ref',
+      query: 'architecture',
+      isOpen: true,
+    });
+    usePreviewSearchStore.getState().close();
   });
 });

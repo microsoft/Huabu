@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
 import { clearDeviceFileCache } from '@/api/deviceFileCache';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
@@ -69,6 +70,7 @@ let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
   clearDeviceFileCache();
+  usePreviewSearchStore.getState().close();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.append(host);
@@ -499,4 +501,53 @@ it('hydrates expanded Read more content from the in-memory cache across cold rem
   await vi.waitFor(() =>
     expect(host.querySelector('pre')?.textContent).toBe('recovered'),
   );
+});
+
+it('forwards searchNodeId to node-free source previews, excludes toolbar chrome, and closes active search on unrecoverable load failure', async () => {
+  mocks.read.mockResolvedValueOnce({
+    ...result('export const value = 42;'),
+    path: '/index.ts',
+    nextCursor: undefined,
+  });
+
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        searchNodeId="file:canvas-1:remote-device:/index.ts"
+        data={{ fileReference: { ...reference, path: '/index.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('pre')?.textContent).toBe(
+      'export const value = 42;',
+    ),
+  );
+  expect(mocks.viewer.mock.calls.at(-1)?.[0]).toMatchObject({
+    searchNodeId: 'file:canvas-1:remote-device:/index.ts',
+    readOnly: true,
+    plainText: true,
+  });
+  expect(host.querySelector('[data-search-exclude]')?.textContent).toContain(
+    '/index.ts',
+  );
+  expect(host.querySelector('[data-search-unavailable]')).toBeNull();
+
+  // Binary / unsupported load failure with no text marks preview unavailable for Find and closes any open Find session for that target.
+  usePreviewSearchStore
+    .getState()
+    .open('file:canvas-1:remote-device:/archive.bin');
+  mocks.read.mockRejectedValueOnce(new Error('Binary file is not UTF-8'));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        searchNodeId="file:canvas-1:remote-device:/archive.bin"
+        data={{ fileReference: { ...reference, path: '/archive.bin' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-search-unavailable]')).not.toBeNull(),
+  );
+  expect(usePreviewSearchStore.getState().isOpen).toBe(false);
 });

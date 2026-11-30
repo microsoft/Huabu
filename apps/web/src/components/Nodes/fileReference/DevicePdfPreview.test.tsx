@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
 import { clearDeviceFileCache } from '@/api/deviceFileCache';
+import { PreviewSearchBody } from '@/components/Panels/ExpandedNodePanel/PreviewSearchBody';
 import useCanvasStore from '@/store/canvasStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
@@ -669,6 +671,123 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     } finally {
       createObjectURLSpy.mockRestore();
       revokeObjectURLSpy.mockRestore();
+      Reflect.deleteProperty(window.navigator, 'pdfViewerEnabled');
+    }
+  });
+
+  it('supports indexed in-preview search across virtualized pages for node-free PDF tabs, closes Find when switching to Browser viewer, and marks unavailable on error', async () => {
+    mocks.loadPdf.mockResolvedValueOnce({
+      bytes: samplePdfBytes,
+      size: samplePdfBytes.length,
+      contentVersion: 's'.repeat(64),
+      path: '/papers/searchable.pdf',
+    });
+    const searchTargetKey = 'file:canvas-1:dev-linux:/papers/searchable.pdf';
+    Object.defineProperty(window.navigator, 'pdfViewerEnabled', {
+      value: true,
+      configurable: true,
+    });
+
+    try {
+      await act(async () => {
+        root.render(
+          <PreviewSearchBody
+            searchId={searchTargetKey}
+            hasFocusPriority
+            requiresAdapter
+          >
+            <FileReferencePreview
+              searchNodeId={searchTargetKey}
+              data={{
+                fileReference: {
+                  agentletId: 'dev-linux',
+                  path: '/papers/searchable.pdf',
+                },
+              }}
+            />
+          </PreviewSearchBody>,
+        );
+      });
+      await vi.waitFor(() =>
+        expect(
+          host.querySelector('[data-testid="pdf-document"]'),
+        ).not.toBeNull(),
+      );
+
+      // Simulate a 3-page PDF where "quantum" appears on page 1 and page 3.
+      await act(async () => {
+        mocks.documentProps?.onLoadSuccess?.({
+          numPages: 3,
+          getPage: async (pageNum: number) => ({
+            getViewport: () => ({ width: 600, height: 800 }),
+            getTextContent: async () => ({
+              items:
+                pageNum === 2
+                  ? [{ str: 'background section', hasEOL: false }]
+                  : [{ str: `quantum result ${pageNum}`, hasEOL: false }],
+            }),
+          }),
+        } as unknown as { numPages: number });
+      });
+
+      await act(async () => {
+        usePreviewSearchStore.getState().open(searchTargetKey);
+        usePreviewSearchStore.getState().setQuery('quantum');
+      });
+
+      await vi.waitFor(() => expect(host.textContent).toContain('1/2'));
+      expect(
+        host.querySelector('[data-preview-search-content]'),
+      ).not.toBeNull();
+      expect(
+        host.querySelector('[data-search-exclude]')?.textContent,
+      ).toContain('/papers/searchable.pdf');
+
+      // Switching to Browser viewer mode closes the Huabu Find bar so native browser Find owns Ctrl+F.
+      const toggleButton = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="node.browserPdfViewer"]',
+      );
+      await act(async () => {
+        toggleButton?.click();
+      });
+      expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+      expect(
+        host
+          .querySelector('[data-pdf-viewer-mode="browser"]')
+          ?.getAttribute('data-pdf-viewer-mode'),
+      ).toBe('browser');
+
+      // Terminal PDF load error marks data-search-unavailable and closes active Find for that target.
+      const brokenTargetKey = 'file:canvas-1:dev-linux:/papers/broken.pdf';
+      usePreviewSearchStore.getState().open(brokenTargetKey);
+      mocks.loadPdf.mockRejectedValueOnce(
+        new DevicePdfLoadError('invalid_pdf', 'Corrupt PDF'),
+      );
+      await act(async () => {
+        root.render(
+          <PreviewSearchBody
+            searchId={brokenTargetKey}
+            hasFocusPriority
+            requiresAdapter
+          >
+            <FileReferencePreview
+              searchNodeId={brokenTargetKey}
+              data={{
+                fileReference: {
+                  agentletId: 'dev-linux',
+                  path: '/papers/broken.pdf',
+                },
+              }}
+            />
+          </PreviewSearchBody>,
+        );
+      });
+      await vi.waitFor(() =>
+        expect(host.querySelector('[data-search-unavailable]')).not.toBeNull(),
+      );
+      expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    } finally {
+      usePreviewSearchStore.getState().close();
       Reflect.deleteProperty(window.navigator, 'pdfViewerEnabled');
     }
   });

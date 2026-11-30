@@ -293,4 +293,26 @@ describe('InPreviewSearchBar preview-search lifecycle', () => {
       isOpen: false,
     });
   });
+
+  it('re-focuses input and preserves query when open is called again for the active node', () => {
+    usePreviewSearchStore.getState().open('note-1');
+    usePreviewSearchStore.getState().setQuery('needle');
+    act(() =>
+      root.render(<InPreviewSearchBar scopeEl={null} nodeId="note-1" />),
+    );
+
+    const input = container.querySelector('input');
+    expect(input?.value).toBe('needle');
+    const outsideButton = document.createElement('button');
+    container.appendChild(outsideButton);
+    outsideButton.focus();
+    expect(document.activeElement).toBe(outsideButton);
+
+    act(() => {
+      usePreviewSearchStore.getState().open('note-1');
+    });
+
+    expect(input?.value).toBe('needle');
+    expect(document.activeElement).toBe(input);
+  });
 });

@@ -31,5 +31,5 @@ export const NodePreviews: Record<
   React.ComponentType<PreviewComponentProps>
 >;
 
-export { hasNodePreview } from './previewableNodeTypes';
+export { hasInPreviewSearch, hasNodePreview } from './previewableNodeTypes';
 export type { PreviewComponentProps };

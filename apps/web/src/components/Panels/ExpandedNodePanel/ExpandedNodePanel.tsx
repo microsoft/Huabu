@@ -21,10 +21,12 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { isFileReference } from '@huabu/shared';
 import { isNodeProperties } from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
 import { PDFNotesButton } from '@/components/Nodes/pdf/PDFNotesButton';
+import { hasInPreviewSearch } from '@/components/Nodes/previewableNodeTypes';
 import { NodeProperties } from '@/components/Nodes/properties/NodeProperties';
 import { propertyTagOptions } from '@/components/Nodes/properties/propertyTagOptions';
 import { getNodeIcon } from '@/config/nodeIcons.ts';
@@ -38,14 +40,14 @@ import {
   selectCanWriteCanvas,
   commitNodeProperties,
 } from '@/store/canvasStore';
+import { isPdfDevicePath } from '@/utils/deviceFile';
 
-import { InPreviewSearchBar } from './InPreviewSearchBar.tsx';
 import {
   getExpandedNodeNeighbors,
   isExpandedNodeNavigationBlocked,
   type ExpandedNodeDirection,
 } from './navigation';
-import { PreviewSearchAdapterProvider } from './PreviewSearchAdapterContext';
+import { PreviewSearchBody } from './PreviewSearchBody';
 import { useSwipeNavigation } from './swipeNavigation';
 import useCanvasStore from '../../../store/canvasStore.ts';
 import { useChatStore } from '../../../store/chatStore.ts';
@@ -592,8 +594,17 @@ export const ExpandedNodePanel = ({
 
   // Search node id — the find bar's scope dispatcher (see
   // `useGlobalSearchHotkey`) requires a non-empty value to open the
-  // in-preview find bar.
+  // in-preview find bar. Non-text previews omit `data-search-node-id` so
+  // Ctrl+F / Cmd+F falls back to Canvas search instead of showing 0/0.
   const previewNodeId = expandedNodeId ?? '';
+  const supportsInPreviewSearch =
+    Boolean(previewNodeId) && hasInPreviewSearch(activeItem.type);
+  const searchableNodeId = supportsInPreviewSearch ? previewNodeId : null;
+  const requiresSearchAdapter =
+    activeItem.type === 'pdf' ||
+    (activeItem.type === 'fileReference' &&
+      isFileReference(activeItem.data.fileReference) &&
+      isPdfDevicePath(activeItem.data.fileReference.path));
   const supportsProperties = node?.type === 'pdf' || node?.type === 'note';
   const properties = isNodeProperties(node?.data.properties)
     ? node.data.properties
@@ -638,7 +649,7 @@ export const ExpandedNodePanel = ({
       ref={panelRef}
       tabIndex={-1}
       data-search-scope="node"
-      data-search-node-id={previewNodeId}
+      data-search-node-id={searchableNodeId ?? undefined}
       className={`bg-surface flex h-full w-full flex-col overflow-hidden ${embedded ? '' : 'border-edge-default border-l'}`}
     >
       {/* Header bar */}
@@ -804,9 +815,12 @@ export const ExpandedNodePanel = ({
           {t('canvasPresence.editLocked', { label: editLockLabel })}
         </div>
       )}
-      <div
-        ref={setPreviewBodyEl}
+      <PreviewSearchBody
+        searchId={searchableNodeId}
+        hasFocusPriority={hasFocusPriority}
+        requiresAdapter={requiresSearchAdapter}
         className="relative flex-1 overflow-hidden"
+        onBodyElementChange={setPreviewBodyEl}
         // A mouse press in the body is the attempt to edit; touch and pen
         // press there to scroll, and read the notice above instead.
         onPointerDown={
@@ -818,48 +832,37 @@ export const ExpandedNodePanel = ({
             : undefined
         }
       >
-        <PreviewSearchAdapterProvider key={previewNodeId}>
-          {/* In-preview find bar — renders nothing unless search scope
-              is `'node'`. Wires the highlight walk to the body element
-              (via state-as-ref) so only the visible preview gets
-              `::highlight()` ranges. */}
-          <InPreviewSearchBar
-            scopeEl={previewBodyEl}
-            nodeId={hasFocusPriority ? previewNodeId : null}
-            requiresAdapter={activeItem.type === 'pdf'}
+        <PreviewHeaderSlotContext.Provider value={headerSlotValue}>
+          <NodePreviewContent
+            key={expandedNodeId}
+            id={expandedNodeId ?? undefined}
+            searchNodeId={previewNodeId}
+            scrollViewKey={
+              canvasId && expandedNodeId
+                ? nodePreviewViewKey(canvasId, expandedNodeId)
+                : undefined
+            }
+            type={activeItem.type}
+            data={activeItem.data}
+            scrollHeader={
+              activeItem.type === 'pdf' ? propertiesPanel : undefined
+            }
+            readOnly={!canWrite || editLockHolder !== null}
+            focusRequestNonce={nodeFocusRequestNonce}
+            onFocusRequestHandled={onNodeFocusRequestHandled}
+            onDataChange={
+              expandedNodeId && canWrite && !editLockHolder
+                ? (patch) => {
+                    if (!selectCanWriteCanvas(useCanvasStore.getState()))
+                      return;
+                    updateNodeData(expandedNodeId, patch);
+                    onCommit?.();
+                  }
+                : undefined
+            }
           />
-          <PreviewHeaderSlotContext.Provider value={headerSlotValue}>
-            <NodePreviewContent
-              key={expandedNodeId}
-              id={expandedNodeId ?? undefined}
-              searchNodeId={previewNodeId}
-              scrollViewKey={
-                canvasId && expandedNodeId
-                  ? nodePreviewViewKey(canvasId, expandedNodeId)
-                  : undefined
-              }
-              type={activeItem.type}
-              data={activeItem.data}
-              scrollHeader={
-                activeItem.type === 'pdf' ? propertiesPanel : undefined
-              }
-              readOnly={!canWrite || editLockHolder !== null}
-              focusRequestNonce={nodeFocusRequestNonce}
-              onFocusRequestHandled={onNodeFocusRequestHandled}
-              onDataChange={
-                expandedNodeId && canWrite && !editLockHolder
-                  ? (patch) => {
-                      if (!selectCanWriteCanvas(useCanvasStore.getState()))
-                        return;
-                      updateNodeData(expandedNodeId, patch);
-                      onCommit?.();
-                    }
-                  : undefined
-              }
-            />
-          </PreviewHeaderSlotContext.Provider>
-        </PreviewSearchAdapterProvider>
-      </div>
+        </PreviewHeaderSlotContext.Provider>
+      </PreviewSearchBody>
     </div>
   );
 };

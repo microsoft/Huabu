@@ -25,6 +25,7 @@ import {
 import { Button } from '@/components/Common/Button';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
   closePreviewFile,
   openFileReference,
@@ -56,6 +57,7 @@ const MAX_PREVIEW_BYTES = 262_144;
 
 export function FileReferencePreview({
   id,
+  searchNodeId = id,
   data,
   scrollViewKey,
 }: PreviewComponentProps) {
@@ -303,17 +305,36 @@ export function FileReferencePreview({
       if (current === generation.current) setPending(false);
     }
   };
+  const isSearchUnavailable =
+    !reference || (!isPdf && Boolean(error && !result));
+  useEffect(() => {
+    if (
+      isSearchUnavailable &&
+      searchNodeId &&
+      usePreviewSearchStore.getState().nodeId === searchNodeId
+    ) {
+      usePreviewSearchStore.getState().close();
+    }
+  }, [isSearchUnavailable, searchNodeId]);
+
   if (!reference)
     return (
-      <div role="alert" className="text-danger p-4">
+      <div role="alert" data-search-unavailable="" className="text-danger p-4">
         {t('files.invalidReference')}
       </div>
     );
   if (isPdf) {
     return (
-      <Suspense fallback={<div className="p-3">{t('files.loading')}</div>}>
+      <Suspense
+        fallback={
+          <div data-search-exclude className="p-3">
+            {t('files.loading')}
+          </div>
+        }
+      >
         <DevicePdfViewer
           id={id}
+          searchNodeId={searchNodeId}
           reference={reference}
           scrollViewKey={scrollViewKey}
         />
@@ -321,22 +342,31 @@ export function FileReferencePreview({
     );
   }
   return (
-    <div ref={surfaceRef} className="flex h-full min-h-0 flex-col">
+    <div
+      ref={surfaceRef}
+      data-search-unavailable={isSearchUnavailable ? '' : undefined}
+      className="flex h-full min-h-0 flex-col"
+    >
       {canvasId && agentletId ? (
-        <Suspense fallback={null}>
-          <CommentActions
-            key={`${canvasId}\0${id ?? ''}\0${agentletId}\0${path}`}
-            view={view}
-            surfaceRef={surfaceRef}
-            canvasId={canvasId}
-            nodeId={id}
-            agentletId={agentletId}
-            file={result}
-            disabled={pending || !!error || reading}
-          />
-        </Suspense>
+        <div className="contents" data-search-exclude>
+          <Suspense fallback={null}>
+            <CommentActions
+              key={`${canvasId}\0${id ?? ''}\0${agentletId}\0${path}`}
+              view={view}
+              surfaceRef={surfaceRef}
+              canvasId={canvasId}
+              nodeId={id}
+              agentletId={agentletId}
+              file={result}
+              disabled={pending || !!error || reading}
+            />
+          </Suspense>
+        </div>
       ) : null}
-      <div className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs">
+      <div
+        data-search-exclude
+        className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs"
+      >
         <span className="text-fg-muted min-w-0 flex-1 break-all">
           {reference.deviceName ?? agentletId} · {path}
         </span>
@@ -436,24 +466,36 @@ export function FileReferencePreview({
         </Button>
       </div>
       {isMarkdown ? (
-        <p className="text-fg-muted px-3 py-2 text-xs">
+        <p data-search-exclude className="text-fg-muted px-3 py-2 text-xs">
           {result?.nextCursor
             ? t('files.partialMarkdown')
             : t('files.singleFileMarkdown')}
         </p>
       ) : null}
       {renderError ? (
-        <div role="alert" className="text-danger p-3 text-xs">
+        <div
+          role="alert"
+          data-search-exclude
+          className="text-danger p-3 text-xs"
+        >
           {t('files.renderFailed')} {renderError}
         </div>
       ) : null}
       {error ? (
-        <div role="alert" className="text-danger p-3 text-xs">
+        <div
+          role="alert"
+          data-search-exclude
+          className="text-danger p-3 text-xs"
+        >
           {error}
         </div>
       ) : null}
       {pending ? (
-        <div role="status" className="text-fg-muted p-2 text-xs">
+        <div
+          role="status"
+          data-search-exclude
+          className="text-fg-muted p-2 text-xs"
+        >
           {t('files.loading')}
         </div>
       ) : null}
@@ -466,7 +508,13 @@ export function FileReferencePreview({
         }
       >
         {result ? (
-          <Suspense fallback={<div className="p-3">{t('files.loading')}</div>}>
+          <Suspense
+            fallback={
+              <div data-search-exclude className="p-3">
+                {t('files.loading')}
+              </div>
+            }
+          >
             {reading ? (
               <>
                 {frontmatter !== null ? (
@@ -481,6 +529,7 @@ export function FileReferencePreview({
                     <Button
                       size="sm"
                       variant="ghost"
+                      data-search-exclude
                       aria-expanded={frontmatterExpanded}
                       aria-controls={
                         frontmatterExpanded ? frontmatterRegionId : undefined
@@ -509,7 +558,10 @@ export function FileReferencePreview({
                             <code>{frontmatter}</code>
                           </pre>
                         ) : (
-                          <p className="text-fg-subtle text-xs italic">
+                          <p
+                            data-search-exclude
+                            className="text-fg-subtle text-xs italic"
+                          >
                             {t('files.emptyFrontmatter')}
                           </p>
                         )}
@@ -535,7 +587,7 @@ export function FileReferencePreview({
                 plainText
                 languageFilename={path}
                 onReady={setView}
-                searchNodeId={id}
+                searchNodeId={searchNodeId}
                 ariaLabel={t('files.readOnlyText')}
                 className="min-h-full"
               />
@@ -544,7 +596,10 @@ export function FileReferencePreview({
         ) : null}
       </div>
       {result?.nextCursor ? (
-        <div className="border-edge-default shrink-0 border-t p-2">
+        <div
+          data-search-exclude
+          className="border-edge-default shrink-0 border-t p-2"
+        >
           {MAX_PREVIEW_BYTES - currentLoadedBytes >= 4 ? (
             <Button
               size="sm"
