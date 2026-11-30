@@ -4,6 +4,7 @@
 import { EventEmitter } from 'node:events';
 import {
   existsSync,
+  renameSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -688,7 +689,27 @@ describe('manageDownloads', () => {
       expect(readdirSync(dir).sort()).toEqual(['report (1).pdf', 'report.pdf']);
     });
 
-    it('leaves no empty file behind when the save fails', async () => {
+    it('never shows an empty file under the name, even for an instant', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      await settle();
+      vi.mocked(link).mockRejectedValueOnce(failure('ENOTSUP'));
+      let seenAtRename: boolean | undefined;
+      vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+        seenAtRename = existsSync(String(to));
+        renameSync(String(from), String(to));
+      });
+      item.finish('completed');
+      await settle();
+
+      expect(seenAtRename).toBe(false);
+      expect(readFileSync(final, 'utf8')).toBe('all of it');
+      expect(readdirSync(dir)).toEqual(['chosen.mp4']);
+    });
+
+    it('leaves nothing but the part when the save fails', async () => {
       const item = start('clip.mp4');
       const final = path.join(dir, 'chosen.mp4');
       writeFileSync(item.savePath, 'all of it');
@@ -701,6 +722,23 @@ describe('manageDownloads', () => {
 
       expect(readdirSync(dir)).toEqual([path.basename(item.savePath)]);
       expect(notices).toHaveLength(1);
+    });
+
+    it('does not delete a file another program put under the name when the save fails', async () => {
+      const item = start('clip.mp4');
+      const final = path.join(dir, 'chosen.mp4');
+      writeFileSync(item.savePath, 'all of it');
+      chosen(final);
+      await settle();
+      vi.mocked(link).mockRejectedValueOnce(failure('ENOTSUP'));
+      vi.mocked(rename).mockImplementationOnce(async () => {
+        writeFileSync(final, 'another program');
+        throw failure('EACCES');
+      });
+      item.finish('completed');
+      await settle();
+
+      expect(readFileSync(final, 'utf8')).toBe('another program');
     });
   });
 

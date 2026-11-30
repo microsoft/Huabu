@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { randomBytes } from 'node:crypto';
-import { copyFile, link, open, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, link, lstat, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { DownloadItem, Session } from 'electron';
@@ -32,7 +32,10 @@ import type { DownloadItem, Session } from 'electron';
  * compared here.
  *
  * Under its final name a file is always whole. Saving to another volume
- * copies it beside the destination under a `.part` name first.
+ * copies it beside the destination under a `.part` name first. Where hard
+ * links cannot be made (FAT, some network shares) the name is checked just
+ * before the rename, which leaves an instant in which a file made by another
+ * program would be replaced; no empty file is ever left under the name.
  */
 
 /**
@@ -194,25 +197,24 @@ async function publish(from: string, to: string): Promise<boolean> {
   return true;
 }
 
+/** Whether anything, even a link to nothing, is at `filePath`. */
+async function occupied(filePath: string): Promise<boolean> {
+  try {
+    await lstat(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * {@link publish} where hard links cannot be made (FAT, some network shares):
- * the name is taken with an empty file, and the whole file renamed onto it at
- * once, both on one volume.
+ * {@link publish} where hard links cannot be made: the name is checked, then
+ * the whole file renamed onto it, both on one volume. Nothing is reserved
+ * under the name, so no empty file is exposed or left behind by a crash.
  */
 async function publishWithoutLinks(from: string, to: string): Promise<boolean> {
-  try {
-    await (await open(to, 'wx')).close();
-  } catch (error) {
-    if (errorCode(error) === 'EEXIST') return false;
-    throw error;
-  }
-  try {
-    await rename(from, to);
-  } catch (error) {
-    // Only the empty file made above: nothing was moved onto it.
-    await rm(to, { force: true });
-    throw error;
-  }
+  if (await occupied(to)) return false;
+  await rename(from, to);
   return true;
 }
 
