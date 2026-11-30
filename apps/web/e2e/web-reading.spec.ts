@@ -7,8 +7,8 @@ import { expect, test } from '@playwright/test';
 
 import { openNewCanvas, personEdits } from './helpers';
 
-import type * as StoreModule from '../src/store/canvasStore';
 import type * as Thumbnails from '../src/components/Nodes/web/pageThumbnail';
+import type * as StoreModule from '../src/store/canvasStore';
 import type * as PreviewActions from '../src/store/previewWorkspace/actions';
 import type { Page } from '@playwright/test';
 
