@@ -1941,7 +1941,8 @@ async function drainAgentTurnQueue(
       const next = thread?.queuedTurns[0];
       if (!next || thread.queuePaused) return;
       if (next.status !== 'pending') {
-        // Delivery of this turn is ambiguous; never resend it automatically.
+        // Left mid-send by a failure of the queue itself; whether it went is
+        // not known, so it is never resent automatically.
         chat.setQueuePaused(threadId, true);
         return;
       }
