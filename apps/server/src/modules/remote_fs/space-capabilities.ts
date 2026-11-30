@@ -77,6 +77,21 @@ const QUERY_DETAILS: Record<
 const COMMAND_RESULT =
   'One entry in the ordered execution results, including generated IDs or a structured failure.';
 
+/** Commands that can leave a node covering another. */
+const PLACING_COMMANDS: ReadonlySet<string> = new Set([
+  'CREATE_NODES',
+  'MERGE_NODE_DATA',
+  'SET_NODE_PARENT',
+  'DISSOLVE_FRAME',
+  'SET_NODE_GEOMETRY',
+  'ALIGN_NODES',
+  'DISTRIBUTE_NODES',
+  'SET_FRAME_LAYOUT',
+]);
+
+const PLACEMENT_RESULT =
+  'The response also carries `overlaps` when a node this request created, moved, resized, reparented or rewrote now covers a sibling.';
+
 const COMMAND_EXAMPLES: Record<
   (typeof AGENT_CANVAS_COMMAND_TYPES)[number],
   unknown
@@ -218,7 +233,9 @@ export function getCommandCapability(
       `The complete execute request accepts at most ${SPACE_EXECUTE_MAX_COMMANDS} ordered commands.`,
       'The server assigns IDs for created nodes and edges.',
     ],
-    result: COMMAND_RESULT,
+    result: PLACING_COMMANDS.has(type)
+      ? `${COMMAND_RESULT} ${PLACEMENT_RESULT}`
+      : COMMAND_RESULT,
     examples: [COMMAND_EXAMPLES[type]],
   };
 }

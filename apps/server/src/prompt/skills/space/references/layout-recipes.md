@@ -106,7 +106,7 @@ In structured layouts, accent doubles as a layout primitive: pick **one accent t
 ## Post-layout cleanup
 
 - Optionally call `ALIGN_NODES` on nodes within the same row / column for pixel-perfect alignment.
-- Use `DISTRIBUTE_NODES` for crowding, not equal spacing; inspect the resulting layout.
+- Use `DISTRIBUTE_NODES` for crowding, not equal spacing; the result's `overlaps` names what still covers a neighbour.
 - Both operate on the created nodes, so run them in the **follow-up call** (alongside `CONNECT_NODES`) using the ids the create step returned in `results[].nodes` — not in the create call itself.
 
 ## Recipe: row-track flowchart / research roadmap
