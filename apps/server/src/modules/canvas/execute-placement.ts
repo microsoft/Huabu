@@ -55,15 +55,34 @@ import type { CanvasFile } from '../storage/index.js';
 import type { CanvasCommand, CanvasNodeId } from '@huabu/shared';
 
 /**
- * How long a report waits for a page to measure the nodes it placed.
+ * How long a report waits for a page to measure the nodes it placed: a base,
+ * plus a little for each node waited for, up to a ceiling.
  *
- * A Text is measured where it is rendered, in well under a second. A Note
- * the page is not looking at is measured by its idle queue, which took
- * about 2.3 s for one Note on a quiet desktop page; the limit leaves room
- * above that. Only a write that a listening page fails to measure — a
- * throttled background tab, say — pays the whole wait.
+ * The wait ends as soon as every node is measured, so the limit costs time
+ * only when a listening page fails to measure — a throttled background tab,
+ * say. It is therefore set well above what measuring takes. On a desktop
+ * page with the server on the same machine, one request's nodes were all
+ * measured after:
+ *
+ *   auto-height Notes   1: 1.3 s   6: 2.0 s   24: 2.4 s   60: 3.3 s
+ *   Texts               1: 1.4 s  12: 0.7 s   24: 0.6 s
+ *
+ * A remote server adds two network legs to each of those (the node out to
+ * the page, the measurement back), which is what the margin is for.
  */
-export const PLACEMENT_MEASURE_WAIT_MS = 4000;
+export const PLACEMENT_MEASURE_WAIT_MS = 5000;
+export const PLACEMENT_MEASURE_WAIT_PER_NODE_MS = 100;
+export const PLACEMENT_MEASURE_WAIT_MAX_MS = 15000;
+
+/** The wait limit for a request with `nodeCount` nodes to measure. */
+export function placementMeasureWaitMs(nodeCount: number): number {
+  return Math.min(
+    PLACEMENT_MEASURE_WAIT_MAX_MS,
+    PLACEMENT_MEASURE_WAIT_MS +
+      Math.max(0, nodeCount - 1) * PLACEMENT_MEASURE_WAIT_PER_NODE_MS,
+  );
+}
+
 const PLACEMENT_MEASURE_POLL_MS = 200;
 
 export interface PlacementReport {
@@ -317,7 +336,8 @@ async function readPlacement(
     hasCanvasSubscribers(canvasId)
   ) {
     const pollMs = options.pollMs ?? PLACEMENT_MEASURE_POLL_MS;
-    const deadline = Date.now() + (options.waitMs ?? PLACEMENT_MEASURE_WAIT_MS);
+    const deadline =
+      Date.now() + (options.waitMs ?? placementMeasureWaitMs(awaited.length));
     while (awaited.length > 0 && Date.now() < deadline) {
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       const next = await handle.read();

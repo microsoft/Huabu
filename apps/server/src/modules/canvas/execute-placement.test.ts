@@ -23,7 +23,10 @@ import {
 
 import { executeOnServer, hydrateCanvasNodes } from './canvas-executor.js';
 import { subscribeCanvasUpdates } from './canvas-sync.js';
-import { placementReport } from './execute-placement.js';
+import {
+  placementMeasureWaitMs,
+  placementReport,
+} from './execute-placement.js';
 import { executeRfsCommands } from '../remote_fs/space-execute.js';
 import { getCanvasStore, resetStorageCache, space } from '../storage/index.js';
 import { setWorkspacePath } from '../workspace.js';
@@ -239,6 +242,15 @@ describe('placement report on an Agent write', () => {
     expect(again.overlaps?.[0]?.overlaps).toEqual([
       { nodeId: first.nodeId, label: 'Diagram' },
     ]);
+  });
+});
+
+describe('how long a report waits for a page', () => {
+  it('allows more time the more nodes there are to measure, up to a ceiling', () => {
+    expect(placementMeasureWaitMs(1)).toBe(5000);
+    expect(placementMeasureWaitMs(24)).toBe(7300);
+    expect(placementMeasureWaitMs(60)).toBe(10900);
+    expect(placementMeasureWaitMs(500)).toBe(15000);
   });
 });
 
