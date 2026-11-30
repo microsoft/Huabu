@@ -166,6 +166,7 @@ const COMMAND_SHAPES = {
         width: z.number(),
         height: z.number(),
         measuredFor: z.string(),
+        estimated: z.boolean().optional(),
       }),
     ),
   }),

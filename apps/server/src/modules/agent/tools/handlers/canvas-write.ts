@@ -31,7 +31,7 @@ import { prepareAgentCanvasCommands } from '../../../canvas/agent-command-prepar
 import { executeOnServer } from '../../../canvas/canvas-executor.js';
 import { CanvasNotFoundError } from '../../../canvas/canvas-executor.js';
 import { outcomeOf } from '../../../canvas/execute-outcome.js';
-import { placementReport } from '../../../canvas/execute-placement.js';
+import { placementReportOf } from '../../../canvas/execute-placement.js';
 
 import type {
   BuiltInAgentOperationCommand,
@@ -119,9 +119,9 @@ export async function handleCanvasCommands(
       ...(opts?.threadId ? { computeChanges: true } : {}),
     });
 
-    const placement = await placementReport(
+    const placement = await placementReportOf(
       args.canvasId,
-      outcomeOf(result, false).placedNodeIds,
+      outcomeOf(result, false),
     );
 
     return JSON.stringify({

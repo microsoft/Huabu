@@ -14,28 +14,44 @@
  * answered from its stored outcome, which holds ids, not geometry.
  *
  * A page that shows the Space measures within a few seconds, so the
- * report waits that long for the heights it needs and then reads. When no
- * measurement arrives it reports with what is stored and names the nodes
- * whose height it could not trust.
+ * report waits that long for the heights it needs and then reads.
+ *
+ * When no measurement arrives the report settles the height itself, so that
+ * what it says about overlaps holds:
+ *
+ * - a Text or Question gets an estimated box (`estimateNodeTextBox`), kept
+ *   until a page measures the node;
+ * - a Note this write created with an automatic height is given the default
+ *   fixed height instead, and scrolls. Nothing headless can lay a Note out,
+ *   and a height that grows the first time someone opens the Space is how
+ *   the Note would end up on top of its neighbours.
+ *
+ * A Note that existed before and had its body rewritten is left alone — its
+ * height mode is not this write's to change — and is named as unmeasured.
  */
 
 import { findNodeOverlaps, type NodeOverlap } from '@huabu/shared';
 import {
   autoHeightKey,
+  estimateNodeTextBox,
+  estimatedSizeKey,
   getHeightPolicy,
+  getNodeDefaultSize,
   measuredSizeKey,
   pdfNoteIds,
   resolveHeightMode,
   type CanvasNode,
 } from '@huabu/shared/canvas-engine';
 
-import { hydrateCanvasNodes } from './canvas-executor.js';
+import { executeOnServer, hydrateCanvasNodes } from './canvas-executor.js';
 import { buildSpatialBundle } from './canvas-spatial.js';
 import { hasCanvasSubscribers } from './canvas-sync.js';
 import { nodeLabel } from './node-prompt.js';
 import { space } from '../storage/index.js';
 
+import type { ExecuteOutcome } from './execute-outcome.js';
 import type { CanvasFile } from '../storage/index.js';
+import type { CanvasCommand, CanvasNodeId } from '@huabu/shared';
 
 /**
  * How long a report waits for a page to measure the nodes it placed.
@@ -55,9 +71,19 @@ export interface PlacementReport {
   /** More nodes overlap than `overlaps` lists. */
   overlapsTruncated?: true;
   /**
-   * Placed nodes whose height follows their content and was not measured in
-   * time: their stored height is a placeholder or describes earlier content,
-   * so `overlaps` may miss what they cover.
+   * Text and Question nodes no page measured, whose box is an estimate.
+   * `overlaps` is computed with it.
+   */
+  estimated?: string[];
+  /**
+   * Notes created with an automatic height that no page measured, and that
+   * were given a fixed height instead.
+   */
+  fixedHeight?: string[];
+  /**
+   * Placed nodes whose height follows their content, was not measured and
+   * could not be settled: their stored height describes earlier content, so
+   * `overlaps` may miss what they cover.
    */
   unmeasured?: string[];
 }
@@ -70,6 +96,13 @@ export interface PlacementReportOptions {
    * does not wait either way.
    */
   wait?: boolean;
+  /**
+   * Settle heights no page measured (see the file comment). False for a
+   * repeated request, which reports and changes nothing.
+   */
+  settle?: boolean;
+  /** Nodes the write created; only their Notes may be given a fixed height. */
+  createdNodeIds?: readonly string[];
   /** Parameters for tests. */
   waitMs?: number;
   pollMs?: number;
@@ -80,6 +113,8 @@ interface AwaitedMeasurement {
   nodeId: string;
   field: 'autoHeight' | 'measuredSize';
   key: string;
+  /** The node with its content, as the key was computed from. */
+  node: CanvasNode;
 }
 
 function nodesOf(canvas: CanvasFile): CanvasNode[] {
@@ -126,6 +161,7 @@ async function awaitedMeasurements(
         nodeId: node.id,
         field: content ? 'measuredSize' : 'autoHeight',
         key: content ? measuredSizeKey(node) : autoHeightKey(node),
+        node,
       };
     })
     .filter(
@@ -138,6 +174,102 @@ async function awaitedMeasurements(
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+interface SettledHeights {
+  estimated: string[];
+  fixedHeight: string[];
+  unmeasured: string[];
+  /** The Space was written to. */
+  wrote: boolean;
+}
+
+/**
+ * Give the nodes in `awaited` a height that can be relied on, where one can
+ * be had without a page (see the file comment), and sort them by what
+ * became of them.
+ */
+async function settleHeights(
+  canvasId: string,
+  nodes: readonly CanvasNode[],
+  awaited: readonly AwaitedMeasurement[],
+  options: PlacementReportOptions,
+): Promise<SettledHeights> {
+  const settled: SettledHeights = {
+    estimated: [],
+    fixedHeight: [],
+    unmeasured: [],
+    wrote: false,
+  };
+  const stored = new Map(nodes.map((node) => [node.id, node]));
+  const created = new Set(options.createdNodeIds ?? []);
+  const estimates: Extract<
+    CanvasCommand,
+    { type: 'APPLY_MEASURED_SIZE' }
+  >['items'] = [];
+  const fixed: Extract<CanvasCommand, { type: 'SET_NODE_GEOMETRY' }>['items'] =
+    [];
+
+  for (const entry of awaited) {
+    const node = stored.get(entry.nodeId);
+    if (!node) continue;
+    if (entry.field === 'measuredSize') {
+      const hint = (node.data as Record<string, unknown> | undefined)?.[
+        'measuredSize'
+      ] as { measuredFor?: unknown } | undefined;
+      const box = estimateNodeTextBox(entry.node);
+      if (!box) {
+        settled.unmeasured.push(entry.nodeId);
+      } else if (hint?.measuredFor === estimatedSizeKey(entry.node)) {
+        // Estimated by an earlier report of the same content.
+        settled.estimated.push(entry.nodeId);
+      } else if (options.settle === false) {
+        settled.unmeasured.push(entry.nodeId);
+      } else {
+        settled.estimated.push(entry.nodeId);
+        estimates.push({
+          nodeId: entry.nodeId as CanvasNodeId,
+          width: box.width,
+          height: box.height,
+          measuredFor: entry.key,
+          estimated: true,
+        });
+      }
+      continue;
+    }
+    const width = (node.style as { width?: unknown } | undefined)?.width;
+    if (
+      options.settle === false ||
+      !created.has(entry.nodeId) ||
+      typeof width !== 'number'
+    ) {
+      settled.unmeasured.push(entry.nodeId);
+      continue;
+    }
+    settled.fixedHeight.push(entry.nodeId);
+    fixed.push({
+      nodeId: entry.nodeId as CanvasNodeId,
+      size: { width, height: getNodeDefaultSize('note').height },
+    });
+  }
+
+  const commands: CanvasCommand[] = [
+    ...(estimates.length > 0
+      ? [{ type: 'APPLY_MEASURED_SIZE' as const, items: estimates }]
+      : []),
+    ...(fixed.length > 0
+      ? [{ type: 'SET_NODE_GEOMETRY' as const, items: fixed }]
+      : []),
+  ];
+  if (commands.length > 0) {
+    await executeOnServer({
+      canvasId,
+      commands,
+      originator: { source: 'system' },
+    });
+    settled.wrote = true;
+  }
+  return settled;
+}
 
 /**
  * Report on the nodes a write placed, as the Space holds them now.
@@ -176,6 +308,18 @@ export async function placementReport(
     }
   }
 
+  const settled = await settleHeights(
+    canvasId,
+    nodesOf(canvas),
+    awaited,
+    options,
+  );
+  if (settled.wrote) {
+    const next = await handle.read();
+    if (!next) return {};
+    canvas = next;
+  }
+
   const nodes = nodesOf(canvas);
   const hidden = pdfNoteIds(nodes);
   const bundle = buildSpatialBundle(canvas);
@@ -207,8 +351,28 @@ export async function placementReport(
         }
       : {}),
     ...(report.truncated ? { overlapsTruncated: true as const } : {}),
-    ...(awaited.length > 0
-      ? { unmeasured: awaited.map((entry) => entry.nodeId) }
+    ...(settled.estimated.length > 0 ? { estimated: settled.estimated } : {}),
+    ...(settled.fixedHeight.length > 0
+      ? { fixedHeight: settled.fixedHeight }
+      : {}),
+    ...(settled.unmeasured.length > 0
+      ? { unmeasured: settled.unmeasured }
       : {}),
   };
+}
+
+/** The report for the request `outcome` records. */
+export function placementReportOf(
+  canvasId: string,
+  outcome: Pick<ExecuteOutcome, 'placedNodeIds' | 'results'>,
+  options: Omit<PlacementReportOptions, 'createdNodeIds'> = {},
+): Promise<PlacementReport> {
+  return placementReport(canvasId, outcome.placedNodeIds, {
+    ...options,
+    createdNodeIds: outcome.results.flatMap((result) =>
+      result.type === 'CREATE_NODES'
+        ? (result.nodes ?? []).map((node) => node.nodeId)
+        : [],
+    ),
+  });
 }

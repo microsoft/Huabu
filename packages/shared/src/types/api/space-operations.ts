@@ -1259,7 +1259,18 @@ export const rfsExecuteResponseSchema = z
     /** More nodes overlap than `overlaps` lists. */
     overlapsTruncated: z.literal(true).optional(),
     /**
-     * Placed nodes whose content-driven height no page measured in time.
+     * Text and Question nodes no page measured in time, whose size is an
+     * estimate until one does. `overlaps` is computed with it.
+     */
+    estimated: z.array(z.string()).optional(),
+    /**
+     * Notes created with `height: "auto"` that no page measured in time and
+     * that were given the default fixed height instead.
+     */
+    fixedHeight: z.array(z.string()).optional(),
+    /**
+     * Placed nodes whose content-driven height was not measured and could
+     * not be settled (an existing auto-height Note whose body changed).
      * Their stored height is not their real one, so `overlaps` may miss
      * what they cover.
      */

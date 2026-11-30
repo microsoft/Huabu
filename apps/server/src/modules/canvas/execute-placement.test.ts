@@ -13,7 +13,13 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { autoHeightKey } from '@huabu/shared/canvas-engine';
+import {
+  autoHeightKey,
+  estimateNodeTextBox,
+  estimatedSizeKey,
+  getLayoutNodeSize,
+  measuredSizeKey,
+} from '@huabu/shared/canvas-engine';
 
 import { executeOnServer, hydrateCanvasNodes } from './canvas-executor.js';
 import { subscribeCanvasUpdates } from './canvas-sync.js';
@@ -69,6 +75,31 @@ async function createNote(
   const nodeId = response.results[0]?.nodes?.[0]?.nodeId;
   if (!nodeId) throw new Error('note was not created');
   return { response, nodeId };
+}
+
+async function storedNode(nodeId: string): Promise<CanvasNode> {
+  const canvas = await space(CANVAS).read();
+  const node = (canvas?.state.nodes as CanvasNode[]).find(
+    (candidate) => candidate.id === nodeId,
+  );
+  if (!node) throw new Error('node is gone');
+  return node;
+}
+
+/** The stored node with its content, as measurement keys are computed from. */
+async function hydratedNode(nodeId: string): Promise<CanvasNode> {
+  const [node] = hydrateCanvasNodes(
+    await space(CANVAS).nodes.readMany([nodeId]),
+    [await storedNode(nodeId)],
+  );
+  if (!node) throw new Error('node is gone');
+  return node;
+}
+
+async function versionOf(): Promise<number> {
+  const canvas = await space(CANVAS).read();
+  if (!canvas) throw new Error('Space is gone');
+  return canvas.version;
 }
 
 /** What a page that shows the Space does once it has laid a Note out. */
@@ -212,7 +243,7 @@ describe('placement report on an Agent write', () => {
 });
 
 describe('placement report and content-driven heights', () => {
-  it('names an auto-height Note without waiting when no page is listening', async () => {
+  it('gives a new auto-height Note the default fixed height when no page can measure it', async () => {
     const started = Date.now();
     const { nodeId, response } = await createNote(
       'Plan',
@@ -220,8 +251,59 @@ describe('placement report and content-driven heights', () => {
       { width: 400, height: 'auto' },
     );
 
-    expect(response.unmeasured).toEqual([nodeId]);
+    expect(response.fixedHeight).toEqual([nodeId]);
+    expect(response.unmeasured).toBeUndefined();
+    // Nobody to wait for.
     expect(Date.now() - started).toBeLessThan(1000);
+    const note = await storedNode(nodeId);
+    expect(note.data.heightMode).toBe('fixed');
+    expect(note.style).toMatchObject({ width: 400, height: 300 });
+  });
+
+  it('reports overlaps with the fixed height the Note ends up with', async () => {
+    const below = await createNote('Below', { x: 0, y: 200 });
+    const { nodeId, response } = await createNote(
+      'Plan',
+      { x: 0, y: 0 },
+      { width: 400, height: 'auto' },
+    );
+
+    expect(response.overlaps).toEqual([
+      {
+        nodeId,
+        label: 'Plan',
+        overlaps: [{ nodeId: below.nodeId, label: 'Below' }],
+      },
+    ]);
+  });
+
+  it('leaves an existing auto-height Note alone and names it', async () => {
+    const { nodeId } = await createNote(
+      'Plan',
+      { x: 0, y: 0 },
+      { width: 400, height: 'auto' },
+    );
+
+    // The same Note, reported on by a later write that did not create it.
+    await executeOnServer({
+      canvasId: CANVAS,
+      commands: [
+        {
+          type: 'SET_NODE_GEOMETRY',
+          items: [
+            {
+              nodeId: nodeId as CanvasNodeId,
+              size: { width: 400, height: 'auto' },
+            },
+          ],
+        },
+      ],
+      originator: { source: 'ui' },
+    });
+    expect(await placementReport(CANVAS, [nodeId])).toEqual({
+      unmeasured: [nodeId],
+    });
+    expect((await storedNode(nodeId)).data.heightMode).toBe('auto');
   });
 
   it('gives up on a listening page that does not measure in time', async () => {
@@ -230,6 +312,21 @@ describe('placement report and content-driven heights', () => {
       { x: 0, y: 0 },
       { width: 400, height: 'auto' },
     );
+    await executeOnServer({
+      canvasId: CANVAS,
+      commands: [
+        {
+          type: 'SET_NODE_GEOMETRY',
+          items: [
+            {
+              nodeId: nodeId as CanvasNodeId,
+              size: { width: 400, height: 'auto' },
+            },
+          ],
+        },
+      ],
+      originator: { source: 'ui' },
+    });
     const leave = subscribeCanvasUpdates(CANVAS, () => {});
     try {
       const started = Date.now();
@@ -294,5 +391,103 @@ describe('placement report and content-driven heights', () => {
         },
       ],
     });
+  });
+});
+
+describe('placement report and Text nodes no page measured', () => {
+  const body = '画布是人和代理共用的记忆，不是过程记录。'.repeat(8);
+
+  async function createText(position: { x: number; y: number }) {
+    const response = await executeRfsCommands(CANVAS, {
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'text',
+              data: { label: 'Why', content: body },
+              position,
+            },
+          ],
+        },
+      ],
+    });
+    const nodeId = response.results[0]?.nodes?.[0]?.nodeId;
+    if (!nodeId) throw new Error('text was not created');
+    return { response, nodeId };
+  }
+
+  it('stores an estimated box and says so', async () => {
+    const { nodeId, response } = await createText({ x: 0, y: 0 });
+
+    expect(response.estimated).toEqual([nodeId]);
+    expect(response.unmeasured).toBeUndefined();
+    const text = await storedNode(nodeId);
+    const hydrated = await hydratedNode(nodeId);
+    const box = estimateNodeTextBox(hydrated);
+    expect(box?.height).toBeGreaterThan(300);
+    expect(getLayoutNodeSize(text)).toEqual({ w: box?.width, h: box?.height });
+    // A footprint, not a measurement: a page that renders it still reports.
+    expect(text.data.measuredSize).toMatchObject({
+      measuredFor: estimatedSizeKey(hydrated),
+    });
+    expect(text.data.measuredSize).not.toMatchObject({
+      measuredFor: measuredSizeKey(hydrated),
+    });
+  });
+
+  it('finds what the estimated box covers', async () => {
+    // Clear of the placeholder a Text is stored with, inside its real box.
+    const below = await createNote('Below', { x: 0, y: 250 });
+    const { nodeId, response } = await createText({ x: 0, y: 0 });
+
+    expect(response.overlaps).toEqual([
+      {
+        nodeId,
+        label: 'Why',
+        overlaps: [{ nodeId: below.nodeId, label: 'Below' }],
+      },
+    ]);
+  });
+
+  it('gives way to the box a page measures', async () => {
+    const { nodeId } = await createText({ x: 0, y: 0 });
+    const hydrated = await hydratedNode(nodeId);
+
+    await executeOnServer({
+      canvasId: CANVAS,
+      commands: [
+        {
+          type: 'APPLY_MEASURED_SIZE',
+          items: [
+            {
+              nodeId: nodeId as CanvasNodeId,
+              width: 400,
+              height: 777,
+              measuredFor: measuredSizeKey(hydrated),
+            },
+          ],
+        },
+      ],
+      originator: { source: 'ui' },
+    });
+
+    expect(getLayoutNodeSize(await storedNode(nodeId))).toEqual({
+      w: 400,
+      h: 777,
+    });
+    // Measured now, so a later report has nothing to say about its height.
+    expect(await placementReport(CANVAS, [nodeId])).toEqual({});
+    expect(getLayoutNodeSize(await storedNode(nodeId)).h).toBe(777);
+  });
+
+  it('reports an earlier estimate on a repeat without writing again', async () => {
+    const { nodeId } = await createText({ x: 0, y: 0 });
+    const version = await versionOf();
+
+    expect(
+      await placementReport(CANVAS, [nodeId], { wait: false, settle: false }),
+    ).toEqual({ estimated: [nodeId] });
+    expect(await versionOf()).toBe(version);
   });
 });

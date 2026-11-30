@@ -17,13 +17,22 @@
  * here — the handler declares `affectedFrameIds` for the executor's
  * end-of-batch pass.
  *
+ * An item marked `estimated` carries a box computed without a renderer. It
+ * is stored under a key no measurement has, so it serves as the footprint
+ * while still reading as unmeasured, and it is dropped when the node already
+ * holds a measurement of this content.
+ *
  * An item is ignored, not rejected, when its node is gone, is not a
  * renderer-sized type, or when `measuredFor` no longer matches the node:
  * the content or authored width changed after the measurement was taken.
  */
 
 import { noop, type CommandDefinition } from './types.js';
-import { measuredSizeKey, readMeasuredSizeHint } from '../height/freshness.js';
+import {
+  estimatedSizeKey,
+  measuredSizeKey,
+  readMeasuredSizeHint,
+} from '../height/freshness.js';
 import { getHeightPolicy } from '../height/policy.js';
 
 import type { CanvasCommand } from '../../index.js';
@@ -59,12 +68,18 @@ const applyMeasuredSize: CommandDefinition<Cmd> = {
         return node;
       if (update.measuredFor !== measuredSizeKey(node)) return node;
 
+      const stored = readMeasuredSizeHint(node);
+      // An estimate stands in for a measurement that is missing; it never
+      // replaces one that describes this content.
+      if (update.estimated && stored?.measuredFor === update.measuredFor)
+        return node;
       const hint: MeasuredSizeHint = {
         width: update.width,
         height: update.height,
-        measuredFor: update.measuredFor,
+        measuredFor: update.estimated
+          ? estimatedSizeKey(node)
+          : update.measuredFor,
       };
-      const stored = readMeasuredSizeHint(node);
       const measured = node.measured as
         | { width?: number; height?: number }
         | undefined;

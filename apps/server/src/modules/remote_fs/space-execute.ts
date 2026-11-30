@@ -21,7 +21,7 @@ import {
   readStoredOutcome,
   replayedOutput,
 } from '../canvas/execute-outcome.js';
-import { placementReport } from '../canvas/execute-placement.js';
+import { placementReportOf } from '../canvas/execute-placement.js';
 import { space } from '../storage/index.js';
 import { normalizeSaveKey, type SaveKey } from '../storage/ports/save.js';
 
@@ -154,8 +154,9 @@ export async function executeRfsCommands(
     ...projectRfsExecuteResponse(output, runId),
     // Read from the Space as it is now, so a repeated request is told where
     // its nodes stand today rather than where the first call left them.
-    ...(await placementReport(canvasId, outcomeOf(output, true).placedNodeIds, {
+    ...(await placementReportOf(canvasId, outcomeOf(output, true), {
       wait: !output.replayed,
+      settle: !output.replayed,
     })),
   };
 }
@@ -194,8 +195,9 @@ export async function lookupRfsExecuteResponse(
   try {
     return {
       ...projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
-      ...(await placementReport(canvasId, outcome.placedNodeIds, {
+      ...(await placementReportOf(canvasId, outcome, {
         wait: false,
+        settle: false,
       })),
     };
   } catch (error) {
