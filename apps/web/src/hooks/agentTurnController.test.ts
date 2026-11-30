@@ -35,6 +35,7 @@ import {
   observeAgentTurnAcceptance,
   prepareAgentTurn,
   prepareAgentTurnRetry,
+  hasUnreconciledAgentTurn,
   reconcileAgentTurnAfterReconnect,
   holdAgentTurnQueue,
   resetAgentTurnAcceptanceObserversForTests,
@@ -647,13 +648,10 @@ describe('queued composer turns', () => {
         settleAgentTurnQueue(session);
         await vi.waitFor(() =>
           expect(
-            useChatStore.getState().threadsById[session.threadId],
-          ).toMatchObject({
-            queuePaused: true,
-            queuedTurns: expect.arrayContaining([
-              expect.objectContaining({ status: 'sending' }),
-            ]),
-          }),
+            useChatStore
+              .getState()
+              .threadsById[session.threadId].messages.at(-1),
+          ).toMatchObject({ role: 'user', delivery: 'confirming' }),
         );
         resumeAgentTurnQueue(session);
       });
@@ -782,13 +780,10 @@ describe('queued composer turns', () => {
         resumeAgentTurnQueue(session);
         await vi.waitFor(() =>
           expect(
-            useChatStore.getState().threadsById[session.threadId],
-          ).toMatchObject({
-            queuePaused: true,
-            queuedTurns: expect.arrayContaining([
-              expect.objectContaining({ status: 'sending' }),
-            ]),
-          }),
+            useChatStore
+              .getState()
+              .threadsById[session.threadId].messages.at(-1),
+          ).toMatchObject({ role: 'user', delivery: 'confirming' }),
         );
       });
       const requestId = mocks.stream.mock.calls[0][4].requestId;
@@ -814,6 +809,13 @@ describe('queued composer turns', () => {
           return { status: 'completed' };
         },
       );
+      // History holds a turn for it only if the server received it.
+      if (!accepted)
+        mocks.history.mockResolvedValue({
+          threadId: session.threadId,
+          turns: [],
+          hasMore: false,
+        });
       function ReconnectHarness() {
         useChatHistory(session, useChatStore.getState().setThreadLoading);
         return null;
@@ -842,14 +844,18 @@ describe('queued composer turns', () => {
           ),
         ).toBe(false);
       } else {
-        // Never received: back in the queue, which waits for the user.
+        // Never received: marked in the conversation for the user to resend,
+        // and the rest of the queue waits for that.
         expect(thread).toMatchObject({
           queuePaused: true,
-          queuedTurns: [
-            { status: 'pending', prepared: { content: 'Uncertain' } },
-            { status: 'pending' },
-          ],
+          queuedTurns: [{ status: 'pending', prepared: { content: 'Later' } }],
         });
+        expect(
+          thread.messages.find(
+            (message) =>
+              message.role === 'user' && message.content === 'Uncertain',
+          ),
+        ).toMatchObject({ delivery: 'undelivered' });
         expect(mocks.stream).toHaveBeenCalledOnce();
       }
       await reconcileAgentTurnAfterReconnect(
@@ -1012,13 +1018,10 @@ describe('queued composer turns', () => {
         resumeAgentTurnQueue(session);
         await vi.waitFor(() =>
           expect(
-            useChatStore.getState().threadsById[session.threadId],
-          ).toMatchObject({
-            queuePaused: true,
-            queuedTurns: expect.arrayContaining([
-              expect.objectContaining({ status: 'sending' }),
-            ]),
-          }),
+            useChatStore
+              .getState()
+              .threadsById[session.threadId].messages.at(-1),
+          ).toMatchObject({ role: 'user', delivery: 'confirming' }),
         );
       });
       if (failure === 'offline')
@@ -1037,9 +1040,8 @@ describe('queued composer turns', () => {
       ).rejects.toThrow();
       await act(async () => resumeAgentTurnQueue(session));
       expect(
-        useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
-          .status,
-      ).toBe('sending');
+        useChatStore.getState().threadsById[session.threadId].messages.at(-1),
+      ).toMatchObject({ role: 'user', delivery: 'confirming' });
       expect(mocks.stream).toHaveBeenCalledOnce();
     },
   );
@@ -1104,13 +1106,10 @@ describe('queued composer turns', () => {
         resumeAgentTurnQueue(session);
         await vi.waitFor(() =>
           expect(
-            useChatStore.getState().threadsById[session.threadId],
-          ).toMatchObject({
-            queuePaused: true,
-            queuedTurns: expect.arrayContaining([
-              expect.objectContaining({ status: 'sending' }),
-            ]),
-          }),
+            useChatStore
+              .getState()
+              .threadsById[session.threadId].messages.at(-1),
+          ).toMatchObject({ role: 'user', delivery: 'confirming' }),
         );
       });
       const requestId = mocks.stream.mock.calls[0][4].requestId;
@@ -1122,10 +1121,13 @@ describe('queued composer turns', () => {
       await act(async () => {
         stopAgentTurn(session);
         await vi.waitFor(() => {
-          const turns =
-            useChatStore.getState().threadsById[session.threadId].queuedTurns;
-          if (accepted) expect(turns).toEqual([]);
-          else expect(turns[0].status).toBe('pending');
+          const sent = useChatStore
+            .getState()
+            .threadsById[
+              session.threadId
+            ].messages.find((message) => message.role === 'user');
+          if (accepted) expect(sent).toBeUndefined();
+          else expect(sent).toMatchObject({ delivery: 'undelivered' });
         });
       });
       expect(mocks.stop).toHaveBeenCalledWith(
@@ -1142,9 +1144,9 @@ describe('queued composer turns', () => {
       );
       await act(async () => resumeAgentTurnQueue(session));
       await waitForQueue();
-      expect(mocks.stream).toHaveBeenCalledTimes(accepted ? 1 : 2);
-      if (!accepted)
-        expect(mocks.stream.mock.calls[1][4].requestId).not.toBe(requestId);
+      // Nothing is left in the queue to send again: one never received waits
+      // in the conversation for the user to resend it.
+      expect(mocks.stream).toHaveBeenCalledOnce();
     },
   );
 
@@ -1317,21 +1319,19 @@ describe('queued composer turns', () => {
       resumeAgentTurnQueue(session);
       await vi.waitFor(() =>
         expect(
-          useChatStore.getState().threadsById[session.threadId],
-        ).toMatchObject({
-          queuePaused: true,
-          queuedTurns: expect.arrayContaining([
-            expect.objectContaining({ status: 'sending' }),
-          ]),
-        }),
+          useChatStore.getState().threadsById[session.threadId].messages.at(-1),
+        ).toMatchObject({ role: 'user', delivery: 'confirming' }),
       );
     });
     mocks.stop.mockRejectedValueOnce(new Error('Still offline'));
     await act(async () => stopAgentTurn(session));
     expect(
-      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
-        .status,
-    ).toBe('sending');
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].messages.find((message) => message.role === 'user'),
+    ).toMatchObject({ delivery: 'confirming' });
     expect(mocks.stream).toHaveBeenCalledOnce();
   });
 
@@ -3624,9 +3624,12 @@ describe('shared Agent turn input', () => {
     });
 
     it('marks a send made offline as not delivered without anything to confirm', async () => {
-      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
-      mocks.stream.mockRejectedValueOnce(new Error('Failed to fetch'));
+      const online = vi.spyOn(navigator, 'onLine', 'get');
+      online.mockReturnValue(false);
       await act(async () => hook.startStream('Hello', 'operate'));
+      // Nothing is sent while offline.
+      expect(mocks.stream).not.toHaveBeenCalled();
+      online.mockReturnValue(true);
       const thread = useChatStore.getState().threadsById[session.threadId];
       expect(thread.draft).toBe('');
       expect(thread.messages.at(-1)).toMatchObject({
@@ -3643,10 +3646,60 @@ describe('shared Agent turn input', () => {
         },
       );
       await act(async () => hook.startStream('Again', 'operate'));
-      expect(mocks.stream).toHaveBeenCalledTimes(2);
+      expect(mocks.stream).toHaveBeenCalledOnce();
       expect(
         useChatStore.getState().threadsById[session.threadId].queuedTurns,
       ).toEqual([]);
+    });
+
+    it.each(['network lost after sending', 'server error'])(
+      'confirms a send that left the browser and got no answer: %s',
+      async (failure) => {
+        const online = vi.spyOn(navigator, 'onLine', 'get');
+        mocks.stream.mockImplementationOnce(
+          async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) => {
+            if (failure === 'server error') {
+              callbacks.onError(new ApiError(503, {}, 'Unavailable'));
+              return;
+            }
+            // The request may have arrived before the network went.
+            online.mockReturnValue(false);
+            callbacks.onError(new Error('Failed to fetch'));
+          },
+        );
+        await act(async () => hook.startStream('Hello', 'operate'));
+        expect(
+          useChatStore.getState().threadsById[session.threadId].messages,
+        ).toMatchObject([
+          { role: 'user', content: 'Hello', delivery: 'confirming' },
+        ]);
+        expect(
+          hasUnreconciledAgentTurn(session.ownerCanvasId, session.threadId),
+        ).toBe(true);
+      },
+    );
+
+    it('leaves a queue paused by a failed turn paused when its send is confirmed', async () => {
+      mocks.stream.mockRejectedValueOnce(new Error('Connection lost'));
+      await act(async () => hook.startStream('Hello', 'operate'));
+      // The re-attached turn failed, which pauses the queue.
+      act(() => useChatStore.getState().setQueuePaused(session.threadId, true));
+      mocks.stop.mockImplementationOnce(
+        async (_thread, _canvas, requestId) => ({
+          stopped: false,
+          acceptance: null,
+          request: { id: requestId, accepted: true },
+        }),
+      );
+      await act(async () =>
+        reconcileAgentTurnAfterReconnect(
+          session.ownerCanvasId,
+          session.threadId,
+        ),
+      );
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuePaused,
+      ).toBe(true);
     });
 
     it('queues a message sent while an earlier one is being confirmed', async () => {

@@ -200,10 +200,12 @@ describe('ThreadChatInput', () => {
       });
     });
     expect(container.querySelector('section')).toBeNull();
-    act(() => {
-      chat.setMessages(session.threadId, []);
-      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'pending');
-    });
+    // Sent back to pending, it is listed again so it can be resumed or removed.
+    act(() =>
+      chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'pending'),
+    );
+    expect(container.querySelector('section')).not.toBeNull();
+    act(() => chat.setMessages(session.threadId, []));
     act(() => chat.setQueuePaused(session.threadId, true));
     expect(container.textContent).toContain('chat.queuePaused');
     const resume = Array.from(container.querySelectorAll('button')).find(

@@ -49,6 +49,7 @@ export function ThreadChatInput({
   );
   // A turn being sent is already in the conversation once it is prepared, and
   // stays in the queue until the server accepts it. It is listed in one place.
+  // One sent back to pending keeps its row, and with it Resume and Remove.
   const shownAbove = useChatStore((state) =>
     (state.threadsById[threadId]?.messages ?? [])
       .flatMap((message) =>
@@ -61,7 +62,7 @@ export function ThreadChatInput({
   const queuedMessages = useMemo(() => {
     const above = new Set(shownAbove.split('\n'));
     return queuedTurns
-      .filter((turn) => !above.has(turn.id))
+      .filter((turn) => turn.status === 'pending' || !above.has(turn.id))
       .map((turn) => ({
         ...turn,
         message: createAgentTurnUserMessage(turn.prepared),

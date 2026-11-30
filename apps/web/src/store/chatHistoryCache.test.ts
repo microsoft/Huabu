@@ -298,6 +298,15 @@ describe('unsent messages across a history rebuild', () => {
     ];
     const received = [...turn('t1', 'First'), ...turn('t2', 'Second')];
     expect(keepUnsentMessages(current, received)).toEqual(received);
+    // A newer turn saying something else is not this send.
+    expect(
+      ids(
+        keepUnsentMessages(current, [
+          ...turn('t1', 'First'),
+          ...turn('t2', 'Something else'),
+        ]),
+      ),
+    ).toEqual(['t1:0', 't1:1', 'live', 't2:0', 't2:1']);
     // Nothing newer in history: the send is still only local.
     expect(ids(keepUnsentMessages(current, turn('t1', 'First')))).toEqual([
       't1:0',

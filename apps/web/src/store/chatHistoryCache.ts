@@ -30,7 +30,7 @@ export function isProtectedHistoryMessage(message: ChatMessage): boolean {
  * `next`, a transcript rebuilt from server history. Each keeps its place:
  * directly after the last persisted turn that preceded it, or first when that
  * turn is no longer loaded. One whose delivery is still being confirmed gives
- * way to a newer turn in history.
+ * way to a newer turn in history with the same content.
  */
 export function keepUnsentMessages(
   current: readonly ChatMessage[],
@@ -55,12 +55,20 @@ export function keepUnsentMessages(
     )
       anchor -= 1;
     // A send still being confirmed that history now follows with a newer turn
-    // is taken to be that turn: showing both would repeat the message for as
-    // long as its answer streams.
+    // saying the same thing is taken to be that turn: showing both would
+    // repeat the message for as long as its answer streams. Any other newer
+    // turn is someone else's, or an earlier one only now given its identity.
     if (
       message.role === 'user' &&
       message.delivery === 'confirming' &&
-      result.slice(anchor + 1).some((later) => later.historyTurnId)
+      result
+        .slice(anchor + 1)
+        .some(
+          (later) =>
+            later.role === 'user' &&
+            later.historyTurnId &&
+            later.content === message.content,
+        )
     )
       continue;
     result.splice(anchor + 1, 0, message);
