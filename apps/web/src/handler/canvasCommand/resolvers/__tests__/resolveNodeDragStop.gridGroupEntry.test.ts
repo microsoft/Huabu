@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeStructuredDropZone,
   executeCanvasCommands,
+  planStructuredDrag,
   solveStructuredFrameLayout,
 } from '@huabu/shared/canvas-engine';
 
@@ -214,5 +215,37 @@ describe('resolveNodeDragStop nodes dragged together into a Grid', () => {
       g5: '1,4',
     });
     expectPreviewAgreement(committed, preview);
+  });
+
+  it('gives every node its own cell when the selection is partly in the Grid already', () => {
+    const nodes = fixture(stacked);
+    // g0 is grabbed and released on its own cell, with `a` and `b` in tow.
+    const ids = ['g0', 'a', 'b'];
+    const here = { kind: 'into-existing', slot: 0 } as const;
+    const { assignment } = planStructuredDrag({
+      nodes,
+      frameId: 'grid',
+      axis: 'grid',
+      count: 2,
+      dragged: ids.map((id) => ({
+        id,
+        ...find(nodes, id).position,
+        ...size,
+      })),
+      target: here,
+      rowTarget: here,
+    });
+    // The plan itself, before any layout could repair a cell given twice.
+    const planned = [...assignment.tracks].map(
+      ([id, column]) => `${column},${assignment.rows.get(id)}`,
+    );
+    expect(planned).toHaveLength(8);
+    expect(new Set(planned).size).toBe(planned.length);
+    // The arrivals still land side by side, in order.
+    expect(
+      ['a', 'b'].map(
+        (id) => `${assignment.tracks.get(id)},${assignment.rows.get(id)}`,
+      ),
+    ).toEqual(['0,0', '1,0']);
   });
 });

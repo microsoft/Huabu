@@ -1932,40 +1932,8 @@ export function planStructuredDrop(
           ? arrivingRun(nodes, frameId, requests)
           : null;
       const inRun = new Set(arrival?.run.map((request) => request.nodeId));
-      if (arrival) {
-        const { run, grabbed } = arrival;
-        const row = grabbed.rowTarget?.slot ?? 0;
-        const first = Math.max(
-          row * count,
-          row * count +
-            (tracks.get(grabbed.nodeId) ?? 0) -
-            run.indexOf(grabbed),
-        );
-        const cells = run.map((_, index) => ({
-          track: (first + index) % count,
-          row: Math.floor((first + index) / count),
-        }));
-        const taken = childIds.some(
-          (id) =>
-            !inRun.has(id) &&
-            cells.some(
-              (cell) =>
-                tracks.get(id) === cell.track && rows.get(id) === cell.row,
-            ),
-        );
-        if (taken || grabbed.rowTarget?.kind === 'insert-new') {
-          const span = cells[cells.length - 1].row - row + 1;
-          for (const id of childIds) {
-            const at = rows.get(id);
-            if (!inRun.has(id) && at !== undefined && at >= row)
-              rows.set(id, at + span);
-          }
-        }
-        run.forEach((request, index) => {
-          tracks.set(request.nodeId, cells[index].track);
-          rows.set(request.nodeId, cells[index].row);
-        });
-      }
+      // Moves inside the Grid first: the run then makes room among the
+      // cells as those leave them, and no cell is given out twice.
       for (const request of requests) {
         if (inRun.has(request.nodeId)) continue;
         const targetRow = request.rowTarget?.slot ?? 0;
@@ -2011,6 +1979,40 @@ export function planStructuredDrop(
           }
         }
         rows.set(request.nodeId, targetRow);
+      }
+      if (arrival) {
+        const { run, grabbed } = arrival;
+        const row = grabbed.rowTarget?.slot ?? 0;
+        const first = Math.max(
+          row * count,
+          row * count +
+            (tracks.get(grabbed.nodeId) ?? 0) -
+            run.indexOf(grabbed),
+        );
+        const cells = run.map((_, index) => ({
+          track: (first + index) % count,
+          row: Math.floor((first + index) / count),
+        }));
+        const taken = childIds.some(
+          (id) =>
+            !inRun.has(id) &&
+            cells.some(
+              (cell) =>
+                tracks.get(id) === cell.track && rows.get(id) === cell.row,
+            ),
+        );
+        if (taken || grabbed.rowTarget?.kind === 'insert-new') {
+          const span = cells[cells.length - 1].row - row + 1;
+          for (const id of childIds) {
+            const at = rows.get(id);
+            if (!inRun.has(id) && at !== undefined && at >= row)
+              rows.set(id, at + span);
+          }
+        }
+        run.forEach((request, index) => {
+          tracks.set(request.nodeId, cells[index].track);
+          rows.set(request.nodeId, cells[index].row);
+        });
       }
     }
 

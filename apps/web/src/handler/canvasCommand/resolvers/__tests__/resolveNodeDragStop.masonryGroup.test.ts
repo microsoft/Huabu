@@ -125,6 +125,8 @@ describe.each(['column', 'row'] as const)(
       ids: string[],
       frameId: string,
       to: { x: number; y: number },
+      // Dragged nodes that are released outside the Frame they were in.
+      leaving: string[] = [],
     ) {
       const lead = absolute(nodes, ids[0]);
       const delta = { x: to.x - lead.x, y: to.y - lead.y };
@@ -150,7 +152,7 @@ describe.each(['column', 'row'] as const)(
         return { id, x: at.x - origin.x, y: at.y - origin.y, ...size };
       };
       const live = dragged.map((node) =>
-        entering && ids.includes(node.id)
+        (entering && ids.includes(node.id)) || leaving.includes(node.id)
           ? {
               ...node,
               parentId: undefined,
@@ -172,7 +174,10 @@ describe.each(['column', 'row'] as const)(
           target: resolveMasonryDrop(live, frameId, axis, framePoint, {
             allowInsert: false,
           }).target,
-          companions: ids.slice(1).map(local),
+          companions: ids
+            .slice(1)
+            .filter((id) => !leaving.includes(id))
+            .map(local),
         },
       );
       if (!preview) throw new Error('Missing drop preview');
@@ -185,9 +190,11 @@ describe.each(['column', 'row'] as const)(
           cachedDecisions: new Map(
             ids.map((id) => [
               id,
-              entering
-                ? { unframe: true, enterFrameId: frameId }
-                : { unframe: false, enterFrameId: null },
+              leaving.includes(id)
+                ? { unframe: true, enterFrameId: null }
+                : entering
+                  ? { unframe: true, enterFrameId: frameId }
+                  : { unframe: false, enterFrameId: null },
             ]),
           ),
         },
@@ -381,6 +388,31 @@ describe.each(['column', 'row'] as const)(
         ['r1'],
       ]);
       expectPreviewAgreement(committed, preview);
+    });
+
+    it('orders a node that stays among the peers that stay, when the rest of the selection leaves', () => {
+      const nodes = fixture(frame('target', 0, [['a', 'b', 't1', 't2']]));
+      // Both are dragged; `a` is released between t1 and t2 and `b`, which
+      // trails it, outside the Frame. `b` is no peer of `a` any more.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 't1', 't2'),
+        ['b'],
+      );
+      expect(find(committed, 'b').parentId).toBeUndefined();
+      expect(tracksOf(committed, 'target')).toEqual([['t1', 'a', 't2']]);
+      expect(find(committed, 'a').position).toEqual({
+        x: preview.x,
+        y: preview.y,
+      });
+      for (const peer of preview.reflow) {
+        expect(find(committed, peer.id).position, peer.id).toEqual({
+          x: peer.x,
+          y: peer.y,
+        });
+      }
     });
 
     it('leaves a nudged non-adjacent selection where it was', () => {

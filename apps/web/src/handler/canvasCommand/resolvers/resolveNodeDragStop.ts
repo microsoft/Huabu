@@ -493,7 +493,16 @@ function planStructuredDrags(
       count,
       plan: planStructuredDrag(
         {
-          nodes: preDragNodes,
+          // The Frame as the release finds it: the nodes landing in it with
+          // the parent and cell they had, the rest of the selection where
+          // it went. A dragged child that left is no peer of the ones that
+          // stayed.
+          nodes: preDragNodes.map((node) =>
+            draggedIds.includes(node.id) &&
+            !landing.some((landed) => landed.id === node.id)
+              ? (postDragNodes.find((post) => post.id === node.id) ?? node)
+              : node,
+          ),
           frameId: frame.id,
           axis: cfg.axis,
           count,
