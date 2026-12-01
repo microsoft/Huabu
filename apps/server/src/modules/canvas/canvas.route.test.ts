@@ -1473,6 +1473,8 @@ describe('Space export/import persistence', () => {
     });
     const blob = Buffer.from([0, 1, 2, 255]);
     await space('c1').artifacts.put('asset.bin', blob);
+    // Set aside by the artifact sweep: nothing uses it, so no copy needs it.
+    await space('c1').held.put('set-aside.bin', blob);
     const sourceBefore = store.read();
     const app = await buildApp();
     try {
@@ -1552,6 +1554,7 @@ describe('Space export/import persistence', () => {
       expect(reopened.readNode(note.id)?.content).toBe(
         'Keep the source content',
       );
+      expect(await space(importedId).held.list()).toEqual([]);
       const sidecars = await space(importedId).nodes.list();
       expect(sidecars.has('note')).toBe(false);
       expect(sidecars.has('portal')).toBe(false);

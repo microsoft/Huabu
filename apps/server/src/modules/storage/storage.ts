@@ -277,6 +277,7 @@ function composeSpace(storage: Storage, canvasId: string): Space {
     guide: guarded(blobs.guide),
     memory: guarded(blobs.memory),
     uploads: guarded(blobs.uploads),
+    held: guarded(blobs.held),
     diskTree:
       storage.profile.structured.kind === 'disk'
         ? diskSpaceTree(canvasId)
@@ -994,6 +995,9 @@ function guardedBlobScope(
     },
     materialize(name: string): Promise<BlobLease | null> {
       return delegate.materialize(name);
+    },
+    delete(name: string): Promise<boolean> {
+      return delegate.delete(name);
     },
     deleteAll(): Promise<void> {
       return delegate.deleteAll();

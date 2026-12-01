@@ -118,6 +118,59 @@ export function describeBlobStoreContract(
       expect(await artifacts.read('kept.bin')).toEqual(Buffer.from('artifact'));
     });
 
+    it('deletes one blob by name and leaves the rest', async () => {
+      const blobs = await scope();
+      await blobs.put('gone.bin', Buffer.from('gone'));
+      await blobs.put('kept.bin', Buffer.from('kept'));
+
+      expect(await blobs.delete('gone.bin')).toBe(true);
+
+      expect(await blobs.head('gone.bin')).toBeNull();
+      expect((await blobs.list()).map((info) => info.name)).toEqual([
+        'kept.bin',
+      ]);
+      // Absence is an answer, not an error: a second delete finds nothing.
+      expect(await blobs.delete('gone.bin')).toBe(false);
+      expect(await blobs.delete('never-there.bin')).toBe(false);
+    });
+
+    it('refuses to delete a name a bounded scope does not own', async () => {
+      const h = await createHarness();
+      harness = h;
+      await h.store.init();
+      const guide = h.store.space(h.canvasId).guide;
+
+      await expect(guide.delete('space.json')).rejects.toThrow();
+    });
+
+    it('keeps the held area apart from the artifacts', async () => {
+      const h = await createHarness();
+      harness = h;
+      await h.store.init();
+      const { artifacts, held } = h.store.space(h.canvasId);
+      await artifacts.put('same.bin', Buffer.from('live'));
+      await held.put('same.bin', Buffer.from('set aside'));
+      await held.put('only-held.bin', Buffer.from('x'));
+
+      // One name can sit in both: each area answers for its own bytes.
+      expect(await artifacts.read('same.bin')).toEqual(Buffer.from('live'));
+      expect(await held.read('same.bin')).toEqual(Buffer.from('set aside'));
+      expect((await artifacts.list()).map((info) => info.name)).toEqual([
+        'same.bin',
+      ]);
+      expect(
+        (await held.list())
+          .map((info) => info.name)
+          .sort((a, b) => a.localeCompare(b)),
+      ).toEqual(['only-held.bin', 'same.bin']);
+
+      expect(await held.delete('same.bin')).toBe(true);
+      await held.deleteAll();
+
+      expect(await held.list()).toEqual([]);
+      expect(await artifacts.read('same.bin')).toEqual(Buffer.from('live'));
+    });
+
     it('reports its backend kind and health', async () => {
       const s = await createHarness();
       harness = s;

@@ -97,6 +97,9 @@ export const MEMORY_DIR_NAME = '.memory';
 /** Hidden scratch an upload lands in before anything claims it. */
 export const UPLOAD_DIR_NAME = '.upload';
 
+/** Artifacts the sweep set aside before deleting them. */
+export const HELD_DIR_NAME = '.held';
+
 export function artifactPath(canvasId: string, filename: string): string {
   const base = path.basename(filename);
   if (!base || base === '.' || base === '..') {
