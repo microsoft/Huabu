@@ -643,6 +643,40 @@ describe('AgentThreadService', () => {
     );
   });
 
+  it('writes the mark again on the next event after a write failed', async () => {
+    const h = createHarness({
+      agentTarget: TARGET,
+      externalEvents: [
+        { type: 'permission_request', data: {} },
+        { type: 'text_delta', data: { content: 'Still waiting' } },
+        { type: 'text_delta', data: { content: 'Answered' } },
+        { type: 'text_delta', data: { content: 'Going on' } },
+        { type: 'done', data: { message: 'Done' } },
+      ] as AgentStreamEvent[],
+    });
+    // The first set and the first clear both fail.
+    h.approvalLifecycle
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValueOnce(undefined);
+    const invocation = await h.service.invoke(invocationOptions());
+    const seen: boolean[][] = [];
+    for await (const event of invocation.events) {
+      seen.push(h.approvalLifecycle.mock.calls.map((call) => call[2]));
+      if (event.type === 'permission_request')
+        h.pendingPermissions.value = true;
+      if (event.type === 'text_delta' && event.data.content === 'Still waiting')
+        h.pendingPermissions.value = false;
+    }
+    expect(seen.slice(0, 4)).toEqual([
+      [true],
+      [true, true],
+      [true, true, false],
+      [true, true, false, false],
+    ]);
+  });
+
   it('clears the mark as soon as the request is answered', async () => {
     let release = (): void => {};
     const gate = new Promise<void>((resolve) => (release = resolve));

@@ -217,19 +217,27 @@ export interface TurnWatcher {
  * opens, or when a conversation's history arrives, was already so.
  */
 export function createTurnWatcher(): TurnWatcher {
-  /** Conversations with a turn in flight, each with the approval last told. */
-  const running = new Map<string, string | null>();
+  /**
+   * Conversations with a turn in flight. `told` is whether the wait the
+   * turn is in now was reported; `request` is which request that was, when
+   * this page has the conversation's messages to name it.
+   */
+  const running = new Map<string, { told: boolean; request: string | null }>();
   return {
     take(readings) {
       const events: TurnEvent[] = [];
       for (const key of running.keys())
         if (!readings.has(key)) running.delete(key);
       for (const [key, reading] of readings) {
+        const turn = running.get(key);
         if (reading.state === 'running') {
-          if (!running.has(key)) running.set(key, null);
+          // Going on again: a later wait is a new one, though the request
+          // stays remembered so the same one is never told twice.
+          if (turn) turn.told = false;
+          else running.set(key, { told: false, request: null });
           continue;
         }
-        if (!running.has(key)) continue;
+        if (!turn) continue;
         if (reading.state === 'idle') {
           // Stopped by the person: nothing to report.
           running.delete(key);
@@ -237,8 +245,17 @@ export function createTurnWatcher(): TurnWatcher {
         }
         if (reading.state === 'approval') {
           // The turn goes on after the answer, so it stays in flight.
-          if (running.get(key) === reading.approval) continue;
-          running.set(key, reading.approval);
+          const known = reading.approval;
+          // Two named requests are compared by name; a wait this page
+          // cannot name is the same one until the turn goes on.
+          const repeat =
+            known !== null && turn.request !== null
+              ? known === turn.request
+              : turn.told;
+          turn.told = true;
+          // Messages arriving during a wait name it; they do not start one.
+          if (known !== null) turn.request = known;
+          if (repeat) continue;
         } else running.delete(key);
         events.push({
           key,

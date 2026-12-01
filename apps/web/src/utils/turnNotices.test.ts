@@ -129,6 +129,41 @@ describe('turn watcher', () => {
     ).toMatchObject([{ kind: 'done' }]);
   });
 
+  it('reports a wait known only through the node, once per wait', () => {
+    const watcher = createTurnWatcher();
+    const running = [question('n1', { threadId: 't1', status: 'running' })];
+    const waiting = [
+      question('n1', {
+        threadId: 't1',
+        status: 'running',
+        awaitingApproval: true,
+      }),
+    ];
+    watcher.take(readAll(running, {}));
+    expect(watcher.take(readAll(waiting, {}))).toMatchObject([
+      { key: 't1', kind: 'approval', nodeId: 'n1' },
+    ]);
+    expect(watcher.take(readAll(waiting, {}))).toEqual([]);
+    // The conversation's messages arriving name the wait; it is not news.
+    const named = {
+      t1: thread({
+        messages: [
+          {
+            id: 'm2',
+            role: 'assistant',
+            segments: [{ kind: 'permission', requestId: 'r1' }] as never,
+          },
+        ],
+      }),
+    };
+    expect(watcher.take(readAll(waiting, named))).toEqual([]);
+    // Answered, then stopped at another request: a new wait.
+    watcher.take(readAll(running, {}));
+    expect(watcher.take(readAll(waiting, {}))).toMatchObject([
+      { key: 't1', kind: 'approval' },
+    ]);
+  });
+
   it('reports nothing for a turn the person stopped', () => {
     const watcher = createTurnWatcher();
     watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));

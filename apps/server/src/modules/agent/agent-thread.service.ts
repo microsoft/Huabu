@@ -669,35 +669,50 @@ export class AgentThreadService {
     };
     // The node says when its turn is stopped at a permission request, so
     // a page that is not streaming this conversation can show it.
-    let awaitingApproval = false;
-    const projectApproval = async (awaiting: boolean): Promise<void> => {
-      if (!projected || !agentTarget || settled) return;
-      if (awaiting === awaitingApproval) return;
-      awaitingApproval = awaiting;
-      try {
-        await this.dependencies.approvalLifecycle(
-          agentTarget,
-          invocationToken,
-          awaiting,
-        );
-      } catch (error) {
-        // The turn itself is unaffected; only the card is out of date.
-        options.logger.warn(
-          { err: error, threadId: options.threadId, awaiting },
-          'Agent Node approval projection failed',
-        );
-      }
+    // `approvalWanted` is what the turn says now; `approvalShown` is what
+    // the node was last written with. A failed write leaves them apart, so
+    // the next event writes again.
+    let approvalWanted = false;
+    let approvalShown = false;
+    let approvalWrites: Promise<void> = Promise.resolve();
+    const showApproval = (): Promise<void> => {
+      // One write at a time, each for the value wanted when it starts.
+      approvalWrites = approvalWrites.then(async () => {
+        if (!projected || !agentTarget || settled) return;
+        const awaiting = approvalWanted;
+        if (awaiting === approvalShown) return;
+        try {
+          await this.dependencies.approvalLifecycle(
+            agentTarget,
+            invocationToken,
+            awaiting,
+          );
+          approvalShown = awaiting;
+        } catch (error) {
+          // The turn itself is unaffected; only the card is out of date.
+          options.logger.warn(
+            { err: error, threadId: options.threadId, awaiting },
+            'Agent Node approval projection failed',
+          );
+        }
+      });
+      return approvalWrites;
     };
-    const refreshApproval = async (): Promise<void> => {
-      if (!awaitingApproval || !agentTarget) return;
+    const projectApproval = (awaiting: boolean): Promise<void> => {
+      approvalWanted = awaiting;
+      return showApproval();
+    };
+    const refreshApproval = (): Promise<void> => {
       if (
-        this.dependencies.hasPendingPermissions(
+        approvalWanted &&
+        agentTarget &&
+        !this.dependencies.hasPendingPermissions(
           agentTarget.threadId,
           agentTarget.canvasId,
         )
       )
-        return;
-      await projectApproval(false);
+        approvalWanted = false;
+      return showApproval();
     };
     active.refreshApproval = refreshApproval;
     const observeEvent = (event: AgentStreamEvent): Promise<void> =>
