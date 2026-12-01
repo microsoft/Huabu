@@ -37,15 +37,18 @@
  * run time, and this module cannot tell.
  *
  * A pass also removes the conversations nobody can reach — owned by no node
- * and unused for {@link SweepOptions.unusedAgeMs} — before it decides use, so
- * what only they mentioned goes with them (see
- * `agent/conversation/stale-conversations.ts`).
+ * and unused for {@link SweepOptions.unusedAgeMs}. They are found first and
+ * left out of what counts as use, so what only they mentioned goes with them
+ * (see `agent/conversation/stale-conversations.ts`).
  *
- * Anything that cannot be read ends the pass before it changes anything, and
- * a Space whose records do not line up is left alone. The age comes from the
- * blob's last write, so a file is never judged in the minutes between its
- * upload and the node that claims it.
+ * A pass reads everything before it changes anything. Anything that cannot
+ * be read ends it there, and while the node records of any Space do not line
+ * up no file is set aside anywhere: that Space may be citing another's. The
+ * age comes from the blob's last write, so a file is never judged in the
+ * minutes between its upload and the node that claims it.
  */
+
+import { MD_BACKED_NODE_TYPES } from '@huabu/shared/canvas-engine';
 
 import { createMentionScanner, type MentionScanner } from './mentions.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -66,30 +69,40 @@ const log = getLogger('artifact-sweep');
  */
 export interface SweepConversations {
   /**
-   * Feed a scanner what one Space's conversations mention, and resolve to
-   * the ids of the threads read. An empty `canvasId` means the conversations
-   * of no Space.
+   * Feed a scanner what one Space's conversations mention, leaving out the
+   * threads in `skip`, and resolve to the ids of the threads read. An empty
+   * `canvasId` means the conversations of no Space.
    */
   mentions(
     canvasId: string,
     scanner: MentionScanner,
-    signal?: AbortSignal,
-  ): Promise<readonly string[]>;
-  /**
-   * Remove the conversations of one Space that none of `ownedThreadIds`
-   * names and that saw no activity since `before`. Resolves to the ones
-   * removed (in `report` mode, the ones that would be) and to how many could
-   * not be dated.
-   */
-  removeStale(
-    canvasId: string,
-    ownedThreadIds: ReadonlySet<string>,
-    options: {
-      readonly before: number;
-      readonly mode: 'report' | 'on';
+    options?: {
+      readonly skip?: ReadonlySet<string>;
       readonly signal?: AbortSignal;
     },
-  ): Promise<{ readonly removed: readonly string[]; readonly undated: number }>;
+  ): Promise<readonly string[]>;
+  /**
+   * Find the conversations of one Space that none of `ownedThreadIds` names
+   * and that saw no activity since `before`, and how many could not be
+   * dated. Removes nothing.
+   */
+  stale(
+    canvasId: string,
+    ownedThreadIds: ReadonlySet<string>,
+    options: { readonly before: number; readonly signal?: AbortSignal },
+  ): Promise<{
+    readonly threadIds: readonly string[];
+    readonly undated: number;
+  }>;
+  /**
+   * Remove one conversation {@link stale} found, unless it has been used
+   * since or a turn is running in it. Resolves to whether it was removed.
+   */
+  remove(
+    canvasId: string,
+    threadId: string,
+    options: { readonly before: number },
+  ): Promise<boolean>;
 }
 
 export interface SweepOptions {
@@ -126,7 +139,10 @@ export interface SweepReport {
   deleted: SweepTally;
   /** Left in `held`, waiting out the hold. */
   waiting: SweepTally;
-  /** Spaces left alone because their records did not line up. */
+  /**
+   * Spaces whose node records did not line up. While there is one, no file
+   * of the Workspace is set aside.
+   */
   skippedSpaces: number;
   /** Conversations no node owned and nobody had used, removed. */
   conversationsRemoved: number;
@@ -180,9 +196,10 @@ interface SpaceNodesRead {
    *
    * A node file whose header was damaged by hand reads back without the
    * `src` the header carried, as a plain note, and under the file's name
-   * when that is not the node's id. Either way it shows as a mismatch: a
-   * content of another type than its node, or a content with no node beside
-   * a node with no content. Nothing such a Space holds can be called unused.
+   * when that is not the node's id; a node file that is gone takes its `src`
+   * with it. Either way it shows as a mismatch: a content of another type
+   * than its node, or a node that should have a content and has none. What
+   * such a Space cites cannot be told, so nothing can be called unused.
    */
   readonly consistent: boolean;
 }
@@ -208,17 +225,20 @@ async function feedSpaceNodes(
   }[];
   const typeById = new Map(nodes.map((node) => [node.id, node.type]));
   const contents = await handle.nodes.list();
-  let strayContent = false;
   let otherType = false;
   for (const [nodeId, snapshot] of contents) {
     scanner.feedValue(snapshot.record);
-    if (!typeById.has(nodeId)) strayContent = true;
-    else if (typeById.get(nodeId) !== snapshot.record.type) otherType = true;
+    if (typeById.has(nodeId) && typeById.get(nodeId) !== snapshot.record.type)
+      otherType = true;
   }
   const bareNode = nodes.some(
-    (node) => typeof node.id !== 'string' || !contents.has(node.id),
+    (node) =>
+      typeof node.id !== 'string' ||
+      (typeof node.type === 'string' &&
+        MD_BACKED_NODE_TYPES.has(node.type) &&
+        !contents.has(node.id)),
   );
-  const consistent = !otherType && !(strayContent && bareNode);
+  const consistent = !otherType && !bareNode;
   const threadIds: string[] = [];
   for (const node of nodes) {
     if (typeof node.data?.threadId === 'string')
@@ -227,51 +247,79 @@ async function feedSpaceNodes(
   return { threadIds, consistent };
 }
 
+/** What reading one Space for the names it keeps in use found. */
+interface SpaceRead {
+  /** Whether its node records line up. */
+  readonly consistent: boolean;
+  /** Its conversations nobody can reach, left out of what counts as use. */
+  readonly stale: readonly string[];
+}
+
 /**
- * Everything of one Space that keeps an artifact in use. Resolves to whether
- * the Space may have files set aside: it exists and its records line up.
+ * Everything of one Space that keeps an artifact in use. Resolves to `null`
+ * when the Space has been deleted since the Spaces were listed.
  *
- * Conversations nobody can reach go first, so what only they mentioned is
- * unused within the same pass.
+ * Conversations nobody can reach are found first and not read: what only
+ * they mentioned is unused within the same pass.
  */
 async function feedSpace(
   canvasId: string,
   scanner: MentionScanner,
   conversations: SweepConversations,
   report: SweepReport,
-  stale: { readonly before: number; readonly mode: 'report' | 'on' },
+  before: number,
   signal: AbortSignal | undefined,
-): Promise<boolean> {
+): Promise<SpaceRead | null> {
   const handle = space(canvasId);
   const read = await feedSpaceNodes(canvasId, scanner);
-  if (!read) return false;
+  if (!read) return null;
   const threadIds = new Set(read.threadIds);
-  const { removed, undated } = await conversations.removeStale(
-    canvasId,
-    threadIds,
-    { ...stale, signal },
-  );
-  report.conversationsRemoved += removed.length;
-  report.conversationsUndated += undated;
-  if (removed.length > 0)
-    log.info(
-      { canvasId, threadIds: removed },
-      stale.mode === 'on'
-        ? 'Artifact sweep removed these conversations'
-        : 'Artifact sweep would remove these conversations',
-    );
+  const found = await conversations.stale(canvasId, threadIds, {
+    before,
+    signal,
+  });
+  report.conversationsUndated += found.undated;
+  const skip = new Set(found.threadIds);
   const memory = await handle.memory.read(SPACE_MEMORY_BLOB_NAME);
   if (memory) scanner.feedText(memory.toString('utf8'));
-  for (const threadId of await conversations.mentions(
-    canvasId,
-    scanner,
+  for (const threadId of await conversations.mentions(canvasId, scanner, {
+    skip,
     signal,
-  ))
+  }))
     threadIds.add(threadId);
   // Reverting a change waiting for review puts back the nodes it removed.
   for (const threadId of threadIds)
     scanner.feedValue(await handle.changes.read(threadId));
-  return read.consistent;
+  return { consistent: read.consistent, stale: found.threadIds };
+}
+
+/**
+ * Remove the conversations a pass found nobody can reach, now that
+ * everything has been read. Resolves to the ones removed.
+ */
+async function removeStale(
+  canvasId: string,
+  stale: readonly string[],
+  conversations: SweepConversations,
+  before: number,
+  signal: AbortSignal | undefined,
+): Promise<string[]> {
+  // A node may have taken one of them up while the pass was reading.
+  const record = await space(canvasId).read();
+  if (!record) return [];
+  const owned = new Set(
+    (record.state.nodes as readonly { data?: { threadId?: unknown } }[]).map(
+      (node) => node.data?.threadId,
+    ),
+  );
+  const removed: string[] = [];
+  for (const threadId of stale) {
+    signal?.throwIfAborted();
+    if (owned.has(threadId)) continue;
+    if (await conversations.remove(canvasId, threadId, { before }))
+      removed.push(threadId);
+  }
+  return removed;
 }
 
 interface SpaceBlobsFound {
@@ -353,16 +401,27 @@ async function feedTextArtifacts(
   }
 }
 
-/** Copy one blob into another area, then remove it from the first. */
+/**
+ * Copy one blob into another area, then remove it from the first. Resolves
+ * to whether it moved.
+ *
+ * A blob written again while it was being copied stays: the copy holds the
+ * old bytes, and the new ones are not old.
+ */
 async function move(
   from: BlobScope,
   to: BlobScope,
-  name: string,
+  blob: BlobInfo,
 ): Promise<boolean> {
-  const opened = await from.open(name);
+  const opened = await from.open(blob.name);
   if (!opened) return false;
-  await to.put(name, opened.body);
-  await from.delete(name);
+  await to.put(blob.name, opened.body);
+  const current = await from.head(blob.name);
+  if (!current || current.updatedAt !== blob.updatedAt) {
+    await to.delete(blob.name);
+    return false;
+  }
+  await from.delete(blob.name);
   return true;
 }
 
@@ -370,8 +429,8 @@ async function move(
  * Sweep the Workspace this call runs in.
  *
  * Rejects without having changed anything when a Space, a conversation or an
- * artifact cannot be read; a failure while moving or deleting leaves the
- * files already handled as they are, and the next pass continues.
+ * artifact cannot be read; a failure while removing, moving or deleting
+ * leaves what was already handled as it is, and the next pass continues.
  */
 export async function sweepWorkspace(
   conversations: SweepConversations,
@@ -408,21 +467,54 @@ export async function sweepWorkspace(
   report.spaces = found.length;
 
   const scanner = createMentionScanner(names);
-  // Spaces that were read in full and may have files set aside.
-  const sweepable = new Set<string>();
+  const before = now - unusedAgeMs;
+  const stale = new Map<string, readonly string[]>();
   // The conversations of no Space first, then every Space.
-  await conversations.mentions('', scanner, signal);
-  const stale = { before: now - unusedAgeMs, mode };
+  await conversations.mentions('', scanner, { signal });
   for (const canvasId of canvasIds) {
     signal?.throwIfAborted();
     sameWorkspace();
-    if (
-      await feedSpace(canvasId, scanner, conversations, report, stale, signal)
-    )
-      sweepable.add(canvasId);
+    const read = await feedSpace(
+      canvasId,
+      scanner,
+      conversations,
+      report,
+      before,
+      signal,
+    );
+    if (!read) continue;
+    if (!read.consistent) {
+      report.skippedSpaces += 1;
+      log.warn(
+        { canvasId },
+        'Artifact sweep sets no file aside: the node records of this Space do not line up',
+      );
+    }
+    if (read.stale.length > 0) stale.set(canvasId, read.stale);
   }
   await feedTextArtifacts(found, scanner, longestName, signal);
   const used = scanner.mentioned;
+  // Use is decided across the Workspace, so one Space that cannot say what
+  // it cites leaves every Space's files where they are.
+  const settingAside = report.skippedSpaces === 0;
+
+  // Everything has been read. From here on the pass changes things.
+  for (const [canvasId, threadIds] of stale) {
+    signal?.throwIfAborted();
+    sameWorkspace();
+    const removed =
+      mode === 'on'
+        ? await removeStale(canvasId, threadIds, conversations, before, signal)
+        : threadIds;
+    report.conversationsRemoved += removed.length;
+    if (removed.length > 0)
+      log.info(
+        { canvasId, threadIds: removed },
+        mode === 'on'
+          ? 'Artifact sweep removed these conversations'
+          : 'Artifact sweep would remove these conversations',
+      );
+  }
 
   for (const { canvasId, artifacts, held } of found) {
     signal?.throwIfAborted();
@@ -456,15 +548,7 @@ export async function sweepWorkspace(
       else if (!GENERATED_NAME.test(blob.name)) add(report.foreign, blob);
       else old.push(blob);
     }
-    if (old.length === 0) continue;
-    if (!sweepable.has(canvasId)) {
-      report.skippedSpaces += 1;
-      log.warn(
-        { canvasId, files: old.length },
-        'Artifact sweep left a Space alone: its node records do not line up',
-      );
-      continue;
-    }
+    if (old.length === 0 || !settingAside) continue;
     if (mode === 'report') {
       for (const blob of old) add(report.setAside, blob);
       // The names are what someone checks before switching the sweep on.
@@ -489,7 +573,7 @@ export async function sweepWorkspace(
       // Replaced since it was listed: the new bytes are not old.
       const current = await blobs.artifacts.head(blob.name);
       if (!current || current.updatedAt !== blob.updatedAt) continue;
-      if (await move(blobs.artifacts, blobs.held, blob.name)) {
+      if (await move(blobs.artifacts, blobs.held, blob)) {
         add(report.setAside, blob);
         moved.push(blob.name);
       }

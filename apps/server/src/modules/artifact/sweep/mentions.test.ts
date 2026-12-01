@@ -79,4 +79,13 @@ describe('createMentionScanner', () => {
   it('is complete at once when there is nothing to look for', () => {
     expect(createMentionScanner([]).complete).toBe(true);
   });
+
+  it('finds a name that is the beginning of another name looked for', () => {
+    const name = 'artifact-example.png';
+    const scanner = createMentionScanner([name, `${name}.bak`]);
+
+    scanner.feedText(`see ${name}.bak`);
+
+    expect([...scanner.mentioned].sort()).toEqual([name, `${name}.bak`]);
+  });
 });

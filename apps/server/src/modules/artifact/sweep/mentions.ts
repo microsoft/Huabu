@@ -77,12 +77,9 @@ export function createMentionScanner(names: Iterable<string>): MentionScanner {
     const lower = text.toLowerCase();
     if (runs) {
       for (const run of lower.match(runs) ?? []) {
-        if (plain.has(run)) {
-          hit(run);
-          continue;
-        }
-        // A name with something attached: `\nname` inside quoted JSON,
-        // `name.bak`, a prefix glued on.
+        // Every stretch, the whole run included: a name with something
+        // attached (`\nname` inside quoted JSON, `name.bak`, a prefix glued
+        // on), and a name that is itself the beginning of another.
         for (let start = 0; start + shortest <= run.length; start += 1) {
           if (!heads.has(run.substr(start, headLength))) continue;
           for (const length of byLength) {

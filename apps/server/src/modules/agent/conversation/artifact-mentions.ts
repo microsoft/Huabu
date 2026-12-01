@@ -115,16 +115,22 @@ function feedTail(
  * included. Resolves to the ids of the threads read.
  *
  * `canvasId` may be empty for the conversations that belong to no Space.
+ * A thread in `skip` is neither read nor listed: it is about to be removed.
  */
 export async function feedConversationMentions(
   canvasId: string,
   scanner: MentionScanner,
-  signal?: AbortSignal,
+  options: {
+    readonly skip?: ReadonlySet<string>;
+    readonly signal?: AbortSignal;
+  } = {},
 ): Promise<string[]> {
+  const { skip, signal } = options;
   const namespace = canvasAcpNamespace(canvasId);
   const threadIds: string[] = [];
   for (const record of await conversationThreadStore.list(namespace)) {
     const threadId = record.spec.threadId;
+    if (skip?.has(threadId)) continue;
     threadIds.push(threadId);
     if (scanner.complete) continue;
     // The tail first: a turn folded while the pages are read is then seen

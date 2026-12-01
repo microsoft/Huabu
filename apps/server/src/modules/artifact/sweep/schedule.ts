@@ -86,7 +86,11 @@ export async function sweepEveryWorkspace(
   return reports;
 }
 
-/** Start the schedule; it stops when the Server closes. */
+/**
+ * Set the schedule up: it starts when the Server is ready and stops when the
+ * Server closes. Call while the Server is still being assembled, which is
+ * when hooks may be added.
+ */
 export function startArtifactSweep(
   app: FastifyInstance,
   conversations: SweepConversations,
@@ -116,10 +120,14 @@ export function startArtifactSweep(
       });
   };
 
-  const first = setTimeout(run, FIRST_RUN_DELAY_MS);
-  first.unref();
-  const daily = setInterval(run, DAY_MS);
-  daily.unref();
+  let first: NodeJS.Timeout | undefined;
+  let daily: NodeJS.Timeout | undefined;
+  app.addHook('onReady', async () => {
+    first = setTimeout(run, FIRST_RUN_DELAY_MS);
+    first.unref();
+    daily = setInterval(run, DAY_MS);
+    daily.unref();
+  });
   app.addHook('preClose', async () => {
     clearTimeout(first);
     clearInterval(daily);
