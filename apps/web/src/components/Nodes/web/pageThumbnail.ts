@@ -21,6 +21,12 @@ export const THUMBNAIL_CACHE_BYTES = 16 * 1024 * 1024;
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Characters of page sources kept between bitmaps of the same page. A source
+ * is the whole page again, encoded, so they are bounded by size, not count.
+ */
+const SOURCE_CACHE_CHARS = 8 * 1024 * 1024;
+
 /** Pixels one bitmap may hold, whatever the node's shape. */
 const MAX_BITMAP_PIXELS = 2 * 1024 * 1024;
 
@@ -73,6 +79,7 @@ function entryKey(request: ThumbnailRequest): string {
 const entries = new Map<string, Entry>();
 const pending = new Map<string, Promise<Entry | null>>();
 const sources = new Map<string, Promise<string | null>>();
+const sourceChars = new Map<string, number>();
 // Pages whose HTML could not be read on the last try; a later try may succeed.
 const unreadable = new Set<string>();
 // The browser will not export a drawn page as a bitmap: no page has one.
@@ -152,11 +159,23 @@ function sourceFor(request: Page): Promise<string | null> {
     const read = readSource(request);
     source = read;
     sources.set(key, read);
-    // Sources are only needed while a page's bitmaps are being drawn.
-    if (sources.size > 32) sources.delete(sources.keys().next().value ?? '');
-    // A failed read is not remembered: the next request reads again.
     void read.then((svg) => {
-      if (!svg && sources.get(key) === read) sources.delete(key);
+      if (sources.get(key) !== read) return;
+      // A failed read is not remembered: the next request reads again.
+      if (!svg) {
+        sources.delete(key);
+        return;
+      }
+      sourceChars.set(key, svg.length);
+      // Keep the most recently read within the budget, this one included.
+      let kept = 0;
+      for (const size of sourceChars.values()) kept += size;
+      for (const [other, size] of sourceChars) {
+        if (kept <= SOURCE_CACHE_CHARS || other === key) continue;
+        sources.delete(other);
+        sourceChars.delete(other);
+        kept -= size;
+      }
     });
   }
   return source;
@@ -334,6 +353,7 @@ export function resetThumbnailCache(): void {
   entries.clear();
   pending.clear();
   sources.clear();
+  sourceChars.clear();
   unreadable.clear();
   exportRefused = false;
   cachedBytes = 0;

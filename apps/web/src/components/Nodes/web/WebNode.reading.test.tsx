@@ -279,6 +279,9 @@ describe('WebNode reading presentation', () => {
       await render({ src: 'art_page.html' });
       // The page loads underneath; the same image element stays on top.
       expect(still()).toBe(image);
+      // It takes the pointer, so a click cannot reach a control of the page
+      // that is loading unseen beneath it.
+      expect(image.className).not.toContain('pointer-events-none');
       expect(element('[data-web-reading]')).not.toBeNull();
 
       load();

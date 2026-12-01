@@ -222,7 +222,9 @@ export const WebNode = memo(
         src={thumbnail.url}
         alt={typeof title === 'string' ? title : ''}
         draggable={false}
-        className="bg-surface pointer-events-none absolute inset-0 block h-full w-full rounded-[inherit] object-cover object-left-top"
+        // Takes the pointer itself: while it covers a page that is loading,
+        // a click must not reach a control of that page nobody can see.
+        className="bg-surface absolute inset-0 block h-full w-full rounded-[inherit] object-cover object-left-top"
         data-web-thumbnail
       />
     ) : null;

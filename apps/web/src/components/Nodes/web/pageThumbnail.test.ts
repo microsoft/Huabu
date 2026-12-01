@@ -28,17 +28,19 @@ const PAGE = '<!doctype html><body><h1>Board</h1></body>';
 
 /** A browser that reads, draws and exports pages, as far as these tests go. */
 function stubBrowser({
+  pageHtml = PAGE,
   blobBytes = 1024,
   exportRefused = false,
   noBlobFor = (): boolean => false,
 }: {
+  pageHtml?: string;
   blobBytes?: number;
   exportRefused?: boolean;
   noBlobFor?: (canvas: HTMLCanvasElement) => boolean;
 } = {}) {
   const bitmaps: { width: number; height: number }[] = [];
   const fetchPage = vi.fn(() =>
-    Promise.resolve({ ok: true, text: () => Promise.resolve(PAGE) }),
+    Promise.resolve({ ok: true, text: () => Promise.resolve(pageHtml) }),
   );
   vi.stubGlobal('fetch', fetchPage);
   vi.stubGlobal(
@@ -311,5 +313,31 @@ describe('requestThumbnail', () => {
     const other = { ...request, pageUrl: '/other.html', sourceId: 'other' };
     expect(isThumbnailUnavailable(other)).toBe(false);
     await expect(requestThumbnail(other)).resolves.not.toBeNull();
+  });
+
+  it('keeps page sources by size, so large pages are not all held at once', async () => {
+    // Each source is over a third of what is kept.
+    const large = `<!doctype html><body>${'x'.repeat(3 * 1024 * 1024)}</body>`;
+    const { fetchPage } = stubBrowser({ pageHtml: large });
+    const page = (index: number): ThumbnailRequest => ({
+      ...request,
+      pageUrl: `/large-${index}.html`,
+      sourceId: `large-${index}`,
+    });
+    // The page is too large to draw at all.
+    await expect(requestThumbnail(page(0))).resolves.toBeNull();
+
+    const medium = `<!doctype html><body>${'x'.repeat(1024 * 1024)}</body>`;
+    const { fetchPage: fetchMedium } = stubBrowser({ pageHtml: medium });
+    for (const index of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+      await requestThumbnail(page(index));
+    expect(fetchMedium).toHaveBeenCalledTimes(10);
+    // The latest page's source is still held: another width reads nothing.
+    await requestThumbnail({ ...page(10), bitmapWidth: 512 });
+    expect(fetchMedium).toHaveBeenCalledTimes(10);
+    // The earliest has been let go, and is read again when wanted.
+    await requestThumbnail({ ...page(1), bitmapWidth: 512 });
+    expect(fetchMedium).toHaveBeenCalledTimes(11);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
   });
 });
