@@ -176,7 +176,13 @@ function placedNodeIdsOf(deltas: readonly Delta[]): string[] {
         sides.some((side) => {
           const data = side['data'] as Record<string, unknown> | undefined;
           return data !== undefined && SIZING_DATA_KEYS.some((k) => k in data);
-        }) || fontOf(delta.prev.data) !== fontOf(delta.next.data);
+        }) ||
+        fontOf(delta.prev.data) !== fontOf(delta.next.data) ||
+        // A Question renders its label as its body.
+        (delta.nodeType === 'question' &&
+          sides.some(
+            (side) => 'label' in ((side['data'] as object | undefined) ?? {}),
+          ));
       if (moved || resized) placed.add(delta.next.id);
     } else if (delta.type === 'DELETE_NODE') {
       placed.delete(delta.node.id);

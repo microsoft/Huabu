@@ -285,6 +285,22 @@ export function countWrappedLines(
   return lines;
 }
 
+/**
+ * The text a Question node renders: its label, or the start of its first
+ * message while it has none. The web renderer's `getQuestionDisplayText`.
+ */
+export function questionDisplayText(data: {
+  label?: unknown;
+  content?: unknown;
+}): string {
+  const label = typeof data.label === 'string' ? data.label.trim() : '';
+  if (label) return label;
+  const preview = typeof data.content === 'string' ? data.content.trim() : '';
+  return preview.length <= QUESTION_PREVIEW_MAX_CHARS
+    ? preview
+    : `${preview.slice(0, QUESTION_PREVIEW_MAX_CHARS).trimEnd()}…`;
+}
+
 export interface TextBoxInput {
   text: string;
   /** Outer node width in canvas px. */
@@ -351,17 +367,7 @@ export function estimateNodeTextBox(
       : metrics.baseFontSize;
 
   const content = typeof data['content'] === 'string' ? data['content'] : '';
-  let text = content;
-  if (question) {
-    // A Question shows its label, or the start of its first message.
-    const label = typeof data['label'] === 'string' ? data['label'].trim() : '';
-    const preview = content.trim();
-    text =
-      label ||
-      (preview.length <= QUESTION_PREVIEW_MAX_CHARS
-        ? preview
-        : `${preview.slice(0, QUESTION_PREVIEW_MAX_CHARS).trimEnd()}…`);
-  }
+  const text = question ? questionDisplayText(data) : content;
 
   const height = estimateTextBoxHeight(
     {

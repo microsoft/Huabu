@@ -44,10 +44,14 @@ import {
   type CanvasNode,
 } from '@huabu/shared/canvas-engine';
 
-import { executeOnServer, hydrateCanvasNodes } from './canvas-executor.js';
+import {
+  executeOnServerAlreadyLocked,
+  hydrateCanvasNodes,
+} from './canvas-executor.js';
 import { buildSpatialBundle } from './canvas-spatial.js';
-import { hasCanvasSubscribers } from './canvas-sync.js';
+import { hasCanvasPages } from './canvas-sync.js';
 import { nodeLabel } from './node-prompt.js';
+import { withCanvasMutex } from './write-coordinator.js';
 import { space } from '../storage/index.js';
 
 import type { ExecuteOutcome } from './execute-outcome.js';
@@ -207,10 +211,14 @@ interface SettledHeights {
  * Give the nodes in `awaited` a height that can be relied on, where one can
  * be had without a page (see the file comment), and sort them by what
  * became of them.
+ *
+ * The decision and the write happen under the Space's write lock, against
+ * the Space as it is then. The wait before this ran for seconds; in that
+ * time a user may have pinned the Note, rewritten the node, or a page may
+ * have measured it after all, and none of those may be overwritten.
  */
 async function settleHeights(
   canvasId: string,
-  nodes: readonly CanvasNode[],
   awaited: readonly AwaitedMeasurement[],
   options: PlacementReportOptions,
 ): Promise<SettledHeights> {
@@ -220,75 +228,105 @@ async function settleHeights(
     unmeasured: [],
     wrote: false,
   };
-  const stored = new Map(nodes.map((node) => [node.id, node]));
+  if (awaited.length === 0) return settled;
   const created = new Set(options.createdNodeIds ?? []);
-  const estimates: Extract<
-    CanvasCommand,
-    { type: 'APPLY_MEASURED_SIZE' }
-  >['items'] = [];
-  const fixed: Extract<CanvasCommand, { type: 'SET_NODE_GEOMETRY' }>['items'] =
-    [];
 
-  for (const entry of awaited) {
-    const node = stored.get(entry.nodeId);
-    if (!node) continue;
-    if (entry.field === 'measuredSize') {
-      const hint = (node.data as Record<string, unknown> | undefined)?.[
-        'measuredSize'
-      ] as { measuredFor?: unknown } | undefined;
-      const box = estimateNodeTextBox(entry.node);
-      if (!box) {
-        settled.unmeasured.push(entry.nodeId);
-      } else if (hint?.measuredFor === estimatedSizeKey(entry.node)) {
-        // Estimated by an earlier report of the same content.
-        settled.estimated.push(entry.nodeId);
-      } else if (options.settle === false) {
-        settled.unmeasured.push(entry.nodeId);
-      } else {
-        settled.estimated.push(entry.nodeId);
-        estimates.push({
-          nodeId: entry.nodeId as CanvasNodeId,
-          width: box.width,
-          height: box.height,
-          measuredFor: entry.key,
-          estimated: true,
-        });
+  return withCanvasMutex(canvasId, async () => {
+    const handle = space(canvasId);
+    const canvas = await handle.read();
+    if (!canvas) return settled;
+    const stored = new Map(nodesOf(canvas).map((node) => [node.id, node]));
+    const present = awaited.flatMap((entry) => {
+      const node = stored.get(entry.nodeId);
+      return node ? [node] : [];
+    });
+    const current = new Map(
+      hydrateCanvasNodes(
+        await handle.nodes.readMany(present.map((node) => node.id)),
+        present,
+      ).map((node) => [node.id, node]),
+    );
+
+    const estimates: Extract<
+      CanvasCommand,
+      { type: 'APPLY_MEASURED_SIZE' }
+    >['items'] = [];
+    const fixed: Extract<
+      CanvasCommand,
+      { type: 'SET_NODE_GEOMETRY' }
+    >['items'] = [];
+
+    for (const entry of awaited) {
+      const node = current.get(entry.nodeId);
+      // Deleted, or measured after the wait gave up: nothing to settle.
+      if (!node || isMeasured(stored.get(entry.nodeId), entry)) continue;
+
+      if (entry.field === 'measuredSize') {
+        const box =
+          measuredSizeKey(node) === entry.key
+            ? estimateNodeTextBox(node)
+            : undefined;
+        const hint = (node.data as Record<string, unknown> | undefined)?.[
+          'measuredSize'
+        ] as { measuredFor?: unknown } | undefined;
+        if (!box) {
+          // Not a Text or Question, or rewritten since the report began.
+          settled.unmeasured.push(entry.nodeId);
+        } else if (hint?.measuredFor === estimatedSizeKey(node)) {
+          // Estimated by an earlier report of the same content.
+          settled.estimated.push(entry.nodeId);
+        } else if (options.settle === false) {
+          settled.unmeasured.push(entry.nodeId);
+        } else {
+          settled.estimated.push(entry.nodeId);
+          estimates.push({
+            nodeId: entry.nodeId as CanvasNodeId,
+            width: box.width,
+            height: box.height,
+            measuredFor: entry.key,
+            estimated: true,
+          });
+        }
+        continue;
       }
-      continue;
-    }
-    const width = (node.style as { width?: unknown } | undefined)?.width;
-    if (
-      options.settle === false ||
-      !created.has(entry.nodeId) ||
-      typeof width !== 'number'
-    ) {
-      settled.unmeasured.push(entry.nodeId);
-      continue;
-    }
-    settled.fixedHeight.push(entry.nodeId);
-    fixed.push({
-      nodeId: entry.nodeId as CanvasNodeId,
-      size: { width, height: getNodeDefaultSize('note').height },
-    });
-  }
 
-  const commands: CanvasCommand[] = [
-    ...(estimates.length > 0
-      ? [{ type: 'APPLY_MEASURED_SIZE' as const, items: estimates }]
-      : []),
-    ...(fixed.length > 0
-      ? [{ type: 'SET_NODE_GEOMETRY' as const, items: fixed }]
-      : []),
-  ];
-  if (commands.length > 0) {
-    await executeOnServer({
-      canvasId,
-      commands,
-      originator: { source: 'system' },
-    });
-    settled.wrote = true;
-  }
-  return settled;
+      // A user pinned the Note meanwhile: its height is theirs now.
+      if (resolveHeightMode(node) !== 'auto') continue;
+      const width = (node.style as { width?: unknown } | undefined)?.width;
+      if (
+        options.settle === false ||
+        !created.has(entry.nodeId) ||
+        typeof width !== 'number' ||
+        autoHeightKey(node) !== entry.key
+      ) {
+        settled.unmeasured.push(entry.nodeId);
+        continue;
+      }
+      settled.fixedHeight.push(entry.nodeId);
+      fixed.push({
+        nodeId: entry.nodeId as CanvasNodeId,
+        size: { width, height: getNodeDefaultSize('note').height },
+      });
+    }
+
+    const commands: CanvasCommand[] = [
+      ...(estimates.length > 0
+        ? [{ type: 'APPLY_MEASURED_SIZE' as const, items: estimates }]
+        : []),
+      ...(fixed.length > 0
+        ? [{ type: 'SET_NODE_GEOMETRY' as const, items: fixed }]
+        : []),
+    ];
+    if (commands.length > 0) {
+      await executeOnServerAlreadyLocked({
+        canvasId,
+        commands,
+        originator: { source: 'system' },
+      });
+      settled.wrote = true;
+    }
+    return settled;
+  });
 }
 
 /**
@@ -333,7 +371,7 @@ async function readPlacement(
   if (
     options.wait !== false &&
     awaited.length > 0 &&
-    hasCanvasSubscribers(canvasId)
+    hasCanvasPages(canvasId)
   ) {
     const pollMs = options.pollMs ?? PLACEMENT_MEASURE_POLL_MS;
     const deadline =
@@ -350,13 +388,9 @@ async function readPlacement(
     }
   }
 
-  const settled = await settleHeights(
-    canvasId,
-    nodesOf(canvas),
-    awaited,
-    options,
-  );
-  if (settled.wrote) {
+  const settled = await settleHeights(canvasId, awaited, options);
+  // Settling read the Space again and may have written to it.
+  if (awaited.length > 0) {
     const next = await handle.read();
     if (!next) return NO_PLACEMENT;
     canvas = next;

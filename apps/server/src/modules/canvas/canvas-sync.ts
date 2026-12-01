@@ -72,13 +72,16 @@ export function publishCanvasUpdate(
   }
 }
 
+/** Pages subscribed to each Space, as opposed to server-side observers. */
+const pagesByCanvas = new Map<string, number>();
+
 /**
- * Whether anything in this process is listening to `canvasId` — in practice
- * a page showing the Space. A page connected to another server instance is
- * not seen from here.
+ * Whether a page showing `canvasId` is connected to this process: something
+ * that renders nodes and can report their measured size. A page connected
+ * to another server instance is not seen from here.
  */
-export function hasCanvasSubscribers(canvasId: string): boolean {
-  return (listenersByCanvas.get(canvasId)?.size ?? 0) > 0;
+export function hasCanvasPages(canvasId: string): boolean {
+  return (pagesByCanvas.get(canvasId) ?? 0) > 0;
 }
 
 /**
@@ -90,6 +93,8 @@ export function hasCanvasSubscribers(canvasId: string): boolean {
 export function subscribeCanvasUpdates(
   canvasId: string,
   listener: Listener,
+  /** `page`: the subscriber is a page showing the Space. */
+  options: { page?: boolean } = {},
 ): () => void {
   const bound: Listener = AsyncResource.bind(listener);
   let set = listenersByCanvas.get(canvasId);
@@ -98,7 +103,16 @@ export function subscribeCanvasUpdates(
     listenersByCanvas.set(canvasId, set);
   }
   set.add(bound);
+  if (options.page)
+    pagesByCanvas.set(canvasId, (pagesByCanvas.get(canvasId) ?? 0) + 1);
+  let subscribed = true;
   return () => {
+    if (options.page && subscribed) {
+      const pages = (pagesByCanvas.get(canvasId) ?? 1) - 1;
+      if (pages > 0) pagesByCanvas.set(canvasId, pages);
+      else pagesByCanvas.delete(canvasId);
+    }
+    subscribed = false;
     const s = listenersByCanvas.get(canvasId);
     if (!s) return;
     s.delete(bound);

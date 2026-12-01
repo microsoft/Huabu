@@ -279,12 +279,16 @@ describe('placement report and content-driven heights', () => {
 
   it('states the height a page measured while the request waited', async () => {
     // A page: measures every Note it is told was created.
-    const leave = subscribeCanvasUpdates(CANVAS, (event) => {
-      if (event.type !== 'update') return;
-      for (const delta of event.data.deltas as Delta[]) {
-        if (delta.type === 'INSERT_NODE') void measure(delta.node.id, 600);
-      }
-    });
+    const leave = subscribeCanvasUpdates(
+      CANVAS,
+      (event) => {
+        if (event.type !== 'update') return;
+        for (const delta of event.data.deltas as Delta[]) {
+          if (delta.type === 'INSERT_NODE') void measure(delta.node.id, 600);
+        }
+      },
+      { page: true },
+    );
     try {
       const { nodeId, response } = await createNote(
         'Plan',
@@ -352,6 +356,66 @@ describe('placement report and content-driven heights', () => {
     expect((await storedNode(nodeId)).data.heightMode).toBe('auto');
   });
 
+  it('does not wait for a server-side observer, which measures nothing', async () => {
+    const leave = subscribeCanvasUpdates(CANVAS, () => {});
+    try {
+      const started = Date.now();
+      const { nodeId, response } = await createNote(
+        'Plan',
+        { x: 0, y: 0 },
+        { width: 400, height: 'auto' },
+      );
+
+      expect(response.fixedHeight).toEqual([nodeId]);
+      expect(Date.now() - started).toBeLessThan(1000);
+    } finally {
+      leave();
+    }
+  });
+
+  it('leaves a Note the user pinned while the request waited', async () => {
+    // A page that does not measure, and a user who resizes the new Note.
+    const leave = subscribeCanvasUpdates(
+      CANVAS,
+      (event) => {
+        if (event.type !== 'update') return;
+        for (const delta of event.data.deltas as Delta[]) {
+          if (delta.type !== 'INSERT_NODE') continue;
+          void executeOnServer({
+            canvasId: CANVAS,
+            commands: [
+              {
+                type: 'SET_NODE_GEOMETRY',
+                items: [
+                  {
+                    nodeId: delta.node.id as CanvasNodeId,
+                    size: { width: 400, height: 520 },
+                  },
+                ],
+              },
+            ],
+            originator: { source: 'ui' },
+          });
+        }
+      },
+      { page: true },
+    );
+    try {
+      const { nodeId, response } = await createNote(
+        'Plan',
+        { x: 0, y: 0 },
+        { width: 400, height: 'auto' },
+      );
+
+      expect(response.fixedHeight).toBeUndefined();
+      expect(response.unmeasured).toBeUndefined();
+      expect((await storedNode(nodeId)).style).toMatchObject({ height: 520 });
+      expect(response.results[0]?.nodes?.[0]).toMatchObject({ height: 520 });
+    } finally {
+      leave();
+    }
+  });
+
   it('gives up on a listening page that does not measure in time', async () => {
     const { nodeId } = await createNote(
       'Plan',
@@ -373,7 +437,7 @@ describe('placement report and content-driven heights', () => {
       ],
       originator: { source: 'ui' },
     });
-    const leave = subscribeCanvasUpdates(CANVAS, () => {});
+    const leave = subscribeCanvasUpdates(CANVAS, () => {}, { page: true });
     try {
       const started = Date.now();
       expect(
@@ -421,7 +485,7 @@ describe('placement report and content-driven heights', () => {
       unmeasured: [nodeId],
     });
 
-    const leave = subscribeCanvasUpdates(CANVAS, () => {});
+    const leave = subscribeCanvasUpdates(CANVAS, () => {}, { page: true });
     const report = placementReport(CANVAS, [nodeId], {
       waitMs: 3000,
       pollMs: 10,
@@ -531,6 +595,37 @@ describe('placement report and Text nodes no page measured', () => {
     // Measured now, so a later report has nothing to say about its height.
     expect(await placementReport(CANVAS, [nodeId])).toEqual({});
     expect(getLayoutNodeSize(await storedNode(nodeId)).h).toBe(777);
+  });
+
+  it('estimates again when the font changes', async () => {
+    const created = await executeRfsCommands(CANVAS, {
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'text',
+              data: { label: 'Hi', content: '你好' },
+              position: { x: 0, y: 0 },
+            },
+          ],
+        },
+      ],
+    });
+    const nodeId = created.results[0]?.nodes?.[0]?.nodeId ?? '';
+    expect(created.results[0]?.nodes?.[0]).toMatchObject({ height: 47 });
+
+    const enlarged = await executeRfsCommands(CANVAS, {
+      commands: [
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId, patch: { style: { fontSize: 48 } } }],
+        },
+      ],
+    });
+
+    expect(enlarged.estimated).toEqual([nodeId]);
+    expect(getLayoutNodeSize(await storedNode(nodeId)).h).toBe(92);
   });
 
   it('reports an earlier estimate on a repeat without writing again', async () => {

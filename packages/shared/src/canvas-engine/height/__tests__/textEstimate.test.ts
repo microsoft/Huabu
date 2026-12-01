@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { measuredSizeKey } from '../freshness.js';
 import {
   TEXT_BOX_METRICS,
   countWrappedLines,
@@ -217,5 +218,61 @@ describe('estimateNodeTextBox', () => {
   it('has no estimate without a width to wrap in or for other node types', () => {
     expect(estimateNodeTextBox(node({ style: {} }))).toBeUndefined();
     expect(estimateNodeTextBox(node({ type: 'note' }))).toBeUndefined();
+  });
+});
+
+describe('measuredSizeKey', () => {
+  const node = (patch: Partial<Node> & { data?: Record<string, unknown> }) =>
+    ({
+      id: 'n',
+      position: { x: 0, y: 0 },
+      type: 'text',
+      style: { width: 400 },
+      data: { content: '你好' },
+      ...patch,
+    }) as Node;
+
+  it('changes with the font a Text is set in', () => {
+    const plain = measuredSizeKey(node({}));
+
+    for (const style of [
+      { fontSize: 48 },
+      { fontWeight: 'bold' },
+      { fontFamily: 'mono' },
+      { fontStyle: 'italic' },
+    ]) {
+      expect(
+        measuredSizeKey(node({ data: { content: '你好', style } })),
+      ).not.toBe(plain);
+    }
+  });
+
+  it('does not change with a colour or a label on a Text', () => {
+    const plain = measuredSizeKey(node({}));
+
+    expect(
+      measuredSizeKey(
+        node({ data: { content: '你好', style: { accent: 'blue' } } }),
+      ),
+    ).toBe(plain);
+    expect(
+      measuredSizeKey(node({ data: { content: '你好', label: 'Greeting' } })),
+    ).toBe(plain);
+  });
+
+  it('follows the text a Question renders: its label, else its content', () => {
+    const question = (data: Record<string, unknown>) =>
+      measuredSizeKey(node({ type: 'question', data }));
+
+    expect(question({ label: 'Short', content: 'body' })).not.toBe(
+      question({ label: 'A much longer title', content: 'body' }),
+    );
+    // The body is not shown while there is a label.
+    expect(question({ label: 'Short', content: 'body' })).toBe(
+      question({ label: 'Short', content: 'another body' }),
+    );
+    expect(question({ content: 'body' })).not.toBe(
+      question({ content: 'another body' }),
+    );
   });
 });

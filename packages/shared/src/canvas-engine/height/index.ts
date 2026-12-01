@@ -56,6 +56,7 @@ export {
   estimateNodeTextBox,
   estimateTextBoxHeight,
   latinTracking,
+  questionDisplayText,
 } from './textEstimate.js';
 
 export {
