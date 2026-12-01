@@ -30,21 +30,33 @@ describe('the reason a node-owned run failed', () => {
   it('is not repeated under an error the transcript already ends with', () => {
     const failed: ChatMessage[] = [
       sent,
-      { id: 'why', role: 'status', status: 'error', detail: 'No provider' },
+      {
+        id: 't1:1',
+        historyTurnId: 't1',
+        role: 'status',
+        status: 'error',
+        detail: 'No provider',
+      },
     ];
     expect(withOwnerFailure(failed, 'No provider', 'token-1')).toBe(failed);
   });
 
-  it('is left out when there is nothing to report or nothing to close', () => {
+  it('is the only row of a transcript whose first run left no turn', () => {
+    expect(withOwnerFailure([], 'No provider', 'token-1')).toMatchObject([
+      { role: 'status', status: 'error', detail: 'No provider' },
+    ]);
+  });
+
+  it('is left out when there is nothing to report or a newer send follows', () => {
     const transcript = [sent];
     expect(withOwnerFailure(transcript, undefined, 'token-1')).toBe(transcript);
-    expect(withOwnerFailure([], 'No provider', 'token-1')).toEqual([]);
-    const undelivered: ChatMessage[] = [
-      sent,
+    // Sent after the failure and not yet answered for by the owner.
+    for (const next of [
+      { id: 'local', role: 'user', content: 'Again' },
       { id: 'local', role: 'user', content: 'Again', delivery: 'undelivered' },
-    ];
-    expect(withOwnerFailure(undelivered, 'No provider', 'token-1')).toBe(
-      undelivered,
-    );
+    ] satisfies ChatMessage[]) {
+      const moved = [sent, next];
+      expect(withOwnerFailure(moved, 'No provider', 'token-1')).toBe(moved);
+    }
   });
 });
