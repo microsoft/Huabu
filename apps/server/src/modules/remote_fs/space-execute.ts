@@ -28,6 +28,7 @@ import {
 } from '../canvas/execute-placement.js';
 import { space } from '../storage/index.js';
 import { normalizeSaveKey, type SaveKey } from '../storage/ports/save.js';
+import { acquireWorkspaceOperationLease } from '../workspace.js';
 
 import type { CanvasCommand } from '@huabu/shared';
 
@@ -110,59 +111,70 @@ export async function executeRfsCommands(
   if (request.operationId !== undefined && !opts?.principalId) {
     throw new Error('A request id needs an authenticated principal');
   }
-  const output = await executeOnServer({
-    canvasId,
-    ...('edits' in request
-      ? {
-          edits: request.edits.map((edit) => ({
-            ...(edit.basis !== undefined ? { basis: edit.basis } : {}),
-            ...(edit.after?.length ? { after: edit.after } : {}),
-            commands: prepareAgentCanvasCommands(edit.commands, {
+  // One lease from the write to the end of its report. The report can wait
+  // seconds for a page to measure; without the lease the Workspace could be
+  // switched in that time, and the report would read, or settle heights in,
+  // whatever Workspace is active by then.
+  const lease = acquireWorkspaceOperationLease();
+  try {
+    const output = await executeOnServer({
+      canvasId,
+      ...('edits' in request
+        ? {
+            edits: request.edits.map((edit) => ({
+              ...(edit.basis !== undefined ? { basis: edit.basis } : {}),
+              ...(edit.after?.length ? { after: edit.after } : {}),
+              commands: prepareAgentCanvasCommands(edit.commands, {
+                allowCallerRevisions: true,
+              }),
+            })),
+          }
+        : {
+            commands: prepareAgentCanvasCommands(request.commands, {
               allowCallerRevisions: true,
             }),
-          })),
-        }
-      : {
-          commands: prepareAgentCanvasCommands(request.commands, {
-            allowCallerRevisions: true,
+            ...(request.basis !== undefined ? { basis: request.basis } : {}),
           }),
-          ...(request.basis !== undefined ? { basis: request.basis } : {}),
-        }),
-    // Authorship stays server-owned (`source: 'agent'`); the caller only
-    // correlates which host conversation the write belongs to via the
-    // `X-Huabu-Host-Thread-Id` header. When the route found that thread in
-    // this Space, attribute the batch's change-review records to it (stored
-    // in the same commit + broadcast) exactly like the built-in agent path.
-    originator: {
-      source: 'agent',
-      ...(hostThreadId ? { threadId: hostThreadId } : {}),
-    },
-    runId,
-    agentCovers: true,
-    ...(hostThreadId ? { computeChanges: true } : {}),
-    ...(opts?.claimedThreadId ? { claimedThreadId: opts.claimedThreadId } : {}),
-    // This entry's response echoes the executed commands, so a repeat of
-    // the request has to find them in the stored outcome.
-    echoCommands: true,
-    ...(request.operationId !== undefined && opts?.principalId
-      ? {
-          request: {
-            operationId: request.operationId,
-            principalId: opts.principalId,
-          },
-        }
-      : {}),
-    issueBasis: true,
-  });
-  return withPlacement(
-    projectRfsExecuteResponse(output, runId),
-    // Read from the Space as it is now, so a repeated request is told where
-    // its nodes stand today rather than where the first call left them.
-    await placementOf(canvasId, outcomeOf(output, true), {
-      wait: !output.replayed,
-      settle: !output.replayed,
-    }),
-  );
+      // Authorship stays server-owned (`source: 'agent'`); the caller only
+      // correlates which host conversation the write belongs to via the
+      // `X-Huabu-Host-Thread-Id` header. When the route found that thread in
+      // this Space, attribute the batch's change-review records to it (stored
+      // in the same commit + broadcast) exactly like the built-in agent path.
+      originator: {
+        source: 'agent',
+        ...(hostThreadId ? { threadId: hostThreadId } : {}),
+      },
+      runId,
+      agentCovers: true,
+      ...(hostThreadId ? { computeChanges: true } : {}),
+      ...(opts?.claimedThreadId
+        ? { claimedThreadId: opts.claimedThreadId }
+        : {}),
+      // This entry's response echoes the executed commands, so a repeat of
+      // the request has to find them in the stored outcome.
+      echoCommands: true,
+      ...(request.operationId !== undefined && opts?.principalId
+        ? {
+            request: {
+              operationId: request.operationId,
+              principalId: opts.principalId,
+            },
+          }
+        : {}),
+      issueBasis: true,
+    });
+    return withPlacement(
+      projectRfsExecuteResponse(output, runId),
+      // Read from the Space as it is now, so a repeated request is told where
+      // its nodes stand today rather than where the first call left them.
+      await placementOf(canvasId, outcomeOf(output, true), {
+        wait: !output.replayed,
+        settle: !output.replayed,
+      }),
+    );
+  } finally {
+    lease.release();
+  }
 }
 
 function withPlacement(
@@ -208,10 +220,16 @@ export async function lookupRfsExecuteResponse(
     );
   }
   try {
-    return withPlacement(
-      projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
-      await placementOf(canvasId, outcome, { wait: false, settle: false }),
-    );
+    // Reads the Space for the report: keep its Workspace in place.
+    const lease = acquireWorkspaceOperationLease();
+    try {
+      return withPlacement(
+        projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
+        await placementOf(canvasId, outcome, { wait: false, settle: false }),
+      );
+    } finally {
+      lease.release();
+    }
   } catch (error) {
     throw new NotAnRfsExecuteResultError(key.operationId, error);
   }
