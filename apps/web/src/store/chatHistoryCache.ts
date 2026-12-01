@@ -104,7 +104,11 @@ function keepFailureNotice(
     sent?.role !== 'user' ||
     persisted?.role !== 'user' ||
     next.at(-1)?.role === 'status' ||
-    (persisted.id !== sent.id && persisted.content !== sent.content)
+    // Once the failed turn has its identity, only that turn counts; before
+    // then its text is all there is to recognise it by.
+    (sent.historyTurnId
+      ? persisted.historyTurnId !== sent.historyTurnId
+      : persisted.content !== sent.content)
   )
     return next;
   return [...next, notice];

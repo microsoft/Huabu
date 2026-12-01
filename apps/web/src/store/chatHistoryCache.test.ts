@@ -348,6 +348,10 @@ describe('unsent messages across a history rebuild', () => {
         ...turn('t2', 'Something else'),
       ]),
     ).toHaveLength(4);
+    // A later turn that says the same thing is not the failed one.
+    expect(
+      ids(keepLocalMessages(kept, [...refreshed, ...turn('t3', 'Second')])),
+    ).not.toContain('why');
     // No longer the last row once the user has moved on.
     expect(
       keepLocalMessages(
