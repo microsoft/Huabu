@@ -277,7 +277,9 @@ export function edgeTags(
         rect.x + rect.width / 2 - centreX,
         rect.y + rect.height / 2 - centreY,
       );
-      sides.set(edge, [...(sides.get(edge) ?? []), { node, rect }]);
+      const side = sides.get(edge);
+      if (side) side.push({ node, rect });
+      else sides.set(edge, [{ node, rect }]);
     }
     return [...sides].map(([edge, hidden]) => {
       const bounds = union(hidden.map((entry) => entry.rect));
