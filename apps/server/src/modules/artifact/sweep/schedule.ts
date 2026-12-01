@@ -11,7 +11,7 @@
 
 import {
   sweepWorkspace,
-  type ConversationMentions,
+  type SweepConversations,
   type SweepOptions,
   type SweepReport,
 } from './sweep.js';
@@ -67,7 +67,7 @@ export function artifactSweepMode(
  * folder would prepare it, and it may sit on a drive that is not there.
  */
 export async function sweepEveryWorkspace(
-  conversations: ConversationMentions,
+  conversations: SweepConversations,
   options: SweepOptions,
 ): Promise<SweepReport[]> {
   if (materializesWorkspaces()) {
@@ -89,7 +89,7 @@ export async function sweepEveryWorkspace(
 /** Start the schedule; it stops when the Server closes. */
 export function startArtifactSweep(
   app: FastifyInstance,
-  conversations: ConversationMentions,
+  conversations: SweepConversations,
   mode: ArtifactSweepMode = artifactSweepMode(),
 ): void {
   if (mode === 'off') return;
