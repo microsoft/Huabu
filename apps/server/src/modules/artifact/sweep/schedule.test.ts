@@ -19,6 +19,7 @@ import {
 } from '../../storage/testing.js';
 
 const MINUTE = 60 * 1000;
+const NOTHING_STALE = async () => ({ removed: [], undated: 0 });
 const DAY = 24 * 60 * MINUTE;
 
 describe('artifactSweepMode', () => {
@@ -63,13 +64,16 @@ forEachProductProfile((profile, label) => {
     });
 
     it('sweeps the Workspace the Server holds', async () => {
-      const reports = await sweepEveryWorkspace(async () => [], {
-        mode: 'report',
-        unusedAgeMs: 0,
-        holdMs: 0,
-        // A file's time can be a fraction of a millisecond ahead of the clock.
-        now: () => Date.now() + 1000,
-      });
+      const reports = await sweepEveryWorkspace(
+        { mentions: async () => [], removeStale: NOTHING_STALE },
+        {
+          mode: 'report',
+          unusedAgeMs: 0,
+          holdMs: 0,
+          // A file's time can be a fraction of a millisecond ahead of the clock.
+          now: () => Date.now() + 1000,
+        },
+      );
 
       expect(reports).toHaveLength(1);
       expect(reports[0]?.setAside.count).toBe(1);
@@ -83,10 +87,13 @@ forEachProductProfile((profile, label) => {
         vi.waitFor(() => expect(passes).toBeGreaterThan(0), { timeout: 5000 });
       startArtifactSweep(
         app,
-        async (id) => {
-          // Asked once per pass for the conversations of no Space.
-          if (id === '') passes += 1;
-          return [];
+        {
+          mentions: async (id) => {
+            // Asked once per pass for the conversations of no Space.
+            if (id === '') passes += 1;
+            return [];
+          },
+          removeStale: NOTHING_STALE,
         },
         'report',
       );
@@ -112,9 +119,12 @@ forEachProductProfile((profile, label) => {
       let asked = 0;
       startArtifactSweep(
         app,
-        async () => {
-          asked += 1;
-          return [];
+        {
+          mentions: async () => {
+            asked += 1;
+            return [];
+          },
+          removeStale: NOTHING_STALE,
         },
         'off',
       );

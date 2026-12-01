@@ -37,6 +37,7 @@ import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
 import { feedConversationMentions } from './modules/agent/conversation/artifact-mentions.js';
+import { removeStaleConversations } from './modules/agent/conversation/stale-conversations.js';
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
@@ -312,7 +313,10 @@ app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 // Files nothing uses any more go away on their own: once shortly after start,
 // then daily. The agent domain says what conversations still mention.
 app.addHook('onReady', async () => {
-  startArtifactSweep(app, feedConversationMentions);
+  startArtifactSweep(app, {
+    mentions: feedConversationMentions,
+    removeStale: removeStaleConversations,
+  });
 });
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a

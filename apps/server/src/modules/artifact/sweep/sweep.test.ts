@@ -16,6 +16,8 @@ import {
 } from '../../agent/agenetes/conversation-stores.js';
 import { createChatSubmission } from '../../agent/agenetes/handle.js';
 import { feedConversationMentions } from '../../agent/conversation/artifact-mentions.js';
+import { removeStaleConversations } from '../../agent/conversation/stale-conversations.js';
+import { acquireAgentTurn } from '../../agent/turn-lease.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
   createSpace,
@@ -32,6 +34,10 @@ import type { ThreadRecord } from '@agenetes/agenetes';
 import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
 
 const DAY = 24 * 60 * 60 * 1000;
+const CONVERSATIONS = {
+  mentions: feedConversationMentions,
+  removeStale: removeStaleConversations,
+};
 const UNUSED_AGE_MS = 14 * DAY;
 const HOLD_MS = 3 * DAY;
 
@@ -127,7 +133,7 @@ forEachProductProfile((profile, label) => {
 
     /** A pass as if `days` had gone by since the files were written. */
     const sweep = (days: number, mode: SweepOptions['mode'] = 'on') =>
-      sweepWorkspace(feedConversationMentions, {
+      sweepWorkspace(CONVERSATIONS, {
         mode,
         unusedAgeMs: UNUSED_AGE_MS,
         holdMs: HOLD_MS,
@@ -420,8 +426,11 @@ forEachProductProfile((profile, label) => {
     it('changes nothing when a conversation cannot be read', async () => {
       await expect(
         sweepWorkspace(
-          async () => {
-            throw new Error('conversation store unavailable');
+          {
+            ...CONVERSATIONS,
+            mentions: async () => {
+              throw new Error('conversation store unavailable');
+            },
           },
           {
             mode: 'on',
@@ -436,6 +445,111 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'artifacts')).toEqual(
         [...USED, ...UNUSED, FOREIGN].sort(),
       );
+    });
+
+    describe('a conversation no node owns', () => {
+      const lostThreadId = 'thread-sweep-lost';
+      const lostFile = png('lostchat');
+      const threadIds = async () =>
+        (await conversationThreadStore.list(canvasAcpNamespace(canvasId)))
+          .map((record) => record.spec.threadId)
+          .sort();
+
+      /** A conversation whose Agent Node was deleted, with a file sent in it. */
+      beforeEach(async () => {
+        const namespace = canvasAcpNamespace(canvasId);
+        await space(canvasId).artifacts.put(lostFile, Buffer.from(lostFile));
+        await conversationThreadStore.upsert(
+          namespace,
+          lostThreadId,
+          threadRecord(canvasId, lostThreadId),
+        );
+        await conversationEventLogStore.appendTurnStart(
+          namespace,
+          lostThreadId,
+          createChatSubmission({
+            user: {
+              content: 'keep this',
+              attachments: [{ url: lostFile, source: 'upload' }],
+            },
+          } as never) as never,
+        );
+        await conversationEventLogStore.append(namespace, lostThreadId, {
+          type: 'end',
+          data: {},
+        });
+      });
+
+      it('stays, with its file, while it was used recently', async () => {
+        const report = await sweep(13);
+
+        expect(report.conversationsRemoved).toBe(0);
+        expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+        expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+      });
+
+      it('is removed once unused long enough, and its file is set aside', async () => {
+        const report = await sweep(15);
+
+        expect(report.conversationsRemoved).toBe(1);
+        // The conversation an Agent Node owns is as old and stays.
+        expect(await threadIds()).toEqual([threadId]);
+        expect(await names(canvasId, 'held')).toEqual(
+          [...UNUSED, lostFile].sort(),
+        );
+      });
+
+      it('is only reported in report mode', async () => {
+        const report = await sweep(15, 'report');
+
+        expect(report.conversationsRemoved).toBe(1);
+        expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+        // Still there, so what it mentions is still in use.
+        expect(report.setAside.count).toBe(UNUSED.length);
+      });
+
+      it('stays while a turn is running in it', async () => {
+        const release = acquireAgentTurn(
+          lostThreadId,
+          canvasAcpNamespace(canvasId),
+        );
+        try {
+          const report = await sweep(15);
+
+          expect(report.conversationsRemoved).toBe(0);
+          expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+          expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+        } finally {
+          release?.();
+        }
+      });
+
+      it('takes its changes waiting for review with it', async () => {
+        await space(canvasId).changes.append(lostThreadId, [
+          {
+            id: 'change-lost',
+            kind: 'delete',
+            label: 'Deleted: an image',
+            nodeId: 'node-lost',
+            revertDeltas: [
+              {
+                type: 'INSERT_NODE',
+                node: {
+                  id: 'node-lost',
+                  type: 'image',
+                  position: { x: 0, y: 0 },
+                  data: { label: 'Lost', src: lostFile },
+                },
+              },
+            ],
+          } as unknown as CanvasChangeRecord,
+        ]);
+
+        await sweep(15);
+
+        expect(await space(canvasId).changes.read(lostThreadId)).toEqual([]);
+        expect(await space(canvasId).artifacts.head(lostFile)).toBeNull();
+      });
     });
   });
 });
