@@ -22,7 +22,7 @@ describe('isPublicRfsSkillBootstrapRequest', () => {
   });
 
   it('does not exempt invalid credentials, nested skills, or other methods', () => {
-    for (const skill of ['agents', 'layout', 'services']) {
+    for (const skill of ['agents', 'layout', 'pages', 'services']) {
       expect(
         isPublicRfsSkillBootstrapRequest({
           method: 'GET',
