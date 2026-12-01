@@ -216,8 +216,16 @@ for (const interactive of [false, true]) {
     await frame.getByRole('button', { name: 'Choose Saturday' }).click();
     await expect(frame.locator('#state')).toHaveText('Saturday');
     expect(saves).toBe(interactive ? 1 : 0);
+    // The page keeps the node's authored size as its layout viewport: zoom
+    // scales it whole and never reflows it.
+    const layoutWidth = () =>
+      frame.locator('body').evaluate(() => window.innerWidth);
+    const authoredWidth = await layoutWidth();
+    expect(authoredWidth).toBeGreaterThan(480);
+    expect(authoredWidth).toBeLessThanOrEqual(508);
     await setViewport(page, 1.95);
     await expect(frame.locator('#state')).toHaveText('Saturday');
+    expect(await layoutWidth()).toBe(authoredWidth);
     expect(runtimeRequests).toBe(interactive ? 2 : 0);
     await node.screenshot({ path: testInfo.outputPath('reading.png') });
 

@@ -214,28 +214,28 @@ describe('WebNode reading presentation', () => {
     expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
-  it('keeps a header-free reader viewport in screen pixels across zoom changes', async () => {
+  it('lays a page out at the node size and leaves scaling to the Canvas', async () => {
     mocks.presentation.mode = 'reading';
-    mocks.presentation.zoom = 0.5;
-    await render();
-    const reader = element('[data-web-reading]');
-    const iframe = element('iframe');
-    expect(reader.style.width).toBe('50%');
-    expect(reader.style.height).toBe('50%');
-    expect(reader.style.transform).toBe('scale(2)');
-    expect(reader.style.transformOrigin).toBe('top left');
-    expect(reader.contains(iframe)).toBe(true);
-    expect(
-      reader.querySelector('button, [title="https://example.com/original"]'),
-    ).toBeNull();
-    expect(reader.children).toHaveLength(1);
-
-    mocks.presentation.zoom = 2;
-    await render();
-    expect(element('iframe')).toBe(iframe);
-    expect(reader.style.width).toBe('200%');
-    expect(reader.style.height).toBe('200%');
-    expect(reader.style.transform).toBe('scale(0.5)');
+    // A page stored in the Space is live, and so is a remote site's reader
+    // view: both sit in the one reading surface, which carries no size or
+    // transform that follows the zoom.
+    for (const [src, shown] of [
+      ['art_page.html', 'iframe'],
+      ['https://example.com/original', '[data-web-reader]'],
+    ] as const) {
+      await render({ src });
+      const reading = element('[data-web-reading]');
+      expect(reading.style.width).toBe('');
+      expect(reading.style.height).toBe('');
+      expect(reading.style.transform).toBe('');
+      expect(reading.className).toContain('h-full');
+      expect(reading.className).toContain('w-full');
+      expect(reading.contains(element(shown))).toBe(true);
+      expect(
+        reading.querySelector('button, [title="https://example.com/original"]'),
+      ).toBeNull();
+      expect(reading.children).toHaveLength(1);
+    }
   });
 
   it('shows detectable iframe errors and permits retry without selection', async () => {
