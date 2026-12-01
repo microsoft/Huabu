@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   describeFrameLayout,
   describeStructuredDropZone,
+  draggedRectsInFrame,
   executeCanvasCommands,
   projectDragDepartures,
   seedNodeOrder,
@@ -154,10 +155,14 @@ describe.each(['column', 'row'] as const)(
         ids.filter((id) => entering || leaving.includes(id)),
       );
       const origin = find(live, frameId).position;
-      const local = (id: string) => {
-        const at = absolute(dragged, id);
-        return { id, x: at.x - origin.x, y: at.y - origin.y, ...size };
-      };
+      // Rects as the app reads them: where each node is being held,
+      // measured from the Frame as that canvas lays it out.
+      const [grabbed, ...companions] = draggedRectsInFrame(
+        dragged,
+        live,
+        frameId,
+        ids.filter((id) => !leaving.includes(id)),
+      );
       const framePoint = { x: pointer.x - origin.x, y: pointer.y - origin.y };
       const preview = describeStructuredDropZone(
         live,
@@ -165,17 +170,14 @@ describe.each(['column', 'row'] as const)(
         framePoint,
         axis,
         find(live, frameId).data.gridCount as number,
-        local(ids[0]),
+        grabbed,
         {
           // The track under the pointer, picked as the canvas picks it: a
           // selection never opens a new track.
           target: resolveMasonryDrop(live, frameId, axis, framePoint, {
             allowInsert: false,
           }).target,
-          companions: ids
-            .slice(1)
-            .filter((id) => !leaving.includes(id))
-            .map(local),
+          companions,
         },
       );
       if (!preview) throw new Error('Missing drop preview');

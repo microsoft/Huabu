@@ -328,6 +328,7 @@ export {
   fitFrames,
   projectAffectedFrameGeometry,
   projectDragDepartures,
+  draggedRectsInFrame,
   getFrameSizing,
   moveNodeOutOfFrame,
 } from './frame/index.js';

@@ -65,6 +65,7 @@ import {
   normalizeTreeOrder,
   projectAffectedFrameGeometry,
   projectDragDepartures,
+  draggedRectsInFrame,
   type AlignDirection,
   type Delta,
   type ExecutorOptions,
@@ -5336,58 +5337,23 @@ const useCanvasStore = create<RFState>()(
                 ? { x: liveDragged.position.x, y: liveDragged.position.y }
                 : null;
 
-          // Frame-local rect of the dragged node so the indicator can
-          // size the new-track ghost and rank the insertion line.
-          const draggedAbs = getFrameAbsolutePosition(
+          // Frame-local rects of the grabbed node and of the rest of the
+          // selection that lands in this Frame with it, read the way the
+          // committed drop reads them.
+          const [draggedRect, ...companions] = draggedRectsInFrame(
+            liveNodes,
             projectedGestureNodes,
-            draggedNode.id,
+            targetFrameId,
+            [
+              draggedNode.id,
+              ...draggedNodes.flatMap((node) =>
+                node.id !== draggedNode.id &&
+                landingFrameById.get(node.id) === targetFrameId
+                  ? [node.id]
+                  : [],
+              ),
+            ],
           );
-          const projectedDragged = projectedGestureNodes.find(
-            (node) => node.id === draggedNode.id,
-          );
-          const draggedSize = projectedDragged
-            ? getNodeSize(projectedDragged)
-            : liveDragged
-              ? getNodeSize(liveDragged)
-              : null;
-          const draggedRect =
-            frameAbs && draggedAbs && draggedSize
-              ? {
-                  id: draggedNode.id,
-                  x: draggedAbs.x - frameAbs.x,
-                  y: draggedAbs.y - frameAbs.y,
-                  width: draggedSize.width,
-                  height: draggedSize.height,
-                }
-              : undefined;
-
-          // The rest of the selection that lands in this Frame with it, so
-          // the preview covers every node the release will place.
-          const companions = frameAbs
-            ? draggedNodes.flatMap((node) => {
-                if (
-                  node.id === draggedNode.id ||
-                  landingFrameById.get(node.id) !== targetFrameId
-                )
-                  return [];
-                const abs = getFrameAbsolutePosition(
-                  projectedGestureNodes,
-                  node.id,
-                );
-                const projected = projectedGestureNodes.find(
-                  (candidate) => candidate.id === node.id,
-                );
-                if (!abs || !projected) return [];
-                return [
-                  {
-                    id: node.id,
-                    x: abs.x - frameAbs.x,
-                    y: abs.y - frameAbs.y,
-                    ...getNodeSize(projected),
-                  },
-                ];
-              })
-            : [];
 
           const draggedNodeIds = [
             draggedNode.id,

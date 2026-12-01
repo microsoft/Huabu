@@ -62,6 +62,7 @@ export type { AffectedFrameProjection } from './projection.js';
 export {
   projectAffectedFrameGeometry,
   projectDragDepartures,
+  draggedRectsInFrame,
 } from './projection.js';
 
 export { getFrameSizing } from './sizing.js';

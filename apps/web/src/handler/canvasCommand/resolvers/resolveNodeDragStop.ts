@@ -8,8 +8,6 @@ import {
   moveNodeIntoFrame,
   moveNodeOutOfFrame,
   planStructuredDrag,
-  getGridDragGroup,
-  getNodeSize,
   settleTrackKeys,
   withMasonryLayoutOrder,
   readFrameGridConfig,
@@ -18,6 +16,7 @@ import {
   resolveFrameTrackCount,
   projectAffectedFrameGeometry,
   projectDragDepartures,
+  draggedRectsInFrame,
   wouldStickToStructuredFrame,
   type FrameAxis,
   type FrameGridAxis,
@@ -444,11 +443,6 @@ function planStructuredDrags(
     if (!cfg) continue;
     const count = resolveFrameTrackCount(released, frame.id);
     const landing = landingIn(frame.id);
-    // A whole selection moved inside one Grid may open a row with it.
-    const gridGroup =
-      landing.length === draggedIds.length &&
-      getGridDragGroup(released, frame.id, draggedIds);
-
     // Convert cursor → frame-local space; fall back to child top-left.
     const framePoint = pointerFlowPosition
       ? {
@@ -457,15 +451,17 @@ function planStructuredDrags(
         }
       : { x: post.position.x, y: post.position.y };
 
+    // What the preview last resolved for this same selection over this
+    // Frame. Between two tracks the cursor names neither, and the preview
+    // keeps the one it was over; the release has to keep it too.
     const cached =
+      cachedDrop?.nodeId === id &&
+      cachedDrop.frameId === frame.id &&
       (draggedIds.length === 1 ||
-        (gridGroup &&
-          cachedDrop?.draggedNodeIds?.length === draggedIds.length &&
+        (cachedDrop.draggedNodeIds?.length === draggedIds.length &&
           draggedIds.every((nodeId) =>
             cachedDrop.draggedNodeIds?.includes(nodeId),
-          ))) &&
-      cachedDrop?.nodeId === id &&
-      cachedDrop.frameId === frame.id
+          )))
         ? cachedDrop
         : undefined;
     const previous = cached?.target;
@@ -512,15 +508,13 @@ function planStructuredDrags(
           axis: cfg.axis,
           count,
           // Each node where it was released on the canvas, local to the
-          // Frame as laid out in `released`.
-          dragged: landing.map((node) => ({
-            id: node.id,
-            x:
-              absoluteX(postDragNodes, node.id) - absoluteX(released, frame.id),
-            y:
-              absoluteY(postDragNodes, node.id) - absoluteY(released, frame.id),
-            ...getNodeSize(node),
-          })),
+          // Frame as laid out in `released`: the preview's own reading.
+          dragged: draggedRectsInFrame(
+            postDragNodes,
+            released,
+            frame.id,
+            landing.map((node) => node.id),
+          ),
           target,
           rowTarget,
         },

@@ -3,13 +3,18 @@
 
 import { fitFrameToChildren } from './fit.js';
 import { getFrameSizing } from './sizing.js';
-import { applyStructuredFrameRelayout } from '../autoLayout/gridLayout.js';
+import {
+  applyStructuredFrameRelayout,
+  type DraggedNodeRect,
+} from '../autoLayout/gridLayout.js';
 import { moveNodeOutOfContainer } from '../container/mutation.js';
 import {
+  createAbsolutePositionGetter,
   getAncestorIds,
   indexById,
   type NestableNode,
 } from '../container/tree.js';
+import { getNodeSize } from '../utils/nodeSizes.js';
 
 import type { Edge } from '@xyflow/react';
 
@@ -95,4 +100,33 @@ export function projectDragDepartures(
   return left.size === 0
     ? nodes
     : projectAffectedFrameGeometry(projected, left, edges).nodes;
+}
+
+/**
+ * The rect of each of `ids` local to `frameId`, for the drag planner: where
+ * the node is on the canvas in `live`, the tree as it is being dragged,
+ * measured from the Frame's origin in `released`
+ * ({@link projectDragDepartures}).
+ *
+ * The node's place is read from `live` on purpose. In `released` a dragged
+ * node that stays in a Frame another one left has been laid out with that
+ * Frame, so its position there is a slot, not where the user is holding it.
+ */
+export function draggedRectsInFrame(
+  live: NestableNode[],
+  released: NestableNode[],
+  frameId: string,
+  ids: readonly string[],
+): DraggedNodeRect[] {
+  const liveById = indexById(live);
+  const canvasPosition = createAbsolutePositionGetter(liveById);
+  const origin = createAbsolutePositionGetter(indexById(released))(frameId);
+  if (!origin) return [];
+  return ids.flatMap((id) => {
+    const node = liveById.get(id);
+    const at = canvasPosition(id);
+    return node && at
+      ? [{ id, x: at.x - origin.x, y: at.y - origin.y, ...getNodeSize(node) }]
+      : [];
+  });
 }
