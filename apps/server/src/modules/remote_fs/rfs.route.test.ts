@@ -480,6 +480,7 @@ describe('GET /api/rfs/:canvasId/skill', () => {
   it.each([
     ['agents', '# Creating and Prompting Agents'],
     ['layout', '# Advanced Space Layout'],
+    ['pages', '# HTML Pages'],
     ['services', '# Using Huabu Services'],
   ])(
     'loads focused CLI Skill %s without Space instructions',
