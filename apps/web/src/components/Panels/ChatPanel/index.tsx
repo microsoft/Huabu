@@ -94,6 +94,7 @@ import {
 import { useChatHistory } from '../../../hooks/useChatHistory';
 import { MessageList } from '../../Messages/MessageList';
 import { SidebarPanel } from '../SidebarPanel';
+import { withOwnerFailure } from './ownerFailure';
 
 import type { ChatMessage } from '@/store/chatTypes';
 import type { AgentMode, CanvasNodeId } from '@huabu/shared';
@@ -344,6 +345,27 @@ export const ChatPanel = ({
   );
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
+  );
+  // History records a failed turn but not why it failed. A node keeps the
+  // reason of its last run, so its conversation shows it whenever the
+  // transcript does not already end with one, after a reload included.
+  const ownerFailure =
+    conversationOwnerSource?.status === 'error'
+      ? conversationOwnerSource.errorMessage?.trim()
+      : undefined;
+  const shownMessages = useMemo(
+    () =>
+      withOwnerFailure(
+        messages,
+        isHistoryLoaded ? ownerFailure : undefined,
+        conversationOwnerSource?.invocationToken,
+      ),
+    [
+      messages,
+      ownerFailure,
+      isHistoryLoaded,
+      conversationOwnerSource?.invocationToken,
+    ],
   );
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError,
@@ -1149,7 +1171,7 @@ export const ChatPanel = ({
           )}
           <MessageList
             onLatestVisibleChange={setIsLatestVisible}
-            messages={messages}
+            messages={shownMessages}
             historyPages={historyPages}
             onLoadHistoryPage={historyWindow?.loadHistoryPage}
             onVisibleMessagesChange={historyWindow?.updateHistoryViewport}
