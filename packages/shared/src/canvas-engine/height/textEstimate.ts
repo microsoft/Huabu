@@ -89,8 +89,47 @@ const STICKS_TO_NEXT = new Set([...'"([{“‘«‹（〔〈《「『【〖〘�
 const CJK_RE =
   /[\u2e80-\u2fdf\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]|[\u{20000}-\u{2fa1f}]/u;
 const SPACE_RE = /^[ \t]$/;
-const URL_RE = /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s\u3000-\u303f\uff00-\uffef]+/g;
-const URL_TRAILING_RE = /[.,;:!?)\]}'"]+$/;
+const SCHEME_CHAR_RE = /[A-Za-z0-9+.-]/;
+const LETTER_RE = /[A-Za-z]/;
+/** Whitespace, CJK punctuation and fullwidth forms end a URL. */
+const URL_END_RE = /[\s\u3000-\u303f\uff00-\uffef]/;
+/** Punctuation that follows a URL in prose rather than belonging to it. */
+const URL_TRAILING = new Set([...'.,;:!?)]}\'"']);
+
+/**
+ * The `[start, end)` spans of the URLs in `paragraph`: a scheme, `://`, and
+ * what follows up to whitespace, less trailing punctuation.
+ *
+ * Found by scanning out from each `://`, in one pass. A single pattern for
+ * "scheme then `://`" retries at every character of a long word that has no
+ * `://`, which is quadratic in a text an Agent chose the length of.
+ */
+function urlSpans(paragraph: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = [];
+  let from = 0;
+  for (;;) {
+    const separator = paragraph.indexOf('://', from);
+    if (separator < 0) return spans;
+    let start = separator;
+    while (start > from && SCHEME_CHAR_RE.test(paragraph[start - 1] ?? ''))
+      start -= 1;
+    // A scheme begins with a letter.
+    while (start < separator && !LETTER_RE.test(paragraph[start] ?? ''))
+      start += 1;
+    let end = separator + 3;
+    while (end < paragraph.length && !URL_END_RE.test(paragraph[end] ?? ''))
+      end += 1;
+    let trimmed = end;
+    while (
+      trimmed > separator + 3 &&
+      URL_TRAILING.has(paragraph[trimmed - 1] ?? '')
+    )
+      trimmed -= 1;
+    if (start < separator && trimmed > separator + 3)
+      spans.push([start, trimmed]);
+    from = end;
+  }
+}
 
 /**
  * Extra advance of a Latin glyph at `fontSize`, in thousandths of an em.
@@ -225,11 +264,10 @@ function boxesOf(paragraph: string, advance: (g: string) => number): Box[] {
 
   // A URL is one box: it breaks only where it runs out of line.
   let at = 0;
-  for (const match of paragraph.matchAll(URL_RE)) {
-    const url = match[0].replace(URL_TRAILING_RE, '');
-    if (match.index > at) addRun(paragraph.slice(at, match.index), false);
-    addRun(url, true);
-    at = match.index + url.length;
+  for (const [start, end] of urlSpans(paragraph)) {
+    if (start > at) addRun(paragraph.slice(at, start), false);
+    addRun(paragraph.slice(start, end), true);
+    at = end;
   }
   if (at < paragraph.length) addRun(paragraph.slice(at), false);
   return boxes;

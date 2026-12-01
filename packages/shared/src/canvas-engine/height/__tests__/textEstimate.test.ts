@@ -142,6 +142,21 @@ describe('countWrappedLines', () => {
     expect(lines('aaaa-bbbb', 9)).toBe(1);
   });
 
+  it('finds URLs among other text, without their trailing punctuation', () => {
+    // "(see", the URL as one box of 14, and ")." kept with it: 3 + 1 + 16.
+    expect(lines('see https://a.io/b).', 20)).toBe(1);
+    expect(lines('see https://a.io/b).', 19)).toBe(2);
+    // No scheme before it, or nothing after it: not a URL.
+    expect(lines(':// x', 5)).toBe(1);
+    expect(lines('a://', 4)).toBe(1);
+  });
+
+  it('stays linear in a long word with no URL in it', () => {
+    const started = Date.now();
+    expect(lines('a'.repeat(200_000), 100)).toBe(2000);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   it('treats a URL as one box, broken only where it runs out', () => {
     // As words it would break after "https:"; as one box it fills the line.
     expect(lines('x https://a.io/b', 8)).toBe(3);
