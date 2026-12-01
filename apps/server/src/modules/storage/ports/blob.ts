@@ -59,6 +59,13 @@ export interface SpaceBlobs {
   readonly memory: BlobScope;
   /** Scratch an upload lands in before anything claims it. */
   readonly uploads: BlobScope;
+  /**
+   * Artifacts nothing uses any more, set aside before they are deleted.
+   *
+   * A blob keeps its artifact name here, so a person can move one back.
+   * Nothing is served from this area.
+   */
+  readonly held: BlobScope;
 }
 
 /**
@@ -83,7 +90,13 @@ export const SPACE_MEMORY_BLOB_NAME = 'space.md';
  * rather than restated by the saga.
  */
 export function spaceBlobAreas(blobs: SpaceBlobs): readonly BlobScope[] {
-  return [blobs.artifacts, blobs.guide, blobs.memory, blobs.uploads];
+  return [
+    blobs.artifacts,
+    blobs.guide,
+    blobs.memory,
+    blobs.uploads,
+    blobs.held,
+  ];
 }
 
 export interface BlobInfo {
@@ -167,12 +180,15 @@ export interface BlobScope {
   materialize(name: string): Promise<BlobLease | null>;
 
   /**
-   * Remove every blob in this scope.
+   * Remove one blob. Resolves to whether it was there.
    *
-   * The only deletion this port offers, because deleting a Space is the
-   * only deletion the application performs today. Per-key deletion needs a
-   * reference-counting and GC design that is still open.
+   * The port removes the bytes it is told to and nothing more: whether a blob
+   * is still used is decided by the caller, which is the artifact sweep
+   * (`modules/artifact/sweep`). No other caller deletes by name.
    */
+  delete(name: string): Promise<boolean>;
+
+  /** Remove every blob in this scope. Deleting a Space sweeps every area. */
   deleteAll(): Promise<void>;
 }
 

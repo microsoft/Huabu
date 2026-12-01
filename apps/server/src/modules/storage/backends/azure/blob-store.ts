@@ -187,6 +187,7 @@ export class AzureBlobStore implements BlobStore {
       guide: area('guide'),
       memory: area('memory'),
       uploads: area('uploads'),
+      held: area('held'),
     });
   }
 }
@@ -370,6 +371,13 @@ class AzureBlobScope implements BlobScope {
   }
   async materialize(input: string): Promise<BlobLease | null> {
     return materializeBlobCopy(await this.open(input));
+  }
+  async delete(input: string): Promise<boolean> {
+    const name = this.name(input);
+    const response = await this.container
+      .getBlobClient(this.key(name))
+      .deleteIfExists({ deleteSnapshots: 'include' });
+    return response.succeeded;
   }
   async deleteAll(): Promise<void> {
     this.guard();

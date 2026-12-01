@@ -96,7 +96,7 @@ built above these ports, but its form is intentionally unresolved here.
 | Concrete interface shape and async migration           | **Accepted** (P4)         | Blob and portable structured repositories are async. `StructuredStore` exposes catalogue/lifecycle and scoped Space handles; the structured mutations enumerated in §12.4 use those ports. Disk-only physical capabilities remain explicit blockers for selecting another profile.                                                                                                                               |
 | Exact structured repositories and aggregate boundaries | **Accepted minimum** (P4) | Catalogue, lifecycle, Space CAS, nodes, four Canvas-log families, Tasks, and the ordered writer have reusable contracts. A rejected in-process node → record → optional-delta batch restores prestate; explicit title rename remains an earlier best-effort boundary. Crash recovery, unknown remote outcomes, idempotency, publication, and multi-process serialization are not promised.                       |
 | Node Markdown ownership                                | **Accepted** (P4)         | Authored node content remains with structured node records because it participates in revision CAS, search, and node mutation. Opaque and large bytes remain in BlobStore.                                                                                                                                                                                                                                       |
-| Blob key, staging, deletion, and GC semantics          | Proposed / open           | Names are the existing `<artifactId><ext>` keys; `deleteAll()` covers Space destruction. Staging, reference counting, and GC remain undesigned. Per-key deletion stays out of the public port, but the absence of any cleanup path is what makes atomic replace mandatory (§6.2).                                                                                                                                |
+| Blob key, staging, deletion, and GC semantics          | Proposed / open           | Names are the existing `<artifactId><ext>` keys; `deleteAll()` covers Space destruction. Unused artifacts are removed by the artifact sweep, which decides use by name and needs no reference counts (`docs/architecture/canvas-storage.md` §3.4); it is the only caller of `delete(name)`. Staging remains undesigned, and atomic replace stays mandatory (§6.2).                                               |
 | Space-handle identity and caching                      | **Corrected** (P1)        | `space(id)` returning a stable handle is bounded by the LRU behind it, not guaranteed. In-memory tombstones and the filename index are therefore adapter-local caches, never durable state (§12.1.1, §12.2.4).                                                                                                                                                                                                   |
 | Reaching one Space                                     | **Accepted** (§12.6)      | One `space(canvasId)` facade on the composition root joins both ports; the two ports keep their independence and are joined only where the cross-store rules already live. A capability only one backend has hangs off the same handle, named for that backend and typed by its absence — `diskTree`, `null` elsewhere (§6.4.1).                                                                                 |
 | Residual per-Space files                               | **Accepted** (§12.8)      | Four dispositions, not one: Disk-only and declared, portable and re-implemented, structured record, or blob (§6.4.2). Every current consumer is assigned in §6.4.3 and the ones that pay for themselves on Disk are built; what a second backend must pay for is named, not deferred silently.                                                                                                                   |
@@ -520,12 +520,11 @@ a member and a placement rule per adapter; it keeps the Disk layout a user sees
 unchanged, and it avoids hierarchical names, which §7.1 excluded for every
 backend and which would be the expensive answer to the same problem.
 
-Rename and per-key delete stay **unsupported**, as they are today. A human will
-eventually want to remove a `skill.md`, and the honest answer until some
-product operation actually requires it is that storage does not offer it —
-overwriting is the supported edit. Adding per-key deletion drags in the
-reference-counting and GC design §14 already parks, which is a large bill for a
-small convenience.
+Rename stays **unsupported**, as it is today. Per-key delete was unsupported
+when this section was written, for want of a product operation that required
+it. The artifact sweep is that operation: `BlobScope.delete(name)` exists for
+it and has no other caller, and the sweep decides use by name rather than by
+the reference counts §14 parks (`docs/architecture/canvas-storage.md` §3.4).
 
 #### 6.4.4 The extension point is a connection, not a data API
 
@@ -645,9 +644,9 @@ interface BlobScope {
 Resolved by implementing it: range reads **are** required (`canvas-executor`
 reads the first 64 KiB of an image for its aspect ratio); keys are **not**
 content-addressed — `name` is the existing `<artifactId><ext>` string that is
-already the URL key and node `src`; per-key deletion is **not** public,
-because nothing deletes an individual artifact today and adding it without a
-GC design would be speculative.
+already the URL key and node `src`; per-key deletion was **not** public at
+the time, because nothing deleted an individual artifact. The artifact sweep
+later added `delete(name)` as its only caller (§6.4).
 
 Two consequences of that key decision are worth stating explicitly, because
 they bind every future adapter:
@@ -2459,7 +2458,7 @@ port would add machinery rather than retire any: the sandbox still needs the
 physical path for the Disk-only file tools. It moves with RFS's path
 vocabulary (**B**), not before.
 
-Rename and per-key delete stay unsupported, as they were.
+Rename stays unsupported, as it was; per-key delete is covered in §6.4.
 
 #### 12.8.3 What the profile cannot do, declared
 
@@ -2812,8 +2811,9 @@ Configuration (credentials belong in deployment environment/secret management):
 - **Range reads** — required. `canvas-executor` reads the first 64 KiB of an
   image for its aspect ratio. Server-side copy and conditional put are not
   required; artifact clone is `read` → `put`. (P1)
-- **Per-key blob deletion** — not a public operation. `deleteAll()` covers
-  Space destruction, which is the only real case today. (P1)
+- **Per-key blob deletion** — `deleteAll()` covers Space destruction.
+  `delete(name)` was added later for the artifact sweep, its only caller
+  (`docs/architecture/canvas-storage.md` §3.4). (P1)
 - **Blob write atomicity** — required. `put()` is all-or-nothing to a
   concurrent reader, which also removes the need to clean up after a torn
   write through a port that has no per-key delete. (P1, §6.2)

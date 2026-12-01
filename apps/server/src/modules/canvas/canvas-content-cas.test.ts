@@ -2211,6 +2211,7 @@ describe('artifact presence hydration', () => {
         guide: scope,
         memory: scope,
         uploads: scope,
+        held: scope,
       }),
     };
   }

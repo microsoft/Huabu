@@ -99,6 +99,7 @@ function installDeleteBlock(canvasId: string): {
         hasMany: (names) => delegate.hasMany(names),
         list: () => delegate.list(),
         materialize: (name) => delegate.materialize(name),
+        delete: (name) => delegate.delete(name),
         async deleteAll() {
           if (id === canvasId) {
             started.resolve();
@@ -113,6 +114,7 @@ function installDeleteBlock(canvasId: string): {
         guide: observe(areas.guide),
         memory: observe(areas.memory),
         uploads: observe(areas.uploads),
+        held: observe(areas.held),
       };
     },
   };
@@ -313,6 +315,7 @@ describe('artifact route', () => {
           guide: unavailable,
           memory: unavailable,
           uploads: unavailable,
+          held: unavailable,
         };
       },
     };
