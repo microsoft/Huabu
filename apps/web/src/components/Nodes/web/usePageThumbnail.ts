@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { getWebPage } from '@/api/web';
 
-import { nodeBoxSize } from './livePages';
+import { nodeBoxSize, PAGE_RETRY_DELAYS_MS } from './livePages';
 import {
   isThumbnailUnavailable,
   peekThumbnail,
@@ -50,9 +50,6 @@ function resolvePageUrl(
   }
   return lookup;
 }
-
-/** Waits before asking again for a page that could not be read. */
-const RETRY_DELAYS_MS = [2_000, 8_000, 30_000];
 
 function usePrefersDark(): boolean {
   const [dark, setDark] = useState(
@@ -156,8 +153,8 @@ export function usePageThumbnail({
       });
     // The first try is immediate; a failed one waits, a few times over.
     if (failed === 0) look();
-    else if (failed <= RETRY_DELAYS_MS.length)
-      timer = setTimeout(look, RETRY_DELAYS_MS[failed - 1]);
+    else if (failed <= PAGE_RETRY_DELAYS_MS.length)
+      timer = setTimeout(look, PAGE_RETRY_DELAYS_MS[failed - 1]);
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -181,8 +178,11 @@ export function usePageThumbnail({
         dark,
       }).then((drawn) => {
         if (cancelled) return;
-        if (drawn) setArrived((count) => count + 1);
-        else noteFailure();
+        if (!drawn) return noteFailure();
+        // Drawn: later resizes and resolutions wait their usual time, and a
+        // later failure starts its waits afresh.
+        setFailures({ scope: failureScope, count: 0 });
+        setArrived((count) => count + 1);
       });
     };
     // A node being resized passes through many sizes; draw the last one.
@@ -190,7 +190,7 @@ export function usePageThumbnail({
       drawnSize.current !== null && drawnSize.current !== `${width}x${height}`;
     const delay =
       failed > 0
-        ? RETRY_DELAYS_MS[failed - 1]
+        ? PAGE_RETRY_DELAYS_MS[failed - 1]
         : resizing
           ? RESIZE_SETTLE_MS
           : 0;

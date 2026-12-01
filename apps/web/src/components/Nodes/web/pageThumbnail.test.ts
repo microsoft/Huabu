@@ -208,4 +208,52 @@ describe('requestThumbnail', () => {
     expect(peekThumbnail(page(3))).toBe(fresh);
     releaseFresh();
   });
+
+  it('does not hold other pages up behind one that is slow to arrive', async () => {
+    stubBrowser();
+    let release: (() => void) | undefined;
+    const slow = new Promise<{ ok: boolean }>((resolve) => {
+      release = () => resolve({ ok: false });
+    });
+    const page = { ok: true, text: () => Promise.resolve(PAGE) };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) =>
+        url.includes('slow') ? slow : Promise.resolve(page),
+      ),
+    );
+    const stalled = requestThumbnail({
+      ...request,
+      pageUrl: '/slow.html',
+      sourceId: 'slow',
+    });
+    // Asked for afterwards, drawn while the first is still being read.
+    await expect(requestThumbnail(request)).resolves.not.toBeNull();
+    release?.();
+    await expect(stalled).resolves.toBeNull();
+  });
+
+  it('gives up on a page that never arrives', async () => {
+    vi.useFakeTimers();
+    try {
+      stubBrowser();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(
+          (_url: string, init: { signal: AbortSignal }) =>
+            new Promise((_resolve, reject) => {
+              init.signal.addEventListener('abort', () =>
+                reject(new DOMException('aborted', 'AbortError')),
+              );
+            }),
+        ),
+      );
+      const never = requestThumbnail(request);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(never).resolves.toBeNull();
+      expect(isThumbnailUnavailable(request)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

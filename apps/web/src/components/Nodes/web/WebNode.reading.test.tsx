@@ -32,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   missing: false,
   thumbnail: { url: null as string | null, unavailable: false },
   thumbnailInput: vi.fn(),
+  // The node's processing status, when it has one.
+  ingestion: null as string | null,
 }));
 
 vi.mock('lottie-react', () => ({ default: () => null }));
@@ -65,9 +67,15 @@ vi.mock('@/store/canvasStore', () => ({
   default: (
     selector: (state: {
       canvasId: string;
-      ingestionByNodeId: Record<string, never>;
+      ingestionByNodeId: Record<string, { status: string }>;
     }) => unknown,
-  ) => selector({ canvasId: 'canvas-1', ingestionByNodeId: {} }),
+  ) =>
+    selector({
+      canvasId: 'canvas-1',
+      ingestionByNodeId: mocks.ingestion
+        ? { 'web-1': { status: mocks.ingestion } }
+        : {},
+    }),
 }));
 vi.mock('@/store/previewWorkspace/actions', () => ({
   openPreviewNode: mocks.openPreviewNode,
@@ -133,6 +141,7 @@ beforeEach(() => {
   };
   mocks.missing = false;
   mocks.thumbnail = { url: null, unavailable: false };
+  mocks.ingestion = null;
   mocks.getWebPreview.mockResolvedValue({
     label: 'Original website',
     summary: 'Existing summary',
@@ -612,16 +621,68 @@ describe('WebNode reading presentation', () => {
     expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
-  it('keeps an expanded-view escape when local resolution fails', async () => {
-    mocks.presentation.mode = 'reading';
-    mocks.getWebPage.mockRejectedValue(new Error('Missing artifact'));
-    await render({ src: 'art_missing.html' });
-    expect(container.textContent).toContain('node.failedLoadPage');
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(
-      container.querySelector(
-        '[data-node-actions] button[aria-label="node.openLargeView"]',
-      ),
-    ).not.toBeNull();
+  describe('a page the Server cannot give yet', () => {
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mocks.presentation.mode = 'reading';
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('is asked for again before the node says it could not load', async () => {
+      // A node just created is not stored yet: the first lookup finds nothing.
+      mocks.getWebPage.mockRejectedValueOnce(new Error('Source not ingested'));
+      await render({ src: 'art_page.html' });
+      expect(container.textContent).not.toContain('node.failedLoadPage');
+      expect(container.querySelector('iframe')).toBeNull();
+      await advance(2_000);
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(2);
+      expect(container.textContent).not.toContain('node.failedLoadPage');
+      expect(element('iframe').getAttribute('src')).toBe(
+        '/api/canvas/canvas-1/artifact/art_page.html',
+      );
+    });
+
+    it('is asked for at once when the node finishes processing', async () => {
+      mocks.getWebPage.mockRejectedValueOnce(new Error('Source not ingested'));
+      mocks.ingestion = 'pending';
+      await render({ src: 'art_page.html' });
+      expect(container.querySelector('iframe')).toBeNull();
+      mocks.ingestion = 'completed';
+      await render({ src: 'art_page.html' });
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    it('keeps an expanded-view escape when it never arrives', async () => {
+      mocks.getWebPage.mockRejectedValue(new Error('Missing artifact'));
+      await render({ src: 'art_missing.html' });
+      for (const wait of [2_000, 8_000, 30_000]) {
+        expect(container.textContent).not.toContain('node.failedLoadPage');
+        await advance(wait);
+      }
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(4);
+      expect(container.textContent).toContain('node.failedLoadPage');
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(
+        container.querySelector(
+          '[data-node-actions] button[aria-label="node.openLargeView"]',
+        ),
+      ).not.toBeNull();
+      // Retry starts the waits afresh.
+      const retry = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'messages.retry',
+      );
+      if (!retry) throw new Error('Missing retry button');
+      mocks.getWebPage.mockResolvedValue({
+        kind: 'html',
+        src: 'art_page.html',
+      });
+      await act(async () => retry.click());
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
   });
 });

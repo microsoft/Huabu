@@ -15,6 +15,7 @@ import { getWebPage, getWebReader } from '@/api/web';
 import { Button } from '@/components/Common/Button';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
+import { PAGE_RETRY_DELAYS_MS } from './livePages';
 import { ReaderFrame } from './ReaderFrame';
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
 
@@ -30,6 +31,8 @@ interface WebReadingViewProps {
   fallback: ReactNode;
   /** The page has loaded, or failed and shows why. */
   onReady?: () => void;
+  /** Changes when the page may have become readable, e.g. once processed. */
+  retryKey?: string;
 }
 
 /**
@@ -55,6 +58,7 @@ export function WebReadingView({
   hasContent,
   fallback,
   onReady,
+  retryKey = '',
 }: WebReadingViewProps) {
   const { t } = useTranslation();
   const remoteHref = normalizeSafeLinkHref(src);
@@ -66,6 +70,8 @@ export function WebReadingView({
   const [failure, setFailure] = useState<'page' | 'interactive' | null>(null);
   const failed = failure !== null;
   const [retryAttempt, setRetryAttempt] = useState(0);
+  // Lookups that failed since the last retry, each followed by a wait.
+  const [lookupTries, setLookupTries] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const onBootstrapError = useCallback(() => setFailure('interactive'), []);
   const bridge = useInteractiveViewBridge({
@@ -108,6 +114,7 @@ export function WebReadingView({
     // A remote page is never resolved to the server's MHTML snapshot.
     if (remoteHref || !canvasId) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void getWebPage({ canvasId, nodeId }).then(
       (result) => {
         if (cancelled) return;
@@ -121,13 +128,30 @@ export function WebReadingView({
         });
       },
       () => {
-        if (!cancelled) setFailure('page');
+        if (cancelled) return;
+        // A node just created may not be stored yet: ask again a few times
+        // before saying the page could not be loaded.
+        const wait = PAGE_RETRY_DELAYS_MS[lookupTries];
+        if (wait === undefined) setFailure('page');
+        else timer = setTimeout(() => setLookupTries(lookupTries + 1), wait);
       },
     );
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [canvasId, nodeId, remoteHref, retryAttempt]);
+  }, [canvasId, nodeId, remoteHref, retryAttempt, lookupTries]);
+
+  // When the page finishes processing, look at once rather than wait, and
+  // clear a failure that processing may have caused.
+  const seenRetryKey = useRef(retryKey);
+  useEffect(() => {
+    if (seenRetryKey.current === retryKey) return;
+    seenRetryKey.current = retryKey;
+    setFailure((current) => (current === 'page' ? null : current));
+    setLookupTries(0);
+    setRetryAttempt((attempt) => attempt + 1);
+  }, [retryKey]);
 
   useEffect(() => {
     if (failed) onReady?.();
@@ -169,6 +193,7 @@ export function WebReadingView({
               onClick={(event) => {
                 event.stopPropagation();
                 setFailure(null);
+                setLookupTries(0);
                 setRetryAttempt((attempt) => attempt + 1);
               }}
             >

@@ -21,6 +21,9 @@ export const THUMBNAIL_CACHE_BYTES = 16 * 1024 * 1024;
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 
+/** How long a page may take to be read, or to load as an image. */
+const READ_TIMEOUT_MS = 10_000;
+
 export function thumbnailWidthFor(devicePixels: number): ThumbnailWidth {
   return (
     THUMBNAIL_WIDTHS.find((width) => width >= devicePixels) ??
@@ -117,8 +120,13 @@ export function pageToSvg(
 }
 
 async function readSource(request: Page): Promise<string | null> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(request.pageUrl, { credentials: 'include' });
+    const response = await fetch(request.pageUrl, {
+      credentials: 'include',
+      signal: abort.signal,
+    });
     if (!response.ok) return null;
     const html = await response.text();
     if (html.length > MAX_HTML_BYTES) return null;
@@ -128,35 +136,49 @@ async function readSource(request: Page): Promise<string | null> {
       : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/** The page as an image source, read once for all bitmaps drawn from it. */
+function sourceFor(request: Page): Promise<string | null> {
+  const key = pageKey(request);
+  let source = sources.get(key);
+  if (!source) {
+    const read = readSource(request);
+    source = read;
+    sources.set(key, read);
+    // Sources are only needed while a page's bitmaps are being drawn.
+    if (sources.size > 32) sources.delete(sources.keys().next().value ?? '');
+    // A failed read is not remembered: the next request reads again.
+    void read.then((svg) => {
+      if (!svg && sources.get(key) === read) sources.delete(key);
+    });
+  }
+  return source;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
+    const timer = setTimeout(() => resolve(null), READ_TIMEOUT_MS);
+    const settle = (result: HTMLImageElement | null) => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    image.onload = () => settle(image);
+    image.onerror = () => settle(null);
     image.src = src;
   });
 }
 
 type Drawn = Entry | 'unreadable' | 'unexportable';
 
-async function draw(request: ThumbnailRequest): Promise<Drawn> {
-  const key = pageKey(request);
-  let source = sources.get(key);
-  if (!source) {
-    source = readSource(request);
-    sources.set(key, source);
-    // Sources are only needed while a page's bitmaps are being drawn.
-    if (sources.size > 32) sources.delete(sources.keys().next().value ?? '');
-  }
-  const svg = await source;
-  if (!svg) {
-    // A failed read is not remembered: the next request reads again.
-    if (sources.get(key) === source) sources.delete(key);
-    return 'unreadable';
-  }
+async function rasterize(
+  request: ThumbnailRequest,
+  svg: string,
+): Promise<Drawn> {
   const image = await loadImage(svg);
   if (!image) return 'unreadable';
   const canvas = document.createElement('canvas');
@@ -181,6 +203,19 @@ async function draw(request: ThumbnailRequest): Promise<Drawn> {
   } catch {
     return 'unexportable';
   }
+}
+
+/**
+ * Read the page, then take a turn at drawing it. Only the drawing queues:
+ * a page that is slow to arrive holds up no other page's bitmap.
+ */
+function draw(request: ThumbnailRequest): Promise<Drawn> {
+  return sourceFor(request).then((svg) => {
+    if (!svg) return 'unreadable';
+    const drawn = queue.then(() => rasterize(request, svg));
+    queue = drawn.catch(() => null);
+    return drawn;
+  });
 }
 
 /**
@@ -223,7 +258,8 @@ export function isThumbnailUnavailable(request: ThumbnailRequest): boolean {
 
 /**
  * Draw (or reuse) the bitmap for a page. Bitmaps are drawn one at a time so
- * a Canvas full of pages never stalls a frame on them.
+ * a Canvas full of pages never stalls a frame on them; reading the pages is
+ * not queued.
  */
 export function requestThumbnail(
   request: ThumbnailRequest,
@@ -238,26 +274,23 @@ export function requestThumbnail(
   if (exportRefused) return Promise.resolve(null);
   let job = pending.get(key);
   if (!job) {
-    job = queue
-      .then(() => draw(request))
-      .then((drawn) => {
-        pending.delete(key);
-        const content = contentKey(request);
-        if (drawn === 'unexportable') {
-          exportRefused = true;
-          return null;
-        }
-        if (drawn === 'unreadable') {
-          unreadable.add(content);
-          return null;
-        }
-        unreadable.delete(content);
-        entries.set(key, drawn);
-        cachedBytes += drawn.bytes;
-        evict(key);
-        return drawn;
-      });
-    queue = job.catch(() => null);
+    job = draw(request).then((drawn) => {
+      pending.delete(key);
+      const content = contentKey(request);
+      if (drawn === 'unexportable') {
+        exportRefused = true;
+        return null;
+      }
+      if (drawn === 'unreadable') {
+        unreadable.add(content);
+        return null;
+      }
+      unreadable.delete(content);
+      entries.set(key, drawn);
+      cachedBytes += drawn.bytes;
+      evict(key);
+      return drawn;
+    });
     pending.set(key, job);
   }
   return job.then((entry) => entry?.url ?? null);

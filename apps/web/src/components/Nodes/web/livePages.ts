@@ -6,7 +6,15 @@ import {
   MAX_LIVE_LOCAL_PAGES,
 } from '@/config/semanticZoom';
 
+import { hasMissingFile } from '../missingFile';
+
 import type { ReactFlowState } from '@xyflow/react';
+
+/**
+ * Waits before asking again for a page the Server could not give: a node just
+ * created is still being processed, and a request can simply fail.
+ */
+export const PAGE_RETRY_DELAYS_MS = [2_000, 8_000, 30_000];
 
 const REMOTE_URL_RE = /^https?:\/\//i;
 
@@ -65,23 +73,18 @@ function resolveDenied(state: ReactFlowState): Set<string> {
     // already limits how many can be live at once.
     if (node.type !== 'web' || node.hidden) continue;
     if (!isLocalWebSource(node.data?.src)) continue;
+    // A node whose file is missing shows a notice, never a page.
+    if (hasMissingFile(node.data ?? {})) continue;
     const position = node.internals?.positionAbsolute;
     if (!position) continue;
     const { width, height } = nodeBoxSize(node);
-    const left = position.x * zoom + x;
-    const top = position.y * zoom + y;
     const screenWidth = width * zoom;
     const screenHeight = height * zoom;
-    if (
-      left >= state.width ||
-      top >= state.height ||
-      left + screenWidth <= 0 ||
-      top + screenHeight <= 0
-    )
-      continue;
     // A page counts once it is large enough to enter reading, and from then
     // on until it is too small to stay: one that never entered holds no
     // place it cannot use, and one in the band does not slip the budget.
+    // Size alone decides this, as it does each node's own reading history,
+    // so a page keeps its standing while it is out of view.
     const held = eligible.has(id);
     const threshold = LOCAL_PAGE_READING_THRESHOLDS;
     if (
@@ -90,6 +93,15 @@ function resolveDenied(state: ReactFlowState): Set<string> {
     )
       continue;
     nextEligible.add(id);
+    const left = position.x * zoom + x;
+    const top = position.y * zoom + y;
+    if (
+      left >= state.width ||
+      top >= state.height ||
+      left + screenWidth <= 0 ||
+      top + screenHeight <= 0
+    )
+      continue;
     candidates.push({
       id,
       selected: node.selected === true,

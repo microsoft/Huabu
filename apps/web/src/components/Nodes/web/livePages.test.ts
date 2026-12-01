@@ -23,6 +23,7 @@ interface PageFixture {
   type?: string;
   selected?: boolean;
   hidden?: boolean;
+  missing?: boolean;
 }
 
 function stateOf(
@@ -34,7 +35,10 @@ function stateOf(
     type: page.type ?? 'web',
     selected: page.selected,
     hidden: page.hidden,
-    data: { src: page.src ?? 'artifact-board.html' },
+    data: {
+      src: page.src ?? 'artifact-board.html',
+      ...(page.missing ? { artifactMissing: true } : {}),
+    },
     style: { width: page.width ?? 200, height: page.height ?? 200 },
     internals: { positionAbsolute: { x: page.x, y: page.y ?? 0 } },
   }));
@@ -171,5 +175,29 @@ describe('isLivePageGranted', () => {
   it('does not count a page in that band that never became live', () => {
     // Sixteen pages first seen at 110px have not entered reading.
     expect(granted(stateOf(row(16), [0, 0, 0.55]))).toHaveLength(16);
+  });
+
+  it("keeps a page's standing in that band while it is out of view", () => {
+    const pages = row(16);
+    expect(granted(stateOf(pages))).toHaveLength(MAX_LIVE_LOCAL_PAGES);
+    // Panned far away at a size inside the band, then back.
+    granted(stateOf(pages, [-90_000, 0, 0.55]));
+    expect(granted(stateOf(pages, [0, 0, 0.55]))).toHaveLength(
+      MAX_LIVE_LOCAL_PAGES,
+    );
+  });
+
+  it('gives no place to a node whose file is missing', () => {
+    const pages = row(16).map((page, index) => ({
+      ...page,
+      // The four nearest the centre have lost their files.
+      missing: index >= 6 && index < 10,
+    }));
+    const state = stateOf(pages);
+    const live = granted(state).filter(
+      (id) => !['page-6', 'page-7', 'page-8', 'page-9'].includes(id),
+    );
+    // The other twelve all fit: none is displaced by a notice.
+    expect(live).toHaveLength(12);
   });
 });

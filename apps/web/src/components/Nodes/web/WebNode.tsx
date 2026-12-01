@@ -342,6 +342,7 @@ export const WebNode = memo(
                   }
                   fallback={overview}
                   onReady={handlePageReady}
+                  retryKey={ingestion?.status}
                 />
               ) : null,
               showReading && pageReady ? null : still,

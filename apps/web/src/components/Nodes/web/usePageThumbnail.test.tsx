@@ -150,11 +150,13 @@ describe('usePageThumbnail', () => {
     expect(mocks.requests).toHaveLength(2);
     mocks.unreadable = false;
     await advance(8_100);
-    expect(mocks.requests).toHaveLength(3);
     expect(result).toEqual({ url: 'blob:board.html', unavailable: false });
+    // The waits are cleared, which asks once more and finds the image drawn.
+    const settled = mocks.requests.length;
+    expect(settled).toBeLessThanOrEqual(4);
     // Nothing more is asked once the image exists.
     await advance(60_000);
-    expect(mocks.requests).toHaveLength(3);
+    expect(mocks.requests).toHaveLength(settled);
   });
 
   it('gives up asking after the last wait', async () => {
@@ -178,5 +180,21 @@ describe('usePageThumbnail', () => {
     expect(mocks.requests.map((r) => (r as ThumbnailRequest).sourceId)).toEqual(
       ['view-v1.html', 'view-v2.html'],
     );
+  });
+
+  it('waits the usual time for a resize once a failed read has recovered', async () => {
+    mocks.unreadable = true;
+    await render({ src: 'board.html' });
+    await advance(2_100);
+    mocks.unreadable = false;
+    await advance(8_100);
+    expect(result.url).toBe('blob:board.html');
+    const before = mocks.requests.length;
+    // A later bitmap is drawn at once, not after the next retry wait.
+    mocks.drawn.clear();
+    await render({ src: 'board-v2.html' });
+    await advance(0);
+    expect(mocks.requests.length).toBe(before + 1);
+    expect(result.url).toBe('blob:board-v2.html');
   });
 });
