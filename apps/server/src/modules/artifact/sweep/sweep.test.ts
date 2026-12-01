@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,7 +16,10 @@ import {
 } from '../../agent/agenetes/conversation-stores.js';
 import { createChatSubmission } from '../../agent/agenetes/handle.js';
 import { feedConversationMentions } from '../../agent/conversation/artifact-mentions.js';
-import { removeStaleConversations } from '../../agent/conversation/stale-conversations.js';
+import {
+  findStaleConversations,
+  removeStaleConversation,
+} from '../../agent/conversation/stale-conversations.js';
 import { acquireAgentTurn } from '../../agent/turn-lease.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
@@ -36,7 +39,8 @@ import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
 const DAY = 24 * 60 * 60 * 1000;
 const CONVERSATIONS = {
   mentions: feedConversationMentions,
-  removeStale: removeStaleConversations,
+  stale: findStaleConversations,
+  remove: removeStaleConversation,
 };
 const UNUSED_AGE_MS = 14 * DAY;
 const HOLD_MS = 3 * DAY;
@@ -400,7 +404,7 @@ forEachProductProfile((profile, label) => {
       );
     });
 
-    it('leaves a Space alone when a node file lost its header', async () => {
+    it('sets nothing aside when a node file lost its header', async () => {
       const tree = space(canvasId).diskTree;
       // Only a backend that keeps node contents in files a person can edit.
       if (!tree) return;
@@ -421,6 +425,42 @@ forEachProductProfile((profile, label) => {
       expect(report.setAside.count).toBe(0);
       expect(await names(canvasId, 'held')).toEqual([]);
       expect(await space(canvasId).artifacts.head(FILE.nodeSrc)).not.toBeNull();
+    });
+
+    it('sets nothing aside when a node file is gone', async () => {
+      const tree = space(canvasId).diskTree;
+      if (!tree) return;
+      const nodesDir = path.join(tree.directory(), 'nodes');
+      const file = readdirSync(nodesDir).find((name) =>
+        readFileSync(path.join(nodesDir, name), 'utf8').includes(FILE.nodeSrc),
+      );
+      if (!file) throw new Error('Expected the image node to have a file');
+      rmSync(path.join(nodesDir, file));
+
+      const report = await sweep(15);
+
+      expect(report.skippedSpaces).toBe(1);
+      expect(report.setAside.count).toBe(0);
+      expect(await names(canvasId, 'held')).toEqual([]);
+    });
+
+    it('sets nothing aside in a Space while another does not line up', async () => {
+      const tree = space(canvasId).diskTree;
+      if (!tree) return;
+      const stray = png('otherspace');
+      await space(otherCanvasId).artifacts.put(stray, Buffer.from(stray));
+      const nodesDir = path.join(tree.directory(), 'nodes');
+      const file = readdirSync(nodesDir).find((name) =>
+        readFileSync(path.join(nodesDir, name), 'utf8').includes(FILE.nodeSrc),
+      );
+      if (!file) throw new Error('Expected the image node to have a file');
+      rmSync(path.join(nodesDir, file));
+
+      const report = await sweep(15);
+
+      expect(report.setAside.count).toBe(0);
+      expect(await names(otherCanvasId, 'held')).toEqual([]);
+      expect(await space(otherCanvasId).artifacts.head(stray)).not.toBeNull();
     });
 
     it('changes nothing when a conversation cannot be read', async () => {
@@ -504,8 +544,58 @@ forEachProductProfile((profile, label) => {
 
         expect(report.conversationsRemoved).toBe(1);
         expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
-        // Still there, so what it mentions is still in use.
-        expect(report.setAside.count).toBe(UNUSED.length);
+        // What only it mentions is reported as it would be set aside.
+        expect(report.setAside.count).toBe(UNUSED.length + 1);
+        expect(await names(canvasId, 'held')).toEqual([]);
+      });
+
+      it('stays when something read after it was found cannot be read', async () => {
+        await expect(
+          sweepWorkspace(
+            {
+              ...CONVERSATIONS,
+              mentions: async () => {
+                throw new Error('conversation store unavailable');
+              },
+            },
+            {
+              mode: 'on',
+              unusedAgeMs: UNUSED_AGE_MS,
+              holdMs: HOLD_MS,
+              now: () => Date.now() + 15 * DAY,
+            },
+          ),
+        ).rejects.toThrow('conversation store unavailable');
+
+        expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+      });
+
+      it('stays when it was used after it was found', async () => {
+        const report = await sweepWorkspace(
+          {
+            ...CONVERSATIONS,
+            remove: async (id, thread) => {
+              await conversationEventLogStore.append(
+                canvasAcpNamespace(id),
+                thread,
+                { type: 'end', data: {} },
+              );
+              // The event just written is dated now, 15 days before `now`.
+              return removeStaleConversation(id, thread, {
+                before: Date.now() - DAY,
+              });
+            },
+          },
+          {
+            mode: 'on',
+            unusedAgeMs: UNUSED_AGE_MS,
+            holdMs: HOLD_MS,
+            now: () => Date.now() + 15 * DAY,
+          },
+        );
+
+        expect(report.conversationsRemoved).toBe(0);
+        expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
       });
 
       it('stays while a turn is running in it', async () => {

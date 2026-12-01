@@ -19,7 +19,10 @@ import {
 } from '../../storage/testing.js';
 
 const MINUTE = 60 * 1000;
-const NOTHING_STALE = async () => ({ removed: [], undated: 0 });
+const NOTHING_STALE = {
+  stale: async () => ({ threadIds: [], undated: 0 }),
+  remove: async () => false,
+};
 const DAY = 24 * 60 * MINUTE;
 
 describe('artifactSweepMode', () => {
@@ -65,7 +68,7 @@ forEachProductProfile((profile, label) => {
 
     it('sweeps the Workspace the Server holds', async () => {
       const reports = await sweepEveryWorkspace(
-        { mentions: async () => [], removeStale: NOTHING_STALE },
+        { mentions: async () => [], ...NOTHING_STALE },
         {
           mode: 'report',
           unusedAgeMs: 0,
@@ -93,7 +96,7 @@ forEachProductProfile((profile, label) => {
             if (id === '') passes += 1;
             return [];
           },
-          removeStale: NOTHING_STALE,
+          ...NOTHING_STALE,
         },
         'report',
       );
@@ -124,7 +127,7 @@ forEachProductProfile((profile, label) => {
             asked += 1;
             return [];
           },
-          removeStale: NOTHING_STALE,
+          ...NOTHING_STALE,
         },
         'off',
       );
