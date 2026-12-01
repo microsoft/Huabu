@@ -401,12 +401,15 @@ describe('placement report and content-driven heights', () => {
       { page: true },
     );
     try {
+      const started = Date.now();
       const { nodeId, response } = await createNote(
         'Plan',
         { x: 0, y: 0 },
         { width: 400, height: 'auto' },
       );
 
+      // Pinned, so there is nothing left to wait for.
+      expect(Date.now() - started).toBeLessThan(2000);
       expect(response.fixedHeight).toBeUndefined();
       expect(response.unmeasured).toBeUndefined();
       expect((await storedNode(nodeId)).style).toMatchObject({ height: 520 });
@@ -595,6 +598,51 @@ describe('placement report and Text nodes no page measured', () => {
     // Measured now, so a later report has nothing to say about its height.
     expect(await placementReport(CANVAS, [nodeId])).toEqual({});
     expect(getLayoutNodeSize(await storedNode(nodeId)).h).toBe(777);
+  });
+
+  it('reports a Frame that grew around the estimated Text onto a neighbour', async () => {
+    const frame = await executeRfsCommands(CANVAS, {
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'frame',
+              data: { label: 'Group' },
+              position: { x: 0, y: 0 },
+            },
+          ],
+        },
+      ],
+    });
+    const frameId = frame.results[0]?.nodes?.[0]?.nodeId ?? '';
+    // Clear of the empty Frame, inside what it becomes around the Text.
+    const below = await createNote('Below', { x: 0, y: 420 });
+
+    const text = await executeRfsCommands(CANVAS, {
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'text',
+              data: { label: 'Why', content: body },
+              position: { x: 20, y: 80 },
+              parentId: frameId,
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(text.estimated).toHaveLength(1);
+    expect(text.overlaps).toEqual([
+      {
+        nodeId: frameId,
+        label: 'Group',
+        overlaps: [{ nodeId: below.nodeId, label: 'Below' }],
+      },
+    ]);
   });
 
   it('estimates again when the font changes', async () => {

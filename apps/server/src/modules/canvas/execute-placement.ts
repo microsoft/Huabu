@@ -52,11 +52,14 @@ import { buildSpatialBundle } from './canvas-spatial.js';
 import { hasCanvasPages } from './canvas-sync.js';
 import { nodeLabel } from './node-prompt.js';
 import { withCanvasMutex } from './write-coordinator.js';
+import { getLogger } from '../../utils/logger.js';
 import { space } from '../storage/index.js';
 
 import type { ExecuteOutcome } from './execute-outcome.js';
 import type { CanvasFile } from '../storage/index.js';
 import type { CanvasCommand, CanvasNodeId } from '@huabu/shared';
+
+const log = getLogger('canvas.placement');
 
 /**
  * How long a report waits for a page to measure the nodes it placed: a base,
@@ -137,12 +140,29 @@ interface AwaitedMeasurement {
   nodeId: string;
   field: 'autoHeight' | 'measuredSize';
   key: string;
-  /** The node with its content, as the key was computed from. */
-  node: CanvasNode;
+  /** The key of the measurement the node held when the report began. */
+  storedKey: string | undefined;
 }
 
 function nodesOf(canvas: CanvasFile): CanvasNode[] {
   return (canvas.state.nodes ?? []) as CanvasNode[];
+}
+
+function storedKeyOf(
+  node: CanvasNode,
+  field: AwaitedMeasurement['field'],
+): string | undefined {
+  const measuredFor = hintOf(node, field)?.measuredFor;
+  return typeof measuredFor === 'string' ? measuredFor : undefined;
+}
+
+function hintOf(
+  node: CanvasNode,
+  field: AwaitedMeasurement['field'],
+): { measuredFor?: unknown; provisional?: unknown } | undefined {
+  return (node.data as Record<string, unknown> | undefined)?.[field] as
+    | { measuredFor?: unknown; provisional?: unknown }
+    | undefined;
 }
 
 function isMeasured(
@@ -151,10 +171,31 @@ function isMeasured(
 ): boolean {
   // Deleted meanwhile: nothing left to measure.
   if (!node) return true;
-  const hint = (node.data as Record<string, unknown> | undefined)?.[
-    awaited.field
-  ] as { measuredFor?: unknown; provisional?: unknown } | undefined;
+  const hint = hintOf(node, awaited.field);
   return hint?.measuredFor === awaited.key && hint.provisional !== true;
+}
+
+/**
+ * Whether waiting for `awaited` has anything left to wait for, judged from
+ * the stored node alone. Besides the measurement arriving, the wait is over
+ * when the node stopped being content-sized (a user pinned the Note), or
+ * when a page measured it under another key: the node was edited meanwhile
+ * and what the page reported describes it as it is now.
+ */
+function isSettledWithoutUs(
+  node: CanvasNode | undefined,
+  awaited: AwaitedMeasurement,
+): boolean {
+  if (isMeasured(node, awaited)) return true;
+  if (!node) return true;
+  if (awaited.field === 'autoHeight' && resolveHeightMode(node) !== 'auto')
+    return true;
+  const measuredFor = hintOf(node, awaited.field)?.measuredFor;
+  return (
+    typeof measuredFor === 'string' &&
+    measuredFor !== awaited.storedKey &&
+    !measuredFor.startsWith('estimate:')
+  );
 }
 
 /**
@@ -185,7 +226,7 @@ async function awaitedMeasurements(
         nodeId: node.id,
         field: content ? 'measuredSize' : 'autoHeight',
         key: content ? measuredSizeKey(node) : autoHeightKey(node),
-        node,
+        storedKey: storedKeyOf(node, content ? 'measuredSize' : 'autoHeight'),
       };
     })
     .filter(
@@ -258,8 +299,14 @@ async function settleHeights(
 
     for (const entry of awaited) {
       const node = current.get(entry.nodeId);
-      // Deleted, or measured after the wait gave up: nothing to settle.
-      if (!node || isMeasured(stored.get(entry.nodeId), entry)) continue;
+      if (!node) continue;
+      // Measured after all, as the node is now — which need not be as it was
+      // when the report began: nothing to settle.
+      const currentKey =
+        entry.field === 'measuredSize'
+          ? measuredSizeKey(node)
+          : autoHeightKey(node);
+      if (isMeasured(node, { ...entry, key: currentKey })) continue;
 
       if (entry.field === 'measuredSize') {
         const box =
@@ -383,7 +430,7 @@ async function readPlacement(
       canvas = next;
       const byId = new Map(nodesOf(canvas).map((node) => [node.id, node]));
       awaited = awaited.filter(
-        (entry) => !isMeasured(byId.get(entry.nodeId), entry),
+        (entry) => !isSettledWithoutUs(byId.get(entry.nodeId), entry),
       );
     }
   }
@@ -399,11 +446,21 @@ async function readPlacement(
   const nodes = nodesOf(canvas);
   const hidden = pdfNoteIds(nodes);
   const bundle = buildSpatialBundle(canvas);
+  // A placed node can move its Frames too: a Hug Frame grows around a Text
+  // once the Text is measured or estimated, after the write that placed it.
+  const moved = new Set(placed);
+  for (const id of placed) {
+    let parent = bundle.rawById.get(id)?.parentId;
+    while (parent && !moved.has(parent)) {
+      moved.add(parent);
+      parent = bundle.rawById.get(parent)?.parentId;
+    }
+  }
   const report = findNodeOverlaps(
     bundle.spatialNodes.filter(
       (node) => !hidden.has(node.id) && !bundle.rawById.get(node.id)?.hidden,
     ),
-    placed,
+    moved,
   );
 
   // Labels live with the node records, not in the stored geometry.
@@ -453,6 +510,9 @@ export function placementOf(
   outcome: Pick<ExecuteOutcome, 'placedNodeIds' | 'results'>,
   options: Omit<PlacementReportOptions, 'createdNodeIds'> = {},
 ): Promise<Placement> {
+  // The write this reports on is committed. Whatever goes wrong here — the
+  // Workspace switched during the wait, storage failed — the caller is owed
+  // its result, without the report.
   return readPlacement(canvasId, outcome.placedNodeIds, {
     ...options,
     createdNodeIds: outcome.results.flatMap((result) =>
@@ -460,6 +520,9 @@ export function placementOf(
         ? (result.nodes ?? []).map((node) => node.nodeId)
         : [],
     ),
+  }).catch((error: unknown) => {
+    log.warn({ err: error, canvasId }, 'Placement report failed');
+    return NO_PLACEMENT;
   });
 }
 
