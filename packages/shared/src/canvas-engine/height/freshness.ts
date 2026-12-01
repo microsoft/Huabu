@@ -18,7 +18,6 @@
 
 import { nodeRevisionOf } from '../change.js';
 import { autoHeightContentWidth } from './compute.js';
-import { questionDisplayText } from './textEstimate.js';
 
 import type {
   AutoHeightHint,
@@ -110,8 +109,7 @@ function isAutoHeightHint(value: unknown): value is AutoHeightHint {
 
 /**
  * Identity of the thing a renderer-owned node box was measured against:
- * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``, then
- * `:${fontSize}/${fontFamily}/${fontWeight}/${fontStyle}` when a font is authored.
+ * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``.
  *
  * Used for the types whose size only a renderer knows (`content` height
  * policy). It proves a reported box still describes the node's content and
@@ -119,36 +117,17 @@ function isAutoHeightHint(value: unknown): value is AutoHeightHint {
  */
 export type MeasuredSizeKey = string;
 
-/** Style fields that change how a renderer-sized node lays its text out. */
-const FONT_FIELDS = ['fontSize', 'fontFamily', 'fontWeight', 'fontStyle'];
-
-/**
- * The key a box measured *now* would be valid for.
- *
- * It names everything the box depends on, so that a box of the node as it
- * was is never taken for the node as it is: the text the node renders (a
- * Question shows its label, not its body), the authored width, and the font
- * when one is authored. A node with no authored font keeps the shorter key.
- */
+/** The key a box measured *now* would be valid for. */
 export function measuredSizeKey(node: Node): MeasuredSizeKey {
-  const data = node.data as
-    | { content?: unknown; src?: unknown; label?: unknown; style?: unknown }
-    | undefined;
+  const data = node.data as { content?: unknown; src?: unknown } | undefined;
   const revision = nodeRevisionOf({
-    content:
-      node.type === 'question'
-        ? questionDisplayText(data ?? {})
-        : typeof data?.content === 'string'
-          ? data.content
-          : undefined,
+    content: typeof data?.content === 'string' ? data.content : undefined,
     src: typeof data?.src === 'string' ? data.src : undefined,
   });
   const width = (node.style as { width?: unknown } | undefined)?.width;
-  const style = (data?.style ?? {}) as Record<string, unknown>;
-  const font = FONT_FIELDS.map((field) => style[field] ?? '');
   return `${HEIGHT_LAYOUT_VERSION}:${revision}:${
     typeof width === 'number' && Number.isFinite(width) ? width : 'auto'
-  }${font.some((value) => value !== '') ? `:${font.join('/')}` : ''}`;
+  }`;
 }
 
 /**

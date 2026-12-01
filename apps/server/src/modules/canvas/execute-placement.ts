@@ -315,12 +315,20 @@ async function settleHeights(
             : undefined;
         const hint = (node.data as Record<string, unknown> | undefined)?.[
           'measuredSize'
-        ] as { measuredFor?: unknown } | undefined;
+        ] as
+          | { measuredFor?: unknown; width?: unknown; height?: unknown }
+          | undefined;
         if (!box) {
           // Not a Text or Question, or rewritten since the report began.
           settled.unmeasured.push(entry.nodeId);
-        } else if (hint?.measuredFor === estimatedSizeKey(node)) {
-          // Estimated by an earlier report of the same content.
+        } else if (
+          hint?.measuredFor === estimatedSizeKey(node) &&
+          hint.width === box.width &&
+          hint.height === box.height
+        ) {
+          // Estimated by an earlier report, and the estimate still stands.
+          // The key does not name the font or a Question's label, so the
+          // box is compared: a change to either gives another estimate.
           settled.estimated.push(entry.nodeId);
         } else if (options.settle === false) {
           settled.unmeasured.push(entry.nodeId);
