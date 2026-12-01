@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChildProcess, spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { AgentProcess } from '../src/agent-process.js';
 import type * as ChildProcessModule from 'node:child_process';
 
@@ -25,6 +26,26 @@ afterEach(() => {
 });
 
 describe('process transport selection', () => {
+  it.each(['EPIPE', 'ERR_STREAM_DESTROYED'])(
+    'reports agent stdin %s errors without crashing the daemon',
+    async (code) => {
+      const stdin = new PassThrough();
+      const child = Object.assign(new ChildProcess(), { pid: 123, stdin });
+      vi.mocked(spawn).mockReturnValueOnce(child);
+      const agent = new AgentProcess({ command: 'agent --acp' });
+      const onError = vi.fn();
+      agent.on('error', onError);
+      agent.start();
+      const error = Object.assign(new Error('Agent stdin closed'), { code });
+      stdin.destroy(error);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+      expect(agent.write({ jsonrpc: '2.0', id: 1, method: 'initialize' })).toBe(
+        false,
+      );
+    },
+  );
+
   it.each([
     '  ENV=value agent --acp "user flags" && echo trusted  ',
     'prepare-agent | custom-adapter --acp',

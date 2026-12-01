@@ -71,6 +71,10 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
     this.processGroupId =
       process.platform === 'win32' ? null : (this.process.pid ?? null);
 
+    this.process.stdin?.on('error', (err) => {
+      this.emit('error', err);
+    });
+
     const { stdout, stderr } = this.process;
 
     // Read stdout line-by-line, parse each line as JSON

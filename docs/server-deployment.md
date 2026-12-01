@@ -36,6 +36,8 @@ command -v pnpm
 
 Record a persistent absolute Node executable and pnpm executable directory. If `command -v` points into `/run/user/.../fnm_multishells`, resolve its symlink to the persistent installation and verify the target; never copy a session-only path into the unit. The unit needs an explicit PATH containing Node, pnpm, Git, and any locally installed agent commands. It does not initialize an interactive shell. When changing Node installations later, update and revalidate the unit's executable and PATH.
 
+The web launcher prepends the running Node executable's directory to PATH so agent CLIs installed beside Node (for example through NVM) remain discoverable without an interactive shell. Agent commands installed elsewhere still need their directories in the service PATH. If an agent fails to start, check command resolution with the service's environment, not just an SSH shell.
+
 If Git access works only through an interactive credential prompt, configure unattended access for this account before enabling browser updates. Do not place tokens in remote URLs or unit arguments.
 
 ## 2. Configure access and preserve authentication
