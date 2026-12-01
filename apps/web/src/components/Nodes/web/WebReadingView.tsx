@@ -15,6 +15,7 @@ import { getWebPage, getWebReader } from '@/api/web';
 import { Button } from '@/components/Common/Button';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
+import { PAGE_RETRY_DELAYS_MS } from './livePages';
 import { ReaderFrame } from './ReaderFrame';
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
 
@@ -28,6 +29,12 @@ interface WebReadingViewProps {
   hasContent: boolean;
   /** Shown for another site's page that has no reader view. */
   fallback: ReactNode;
+  /** The page has loaded, or failed and shows why. */
+  onReady?: () => void;
+  /** Another load has begun: what `onReady` reported no longer holds. */
+  onLoading?: () => void;
+  /** Changes when the page may have become readable, e.g. once processed. */
+  retryKey?: string;
 }
 
 /**
@@ -52,6 +59,9 @@ export function WebReadingView({
   isInteractiveView,
   hasContent,
   fallback,
+  onReady,
+  onLoading,
+  retryKey = '',
 }: WebReadingViewProps) {
   const { t } = useTranslation();
   const remoteHref = normalizeSafeLinkHref(src);
@@ -63,6 +73,8 @@ export function WebReadingView({
   const [failure, setFailure] = useState<'page' | 'interactive' | null>(null);
   const failed = failure !== null;
   const [retryAttempt, setRetryAttempt] = useState(0);
+  // Lookups that failed since the last retry, each followed by a wait.
+  const [lookupTries, setLookupTries] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const onBootstrapError = useCallback(() => setFailure('interactive'), []);
   const bridge = useInteractiveViewBridge({
@@ -105,6 +117,7 @@ export function WebReadingView({
     // A remote page is never resolved to the server's MHTML snapshot.
     if (remoteHref || !canvasId) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     void getWebPage({ canvasId, nodeId }).then(
       (result) => {
         if (cancelled) return;
@@ -118,13 +131,39 @@ export function WebReadingView({
         });
       },
       () => {
-        if (!cancelled) setFailure('page');
+        if (cancelled) return;
+        // A node just created may not be stored yet: ask again a few times
+        // before saying the page could not be loaded.
+        const wait = PAGE_RETRY_DELAYS_MS[lookupTries];
+        if (wait === undefined) setFailure('page');
+        else timer = setTimeout(() => setLookupTries(lookupTries + 1), wait);
       },
     );
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [canvasId, nodeId, remoteHref, retryAttempt]);
+  }, [canvasId, nodeId, remoteHref, retryAttempt, lookupTries]);
+
+  // When the page finishes processing, look at once rather than wait, and
+  // clear a failure that processing may have caused.
+  const seenRetryKey = useRef(retryKey);
+  const unresolved = !remoteHref && (page === null || failure === 'page');
+  useEffect(() => {
+    if (seenRetryKey.current === retryKey) return;
+    seenRetryKey.current = retryKey;
+    // A page already showing is left alone: loading it again would throw
+    // away where the reader had scrolled to and whatever the page had done.
+    if (!unresolved) return;
+    setFailure(null);
+    setLookupTries(0);
+    setRetryAttempt((attempt) => attempt + 1);
+    onLoading?.();
+  }, [retryKey, unresolved, onLoading]);
+
+  useEffect(() => {
+    if (failed) onReady?.();
+  }, [failed, onReady]);
 
   const pageSrc = page?.src;
   const snapshot = page?.snapshot;
@@ -162,7 +201,9 @@ export function WebReadingView({
               onClick={(event) => {
                 event.stopPropagation();
                 setFailure(null);
+                setLookupTries(0);
                 setRetryAttempt((attempt) => attempt + 1);
+                onLoading?.();
               }}
             >
               {t('messages.retry')}
@@ -178,7 +219,10 @@ export function WebReadingView({
             sandbox={snapshot ? '' : 'allow-scripts allow-forms'}
             referrerPolicy="no-referrer"
             inert={!interactive}
-            onLoad={bridge.onLoad}
+            onLoad={() => {
+              bridge.onLoad();
+              onReady?.();
+            }}
             onErrorCapture={() => setFailure('page')}
             className={`bg-surface block h-full w-full border-0 ${interactive ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
             style={snapshot ? { colorScheme: 'light' } : undefined}

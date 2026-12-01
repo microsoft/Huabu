@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { ArrowUpRight, Download, Maximize2 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { getWebPreview } from '@/api/web';
@@ -10,6 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuLink,
 } from '@/components/Common/DropdownMenu';
+import { Loading } from '@/components/Common/Loading';
 import { openServerFileInDesktop } from '@/hooks/useElectron';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import {
@@ -17,10 +18,13 @@ import {
   triggerWebDownload,
 } from '@/utils/io/nodeDownload';
 
+import { isLocalWebSource } from './livePages';
+import { usePageThumbnail } from './usePageThumbnail';
 import { WebReadingView } from './WebReadingView';
 import useCanvasStore from '../../../store/canvasStore.ts';
 import { openPreviewNode } from '../../../store/previewWorkspace/actions.ts';
 import { FloatingToolbar } from '../../Common/FloatingToolbar.tsx';
+import { nodeLayoutBorderInset } from '../design/nodeBoundary';
 import { getMissingFileKind, MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper.tsx';
 import {
@@ -80,6 +84,10 @@ export const WebNode = memo(
     const src = typeof data?.src === 'string' ? data.src : '';
     const missingFileKind = getMissingFileKind(data);
     const isRemoteUrl = REMOTE_URL_RE.test(src);
+    // A page stored in the Space is shown live or as a still image of
+    // itself; the summary card stands in only for remote sites.
+    const isLocalPage = isLocalWebSource(src);
+
     const isInteractiveView =
       data.interactiveView !== null && typeof data.interactiveView === 'object';
     const showReading =
@@ -168,6 +176,58 @@ export const WebNode = memo(
     const favicon = preview?.favicon;
     const fallbackImage = preview?.image;
     const siteName = preview?.siteName;
+    const borderInset = nodeLayoutBorderInset('web');
+    const thumbnail = usePageThumbnail({
+      enabled: isLocalPage && !missingFileKind && presentation.isVisible,
+      canvasId,
+      nodeId: id,
+      src,
+      width: Math.max(0, Math.round(cardSize.width - borderInset * 2)),
+      height: Math.max(0, Math.round(cardSize.height - borderInset * 2)),
+      // A page still being processed has nothing to read yet.
+      retryKey: ingestion?.status,
+    });
+    // The still image stays over a page that is loading, so going live never
+    // shows an empty frame in between. Readiness belongs to one reader: a
+    // page that replaces it, or reading entered again, starts covered.
+    const readerKey = `${canvasId}:${id}:${src}:${isInteractiveView}`;
+    const [readyReader, setReadyReader] = useState<string | null>(null);
+    const readyFrames = useRef<number[]>([]);
+    useEffect(() => {
+      const frames = readyFrames.current;
+      return () => {
+        for (const frame of frames.splice(0)) cancelAnimationFrame(frame);
+        setReadyReader(null);
+      };
+    }, [showReading, readerKey]);
+    const handlePageReady = useCallback(() => {
+      const frames = readyFrames.current;
+      // Two frames: one for the page to paint, one for it to reach the screen.
+      frames.push(
+        requestAnimationFrame(() =>
+          frames.push(requestAnimationFrame(() => setReadyReader(readerKey))),
+        ),
+      );
+    }, [readerKey]);
+    // The reader starts over (a retry): cover it again until it reports.
+    const handlePageLoading = useCallback(() => {
+      for (const frame of readyFrames.current.splice(0))
+        cancelAnimationFrame(frame);
+      setReadyReader(null);
+    }, []);
+    const pageReady = showReading && readyReader === readerKey;
+    const still = thumbnail.url ? (
+      <img
+        key="still"
+        src={thumbnail.url}
+        alt={typeof title === 'string' ? title : ''}
+        draggable={false}
+        // Takes the pointer itself: while it covers a page that is loading,
+        // a click must not reach a control of that page nobody can see.
+        className="bg-surface absolute inset-0 block h-full w-full rounded-[inherit] object-cover object-left-top"
+        data-web-thumbnail
+      />
+    ) : null;
     const canDownload = canDownloadWebSource({
       src,
       mhtmlArtifact: preview?.mhtmlArtifact,
@@ -236,14 +296,16 @@ export const WebNode = memo(
           <ViewportPreviewCard
             {...cardSize}
             accent={data.style?.accent}
-            minimal={isMinimalLOD}
+            minimal={
+              presentation.standIn === 'minimal' || isMinimalLOD || isLocalPage
+            }
             image={fallbackImage}
             imageAlt={title}
             nodeType="web"
             favicon={favicon}
             source={isRemoteUrl ? shortenForToolbar(src) : siteName || 'HTML'}
             title={title}
-            summary={summary}
+            summary={isLocalPage ? undefined : summary}
             loading={
               !isMinimalLOD &&
               (ingestion?.status === 'pending' ||
@@ -268,24 +330,48 @@ export const WebNode = memo(
         resizable
         keepAspectRatio={false}
       >
-        {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
-        ) : showReading ? (
-          <WebReadingView
-            key={`${canvasId}:${id}:${src}:${isInteractiveView}`}
-            nodeId={id}
-            canvasId={canvasId}
-            src={src}
-            interactive={presentation.isSoleSelected}
-            isInteractiveView={isInteractiveView}
-            hasContent={
-              typeof data.content === 'string' && data.content.length > 0
-            }
-            fallback={overview}
-          />
-        ) : (
-          overview
-        )}
+        <div className="relative h-full w-full rounded-[inherit]">
+          {missingFileKind ? (
+            <MissingFileBanner nodeId={id} />
+          ) : showReading || still ? (
+            // One list, so the still image is the same element whether it
+            // stands alone or covers the page loading beneath it.
+            [
+              showReading ? (
+                <WebReadingView
+                  key={readerKey}
+                  nodeId={id}
+                  canvasId={canvasId}
+                  src={src}
+                  interactive={presentation.isSoleSelected}
+                  isInteractiveView={isInteractiveView}
+                  hasContent={
+                    typeof data.content === 'string' && data.content.length > 0
+                  }
+                  fallback={overview}
+                  onReady={handlePageReady}
+                  onLoading={handlePageLoading}
+                  retryKey={ingestion?.status}
+                />
+              ) : null,
+              showReading && pageReady ? null : still,
+            ]
+          ) : isLocalPage && !thumbnail.unavailable ? (
+            // Its still image is being drawn. That takes tens of
+            // milliseconds, so the skeleton waits before it shows: the usual
+            // case goes straight from the surface to the image.
+            <div
+              className="bg-surface relative h-full w-full overflow-hidden rounded-[inherit]"
+              role="status"
+              aria-label={t('status.loading')}
+              data-web-thumbnail-pending
+            >
+              <Loading layout="overlay" variant="skeleton" defer />
+            </div>
+          ) : (
+            overview
+          )}
+        </div>
       </NodeWrapper>
     );
   },

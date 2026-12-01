@@ -6,6 +6,12 @@ import { useMemo } from 'react';
 
 import { selectSelectedCount } from '@/components/Nodes/shared/selectedCount';
 import {
+  isLocalWebSource,
+  livePageStanding,
+  nodeBoxSize,
+} from '@/components/Nodes/web/livePages';
+import {
+  REMOTE_PAGE_READING_THRESHOLDS,
   SEMANTIC_ZOOM_CONFIG,
   resolveNodePresentation,
   type NodePresentationMode,
@@ -15,6 +21,12 @@ type ZoomSubscription = 'always' | 'reading' | 'none';
 
 interface NodePresentation {
   mode: NodePresentationMode;
+  /**
+   * What stands in for the node's content wherever that is not shown: its
+   * card, or its far title. Differs from `mode` when the node is reading at a
+   * zoom where a card would be too small to read.
+   */
+  standIn: NodePresentationMode;
   isVisible: boolean;
   isSoleSelected: boolean;
   /** Neutral outside the requested zoom subscription scope. */
@@ -28,6 +40,8 @@ export function createNodePresentationSelector(
   zoomSubscription: ZoomSubscription = 'always',
 ) {
   let previous: NodePresentationMode = 'overview';
+  // What stands in for a page denied a live place has its own history.
+  let previousStandIn: NodePresentationMode = 'overview';
   return (state: ReactFlowState): NodePresentation => {
     const [x, y, zoom] = state.transform;
     const node = state.nodeLookup.get(nodeId);
@@ -35,27 +49,32 @@ export function createNodePresentationSelector(
     const viewportHeight = state.height;
     const isSoleSelected =
       node?.selected === true && selectSelectedCount(state.nodes) === 1;
-    const width =
-      typeof node?.style?.width === 'number'
-        ? node.style.width
-        : (node?.measured?.width ?? 400);
-    const height =
-      typeof node?.style?.height === 'number'
-        ? node.style.height
-        : (node?.measured?.height ?? 400);
+    const { width, height } = nodeBoxSize(node);
     const enabled =
       SEMANTIC_ZOOM_CONFIG.nodeLOD[nodeType]?.minimal === 'minimal';
-    const mode = enabled
+    // A page stored in the Space takes its standing from the shared record,
+    // which also budgets how many are live: one decision, made in one place.
+    // Asked on every update, so that record follows every page.
+    const standing =
+      nodeType === 'web' && isLocalWebSource(node?.data?.src)
+        ? livePageStanding(state, nodeId)
+        : null;
+    const bySize = enabled
       ? resolveNodePresentation(
           zoom,
           width * zoom,
           height * zoom,
           previous,
-          nodeType !== 'office' && nodeType !== 'video',
+          !standing && nodeType !== 'office' && nodeType !== 'video',
           nodeType,
+          nodeType === 'web' ? REMOTE_PAGE_READING_THRESHOLDS : undefined,
+          // A page is shown whenever it is large enough on screen: a large
+          // node far out is still easier to read than a small one up close.
+          nodeType === 'web',
         )
       : 'overview';
-    previous = mode;
+    const resolved = standing?.readable ? 'reading' : bySize;
+    previous = resolved;
     const position = node?.internals.positionAbsolute;
     const isVisible =
       !!position &&
@@ -66,8 +85,24 @@ export function createNodePresentationSelector(
       position.y * zoom + y < viewportHeight &&
       (position.x + width) * zoom + x > 0 &&
       (position.y + height) * zoom + y > 0;
+    // What the node would show were it too small to read, with its own
+    // hysteresis: its card, or its far title below the minimal zoom band.
+    const standIn = resolveNodePresentation(
+      zoom,
+      width * zoom,
+      height * zoom,
+      previousStandIn,
+      false,
+      nodeType,
+    );
+    previousStandIn = standIn;
+    // A stored page over the live budget shows that stand-in too.
+    const denied =
+      resolved === 'reading' && isVisible && standing?.granted === false;
+    const mode = denied ? standIn : resolved;
     return {
       mode,
+      standIn,
       isVisible,
       isSoleSelected,
       zoom:
@@ -82,6 +117,7 @@ export function createNodePresentationSelector(
 function equalPresentation(a: NodePresentation, b: NodePresentation) {
   return (
     a.mode === b.mode &&
+    a.standIn === b.standIn &&
     a.isVisible === b.isVisible &&
     a.isSoleSelected === b.isSoleSelected &&
     a.zoom === b.zoom
