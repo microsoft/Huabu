@@ -1342,7 +1342,7 @@ type CanvasWrite = Pick<
  * is decided in one place; `about` adds what only that writer knows (who
  * made the write, the request it answers, the review records it produced).
  */
-export function canvasUpdateOf(
+function canvasUpdateOf(
   write: CanvasWrite,
   about?: Omit<Partial<CanvasUpdateData>, keyof CanvasWrite>,
 ): CanvasSyncEvent {
@@ -2326,9 +2326,10 @@ async function executePreparedOnServerAlreadyLocked(
  * Mirrors {@link executeOnServer}'s persistence (hydrate → apply →
  * persist content + topology → append delta-log → bump version) but
  * starts from deltas rather than commands, so revert needs no fragile
- * delta→command round-trip. Returns the structural deltas + pending
- * effects so the caller can broadcast them. No-op (empty diff) leaves
- * the version untouched.
+ * delta→command round-trip. Broadcasts the batch like the executor does,
+ * unless `publish` is `false`, and starts what follows from it
+ * ({@link commitReactions}). No-op (empty diff) leaves the version
+ * untouched and does neither.
  */
 export async function applyDeltasOnServer(input: {
   canvasId: string;
@@ -2336,6 +2337,8 @@ export async function applyDeltasOnServer(input: {
   originator: ExecuteOriginator;
   runId?: string;
   change?: CanvasChangeRecord;
+  /** As {@link applyDeltasOnServerAlreadyLocked}'s `publish`. */
+  publish?: boolean;
 }): Promise<{
   canvasId: string;
   fromVersion: number;
@@ -2377,6 +2380,11 @@ export async function applyDeltasOnServerAlreadyLocked(input: {
   agentNodeProjection?: boolean;
   /** Move compensation restores validated execution state after rehome-back. */
   agentNodeMoveState?: ReadonlyMap<string, Record<string, unknown>>;
+  /**
+   * `false` withholds the `update` event. A Space move publishes its writes
+   * only once it has succeeded, so undoing them is not published either.
+   */
+  publish?: boolean;
 }): Promise<{
   canvasId: string;
   fromVersion: number;
@@ -2693,19 +2701,43 @@ export async function applyDeltasOnServerAlreadyLocked(input: {
       canvasId,
       contentChangedNodeIds(deltas),
     );
-    return {
+    const pendingEffects = {
+      mutatedNodes,
+      deletedNodeIds,
+      contentEditedNodeIds,
+      deferredFitFrameIds: [],
+    };
+    // As in the executor: what follows from the write is decided here. A
+    // replay only inserts a node that existed before (a reverted deletion,
+    // a move taken back, an Agent Node associated again), so every inserted
+    // node counts as restored. A projection takes part too: a conversation
+    // that is named changes what the Frame around it reads.
+    const startFollowUp = commitReactions()?.batch({
+      canvasId,
+      deltas,
+      prestateNodes,
+      finalNodes,
+      restoredNodeIds: [...insertedIds],
+    });
+    const output = {
       canvasId,
       fromVersion,
       toVersion,
       deltas,
-      pendingEffects: {
-        mutatedNodes,
-        deletedNodeIds,
-        contentEditedNodeIds,
-        deferredFitFrameIds: [],
-      },
+      pendingEffects,
       ...(nodeContentRevisions ? { nodeContentRevisions } : {}),
     };
+    if (input.publish !== false) {
+      publishCanvasUpdate(
+        canvasId,
+        canvasUpdateOf(
+          output,
+          input.agentNodeProjection ? { agentNodeProjection: true } : undefined,
+        ),
+      );
+    }
+    startFollowUp?.();
+    return output;
   } finally {
     releaseDrafts();
   }
