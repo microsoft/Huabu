@@ -200,4 +200,24 @@ describe('isLivePageGranted', () => {
     // The other twelve all fit: none is displaced by a notice.
     expect(live).toHaveLength(12);
   });
+
+  it('forgets pages that have all left reading', () => {
+    // Twelve small pages at the centre and one larger page farther out.
+    const pages: PageFixture[] = [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `page-${index}`,
+        x: 1000 + (index % 6) * 250,
+        y: 250 + Math.floor(index / 6) * 250,
+      })),
+      { id: 'large', x: 3400, y: 100, width: 250, height: 250 },
+    ];
+    // Thirteen are large enough at 100%: the farthest goes without.
+    expect(isLivePageGranted(stateOf(pages), 'large')).toBe(false);
+    // At 39% nothing is large enough to read.
+    granted(stateOf(pages, [0, 0, 0.39]));
+    // At 55% only the larger page is (137px); the others (110px) left
+    // reading and have not entered it again, so they hold no place.
+    const state = stateOf(pages, [0, 0, 0.55]);
+    expect(isLivePageGranted(state, 'large')).toBe(true);
+  });
 });

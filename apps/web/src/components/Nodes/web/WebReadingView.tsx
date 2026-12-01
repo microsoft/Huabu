@@ -31,6 +31,8 @@ interface WebReadingViewProps {
   fallback: ReactNode;
   /** The page has loaded, or failed and shows why. */
   onReady?: () => void;
+  /** Another load has begun: what `onReady` reported no longer holds. */
+  onLoading?: () => void;
   /** Changes when the page may have become readable, e.g. once processed. */
   retryKey?: string;
 }
@@ -58,6 +60,7 @@ export function WebReadingView({
   hasContent,
   fallback,
   onReady,
+  onLoading,
   retryKey = '',
 }: WebReadingViewProps) {
   const { t } = useTranslation();
@@ -145,13 +148,18 @@ export function WebReadingView({
   // When the page finishes processing, look at once rather than wait, and
   // clear a failure that processing may have caused.
   const seenRetryKey = useRef(retryKey);
+  const unresolved = !remoteHref && (page === null || failure === 'page');
   useEffect(() => {
     if (seenRetryKey.current === retryKey) return;
     seenRetryKey.current = retryKey;
-    setFailure((current) => (current === 'page' ? null : current));
+    // A page already showing is left alone: loading it again would throw
+    // away where the reader had scrolled to and whatever the page had done.
+    if (!unresolved) return;
+    setFailure(null);
     setLookupTries(0);
     setRetryAttempt((attempt) => attempt + 1);
-  }, [retryKey]);
+    onLoading?.();
+  }, [retryKey, unresolved, onLoading]);
 
   useEffect(() => {
     if (failed) onReady?.();
@@ -195,6 +203,7 @@ export function WebReadingView({
                 setFailure(null);
                 setLookupTries(0);
                 setRetryAttempt((attempt) => attempt + 1);
+                onLoading?.();
               }}
             >
               {t('messages.retry')}

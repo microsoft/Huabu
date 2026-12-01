@@ -318,6 +318,30 @@ describe('WebNode reading presentation', () => {
       expect(still()).toBeNull();
     });
 
+    it('covers the page again while a retry loads', async () => {
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      // The frame fails: the node shows why, uncovered.
+      act(() => element('iframe').dispatchEvent(new Event('error')));
+      flushFrame();
+      flushFrame();
+      expect(container.textContent).toContain('node.failedLoadPage');
+      expect(still()).toBeNull();
+
+      const retry = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'messages.retry',
+      );
+      if (!retry) throw new Error('Missing retry button');
+      act(() => retry.click());
+      // A new frame is loading: the still image is back over it.
+      expect(container.querySelector('iframe')).not.toBeNull();
+      expect(still()).not.toBeNull();
+      load();
+      flushFrame();
+      flushFrame();
+      expect(still()).toBeNull();
+    });
+
     it('drops a frame still waiting when reading ends', async () => {
       mocks.presentation.mode = 'reading';
       await render({ src: 'art_page.html' });
@@ -655,6 +679,19 @@ describe('WebNode reading presentation', () => {
       await render({ src: 'art_page.html' });
       expect(mocks.getWebPage).toHaveBeenCalledTimes(2);
       expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    it('is left alone once it shows, however processing goes on', async () => {
+      mocks.ingestion = 'pending';
+      await render({ src: 'art_page.html' });
+      const frame = element('iframe');
+      // Processing finishes in the background: the same frame stays, with
+      // whatever the reader had scrolled to or the page had done.
+      mocks.ingestion = 'completed';
+      await render({ src: 'art_page.html' });
+      await advance(60_000);
+      expect(element('iframe')).toBe(frame);
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(1);
     });
 
     it('keeps an expanded-view escape when it never arrives', async () => {

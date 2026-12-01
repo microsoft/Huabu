@@ -27,7 +27,16 @@ const request: ThumbnailRequest = {
 const PAGE = '<!doctype html><body><h1>Board</h1></body>';
 
 /** A browser that reads, draws and exports pages, as far as these tests go. */
-function stubBrowser({ blobBytes = 1024, exportRefused = false } = {}) {
+function stubBrowser({
+  blobBytes = 1024,
+  exportRefused = false,
+  noBlobFor = (): boolean => false,
+}: {
+  blobBytes?: number;
+  exportRefused?: boolean;
+  noBlobFor?: (canvas: HTMLCanvasElement) => boolean;
+} = {}) {
+  const bitmaps: { width: number; height: number }[] = [];
   const fetchPage = vi.fn(() =>
     Promise.resolve({ ok: true, text: () => Promise.resolve(PAGE) }),
   );
@@ -46,12 +55,14 @@ function stubBrowser({ blobBytes = 1024, exportRefused = false } = {}) {
     fillRect: () => {},
     drawImage: () => {},
   } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
-    (callback) => {
-      if (exportRefused) throw new DOMException('tainted', 'SecurityError');
-      callback(new Blob([new Uint8Array(blobBytes)]));
-    },
-  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (
+    this: HTMLCanvasElement,
+    callback,
+  ) {
+    if (exportRefused) throw new DOMException('tainted', 'SecurityError');
+    bitmaps.push({ width: this.width, height: this.height });
+    callback(noBlobFor(this) ? null : new Blob([new Uint8Array(blobBytes)]));
+  });
   let made = 0;
   const revoked: string[] = [];
   vi.spyOn(URL, 'createObjectURL').mockImplementation(
@@ -60,7 +71,7 @@ function stubBrowser({ blobBytes = 1024, exportRefused = false } = {}) {
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
     revoked.push(url);
   });
-  return { fetchPage, revoked };
+  return { fetchPage, revoked, bitmaps };
 }
 
 beforeEach(() => resetThumbnailCache());
@@ -128,6 +139,13 @@ describe('requestThumbnail', () => {
     expect(small).toBe(again);
     expect(large).not.toBe(small);
     expect(fetchPage).toHaveBeenCalledTimes(1);
+    // Read as `apiFetch` reads: asking for credentials would make the
+    // browser refuse a Server on another origin, which does not allow them.
+    const [, init] = fetchPage.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(init.credentials).toBeUndefined();
     expect(peekThumbnail(request)).toBe(small);
     // Another width or layout of the page stands in until its own is drawn.
     expect(peekThumbnail({ ...request, bitmapWidth: 1024 })).toBe(large);
@@ -201,11 +219,18 @@ describe('requestThumbnail', () => {
     expect(peekThumbnail(page(3))).toBe(fresh);
     expect(revoked).toEqual([]);
 
-    // Once nothing shows them, the least recently used go first.
+    // An element swapping bitmaps releases the old one before it takes the
+    // new: the new one is still there when it does.
+    releases[0]();
     const releaseFresh = retainThumbnail(fresh ?? '');
-    for (const release of releases) release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(peekThumbnail(page(3))).toBe(fresh);
+    // Once nothing shows them, the least recently used go first.
+    for (const release of releases.slice(1)) release();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(peekThumbnail(page(0))).toBeNull();
     expect(peekThumbnail(page(3))).toBe(fresh);
+    expect(revoked).not.toContain(fresh);
     releaseFresh();
   });
 
@@ -255,5 +280,36 @@ describe('requestThumbnail', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('gives a very tall node a narrower bitmap, not a huge one', async () => {
+    const { bitmaps } = stubBrowser();
+    await requestThumbnail({
+      ...request,
+      width: 400,
+      height: 8000,
+      bitmapWidth: 1024,
+    });
+    const [bitmap] = bitmaps;
+    expect(bitmap.width * bitmap.height).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(bitmap.width).toBeLessThan(1024);
+    // The shape is kept, so the image is not stretched.
+    expect(bitmap.height / bitmap.width).toBeCloseTo(20, 0);
+    // An ordinary node is drawn at the width it asked for.
+    await requestThumbnail({ ...request, bitmapWidth: 1024 });
+    expect(bitmaps[1]).toEqual({ width: 1024, height: 768 });
+  });
+
+  it('keeps one bitmap that would not export to itself', async () => {
+    // The browser returns no blob for the largest bitmap only.
+    stubBrowser({ noBlobFor: (canvas) => canvas.width === 1024 });
+    await expect(
+      requestThumbnail({ ...request, bitmapWidth: 1024 }),
+    ).resolves.toBeNull();
+    // Other bitmaps, of this page and of others, are still drawn.
+    await expect(requestThumbnail(request)).resolves.not.toBeNull();
+    const other = { ...request, pageUrl: '/other.html', sourceId: 'other' };
+    expect(isThumbnailUnavailable(other)).toBe(false);
+    await expect(requestThumbnail(other)).resolves.not.toBeNull();
   });
 });

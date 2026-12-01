@@ -209,6 +209,12 @@ export const WebNode = memo(
         ),
       );
     }, [readerKey]);
+    // The reader starts over (a retry): cover it again until it reports.
+    const handlePageLoading = useCallback(() => {
+      for (const frame of readyFrames.current.splice(0))
+        cancelAnimationFrame(frame);
+      setReadyReader(null);
+    }, []);
     const pageReady = showReading && readyReader === readerKey;
     const still = thumbnail.url ? (
       <img
@@ -342,6 +348,7 @@ export const WebNode = memo(
                   }
                   fallback={overview}
                   onReady={handlePageReady}
+                  onLoading={handlePageLoading}
                   retryKey={ingestion?.status}
                 />
               ) : null,

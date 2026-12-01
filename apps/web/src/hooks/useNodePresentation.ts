@@ -95,11 +95,11 @@ export function createNodePresentationSelector(
     );
     previousStandIn = standIn;
     // A stored page over the live budget shows that stand-in too.
-    const denied =
-      resolved === 'reading' &&
-      nodeType === 'web' &&
-      isVisible &&
-      !isLivePageGranted(state, nodeId);
+    // Asked on every update, not only while reading: the shared budget keeps
+    // its own history of which pages are large enough, and must see them
+    // leave reading as well as enter it.
+    const granted = nodeType !== 'web' || isLivePageGranted(state, nodeId);
+    const denied = resolved === 'reading' && isVisible && !granted;
     const mode = denied ? standIn : resolved;
     return {
       mode,

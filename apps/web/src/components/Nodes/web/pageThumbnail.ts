@@ -21,6 +21,9 @@ export const THUMBNAIL_CACHE_BYTES = 16 * 1024 * 1024;
 
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 
+/** Pixels one bitmap may hold, whatever the node's shape. */
+const MAX_BITMAP_PIXELS = 2 * 1024 * 1024;
+
 /** How long a page may take to be read, or to load as an image. */
 const READ_TIMEOUT_MS = 10_000;
 
@@ -123,10 +126,10 @@ async function readSource(request: Page): Promise<string | null> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), READ_TIMEOUT_MS);
   try {
-    const response = await fetch(request.pageUrl, {
-      credentials: 'include',
-      signal: abort.signal,
-    });
+    // The default credentials mode, as `apiFetch` uses: the Server answers
+    // another origin without allowing credentials, so asking for them would
+    // have the browser refuse the response.
+    const response = await fetch(request.pageUrl, { signal: abort.signal });
     if (!response.ok) return null;
     const html = await response.text();
     if (html.length > MAX_HTML_BYTES) return null;
@@ -182,26 +185,41 @@ async function rasterize(
   const image = await loadImage(svg);
   if (!image) return 'unreadable';
   const canvas = document.createElement('canvas');
-  canvas.width = request.bitmapWidth;
+  // A very tall node gets a narrower bitmap rather than a huge one: the
+  // image keeps its shape and the allocation stays bounded.
+  const width = Math.max(
+    1,
+    Math.min(
+      request.bitmapWidth,
+      Math.floor(
+        Math.sqrt((MAX_BITMAP_PIXELS * request.width) / request.height),
+      ),
+    ),
+  );
+  canvas.width = width;
   canvas.height = Math.max(
     1,
-    Math.round((request.bitmapWidth * request.height) / request.width),
+    Math.round((width * request.height) / request.width),
   );
   const context = canvas.getContext('2d');
-  if (!context) return 'unexportable';
+  // No context or no blob is this bitmap's failure: memory, or its size.
+  if (!context) return 'unreadable';
   // A page without a background of its own sits on white, as in a frame.
   context.fillStyle = '#fff';
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   try {
-    // Throws where the browser treats a drawn SVG page as cross-origin.
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, 'image/webp', 0.9),
     );
-    if (!blob) return 'unexportable';
+    if (!blob) return 'unreadable';
     return { url: URL.createObjectURL(blob), bytes: blob.size, users: 0 };
-  } catch {
-    return 'unexportable';
+  } catch (error) {
+    // A security error is the browser treating every drawn SVG page as
+    // cross-origin: no page will export. Anything else is this bitmap's.
+    return error instanceof DOMException && error.name === 'SecurityError'
+      ? 'unexportable'
+      : 'unreadable';
   }
 }
 
@@ -303,7 +321,10 @@ export function retainThumbnail(url: string): () => void {
   entry.users += 1;
   return () => {
     entry.users -= 1;
-    evict();
+    // After the commit that released this one: an element swapping to a
+    // newer bitmap releases the old before it retains the new, and the new
+    // one must not be dropped in between.
+    setTimeout(evict, 0);
   };
 }
 

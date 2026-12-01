@@ -12,6 +12,8 @@ import type * as LivePages from '@/components/Nodes/web/livePages';
 const fixture = vi.hoisted(() => ({
   // Whether the shared page budget lets this node stay live.
   granted: true,
+  // How often the shared page budget was asked.
+  budgetAsked: 0,
   viewport: { x: 0, y: 0, zoom: 1 },
   node: {
     selected: false,
@@ -24,7 +26,10 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/components/Nodes/web/livePages', async (original) => ({
   ...(await original<typeof LivePages>()),
-  isLivePageGranted: () => fixture.granted,
+  isLivePageGranted: () => {
+    fixture.budgetAsked += 1;
+    return fixture.granted;
+  },
 }));
 vi.mock('@xyflow/react', () => ({
   useViewport: () => fixture.viewport,
@@ -59,6 +64,7 @@ describe('useNodePresentation', () => {
   beforeEach(() => {
     fixture.viewport = { x: 0, y: 0, zoom: 1 };
     fixture.granted = true;
+    fixture.budgetAsked = 0;
     fixture.node.style = { width: 600, height: 400 };
     fixture.node.internals.positionAbsolute = { x: 100, y: 100 };
     fixture.node.selected = false;
@@ -202,6 +208,36 @@ describe('useNodePresentation', () => {
       render('web');
       expect(result.standIn).toBe('overview');
       expect(result.mode).toBe('reading');
+    } finally {
+      delete node.data;
+    }
+  });
+
+  it('lets the shared page budget see a Web node leave reading as well as enter it', () => {
+    const node = fixture.node as typeof fixture.node & {
+      data?: { src: string };
+    };
+    node.data = { src: 'artifact-board.html' };
+    try {
+      fixture.viewport.zoom = 0.5;
+      render('web');
+      expect(result.mode).toBe('reading');
+      const whileReading = fixture.budgetAsked;
+      expect(whileReading).toBeGreaterThan(0);
+      // Too small to read, and then out of view: the budget is still asked,
+      // so its record of which pages are large enough stays current.
+      fixture.viewport.zoom = 0.1;
+      render('web');
+      expect(result.mode).toBe('minimal');
+      expect(fixture.budgetAsked).toBeGreaterThan(whileReading);
+      const whileSmall = fixture.budgetAsked;
+      fixture.node.internals.positionAbsolute.x = 90_000;
+      render('web');
+      expect(fixture.budgetAsked).toBeGreaterThan(whileSmall);
+      // Other node types never ask.
+      const before = fixture.budgetAsked;
+      render('pdf');
+      expect(fixture.budgetAsked).toBe(before);
     } finally {
       delete node.data;
     }
