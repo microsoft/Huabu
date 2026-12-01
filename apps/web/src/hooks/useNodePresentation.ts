@@ -6,12 +6,11 @@ import { useMemo } from 'react';
 
 import { selectSelectedCount } from '@/components/Nodes/shared/selectedCount';
 import {
-  isLivePageGranted,
   isLocalWebSource,
+  livePageStanding,
   nodeBoxSize,
 } from '@/components/Nodes/web/livePages';
 import {
-  LOCAL_PAGE_READING_THRESHOLDS,
   REMOTE_PAGE_READING_THRESHOLDS,
   SEMANTIC_ZOOM_CONFIG,
   resolveNodePresentation,
@@ -53,25 +52,28 @@ export function createNodePresentationSelector(
     const { width, height } = nodeBoxSize(node);
     const enabled =
       SEMANTIC_ZOOM_CONFIG.nodeLOD[nodeType]?.minimal === 'minimal';
-    const resolved = enabled
+    // A page stored in the Space takes its standing from the shared record,
+    // which also budgets how many are live: one decision, made in one place.
+    // Asked on every update, so that record follows every page.
+    const standing =
+      nodeType === 'web' && isLocalWebSource(node?.data?.src)
+        ? livePageStanding(state, nodeId)
+        : null;
+    const bySize = enabled
       ? resolveNodePresentation(
           zoom,
           width * zoom,
           height * zoom,
           previous,
-          nodeType !== 'office' && nodeType !== 'video',
+          !standing && nodeType !== 'office' && nodeType !== 'video',
           nodeType,
-          nodeType !== 'web'
-            ? undefined
-            : isLocalWebSource(node?.data?.src)
-              ? LOCAL_PAGE_READING_THRESHOLDS
-              : REMOTE_PAGE_READING_THRESHOLDS,
-          // A page is live whenever it is large enough on screen: a large
+          nodeType === 'web' ? REMOTE_PAGE_READING_THRESHOLDS : undefined,
+          // A page is shown whenever it is large enough on screen: a large
           // node far out is still easier to read than a small one up close.
           nodeType === 'web',
         )
       : 'overview';
-    // Hysteresis follows the node's own geometry, not the shared page budget.
+    const resolved = standing?.readable ? 'reading' : bySize;
     previous = resolved;
     const position = node?.internals.positionAbsolute;
     const isVisible =
@@ -95,11 +97,8 @@ export function createNodePresentationSelector(
     );
     previousStandIn = standIn;
     // A stored page over the live budget shows that stand-in too.
-    // Asked on every update, not only while reading: the shared budget keeps
-    // its own history of which pages are large enough, and must see them
-    // leave reading as well as enter it.
-    const granted = nodeType !== 'web' || isLivePageGranted(state, nodeId);
-    const denied = resolved === 'reading' && isVisible && !granted;
+    const denied =
+      resolved === 'reading' && isVisible && standing?.granted === false;
     const mode = denied ? standIn : resolved;
     return {
       mode,

@@ -38,9 +38,11 @@ export function nodeBoxSize(node: LookupNode | undefined) {
   };
 }
 
-// Pages large enough to read as of the last scan. Reading has hysteresis: a
-// page that entered it stays until it falls below the exit size, so the
-// budget must go on counting it through that band.
+// Stored pages large enough to read as of the last scan. Reading has
+// hysteresis: a page that entered it stays until it falls below the exit
+// size. This is the one record of it, for every stored page whether or not
+// its node is mounted, so what a node shows and what the budget counts can
+// never disagree.
 let eligible = new Set<string>();
 
 // One scan per viewport and node array, shared by every Web node's selector.
@@ -124,17 +126,23 @@ function resolveDenied(state: ReactFlowState): Set<string> {
   );
 }
 
+export interface LivePageStanding {
+  /** Large enough on screen to be read, by size alone and with hysteresis. */
+  readable: boolean;
+  /** Within the live budget; meaningful only for a readable page in view. */
+  granted: boolean;
+}
+
 /**
- * Whether this Web node may keep a live page mounted. Pages stored in the
- * Space are many at a time and each holds a frame, so only so many are live:
- * when more are on screen, the selected one and those nearest the viewport
- * centre keep theirs, and the rest show their still image until they come
- * closer. Anything else is always granted.
+ * Where a page stored in the Space stands. It is readable by its size on
+ * screen; of the readable pages in view only so many are live, since each
+ * holds a frame: the selected one and those nearest the viewport centre keep
+ * theirs, and the rest show their still image until they come closer.
  */
-export function isLivePageGranted(
+export function livePageStanding(
   state: ReactFlowState,
   nodeId: string,
-): boolean {
+): LivePageStanding {
   if (
     state.nodes !== cachedNodes ||
     state.transform !== cachedTransform ||
@@ -147,7 +155,10 @@ export function isLivePageGranted(
     cachedHeight = state.height;
     cachedDenied = resolveDenied(state);
   }
-  return !cachedDenied.has(nodeId);
+  return {
+    readable: eligible.has(nodeId),
+    granted: !cachedDenied.has(nodeId),
+  };
 }
 
 /** Test seam: forget which pages were large enough to read. */

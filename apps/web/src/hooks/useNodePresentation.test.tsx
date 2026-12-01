@@ -5,6 +5,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetLivePages } from '@/components/Nodes/web/livePages';
+
 import { useNodePresentation } from './useNodePresentation';
 
 import type * as LivePages from '@/components/Nodes/web/livePages';
@@ -16,6 +18,7 @@ const fixture = vi.hoisted(() => ({
   budgetAsked: 0,
   viewport: { x: 0, y: 0, zoom: 1 },
   node: {
+    type: 'web',
     selected: false,
     hidden: false,
     style: { width: 600, height: 400 },
@@ -24,13 +27,20 @@ const fixture = vi.hoisted(() => ({
   },
   selectedCount: 0,
 }));
-vi.mock('@/components/Nodes/web/livePages', async (original) => ({
-  ...(await original<typeof LivePages>()),
-  isLivePageGranted: () => {
-    fixture.budgetAsked += 1;
-    return fixture.granted;
-  },
-}));
+vi.mock('@/components/Nodes/web/livePages', async (original) => {
+  const actual = await original<typeof LivePages>();
+  return {
+    ...actual,
+    // The real record of which pages are readable; the budget is the test's.
+    livePageStanding: (...args: Parameters<typeof actual.livePageStanding>) => {
+      fixture.budgetAsked += 1;
+      return {
+        ...actual.livePageStanding(...args),
+        granted: fixture.granted,
+      };
+    },
+  };
+});
 vi.mock('@xyflow/react', () => ({
   useViewport: () => fixture.viewport,
   useStore: (selector: (state: unknown) => unknown) =>
@@ -65,6 +75,7 @@ describe('useNodePresentation', () => {
     fixture.viewport = { x: 0, y: 0, zoom: 1 };
     fixture.granted = true;
     fixture.budgetAsked = 0;
+    resetLivePages();
     fixture.node.style = { width: 600, height: 400 };
     fixture.node.internals.positionAbsolute = { x: 100, y: 100 };
     fixture.node.selected = false;

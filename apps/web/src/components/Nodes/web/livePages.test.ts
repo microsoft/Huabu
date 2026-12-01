@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MAX_LIVE_LOCAL_PAGES } from '@/config/semanticZoom';
 
 import {
-  isLivePageGranted,
   isLocalWebSource,
+  livePageStanding,
   resetLivePages,
 } from './livePages';
 
@@ -58,6 +58,17 @@ function row(count: number): PageFixture[] {
   }));
 }
 
+const isLivePageGranted = (state: ReactFlowState, id: string) =>
+  livePageStanding(state, id).granted;
+
+/** The pages that are live: readable, and within the budget. */
+function live(state: ReactFlowState): string[] {
+  return [...state.nodeLookup.keys()].filter((id) => {
+    const standing = livePageStanding(state, id);
+    return standing.readable && standing.granted;
+  });
+}
+
 function granted(state: ReactFlowState): string[] {
   return [...state.nodeLookup.keys()].filter((id) =>
     isLivePageGranted(state, id),
@@ -77,7 +88,7 @@ describe('isLocalWebSource', () => {
   });
 });
 
-describe('isLivePageGranted', () => {
+describe('livePageStanding', () => {
   it('grants every page while they fit the budget', () => {
     const state = stateOf(row(MAX_LIVE_LOCAL_PAGES));
     expect(granted(state)).toHaveLength(MAX_LIVE_LOCAL_PAGES);
@@ -219,5 +230,36 @@ describe('isLivePageGranted', () => {
     // reading and have not entered it again, so they hold no place.
     const state = stateOf(pages, [0, 0, 0.55]);
     expect(isLivePageGranted(state, 'large')).toBe(true);
+  });
+
+  it('says a page is readable by its size, with hysteresis', () => {
+    const page: PageFixture[] = [{ id: 'page', x: 100 }];
+    const readable = (zoom: number) =>
+      livePageStanding(stateOf(page, [0, 0, zoom]), 'page').readable;
+    // 200px: enters at 120px (60%), leaves below 100px (50%).
+    expect(readable(0.55)).toBe(false);
+    expect(readable(0.6)).toBe(true);
+    expect(readable(0.5)).toBe(true);
+    expect(readable(0.49)).toBe(false);
+    expect(readable(0.55)).toBe(false);
+  });
+
+  it('counts exactly the pages it calls readable', () => {
+    // Sixteen pages, and a smaller one off to the side that was large enough
+    // at 100% but whose node was never in view, so never mounted.
+    const pages: PageFixture[] = [
+      ...row(16),
+      { id: 'aside', x: 9000, width: 140, height: 140 },
+    ];
+    livePageStanding(stateOf(pages), 'aside');
+    // Zoomed out with everything in view: the small page (126px) is still
+    // readable by its history, so it is live if it holds a place, and holds
+    // a place only if it is live. Twelve are live, never eleven.
+    const zoomedOut = stateOf(
+      pages.map((page) => (page.id === 'aside' ? { ...page, x: 2000 } : page)),
+      [0, 0, 0.9],
+    );
+    expect(livePageStanding(zoomedOut, 'aside').readable).toBe(true);
+    expect(live(zoomedOut)).toHaveLength(MAX_LIVE_LOCAL_PAGES);
   });
 });
