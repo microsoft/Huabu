@@ -32,7 +32,7 @@ export function isProtectedHistoryMessage(message: ChatMessage): boolean {
  * turn is no longer loaded. One whose delivery is still being confirmed gives
  * way to a newer turn in history with the same content.
  */
-export function keepUnsentMessages(
+function keepUnsentMessages(
   current: readonly ChatMessage[],
   next: ChatMessage[],
 ): ChatMessage[] {
@@ -74,6 +74,52 @@ export function keepUnsentMessages(
     result.splice(anchor + 1, 0, message);
   }
   return result;
+}
+
+/**
+ * Carry the reason a run failed from `current` into `next`. History records
+ * the turn but not why it failed, so the error row the page showed would
+ * otherwise vanish at the next refresh. It is kept only while it is the last
+ * row and history still ends with the turn it belongs to. Any other error row,
+ * a failed connection for one, says nothing about the turn and is replaced.
+ */
+function keepFailureNotice(
+  current: readonly ChatMessage[],
+  next: ChatMessage[],
+): ChatMessage[] {
+  const notice = current.at(-1);
+  if (
+    notice?.role !== 'status' ||
+    notice.status !== 'error' ||
+    !notice.runFailed ||
+    notice.historyTurnId ||
+    next.some((message) => message.id === notice.id)
+  )
+    return next;
+  const lastUser = (messages: readonly ChatMessage[]) =>
+    messages.filter((message) => message.role === 'user').at(-1);
+  const sent = lastUser(current);
+  const persisted = lastUser(next);
+  if (
+    sent?.role !== 'user' ||
+    persisted?.role !== 'user' ||
+    next.at(-1)?.role === 'status' ||
+    (persisted.id !== sent.id && persisted.content !== sent.content)
+  )
+    return next;
+  return [...next, notice];
+}
+
+/**
+ * Everything the page alone knows about a transcript that a rebuild from
+ * server history must not lose: messages it sent and has no turn for, and the
+ * reason the last run failed.
+ */
+export function keepLocalMessages(
+  current: readonly ChatMessage[],
+  next: ChatMessage[],
+): ChatMessage[] {
+  return keepFailureNotice(current, keepUnsentMessages(current, next));
 }
 
 export function historyMessageIds(

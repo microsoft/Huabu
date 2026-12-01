@@ -1383,11 +1383,16 @@ async function executePreparedAgentTurn(
     // whose delivery is being confirmed.
     let ended = false;
     /** Record on the sent message what is known of its delivery. */
-    const markDelivery = (delivery: 'confirming' | 'undelivered') =>
+    const markDelivery = (
+      delivery: 'confirming' | 'undelivered',
+      deliveryError?: string,
+    ) =>
       useChatStore
         .getState()
         .updateMessage(threadId, userMessageId, (message) =>
-          message.role === 'user' ? { ...message, delivery } : message,
+          message.role === 'user'
+            ? { ...message, delivery, deliveryError }
+            : message,
         );
     const acceptTurn = (accepted: AgentTurnAcceptance) => {
       if (result.accepted) return;
@@ -1415,7 +1420,11 @@ async function executePreparedAgentTurn(
           // Confirmed as never received: it stays where it is, marked for the
           // user to resend, and the queue waits for that decision.
           useChatStore.getState().setQueuePaused(threadId, true);
-          markDelivery('undelivered');
+          // A server error says more than that the network was at fault.
+          markDelivery(
+            'undelivered',
+            result.error instanceof ApiError ? result.error.message : undefined,
+          );
         }
         callbacks.onAcceptanceRejected?.();
       },
@@ -1503,9 +1512,13 @@ async function executePreparedAgentTurn(
             result.connectionLost =
               !(err instanceof ApiError) &&
               !(err instanceof AgentTurnFailedError);
+            // A failure the server reported before accepting the request is an
+            // answer: it did not take it. Only silence, or a 5xx that may come
+            // from something in between, leaves delivery in doubt.
             result.status = result.accepted
               ? 'failed'
-              : err instanceof ApiError && err.status < 500
+              : err instanceof AgentTurnFailedError ||
+                  (err instanceof ApiError && err.status < 500)
                 ? 'rejected'
                 : 'unknown';
             if (callbacks.queuedTurnId && isThreadBusyError(err)) {
@@ -1525,6 +1538,7 @@ async function executePreparedAgentTurn(
               role: 'status',
               status: 'error',
               detail: err.message,
+              runFailed: err instanceof AgentTurnFailedError,
             });
           },
           onComplete: () => {

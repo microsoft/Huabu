@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   historyMessageIds,
-  keepUnsentMessages,
+  keepLocalMessages,
   MAX_HISTORY_PAGES,
   trimHistoryPages,
 } from './chatHistoryCache';
@@ -264,7 +264,7 @@ describe('unsent messages across a history rebuild', () => {
       { id: 'live', role: 'user', content: 'Second' } as ChatMessage,
     ];
     const next = [...turn('t1', 'First'), ...turn('t2', 'Second')];
-    expect(ids(keepUnsentMessages(current, next))).toEqual([
+    expect(ids(keepLocalMessages(current, next))).toEqual([
       't1:0',
       't1:1',
       'a',
@@ -276,9 +276,9 @@ describe('unsent messages across a history rebuild', () => {
 
   it('puts one first when the turn before it is no longer loaded, and never twice', () => {
     const current = [...turn('old', 'Earlier'), ...undelivered('a')];
-    const rebuilt = keepUnsentMessages(current, turn('new', 'Later'));
+    const rebuilt = keepLocalMessages(current, turn('new', 'Later'));
     expect(ids(rebuilt)).toEqual(['a', 'new:0', 'new:1']);
-    expect(keepUnsentMessages(rebuilt, rebuilt)).toBe(rebuilt);
+    expect(keepLocalMessages(rebuilt, rebuilt)).toBe(rebuilt);
   });
 
   it('leaves a local message with an ordinary error to be replaced by history', () => {
@@ -288,7 +288,7 @@ describe('unsent messages across a history rebuild', () => {
       { id: 'live-status', role: 'status', status: 'error' },
     ];
     const next = [...turn('t1', 'First'), ...turn('t2', 'Second')];
-    expect(keepUnsentMessages(current, next)).toBe(next);
+    expect(keepLocalMessages(current, next)).toBe(next);
   });
 
   it('lets a newer turn stand in for a send still being confirmed', () => {
@@ -297,22 +297,64 @@ describe('unsent messages across a history rebuild', () => {
       { id: 'live', role: 'user', content: 'Second', delivery: 'confirming' },
     ];
     const received = [...turn('t1', 'First'), ...turn('t2', 'Second')];
-    expect(keepUnsentMessages(current, received)).toEqual(received);
+    expect(keepLocalMessages(current, received)).toEqual(received);
     // A newer turn saying something else is not this send.
     expect(
       ids(
-        keepUnsentMessages(current, [
+        keepLocalMessages(current, [
           ...turn('t1', 'First'),
           ...turn('t2', 'Something else'),
         ]),
       ),
     ).toEqual(['t1:0', 't1:1', 'live', 't2:0', 't2:1']);
     // Nothing newer in history: the send is still only local.
-    expect(ids(keepUnsentMessages(current, turn('t1', 'First')))).toEqual([
+    expect(ids(keepLocalMessages(current, turn('t1', 'First')))).toEqual([
       't1:0',
       't1:1',
       'live',
     ]);
+  });
+
+  it('keeps the reason the last run failed, which history does not record', () => {
+    const failed: ChatMessage[] = [
+      ...turn('t1', 'First'),
+      { id: 'live', role: 'user', content: 'Second' },
+      {
+        id: 'why',
+        role: 'status',
+        status: 'error',
+        detail: 'No provider',
+        runFailed: true,
+      },
+    ];
+    // History has the turn, with or without a partial answer, but no reason.
+    expect(
+      ids(
+        keepLocalMessages(failed, [
+          ...turn('t1', 'First'),
+          { id: 't2:0', historyTurnId: 't2', role: 'user', content: 'Second' },
+        ]),
+      ),
+    ).toEqual(['t1:0', 't1:1', 't2:0', 'why']);
+    const refreshed = [...turn('t1', 'First'), ...turn('t2', 'Second')];
+    const kept = keepLocalMessages(failed, refreshed);
+    expect(ids(kept)).toEqual(['t1:0', 't1:1', 't2:0', 't2:1', 'why']);
+    // Already there: not added twice.
+    expect(keepLocalMessages(kept, kept)).toBe(kept);
+    // A turn that is not the failed one ends history: the reason is stale.
+    expect(
+      keepLocalMessages(failed, [
+        ...turn('t1', 'First'),
+        ...turn('t2', 'Something else'),
+      ]),
+    ).toHaveLength(4);
+    // No longer the last row once the user has moved on.
+    expect(
+      keepLocalMessages(
+        [...failed, { id: 'again', role: 'user', content: 'Second' }],
+        refreshed,
+      ),
+    ).toBe(refreshed);
   });
 
   it('is listed where the transcript has it, not after the paged history', () => {

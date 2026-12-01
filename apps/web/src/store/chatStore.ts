@@ -13,7 +13,7 @@ import { getDefaultAgentBinding } from './acpProfilesStore';
 import {
   historyMessageIds,
   isProtectedHistoryMessage,
-  keepUnsentMessages,
+  keepLocalMessages,
   trimHistoryPages,
 } from './chatHistoryCache';
 import { preserveLoadedToolDetails } from './chatToolDetails';
@@ -605,7 +605,7 @@ export const useChatStore = create<ChatState>()(
             preservedPrefix.map((message) => message.id),
           );
           return patchThread(state, threadId, {
-            messages: keepUnsentMessages(
+            messages: keepLocalMessages(
               current,
               overlap >= 0
                 ? [...current.slice(0, overlap), ...messages]

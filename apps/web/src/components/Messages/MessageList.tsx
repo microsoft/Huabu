@@ -1027,7 +1027,7 @@ function VirtualMessageList({
             {message.delivery === 'undelivered' ? (
               <StatusMessage
                 status="error"
-                detail={t('chat.sendNotDelivered')}
+                detail={message.deliveryError ?? t('chat.sendNotDelivered')}
                 onRetry={onRetry && (() => onRetry(message))}
               />
             ) : null}

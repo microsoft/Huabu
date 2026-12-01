@@ -66,6 +66,8 @@ export type ChatMessage =
        * History has no turn for either, so a refresh keeps the message.
        */
       delivery?: 'confirming' | 'undelivered';
+      /** What the server said when it failed a send it then never received. */
+      deliveryError?: string;
       content: string;
       quotedComments?: QuotedComment[];
       inputKind?: AgentRequest['inputKind'];
@@ -116,6 +118,11 @@ export type ChatMessage =
       status: 'interrupted' | 'error';
       /** Stop confirmed no durable turn was accepted; no history is expected. */
       localOnly?: boolean;
+      /**
+       * The server reported that the run failed, and `detail` is its reason.
+       * History records the turn but not the reason, so a refresh keeps the row.
+       */
+      runFailed?: boolean;
       detail?: string;
     };
 
