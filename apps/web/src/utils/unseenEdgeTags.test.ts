@@ -74,15 +74,41 @@ describe('unseenPieces', () => {
 });
 
 describe('edgeTags', () => {
-  it('shows no tag for a piece with any of it in view', () => {
-    // The second node is out of view, but it is one piece with the first.
+  it('counts the nodes of a piece that are out of view, not the piece', () => {
+    // One piece of three: the first shows, the other two do not.
+    const [tag, ...rest] = edgeTags(
+      [node('in', 900, 300), node('out', 1100, 300), node('far', 1300, 300)],
+      viewport,
+      area,
+      config,
+    );
+    expect(rest).toEqual([]);
+    expect(tag.edge).toBe('right');
+    expect(tag.nodes.map((entry) => entry.id)).toEqual(['out', 'far']);
+  });
+
+  it('shows no tag while every node is in view', () => {
     const tags = edgeTags(
-      [node('in', 900, 300), node('out', 1100, 300)],
+      [node('a', 300, 300), node('b', 500, 300)],
       viewport,
       area,
       config,
     );
     expect(tags).toEqual([]);
+  });
+
+  it('points from each side at a piece that runs out of view on both', () => {
+    // A row across the view, 200..1000: its ends are out of view.
+    const row = [-100, 100, 300, 500, 700, 900, 1100].map((x) =>
+      node(`n${x}`, x, 300),
+    );
+    const tags = edgeTags(row, viewport, area, config);
+    expect(
+      tags.map((tag) => [tag.edge, tag.nodes.map((entry) => entry.id)]).sort(),
+    ).toEqual([
+      ['left', ['n-100', 'n100']],
+      ['right', ['n1100']],
+    ]);
   });
 
   it('counts a node under a side panel as out of view', () => {
