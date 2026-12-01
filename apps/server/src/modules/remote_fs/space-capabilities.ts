@@ -90,7 +90,7 @@ const PLACING_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 const PLACEMENT_RESULT =
-  'The response also carries `overlaps` when a node this request created, moved, resized, reparented or rewrote now covers a sibling.';
+  'The response also carries `overlaps` when a node this request created, moved, resized, reparented or rewrote now covers a sibling. Where no page measured a node whose height follows its content, it names what became of it: `estimated` (a Text or Question sized by estimate until a page measures it), `fixedHeight` (a new `height: "auto"` Note given the default fixed height), `unmeasured` (stored height is stale; re-query later).';
 
 const COMMAND_EXAMPLES: Record<
   (typeof AGENT_CANVAS_COMMAND_TYPES)[number],
