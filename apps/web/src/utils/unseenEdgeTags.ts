@@ -71,11 +71,11 @@ export interface Span {
 
 export type TagEdge = 'left' | 'right' | 'top' | 'bottom';
 
-/** One tag: the piece it points at and where it sits. */
+/** One tag: the nodes it points at and where it sits. */
 export interface EdgeTag {
-  /** Stable while the piece keeps its first node. */
+  /** Stable while its first node stays out of view on the same side. */
   key: string;
-  /** The piece's nodes, in reading order. */
+  /** The nodes of one piece that are out of view on one side, in reading order. */
   nodes: MarkedNode[];
   /** What the tag is about: `done` for content an Agent made or changed. */
   attention: AttentionKind;
@@ -149,11 +149,11 @@ function spread(values: number[], step: number, max: number): number[] {
 }
 
 /**
- * The tags to show: one for each piece that lies wholly outside the visible
- * canvas, at most `config.maxTags` of them: first what waits for the person,
- * then what failed, then the rest, the nearest first within each. A piece
- * whose edge has no room left for a tag gets none, and the next one is
- * tried in its place.
+ * The tags to show: one for the nodes of each piece that lie outside the
+ * visible canvas on one side, at most `config.maxTags` of them: first what
+ * waits for the person, then what failed, then the rest, the nearest first
+ * within each. Nodes whose edge has no room left for a tag get none, and
+ * the next ones are tried in their place.
  *
  * @param pieces What {@link unseenPieces} made of the nodes. Grouping does
  *   not depend on the view, so it is not done again as the view moves.
@@ -245,16 +245,54 @@ export function edgeTags(
     height: rect.height * viewport.zoom,
   });
 
+  /**
+   * How far along the line from the middle of the view to a point each pair
+   * of edges is reached, and so which edge the line leaves by.
+   */
+  const leave = (dx: number, dy: number) => {
+    const untilSide = dx === 0 ? Infinity : (right - left) / 2 / Math.abs(dx);
+    const untilEnd = dy === 0 ? Infinity : (bottom - top) / 2 / Math.abs(dy);
+    const edge: TagEdge =
+      untilSide <= untilEnd
+        ? dx > 0
+          ? 'right'
+          : 'left'
+        : dy > 0
+          ? 'bottom'
+          : 'top';
+    return { edge, untilSide, untilEnd };
+  };
+
+  // What a tag counts is what cannot be seen. Each node is in view or not
+  // by itself: a piece with one node showing still has the rest of it out
+  // of view, and saying nothing of them until the last one leaves makes the
+  // number jump from none to all. The nodes of a piece that are out of view
+  // on different sides are pointed at from each side.
   const away = pieces.flatMap((piece) => {
-    const rects = piece.map((node) => onScreen(node.rect));
-    // A piece with any of it in view already shows its marks.
-    if (rects.some((rect) => intersects(rect, area))) return [];
-    const bounds = union(rects);
-    const distance = Math.hypot(
-      Math.max(bounds.x - centreX, 0, centreX - (bounds.x + bounds.width)),
-      Math.max(bounds.y - centreY, 0, centreY - (bounds.y + bounds.height)),
-    );
-    return [{ piece, bounds, distance, attention: about(piece[0]) }];
+    const sides = new Map<TagEdge, { node: MarkedNode; rect: Rect }[]>();
+    for (const node of piece) {
+      const rect = onScreen(node.rect);
+      if (intersects(rect, area)) continue;
+      const { edge } = leave(
+        rect.x + rect.width / 2 - centreX,
+        rect.y + rect.height / 2 - centreY,
+      );
+      sides.set(edge, [...(sides.get(edge) ?? []), { node, rect }]);
+    }
+    return [...sides].map(([edge, hidden]) => {
+      const bounds = union(hidden.map((entry) => entry.rect));
+      const distance = Math.hypot(
+        Math.max(bounds.x - centreX, 0, centreX - (bounds.x + bounds.width)),
+        Math.max(bounds.y - centreY, 0, centreY - (bounds.y + bounds.height)),
+      );
+      return {
+        piece: hidden.map((entry) => entry.node),
+        edge,
+        bounds,
+        distance,
+        attention: about(piece[0]),
+      };
+    });
   });
   away.sort(
     (a, b) =>
@@ -263,23 +301,16 @@ export function edgeTags(
   );
 
   const tags: EdgeTag[] = [];
-  for (const { piece, bounds, attention } of away) {
+  for (const { piece, edge, bounds, attention } of away) {
     if (tags.length >= config.maxTags) break;
     const dx = bounds.x + bounds.width / 2 - centreX;
     const dy = bounds.y + bounds.height / 2 - centreY;
-    // How far along the line to the piece each pair of edges is reached.
-    const untilSide = dx === 0 ? Infinity : (right - left) / 2 / Math.abs(dx);
-    const untilEnd = dy === 0 ? Infinity : (bottom - top) / 2 / Math.abs(dy);
-    const sideways = untilSide <= untilEnd;
-    const reach = Math.min(untilSide, untilEnd, 1);
-    const edge: TagEdge = sideways
-      ? dx > 0
-        ? 'right'
-        : 'left'
-      : dy > 0
-        ? 'bottom'
-        : 'top';
-    const wanted = sideways ? centreY + dy * reach : centreX + dx * reach;
+    // Where the line to the nodes crosses the edge they lie beyond.
+    const { untilSide, untilEnd } = leave(dx, dy);
+    const sideways = edge === 'left' || edge === 'right';
+    const wanted = sideways
+      ? centreY + dy * Math.min(untilSide, 1)
+      : centreX + dx * Math.min(untilEnd, 1);
     const stretch = settle(edge, wanted);
     if (!stretch) continue;
     const at = clamp(wanted, stretch.from, stretch.to);
