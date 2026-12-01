@@ -190,9 +190,14 @@ function isSettledWithoutUs(
   if (!node) return true;
   if (awaited.field === 'autoHeight' && resolveHeightMode(node) !== 'auto')
     return true;
-  const measuredFor = hintOf(node, awaited.field)?.measuredFor;
+  // A provisional measurement settles nothing: the node is still changing
+  // (an image decoding), under whichever key it was taken.
+  const hint = hintOf(node, awaited.field);
+  const measuredFor = hint?.measuredFor;
   return (
     typeof measuredFor === 'string' &&
+    hint?.provisional !== true &&
+    measuredFor !== awaited.key &&
     measuredFor !== awaited.storedKey &&
     !measuredFor.startsWith('estimate:')
   );

@@ -106,7 +106,11 @@ async function versionOf(): Promise<number> {
 }
 
 /** What a page that shows the Space does once it has laid a Note out. */
-async function measure(nodeId: string, intrinsicHeight: number) {
+async function measure(
+  nodeId: string,
+  intrinsicHeight: number,
+  extra: { provisional?: boolean } = {},
+) {
   const handle = space(CANVAS);
   const canvas = await handle.read();
   const stored = (canvas?.state.nodes as CanvasNode[]).filter(
@@ -127,6 +131,7 @@ async function measure(nodeId: string, intrinsicHeight: number) {
             nodeId: nodeId as CanvasNodeId,
             intrinsicHeight,
             measuredFor: autoHeightKey(node),
+            ...extra,
           },
         ],
       },
@@ -414,6 +419,43 @@ describe('placement report and content-driven heights', () => {
       expect(response.unmeasured).toBeUndefined();
       expect((await storedNode(nodeId)).style).toMatchObject({ height: 520 });
       expect(response.results[0]?.nodes?.[0]).toMatchObject({ height: 520 });
+    } finally {
+      leave();
+    }
+  });
+
+  it('keeps waiting through a provisional measurement', async () => {
+    await executeOnServer({
+      canvasId: CANVAS,
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-plan' as CanvasNodeId,
+              nodeType: 'note',
+              data: { label: 'Plan', content: '# Plan' },
+              position: { x: 0, y: 0 },
+              size: { width: 400, height: 'auto' },
+            },
+          ],
+        },
+      ],
+      originator: { source: 'agent' },
+    });
+    // What a page reports while an image in the Note is still decoding.
+    await measure('node-plan', 120, { provisional: true });
+    const leave = subscribeCanvasUpdates(CANVAS, () => {}, { page: true });
+    try {
+      const started = Date.now();
+      const report = await placementReport(CANVAS, ['node-plan'], {
+        waitMs: 80,
+        pollMs: 10,
+        createdNodeIds: ['node-plan'],
+      });
+
+      expect(Date.now() - started).toBeGreaterThanOrEqual(70);
+      expect(report).toEqual({ fixedHeight: ['node-plan'] });
     } finally {
       leave();
     }
