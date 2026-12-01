@@ -9,6 +9,9 @@ export {
 } from './autoLayout/layoutOrder.js';
 export {
   withMasonryLayoutOrder,
+  planStructuredDrag,
+  getGridDragGroup,
+  gridDragRequests,
   describeFrameLayout,
 } from './autoLayout/gridLayout.js';
 
@@ -186,6 +189,8 @@ export {
   type StructuredDropTarget,
   type StructuredDropZone,
   type StructuredDropRequest,
+  type StructuredDrag,
+  type StructuredDragPlan,
   type StructuredDropAssignment,
   type StructuredDropContext,
   type StructuredDropContextRect,
@@ -322,6 +327,8 @@ export {
   fitFrameToChildren,
   fitFrames,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
   getFrameSizing,
   moveNodeOutOfFrame,
 } from './frame/index.js';
