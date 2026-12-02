@@ -20,6 +20,7 @@ export {
   createAbsolutePositionGetter,
   getAbsolutePosition,
   getDescendantIds,
+  getDescendantIdsOf,
   indexById,
   normalizeTreeOrder,
 } from '../container/tree.js';

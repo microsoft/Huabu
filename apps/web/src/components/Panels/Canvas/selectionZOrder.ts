@@ -3,7 +3,7 @@
 
 import {
   assignNodeZIndices,
-  getDescendantIds,
+  getDescendantIdsOf,
 } from '@huabu/shared/canvas-engine';
 
 import type { CanvasTool } from './canvasInputPolicy';
@@ -21,27 +21,38 @@ export function canvasNodeZOrder(
   });
 }
 
-/** Presentation-only elevation over assignNodeZIndices; never reorder source nodes. */
+/**
+ * Presentation-only elevation over assignNodeZIndices; never reorder source
+ * nodes. What is raised above everything else, each with its descendants:
+ *
+ * - while nodes are being dragged, every dragged node. They are on their way
+ *   somewhere, often into a Frame that stands above them, and have to stay
+ *   visible over it until the release gives them their place;
+ * - otherwise the sole selected node. Several selected nodes at rest keep
+ *   their own layers.
+ */
 export function selectionZOrder(
   nodes: NestableNode[],
   baseZ: ReadonlyMap<string, number>,
   options: { elevateSelectedNode?: boolean } = {},
 ): ReadonlyMap<string, number> {
   if (options.elevateSelectedNode === false) return baseZ;
-  let selected: NestableNode | undefined;
-  for (const node of nodes) {
-    if (!node.selected) continue;
-    if (selected) return baseZ;
-    selected = node;
+  const raised = nodes.filter((node) => node.dragging);
+  if (raised.length === 0) {
+    const selected = nodes.filter((node) => node.selected);
+    if (selected.length !== 1) return baseZ;
+    raised.push(selected[0]);
   }
-  if (!selected) return baseZ;
 
   // Use the same normalized forest as the canonical container helpers.
-  // A Frame's descendants must stay above its raised background. Selecting
-  // a child raises only that subtree, never its ancestors or sibling branches.
+  // A Frame's descendants must stay above its raised background. Raising a
+  // child raises only that subtree, never its ancestors or sibling branches.
+  // One offset for all of them keeps the raised nodes in their own order.
+  // One pass over the scene for all of them: this runs on every drag tick.
+  const raisedIds = raised.map((node) => node.id);
   const elevatedIds = new Set([
-    selected.id,
-    ...getDescendantIds(nodes, selected.id),
+    ...raisedIds,
+    ...getDescendantIdsOf(nodes, raisedIds),
   ]);
   let offset = 0;
   for (const z of baseZ.values()) offset = Math.max(offset, z + 1);
