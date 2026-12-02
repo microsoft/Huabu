@@ -427,7 +427,7 @@ async function readPlacement(
   if (!canvas) return NO_PLACEMENT;
   const placed = new Set(placedNodeIds);
 
-  let awaited = await awaitedMeasurements(canvasId, nodesOf(canvas), placed);
+  const awaited = await awaitedMeasurements(canvasId, nodesOf(canvas), placed);
   // A node that already holds an estimate of what it shows now is not waited
   // for. A page reports a box when rendering the node changes its size, and
   // an estimate that matches what the page renders changes nothing: the
@@ -455,8 +455,11 @@ async function readPlacement(
       );
     }
   }
-  awaited = [...alreadyEstimated, ...waitedFor];
 
+  // Every node that lacked a measurement goes to settling, not only those
+  // still being polled for. Leaving the poll says a measurement arrived; it
+  // does not say the measurement describes the node as it is by now, and
+  // settling is where that is checked, under the write lock.
   const settled = await settleHeights(canvasId, awaited, options);
   // Settling read the Space again and may have written to it.
   if (awaited.length > 0) {
