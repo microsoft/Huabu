@@ -428,25 +428,34 @@ async function readPlacement(
   const placed = new Set(placedNodeIds);
 
   let awaited = await awaitedMeasurements(canvasId, nodesOf(canvas), placed);
+  // A node that already holds an estimate of what it shows now is not waited
+  // for. A page reports a box when rendering the node changes its size, and
+  // an estimate that matches what the page renders changes nothing: the
+  // measurement the wait would be for never comes.
+  const alreadyEstimated = awaited.filter(
+    (entry) => entry.storedKey === `estimate:${entry.key}`,
+  );
+  let waitedFor = awaited.filter((entry) => !alreadyEstimated.includes(entry));
   if (
     options.wait !== false &&
-    awaited.length > 0 &&
+    waitedFor.length > 0 &&
     hasCanvasPages(canvasId)
   ) {
     const pollMs = options.pollMs ?? PLACEMENT_MEASURE_POLL_MS;
     const deadline =
-      Date.now() + (options.waitMs ?? placementMeasureWaitMs(awaited.length));
-    while (awaited.length > 0 && Date.now() < deadline) {
+      Date.now() + (options.waitMs ?? placementMeasureWaitMs(waitedFor.length));
+    while (waitedFor.length > 0 && Date.now() < deadline) {
       await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       const next = await handle.read();
       if (!next) return NO_PLACEMENT;
       canvas = next;
       const byId = new Map(nodesOf(canvas).map((node) => [node.id, node]));
-      awaited = awaited.filter(
+      waitedFor = waitedFor.filter(
         (entry) => !isSettledWithoutUs(byId.get(entry.nodeId), entry),
       );
     }
   }
+  awaited = [...alreadyEstimated, ...waitedFor];
 
   const settled = await settleHeights(canvasId, awaited, options);
   // Settling read the Space again and may have written to it.

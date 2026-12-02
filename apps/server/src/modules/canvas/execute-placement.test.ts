@@ -718,6 +718,28 @@ describe('placement report and Text nodes no page measured', () => {
     expect(getLayoutNodeSize(await storedNode(nodeId)).h).toBe(92);
   });
 
+  it('does not wait for a page to measure a Text it already estimated', async () => {
+    const { nodeId } = await createText({ x: 0, y: 0 });
+    // A page that renders the Text at the estimated size reports nothing.
+    const leave = subscribeCanvasUpdates(CANVAS, () => {}, { page: true });
+    try {
+      const started = Date.now();
+      const moved = await executeRfsCommands(CANVAS, {
+        commands: [
+          {
+            type: 'SET_NODE_GEOMETRY',
+            items: [{ nodeId, position: { x: 900, y: 0 } }],
+          },
+        ],
+      });
+
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(moved.estimated).toEqual([nodeId]);
+    } finally {
+      leave();
+    }
+  });
+
   it('reports an earlier estimate on a repeat without writing again', async () => {
     const { nodeId } = await createText({ x: 0, y: 0 });
     const version = await versionOf();
