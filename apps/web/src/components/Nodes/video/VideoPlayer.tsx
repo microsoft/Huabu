@@ -23,6 +23,21 @@ function NativeVideo({
   onPlaybackError?: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  // This effect owns the source, and runs before playback starts below. A
+  // detached element keeps its download open until it is collected, and
+  // streams left open can stall every other request on the connection, so
+  // removal drops the source and reloads, which ends the fetch now; unlike an
+  // empty `src`, that raises no error event. Setting it here rather than in
+  // JSX gives it back when StrictMode replays the effect on the same element.
+  useLayoutEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    video.src = src;
+    return () => {
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [src]);
   useLayoutEffect(() => {
     const video = ref.current;
     let disposed = false;
@@ -38,21 +53,9 @@ function NativeVideo({
       video?.pause();
     };
   }, [startPlayback, onPlaybackError]);
-  useLayoutEffect(() => {
-    const video = ref.current;
-    // A detached element keeps its download open until it is collected, and
-    // streams left open can stall every other request on the connection.
-    // Dropping the source and reloading ends the fetch now; unlike an empty
-    // `src`, it raises no error event.
-    return () => {
-      video?.removeAttribute('src');
-      video?.load();
-    };
-  }, []);
   return (
     <video
       ref={ref}
-      src={src}
       poster={poster}
       aria-label={title}
       controls
