@@ -9,6 +9,7 @@ import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
 import { TextArea } from '@/components/Common/TextArea';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
+import { formatShortcut } from '@/utils/platform';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
 import type { ReactNode } from 'react';
@@ -21,6 +22,7 @@ export type FragmentCommentSelection = Pick<
 interface FragmentCommentPopoverProps {
   selection: FragmentCommentSelection;
   onAdd: (comment: string) => void;
+  onSend?: (comment: string) => void;
   onDismiss: () => void;
   children?: ReactNode;
   addDisabled?: boolean;
@@ -29,6 +31,7 @@ interface FragmentCommentPopoverProps {
 export function FragmentCommentPopover({
   selection,
   onAdd,
+  onSend,
   onDismiss,
   children,
   addDisabled = false,
@@ -37,6 +40,12 @@ export function FragmentCommentPopover({
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
+  const addLabel = t('messages.addCommentToInput');
+  const submitTitle = onSend
+    ? t('messages.addCommentToInputShortcutHint', {
+        shortcut: formatShortcut('Ctrl/Cmd+Enter'),
+      })
+    : addLabel;
 
   return (
     <Popover
@@ -81,6 +90,17 @@ export function FragmentCommentPopover({
                 event.preventDefault();
                 return;
               }
+              if (
+                (event.ctrlKey || event.metaKey) &&
+                !event.altKey &&
+                !event.shiftKey
+              ) {
+                event.preventDefault();
+                if (comment.trim() && !addDisabled) {
+                  (onSend ?? onAdd)(comment);
+                }
+                return;
+              }
               if (event.shiftKey) return;
               event.preventDefault();
               event.currentTarget.form?.requestSubmit();
@@ -92,9 +112,23 @@ export function FragmentCommentPopover({
             shape="pill"
             iconOnly
             type="submit"
-            title={t('messages.addCommentToInput')}
+            aria-label={addLabel}
+            title={submitTitle}
             tooltipWrapperClassName="absolute right-1 bottom-1"
             disabled={!comment.trim() || addDisabled}
+            onClick={(event) => {
+              if (
+                onSend &&
+                (event.ctrlKey || event.metaKey) &&
+                !event.altKey &&
+                !event.shiftKey
+              ) {
+                event.preventDefault();
+                if (comment.trim() && !addDisabled) {
+                  onSend(comment);
+                }
+              }
+            }}
           >
             <ArrowUp aria-hidden="true" />
           </Button>
