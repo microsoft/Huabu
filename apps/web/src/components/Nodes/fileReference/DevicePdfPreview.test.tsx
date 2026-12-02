@@ -9,12 +9,17 @@ import { DevicePdfLoadError } from '@/api/device-files';
 import { clearDeviceFileCache } from '@/api/deviceFileCache';
 import { RetainedPreviewTabScope } from '@/components/Nodes/pdf/browserPdfViewer';
 import { PreviewSearchBody } from '@/components/Panels/ExpandedNodePanel/PreviewSearchBody';
+import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
+import { useChatStore } from '@/store/chatStore';
+import { useCommentDestinationMemory } from '@/store/commentDestinationMemory';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
 import type * as DeviceFilesApi from '@/api/device-files';
+import type * as PreviewWorkspaceActionsModule from '@/store/previewWorkspace/actions';
 import type * as NodeDownloadModule from '@/utils/io/nodeDownload';
 import type * as ReactI18next from 'react-i18next';
 
@@ -63,7 +68,8 @@ vi.mock('@/utils/io/nodeDownload', async (original) => ({
   triggerBlobDownload: mocks.triggerDownload,
 }));
 
-vi.mock('@/store/previewWorkspace/actions', () => ({
+vi.mock('@/store/previewWorkspace/actions', async (original) => ({
+  ...(await original<typeof PreviewWorkspaceActionsModule>()),
   openFileReference: mocks.openFileReference,
   closePreviewFile: mocks.closePreviewFile,
 }));
@@ -76,6 +82,15 @@ vi.mock('@/components/Nodes/pdf/pdfWorker', () => ({
   PDF_DOCUMENT_OPTIONS: {},
 }));
 
+vi.mock('@/api/acp', () => ({
+  listAcpProfiles: vi.fn().mockResolvedValue({
+    profiles: [],
+    selectableProfileIds: [],
+    agentlet: null,
+    agentDefaults: null,
+  }),
+}));
+
 vi.mock('react-pdf', () => ({
   Document: (props: MockDocumentProps) => {
     mocks.documentProps = props;
@@ -86,7 +101,11 @@ vi.mock('react-pdf', () => ({
       pageNumber: props.pageNumber,
       pageWidth: props.width,
     });
-    return <div data-testid={`pdf-page-${props.pageNumber}`} />;
+    return (
+      <div data-testid={`pdf-page-${props.pageNumber}`}>
+        Theorem {props.pageNumber}: Scaled Dot-Product Attention
+      </div>
+    );
   },
   pdfjs: { GlobalWorkerOptions: { workerSrc: '' } },
 }));
@@ -832,5 +851,226 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       usePreviewSearchStore.getState().close();
       Reflect.deleteProperty(window.navigator, 'pdfViewerEnabled');
     }
+  });
+
+  it('stages selection comments for both node-free and fileReference PDF previews, and gates write-only actions in read-only Spaces', async () => {
+    const contentVersion = 'd'.repeat(64);
+    mocks.loadPdf.mockResolvedValue({
+      bytes: samplePdfBytes,
+      size: samplePdfBytes.length,
+      contentVersion,
+      path: '/papers/commentable.pdf',
+    });
+
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-pdf-comments',
+      isSyncing: false,
+    });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      isLoading: false,
+      pendingForkThreadIds: {},
+      canvasAccess: { canvasId: 'space-1', write: true, manage: true },
+      nodes: [
+        {
+          id: 'node-q1',
+          type: 'question',
+          position: { x: 0, y: 0 },
+          data: { label: 'PDF Review Thread', threadId: 'thread-q1' },
+        },
+      ],
+    });
+    useChatStore.setState({ threadsById: {}, threadMap: {} });
+    useAcpProfilesStore.setState({
+      loaded: true,
+      error: null,
+      profiles: [],
+      selectableProfileIds: [],
+      agentDefaults: null,
+      defaultsError: null,
+      recentConversationProfileId: null,
+    });
+    useCommentDestinationMemory.setState({
+      lastComment: {
+        kind: 'agent',
+        destination: { nodeId: 'node-q1', threadId: 'thread-q1' },
+      },
+    });
+
+    const selectFirstPageText = async () => {
+      const pageEl = host.querySelector<HTMLElement>(
+        '[data-pdf-page-index="0"]',
+      );
+      const textHost = host.querySelector<HTMLElement>(
+        '[data-testid="pdf-page-1"]',
+      );
+      const textNode = textHost?.firstChild;
+      if (!pageEl || !textNode) throw new Error('Missing PDF page text node');
+      pageEl.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+      const range = document.createRange();
+      range.selectNodeContents(textNode);
+      range.getClientRects = () =>
+        [new DOMRect(40, 80, 220, 20)] as unknown as DOMRectList;
+      range.getBoundingClientRect = () => new DOMRect(40, 80, 220, 20);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      const viewport = host.querySelector<HTMLElement>(
+        '[data-pdf-scroll-viewport]',
+      );
+      await act(async () => {
+        viewport?.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+      });
+    };
+
+    const reference = {
+      agentletId: 'dev-linux',
+      path: '/papers/commentable.pdf',
+      deviceName: 'Workstation',
+    };
+
+    // 1. Node-free PDF preview (opened from File Explorer): stages without nodeId.
+    await act(async () => {
+      root.render(<FileReferencePreview data={{ fileReference: reference }} />);
+    });
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-testid="pdf-document"]')).not.toBeNull(),
+    );
+    await act(async () => {
+      mocks.documentProps?.onLoadSuccess?.({ numPages: 2 });
+    });
+
+    expect(
+      host.querySelector('button[aria-label="node.selectAreaToCapture"]'),
+    ).not.toBeNull();
+    await selectFirstPageText();
+
+    expect(host.querySelector('[data-pdf-text-drag]')).not.toBeNull();
+    expect(
+      document.body.querySelector('button[aria-label="node.highlightText"]'),
+    ).toBeNull();
+    const copyButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.copy"]',
+    );
+    const saveNoteButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.addAsNote"]',
+    );
+    const commentButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.commentSelection"]',
+    );
+    expect(copyButton).not.toBeNull();
+    expect(saveNoteButton?.disabled).toBe(false);
+    expect(commentButton).not.toBeNull();
+
+    await act(async () => {
+      commentButton?.click();
+    });
+    expect(document.body.textContent).toContain(
+      'messages.commentCapturedFile · /papers/commentable.pdf',
+    );
+    const textarea =
+      document.body.querySelector<HTMLTextAreaElement>('textarea');
+    expect(textarea).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set;
+      setter?.call(textarea, 'Verify scaling');
+      textarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const confirmButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.addCommentToInput"]',
+    );
+    expect(confirmButton?.disabled).toBe(false);
+    await act(async () => {
+      confirmButton?.click();
+    });
+
+    const stagedNodeFree =
+      useChatStore.getState().threadsById['thread-q1']?.pendingQuotedComments;
+    expect(stagedNodeFree).toHaveLength(1);
+    expect(stagedNodeFree?.[0]).toMatchObject({
+      quote: 'Theorem',
+      comment: 'Verify scaling',
+      source: {
+        kind: 'file-reference',
+        canvasId: 'space-1',
+        agentletId: 'dev-linux',
+        path: '/papers/commentable.pdf',
+        contentVersion,
+        pages: [1],
+      },
+    });
+    expect(
+      (stagedNodeFree?.[0]?.source as { nodeId?: string } | undefined)?.nodeId,
+    ).toBeUndefined();
+
+    // 2. Backed by a fileReference node in a read-only Space: stages with nodeId while gating write actions.
+    useCanvasStore.setState({
+      canvasAccess: { canvasId: 'space-1', write: false, manage: false },
+    });
+    await act(async () => {
+      root.render(
+        <FileReferencePreview
+          id="node-file-pdf"
+          data={{ fileReference: reference }}
+        />,
+      );
+    });
+    await act(async () => {
+      mocks.documentProps?.onLoadSuccess?.({ numPages: 2 });
+    });
+
+    expect(
+      host.querySelector('button[aria-label="node.selectAreaToCapture"]'),
+    ).toBeNull();
+    await selectFirstPageText();
+    expect(
+      host.querySelector('[data-pdf-text-selection-outline]'),
+    ).not.toBeNull();
+    expect(host.querySelector('[data-pdf-text-drag]')).toBeNull();
+    expect(
+      document.body.querySelector<HTMLButtonElement>(
+        'button[aria-label="messages.addAsNote"]',
+      )?.disabled,
+    ).toBe(true);
+
+    const nodeCommentButton = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.commentSelection"]',
+    );
+    await act(async () => {
+      nodeCommentButton?.click();
+    });
+    const nodeTextarea =
+      document.body.querySelector<HTMLTextAreaElement>('textarea');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set;
+      setter?.call(nodeTextarea, 'Check node-backed PDF');
+      nodeTextarea?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const nodeConfirm = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="messages.addCommentToInput"]',
+    );
+    await act(async () => {
+      nodeConfirm?.click();
+    });
+
+    const stagedWithNode =
+      useChatStore.getState().threadsById['thread-q1']?.pendingQuotedComments;
+    expect(stagedWithNode).toHaveLength(2);
+    expect(stagedWithNode?.[1]?.source).toEqual({
+      kind: 'file-reference',
+      canvasId: 'space-1',
+      nodeId: 'node-file-pdf',
+      agentletId: 'dev-linux',
+      path: '/papers/commentable.pdf',
+      contentVersion,
+      pages: [1],
+    });
+    window.getSelection()?.removeAllRanges();
   });
 });

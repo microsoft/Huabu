@@ -259,6 +259,31 @@ describe('conversationInOtherGroup', () => {
     ).toEqual({ tabId: 'question', threadId: 'thread-question' });
   });
 
+  it('resolves a conversation tab visible beside a node-free device file target', () => {
+    const fileTarget = {
+      kind: 'file' as const,
+      canvasId: CANVAS,
+      agentletId: 'dev-1',
+      path: '/papers/spec.pdf',
+    };
+    const source = open(emptyWorkspace(), fileTarget, 'file-pdf').workspace;
+    const workspace = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'agent-1',
+        threadId: 'thread-agent-1',
+      },
+      'conv',
+      { openToSide: true },
+    ).workspace;
+
+    expect(
+      conversationInOtherGroup(workspace, fileTarget, () => undefined),
+    ).toEqual({ tabId: 'conv', threadId: 'thread-agent-1' });
+  });
+
   it('returns null in a single group or when the other target is not Chat', () => {
     const single = open(emptyWorkspace(), node('pdf'), 'pdf').workspace;
     const split = open(single, node('note'), 'note', {

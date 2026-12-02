@@ -58,23 +58,25 @@ export function TextSelectionToolbar({
         onPointerDown={onBegin}
         onKeyDown={onBegin}
       >
-        <FloatingToolbar
-          className={cn(
-            'canvas-context-toolbar',
-            editingComment && 'invisible',
-          )}
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          {children}
-          {quote.quote && onSaveAsNote ? (
-            <FragmentSelectionActions
-              onCopy={() => copyToClipboard(quote.quote)}
-              onCopied={onDismiss}
-              onSaveAsNote={onSaveAsNote}
-              saveAsNoteDisabled={saveAsNoteDisabled}
-            />
-          ) : null}
-        </FloatingToolbar>
+        {children || (quote.quote && onSaveAsNote) ? (
+          <FloatingToolbar
+            className={cn(
+              'canvas-context-toolbar',
+              editingComment && 'invisible',
+            )}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {children}
+            {quote.quote && onSaveAsNote ? (
+              <FragmentSelectionActions
+                onCopy={() => copyToClipboard(quote.quote)}
+                onCopied={onDismiss}
+                onSaveAsNote={onSaveAsNote}
+                saveAsNoteDisabled={saveAsNoteDisabled}
+              />
+            ) : null}
+          </FloatingToolbar>
+        ) : null}
         {quote.quote ? (
           <FloatingToolbar
             className={cn(
