@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activateTab,
   activeTabOfGroup,
+  closeMovedNodeTabs,
   closeTab,
   closeTabs,
   closeEmptyGroup,
@@ -817,5 +818,79 @@ describe('device file targets', () => {
   it('rejects a file target whose path is not absolute', () => {
     expect(normalizePreviewTarget(file)).toEqual(file);
     expect(normalizePreviewTarget({ ...file, path: 'a.txt' })).toBeNull();
+  });
+});
+
+describe('closeMovedNodeTabs', () => {
+  it('closes moved source node and conversation tabs across split groups while preserving unrelated targets', () => {
+    let ws = open(
+      emptyWorkspace(),
+      node('moved-note'),
+      't-moved-note',
+    ).workspace;
+    ws = open(ws, node('kept-note'), 't-kept-note').workspace;
+    ws = open(ws, chat('thread-chat'), 't-chat').workspace;
+    ws = open(
+      ws,
+      { kind: 'url', canvasId: CANVAS, url: 'https://example.com/' },
+      't-url',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'file',
+        canvasId: CANVAS,
+        agentletId: 'device',
+        path: '/root/a.txt',
+      },
+      't-file',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'conversation',
+        canvasId: 'third-space',
+        nodeId: 'moved-question',
+        threadId: 'thread-remote',
+      },
+      't-remote-conv',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'moved-question',
+        threadId: 'thread-moved',
+      },
+      't-moved-conv',
+      { openToSide: true },
+      'g2',
+    ).workspace;
+    ws = activateTab(ws, 't-moved-note');
+
+    const closed = closeMovedNodeTabs(
+      ws,
+      CANVAS,
+      new Set(['moved-note', 'moved-question']),
+    );
+
+    expect(closed.groups).toHaveLength(1);
+    expect(closed.groups[0].id).toBe('g1');
+    expect(closed.groups[0].tabIds).toEqual([
+      't-kept-note',
+      't-chat',
+      't-url',
+      't-file',
+      't-remote-conv',
+    ]);
+    expect(closed.groups[0].activeTabId).toBe('t-kept-note');
+  });
+
+  it('returns the original workspace reference when nothing matches', () => {
+    const ws = open(emptyWorkspace(), node('kept'), 't1').workspace;
+    expect(closeMovedNodeTabs(ws, CANVAS, new Set(['missing']))).toBe(ws);
+    expect(closeMovedNodeTabs(ws, '', new Set(['kept']))).toBe(ws);
+    expect(closeMovedNodeTabs(ws, CANVAS, new Set())).toBe(ws);
   });
 });

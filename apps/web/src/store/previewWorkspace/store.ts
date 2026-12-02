@@ -22,6 +22,7 @@ import { usePreviewSearchStore } from '../previewSearchStore';
 import { findObservedConversation } from '../remoteConversationOwner';
 import {
   activateTab,
+  closeMovedNodeTabs,
   closeTab,
   closeTabs,
   closeEmptyGroup,
@@ -58,6 +59,61 @@ export type LegacyChatSeed = {
 };
 
 export type BeforePreviewTabRemoved = (tabId: string) => void;
+
+const pendingMovedNodesByCanvas = new Map<string, Map<string, number>>();
+
+function trackPendingMovedNodes(
+  canvasId: string,
+  nodeIds: Iterable<string>,
+): () => void {
+  const ids = Array.from(new Set(nodeIds)).filter(Boolean);
+  if (!canvasId || ids.length === 0) return () => {};
+  let counts = pendingMovedNodesByCanvas.get(canvasId);
+  if (!counts) {
+    counts = new Map();
+    pendingMovedNodesByCanvas.set(canvasId, counts);
+  }
+  for (const id of ids) {
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const current = pendingMovedNodesByCanvas.get(canvasId);
+    if (!current) return;
+    for (const id of ids) {
+      const next = (current.get(id) ?? 0) - 1;
+      if (next > 0) current.set(id, next);
+      else current.delete(id);
+    }
+    if (current.size === 0) pendingMovedNodesByCanvas.delete(canvasId);
+  };
+}
+
+function isNodeMovePending(canvasId: string, nodeId: string): boolean {
+  return (pendingMovedNodesByCanvas.get(canvasId)?.get(nodeId) ?? 0) > 0;
+}
+
+function collapseIfWorkspaceEmptied(
+  previousWorkspace: CanvasPreviewWorkspace,
+  nextWorkspace: CanvasPreviewWorkspace,
+  canvasId: string,
+  flush: () => void,
+): void {
+  if (
+    Object.keys(previousWorkspace.tabs).length === 0 ||
+    Object.keys(nextWorkspace.tabs).length > 0
+  ) {
+    return;
+  }
+  const panel = usePanelStore.getState();
+  const wasCollapsed = panel.isRightCollapsed;
+  panel.setRightCollapsed(true);
+  if (wasCollapsed && canvasId && readWorkspace(canvasId) !== null) {
+    flush();
+  }
+}
 
 function commitWorkspace(
   state: PreviewWorkspaceState,
@@ -149,6 +205,25 @@ export type PreviewWorkspaceState = {
   consumeChatOpenRequest: (tabId: string, nonce: number) => void;
   /** Drops tabs whose node no longer exists and repairs dangling ids. */
   validate: (liveNodeIds: ReadonlySet<string>) => void;
+  /**
+   * Marks source-Space nodes as part of an in-flight cross-Space move so an
+   * early `DELETE_NODES` SSE event closes Question tabs instead of converting
+   * them into stale read-only `conversation` targets.
+   */
+  markPendingNodeMove: (
+    canvasId: string,
+    nodeIds: Iterable<string>,
+  ) => () => void;
+  /**
+   * Closes source-Space node and conversation tabs belonging to nodes moved to
+   * another Space, updating either the active in-memory workspace or the
+   * persisted record when the user switched Spaces while the move finished.
+   */
+  closeMovedSourceNodes: (
+    canvasId: string,
+    movedNodeIds: Iterable<string>,
+    beforeTabRemoved?: BeforePreviewTabRemoved,
+  ) => void;
 };
 
 export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
@@ -310,6 +385,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       for (const tab of Object.values(workspace.tabs)) {
         if (tab.target.kind !== 'node' || liveNodeIds.has(tab.target.nodeId))
           continue;
+        if (isNodeMovePending(canvasId, tab.target.nodeId)) continue;
         const owner = findObservedConversation(canvasId, tab.target.nodeId);
         if (owner)
           workspace = replaceTabTarget(workspace, tab.id, {
@@ -319,6 +395,44 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       }
       const validated = validateWorkspace(workspace, canvasId, liveNodeIds);
       set(commitWorkspace(state, validated));
+      collapseIfWorkspaceEmptied(
+        state.workspace,
+        validated,
+        canvasId,
+        get().flush,
+      );
+    },
+
+    markPendingNodeMove: (canvasId, nodeIds) =>
+      trackPendingMovedNodes(canvasId, nodeIds),
+
+    closeMovedSourceNodes: (canvasId, movedNodeIds, beforeTabRemoved) => {
+      const movedSet = new Set(Array.from(movedNodeIds).filter(Boolean));
+      if (!canvasId || movedSet.size === 0) return;
+
+      const state = get();
+      if (state.canvasId === canvasId) {
+        const next = closeMovedNodeTabs(state.workspace, canvasId, movedSet);
+        if (next === state.workspace) return;
+        set(commitWorkspace(state, next, beforeTabRemoved));
+        collapseIfWorkspaceEmptied(
+          state.workspace,
+          next,
+          canvasId,
+          get().flush,
+        );
+        return;
+      }
+
+      const persisted = readWorkspace(canvasId);
+      if (!persisted) return;
+      const next = closeMovedNodeTabs(persisted, canvasId, movedSet);
+      if (next === persisted) return;
+      const nextCollapsed =
+        Object.keys(next.tabs).length === 0
+          ? true
+          : (readWorkspaceCollapsed(canvasId) ?? true);
+      writeWorkspace(canvasId, next, nextCollapsed);
     },
   }),
 );

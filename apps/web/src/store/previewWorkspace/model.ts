@@ -498,35 +498,45 @@ export function closeTab(
 ): CanvasPreviewWorkspace {
   const group = groupOfTab(workspace, tabId);
   if (!group) return workspace;
-  return closeGroupTabs(workspace, group, new Set([tabId]));
+  return closeTabIds(workspace, new Set([tabId]));
 }
 
-function closeGroupTabs(
+function closeTabIds(
   workspace: CanvasPreviewWorkspace,
-  group: PreviewGroup,
   removed: ReadonlySet<string>,
 ): CanvasPreviewWorkspace {
-  if (removed.size === 0) return workspace;
-  const tabIds = group.tabIds.filter((id) => !removed.has(id));
-  const tabs = { ...workspace.tabs };
-  for (const id of removed) delete tabs[id];
+  const existingRemoved = new Set<string>();
+  for (const id of removed) {
+    if (Object.hasOwn(workspace.tabs, id)) existingRemoved.add(id);
+  }
+  if (existingRemoved.size === 0) return workspace;
 
-  const activeIndex = group.tabIds.indexOf(group.activeTabId ?? '');
-  const nextActiveTabId =
-    group.activeTabId && removed.has(group.activeTabId)
-      ? (group.tabIds.slice(activeIndex + 1).find((id) => !removed.has(id)) ??
-        tabIds.at(-1) ??
-        null)
-      : group.activeTabId;
+  const tabs = { ...workspace.tabs };
+  for (const id of existingRemoved) delete tabs[id];
+
+  const groups = workspace.groups.map((group) => {
+    if (!group.tabIds.some((id) => existingRemoved.has(id))) return group;
+    const tabIds = group.tabIds.filter((id) => !existingRemoved.has(id));
+    const activeIndex = group.tabIds.indexOf(group.activeTabId ?? '');
+    const nextActiveTabId =
+      group.activeTabId && existingRemoved.has(group.activeTabId)
+        ? (group.tabIds
+            .slice(activeIndex + 1)
+            .find((id) => !existingRemoved.has(id)) ??
+          tabIds.at(-1) ??
+          null)
+        : group.activeTabId;
+    return {
+      ...group,
+      tabIds,
+      activeTabId: nextActiveTabId,
+    };
+  });
 
   return withoutEmptiedGroups(workspace, {
     ...workspace,
     tabs,
-    groups: mapGroup(workspace, group.id, (g) => ({
-      ...g,
-      tabIds,
-      activeTabId: nextActiveTabId,
-    })),
+    groups,
   });
 }
 
@@ -546,7 +556,31 @@ export function closeTabs(
       : scope === 'others'
         ? group.tabIds.filter((id) => id !== tabId)
         : group.tabIds.slice(group.tabIds.indexOf(tabId) + 1);
-  return closeGroupTabs(workspace, group, new Set(tabIds));
+  return closeTabIds(workspace, new Set(tabIds));
+}
+
+/**
+ * Closes source-Space node and conversation tabs whose underlying node was
+ * moved to another Space, leaving unmoved nodes, unbound Chats, URLs,
+ * node-free file previews, and other-Space remote conversations intact.
+ */
+export function closeMovedNodeTabs(
+  workspace: CanvasPreviewWorkspace,
+  canvasId: string,
+  movedNodeIds: ReadonlySet<string>,
+): CanvasPreviewWorkspace {
+  if (!canvasId || movedNodeIds.size === 0) return workspace;
+  const removed = new Set<string>();
+  for (const tab of Object.values(workspace.tabs)) {
+    if (
+      (tab.target.kind === 'node' || tab.target.kind === 'conversation') &&
+      tab.target.canvasId === canvasId &&
+      movedNodeIds.has(tab.target.nodeId)
+    ) {
+      removed.add(tab.id);
+    }
+  }
+  return closeTabIds(workspace, removed);
 }
 
 /** Reorders a tab within its group or moves it to the other group. */
@@ -650,7 +684,7 @@ export function validateWorkspace(
     )
     .map((tab) => tab.id);
 
-  let next = staleTabIds.reduce((ws, tabId) => closeTab(ws, tabId), workspace);
+  let next = closeTabIds(workspace, new Set(staleTabIds));
 
   const groups = next.groups.map((g) => {
     const tabIds = g.tabIds.filter((id) => next.tabs[id]);

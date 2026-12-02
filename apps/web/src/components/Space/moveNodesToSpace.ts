@@ -1,15 +1,19 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { getDescendantIds, includePdfNotes } from '@huabu/shared/canvas-engine';
+
 import { ApiError } from '@/api/_client';
 import { moveCanvasSelection } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import useCanvasStore, { drainPendingSaves } from '@/store/canvasStore';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import type { MoveSelectionBody, MoveSelectionErrorCode } from '@huabu/shared';
+import type { Node } from '@xyflow/react';
 import type { NavigateFunction } from 'react-router-dom';
 
 const MOVE_ERROR_MESSAGES = {
@@ -47,6 +51,26 @@ export function dismissMoveSuccessToasts() {
   successToastIds.clear();
 }
 
+/**
+ * Expands a move selection to the complete source-Space node closure moved by
+ * the server: selected roots, Frame descendants, and owned hidden PDF Notes.
+ */
+export function resolveMovedSourceNodeIds(
+  nodes: Node[],
+  selectedNodeIds: Iterable<string>,
+): Set<string> {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const expanded = new Set<string>(selectedNodeIds);
+  for (const id of selectedNodeIds) {
+    if (byId.get(id)?.type === 'frame') {
+      for (const descendantId of getDescendantIds(nodes, id)) {
+        expanded.add(descendantId);
+      }
+    }
+  }
+  return includePdfNotes(nodes, expanded);
+}
+
 export async function moveNodesToSpace(
   canvasId: string,
   selectedNodeIds: string[],
@@ -61,9 +85,10 @@ export async function moveNodesToSpace(
   try {
     return await pageLifecycle.run('updating', async () => {
       await drainPendingSaves();
+      const source = useCanvasStore.getState();
       if (
         generation !== feedbackGeneration ||
-        useCanvasStore.getState().canvasId !== canvasId ||
+        source.canvasId !== canvasId ||
         useWorkspaceStore.getState().workspaceId !== workspaceId
       ) {
         toast(i18n.t('moveSelection.errors.sourceStale'), {
@@ -72,15 +97,30 @@ export async function moveNodesToSpace(
         });
         return false;
       }
-      moveRequested = true;
-      const result = await moveCanvasSelection(canvasId, {
+      const movedSourceNodeIds = resolveMovedSourceNodeIds(
+        source.nodes,
         selectedNodeIds,
-        destination,
-        createSourcePreview:
-          destination.kind === 'new' && destination.asChild === true,
-        expectedSourceVersion: useCanvasStore.getState().version,
-      });
+      );
+      const releasePendingMove = usePreviewWorkspaceStore
+        .getState()
+        .markPendingNodeMove(canvasId, movedSourceNodeIds);
+      moveRequested = true;
+      let result: Awaited<ReturnType<typeof moveCanvasSelection>>;
+      try {
+        result = await moveCanvasSelection(canvasId, {
+          selectedNodeIds,
+          destination,
+          createSourcePreview:
+            destination.kind === 'new' && destination.asChild === true,
+          expectedSourceVersion: source.version,
+        });
+      } finally {
+        releasePendingMove();
+      }
       if (useWorkspaceStore.getState().workspaceId !== workspaceId) return true;
+      usePreviewWorkspaceStore
+        .getState()
+        .closeMovedSourceNodes(canvasId, movedSourceNodeIds);
       useWorkspaceStore
         .getState()
         .setSpaceTitle(result.destination.canvasId, result.destination.title);
