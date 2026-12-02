@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act, type ReactNode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -205,6 +205,7 @@ describe('VideoNode', () => {
       play();
       const video = requireVideo();
       const pause = vi.spyOn(video, 'pause');
+      const load = vi.spyOn(video, 'load');
       if (reason === 'deselect' || reason === 'multi-select')
         mocks.presentation.isSoleSelected = false;
       if (reason === 'offscreen') mocks.presentation.isVisible = false;
@@ -213,6 +214,9 @@ describe('VideoNode', () => {
       if (reason === 'frame') mocks.frameSuppressed = true;
       render(reason === 'missing' ? { artifactMissing: true } : {});
       expect(pause).toHaveBeenCalledOnce();
+      // The removed element must end its download, not hold it until collected.
+      expect(video.hasAttribute('src')).toBe(false);
+      expect(load).toHaveBeenCalledOnce();
       expect(container.querySelector('video')).toBeNull();
       mocks.presentation.isSoleSelected = true;
       mocks.presentation.isVisible = true;
@@ -223,6 +227,33 @@ describe('VideoNode', () => {
       expect(container.querySelector('video')).toBeNull();
     },
   );
+  it('keeps its source when StrictMode replays the player effects', () => {
+    mocks.presentation.isSoleSelected = true;
+    const props = {
+      id: 'video',
+      type: 'video',
+      data,
+      selected: true,
+      draggable: true,
+      selectable: true,
+      deletable: true,
+      dragging: false,
+      zIndex: 0,
+      isConnectable: true,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+    } satisfies NodeProps<VideoNodeType>;
+    act(() =>
+      root.render(
+        <StrictMode>
+          <VideoNode {...props} />
+        </StrictMode>,
+      ),
+    );
+    play();
+    expect(requireVideo().getAttribute('src')).toContain('movie.webm');
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
   it('rejects stale covers and pauses the old source during replacement', () => {
     mocks.presentation.isSoleSelected = true;
     render();
