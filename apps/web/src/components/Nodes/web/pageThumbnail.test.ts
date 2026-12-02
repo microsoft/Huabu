@@ -143,6 +143,32 @@ describe('pageToSvg', () => {
     expect(dark).toContain('content="dark"');
   });
 
+  it('narrows a colour scheme without touching what surrounds the value', () => {
+    const page = `<!doctype html><html><head>
+      <meta name="color-scheme" content="only light">
+      <style>.a{color-scheme:light dark!important}.a{color-scheme:light}
+      .b{color-scheme: light dark !important;color:red}
+      @supports (color-scheme: light dark) { body { background: red; } }
+      .c{color-scheme:dark light}</style></head><body><p>Board</p></body></html>`;
+    const dark = pageToSvg(page, 960, 720, true) ?? '';
+    // Priority is the declaration's, not the value's: it stays.
+    expect(dark).toContain(
+      '.a{color-scheme:dark!important}.a{color-scheme:light}',
+    );
+    expect(dark).toContain('.b{color-scheme: dark !important;color:red}');
+    // A feature test keeps its parentheses and the rule its body.
+    expect(dark).toContain(
+      '@supports (color-scheme: dark) { body { background: red; } }',
+    );
+    expect(dark).toContain('.c{color-scheme:dark}');
+    // The page named one scheme for itself: that is its choice.
+    expect(dark).toContain('content="only light"');
+
+    const light = pageToSvg(page, 960, 720, false) ?? '';
+    expect(light).toContain('.a{color-scheme:light!important}');
+    expect(light).toContain('content="only light"');
+  });
+
   it('lets the page background fill the image as it fills a frame', () => {
     const svg = pageToSvg(
       '<!doctype html><body style="background:#fff7e6"><p>42</p></body>',

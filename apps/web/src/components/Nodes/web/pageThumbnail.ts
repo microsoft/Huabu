@@ -115,10 +115,13 @@ function settleColorScheme(css: string, dark: boolean): string {
         asked.toLowerCase() === scheme ? '(min-width:0px)' : '(max-width:0px)',
     )
     .replace(
-      /(color-scheme\s*:\s*)([^;}]*)/gi,
+      // The value alone, up to whatever ends it: the declaration's end, a
+      // closing parenthesis (a feature test in \`@supports\`), or its
+      // \`!important\`, each of which is left exactly as it stands.
+      /((?<![\w-])color-scheme\s*:\s*)([^;})!]*)/gi,
       (declaration: string, property: string, value: string) =>
         /\blight\b/i.test(value) && /\bdark\b/i.test(value)
-          ? `${property}${scheme}`
+          ? `${property}${scheme}${/\s*$/.exec(value)?.[0] ?? ''}`
           : declaration,
     );
 }
@@ -147,8 +150,13 @@ export function pageToSvg(
       'media',
       settleColorScheme(element.getAttribute('media') ?? '', dark),
     );
-  for (const meta of page.querySelectorAll('meta[name="color-scheme" i]'))
-    meta.setAttribute('content', dark ? 'dark' : 'light');
+  // A page that names one scheme has chosen it; only one that allows both
+  // is narrowed to the scheme in use.
+  for (const meta of page.querySelectorAll('meta[name="color-scheme" i]')) {
+    const content = meta.getAttribute('content') ?? '';
+    if (/\blight\b/i.test(content) && /\bdark\b/i.test(content))
+      meta.setAttribute('content', dark ? 'dark' : 'light');
+  }
   // An image runs no script, so `noscript` fallbacks would show instead of
   // the content the page ships in its markup.
   for (const element of page.querySelectorAll('script, noscript'))

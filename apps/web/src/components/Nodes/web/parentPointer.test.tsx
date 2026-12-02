@@ -18,9 +18,15 @@ describe('useParentPointerPressed', () => {
     pressed = useParentPointerPressed();
     return null;
   }
-  const fire = (type: string, target: EventTarget = window) =>
+  const fire = (
+    type: string,
+    target: EventTarget = window,
+    pointerId?: number,
+  ) =>
     act(() => {
-      target.dispatchEvent(new Event(type, { bubbles: true }));
+      target.dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true }), { pointerId }),
+      );
     });
 
   beforeEach(() => {
@@ -28,7 +34,7 @@ describe('useParentPointerPressed', () => {
     act(() => root.render(<Probe />));
   });
   afterEach(() => {
-    fire('pointerup');
+    fire('blur');
     act(() => root.unmount());
   });
 
@@ -56,5 +62,19 @@ describe('useParentPointerPressed', () => {
     fire('pointerdown');
     fire('blur');
     expect(pressed).toBe(false);
+  });
+
+  it('stays set until every pointer that went down has come up', () => {
+    // Two touches in the application: lifting one leaves the other dragging.
+    fire('pointerdown', window, 1);
+    fire('pointerdown', window, 2);
+    fire('pointerup', window, 1);
+    expect(pressed).toBe(true);
+    fire('pointercancel', window, 2);
+    expect(pressed).toBe(false);
+    // A release for a pointer that never went down here changes nothing.
+    fire('pointerdown', window, 3);
+    fire('pointerup', window, 9);
+    expect(pressed).toBe(true);
   });
 });

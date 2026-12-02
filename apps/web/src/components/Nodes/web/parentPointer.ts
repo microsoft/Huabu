@@ -12,11 +12,15 @@ import { useSyncExternalStore } from 'react';
  * in this document, live pages therefore let it through. A press that starts
  * inside a page never reaches this document, so using the page is unaffected.
  */
+// The pointers now down in this document: with two touches down, lifting
+// one must not hand the page back while the other still drags.
+const held = new Set<number>();
 let pressed = false;
 const listeners = new Set<() => void>();
 let attached = false;
 
-function set(next: boolean) {
+function update() {
+  const next = held.size > 0;
   if (pressed === next) return;
   pressed = next;
   for (const listener of listeners) listener();
@@ -25,14 +29,24 @@ function set(next: boolean) {
 function attach() {
   if (attached || typeof window === 'undefined') return;
   attached = true;
-  const down = () => set(true);
-  const up = () => set(false);
+  const id = (event: Event) => (event as PointerEvent).pointerId ?? 0;
+  const down = (event: Event) => {
+    held.add(id(event));
+    update();
+  };
+  const up = (event: Event) => {
+    held.delete(id(event));
+    update();
+  };
   // Capture: gesture code may stop the event before it would bubble here.
   window.addEventListener('pointerdown', down, true);
   window.addEventListener('pointerup', up, true);
   window.addEventListener('pointercancel', up, true);
   // A release outside the window is never reported.
-  window.addEventListener('blur', up);
+  window.addEventListener('blur', () => {
+    held.clear();
+    update();
+  });
 }
 
 function subscribe(listener: () => void) {
