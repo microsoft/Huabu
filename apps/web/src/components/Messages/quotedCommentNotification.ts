@@ -1,56 +1,109 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { createId } from '@huabu/shared';
+
 import { dismissToast, toast } from '@/components/Common/Toast';
+import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
+import {
+  captureAgentTurnSources,
+  dispatchAgentTurn,
+  prepareAgentTurn,
+  settleAgentTurnQueue,
+} from '@/hooks/agentTurnController';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
-import { useChatStore, selectThreadQuotedComments } from '@/store/chatStore';
+import {
+  selectThreadIsLoading,
+  selectThreadQueuedTurns,
+  selectThreadQuotedComments,
+  useChatStore,
+} from '@/store/chatStore';
 import {
   isCommentScopeCurrent,
+  rememberPreviewedAgent,
   useCommentDestinationMemory,
 } from '@/store/commentDestinationMemory';
+import { conversationViewForNode } from '@/store/conversationOwner';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
-import type { AgentConversationView } from '@huabu/shared';
+import type { ChatSession } from '@/hooks/useChatSession';
+import type {
+  AgentConversationView,
+  AgentMode,
+  QuotedComment,
+} from '@huabu/shared';
 
+export type QuotedCommentDestinationTarget =
+  | {
+      kind: 'agent';
+      view: AgentConversationView;
+      title: string;
+    }
+  | {
+      kind: 'chat';
+      canvasId: string;
+      threadId: string;
+      title: string;
+    };
+
+const SENT_COMMENT_TOAST_DURATION_MS = 5_000;
 const pendingNotifications = new Map<string, () => void>();
 
-export function revealQuotedCommentDraft(
-  view: AgentConversationView,
-  title: string,
-) {
-  const { canvasId, nodeId, threadId } = view.conversationOwner;
-  const scope = useCommentDestinationMemory.getState().scope;
-  const key = `${canvasId}\0${threadId}`;
-  pendingNotifications.get(key)?.();
-  const preview = usePreviewWorkspaceStore.getState();
-  const visible =
-    preview.canvasId === canvasId &&
-    !usePanelStore.getState().isRightCollapsed &&
-    preview.workspace.groups.some((group) => {
-      const target = group.activeTabId
-        ? preview.workspace.tabs[group.activeTabId]?.target
-        : undefined;
-      return (
-        target?.canvasId === canvasId &&
-        ((target.kind === 'node' && target.nodeId === nodeId) ||
-          ((target.kind === 'chat' || target.kind === 'conversation') &&
-            target.threadId === threadId))
-      );
-    });
-  if (visible) {
-    usePanelStore.getState().requestFocusChatInput(threadId);
-    return;
+function destinationIds(destination: QuotedCommentDestinationTarget): {
+  canvasId: string;
+  threadId: string;
+  nodeId?: string;
+} {
+  if (destination.kind === 'agent') {
+    const { canvasId, nodeId, threadId } = destination.view.conversationOwner;
+    return { canvasId, threadId, nodeId };
   }
-  const draftIds = new Set(
-    selectThreadQuotedComments(useChatStore.getState(), threadId).map(
-      (item) => item.draftId,
-    ),
-  );
-  const validOwner = () => {
-    const canvas = useCanvasStore.getState();
+  return {
+    canvasId: destination.canvasId,
+    threadId: destination.threadId,
+  };
+}
+
+function findVisibleDestinationTabId(
+  canvasId: string,
+  threadId: string,
+  nodeId?: string,
+): string | undefined {
+  const preview = usePreviewWorkspaceStore.getState();
+  if (
+    preview.canvasId !== canvasId ||
+    usePanelStore.getState().isRightCollapsed
+  ) {
+    return undefined;
+  }
+  for (const group of preview.workspace.groups) {
+    const tabId = group.activeTabId;
+    if (!tabId) continue;
+    const target = preview.workspace.tabs[tabId]?.target;
+    if (!target || target.canvasId !== canvasId) continue;
+    if (
+      (nodeId !== undefined &&
+        target.kind === 'node' &&
+        target.nodeId === nodeId) ||
+      ((target.kind === 'chat' || target.kind === 'conversation') &&
+        target.threadId === threadId)
+    ) {
+      return tabId;
+    }
+  }
+  return undefined;
+}
+
+function isValidDestinationOwner(
+  destination: QuotedCommentDestinationTarget,
+  scope: ReturnType<typeof useCommentDestinationMemory.getState>['scope'],
+): boolean {
+  const canvas = useCanvasStore.getState();
+  if (destination.kind === 'agent') {
+    const { canvasId, nodeId, threadId } = destination.view.conversationOwner;
     return (
       isCommentScopeCurrent(canvasId, scope) &&
       canvas.nodes.some(
@@ -61,33 +114,101 @@ export function revealQuotedCommentDraft(
       ) &&
       !canvas.pendingForkThreadIds[threadId]
     );
-  };
+  }
+  const { canvasId, threadId } = destination;
+  return (
+    isCommentScopeCurrent(canvasId, scope) &&
+    Boolean(useChatStore.getState().threadsById[threadId]) &&
+    !canvas.pendingForkThreadIds[threadId]
+  );
+}
+
+function openCommentDestination(
+  destination: QuotedCommentDestinationTarget,
+  options?: { focusInput?: boolean },
+): void {
+  if (destination.kind === 'agent') {
+    const { canvasId, nodeId, threadId } = destination.view.conversationOwner;
+    const preview = usePreviewWorkspaceStore.getState();
+    const existingConversation = Object.values(preview.workspace.tabs).find(
+      ({ target }) =>
+        target.canvasId === canvasId &&
+        target.kind === 'conversation' &&
+        target.threadId === threadId,
+    );
+    let tabId: string;
+    if (existingConversation) {
+      usePanelStore.getState().requestOpenRightPanel();
+      preview.activateTab(existingConversation.id);
+      rememberPreviewedAgent({ kind: 'node', canvasId, nodeId });
+      tabId = existingConversation.id;
+    } else {
+      tabId = openPreviewNode(nodeId, {
+        transient: false,
+        focusEditor: false,
+        userInitiated: true,
+      });
+    }
+    usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
+    if (options?.focusInput) {
+      usePanelStore.getState().requestFocusChatInput(threadId);
+    }
+    return;
+  }
+
+  const { canvasId, threadId } = destination;
+  usePanelStore.getState().requestOpenRightPanel();
+  const tabId = usePreviewWorkspaceStore
+    .getState()
+    .openPreviewTarget({ kind: 'chat', canvasId, threadId });
+  usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
+  if (options?.focusInput) {
+    usePanelStore.getState().requestFocusChatInput(threadId);
+  }
+}
+
+export function revealQuotedCommentDraft(
+  destination: QuotedCommentDestinationTarget,
+) {
+  const { canvasId, threadId, nodeId } = destinationIds(destination);
+  const scope = useCommentDestinationMemory.getState().scope;
+  const key = `${canvasId}\0${threadId}`;
+  pendingNotifications.get(key)?.();
+  const visibleTabId = findVisibleDestinationTabId(canvasId, threadId, nodeId);
+  if (visibleTabId) {
+    usePreviewWorkspaceStore.getState().requestChatOpen(visibleTabId, 'bottom');
+    usePanelStore.getState().requestFocusChatInput(threadId);
+    return;
+  }
+  const draftIds = new Set(
+    selectThreadQuotedComments(useChatStore.getState(), threadId).map(
+      (item) => item.draftId,
+    ),
+  );
+  const validOwner = () => isValidDestinationOwner(destination, scope);
   const hasDraft = () =>
     selectThreadQuotedComments(useChatStore.getState(), threadId).some((item) =>
       draftIds.has(item.draftId),
     );
-  const id = toast(i18n.t('messages.commentStaged', { title }), {
-    duration: 0,
-    action: {
-      label: i18n.t('messages.viewCommentInput'),
-      onClick: () => {
-        if (!validOwner() || !hasDraft()) {
-          toast(i18n.t('messages.commentDestinationUnavailable'), {
-            tone: 'warning',
-          });
-        } else {
-          const tabId = openPreviewNode(nodeId, {
-            transient: false,
-            focusEditor: false,
-            userInitiated: true,
-          });
-          usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
-          usePanelStore.getState().requestFocusChatInput(threadId);
-        }
-        cleanup();
+  const id = toast(
+    i18n.t('messages.commentStaged', { title: destination.title }),
+    {
+      duration: 0,
+      action: {
+        label: i18n.t('messages.viewCommentInput'),
+        onClick: () => {
+          if (!validOwner() || !hasDraft()) {
+            toast(i18n.t('messages.commentDestinationUnavailable'), {
+              tone: 'warning',
+            });
+          } else {
+            openCommentDestination(destination, { focusInput: true });
+          }
+          cleanup();
+        },
       },
     },
-  });
+  );
   const onChange = () => {
     if (!validOwner() || !hasDraft()) cleanup();
   };
@@ -102,4 +223,161 @@ export function revealQuotedCommentDraft(
     pendingNotifications.delete(key);
   };
   pendingNotifications.set(key, cleanup);
+}
+
+export function revealSentQuotedComment(
+  destination: QuotedCommentDestinationTarget,
+) {
+  const { canvasId, threadId, nodeId } = destinationIds(destination);
+  const scope = useCommentDestinationMemory.getState().scope;
+  const key = `${canvasId}\0${threadId}`;
+  pendingNotifications.get(key)?.();
+  const visibleTabId = findVisibleDestinationTabId(canvasId, threadId, nodeId);
+  if (visibleTabId) {
+    usePreviewWorkspaceStore.getState().requestChatOpen(visibleTabId, 'bottom');
+    return;
+  }
+  const validOwner = () => isValidDestinationOwner(destination, scope);
+  const id = toast(
+    i18n.t('messages.commentSent', { title: destination.title }),
+    {
+      duration: SENT_COMMENT_TOAST_DURATION_MS,
+      action: {
+        label: i18n.t('messages.viewCommentConversation'),
+        onClick: () => {
+          if (!validOwner()) {
+            toast(i18n.t('messages.commentDestinationUnavailable'), {
+              tone: 'warning',
+            });
+          } else {
+            openCommentDestination(destination, { focusInput: false });
+          }
+          cleanup();
+        },
+      },
+    },
+  );
+  const onChange = () => {
+    if (!validOwner()) cleanup();
+  };
+  const unsubscribeChat = useChatStore.subscribe(onChange);
+  const unsubscribeCanvas = useCanvasStore.subscribe(onChange);
+  const unsubscribeScope = useCommentDestinationMemory.subscribe(onChange);
+  const cleanup = () => {
+    dismissToast(id);
+    unsubscribeChat();
+    unsubscribeCanvas();
+    unsubscribeScope();
+    pendingNotifications.delete(key);
+  };
+  pendingNotifications.set(key, cleanup);
+}
+
+export function resolveChatSessionForThread(
+  canvasId: string,
+  threadId: string,
+): ChatSession {
+  const canvas = useCanvasStore.getState();
+  const questionNode =
+    canvas.canvasId === canvasId
+      ? canvas.nodes.find(
+          (node) => node.type === 'question' && node.data.threadId === threadId,
+        )
+      : undefined;
+  const view =
+    questionNode && questionNode.type === 'question'
+      ? conversationViewForNode(questionNode, canvasId)
+      : null;
+  return {
+    threadId,
+    canvasId,
+    ownerCanvasId: view ? view.conversationOwner.canvasId : canvasId,
+    conversationView: view,
+  };
+}
+
+export async function sendQuotedCommentDirect({
+  session,
+  mode,
+  quotedComment,
+  destination,
+}: {
+  session: ChatSession;
+  mode: AgentMode;
+  quotedComment: QuotedComment;
+  destination?: QuotedCommentDestinationTarget;
+}): Promise<void> {
+  const cleanComment: QuotedComment = {
+    quote: quotedComment.quote,
+    contextBefore: quotedComment.contextBefore,
+    contextAfter: quotedComment.contextAfter,
+    comment: quotedComment.comment,
+    ...(quotedComment.source ? { source: quotedComment.source } : {}),
+  };
+  let restored = false;
+  const restoreToInput = () => {
+    if (restored) return;
+    restored = true;
+    useChatStore.getState().addQuotedComment(session.threadId, cleanComment);
+    if (destination) revealQuotedCommentDraft(destination);
+  };
+
+  let prepared;
+  try {
+    prepared = prepareAgentTurn({
+      session,
+      inputKind: 'text',
+      content: '',
+      mode,
+      quotedComments: [cleanComment],
+      sources: captureAgentTurnSources(session, {
+        nodeIds: [],
+        strokeSelection: {},
+      }),
+      attachments: [],
+    });
+  } catch (error) {
+    restoreToInput();
+    toast(
+      error instanceof Error && error.message
+        ? error.message
+        : i18n.t('messages.commentDestinationUnavailable'),
+      { tone: 'warning' },
+    );
+    return;
+  }
+
+  const chat = useChatStore.getState();
+  const queuedTurns = selectThreadQueuedTurns(chat, session.threadId);
+  const shouldQueue =
+    !!chat.threadsById[session.threadId]?.isPreparing ||
+    selectThreadIsLoading(chat, session.threadId) ||
+    queuedTurns.length > 0 ||
+    hasAgentStreamClaim(session.ownerCanvasId, session.threadId);
+
+  if (shouldQueue) {
+    chat.enqueueTurn(session.threadId, {
+      id: createId('queued-turn'),
+      prepared,
+      status: 'pending',
+    });
+    settleAgentTurnQueue(session);
+    if (destination) revealSentQuotedComment(destination);
+    return;
+  }
+
+  chat.setQueuePaused(session.threadId, false);
+  if (destination) revealSentQuotedComment(destination);
+  const result = await dispatchAgentTurn(prepared, {
+    waitUntilReady: true,
+    onAcceptanceRejected: restoreToInput,
+  });
+  if (
+    !result.accepted &&
+    (result.status === 'rejected' ||
+      result.status === 'busy' ||
+      result.status === 'stopped')
+  ) {
+    restoreToInput();
+  }
 }

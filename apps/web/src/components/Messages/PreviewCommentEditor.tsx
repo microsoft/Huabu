@@ -14,10 +14,13 @@ import {
   commentDestinationTitle,
   useCommentDestination,
 } from '@/hooks/useCommentDestination';
-import { useChatStore } from '@/store/chatStore';
+import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
-import { revealQuotedCommentDraft } from './quotedCommentNotification';
+import {
+  revealQuotedCommentDraft,
+  sendQuotedCommentDirect,
+} from './quotedCommentNotification';
 
 import type { FragmentCommentSelection } from './AIMessage/FragmentCommentPopover';
 import type { QuotedComment } from '@huabu/shared';
@@ -65,7 +68,7 @@ export function PreviewCommentEditor({
       onDismiss={onDismiss}
       addDisabled={!target.available || target.loading}
       onAdd={(comment) => {
-        if (staged.current) return;
+        if (!comment.trim() || staged.current) return;
         const view = target.resolve();
         if (!view) {
           setStagingError(true);
@@ -83,7 +86,37 @@ export function PreviewCommentEditor({
           });
         target.rememberStaged(view.conversationOwner.threadId);
         onDismiss();
-        revealQuotedCommentDraft(view, label);
+        revealQuotedCommentDraft({ kind: 'agent', view, title: label });
+      }}
+      onSend={(comment) => {
+        if (!comment.trim() || staged.current) return;
+        const view = target.resolve();
+        if (!view) {
+          setStagingError(true);
+          return;
+        }
+        const { threadId } = view.conversationOwner;
+        const destination = { kind: 'agent' as const, view, title: label };
+        staged.current = true;
+        target.rememberStaged(threadId);
+        onDismiss();
+        void sendQuotedCommentDirect({
+          session: {
+            threadId,
+            canvasId: capture.source.canvasId,
+            ownerCanvasId: view.conversationOwner.canvasId,
+            conversationView: view,
+          },
+          mode: selectThreadLastAction(useChatStore.getState(), threadId),
+          quotedComment: {
+            quote: capture.selection.text,
+            contextBefore: capture.selection.contextBefore,
+            contextAfter: capture.selection.contextAfter,
+            comment,
+            source: capture.source,
+          },
+          destination,
+        });
       }}
     >
       {capture.source.kind === 'file-reference' ? (

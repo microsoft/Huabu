@@ -9,27 +9,33 @@ import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
+import { useOptionalChatSession } from '@/hooks/useChatSession';
 import {
   commentDestinationTitle,
   useCommentDestination,
 } from '@/hooks/useCommentDestination';
 import { rememberConversationAgentBinding } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
-import { useChatStore } from '@/store/chatStore';
+import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
 import {
   conversationViewForNode,
   resolveConversationOwnerSource,
 } from '@/store/conversationOwner';
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
-import { openSpaceConversation } from '@/store/previewWorkspace/actions';
-import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
+import {
+  resolveChatSessionForThread,
+  revealQuotedCommentDraft,
+  sendQuotedCommentDirect,
+} from './quotedCommentNotification';
 
+import type { QuotedCommentDestinationTarget } from './quotedCommentNotification';
 import type { InkAgentConversationOption } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import type { AgentChoice } from '@/components/Panels/ChatPanel/agentMenu';
-import type { QuotedComment } from '@huabu/shared';
+import type { ChatSession } from '@/hooks/useChatSession';
+import type { AgentMode, QuotedComment } from '@huabu/shared';
 
 import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
 
@@ -47,6 +53,7 @@ export function SelectionCommentAction({
   onEditingChange: (editing: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const chatSession = useOptionalChatSession();
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
@@ -84,6 +91,30 @@ export function SelectionCommentAction({
             .addQuotedComment(threadId, { ...snapshot.quote, comment });
           dismiss();
           usePanelStore.getState().requestFocusChatInput(threadId);
+        }}
+        onSend={(comment) => {
+          if (!comment.trim() || staged.current) return;
+          if (useCanvasStore.getState().pendingForkThreadIds[threadId]) {
+            toast(t('messages.commentDestinationUnavailable'), {
+              tone: 'warning',
+            });
+            return;
+          }
+          const session =
+            chatSession && chatSession.threadId === threadId
+              ? chatSession
+              : resolveChatSessionForThread(canvasId, threadId);
+          const mode = selectThreadLastAction(
+            useChatStore.getState(),
+            threadId,
+          );
+          staged.current = true;
+          dismiss();
+          void sendQuotedCommentDirect({
+            session,
+            mode,
+            quotedComment: { ...snapshot.quote, comment },
+          });
         }}
       />
     ) : (
@@ -181,8 +212,11 @@ function DocumentCommentEditor({
     toast(t('messages.commentDestinationUnavailable'), { tone: 'warning' });
   }
 
-  function stage(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  function resolveSubmissionDestination(): {
+    session: ChatSession;
+    mode: AgentMode;
+    destinationTarget: QuotedCommentDestinationTarget;
+  } | null {
     const destination = target.destination;
     const agentChoice = newChoice;
     const canvas = useCanvasStore.getState();
@@ -201,40 +235,92 @@ function DocumentCommentEditor({
               !profiles.profiles.some((profile) => profile.id === profileId)))))
     ) {
       rejectDestination();
-      return;
+      return null;
     }
-    let threadId = destination?.threadId;
     const view = target.resolve();
     if (destination && !view) {
       rejectDestination();
-      return;
+      return null;
     }
-    if (!threadId) {
-      if (!agentChoice) {
-        rejectDestination();
-        return;
-      }
-      threadId = createConversation({ canvasId, ...agentChoice });
-      rememberConversationAgentBinding(agentChoice.binding);
+    if (view) {
+      const { threadId } = view.conversationOwner;
+      const candidate = target.candidates.find(
+        (item) =>
+          item.nodeId === view.conversationOwner.nodeId &&
+          item.threadId === threadId,
+      );
+      const title = candidate
+        ? commentDestinationTitle(
+            candidate,
+            target.candidates,
+            t('messages.commentUntitledDestination'),
+          )
+        : t('messages.commentUntitledDestination');
+      return {
+        session: {
+          threadId,
+          canvasId,
+          ownerCanvasId: view.conversationOwner.canvasId,
+          conversationView: view,
+        },
+        mode: selectThreadLastAction(useChatStore.getState(), threadId),
+        destinationTarget: { kind: 'agent', view, title },
+      };
     }
-    useChatStore.getState().addQuotedComment(threadId, { ...quote, comment });
-    target.rememberStaged(threadId);
+    if (!agentChoice) {
+      rejectDestination();
+      return null;
+    }
+    const { binding, mode } = agentChoice;
+    const threadId = createConversation({ canvasId, ...agentChoice });
+    rememberConversationAgentBinding(binding);
+    const title =
+      binding.kind === 'external'
+        ? (profiles.profiles.find((profile) => profile.id === binding.profileId)
+            ?.alias ??
+          binding.alias ??
+          t('messages.commentUntitledDestination'))
+        : t(mode === 'operate' ? 'chat.modeAgent' : 'chat.modeChat');
+    return {
+      session: {
+        threadId,
+        canvasId,
+        ownerCanvasId: canvasId,
+        conversationView: null,
+      },
+      mode,
+      destinationTarget: { kind: 'chat', canvasId, threadId, title },
+    };
+  }
+
+  function stage(comment: string) {
+    if (!comment.trim() || staged.current) return;
+    const resolved = resolveSubmissionDestination();
+    if (!resolved) return;
+    const { session, destinationTarget } = resolved;
+    useChatStore
+      .getState()
+      .addQuotedComment(session.threadId, { ...quote, comment });
+    target.rememberStaged(session.threadId);
     staged.current = true;
     onDismiss();
-    if (view) {
-      openSpaceConversation(canvasId, view.conversationOwner.nodeId, threadId, {
-        openToSide: true,
-      });
-    } else {
-      usePanelStore.getState().requestOpenRightPanel();
-      usePreviewWorkspaceStore
-        .getState()
-        .openPreviewTarget(
-          { kind: 'chat', canvasId, threadId },
-          { openToSide: true },
-        );
-    }
-    usePanelStore.getState().requestFocusChatInput(threadId);
+    revealQuotedCommentDraft(destinationTarget);
+  }
+
+  function send(comment: string) {
+    if (!comment.trim() || staged.current) return;
+    const resolved = resolveSubmissionDestination();
+    if (!resolved) return;
+    const { session, mode, destinationTarget } = resolved;
+    target.rememberStaged(session.threadId);
+    staged.current = true;
+    onDismiss();
+    void sendQuotedCommentDirect({
+      session,
+      mode,
+      quotedComment: { ...quote, comment },
+      destination: destinationTarget,
+    });
   }
 
   return (
@@ -247,6 +333,7 @@ function DocumentCommentEditor({
       }}
       onDismiss={onDismiss}
       onAdd={stage}
+      onSend={send}
       addDisabled={
         target.loading || unavailable || (!target.destination && !newChoice)
       }
