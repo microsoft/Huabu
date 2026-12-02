@@ -129,8 +129,18 @@ describe('turn watcher', () => {
     ).toMatchObject([{ kind: 'done' }]);
   });
 
-  it('reports a wait known only through the node, once per wait', () => {
-    const watcher = createTurnWatcher();
+  const asking = (requestId: string) =>
+    thread({
+      messages: [
+        {
+          id: 'm2',
+          role: 'assistant',
+          segments: [{ kind: 'permission', requestId }] as never,
+        },
+      ],
+    });
+
+  describe('a wait shown by the node', () => {
     const running = [question('n1', { threadId: 't1', status: 'running' })];
     const waiting = [
       question('n1', {
@@ -139,28 +149,55 @@ describe('turn watcher', () => {
         awaitingApproval: true,
       }),
     ];
-    watcher.take(readAll(running, {}));
-    expect(watcher.take(readAll(waiting, {}))).toMatchObject([
-      { key: 't1', kind: 'approval', nodeId: 'n1' },
+    const told = [{ key: 't1', kind: 'approval', nodeId: 'n1' }];
+
+    it('is reported once though this page has no messages', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(watcher.take(readAll(waiting, {}))).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, {}))).toEqual([]);
+      // The conversation's messages arriving name the wait; it is not news.
+      expect(watcher.take(readAll(waiting, { t1: asking('r1') }))).toEqual([]);
+    });
+
+    it('is reported once when its messages arrive after it', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      watcher.take(readAll(running, {}));
+      // The second wait shows on the node before any message names it.
+      expect(watcher.take(readAll(waiting, {}))).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, { t1: asking('r2') }))).toEqual([]);
+    });
+
+    it('is reported while the messages still name the wait before it', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      watcher.take(readAll(running, { t1: asking('r1') }));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, { t1: asking('r2') }))).toEqual([]);
+    });
+  });
+
+  it('does not report again a request whose answer was taken back', () => {
+    const watcher = createTurnWatcher();
+    watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));
+    expect(watcher.take(readAll([], { t1: asking('r1') }))).toMatchObject([
+      { key: 't1', kind: 'approval', nodeId: null },
     ]);
-    expect(watcher.take(readAll(waiting, {}))).toEqual([]);
-    // The conversation's messages arriving name the wait; it is not news.
-    const named = {
-      t1: thread({
-        messages: [
-          {
-            id: 'm2',
-            role: 'assistant',
-            segments: [{ kind: 'permission', requestId: 'r1' }] as never,
-          },
-        ],
-      }),
-    };
-    expect(watcher.take(readAll(waiting, named))).toEqual([]);
-    // Answered, then stopped at another request: a new wait.
-    watcher.take(readAll(running, {}));
-    expect(watcher.take(readAll(waiting, {}))).toMatchObject([
-      { key: 't1', kind: 'approval' },
+    // Answered here, so the turn reads as going on; then the answer fails.
+    watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));
+    expect(watcher.take(readAll([], { t1: asking('r1') }))).toEqual([]);
+    // A different request is a new wait.
+    expect(watcher.take(readAll([], { t1: asking('r2') }))).toMatchObject([
+      { kind: 'approval' },
     ]);
   });
 
