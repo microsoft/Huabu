@@ -27,7 +27,9 @@ export function renderQuotedComments(
             ]
           : item.source?.kind === 'file-reference'
             ? [
-                'This passage was captured from a read-only file preview on the source device. The path belongs to that device, not necessarily the Agent execution device. The version identifies the captured filesystem state, not a retained historical file or a content hash. Only loaded text was available; the file may have changed since capture.',
+                'pages' in item.source
+                  ? 'This passage was captured from a read-only PDF preview on the source device. The path belongs to that device, not necessarily the Agent execution device. The version identifies the captured filesystem state, not a retained historical file or a content hash. The file may have changed since capture.'
+                  : 'This passage was captured from a read-only file preview on the source device. The path belongs to that device, not necessarily the Agent execution device. The version identifies the captured filesystem state, not a retained historical file or a content hash. Only loaded text was available; the file may have changed since capture.',
                 '<source>',
                 '<kind>file-reference</kind>',
                 `<canvas_id>${escapeXmlText(item.source.canvasId)}</canvas_id>`,
@@ -38,7 +40,11 @@ export function renderQuotedComments(
                 `<agentlet_id>${escapeXmlText(item.source.agentletId)}</agentlet_id>`,
                 `<path>${escapeXmlText(item.source.path)}</path>`,
                 `<content_version>${escapeXmlText(item.source.contentVersion)}</content_version>`,
-                `<selection offset_unit="utf-16" from="${item.source.from}" to="${item.source.to}" loaded_length="${item.source.loadedLength}" file_fully_loaded="${item.source.complete}" />`,
+                ...('pages' in item.source
+                  ? [`<pages>${item.source.pages.join(', ')}</pages>`]
+                  : [
+                      `<selection offset_unit="utf-16" from="${item.source.from}" to="${item.source.to}" loaded_length="${item.source.loadedLength}" file_fully_loaded="${item.source.complete}" />`,
+                    ]),
                 '</source>',
               ]
             : item.source?.kind === 'pdf'

@@ -187,7 +187,7 @@ export function conversationInOtherGroup(
   const tab = otherGroup ? activeTabOfGroup(workspace, otherGroup.id) : null;
   if (!tab) return null;
   const threadId =
-    tab.target.kind === 'chat'
+    tab.target.kind === 'chat' || tab.target.kind === 'conversation'
       ? tab.target.threadId
       : tab.target.kind === 'node'
         ? threadIdForNode(tab.target.nodeId)

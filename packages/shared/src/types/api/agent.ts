@@ -329,13 +329,23 @@ function sameStringSet(left: readonly string[], right: readonly string[]) {
   );
 }
 
+const fileReferenceCommentSourceBaseShape = {
+  kind: z.literal('file-reference'),
+  canvasId: z.string().min(1),
+  /** Absent when the file was previewed straight from the file browser. */
+  nodeId: z.string().min(1).optional(),
+  agentletId: fileReferenceSchema.shape.agentletId,
+  path: fileReferenceSchema.shape.path,
+  contentVersion: z.string().regex(/^[a-f0-9]{64}$/),
+};
+
 export const quotedCommentSchema = z.object({
   quote: z.string().trim().min(1),
   contextBefore: z.string(),
   contextAfter: z.string(),
   comment: z.string().trim().min(1),
   source: z
-    .discriminatedUnion('kind', [
+    .union([
       z.object({
         kind: z.literal('pdf'),
         canvasId: z.string().min(1),
@@ -355,14 +365,8 @@ export const quotedCommentSchema = z.object({
         snapshotRevision: z.string().min(1),
       }),
       z
-        .object({
-          kind: z.literal('file-reference'),
-          canvasId: z.string().min(1),
-          /** Absent when the file was previewed straight from the file browser. */
-          nodeId: z.string().min(1).optional(),
-          agentletId: fileReferenceSchema.shape.agentletId,
-          path: fileReferenceSchema.shape.path,
-          contentVersion: z.string().regex(/^[a-f0-9]{64}$/),
+        .strictObject({
+          ...fileReferenceCommentSourceBaseShape,
           offsetUnit: z.literal('utf-16'),
           from: z.number().int().nonnegative(),
           to: z.number().int().positive(),
@@ -374,6 +378,10 @@ export const quotedCommentSchema = z.object({
             source.from < source.to && source.to <= source.loadedLength,
           'Selection must be inside the loaded document',
         ),
+      z.strictObject({
+        ...fileReferenceCommentSourceBaseShape,
+        pages: z.array(z.number().int().positive()).min(1),
+      }),
     ])
     .optional(),
 });
