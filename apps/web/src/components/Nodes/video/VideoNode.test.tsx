@@ -205,6 +205,7 @@ describe('VideoNode', () => {
       play();
       const video = requireVideo();
       const pause = vi.spyOn(video, 'pause');
+      const load = vi.spyOn(video, 'load');
       if (reason === 'deselect' || reason === 'multi-select')
         mocks.presentation.isSoleSelected = false;
       if (reason === 'offscreen') mocks.presentation.isVisible = false;
@@ -213,6 +214,9 @@ describe('VideoNode', () => {
       if (reason === 'frame') mocks.frameSuppressed = true;
       render(reason === 'missing' ? { artifactMissing: true } : {});
       expect(pause).toHaveBeenCalledOnce();
+      // The removed element must end its download, not hold it until collected.
+      expect(video.hasAttribute('src')).toBe(false);
+      expect(load).toHaveBeenCalledOnce();
       expect(container.querySelector('video')).toBeNull();
       mocks.presentation.isSoleSelected = true;
       mocks.presentation.isVisible = true;

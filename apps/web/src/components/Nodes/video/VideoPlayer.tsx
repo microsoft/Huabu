@@ -38,6 +38,17 @@ function NativeVideo({
       video?.pause();
     };
   }, [startPlayback, onPlaybackError]);
+  useLayoutEffect(() => {
+    const video = ref.current;
+    // A detached element keeps its download open until it is collected, and
+    // streams left open can stall every other request on the connection.
+    // Dropping the source and reloading ends the fetch now; unlike an empty
+    // `src`, it raises no error event.
+    return () => {
+      video?.removeAttribute('src');
+      video?.load();
+    };
+  }, []);
   return (
     <video
       ref={ref}
