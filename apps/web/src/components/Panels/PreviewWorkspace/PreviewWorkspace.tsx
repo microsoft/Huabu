@@ -277,10 +277,15 @@ export function PreviewWorkspace({
 
   const closeWorkspaceTab = (tabId: string) => {
     closingFocusRef.current = document.activeElement;
-    const currentWorkspace = usePreviewWorkspaceStore.getState().workspace;
-    const isFinalTab = Object.keys(currentWorkspace.tabs).length === 1;
+    const before = usePreviewWorkspaceStore.getState().workspace;
     closeTab(tabId);
-    if (isFinalTab) collapseAfterClose();
+    const after = usePreviewWorkspaceStore.getState().workspace;
+    if (
+      Object.keys(before.tabs).length > 0 &&
+      Object.keys(after.tabs).length === 0
+    ) {
+      collapseAfterClose();
+    }
   };
   const closeWorkspaceTabs = (tabId: string, scope: ClosePreviewTabsScope) => {
     closingFocusRef.current = document.activeElement;

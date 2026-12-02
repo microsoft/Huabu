@@ -185,9 +185,18 @@ export const usePanelStore = create<PanelState>()(
           ...(!s.isPreviewFullscreen ? { isRightCollapsed: false } : {}),
         })),
       setRightCollapsed: (collapsed) =>
-        set({
-          isRightCollapsed: collapsed,
-          ...(collapsed ? { isPreviewFullscreen: false } : {}),
+        set((s) => {
+          const nextFullscreen = collapsed ? false : s.isPreviewFullscreen;
+          if (
+            s.isRightCollapsed === collapsed &&
+            s.isPreviewFullscreen === nextFullscreen
+          ) {
+            return s;
+          }
+          return {
+            isRightCollapsed: collapsed,
+            ...(collapsed ? { isPreviewFullscreen: false } : {}),
+          };
         }),
       toggleRightPanel: () =>
         set((s) => ({

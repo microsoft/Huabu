@@ -197,4 +197,24 @@ describe('preview editor departure', () => {
     openSpaceConversation('child', 'agent', 'thread');
     expect(schedule).not.toHaveBeenCalled();
   });
+
+  it.each(['validate', 'move'] as const)(
+    'settles a final active editor once, collapses the right panel, and persists collapsed state on %s',
+    (mode) => {
+      const tab = openPreviewNode('note', { transient: false });
+      preview().requestNodeFocus(tab);
+      schedule.mockClear();
+
+      if (mode === 'validate') {
+        preview().validate(new Set(['other', 'pdf']));
+      } else {
+        preview().closeMovedSourceNodes('parent', ['note']);
+      }
+
+      expect(scheduledIds()).toEqual(['note']);
+      expect(preview().nodeFocusRequest).toBeNull();
+      expect(usePanelStore.getState().isRightCollapsed).toBe(true);
+      expect(readWorkspaceCollapsed('parent')).toBe(true);
+    },
+  );
 });
