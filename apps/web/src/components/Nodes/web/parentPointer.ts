@@ -49,8 +49,12 @@ function attach() {
   });
 }
 
+// Tracked from the moment the application loads, not from the first live
+// page: a resize that grows a small node into a live page began before that
+// page existed, and it must still find the pointer held.
+attach();
+
 function subscribe(listener: () => void) {
-  attach();
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

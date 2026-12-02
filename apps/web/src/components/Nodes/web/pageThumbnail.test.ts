@@ -169,6 +169,21 @@ describe('pageToSvg', () => {
     expect(light).toContain('content="only light"');
   });
 
+  it('narrows only a plain list of scheme keywords', () => {
+    const page = `<!doctype html><html><head><style>
+      .a{color-scheme:var(--scheme, light dark)}
+      .b::before{content:"color-scheme: light dark"}
+      .c{color-scheme:only light}
+      .d{color-scheme: Light Dark}</style></head><body><p>Board</p></body></html>`;
+    const dark = pageToSvg(page, 960, 720, true) ?? '';
+    // A value built from a function, and text inside a string, are not
+    // lists of keywords: rewriting them would break the declaration.
+    expect(dark).toContain('.a{color-scheme:var(--scheme, light dark)}');
+    expect(dark).toContain('.b::before{content:"color-scheme: light dark"}');
+    expect(dark).toContain('.c{color-scheme:only light}');
+    expect(dark).toContain('.d{color-scheme: dark}');
+  });
+
   it('lets the page background fill the image as it fills a frame', () => {
     const svg = pageToSvg(
       '<!doctype html><body style="background:#fff7e6"><p>42</p></body>',

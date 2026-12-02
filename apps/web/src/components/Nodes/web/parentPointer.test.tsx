@@ -77,4 +77,13 @@ describe('useParentPointerPressed', () => {
     fire('pointerup', window, 9);
     expect(pressed).toBe(true);
   });
+
+  it('already knows of a pointer that went down before anything asked', () => {
+    // A resize began while no live page existed; one appears mid-gesture.
+    act(() => root.unmount());
+    fire('pointerdown', window, 7);
+    root = createRoot(document.createElement('div'));
+    act(() => root.render(<Probe />));
+    expect(pressed).toBe(true);
+  });
 });

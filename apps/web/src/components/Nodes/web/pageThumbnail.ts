@@ -120,7 +120,13 @@ function settleColorScheme(css: string, dark: boolean): string {
       // \`!important\`, each of which is left exactly as it stands.
       /((?<![\w-])color-scheme\s*:\s*)([^;})!]*)/gi,
       (declaration: string, property: string, value: string) =>
-        /\blight\b/i.test(value) && /\bdark\b/i.test(value)
+        // Only a plain list of scheme keywords naming both is narrowed. A
+        // value built from a function (\`var(--scheme, light dark)\`), or
+        // text that merely looks like a declaration inside a string, is not
+        // such a list and is left alone.
+        /^\s*(?:(?:only|light|dark)\s*)+$/i.test(value) &&
+        /\blight\b/i.test(value) &&
+        /\bdark\b/i.test(value)
           ? `${property}${scheme}${/\s*$/.exec(value)?.[0] ?? ''}`
           : declaration,
     );
