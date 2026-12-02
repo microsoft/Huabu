@@ -280,6 +280,7 @@ export {
   createAbsolutePositionGetter,
   indexById,
   getDescendantIds,
+  getDescendantIdsOf,
   getAncestorIds,
   getTopLevelIds,
   canParentNode,

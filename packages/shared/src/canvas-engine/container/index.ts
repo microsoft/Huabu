@@ -6,6 +6,7 @@ export {
   createAbsolutePositionGetter,
   getAbsolutePosition,
   getDescendantIds,
+  getDescendantIdsOf,
   getAncestorIds,
   getTopLevelIds,
   indexById,

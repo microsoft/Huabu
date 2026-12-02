@@ -3,7 +3,7 @@
 
 import {
   assignNodeZIndices,
-  getDescendantIds,
+  getDescendantIdsOf,
 } from '@huabu/shared/canvas-engine';
 
 import type { CanvasTool } from './canvasInputPolicy';
@@ -48,9 +48,12 @@ export function selectionZOrder(
   // A Frame's descendants must stay above its raised background. Raising a
   // child raises only that subtree, never its ancestors or sibling branches.
   // One offset for all of them keeps the raised nodes in their own order.
-  const elevatedIds = new Set(
-    raised.flatMap((node) => [node.id, ...getDescendantIds(nodes, node.id)]),
-  );
+  // One pass over the scene for all of them: this runs on every drag tick.
+  const raisedIds = raised.map((node) => node.id);
+  const elevatedIds = new Set([
+    ...raisedIds,
+    ...getDescendantIdsOf(nodes, raisedIds),
+  ]);
   let offset = 0;
   for (const z of baseZ.values()) offset = Math.max(offset, z + 1);
   const result = new Map(baseZ);
