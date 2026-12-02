@@ -103,6 +103,8 @@ describe('the outcome of an execute request', () => {
         deletedNodeIds: ['node-gone'],
         deletedEdgeIds: [],
       },
+      // The created node; the deleted one has no box left to report on.
+      placedNodeIds: ['node-new'],
       revisions: [{ nodeId: 'node-new', rev: expect.any(String) }],
       pendingEffects: {
         mutatedNodeIds: ['node-new'],

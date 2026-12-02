@@ -130,6 +130,18 @@ export function measuredSizeKey(node: Node): MeasuredSizeKey {
   }`;
 }
 
+/**
+ * The key an *estimated* box for the node is stored under.
+ *
+ * Never equal to a {@link MeasuredSizeKey}, so an estimate cannot pass for
+ * a measurement: every reader that asks "was this content measured?" sees
+ * a box of other content, and a page that renders the node reports its own.
+ * The estimate is still the node's footprint until then.
+ */
+export function estimatedSizeKey(node: Node): string {
+  return `estimate:${measuredSizeKey(node)}`;
+}
+
 /** A node's stored renderer-reported box, when it is well formed. */
 export function readMeasuredSizeHint(node: Node): MeasuredSizeHint | undefined {
   const hint = (node.data as { measuredSize?: unknown } | undefined)

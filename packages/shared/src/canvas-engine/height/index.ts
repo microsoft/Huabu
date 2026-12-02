@@ -9,6 +9,7 @@
  * - `compute.ts`     - intrinsic content height → node layout height
  * - `freshness.ts`   - hint keying and "can this number be trusted?"
  * - `materialize.ts` - applying a hint to concrete node geometry
+ * - `textEstimate.ts` - a Text or Question box without a renderer
  *
  * See `docs/proposals/node-height-ownership-model.md`.
  */
@@ -40,10 +41,23 @@ export {
   type MeasuredSizeKey,
   HEIGHT_LAYOUT_VERSION,
   autoHeightKey,
+  estimatedSizeKey,
   measuredSizeKey,
   readAutoHeightHint,
   readMeasuredSizeHint,
 } from './freshness.js';
+
+export {
+  type TextBoxInput,
+  type TextBoxMetrics,
+  QUESTION_BOX_METRICS,
+  TEXT_BOX_METRICS,
+  countWrappedLines,
+  estimateNodeTextBox,
+  estimateTextBoxHeight,
+  latinTracking,
+  questionDisplayText,
+} from './textEstimate.js';
 
 export {
   materializeAutoHeight,

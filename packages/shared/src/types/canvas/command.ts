@@ -205,6 +205,12 @@ export interface CanvasNodeMeasuredSizeUpdate {
    * ignored.
    */
   measuredFor: string;
+  /**
+   * The box was computed without a renderer (`estimateNodeTextBox`), for a
+   * node no page has measured. Stored as a footprint that does not count as
+   * a measurement, and never over one that does.
+   */
+  estimated?: boolean;
 }
 
 export interface CanvasEdgeCreateInput {
