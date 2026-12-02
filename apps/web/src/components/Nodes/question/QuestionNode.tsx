@@ -6,7 +6,10 @@ import { Maximize2 } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
 
 import './QuestionNode.css';
@@ -22,10 +25,8 @@ import useCanvasStore from '@/store/canvasStore.ts';
 import {
   selectThreadBinding,
   selectThreadLastAction,
-  selectThreadMessages,
   useChatStore,
 } from '@/store/chatStore.ts';
-import { findPendingPermissionRequestId } from '@/store/chatTypes.ts';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { resolveConversationAgentBinding } from '@/store/conversationOwner';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
@@ -196,14 +197,9 @@ export const QuestionNode = memo(
      */
     const canOpenInChat = hasConversation && !isForkPending;
 
-    const needsApproval = useChatStore((s) => {
-      if (!data.threadId) return false;
-      return (
-        findPendingPermissionRequestId(
-          selectThreadMessages(s, data.threadId),
-        ) !== null
-      );
-    });
+    // The Server marks the node while its turn waits for an answer, so
+    // every page reads it here and none has to stream the conversation.
+    const needsApproval = questionNodeAwaitsApproval(data);
     const showChatAnchor = usePreviewWorkspaceStore((state) =>
       Object.values(state.workspace.tabs).some(
         (tab) => tab.target.kind === 'node' && tab.target.nodeId === id,
