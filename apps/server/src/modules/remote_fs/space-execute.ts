@@ -208,30 +208,31 @@ export async function lookupRfsExecuteResponse(
   canvasId: string,
   key: SaveKey,
 ): Promise<RfsExecuteResponse | null> {
-  const stored = await space(canvasId).save.lookup(normalizeSaveKey(key));
-  if (!stored) return null;
-  const outcome = readStoredOutcome(stored.response);
-  if (!outcome || typeof outcome.runId !== 'string') return null;
-  // Stored by an entry point whose response has no command echo.
-  if (!outcome.commands && !outcome.incomplete) {
-    throw new NotAnRfsExecuteResultError(
-      key.operationId,
-      new Error('The stored outcome keeps no commands'),
-    );
-  }
+  // The stored outcome and the Space its report is read from must come from
+  // one Workspace, so the lease covers both reads.
+  const lease = acquireWorkspaceOperationLease();
   try {
-    // Reads the Space for the report: keep its Workspace in place.
-    const lease = acquireWorkspaceOperationLease();
+    const stored = await space(canvasId).save.lookup(normalizeSaveKey(key));
+    if (!stored) return null;
+    const outcome = readStoredOutcome(stored.response);
+    if (!outcome || typeof outcome.runId !== 'string') return null;
+    // Stored by an entry point whose response has no command echo.
+    if (!outcome.commands && !outcome.incomplete) {
+      throw new NotAnRfsExecuteResultError(
+        key.operationId,
+        new Error('The stored outcome keeps no commands'),
+      );
+    }
     try {
       return withPlacement(
         projectRfsExecuteResponse(replayedOutput(outcome), outcome.runId),
         await placementOf(canvasId, outcome, { wait: false, settle: false }),
       );
-    } finally {
-      lease.release();
+    } catch (error) {
+      throw new NotAnRfsExecuteResultError(key.operationId, error);
     }
-  } catch (error) {
-    throw new NotAnRfsExecuteResultError(key.operationId, error);
+  } finally {
+    lease.release();
   }
 }
 
