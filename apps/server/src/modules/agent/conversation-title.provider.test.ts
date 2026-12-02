@@ -26,26 +26,21 @@ afterEach(async () => {
   runText.mockReset();
 });
 
-describe('conversation naming through canonical ProviderManager routing', () => {
-  it('retains the accepted title on external failure, then retries through the external text path', async () => {
+describe('zero-LLM conversation initialization', () => {
+  it('never invokes Utility LLM providers during initialization and lets agent titles override ACP', async () => {
     tmp = mkdtempSync(join(tmpdir(), 'huabu-title-provider-'));
     vi.stubEnv('HUABU_DATA_DIR', tmp);
     vi.resetModules();
     const { mountTestWorkspace } = await import('../storage/testing.js');
     const { createSpace } = await import('../storage/index.js');
-    // The Provider remains an external fake; the conversation naming scope
-    // comes from the documented real Workspace fixture after module reset.
     mounted = await mountTestWorkspace(
       { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
       'title-provider-workspace-',
     );
     const created = await createSpace('canvas-a', 'Provider naming fixture');
     if (!created.ok) throw new Error('Failed to create naming fixture Space');
-    const { ProviderManager } =
-      await import('../preprocessing/provider-manager.js');
     const { ConversationTitleService } =
       await import('./conversation-title.service.js');
-    const provider = new ProviderManager();
     let record: ThreadRecord = {
       driverSchemaVersion: 1,
       spec: {
@@ -60,20 +55,6 @@ describe('conversation naming through canonical ProviderManager routing', () => 
         metadata: { sessionInfo: { title: 'ACP fallback', updatedAt: null } },
       },
     };
-    const generate = vi.fn(
-      async (prompt: string, canvasId: string) =>
-        (
-          await provider.generateContentMeta(
-            prompt,
-            {
-              needLabel: true,
-              needSummary: false,
-              needKeywords: false,
-            },
-            { canvasId },
-          )
-        )?.label,
-    );
     const onError = vi.fn();
     const service = new ConversationTitleService({
       readRecord: () => record,
@@ -84,33 +65,34 @@ describe('conversation naming through canonical ProviderManager routing', () => 
         };
       },
       firstPrompt: () => 'Original first prompt',
-      generate,
       notifications: async function* () {},
       onError,
     });
-    runText.mockRejectedValueOnce(
-      new Error('Select a default external Agent Profile in Settings'),
-    );
     await service.initialize('canvas-a', 'thread-a', 'Later prompt');
-    expect(onError).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
     expect(complete).not.toHaveBeenCalled();
+    expect(runText).not.toHaveBeenCalled();
     expect(await service.get('canvas-a', 'thread-a')).toEqual({
       title: 'ACP fallback',
       source: 'acp',
     });
 
-    runText.mockResolvedValue('{"label":"External title"}');
-    await service.initialize('canvas-a', 'thread-a', 'Another later prompt');
-    expect(runText).toHaveBeenCalledTimes(2);
-    expect(runText.mock.calls[1][0]).toContain('Original first prompt');
-    expect(runText.mock.calls[1][0]).not.toContain('Another later prompt');
+    const updated = await service.setAgentTitle(
+      'canvas-a',
+      'thread-a',
+      'Agent self-title',
+    );
+    expect(updated).toEqual({
+      exists: true,
+      title: { title: 'Agent self-title', source: 'agent' },
+      updated: true,
+    });
     expect(await service.get('canvas-a', 'thread-a')).toEqual({
-      title: 'External title',
-      source: 'generated',
+      title: 'Agent self-title',
+      source: 'agent',
     });
     expect(record.state.metadata?.sessionInfo?.title).toBe('ACP fallback');
-
-    expect(runText.mock.calls[1][1]).toEqual({ canvasId: 'canvas-a' });
     expect(complete).not.toHaveBeenCalled();
+    expect(runText).not.toHaveBeenCalled();
   });
 });

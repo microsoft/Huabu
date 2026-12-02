@@ -173,7 +173,7 @@ describe('useConversationTitles', () => {
 
   it('batches every open chat, including cold tabs, by canvas and excludes node targets', async () => {
     query.mockImplementation(async ({ canvasId, threadIds }) =>
-      response(threadIds, 'generated', canvasId),
+      response(threadIds, 'agent', canvasId),
     );
     let workspace = workspaceWith(
       chat('cold-1'),
@@ -215,7 +215,7 @@ describe('useConversationTitles', () => {
     for (const id of ['active', 'cold-1', 'cold-2', 'warm']) {
       expect(getConversationTitle('canvas', id)).toEqual({
         title: `canvas ${id}`,
-        source: 'generated',
+        source: 'agent',
       });
     }
     expect(getConversationTitle('other-canvas', 'cold-1').title).toBe(
@@ -301,7 +301,7 @@ describe('useConversationTitles', () => {
     query
       .mockReturnValueOnce(initial.promise)
       .mockResolvedValueOnce(response(['pending']))
-      .mockResolvedValueOnce(response(['pending'], 'generated', 'Generated'));
+      .mockResolvedValueOnce(response(['pending'], 'agent', 'Generated'));
     await renderHook(workspaceWith(chat('pending'), chat('established')));
     expect(getConversationTitle('canvas', 'pending')).toEqual({
       title: null,
@@ -311,7 +311,7 @@ describe('useConversationTitles', () => {
       initial.resolve({
         titles: {
           pending: { title: 'First prompt', source: 'fallback' },
-          established: { title: 'Already named', source: 'generated' },
+          established: { title: 'Already named', source: 'agent' },
         },
       });
     });
@@ -328,7 +328,7 @@ describe('useConversationTitles', () => {
     await advance(1);
     expect(getConversationTitle('canvas', 'pending')).toEqual({
       title: 'Generated pending',
-      source: 'generated',
+      source: 'agent',
     });
     await advance(200000);
     expect(query).toHaveBeenCalledTimes(3);
@@ -384,9 +384,7 @@ describe('useConversationTitles', () => {
       const postStream = deferredResponse();
       query
         .mockReturnValueOnce(postStream.promise)
-        .mockResolvedValueOnce(
-          response(['pending'], 'generated', 'After stream'),
-        );
+        .mockResolvedValueOnce(response(['pending'], 'agent', 'After stream'));
       const epoch = useConversationTitleStore.getState().refreshEpoch;
       await act(async () => {
         refreshConversationTitleAfterStream('canvas', 'pending');
@@ -401,7 +399,7 @@ describe('useConversationTitles', () => {
       expect(query).toHaveBeenCalledTimes(8);
       expect(getConversationTitle('canvas', 'pending')).toEqual({
         title: 'After stream pending',
-        source: 'generated',
+        source: 'agent',
       });
       await advance(200000);
       expect(query).toHaveBeenCalledTimes(8);
@@ -413,7 +411,7 @@ describe('useConversationTitles', () => {
     'does not query settled unrelated chats in %s after another chat streams',
     async (otherCanvas) => {
       query.mockImplementation(async ({ threadIds }) =>
-        response(threadIds, 'generated'),
+        response(threadIds, 'agent'),
       );
       await renderHook(workspaceWith(chat('a'), chat('b', otherCanvas)));
       await advance(200000);
@@ -425,7 +423,7 @@ describe('useConversationTitles', () => {
       ]);
       await advance(200000);
       expect(query).toHaveBeenCalledTimes(1);
-      expect(getConversationTitle(otherCanvas, 'b').source).toBe('generated');
+      expect(getConversationTitle(otherCanvas, 'b').source).toBe('agent');
       expect(vi.getTimerCount()).toBe(0);
     },
   );
@@ -444,7 +442,7 @@ describe('useConversationTitles', () => {
     query
       .mockReturnValueOnce(postStream.promise)
       .mockResolvedValueOnce(response(['a']))
-      .mockResolvedValueOnce(response(['a'], 'generated', 'Late title'));
+      .mockResolvedValueOnce(response(['a'], 'agent', 'Late title'));
 
     await act(async () => refreshConversationTitleAfterStream('canvas', 'a'));
     expect(query.mock.calls.map(([body]) => body)).toEqual([
@@ -457,7 +455,7 @@ describe('useConversationTitles', () => {
     await advance(3000);
     expect(getConversationTitle('canvas', 'a')).toEqual({
       title: 'Late title a',
-      source: 'generated',
+      source: 'agent',
     });
     await advance(200000);
     expect(query.mock.calls.map(([body]) => body)).toEqual(
@@ -476,7 +474,7 @@ describe('useConversationTitles', () => {
     query.mockResolvedValue({
       titles: {
         draft: { title: null, source: null },
-        settled: { title: 'Settled', source: 'generated' },
+        settled: { title: 'Settled', source: 'agent' },
       },
     });
     vi.mocked(setConversationTitle).mockRejectedValue(
@@ -562,7 +560,7 @@ describe('useConversationTitles', () => {
     },
   );
 
-  it.each(['generated', 'acp', 'user'] as const)(
+  it.each(['agent', 'acp', 'user'] as const)(
     'refreshes established %s names on focus even after polling ends',
     async (source) => {
       query.mockResolvedValue(response(['named'], source, 'Original'));

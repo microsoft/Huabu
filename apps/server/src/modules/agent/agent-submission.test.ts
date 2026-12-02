@@ -118,4 +118,53 @@ describe('prepareAgentSubmission', () => {
     });
     expect(mocks.renderInternal).not.toHaveBeenCalled();
   });
+
+  it('resolves conversationTitle on normal chat turns for both internal and external agents', async () => {
+    const chatEnvelope: ChatEnvelope = {
+      ...envelope,
+      user: { text: 'Investigate slow query plan', attachments: [] },
+    };
+    const resolveConversationTitle = vi.fn().mockResolvedValue({
+      title: 'Question 1',
+      source: 'fallback' as const,
+    });
+
+    await prepareAgentSubmission({
+      binding: { kind: 'internal' },
+      envelope: chatEnvelope,
+      threadId: 'thread-a',
+      canvasId: 'canvas-a',
+      resolveConversationTitle,
+      logger,
+    });
+    expect(resolveConversationTitle).toHaveBeenCalledWith(
+      'canvas-a',
+      'thread-a',
+      'Investigate slow query plan',
+    );
+    expect(mocks.renderInternal).toHaveBeenCalledWith(chatEnvelope, {
+      canvasId: 'canvas-a',
+      conversationTitle: { title: 'Question 1', source: 'fallback' },
+    });
+
+    await prepareAgentSubmission({
+      binding: {
+        kind: 'external',
+        profileId: 'profile-a',
+        alias: 'External Agent',
+      },
+      envelope: chatEnvelope,
+      threadId: 'thread-a',
+      canvasId: 'canvas-a',
+      resolveConversationTitle,
+      logger,
+    });
+    expect(mocks.renderExternal).toHaveBeenCalledWith({
+      envelope: chatEnvelope,
+      agentAlias: 'External Agent',
+      canvasId: 'canvas-a',
+      conversationTitle: { title: 'Question 1', source: 'fallback' },
+      logger,
+    });
+  });
 });

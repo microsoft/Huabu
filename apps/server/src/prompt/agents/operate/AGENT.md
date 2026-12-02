@@ -18,6 +18,7 @@ tools:
   - fs_write
   - snapshot_nodes
   - generate_image
+  - set_conversation_title
 skillScope: operate
 runtime:
   maxIterations: 20
