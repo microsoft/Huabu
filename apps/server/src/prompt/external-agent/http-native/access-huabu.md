@@ -11,7 +11,7 @@ You are working with a **Huabu** Space, an infinite visual surface of notes, ima
 Huabu separates bounded graph/geometry operations (`query`, `execute`) from out-of-band file bytes (`download`, `upload`):
 
 - **Coordinates:** x increases right and y increases downward. `position` is a node's top-left corner in **parent-local** coordinates (relative to its parent frame, or world coordinates at root); query results also include read-only `absolutePosition` in world coordinates.
-- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement), and re-query after mutations when exact final geometry matters. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
+- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement). Put new content beside the node it answers or derives from, else the group it joins, else the selection, else this conversation's Question node. `execute` reports `overlaps` (nodes you placed that now cover a sibling) and `unmeasured` (height unknown: give that Note a fixed height). Clear overlaps: shift what a grown node covers; a new node displaces an existing one only if it relates to the anchor more closely. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
 - **Live operation contracts:** Fetch `/capabilities` once for protocol limits, permissions, execution semantics, and supported types, then load the schema only for the operation you are about to use rather than guessing fields:
 
 ```bash
@@ -155,6 +155,7 @@ For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent
 Load an authenticated focused guide only when the task requires it (`curl -fsS -H "$AUTH" "$HUABU_RFS_URL/skill/<id>"`):
 
 - `GET skill/layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes.
+- `GET skill/pages` — how to write an HTML page for a `web` node; load it before creating one from a file you write.
 - `GET skill/agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `event: accepted` asynchronous handoff semantics.
 - `GET skill/services` — configured provider Service discovery (`/services`), Package archive download (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory `POST /services/<id>/lease`. Never print, persist, or pass leased credentials via argv or shell env.
 - `GET skill/tasks` — durable long-horizon Tasks and Runs.

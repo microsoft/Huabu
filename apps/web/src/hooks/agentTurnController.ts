@@ -363,7 +363,9 @@ export async function reconcileAgentTurnAfterReconnect(
       'Agent request reconciliation returned no matching request',
     );
   }
-  useChatStore.getState().setQueuePaused(threadId, true);
+  // An accepted request is an ordinary turn: the queue follows it unless that
+  // turn's own failure paused it. One the server never received pauses the
+  // queue as it is rejected below.
   if (response.request.accepted) {
     turnAcceptanceSinks.delete(key);
     sink.accept({ requestId: sink.requestId });
@@ -908,7 +910,19 @@ export interface AgentTurnCallbacks {
 }
 
 export interface AgentTurnResult {
-  status: 'completed' | 'failed' | 'stopped' | 'rejected' | 'unknown' | 'busy';
+  /**
+   * `unknown`: no answer arrived while the browser was online, so the server
+   * may have the request; it is confirmed before anything else is sent.
+   * `undelivered`: the browser was offline, so the request never left.
+   */
+  status:
+    | 'completed'
+    | 'failed'
+    | 'stopped'
+    | 'rejected'
+    | 'unknown'
+    | 'undelivered'
+    | 'busy';
   accepted?: AgentTurnAcceptance;
   error?: Error;
   /** True only after a successful done event, never just a transport close. */
@@ -1372,9 +1386,22 @@ async function executePreparedAgentTurn(
         );
     };
 
+    // Set once this send has ended. A sink that outlives it belongs to a send
+    // whose delivery is being confirmed.
+    let ended = false;
+    /** Record on the sent message what is known of its delivery. */
+    const markDelivery = (delivery: 'confirming' | 'undelivered') =>
+      useChatStore
+        .getState()
+        .updateMessage(threadId, userMessageId, (message) =>
+          message.role === 'user' ? { ...message, delivery } : message,
+        );
     const acceptTurn = (accepted: AgentTurnAcceptance) => {
       if (result.accepted) return;
       result.accepted = accepted;
+      // Confirmed after the send ended: history holds the turn, so the local
+      // copy gives way to it.
+      if (ended) removeThreadMessage(threadId, userMessageId);
       if (isComposingQuestion && !serverSettingsConfirmed) {
         serverSettingsConfirmed = true;
         useChatStore.getState().makeThreadMetadataEphemeral(threadId);
@@ -1391,6 +1418,12 @@ async function executePreparedAgentTurn(
       accept: acceptTurn,
       reject: () => {
         result.status = 'rejected';
+        if (ended) {
+          // Confirmed as never received: it stays where it is, marked for the
+          // user to resend, and the queue waits for that decision.
+          useChatStore.getState().setQueuePaused(threadId, true);
+          markDelivery('undelivered');
+        }
         callbacks.onAcceptanceRejected?.();
       },
     };
@@ -1418,6 +1451,18 @@ async function executePreparedAgentTurn(
         ownerSource,
         prepared.agentBinding,
       );
+
+      if (!navigator.onLine) {
+        // Nothing is sent, so there is nothing to confirm. Checked before the
+        // request rather than after it fails: one that left and then lost the
+        // network may have arrived.
+        result.status = 'undelivered';
+        // A queued item returns to pending; leave no second copy of it.
+        if (callbacks.queuedTurnId)
+          removeThreadMessage(threadId, userMessageId);
+        else markDelivery('undelivered');
+        return;
+      }
 
       // Build the canvas context, dropping the anchored question node
       // from `selectedNodes` for the same reason as `selectedNodeIds`
@@ -1480,6 +1525,8 @@ async function executePreparedAgentTurn(
             // The server keeps running an accepted turn; it is re-attached on
             // release instead of being reported as failed.
             if (result.accepted && result.connectionLost) return;
+            // No answer either way: it is marked for confirmation as it ends.
+            if (!result.accepted && result.status === 'unknown') return;
             addMessage(threadId, {
               id: createId('status'),
               role: 'status',
@@ -1536,6 +1583,9 @@ async function executePreparedAgentTurn(
       errorHandled = true;
       result.error = err instanceof Error ? err : new Error(String(err));
       console.error(`${agentMode} failed:`, err);
+      // Sent without an answer either way: marked for confirmation as it ends.
+      if (requestDispatched && !result.accepted && result.status === 'unknown')
+        return;
       addMessage(threadId, {
         id: createId('status'),
         role: 'status',
@@ -1567,14 +1617,12 @@ async function executePreparedAgentTurn(
         useChatStore.getState().setThreadPreparing(threadId, false);
         activeTurnRequests.delete(acceptanceKey);
         clearHiddenIntentCalls(threadId);
+        ended = true;
         const retainForReconciliation =
           result.status === 'unknown' && !result.accepted;
-        if (
-          !retainForReconciliation &&
-          turnAcceptanceSinks.get(acceptanceKey) === acceptanceSink
-        ) {
+        if (retainForReconciliation) markDelivery('confirming');
+        else if (turnAcceptanceSinks.get(acceptanceKey) === acceptanceSink)
           turnAcceptanceSinks.delete(acceptanceKey);
-        }
         setThreadLoading(threadId, false);
         releaseTurn();
         if (result.accepted && result.connectionLost) {
@@ -1798,11 +1846,14 @@ const THREAD_BUSY_RETRY_MS = 2000;
 
 /**
  * The turn is known to have ended badly (agent error, rejection, interruption).
- * A lost connection or a still-busy thread is not a failure: the turn may be
- * fine, so the queue waits instead.
+ * A lost connection, an unanswered send or a still-busy thread is not a
+ * failure: the turn may be fine, so the queue waits instead.
  */
 function agentTurnFailed(result: AgentTurnResult): boolean {
   if (result.status === 'busy' || isThreadBusyError(result.error)) return false;
+  // No answer either way, a 5xx included: its delivery is being confirmed, and
+  // a pause here would outlast a confirmation that it arrived.
+  if (result.status === 'unknown' && !result.accepted) return false;
   if (result.completedNormally === false) return true;
   return !!result.error && !result.connectionLost;
 }
@@ -1900,7 +1951,8 @@ async function drainAgentTurnQueue(
       const next = thread?.queuedTurns[0];
       if (!next || thread.queuePaused) return;
       if (next.status !== 'pending') {
-        // Delivery of this turn is ambiguous; never resend it automatically.
+        // Left mid-send by a failure of the queue itself; whether it went is
+        // not known, so it is never resent automatically.
         chat.setQueuePaused(threadId, true);
         return;
       }
@@ -1949,11 +2001,10 @@ async function drainAgentTurnQueue(
             continue;
           }
           if (result.status === 'unknown') {
-            useChatStore
-              .getState()
-              .setQueuedTurnStatus(threadId, next.id, 'uncertain');
-            useChatStore.getState().setQueuePaused(threadId, true);
-            return;
+            // Sent, and now in the conversation while its delivery is
+            // confirmed like any other send. The queue waits for the answer.
+            useChatStore.getState().removeQueuedTurn(threadId, next.id);
+            continue;
           }
           if (!result.completedNormally) {
             reject();

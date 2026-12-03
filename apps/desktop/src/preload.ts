@@ -34,6 +34,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 import type { LocalAgentState } from './local-agent.js';
 import type {
+  DESKTOP_BRIDGE_PROTOCOL as SharedBridgeProtocol,
   DesktopTabNavigation,
   DesktopTabNotice,
   DesktopTabReport,
@@ -47,6 +48,12 @@ import type {
  * `TITLE_BAR_HEIGHT` in `./title-bar.ts` — see header comment.
  */
 const TITLE_BAR_HEIGHT = 36;
+/**
+ * The bridge protocol this desktop app speaks. A sandboxed preload cannot
+ * import the shared constant, so the number is written again here; its type
+ * is the shared constant's, so a different number does not compile.
+ */
+const DESKTOP_BRIDGE_PROTOCOL: typeof SharedBridgeProtocol = 1;
 const isRemoteServer = process.argv.includes('--huabu-remote-server');
 const readArgument = (name: string): string =>
   decodeURIComponent(
@@ -136,8 +143,47 @@ const tabs: DesktopTabsApi | undefined =
       }
     : undefined;
 
+/**
+ * Another site's web page, shown by the main process in a view of its own
+ * over the rectangle a Space's page names. See `page-previews.ts`.
+ */
+const pagePreview =
+  desktopRole === 'space'
+    ? {
+        show: (
+          id: string,
+          url: string,
+        ): Promise<{ ok: true } | { ok: false; error: string }> =>
+          ipcRenderer.invoke('page-preview:show', id, url) as Promise<
+            { ok: true } | { ok: false; error: string }
+          >,
+        place: (
+          id: string,
+          rect: { x: number; y: number; width: number; height: number },
+        ): void => ipcRenderer.send('page-preview:place', id, rect),
+        /** Resolves to a picture of the page to show while it is away. */
+        hide: (id: string): Promise<string | null> =>
+          ipcRenderer.invoke('page-preview:hide', id) as Promise<string | null>,
+        reload: (id: string): void =>
+          ipcRenderer.send('page-preview:reload', id),
+        close: (id: string): void => ipcRenderer.send('page-preview:close', id),
+        onState: (
+          callback: (state: {
+            id: string;
+            loading: boolean;
+            error: string | null;
+          }) => void,
+        ) => subscribe('page-preview:state', callback),
+        onFocus: (callback: (id: string) => void) =>
+          subscribe('page-preview:focus', callback),
+      }
+    : undefined;
+
 contextBridge.exposeInMainWorld('electronBridge', {
   ...(tabs ? { tabs } : {}),
+  /** Lets the web app tell a desktop app older or newer than itself. */
+  protocol: DESKTOP_BRIDGE_PROTOCOL,
+  ...(pagePreview ? { pagePreview } : {}),
   versions: {
     node: process.versions.node,
     chrome: process.versions.chrome,

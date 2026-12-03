@@ -9,6 +9,9 @@ export {
 } from './autoLayout/layoutOrder.js';
 export {
   withMasonryLayoutOrder,
+  planStructuredDrag,
+  getGridDragGroup,
+  gridDragRequests,
   describeFrameLayout,
 } from './autoLayout/gridLayout.js';
 
@@ -186,6 +189,8 @@ export {
   type StructuredDropTarget,
   type StructuredDropZone,
   type StructuredDropRequest,
+  type StructuredDrag,
+  type StructuredDragPlan,
   type StructuredDropAssignment,
   type StructuredDropContext,
   type StructuredDropContextRect,
@@ -239,6 +244,12 @@ export {
   isAutoHeightByDefaultType,
   materializeAutoHeight,
   materializeAutoHeights,
+  type TextBoxMetrics,
+  QUESTION_BOX_METRICS,
+  TEXT_BOX_METRICS,
+  estimatedSizeKey,
+  estimateNodeTextBox,
+  estimateTextBoxHeight,
   measuredSizeKey,
   quantizeHeight,
   readAutoHeightHint,
@@ -275,6 +286,7 @@ export {
   createAbsolutePositionGetter,
   indexById,
   getDescendantIds,
+  getDescendantIdsOf,
   getAncestorIds,
   getTopLevelIds,
   canParentNode,
@@ -322,6 +334,8 @@ export {
   fitFrameToChildren,
   fitFrames,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
   getFrameSizing,
   moveNodeOutOfFrame,
 } from './frame/index.js';

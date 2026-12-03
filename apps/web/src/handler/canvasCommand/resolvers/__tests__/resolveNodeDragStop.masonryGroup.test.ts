@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest';
 import {
   describeFrameLayout,
   describeStructuredDropZone,
+  draggedRectsInFrame,
   executeCanvasCommands,
+  projectDragDepartures,
   seedNodeOrder,
   solveStructuredFrameLayout,
 } from '@huabu/shared/canvas-engine';
@@ -125,6 +127,8 @@ describe.each(['column', 'row'] as const)(
       ids: string[],
       frameId: string,
       to: { x: number; y: number },
+      // Dragged nodes that are released outside the Frame they were in.
+      leaving: string[] = [],
     ) {
       const lead = absolute(nodes, ids[0]);
       const delta = { x: to.x - lead.x, y: to.y - lead.y };
@@ -144,19 +148,20 @@ describe.each(['column', 'row'] as const)(
 
       // The preview sees a node that is leaving its Frame as already out of
       // it, at the same place on the canvas.
-      const origin = find(nodes, frameId).position;
-      const local = (id: string) => {
-        const at = absolute(dragged, id);
-        return { id, x: at.x - origin.x, y: at.y - origin.y, ...size };
-      };
-      const live = dragged.map((node) =>
-        entering && ids.includes(node.id)
-          ? {
-              ...node,
-              parentId: undefined,
-              position: absolute(dragged, node.id),
-            }
-          : node,
+      // The canvas the preview plans from: nodes that leave the Frame they
+      // are in are out of it, and that Frame is laid out without them.
+      const live = projectDragDepartures(
+        dragged,
+        ids.filter((id) => entering || leaving.includes(id)),
+      );
+      const origin = find(live, frameId).position;
+      // Rects as the app reads them: where each node is being held,
+      // measured from the Frame as that canvas lays it out.
+      const [grabbed, ...companions] = draggedRectsInFrame(
+        dragged,
+        live,
+        frameId,
+        ids.filter((id) => !leaving.includes(id)),
       );
       const framePoint = { x: pointer.x - origin.x, y: pointer.y - origin.y };
       const preview = describeStructuredDropZone(
@@ -164,15 +169,15 @@ describe.each(['column', 'row'] as const)(
         frameId,
         framePoint,
         axis,
-        find(nodes, frameId).data.gridCount as number,
-        local(ids[0]),
+        find(live, frameId).data.gridCount as number,
+        grabbed,
         {
           // The track under the pointer, picked as the canvas picks it: a
           // selection never opens a new track.
           target: resolveMasonryDrop(live, frameId, axis, framePoint, {
             allowInsert: false,
           }).target,
-          companions: ids.slice(1).map(local),
+          companions,
         },
       );
       if (!preview) throw new Error('Missing drop preview');
@@ -185,9 +190,11 @@ describe.each(['column', 'row'] as const)(
           cachedDecisions: new Map(
             ids.map((id) => [
               id,
-              entering
-                ? { unframe: true, enterFrameId: frameId }
-                : { unframe: false, enterFrameId: null },
+              leaving.includes(id)
+                ? { unframe: true, enterFrameId: null }
+                : entering
+                  ? { unframe: true, enterFrameId: frameId }
+                  : { unframe: false, enterFrameId: null },
             ]),
           ),
         },
@@ -300,6 +307,133 @@ describe.each(['column', 'row'] as const)(
       const expected = ['t1', 'u', 'v', 't2', 't3'];
       expect(tracksOf(committed, 'target')).toEqual([expected]);
       expect(laidOutOrder(committed, 'target')).toEqual(expected);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('lands the block where the grabbed node is released, not the leading one', () => {
+      const nodes = fixture(
+        frame('target', 0, [['a', 't1', 'b', 't2', 't3', 't4']]),
+      );
+      // `b` is grabbed and released between t3 and t4; `a` trails two
+      // places behind it, which on its own would put it before t2.
+      const { committed, preview } = drop(
+        nodes,
+        ['b', 'a'],
+        'target',
+        between(nodes, 't3', 't4'),
+      );
+      const expected = ['t1', 't2', 't3', 'a', 'b', 't4'];
+      expect(tracksOf(committed, 'target')).toEqual([expected]);
+      expect(laidOutOrder(committed, 'target')).toEqual(expected);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('leaves a nudged selection that spans two tracks in its tracks', () => {
+      const tracks = [
+        ['a', 'p1', 'p2'],
+        ['q1', 'b', 'q2'],
+      ];
+      const nodes = fixture(frame('target', 0, tracks));
+      const start = absolute(nodes, 'a');
+      const { committed, preview } = drop(nodes, ['a', 'b'], 'target', {
+        ...start,
+        [along]: start[along] + 5,
+      });
+      expect(tracksOf(committed, 'target')).toEqual(tracks);
+      for (const id of tracks.flat()) {
+        expect(find(committed, id).position).toEqual(find(nodes, id).position);
+      }
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('moves a selection that spans two tracks along them, each in its own', () => {
+      const nodes = fixture(
+        frame('target', 0, [
+          ['a', 'p1', 'p2'],
+          ['b', 'q1', 'q2'],
+        ]),
+      );
+      // Grabbed in track 0 and released further along track 0.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 'p1', 'p2'),
+      );
+      expect(tracksOf(committed, 'target')).toEqual([
+        ['p1', 'a', 'p2'],
+        ['q1', 'b', 'q2'],
+      ]);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('takes the whole selection to another track when the grabbed node goes there', () => {
+      const nodes = fixture(
+        frame('target', 0, [
+          ['a', 'p1', 'p2'],
+          ['q1', 'q2', 'q3'],
+          ['b', 'r1'],
+        ]),
+      );
+      // Grabbed in track 0 and released over track 1.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 'q1', 'q2'),
+      );
+      expect(tracksOf(committed, 'target')).toEqual([
+        ['p1', 'p2'],
+        ['q1', 'a', 'b', 'q2', 'q3'],
+        ['r1'],
+      ]);
+      expectPreviewAgreement(committed, preview);
+    });
+
+    it('orders a node that stays among the peers that stay, when the rest of the selection leaves', () => {
+      const nodes = fixture(frame('target', 0, [['a', 'b', 't1', 't2']]));
+      // Both are dragged; `a` is released between where t1 and t2 stand and
+      // `b`, which trails it, outside the Frame. With `b` gone the peers
+      // close up, so that point is past t2: `a` is ordered against the
+      // peers as they stand without `b`, never against `b`.
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b'],
+        'target',
+        between(nodes, 't1', 't2'),
+        ['b'],
+      );
+      expect(find(committed, 'b').parentId).toBeUndefined();
+      expect(tracksOf(committed, 'target')).toEqual([['t1', 't2', 'a']]);
+      expect(laidOutOrder(committed, 'target')).toEqual(['t1', 't2', 'a']);
+      expect(find(committed, 'a').position).toEqual({
+        x: preview.x,
+        y: preview.y,
+      });
+      for (const peer of preview.reflow) {
+        expect(find(committed, peer.id).position, peer.id).toEqual({
+          x: peer.x,
+          y: peer.y,
+        });
+      }
+    });
+
+    it('plans from the tracks that remain when a departing node empties one', () => {
+      // `solo` is released outside and its track closes up, so the tracks
+      // of `a` and `b` are renumbered under the cursor. Preview and commit
+      // have to read the cursor against the same numbering.
+      const nodes = fixture(
+        frame('target', 0, [['solo'], ['a', 'p'], ['b', 'q']]),
+      );
+      const start = absolute(nodes, 'a');
+      const { committed, preview } = drop(
+        nodes,
+        ['a', 'b', 'solo'],
+        'target',
+        { ...start, [along]: start[along] + 5 },
+        ['solo'],
+      );
+      expect(find(committed, 'solo').parentId).toBeUndefined();
       expectPreviewAgreement(committed, preview);
     });
 

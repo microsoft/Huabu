@@ -96,6 +96,7 @@ export {
   isSketchNode,
   isQuestionNode,
   getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
   normalizeOrigin,
   classifySpaceInstructionFrameLabel,
   classifySpaceInstructionFrame,

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   },
   getWebPreview: vi.fn(),
   getWebPage: vi.fn(),
+  getWebReader: vi.fn(),
   openPreviewNode: vi.fn(),
   bridge: vi.fn(),
   bridgeLoad: vi.fn(),
@@ -29,8 +30,13 @@ const mocks = vi.hoisted(() => ({
       `/api/canvas/${canvasId}/artifact/${src}`,
   ),
   missing: false,
+  thumbnail: { url: null as string | null, unavailable: false },
+  thumbnailInput: vi.fn(),
+  // The node's processing status, when it has one.
+  ingestion: null as string | null,
 }));
 
+vi.mock('lottie-react', () => ({ default: () => null }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
@@ -40,9 +46,16 @@ vi.mock('@/hooks/useNodePresentation', () => ({
 vi.mock('@/api/web', () => ({
   getWebPreview: mocks.getWebPreview,
   getWebPage: mocks.getWebPage,
+  getWebReader: mocks.getWebReader,
 }));
 vi.mock('@/api/artifact', () => ({
   resolveArtifactUrl: mocks.resolveArtifactUrl,
+}));
+vi.mock('./usePageThumbnail', () => ({
+  usePageThumbnail: (input: { enabled: boolean }) => {
+    mocks.thumbnailInput(input);
+    return input.enabled ? mocks.thumbnail : { url: null, unavailable: false };
+  },
 }));
 vi.mock('./useInteractiveViewBridge', () => ({
   useInteractiveViewBridge: (input: unknown) => {
@@ -54,9 +67,15 @@ vi.mock('@/store/canvasStore', () => ({
   default: (
     selector: (state: {
       canvasId: string;
-      ingestionByNodeId: Record<string, never>;
+      ingestionByNodeId: Record<string, { status: string }>;
     }) => unknown,
-  ) => selector({ canvasId: 'canvas-1', ingestionByNodeId: {} }),
+  ) =>
+    selector({
+      canvasId: 'canvas-1',
+      ingestionByNodeId: mocks.ingestion
+        ? { 'web-1': { status: mocks.ingestion } }
+        : {},
+    }),
 }));
 vi.mock('@/store/previewWorkspace/actions', () => ({
   openPreviewNode: mocks.openPreviewNode,
@@ -121,11 +140,14 @@ beforeEach(() => {
     zoom: 1,
   };
   mocks.missing = false;
+  mocks.thumbnail = { url: null, unavailable: false };
+  mocks.ingestion = null;
   mocks.getWebPreview.mockResolvedValue({
     label: 'Original website',
     summary: 'Existing summary',
   });
   mocks.getWebPage.mockResolvedValue({ kind: 'html', src: 'art_page.html' });
+  mocks.getWebReader.mockResolvedValue({ html: '<p>Extracted text</p>' });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -143,13 +165,20 @@ function element<T extends HTMLElement = HTMLElement>(selector: string): T {
   return result;
 }
 
+/** Present once the Server has extracted the page's text. */
+const EXTRACTED: Partial<CanvasWebNodeData> = { content: 'Extracted text' };
+
 async function render(data: Partial<CanvasWebNodeData> = {}) {
   await act(async () => {
     root.render(
       <WebNode
         {...({
           id: 'web-1',
-          data: { src: 'https://example.com/original', ...data },
+          data: {
+            src: 'https://example.com/original',
+            ...EXTRACTED,
+            ...data,
+          },
           selected: mocks.presentation.isSoleSelected,
           width: 800,
           height: 500,
@@ -171,76 +200,271 @@ describe('WebNode reading presentation', () => {
     expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
-  it('renders the original remote URL without snapshot resolution or elevated privileges', async () => {
+  it('shows a page stored in the Space as a still image of itself when it is not live', async () => {
+    await render({ src: 'art_page.html' });
+    // While the image is being drawn the surface is held: no title flashes,
+    // and the skeleton waits so that a quick draw shows no loader either.
+    const pending = element('[data-web-thumbnail-pending]');
+    expect(pending.getAttribute('role')).toBe('status');
+    expect(pending.getAttribute('aria-label')).toBe('status.loading');
+    expect(pending.querySelector('.skeleton-lines')).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(pending.querySelector('.skeleton-lines')).not.toBeNull();
+    expect(container.querySelector('[data-preview-card]')).toBeNull();
+    expect(mocks.thumbnailInput).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        canvasId: 'canvas-1',
+        nodeId: 'web-1',
+        src: 'art_page.html',
+        // The node's content box: its size less the layout border.
+        width: 798,
+        height: 498,
+      }),
+    );
+
+    mocks.thumbnail = { url: 'blob:thumbnail', unavailable: false };
+    await render({ src: 'art_page.html' });
+    const image = element<HTMLImageElement>('[data-web-thumbnail]');
+    expect(image.getAttribute('src')).toBe('blob:thumbnail');
+    expect(image.getAttribute('alt')).toBe('Original website');
+    expect(container.querySelector('[data-web-thumbnail-pending]')).toBeNull();
+    expect(container.querySelector('[data-preview-card]')).toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+  });
+
+  it('falls back to the title only when a page can have no still image', async () => {
+    mocks.thumbnail = { url: null, unavailable: true };
+    await render({ src: 'snapshot.mhtml' });
+    expect(container.querySelector('[data-preview-card]')).not.toBeNull();
+    expect(container.querySelector('[data-web-thumbnail-pending]')).toBeNull();
+    expect(container.querySelector('[data-web-thumbnail]')).toBeNull();
+  });
+
+  describe('going live', () => {
+    let frames: Map<number, FrameRequestCallback>;
+    let nextFrame: number;
+    const flushFrame = () =>
+      act(() => {
+        const due = [...frames.values()];
+        frames.clear();
+        for (const callback of due) callback(0);
+      });
+    const load = () =>
+      act(() => element('iframe').dispatchEvent(new Event('load')));
+    const still = () => container.querySelector('[data-web-thumbnail]');
+
+    beforeEach(() => {
+      frames = new Map();
+      nextFrame = 0;
+      vi.stubGlobal(
+        'requestAnimationFrame',
+        (callback: FrameRequestCallback) => {
+          frames.set(++nextFrame, callback);
+          return nextFrame;
+        },
+      );
+      vi.stubGlobal('cancelAnimationFrame', (frame: number) => {
+        frames.delete(frame);
+      });
+      mocks.thumbnail = { url: 'blob:thumbnail', unavailable: false };
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('keeps the still image over a page until it has loaded and painted', async () => {
+      await render({ src: 'art_page.html' });
+      const image = element('[data-web-thumbnail]');
+
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      // The page loads underneath; the same image element stays on top.
+      expect(still()).toBe(image);
+      // It takes the pointer, so a click cannot reach a control of the page
+      // that is loading unseen beneath it.
+      expect(image.className).not.toContain('pointer-events-none');
+      expect(element('[data-web-reading]')).not.toBeNull();
+
+      load();
+      expect(still()).not.toBeNull();
+      flushFrame();
+      expect(still()).not.toBeNull();
+      flushFrame();
+      expect(still()).toBeNull();
+      expect(container.querySelector('iframe')).not.toBeNull();
+
+      // Leaving and re-entering reading covers the next load too.
+      mocks.presentation.mode = 'overview';
+      await render({ src: 'art_page.html' });
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(still()).not.toBeNull();
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      expect(still()).not.toBeNull();
+    });
+
+    it('covers a page that replaces the one already shown', async () => {
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      load();
+      flushFrame();
+      flushFrame();
+      expect(still()).toBeNull();
+
+      // Another file in the same node: a new reader, not yet loaded.
+      const previous = element('iframe');
+      await render({ src: 'art_other.html' });
+      expect(element('iframe')).not.toBe(previous);
+      expect(still()).not.toBeNull();
+      load();
+      flushFrame();
+      flushFrame();
+      expect(still()).toBeNull();
+    });
+
+    it('covers the page again while a retry loads', async () => {
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      // The frame fails: the node shows why, uncovered.
+      act(() => element('iframe').dispatchEvent(new Event('error')));
+      flushFrame();
+      flushFrame();
+      expect(container.textContent).toContain('node.failedLoadPage');
+      expect(still()).toBeNull();
+
+      const retry = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'messages.retry',
+      );
+      if (!retry) throw new Error('Missing retry button');
+      act(() => retry.click());
+      // A new frame is loading: the still image is back over it.
+      expect(container.querySelector('iframe')).not.toBeNull();
+      expect(still()).not.toBeNull();
+      load();
+      flushFrame();
+      flushFrame();
+      expect(still()).toBeNull();
+    });
+
+    it('drops a frame still waiting when reading ends', async () => {
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      load();
+      flushFrame();
+      // Reading ends between the two frames, then starts again.
+      mocks.presentation.mode = 'overview';
+      await render({ src: 'art_page.html' });
+      expect(frames.size).toBe(0);
+      mocks.presentation.mode = 'reading';
+      await render({ src: 'art_page.html' });
+      flushFrame();
+      flushFrame();
+      // The new page has not loaded: nothing from the old one uncovers it.
+      expect(still()).not.toBeNull();
+    });
+  });
+
+  it('never draws a still image for a remote site or an offscreen page', async () => {
+    mocks.thumbnail = { url: 'blob:thumbnail', unavailable: false };
+    await render();
+    expect(mocks.thumbnailInput).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    expect(container.querySelector('[data-web-thumbnail]')).toBeNull();
+    expect(container.querySelector('[data-preview-card]')).not.toBeNull();
+
+    mocks.presentation.isVisible = false;
+    await render({ src: 'art_page.html' });
+    expect(mocks.thumbnailInput).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+  });
+
+  it('shows another site as its reader view and never loads the site', async () => {
     mocks.presentation.mode = 'reading';
     await render();
     const iframe = element('iframe');
-    expect(iframe.getAttribute('src')).toBe('https://example.com/original');
-    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
-    expect(iframe.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(iframe.hasAttribute('src')).toBe(false);
+    expect(iframe.getAttribute('srcdoc')).toContain('<p>Extracted text</p>');
+    expect(iframe.getAttribute('sandbox')).toBe('allow-popups allow-scripts');
+    expect(mocks.getWebReader).toHaveBeenCalledExactlyOnceWith({
+      canvasId: 'canvas-1',
+      nodeId: 'web-1',
+    });
     expect(mocks.getWebPage).not.toHaveBeenCalled();
     expect(container.querySelector('[data-preview-card]')).toBeNull();
   });
 
-  it('keeps a header-free reader viewport in screen pixels across zoom changes', async () => {
+  it('keeps the overview card for another site that has no reader view', async () => {
     mocks.presentation.mode = 'reading';
-    mocks.presentation.zoom = 0.5;
+    mocks.getWebReader.mockRejectedValue(
+      new Error('Source has no content yet'),
+    );
     await render();
-    const reader = element('[data-web-reading]');
-    const iframe = element('iframe');
-    expect(reader.style.width).toBe('50%');
-    expect(reader.style.height).toBe('50%');
-    expect(reader.style.transform).toBe('scale(2)');
-    expect(reader.style.transformOrigin).toBe('top left');
-    expect(reader.contains(iframe)).toBe(true);
-    expect(
-      reader.querySelector('button, [title="https://example.com/original"]'),
-    ).toBeNull();
-    expect(reader.children).toHaveLength(1);
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('[data-preview-card]')).not.toBeNull();
 
-    mocks.presentation.zoom = 2;
-    await render();
-    expect(element('iframe')).toBe(iframe);
-    expect(reader.style.width).toBe('200%');
-    expect(reader.style.height).toBe('200%');
-    expect(reader.style.transform).toBe('scale(0.5)');
+    // Before the Server has extracted anything there is nothing to ask for.
+    mocks.getWebReader.mockClear();
+    await render({ src: 'https://example.com/other', content: '' });
+    expect(mocks.getWebReader).not.toHaveBeenCalled();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('[data-preview-card]')).not.toBeNull();
+    expect(mocks.getWebPage).not.toHaveBeenCalled();
+  });
+
+  it('lays a page out at the node size and leaves scaling to the Canvas', async () => {
+    mocks.presentation.mode = 'reading';
+    // A page stored in the Space is live, and so is a remote site's reader
+    // view: both sit in the one reading surface, which carries no size or
+    // transform that follows the zoom.
+    for (const [src, shown] of [
+      ['art_page.html', 'iframe'],
+      ['https://example.com/original', '[data-web-reader]'],
+    ] as const) {
+      await render({ src });
+      const reading = element('[data-web-reading]');
+      expect(reading.style.width).toBe('');
+      expect(reading.style.height).toBe('');
+      expect(reading.style.transform).toBe('');
+      expect(reading.className).toContain('h-full');
+      expect(reading.className).toContain('w-full');
+      expect(reading.contains(element(shown))).toBe(true);
+      expect(
+        reading.querySelector('button, [title="https://example.com/original"]'),
+      ).toBeNull();
+      expect(reading.children).toHaveLength(1);
+    }
   });
 
   it('shows detectable iframe errors and permits retry without selection', async () => {
     mocks.presentation.mode = 'reading';
-    await render();
+    await render({ src: 'art_page.html' });
     const iframe = element('iframe');
     act(() => iframe.dispatchEvent(new Event('error')));
     expect(container.textContent).toContain('node.failedLoadPage');
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelector('[data-web-interaction-shield]')).toBeNull();
-    expect(
-      container.querySelector(
-        '[data-node-actions] a[href="https://example.com/original"]',
-      ),
-    ).not.toBeNull();
     const retry = Array.from(container.querySelectorAll('button')).find(
       (button) => button.textContent === 'messages.retry',
     );
     if (!retry) throw new Error('Missing retry button');
-    act(() => retry.click());
+    await act(async () => retry.click());
     expect(element('iframe')).not.toBe(iframe);
     expect(element('iframe').getAttribute('src')).toBe(
-      'https://example.com/original',
+      '/api/canvas/canvas-1/artifact/art_page.html',
     );
     expect(container.textContent).not.toContain('node.failedLoadPage');
     expect(
       container.querySelector('[data-web-interaction-shield]'),
     ).not.toBeNull();
-    expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
   it('shields unselected and multi-selected pages and enables only sole selection', async () => {
     mocks.presentation.mode = 'reading';
     await render();
-    let iframe = element('iframe');
-    expect(iframe.hasAttribute('inert')).toBe(true);
-    expect(iframe.className).toContain('pointer-events-none');
+    let page = element('[data-web-reader]');
+    expect(page.hasAttribute('inert')).toBe(true);
+    expect(page.className).toContain('pointer-events-none');
     const shield = element('[data-web-interaction-shield]');
     const wheel = vi.fn();
     container.addEventListener('wheel', wheel);
@@ -249,20 +473,21 @@ describe('WebNode reading presentation', () => {
 
     mocks.presentation.isSoleSelected = true;
     await render();
-    expect(container.querySelector('iframe')).toBe(iframe);
-    expect(iframe.hasAttribute('inert')).toBe(false);
+    expect(element('[data-web-reader]')).toBe(page);
+    expect(page.hasAttribute('inert')).toBe(false);
+    expect(page.className).toContain('nowheel');
     expect(container.querySelector('[data-web-interaction-shield]')).toBeNull();
 
     mocks.presentation.isSoleSelected = false;
     await render();
-    iframe = element('iframe');
-    expect(iframe.hasAttribute('inert')).toBe(true);
+    page = element('[data-web-reader]');
+    expect(page.hasAttribute('inert')).toBe(true);
     expect(
       container.querySelector('[data-web-interaction-shield]'),
     ).not.toBeNull();
   });
 
-  it('unmounts live pages offscreen, in overview, and in minimal presentation', async () => {
+  it('unmounts reading views offscreen, in overview, and in minimal presentation', async () => {
     mocks.presentation.mode = 'reading';
     await render();
     expect(container.querySelector('iframe')).not.toBeNull();
@@ -292,19 +517,13 @@ describe('WebNode reading presentation', () => {
       'node.download',
     );
     expect(element('[data-web-reading]').contains(link)).toBe(false);
-    act(() => element('iframe').dispatchEvent(new Event('load')));
-    expect(element('iframe').getAttribute('src')).toBe(
-      'https://example.com/original',
-    );
-    expect(container.contains(link)).toBe(true);
   });
 
-  it('isolates remote URLs even when they name the app origin', async () => {
+  it('never loads a remote URL, even one that names the app origin', async () => {
     mocks.presentation.mode = 'reading';
     await render({ src: `${window.location.origin}/app` });
-    expect(element('iframe').getAttribute('sandbox')).toBe(
-      'allow-scripts allow-forms',
-    );
+    expect(element('iframe').hasAttribute('src')).toBe(false);
+    expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
   it('resolves local HTML using the existing artifact API', async () => {
@@ -342,9 +561,7 @@ describe('WebNode reading presentation', () => {
     await render({ src: 'art_page.mhtml' });
     expect(element('iframe').getAttribute('sandbox')).toBe('');
     await render();
-    expect(element('iframe').getAttribute('sandbox')).toBe(
-      'allow-scripts allow-forms',
-    );
+    expect(element('iframe').hasAttribute('src')).toBe(false);
     expect(mocks.getWebPage).toHaveBeenCalledTimes(1);
   });
 
@@ -431,16 +648,81 @@ describe('WebNode reading presentation', () => {
     expect(mocks.getWebPage).not.toHaveBeenCalled();
   });
 
-  it('keeps an expanded-view escape when local resolution fails', async () => {
-    mocks.presentation.mode = 'reading';
-    mocks.getWebPage.mockRejectedValue(new Error('Missing artifact'));
-    await render({ src: 'art_missing.html' });
-    expect(container.textContent).toContain('node.failedLoadPage');
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(
-      container.querySelector(
-        '[data-node-actions] button[aria-label="node.openLargeView"]',
-      ),
-    ).not.toBeNull();
+  describe('a page the Server cannot give yet', () => {
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    beforeEach(() => {
+      vi.useFakeTimers();
+      mocks.presentation.mode = 'reading';
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('is asked for again before the node says it could not load', async () => {
+      // A node just created is not stored yet: the first lookup finds nothing.
+      mocks.getWebPage.mockRejectedValueOnce(new Error('Source not ingested'));
+      await render({ src: 'art_page.html' });
+      expect(container.textContent).not.toContain('node.failedLoadPage');
+      expect(container.querySelector('iframe')).toBeNull();
+      await advance(2_000);
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(2);
+      expect(container.textContent).not.toContain('node.failedLoadPage');
+      expect(element('iframe').getAttribute('src')).toBe(
+        '/api/canvas/canvas-1/artifact/art_page.html',
+      );
+    });
+
+    it('is asked for at once when the node finishes processing', async () => {
+      mocks.getWebPage.mockRejectedValueOnce(new Error('Source not ingested'));
+      mocks.ingestion = 'pending';
+      await render({ src: 'art_page.html' });
+      expect(container.querySelector('iframe')).toBeNull();
+      mocks.ingestion = 'completed';
+      await render({ src: 'art_page.html' });
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
+
+    it('is left alone once it shows, however processing goes on', async () => {
+      mocks.ingestion = 'pending';
+      await render({ src: 'art_page.html' });
+      const frame = element('iframe');
+      // Processing finishes in the background: the same frame stays, with
+      // whatever the reader had scrolled to or the page had done.
+      mocks.ingestion = 'completed';
+      await render({ src: 'art_page.html' });
+      await advance(60_000);
+      expect(element('iframe')).toBe(frame);
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps an expanded-view escape when it never arrives', async () => {
+      mocks.getWebPage.mockRejectedValue(new Error('Missing artifact'));
+      await render({ src: 'art_missing.html' });
+      for (const wait of [2_000, 8_000, 30_000]) {
+        expect(container.textContent).not.toContain('node.failedLoadPage');
+        await advance(wait);
+      }
+      expect(mocks.getWebPage).toHaveBeenCalledTimes(4);
+      expect(container.textContent).toContain('node.failedLoadPage');
+      expect(container.querySelector('iframe')).toBeNull();
+      expect(
+        container.querySelector(
+          '[data-node-actions] button[aria-label="node.openLargeView"]',
+        ),
+      ).not.toBeNull();
+      // Retry starts the waits afresh.
+      const retry = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'messages.retry',
+      );
+      if (!retry) throw new Error('Missing retry button');
+      mocks.getWebPage.mockResolvedValue({
+        kind: 'html',
+        src: 'art_page.html',
+      });
+      await act(async () => retry.click());
+      expect(container.querySelector('iframe')).not.toBeNull();
+    });
   });
 });

@@ -29,6 +29,7 @@ describe('external Agent Skill presentations', () => {
       'agents.md',
       'interactive-views.md',
       'layout.md',
+      'pages.md',
       'services.md',
       'tasks.md',
     ]);
@@ -36,6 +37,7 @@ describe('external Agent Skill presentations', () => {
       'access-huabu.md',
       'agents.md',
       'layout.md',
+      'pages.md',
       'services.md',
     ]);
     for (const name of cliFiles) {

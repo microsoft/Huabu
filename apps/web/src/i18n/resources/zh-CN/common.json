@@ -79,7 +79,9 @@
     "newTab": "新标签页",
     "noMatchingSpaces": "没有匹配的 Space。",
     "closeTab": "关闭标签页",
-    "unseen": "{{count}} 个对话有你没看的内容"
+    "unseen": "{{count}} 个对话有你没看的内容",
+    "desktopOutdated": "桌面端版本比服务器旧，部分功能可能异常，请更新桌面端。",
+    "serverOutdated": "服务器版本比桌面端旧，部分功能可能异常，请更新服务器。"
   },
   "attention": {
     "done": "做完了，还没看",
@@ -89,7 +91,15 @@
   "unseenChanges": {
     "create": "{{conversation}} · 新建",
     "update": "{{conversation}} · 改过",
-    "open": "点击查看对话"
+    "open": "点击查看对话",
+    "untitled": "未命名",
+    "kind": {
+      "create": "新建",
+      "update": "改过"
+    },
+    "others": "还有 {{count}} 条",
+    "go": "点击前往",
+    "dismiss": "右键：标为已看"
   },
   "turnNotices": {
     "done": "做完了",
@@ -488,10 +498,12 @@
     "showMiniMap": "显示小地图",
     "hideMiniMap": "隐藏小地图",
     "miniMapDescription": "在 Space 右下角显示概览。",
-    "notifyTurnDone": "Agent 做完时通知",
-    "notifyTurnDoneDescription": "一轮对话在你没有看着的 Space 里结束时，发一条系统通知。",
+    "notifyTurnDone": "Agent 完成时通知",
+    "notifyTurnDoneDescription": "Agent 完成一轮对话后发送系统通知。",
     "notifyNeedsYou": "Agent 需要你时通知",
-    "notifyNeedsYouDescription": "Agent 在你没有看着的 Space 里出错或等你批准时，发一条系统通知。",
+    "notifyNeedsYouDescription": "Agent 出错或等待批准时发送系统通知。",
+    "showEdgeTags": "画布边缘的未读提示",
+    "showEdgeTagsDescription": "未读内容在视野外时，在画布边缘显示圆点指向它。",
     "turnNoticesBlocked": "浏览器不允许这个页面发通知，请先在浏览器设置里允许。",
     "worldCanvas": "World Canvas",
     "worldCanvasDescription": "将 World 作为工作区入口，并显示 Space 快捷入口。",
@@ -1042,7 +1054,6 @@
     "createConnectedNode": "创建连接节点",
     "newNote": "新建笔记",
     "newQuestion": "新建 Agent 节点",
-    "removeNode": "移除节点",
     "removeFromCanvas": "从 Space 移除",
     "aiSummary": "AI 摘要",
     "closeAiSummary": "关闭 AI 摘要",
@@ -1147,6 +1158,9 @@
     "noCanvasToSave": "没有可保存的 Space",
     "uploadFailed": "上传失败",
     "unsupportedFileType": "不支持的文件类型：{{names}}",
+    "uploadingFile": "正在上传 {{name}}",
+    "retryUpload": "重试",
+    "removeUpload": "移除",
     "micBlocked": "麦克风被阻止：{{message}}",
     "microphoneAccessDenied": "麦克风访问被拒绝",
     "audioFileMissing": "音频文件缺失",
@@ -1365,7 +1379,7 @@
     "resumeQueue": "继续发送",
     "removeFromQueue": "从队列移除",
     "queueSending": "正在发送…",
-    "queueUncertain": "尚未确认是否送达。请重新打开对话以重连，或先停止再重试。",
+    "sendNotDelivered": "消息没有发出去，请检查网络后重新发送。",
     "send": "发送",
     "aiContentDisclaimer": "AI 生成的内容可能不准确。",
     "slashCommands": "斜杠命令",

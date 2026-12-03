@@ -10,9 +10,7 @@ import {
 import {
   applyDeltasOnServerAlreadyLocked,
   hydrateCanvasNodes,
-  canvasUpdateOf,
 } from './canvas-executor.js';
-import { publishCanvasUpdate } from './canvas-sync.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { space } from '../storage/index.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
@@ -92,18 +90,12 @@ export async function projectAgentNodeStateAlreadyLocked(
   if (!node) return false;
   const data = projectAgentNodeTransition(node.data, parsed.data);
   if (!data) return false;
-  const output = await applyDeltasOnServerAlreadyLocked({
+  await applyDeltasOnServerAlreadyLocked({
     canvasId,
     deltas: [{ type: 'REPLACE_NODE', prev: node, next: { ...node, data } }],
     originator: { source: 'system' },
     agentNodeProjection: true,
   });
-  if (output.toVersion > output.fromVersion) {
-    publishCanvasUpdate(
-      canvasId,
-      canvasUpdateOf(output, { agentNodeProjection: true }),
-    );
-  }
   return true;
 }
 

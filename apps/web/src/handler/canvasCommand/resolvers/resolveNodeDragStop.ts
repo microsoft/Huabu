@@ -7,7 +7,7 @@ import {
   FRAME_POINTER_CAPTURE_MARGIN,
   moveNodeIntoFrame,
   moveNodeOutOfFrame,
-  planStructuredDrop,
+  planStructuredDrag,
   settleTrackKeys,
   withMasonryLayoutOrder,
   readFrameGridConfig,
@@ -15,19 +15,17 @@ import {
   readFrameTrack,
   resolveFrameTrackCount,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
   wouldStickToStructuredFrame,
   type FrameAxis,
   type FrameGridAxis,
   type NestableNode,
+  type StructuredDragPlan,
   type StructuredDropTarget,
 } from '@huabu/shared/canvas-engine';
 
-import {
-  getGridDragGroup,
-  gridDragRequests,
-  resolveGridDrop,
-  resolveMasonryDrop,
-} from '../../masonryDrop';
+import { resolveGridDrop, resolveMasonryDrop } from '../../masonryDrop';
 import { extractNodeRef, canvasSizeFromStyle } from '../utils';
 import {
   applyPendingMutations,
@@ -203,7 +201,10 @@ export default function resolveNodeDragStop(
     if (prevParentId) affectedFrameIds.add(prevParentId);
     if (node?.parentId) affectedFrameIds.add(node.parentId);
   }
-  const dropPlans = collectGridDropPlans(
+  // What each structured Frame does with the nodes released over it is
+  // decided by `planStructuredDrag`, the same call the live preview draws
+  // from; everything below only turns that plan into commands.
+  const drags = planStructuredDrags(
     intent.draggedNodeIds,
     result,
     ui.nodes,
@@ -212,16 +213,24 @@ export default function resolveNodeDragStop(
     intent.masonryDrop,
     intent.zoom,
   );
-  const dropOutcome = buildGridDropCommands(dropPlans, ui.nodes);
+  const dropOutcome = buildGridDropCommands(drags, ui.nodes);
 
   let placed = applyPendingMutations(result, dropOutcome);
   const movedIds = new Set<string>(intent.draggedNodeIds);
-  // Nodes dragged together stay adjacent in a track's reading order, whether
-  // they enter a Frame or are repositioned inside it.
+  const planned = new Map(drags.map((drag) => [drag.frameId, drag.plan]));
   for (const frameId of affectedFrameIds) {
-    placed = withMasonryLayoutOrder(placed, frameId, movedIds, ui.edges, {
-      ids: movedIds,
-      previous: nodes,
+    const plan = planned.get(frameId);
+    if (!plan) {
+      // A Frame the nodes only left keeps the order of what remains.
+      placed = withMasonryLayoutOrder(placed, frameId, movedIds, ui.edges);
+      continue;
+    }
+    const keyed = new Map(plan.nodes.map((node) => [node.id, node]));
+    placed = placed.map((node) => {
+      const key = keyed.get(node.id)?.data.trackKey;
+      return node.parentId !== frameId || key === node.data.trackKey
+        ? node
+        : { ...node, data: { ...node.data, trackKey: key } };
     });
   }
   // Resolve destination cells before reflow can replace the live insertion coordinate.
@@ -353,25 +362,17 @@ export default function resolveNodeDragStop(
 
 // ── Local helpers ──────────────────────────────────────────────────────
 
-/**
- * Per-dragged-node picker output. Captures the target frame plus the
- * raw picker decision (existing slot vs. insert-new-track). The
- * `kind === 'insert-new'` form may be demoted to `'into-existing'`
- * later when the gesture context disallows growing the grid
- * (multi-drag, frame already at max count, …).
- */
-interface GridDropPlan {
-  nodeId: CanvasNodeId;
+/** A structured Frame some of the dragged nodes land in, and its plan. */
+interface FrameDrag {
   frameId: string;
   axis: FrameGridAxis;
   count: number; // pre-drop count
-  target: StructuredDropTarget;
-  rowTarget?: StructuredDropTarget;
+  plan: StructuredDragPlan;
 }
 
 /**
- * Outcome of converting a batch of per-node `GridDropPlan` entries
- * into concrete canvas commands. The frame-layout patches double as
+ * Outcome of converting each Frame's drag plan into concrete canvas
+ * commands. The frame-layout patches double as
  * `pending` input for {@link buildStructuredFrameRelayoutCommands} so
  * the layout pass sees the post-batch `gridCount`.
  */
@@ -382,24 +383,24 @@ interface GridDropCommands {
 }
 
 /**
- * For each dragged node that lands inside a structured frame, ask the
- * grid picker what should happen:
+ * For every structured Frame that dragged nodes land in, find where the
+ * cursor is over it and let `planStructuredDrag` decide the drop:
  *
  *  - Column masonry → the column under the cursor (mouse X).
  *  - Row masonry    → the row under the cursor (mouse Y).
  *  - Grid → column under the cursor plus the persistent row under the
- *    cursor. Column uses `frameSlot`; row uses `frameRow`.
+ *    cursor.
  *
  * Either kind of target may be returned **on either axis**: drop into an
  * existing track, or insert a brand-new one at the cursor's gap (used to
  * grow the grid by drag-and-drop, along X and — for `grid` — along Y).
  *
- * Falls back to the child's own top-left when the cursor isn't
- * available (programmatic emits, touch). All dragged nodes in a
- * multi-select share the same cursor point — matches ReactFlow's
- * single-cursor model.
+ * Falls back to the child's own top-left when the cursor isn't available
+ * (programmatic emits, touch). All dragged nodes share the one cursor —
+ * matches ReactFlow's single-cursor model — so a Frame has one target, read
+ * for the first dragged node that lands in it.
  */
-function collectGridDropPlans(
+function planStructuredDrags(
   draggedIds: string[],
   postDragNodes: NestableNode[],
   preDragNodes: Node[],
@@ -413,49 +414,60 @@ function collectGridDropPlans(
     draggedNodeIds?: string[];
   },
   zoom = 1,
-): GridDropPlan[] {
-  const plans: GridDropPlan[] = [];
+): FrameDrag[] {
+  const drags: FrameDrag[] = [];
+  const parentOf = (nodes: readonly Node[], id: string) =>
+    nodes.find((node) => node.id === id)?.parentId;
+  // The canvas the release finds, which is what the live preview planned
+  // from: nodes that leave the Frame they were in are out of it and that
+  // Frame is laid out without them, so its tracks are the ones that remain.
+  const released = projectDragDepartures(
+    preDragNodes as NestableNode[],
+    draggedIds.filter(
+      (id) => parentOf(preDragNodes, id) !== parentOf(postDragNodes, id),
+    ),
+    edges,
+  );
+  const landingIn = (frameId: string) =>
+    draggedIds.flatMap((id) => {
+      const node = postDragNodes.find((n) => n.id === id);
+      return node?.parentId === frameId ? [node] : [];
+    });
   for (const id of draggedIds) {
-    if (plans.some((plan) => plan.nodeId === id)) continue;
     const post = postDragNodes.find((n) => n.id === id);
     if (!post?.parentId) continue;
-    const frame = preDragNodes.find((n) => n.id === post.parentId);
+    if (drags.some((drag) => drag.frameId === post.parentId)) continue;
+    const frame = released.find((n) => n.id === post.parentId);
     if (!frame) continue;
     const cfg = readFrameGridConfig(frame);
     if (!cfg) continue;
-    const count = resolveFrameTrackCount(preDragNodes, frame.id);
-    const group = getGridDragGroup(preDragNodes, frame.id, draggedIds);
-    const gridGroup = group?.every(
-      (node) =>
-        postDragNodes.find((post) => post.id === node.id)?.parentId ===
-        frame.id,
-    )
-      ? group
-      : null;
-
+    const count = resolveFrameTrackCount(released, frame.id);
+    const landing = landingIn(frame.id);
     // Convert cursor → frame-local space; fall back to child top-left.
     const framePoint = pointerFlowPosition
       ? {
-          x: pointerFlowPosition.x - absoluteX(preDragNodes, frame.id),
-          y: pointerFlowPosition.y - absoluteY(preDragNodes, frame.id),
+          x: pointerFlowPosition.x - absoluteX(released, frame.id),
+          y: pointerFlowPosition.y - absoluteY(released, frame.id),
         }
       : { x: post.position.x, y: post.position.y };
 
+    // What the preview last resolved for this same selection over this
+    // Frame. Between two tracks the cursor names neither, and the preview
+    // keeps the one it was over; the release has to keep it too.
     const cached =
+      cachedDrop?.nodeId === id &&
+      cachedDrop.frameId === frame.id &&
       (draggedIds.length === 1 ||
-        (gridGroup &&
-          cachedDrop?.draggedNodeIds?.length === draggedIds.length &&
+        (cachedDrop.draggedNodeIds?.length === draggedIds.length &&
           draggedIds.every((nodeId) =>
             cachedDrop.draggedNodeIds?.includes(nodeId),
-          ))) &&
-      cachedDrop?.nodeId === id &&
-      cachedDrop.frameId === frame.id
+          )))
         ? cachedDrop
         : undefined;
     const previous = cached?.target;
     const grid =
       cfg.axis === 'grid'
-        ? resolveGridDrop(preDragNodes, frame.id, framePoint, {
+        ? resolveGridDrop(released, frame.id, framePoint, {
             edges,
             zoom,
             allowInsert: false,
@@ -467,7 +479,7 @@ function collectGridDropPlans(
         ? previous
         : (grid?.target ??
           resolveMasonryDrop(
-            preDragNodes,
+            released,
             frame.id,
             cfg.axis === 'row' ? 'row' : 'column',
             framePoint,
@@ -478,115 +490,67 @@ function collectGridDropPlans(
               allowInsert: draggedIds.length === 1 && !!pointerFlowPosition,
             },
           ).target);
-
     const rowTarget =
       cached?.rowTarget &&
       (cached.rowTarget.kind === 'insert-new' || !pointerFlowPosition)
         ? cached.rowTarget
         : grid?.rowTarget;
-    if (gridGroup && rowTarget) {
-      plans.push(
-        ...gridDragRequests(gridGroup, id, { target, rowTarget }, count).map(
-          (request) => ({
-            ...request,
-            nodeId: request.nodeId as CanvasNodeId,
-            frameId: frame.id,
-            axis: cfg.axis,
-            count,
-          }),
-        ),
-      );
-      continue;
-    }
-    plans.push({
-      nodeId: id as CanvasNodeId,
+
+    drags.push({
       frameId: frame.id,
       axis: cfg.axis,
-      count,
-      target,
-      ...(cfg.axis === 'grid'
-        ? {
-            rowTarget,
-          }
-        : {}),
+      // Commands state the difference from what is stored.
+      count: resolveFrameTrackCount(preDragNodes, frame.id),
+      plan: planStructuredDrag(
+        {
+          nodes: released,
+          frameId: frame.id,
+          axis: cfg.axis,
+          count,
+          // Each node where it was released on the canvas, local to the
+          // Frame as laid out in `released`: the preview's own reading.
+          dragged: draggedRectsInFrame(
+            postDragNodes,
+            released,
+            frame.id,
+            landing.map((node) => node.id),
+          ),
+          target,
+          rowTarget,
+        },
+        { edges },
+      ),
     });
   }
-  return plans;
+  return drags;
 }
 
 /**
- * Translate a batch of per-node `GridDropPlan` entries into canvas
- * commands. Grouped by target frame, the per-frame flow is:
- *
- *  1. Build the post-drop slot assignment for every child of the frame:
- *     - `insert-new` (single dragged node, grid not at max) opens a
- *       brand-new track at the cursor's gap and shifts existing tracks
- *       at/after it up by one;
- *     - otherwise each dragged node moves into an existing track (a
- *       demoted insert-new clamps into range).
- *     `grid` additionally resolves a row target the same way, except
- *     that opening a row yields to opening a column in the same
- *     gesture — the new column is empty, so nothing needs pushing down.
- *  2. **Compact** the occupied tracks to a contiguous `0..K-1` range
- *     whenever a move empties a previously-occupied track (or the grid
- *     just grew). This makes `gridCount` equal the number of occupied
- *     columns / rows: dragging the **sole** occupant out of a column
- *     deletes that column instead of leaving a phantom empty track that
- *     the solver's no-empty-track rebalance would immediately refill.
- *     A plain move that doesn't empty its source track keeps the
- *     current count and only re-slots the dragged node(s).
+ * Translate each Frame's drag plan into canvas commands. The plan already
+ * holds the post-drop cell of every child and the track count
+ * (`planStructuredDrag`); this only states the difference from what is
+ * stored.
  *
  * `cellPatches` / `frameDataPatches` mirror the emitted commands so the
  * caller can feed them into {@link buildStructuredFrameRelayoutCommands}
  * as `pending` input.
  */
 function buildGridDropCommands(
-  plans: GridDropPlan[],
+  drags: FrameDrag[],
   preDragNodes: Node[],
 ): GridDropCommands {
-  if (plans.length === 0) {
-    return {
-      commands: [],
-      cellPatches: [],
-      frameDataPatches: [],
-    };
-  }
-
   const out: GridDropCommands = {
     commands: [],
     cellPatches: [],
     frameDataPatches: [],
   };
 
-  // Group plans by target frame.
-  const byFrame = new Map<string, GridDropPlan[]>();
-  for (const plan of plans) {
-    const bucket = byFrame.get(plan.frameId);
-    if (bucket) bucket.push(plan);
-    else byFrame.set(plan.frameId, [plan]);
-  }
-
-  for (const [frameId, framePlans] of byFrame) {
-    const { axis, count } = framePlans[0];
+  for (const { frameId, axis, count, plan: drag } of drags) {
     // The count axis is the one the mode is named after; `grid` counts
     // columns and addresses rows separately.
     const trackAxis: FrameAxis = axis === 'row' ? 'row' : 'column';
     const trackField = axis === 'row' ? 'frameRow' : 'frameColumn';
-
-    // What the drop means is decided by the shared planner — the same
-    // call the live preview makes, against the same pre-drag geometry,
-    // so the commit cannot land somewhere the preview did not show.
-    const plan = planStructuredDrop(
-      preDragNodes as NestableNode[],
-      frameId,
-      axis,
-      count,
-      framePlans.map((framePlan) => ({
-        nodeId: framePlan.nodeId as string,
-        target: framePlan.target,
-        rowTarget: framePlan.rowTarget,
-      })),
-    );
+    const plan = drag.assignment;
 
     // Stored cells, to emit patches only where something moved.
     const origSlot = new Map<string, number>();

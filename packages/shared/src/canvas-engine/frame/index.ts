@@ -20,6 +20,7 @@ export {
   createAbsolutePositionGetter,
   getAbsolutePosition,
   getDescendantIds,
+  getDescendantIdsOf,
   indexById,
   normalizeTreeOrder,
 } from '../container/tree.js';
@@ -59,7 +60,11 @@ export type { FitFrameOptions, FrameFitResult } from './fit.js';
 export { computeFrameFit, fitFrameToChildren, fitFrames } from './fit.js';
 
 export type { AffectedFrameProjection } from './projection.js';
-export { projectAffectedFrameGeometry } from './projection.js';
+export {
+  projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
+} from './projection.js';
 
 export { getFrameSizing } from './sizing.js';
 

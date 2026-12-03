@@ -53,6 +53,9 @@ vi.mock('../../workspace/paths.js', () => ({
   canvasAcpNamespace: (canvasId: string) => ({ name: canvasId }),
 }));
 
+vi.mock('../agent-thread.service.js', () => ({
+  agentThreadService: { permissionAnswered: vi.fn(async () => {}) },
+}));
 vi.mock('../agenetes/index.js', () => ({
   agenetes: {
     record: () => mocks.record,

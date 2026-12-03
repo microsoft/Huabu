@@ -160,7 +160,7 @@ const agentNodeDataSchema = z
   })
   .strict()
   .describe(
-    'Node data. Fields depend on nodeType: note/text/question use content; web/image/pdf/office/video use src; frame uses label.',
+    'Node data. Fields depend on nodeType: note/text/question use content; web/image/pdf/office/video/audio use src; frame uses label.',
   );
 
 const agentNodeCreateInputSchema = z
@@ -199,7 +199,7 @@ const edgeStyleSchema = z
       .max(120)
       .optional()
       .describe(
-        'Short text rendered at the edge midpoint. Pass an empty string to clear an existing label.',
+        'Short text rendered at the edge midpoint in a pill up to 120px wide. Keep the endpoints at least the pill width + 80px apart (more for strokes above 4px) so the line and arrowheads stay visible at 100% zoom (the pill enlarges when zoomed out). Pass an empty string to clear an existing label.',
       ),
   })
   .strict()
@@ -1174,6 +1174,17 @@ const executeResultNodeSchema = z
   })
   .strict();
 
+const executeOverlapNodeSchema = z
+  .object({
+    nodeId: z.string(),
+    label: z.string().optional(),
+  })
+  .strict();
+
+const executeOverlapSchema = executeOverlapNodeSchema
+  .extend({ overlaps: z.array(executeOverlapNodeSchema) })
+  .strict();
+
 const executeResultEdgeSchema = z
   .object({
     edgeId: z.string(),
@@ -1240,6 +1251,30 @@ export const rfsExecuteResponseSchema = z
         deletedEdgeIds: z.array(z.string()),
       })
       .strict(),
+    /**
+     * Nodes this request placed (created, moved, resized, reparented, or
+     * given new content) that now cover a sibling. Absent when none does.
+     */
+    overlaps: z.array(executeOverlapSchema).optional(),
+    /** More nodes overlap than `overlaps` lists. */
+    overlapsTruncated: z.literal(true).optional(),
+    /**
+     * Text and Question nodes no page measured in time, whose size is an
+     * estimate until one does. `overlaps` is computed with it.
+     */
+    estimated: z.array(z.string()).optional(),
+    /**
+     * Notes created with `height: "auto"` that no page measured in time and
+     * that were given the default fixed height instead.
+     */
+    fixedHeight: z.array(z.string()).optional(),
+    /**
+     * Placed nodes whose content-driven height was not measured and could
+     * not be settled (an existing auto-height Note whose body changed).
+     * Their stored height is not their real one, so `overlaps` may miss
+     * what they cover.
+     */
+    unmeasured: z.array(z.string()).optional(),
     conflicts: z
       .array(
         z

@@ -6,16 +6,13 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   describeStructuredDropZone,
   executeCanvasCommands,
+  getGridDragGroup,
+  gridDragRequests,
   solveStructuredFrameLayout,
 } from '@huabu/shared/canvas-engine';
 
 import { resolveUiIntent } from './canvasCommand/uiIntent';
-import {
-  getGridDragGroup,
-  gridDragRequests,
-  resolveGridDrop,
-  resolveMasonryDrop,
-} from './masonryDrop';
+import { resolveGridDrop, resolveMasonryDrop } from './masonryDrop';
 
 import type * as CanvasEngine from '@huabu/shared/canvas-engine';
 import type { Node } from '@xyflow/react';

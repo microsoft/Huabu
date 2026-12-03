@@ -52,11 +52,13 @@ async function fixture(run) {
     );
     writeFileSync(
       join(root, 'apps/server/dist-bundle/server.js'),
-      `console.log('LAUNCH_RESULT=' + JSON.stringify({
+      `import { execFileSync } from 'node:child_process';
+       console.log('LAUNCH_RESULT=' + JSON.stringify({
         sha: process.env.HUABU_DEPLOYED_SHA,
         root: process.env.HUABU_REPO_ROOT,
         web: process.env.WEB_DIST_PATH,
         data: process.env.HUABU_DATA_DIR,
+        node: execFileSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).trim(),
       }));`,
     );
     await run(root);
@@ -104,6 +106,12 @@ test('starts prebuilt artifacts without Git and preserves the image revision', a
 
 test('starts without Git or a supplied revision', async () => {
   await fixture((root) => assert.equal(launch(root).sha, undefined));
+});
+
+test('makes the running Node installation available to agent CLI shebangs without an inherited PATH', async () => {
+  await fixture((root) =>
+    assert.equal(launch(root, { PATH: '' }).node, process.execPath),
+  );
 });
 
 test('loads a revision from .env while platform settings keep precedence', async () => {

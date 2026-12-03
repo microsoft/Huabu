@@ -34,6 +34,10 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('@/components/Nodes/web/usePageThumbnail', () => ({
+  // No still image exists for the page, so the card is what stands in.
+  usePageThumbnail: () => ({ url: null, unavailable: true }),
+}));
 vi.mock('@xyflow/react', () => ({
   useStore: (select: (state: typeof mocks.flowState) => unknown) =>
     select(mocks.flowState),
@@ -335,11 +339,13 @@ describe('PDF and Web PreviewCard integration', () => {
     );
   });
 
-  it('uses the extracted site name for local HTML', async () => {
+  it('shows a stored page that has no still image by its title alone', async () => {
     await renderWeb({ src: 'artifact-real.html' });
-    expect(
-      container.querySelector('.preview-card__metadata')?.textContent,
-    ).toBe('Local publication');
+    const card = container.querySelector('.preview-card');
+    expect(card?.getAttribute('data-far')).toBe('true');
+    expect(container.querySelector('.preview-card__metadata')).toBeNull();
+    expect(container.querySelector('.preview-card__summary')).toBeNull();
+    expect(container.querySelector('h3')?.textContent).toBe('Real web title');
   });
 
   it('retains saved web metadata when extraction fails without a cover', async () => {

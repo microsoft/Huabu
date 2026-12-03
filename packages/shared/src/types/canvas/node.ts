@@ -57,6 +57,7 @@ export const AGENT_CREATABLE_NODE_TYPES = [
   'pdf',
   'office',
   'video',
+  'audio',
   'frame',
   'question',
 ] as const;
@@ -609,7 +610,7 @@ export interface ImageNodeData extends BaseNodeData {
   src: string;
 }
 
-/** Audio node: audio content (typically recorded in-canvas) */
+/** Audio node: audio content, recorded in-canvas or created from a `src` */
 export interface AudioNodeData extends BaseNodeData {
   type: 'audio';
   src: string;
@@ -790,6 +791,18 @@ export function getQuestionNodeStatus(data: unknown): QuestionNodeStatus {
     : 'idle';
 }
 
+/**
+ * Whether the node's running turn is stopped at a permission request the
+ * person has not answered. The Server records it on the node, so a page
+ * that is not streaming the conversation sees it too.
+ */
+export function questionNodeAwaitsApproval(data: unknown): boolean {
+  return (
+    getQuestionNodeStatus(data) === 'running' &&
+    (data as { awaitingApproval?: unknown }).awaitingApproval === true
+  );
+}
+
 /** Question node: AI interaction medium embedded on canvas. */
 export interface QuestionNodeData extends BaseNodeData {
   type: 'question';
@@ -827,6 +840,12 @@ export interface QuestionNodeData extends BaseNodeData {
   pendingInkIntentLabel?: boolean;
   /** Whether the user has viewed the completed response in the chat panel. */
   viewed?: boolean;
+  /**
+   * Set by the Server while the running turn waits for the person to
+   * answer a permission request. Meaningful only while `status` is
+   * `'running'`; read it through `questionNodeAwaitsApproval`.
+   */
+  awaitingApproval?: boolean;
   /**
    * Agent dispatch binding for this question, chosen via the inline
    * agent selector in the chat panel and written on the first send.

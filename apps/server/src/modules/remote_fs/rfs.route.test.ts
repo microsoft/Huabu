@@ -481,6 +481,7 @@ describe('GET /api/rfs/:canvasId/skill', () => {
   it.each([
     ['agents', '# Creating and Prompting Agents'],
     ['layout', '# Advanced Space Layout'],
+    ['pages', '# HTML Pages'],
     ['services', '# Using Huabu Services'],
   ])(
     'loads focused CLI Skill %s without Space instructions',
@@ -1277,6 +1278,70 @@ describe('SNAPSHOT_NODES Space query', () => {
 });
 
 describe('POST /api/rfs/:canvasId/execute', () => {
+  it('tells the caller which node a new node covers', async () => {
+    getCanvasStore('placement').write({
+      canvasId: 'placement',
+      title: 'Placement',
+      version: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      state: {
+        nodes: [
+          {
+            id: 'node-diagram',
+            type: 'image',
+            position: { x: 0, y: 0 },
+            style: { width: 400, height: 300 },
+            data: {},
+          },
+        ],
+        edges: [],
+      },
+    });
+    const app = await buildApp();
+    try {
+      const create = (x: number) =>
+        app.inject({
+          method: 'POST',
+          url: '/rfs/placement/execute',
+          payload: {
+            commands: [
+              {
+                type: 'CREATE_NODES',
+                nodes: [
+                  {
+                    nodeType: 'note',
+                    data: { label: 'Summary', content: '# Summary' },
+                    position: { x, y: 100 },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+      const covering = await create(200);
+      expect(covering.statusCode).toBe(200);
+      expect(rfsExecuteResponseSchema.safeParse(covering.json()).success).toBe(
+        true,
+      );
+      expect(covering.json().overlaps).toEqual([
+        {
+          nodeId: covering.json().results[0].nodes[0].nodeId,
+          label: 'Summary',
+          overlaps: [{ nodeId: 'node-diagram' }],
+        },
+      ]);
+
+      const clear = await create(900);
+      expect(clear.statusCode).toBe(200);
+      expect(clear.json()).not.toHaveProperty('overlaps');
+      expect(clear.json()).not.toHaveProperty('unmeasured');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('persists relative reading placement across reload, rejects stale anchors and keeps layer moves independent', async () => {
     getCanvasStore('layout-placement').write({
       canvasId: 'layout-placement',
@@ -1929,6 +1994,55 @@ describe('POST /api/rfs/:canvasId/execute', () => {
       });
       expect(response.statusCode).toBe(400);
       expect(response.json<{ code: string }>().code).toBe('validation_failed');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('creates an audio node from an uploaded file', async () => {
+    createCanvas('c1');
+    const app = await buildApp();
+    try {
+      const bytes = Buffer.from('RIFF-audio-bytes');
+      const up = await app.inject({
+        method: 'POST',
+        url: '/rfs/c1/upload/clip.wav',
+        headers: { 'content-type': 'application/octet-stream' },
+        payload: bytes,
+      });
+      expect(up.statusCode).toBe(201);
+      const src = up.json<{ id: string }>().id;
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/rfs/c1/execute',
+        headers: { 'content-type': 'application/json' },
+        payload: {
+          commands: [
+            {
+              type: 'CREATE_NODES',
+              nodes: [
+                {
+                  nodeType: 'audio',
+                  data: { label: 'Clip', src },
+                  position: { x: 0, y: 0 },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      const created = rfsExecuteResponseSchema.parse(response.json());
+      const nodeId = created.results[0]?.nodes?.[0]?.nodeId;
+      if (!nodeId) throw new Error('Expected a created audio node');
+
+      const handle = space('c1');
+      expect((await handle.nodes.read(nodeId))?.record).toMatchObject({
+        type: 'audio',
+        src,
+      });
+      expect(await handle.artifacts.read(src)).toEqual(bytes);
     } finally {
       await app.close();
     }

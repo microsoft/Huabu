@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LOCAL_PAGE_READING_THRESHOLDS,
+  REMOTE_PAGE_READING_THRESHOLDS,
   resolveFarLabelLayout,
   resolveNodePresentation,
   SEMANTIC_ZOOM_CONFIG,
@@ -282,4 +284,139 @@ describe('far-label inner screen-space fit', () => {
       expect(layout.availableHeight + inset * 2).toBe(height);
     },
   );
+});
+
+describe('pages stored in the Space', () => {
+  const resolve = (
+    width: number,
+    height: number,
+    previous: NodePresentationMode,
+    zoom = 1,
+  ) =>
+    resolveNodePresentation(
+      zoom,
+      width,
+      height,
+      previous,
+      true,
+      'web',
+      LOCAL_PAGE_READING_THRESHOLDS,
+    );
+
+  it('enter reading at 120px on the short side and leave below 100px', () => {
+    expect(resolve(300, 119, 'overview')).toBe('overview');
+    expect(resolve(119, 300, 'overview')).toBe('overview');
+    expect(resolve(120, 120, 'overview')).toBe('reading');
+    expect(resolve(100, 100, 'reading')).toBe('reading');
+    expect(resolve(99, 300, 'reading')).toBe('overview');
+    expect(resolve(300, 99, 'reading')).toBe('overview');
+  });
+
+  it('give way to the minimal presentation at far zoom by default', () => {
+    const belowEnter = SEMANTIC_ZOOM_CONFIG.minimalZoom.enter - 0.0001;
+    expect(resolve(1000, 800, 'reading', belowEnter)).toBe('minimal');
+  });
+
+  it('read at any zoom when screen size alone decides', () => {
+    const atAnyZoom = (
+      width: number,
+      height: number,
+      previous: NodePresentationMode,
+      zoom: number,
+    ) =>
+      resolveNodePresentation(
+        zoom,
+        width,
+        height,
+        previous,
+        true,
+        'web',
+        LOCAL_PAGE_READING_THRESHOLDS,
+        true,
+      );
+    // A large node far out is still large on screen.
+    expect(atAnyZoom(320, 373, 'overview', 0.2)).toBe('reading');
+    expect(atAnyZoom(320, 373, 'minimal', 0.05)).toBe('reading');
+    // Too small to read: zoom picks the stand-in as before.
+    expect(atAnyZoom(110, 90, 'overview', 0.2)).toBe('minimal');
+    expect(atAnyZoom(110, 90, 'overview', 0.5)).toBe('overview');
+    expect(
+      resolveNodePresentation(
+        0.2,
+        600,
+        400,
+        'overview',
+        true,
+        'web',
+        undefined,
+        true,
+      ),
+    ).toBe('reading');
+    expect(
+      resolveNodePresentation(
+        0.2,
+        500,
+        400,
+        'overview',
+        true,
+        'web',
+        undefined,
+        true,
+      ),
+    ).toBe('minimal');
+    // Types without a reading view are unaffected.
+    expect(
+      resolveNodePresentation(
+        0.15,
+        2000,
+        2000,
+        'overview',
+        false,
+        'video',
+        undefined,
+        true,
+      ),
+    ).toBe('minimal');
+  });
+
+  it('leave PDFs on the 560 x 360 reading threshold', () => {
+    expect(resolveNodePresentation(1, 500, 340, 'overview', true, 'pdf')).toBe(
+      'overview',
+    );
+    expect(resolveNodePresentation(1, 560, 360, 'overview', true, 'pdf')).toBe(
+      'reading',
+    );
+  });
+});
+
+describe('remote sites', () => {
+  const resolve = (
+    width: number,
+    height: number,
+    previous: NodePresentationMode,
+  ) =>
+    resolveNodePresentation(
+      1,
+      width,
+      height,
+      previous,
+      true,
+      'web',
+      REMOTE_PAGE_READING_THRESHOLDS,
+      true,
+    );
+
+  it('go live at 480 x 320 on screen and back to their card below 400 x 260', () => {
+    expect(resolve(479, 400, 'overview')).toBe('overview');
+    expect(resolve(600, 319, 'overview')).toBe('overview');
+    expect(resolve(480, 320, 'overview')).toBe('reading');
+    expect(resolve(400, 260, 'reading')).toBe('reading');
+    expect(resolve(399, 300, 'reading')).toBe('overview');
+    expect(resolve(450, 259, 'reading')).toBe('overview');
+  });
+
+  it('keep a link at the default node size a card at 100%', () => {
+    expect(resolve(400, 400, 'overview')).toBe('overview');
+    expect(REMOTE_PAGE_READING_THRESHOLDS.enterWidth).toBeGreaterThan(400);
+  });
 });

@@ -3,6 +3,12 @@
 
 import { create } from 'zustand';
 
+import {
+  replacedNodeType,
+  type CanvasChangeRecord,
+  type Delta,
+} from '@huabu/shared/canvas-engine';
+
 import { getCanvasContentChanges } from '@/api/canvasSync';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
@@ -18,11 +24,11 @@ import { useChatStore } from '@/store/chatStore';
 import { invalidateConversationTitle } from '@/store/conversationTitleStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { useSeenChangesStore } from '@/store/seenChangesStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { subscribeCanvasSync } from './canvasSyncSubscription';
 
-import type { CanvasChangeRecord, Delta } from '@huabu/shared/canvas-engine';
 import type { Node } from '@xyflow/react';
 
 /**
@@ -404,6 +410,9 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
         for (const nodeId of serverPreprocessing)
           canvasStore.clearNodeIngestion(nodeId);
         serverPreprocessing.clear();
+        // What the person saw elsewhere while this page was not connected
+        // was announced to no one here.
+        void useSeenChangesStore.getState().refresh();
         // Skip the catch-up reload while an initial/primary load is
         // still in flight. On fresh open the CanvasPage mount load
         // is already fetching the latest state, but it hasn't set
@@ -432,7 +441,10 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
           originPageId,
           reviewThreadId,
           conversationTitleThreadId,
+          seenChanged,
         } = event.data;
+        // The person may have seen something on another device.
+        if (seenChanged) void useSeenChangesStore.getState().refresh();
         // A review record kept or reverted on another page: the list this
         // page holds for that conversation is out of date.
         if (reviewThreadId)
@@ -450,12 +462,19 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       if (event.type !== 'update') return;
       const { fromVersion, toVersion, deltas, pendingEffects } = event.data;
       for (const delta of deltas as Delta[]) {
-        if (delta.type === 'REPLACE_NODE' && delta.next.type === 'question') {
-          const threadId = delta.next.data?.threadId;
-          if (
-            typeof threadId === 'string' &&
-            delta.prev.data?.label !== delta.next.data?.label
-          ) {
+        if (
+          delta.type === 'REPLACE_NODE' &&
+          replacedNodeType(delta) === 'question' &&
+          delta.prev.data?.label !== delta.next.data?.label
+        ) {
+          const threadId =
+            delta.next.data?.threadId ??
+            (
+              canvasStore.nodes.find((n) => n.id === delta.next.id)?.data as
+                | { threadId?: unknown }
+                | undefined
+            )?.threadId;
+          if (typeof threadId === 'string') {
             invalidateConversationTitle(canvasId, threadId);
           }
         }

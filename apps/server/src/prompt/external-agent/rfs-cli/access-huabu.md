@@ -7,7 +7,7 @@ You are working with a **Huabu** Space, an infinite visual surface of notes, ima
 Huabu separates bounded graph/geometry operations (`query`, `execute`) from out-of-band file bytes (`download`, `snapshot`, `upload`):
 
 - **Coordinates:** x increases right and y increases downward. `position` is a node's top-left corner in **parent-local** coordinates (relative to its parent frame, or world coordinates at root); query results also include read-only `absolutePosition` in world coordinates.
-- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement), and re-query after mutations when exact final geometry matters. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
+- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement). Put new content beside the node it answers or derives from, else the group it joins, else the selection, else this conversation's Question node. `execute` reports `overlaps` (nodes you placed that now cover a sibling) and `unmeasured` (height unknown: give that Note a fixed height). Clear overlaps: shift what a grown node covers; a new node displaces an existing one only if it relates to the anchor more closely. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
 - **Live operation contracts:** Load the exact current schema, limits, constraints, and examples only for the operation you are about to use, rather than guessing fields:
 
 ```bash
@@ -131,5 +131,6 @@ For full `create` JSON options (`additionalInitialPreamble`, `--no-start`), SSE 
 Load a focused guide only when the task requires it (`huabu-rfs get-skill <id>`):
 
 - `layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes (`huabu-rfs get-skill layout`).
+- `pages` — how to write an HTML page for a `web` node; load it before creating one from a file you write (`huabu-rfs get-skill pages`).
 - `agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `--until-accepted` handoff semantics (`huabu-rfs get-skill agents`).
 - `services` — configured provider Service discovery, safe Package extraction (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory configuration leases (`huabu-rfs get-skill services` or `huabu-rfs service --help`). Never print, persist, or pass leased credentials via argv or shell env.

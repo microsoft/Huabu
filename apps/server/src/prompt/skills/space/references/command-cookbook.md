@@ -48,7 +48,7 @@ Goal: take a loose group of nodes and put them in a frame with a meaningful titl
 ## Recipe: spread a crowded cluster apart
 
 1. Inspect the cluster, then call `DISTRIBUTE_NODES` on the nodes allowed to move.
-2. Check the resulting layout against nearby nodes. For exact equal gaps in a free layout, calculate positions and use `SET_NODE_GEOMETRY` instead.
+2. Read `overlaps` in the result for nodes that still cover a neighbour. For exact equal gaps in a free layout, calculate positions and use `SET_NODE_GEOMETRY` instead.
 
 ## Recipe: redirect / rewire a connection
 

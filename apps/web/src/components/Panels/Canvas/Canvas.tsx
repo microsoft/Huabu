@@ -97,6 +97,7 @@ import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
 import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
 import { applyNodeGeometryPreviews } from './applyNodeGeometryPreview';
+import { UnseenEdgeTags } from './attention/UnseenEdgeTags.tsx';
 import { UnseenNodeMarks } from './attention/UnseenNodeMarks.tsx';
 import { CanvasGrid } from './CanvasGrid';
 import {
@@ -120,6 +121,7 @@ import { StepEdgeRoutingProvider } from './edges/StepEdgeRoutingContext';
 import { EdgeStyleToolbar } from './FloatingToolbars/EdgeStyleToolbar.tsx';
 import { MultiSelectToolbar } from './FloatingToolbars/MultiSelectToolbar.tsx';
 import { StrokeSelectionToolbar } from './FloatingToolbars/StrokeSelectionToolbar.tsx';
+import { ImportPlaceholderLayer } from './ImportPlaceholderLayer.tsx';
 import { MoveSelectionPopover } from './MoveSelectionPopover.tsx';
 import { MultiSelectResizer } from './MultiSelectResizer.tsx';
 import { CanvasPresenceLayer } from './presence/CanvasPresenceLayer.tsx';
@@ -1546,6 +1548,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
           >
             <FrameZoomController scopeKey={canvasId} />
             <StructuredDropOverlay />
+            <ImportPlaceholderLayer canvasId={canvasId} />
             <CanvasGestures
               wrapperRef={wrapperRef}
               rfInstanceRef={rfInstanceRef}
@@ -1610,6 +1613,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
             <SelectionOutlines />
             <CanvasPresenceLayer />
             <UnseenNodeMarks />
+            <UnseenEdgeTags />
             {!isBoxSelecting && !hasLassoSelection && <MultiSelectToolbar />}
             {!isBoxSelecting && <StrokeSelectionRegion />}
             {!isBoxSelecting && <StrokeSelectionToolbar />}
