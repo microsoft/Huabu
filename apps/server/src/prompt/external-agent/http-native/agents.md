@@ -5,7 +5,8 @@ Load this guide when work should be handled by a visible Agent conversation inst
 ## 1. Discover available Profiles
 
 ```bash
-curl -fsS -H "$AUTH" "$HUABU_RFS_URL/agent/profiles"
+curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  "$HUABU_RFS_URL/agent/profiles"
 ```
 
 The entry marked `default: true` is the first selectable external Profile used when Agent creation omits `profileId`. If no entry is marked, explicitly choose an available Profile; do not assume Built-In Pi is an implicit fallback.
@@ -79,7 +80,7 @@ For asynchronous handoff, submit once with `X-Huabu-Event-Mode: all` (or JSON `e
 
 ## 5. Get a result back
 
-A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. To ask, end its prompt with:
+A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. A report reaches you only after your turn ends, so hand over without waiting (create with `X-Huabu-Agent-Start: false`, submit the prompt with `X-Huabu-Event-Mode: all`, close after `accepted`) and finish your turn. If you wait on its stream instead, you already get its answer: do not ask for a report as well. To ask, end its prompt with:
 
 ```text
 When done, report back once: prompt the conversation <your HUABU_THREAD_ID> with the result and [title](#node-id) links.

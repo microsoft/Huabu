@@ -140,7 +140,7 @@ Delegate work to a visible Agent Node on the Space or continue an existing Agent
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then `POST /agent/<threadId>/prompt` with actual prompt bytes (set `X-Huabu-Event-Mode: all` and read until `event: accepted` for asynchronous handoff). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
 
 ```bash
-curl -fsS -H "$AUTH" "$HUABU_RFS_URL/agent/profiles"
+curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" "$HUABU_RFS_URL/agent/profiles"
 curl -N -H "$AUTH" -H "Content-Type: application/json" \
   -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}' \
