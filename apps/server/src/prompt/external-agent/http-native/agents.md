@@ -77,4 +77,14 @@ Only Question Nodes with a non-empty existing association include `threadId`; no
 
 For asynchronous handoff, submit once with `X-Huabu-Event-Mode: all` (or JSON `eventMode: "all"`). Consume the SSE stream incrementally until `event: accepted`, whose JSON data is `{ "threadId": "...", "turnStartSeq": 1 }` with an optional `requestId`. Validate the target Thread and positive integer sequence, then close only the response stream. This receipt comes from the existing durable turn-start boundary, before the final answer; it is not task completion or implementation authorization. HTTP success, heartbeat comments, `created`, `meta`, or a Thread announcement are not acceptance. Do not buffer the whole stream or poll for completion. Use a bounded submission deadline; errors, missing/mismatched receipts, timeouts, and dropped connections leave acceptance unconfirmed and must not trigger a blind retry or replacement Agent. Older servers without this event cannot confirm an acceptance-only handoff. Default `final` mode remains unchanged.
 
+## 5. Get a result back
+
+A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. To ask, end its prompt with:
+
+```text
+When done, report back once: prompt the conversation <your HUABU_THREAD_ID> with the result and [title](#node-id) links.
+```
+
+When you are asked to report back, send that one message after your products are on the Space. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
+
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.

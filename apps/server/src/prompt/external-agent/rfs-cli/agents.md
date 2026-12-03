@@ -75,4 +75,14 @@ huabu-rfs agent prompt --until-accepted --text-file ./follow-up.txt "$THREAD_ID"
 
 This opt-in mode selects `all` events, validates an `accepted` receipt matching the requested Thread, prints its JSON `{ "threadId": "...", "turnStartSeq": 1 }` (and `requestId` when supplied by the server), and disconnects without cancelling execution. It allows up to 60 seconds for submission and acceptance, not for task completion. HTTP success, heartbeat comments, `created`, `meta`, or a Thread announcement are not acceptance. An error, mismatched receipt, timeout, or end of stream without a receipt exits nonzero; the remote outcome can be uncertain, so never blindly resend or replace the Agent. Older servers without this event cannot confirm an acceptance-only handoff. Default commands still stream the full response unchanged.
 
+## 5. Get a result back
+
+A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. To ask, end its prompt with:
+
+```text
+When done, report back once: huabu-rfs agent prompt --until-accepted --text "<result, with [title](#node-id) links>" <your HUABU_THREAD_ID>
+```
+
+When you are asked to report back, send that one message after your products are on the Space. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
+
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
