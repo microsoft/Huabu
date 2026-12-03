@@ -86,6 +86,21 @@ function isOfTurn(messageId: string, turn: string): boolean {
   return messageId.startsWith(`${turn}:`);
 }
 
+/**
+ * The id of the first message that is not in the history yet: the opening
+ * of a turn still running on the device that started it, whose messages
+ * keep their local ids until the history names them.
+ */
+function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
+  let start: string | undefined;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message || message.historyTurnId) break;
+    start = message.id;
+  }
+  return start;
+}
+
 /** The id of a turn's first message among `ids`, if any of it is there. */
 function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
   return ids.find((id) => isOfTurn(id, turn));
@@ -210,8 +225,8 @@ function VirtualMessageList({
   const [range, setRange] = useState<ListRange>();
   /** A turn the opening asked for that is not loaded yet. */
   const [soughtTurn, setSoughtTurn] = useState<string>();
-  /** The turn the list opened on, while it is marked. */
-  const [markedTurn, setMarkedTurn] = useState<string>();
+  /** The first message of the turn the list opened on, while it is marked. */
+  const [markedMessage, setMarkedMessage] = useState<string>();
   const [search, setSearch] = useState<{
     source?: CanvasSearchSource;
     target?: string;
@@ -556,9 +571,21 @@ function VirtualMessageList({
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
       const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      const liveStart = openTurn ? firstUnsettled(messages) : undefined;
+      // Whatever an earlier request was still reading back for, this one
+      // replaces it.
+      setSoughtTurn(undefined);
       if (turnStart) {
         jump(turnStart);
-        setMarkedTurn(openTurn);
+        setMarkedMessage(turnStart);
+      } else if (liveStart) {
+        // A turn still running on the device that started it is not in the
+        // history yet, so its messages do not carry its id. A turn that is
+        // not among the loaded ones is that one when nothing older is left
+        // unread; otherwise it may be, and reading the whole history back
+        // to find out would cost more than landing beside it unmarked.
+        jump(liveStart);
+        if (!hasOlderHistory) setMarkedMessage(liveStart);
       } else {
         jump(
           openPosition === 'last-user'
@@ -566,7 +593,7 @@ function VirtualMessageList({
             : undefined,
         );
         // Older than what is loaded: read back until the turn shows.
-        setSoughtTurn(openTurn && hasOlderHistory ? openTurn : undefined);
+        if (openTurn && hasOlderHistory) setSoughtTurn(openTurn);
       }
       onOpenPositionHandled?.(openPositionRequestNonce);
     } else if (!ready.current) {
@@ -1022,7 +1049,7 @@ function VirtualMessageList({
     const turnStart = firstOfTurn(ids, soughtTurn);
     if (turnStart) {
       jump(turnStart);
-      setMarkedTurn(soughtTurn);
+      setMarkedMessage(turnStart);
       setSoughtTurn(undefined);
     } else if (!hasOlderHistory || olderHistoryError) {
       setSoughtTurn(undefined);
@@ -1042,10 +1069,10 @@ function VirtualMessageList({
 
   // The mark on the turn the list opened on fades by itself.
   useEffect(() => {
-    if (!markedTurn) return;
-    const timer = setTimeout(() => setMarkedTurn(undefined), TURN_MARK_MS);
+    if (!markedMessage) return;
+    const timer = setTimeout(() => setMarkedMessage(undefined), TURN_MARK_MS);
     return () => clearTimeout(timer);
-  }, [markedTurn]);
+  }, [markedMessage]);
 
   const streamingAssistantId = (() => {
     if (!isLoading) return undefined;
@@ -1072,10 +1099,7 @@ function VirtualMessageList({
         </div>
       );
     // The turn the list opened on is marked on the message that opens it.
-    const opensMarkedTurn =
-      message.role === 'user' &&
-      markedTurn !== undefined &&
-      id === firstOfTurn(ids, markedTurn);
+    const opensMarkedTurn = message.role === 'user' && id === markedMessage;
     return (
       <div
         data-chat-message-id={id}

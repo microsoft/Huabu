@@ -626,13 +626,24 @@ describe('manual virtual chat', () => {
 
   it('opens on a turn, marks its first message for a moment, and reads back for one not loaded yet', () => {
     const turns: ChatMessage[] = [
-      { id: 'turn-1:0', role: 'user', content: 'First' },
+      {
+        id: 'turn-1:0',
+        role: 'user',
+        content: 'First',
+        historyTurnId: 'turn-1',
+      },
       {
         id: 'turn-1:1',
         role: 'assistant',
         segments: [{ kind: 'text', text: 'One' }],
+        historyTurnId: 'turn-1',
       },
-      { id: 'turn-2:0', role: 'user', content: 'Second' },
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
     ];
     const marked = () =>
       [...container.querySelectorAll('[data-chat-opened-turn]')].map((row) =>
@@ -682,9 +693,113 @@ describe('manual virtual chat', () => {
     expect(marked()).toEqual(['turn-1:0']);
   });
 
+  it('lets a later request replace one still reading back', () => {
+    const load = vi.fn();
+    const loaded: ChatMessage[] = [
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
+    ];
+    render({
+      messages: loaded,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    render({
+      messages: loaded,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    virtual.jump.mockClear();
+    // The older page arrives: the first request no longer takes the view.
+    render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+        ...loaded,
+      ],
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).not.toHaveBeenCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+  });
+
+  it('lands on a turn still running here without reading the history back', () => {
+    const load = vi.fn();
+    const running: ChatMessage[] = [
+      {
+        id: 'turn-1:0',
+        role: 'user',
+        content: 'First',
+        historyTurnId: 'turn-1',
+      },
+      { id: 'local-user', role: 'user', content: 'Now' },
+      {
+        id: 'local-assistant',
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Working' }],
+      },
+    ];
+    const marked = () =>
+      [...container.querySelectorAll('[data-chat-opened-turn]')].map((row) =>
+        row.getAttribute('data-chat-message-id'),
+      );
+
+    // Nothing older is unread, so the turn that is not loaded is this one.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 1, align: 'start' }),
+    );
+    expect(marked()).toEqual(['local-user']);
+    act(() => vi.advanceTimersByTime(3000));
+
+    // With older history unread it may be another turn: beside it, unmarked.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 1, align: 'start' }),
+    );
+    expect(marked()).toEqual([]);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('stays where it opened when the turn is not in the conversation', () => {
     const load = vi.fn();
     render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+      ],
       openTurn: 'turn-gone',
       openPositionRequestNonce: 1,
       hasOlderHistory: false,
