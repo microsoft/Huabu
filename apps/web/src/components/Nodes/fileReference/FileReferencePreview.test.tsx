@@ -6,7 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DevicePdfLoadError } from '@/api/device-files';
-import { clearDeviceFileCache } from '@/api/deviceFileCache';
+import {
+  clearDeviceFileCache,
+  getCachedDeviceTextFile,
+} from '@/api/deviceFileCache';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
@@ -120,12 +123,26 @@ it('reads source into a plain-text readonly viewer and never exceeds 256 KiB acr
   });
 });
 
-it('keeps stale text visibly errored until manual refresh and drops the continuation cursor', async () => {
+it('keeps stale text visibly errored until manual refresh, drops the continuation cursor, and does not repopulate cache on Activity reactivation', async () => {
   mocks.read
     .mockResolvedValueOnce(result('\\documentclass{article}'))
     .mockRejectedValueOnce(new Error('File changed'))
     .mockResolvedValueOnce({ ...result('replacement'), nextCursor: undefined });
-  await open();
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () => {
+    await vi.waitFor(() => expect(host.querySelector('pre')).not.toBeNull());
+  });
+  expect(getCachedDeviceTextFile('remote-device', '/source.tex')).toBeDefined();
+
   await act(async () => button('files.readMore').click());
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     'File changed',
@@ -134,9 +151,44 @@ it('keeps stale text visibly errored until manual refresh and drops the continua
   expect(host.querySelector('pre')?.textContent).toBe(
     '\\documentclass{article}',
   );
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex'),
+  ).toBeUndefined();
+
+  // Reactivating the retained tab via Activity must NOT write the invalidated prefix/cursor back into cache.
+  await act(async () =>
+    root.render(
+      <Activity mode="hidden">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex'),
+  ).toBeUndefined();
+  expect(host.querySelector('pre')?.textContent).toBe(
+    '\\documentclass{article}',
+  );
+
   await act(async () => button('files.refresh').click());
   expect(mocks.read.mock.calls.at(-1)?.[1]).toEqual({ path: '/source.tex' });
   expect(host.querySelector('pre')?.textContent).toBe('replacement');
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex')?.result.text,
+  ).toBe('replacement');
 });
 
 it('offers isolated reading for complete Markdown and keeps source actions in source mode', async () => {

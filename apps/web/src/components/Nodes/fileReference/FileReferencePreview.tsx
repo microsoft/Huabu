@@ -17,8 +17,8 @@ import { isFileReference } from '@huabu/shared';
 
 import { readDeviceFile } from '@/api/device-files';
 import {
+  captureDeviceFileCacheWriteFence,
   getCachedDeviceTextFile,
-  getDeviceFileCacheEpoch,
   invalidateCachedDeviceFile,
   setCachedDeviceTextFile,
 } from '@/api/deviceFileCache';
@@ -187,12 +187,6 @@ export function FileReferencePreview({
       currentLoaded?.identity === fileIdentity &&
       currentLoaded.refresh === refresh
     ) {
-      if (!getCachedDeviceTextFile(agentletId, path)) {
-        setCachedDeviceTextFile(agentletId, path, {
-          result: currentLoaded.result,
-          loadedBytes: currentLoaded.loadedBytes,
-        });
-      }
       setPending(false);
       return cleanup;
     }
@@ -214,7 +208,7 @@ export function FileReferencePreview({
         return cleanup;
       }
     }
-    const cacheEpoch = getDeviceFileCacheEpoch();
+    const writeFence = captureDeviceFileCacheWriteFence(agentletId, path);
     setLoaded(null);
     setErrorState(null);
     setRenderErrorState(null);
@@ -226,7 +220,7 @@ export function FileReferencePreview({
           agentletId,
           path,
           { result: value, loadedBytes: value.byteLength },
-          cacheEpoch,
+          writeFence,
         );
         if (value.nextCursor) {
           setModeState({ identity: fileIdentity, mode: 'source' });
@@ -264,7 +258,7 @@ export function FileReferencePreview({
       return;
     const current = generation.current;
     const signal = controller.current?.signal;
-    const cacheEpoch = getDeviceFileCacheEpoch();
+    const writeFence = captureDeviceFileCacheWriteFence(agentletId, path);
     setPending(true);
     setError(null);
     try {
@@ -286,7 +280,7 @@ export function FileReferencePreview({
         agentletId,
         path,
         { result: mergedResult, loadedBytes: nextLoadedBytes },
-        cacheEpoch,
+        writeFence,
       );
       setLoaded({
         identity: fileIdentity,

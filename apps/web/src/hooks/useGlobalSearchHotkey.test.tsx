@@ -1,10 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act } from 'react';
+import { act, useImperativeHandle, type ReactNode, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { CanvasSidebar } from '@/components/Panels/CanvasSidebar';
+import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { isMac } from '@/utils/platform';
 
 import { useGlobalSearchHotkey } from './useGlobalSearchHotkey';
@@ -14,6 +16,44 @@ import { usePreviewSearchStore } from '../store/previewSearchStore';
 import { createEmptyWorkspace } from '../store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '../store/previewWorkspace/store';
 import { useSearchStore } from '../store/searchStore';
+
+import type * as DeviceFilesApi from '@/api/device-files';
+
+const filesMocks = vi.hoisted(() => ({
+  listDeviceFiles: vi.fn(),
+}));
+
+vi.mock('@/api/device-files', async (original) => ({
+  ...(await original<typeof DeviceFilesApi>()),
+  listDeviceFiles: filesMocks.listDeviceFiles,
+}));
+
+vi.mock('@/components/Common/Loading', () => ({
+  Loading: () => null,
+}));
+
+vi.mock('react-virtuoso', () => ({
+  Virtuoso: <T,>({
+    data,
+    itemContent,
+    ref,
+  }: {
+    data: T[];
+    itemContent: (index: number, row: T) => ReactNode;
+    ref?: Ref<{ scrollIntoView: (target: { done?: () => void }) => void }>;
+  }) => {
+    useImperativeHandle(ref, () => ({
+      scrollIntoView: ({ done }) => done?.(),
+    }));
+    return (
+      <div>
+        {data.map((row, index) => (
+          <div key={index}>{itemContent(index, row)}</div>
+        ))}
+      </div>
+    );
+  },
+}));
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -354,5 +394,233 @@ describe('useGlobalSearchHotkey search layers', () => {
       kind: 'canvas',
       canvasId: 'canvas-1',
     });
+  });
+
+  it('honors Canvas intent when focus lands on document.body or stays inside a preview after a preventDefault Canvas gesture', () => {
+    function GestureProbe() {
+      useGlobalSearchHotkey();
+      return (
+        <div>
+          <div
+            data-canvas-root=""
+            data-search-scope="canvas"
+            data-testid="canvas-surface"
+            onPointerDown={(e) => e.preventDefault()}
+          />
+          <div data-canvas-panel="right" tabIndex={-1}>
+            <section data-preview-group-id="g1">
+              <div data-preview-active="true">
+                <div data-search-scope="node" data-search-node-id="note-1">
+                  <button type="button" data-testid="preview-control">
+                    Inside preview
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      );
+    }
+
+    act(() => root.render(<GestureProbe />));
+    const canvasSurface = container.querySelector<HTMLElement>(
+      '[data-testid="canvas-surface"]',
+    );
+    const previewControl = container.querySelector<HTMLElement>(
+      '[data-testid="preview-control"]',
+    );
+
+    // 1. Focus inside preview -> Cmd/Ctrl+F opens preview search.
+    act(() => previewControl?.focus());
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState()).toMatchObject({
+      nodeId: 'note-1',
+      isOpen: true,
+    });
+
+    // 2. Pen/touch pan on Canvas calls preventDefault(), recording 'canvas' intent while activeElement stays inside preview.
+    usePreviewSearchStore.getState().close();
+    useSearchStore.getState().close();
+    act(() => {
+      canvasSurface?.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(document.activeElement).toBe(previewControl);
+
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'canvas',
+      canvasId: 'canvas-1',
+    });
+
+    // 3. Clicking the already-focused preview control switches intent back to 'preview' via pointerdown even without focusin.
+    useSearchStore.getState().close();
+    act(() => {
+      previewControl?.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }),
+      );
+    });
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState()).toMatchObject({
+      nodeId: 'note-1',
+      isOpen: true,
+    });
+
+    // 4. Non-focusable Canvas click leaving focus on document.body (null scope) still honors 'canvas' preference.
+    usePreviewSearchStore.getState().close();
+    useSearchStore.getState().close();
+    act(() => {
+      canvasSurface?.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }),
+      );
+      previewControl?.blur();
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'canvas',
+      canvasId: 'canvas-1',
+    });
+  });
+
+  it('marks real CanvasSidebar and FilesPanel DOM as Canvas search scope for path input and directory rows while preserving file-open preview search', async () => {
+    filesMocks.listDeviceFiles.mockResolvedValue({
+      path: '/root',
+      parentPath: '/',
+      entries: [
+        { name: 'docs', path: '/root/docs', kind: 'directory' },
+        { name: 'README.md', path: '/root/README.md', kind: 'file' },
+      ],
+    });
+    useCanvasStore.setState({
+      canvasId: 'canvas-1',
+      isLoading: false,
+      canvasAccess: { canvasId: 'canvas-1', write: true, manage: true },
+    });
+    usePanelStore.setState({
+      isLeftCollapsed: false,
+      isRightCollapsed: false,
+      leftMode: 'files',
+    });
+    usePanelStore.getState().openFiles({
+      canvasId: 'canvas-1',
+      agentletId: 'dev-1',
+      path: '/root',
+    });
+    const originalRefresh = useAcpProfilesStore.getState().refresh;
+    useAcpProfilesStore.setState({
+      error: null,
+      refresh: vi.fn().mockResolvedValue(undefined),
+      connectedDevices: [
+        {
+          agentletId: 'dev-1',
+          displayName: 'Dev Box',
+          connectedAt: '',
+          version: '1',
+          profileCount: 0,
+        },
+      ],
+    });
+
+    function RealSidebarProbe() {
+      useGlobalSearchHotkey();
+      return (
+        <div>
+          <CanvasSidebar isCollapsed={false} isContentMounted />
+          <div data-canvas-panel="right" tabIndex={-1}>
+            <section data-preview-group-id="g1">
+              <div data-preview-active="true">
+                <div
+                  data-search-scope="node"
+                  data-search-node-id="file:canvas-1:dev-1:/root/README.md"
+                >
+                  # Readme
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      );
+    }
+
+    await act(async () => {
+      root.render(<RealSidebarProbe />);
+    });
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain('README.md'),
+    );
+
+    const fileButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === 'README.md',
+    );
+    const dirButton = [...container.querySelectorAll('button')].find(
+      (btn) => btn.textContent?.trim() === 'docs',
+    );
+    const locationTrigger = [...container.querySelectorAll('button')].find(
+      (btn) => btn.getAttribute('aria-label')?.includes('root'),
+    );
+    expect(fileButton).toBeDefined();
+    expect(dirButton).toBeDefined();
+    expect(locationTrigger).toBeDefined();
+
+    // Clicking a file row in real FilesPanel opens the preview and keeps 'preview' intent for immediate Cmd/Ctrl+F.
+    act(() => {
+      fileButton?.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }),
+      );
+      fileButton?.focus();
+      fileButton?.click();
+    });
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState()).toMatchObject({
+      nodeId: 'file:canvas-1:dev-1:/root/README.md',
+      isOpen: true,
+    });
+
+    // Opening and focusing the FilesPanel path input switches intent to 'canvas' so Cmd/Ctrl+F opens Canvas search.
+    usePreviewSearchStore.getState().close();
+    useSearchStore.getState().close();
+    await act(async () => {
+      locationTrigger?.click();
+    });
+    const enterPathItem = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ].find((el) => el.textContent?.includes('Enter a path'));
+    expect(enterPathItem).toBeDefined();
+    await act(async () => {
+      enterPathItem?.click();
+    });
+    const pathInput =
+      container.querySelector<HTMLInputElement>('section input');
+    expect(pathInput).not.toBeNull();
+    act(() => pathInput?.focus());
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'canvas',
+      canvasId: 'canvas-1',
+    });
+
+    // Focusing a directory row after a preview is active also switches intent back to 'canvas'.
+    useSearchStore.getState().close();
+    usePreviewSearchStore.getState().setPreferredSurface('preview');
+    act(() => {
+      dirButton?.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true }),
+      );
+      dirButton?.focus();
+    });
+    act(() => pressFind());
+    expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'canvas',
+      canvasId: 'canvas-1',
+    });
+
+    useAcpProfilesStore.setState({ refresh: originalRefresh });
   });
 });

@@ -6,18 +6,21 @@
  *
  * Routes Find to the surface the user is actively inspecting:
  *
- *   - Focus inside the Canvas search input or result list
- *     → keep Find in Canvas search.
+ *   - Focus inside the Canvas search input or result list, or when the most
+ *     recently interacted surface is Canvas / Left sidebar (`preferredSurface === 'canvas'`,
+ *     including non-focusable Canvas clicks that leave focus on `<body>` or
+ *     touch/pen Canvas gestures whose `preventDefault()` leaves DOM focus inside
+ *     a preview)
+ *     → focus the Canvas-wide search input in the left panel.
  *   - Focus inside an active preview (`[data-search-scope="node"]`) or inside
  *     the Preview Workspace panel (`[data-canvas-panel="right"]`), or right
  *     after opening/activating a preview tab while focus remained on the
  *     triggering Canvas / Layer / Files control (`preferredSurface === 'preview'`)
  *     → open preview-local find for the focused group's active searchable tab
- *       (or let native browser PDF find run in `data-pdf-viewer-mode="browser"`).
- *   - Focus on the Canvas / Left sidebar (`[data-search-scope="canvas"]`) or
- *     when the active preview tab has no in-preview search (e.g. non-text
- *     media, failed binary file, or conversation tabs)
- *     → focus the Canvas-wide search input in the left panel.
+ *       (or let native browser PDF find run in `data-pdf-viewer-mode="browser"`),
+ *       falling back to Canvas search when the active preview tab has no
+ *       in-preview search (e.g. non-text media, failed binary file, or
+ *       conversation tabs).
  */
 
 import { useEffect } from 'react';
@@ -29,7 +32,6 @@ import { usePanelStore } from '../store/panelStore';
 import { usePreviewSearchStore } from '../store/previewSearchStore';
 import { usePreviewWorkspaceStore } from '../store/previewWorkspace/store';
 
-type SearchScopeAttr = 'canvas' | 'node';
 type ResolvedNodeScope = {
   scope: 'node';
   nodeId: string | null;
@@ -44,14 +46,18 @@ function isHiddenOrCollapsedPreview(el: Element): boolean {
   );
 }
 
-function resolveScopeFromFocus(active: Element | null): SearchScopeAttr | null {
-  if (!active) return null;
-  // `closest` walks up through ancestors *and* includes `active` itself.
-  const matched = active.closest('[data-search-scope]');
-  if (!matched) return null;
-  const value = matched.getAttribute('data-search-scope');
-  if (value === 'canvas' || value === 'node') return value;
-  return null;
+function isActiveRightPanel(el: Element): boolean {
+  const rightPanel = el.closest(
+    '[data-canvas-panel="right"]:not([data-collapsed="true"])',
+  );
+  return Boolean(rightPanel && !rightPanel.closest('[inert]'));
+}
+
+function isActiveLeftPanel(el: Element): boolean {
+  const leftPanel = el.closest(
+    '[data-canvas-panel="left"]:not([data-collapsed="true"])',
+  );
+  return Boolean(leftPanel && !leftPanel.closest('[inert]'));
 }
 
 function resolveNodeScopeFromElement(
@@ -138,22 +144,35 @@ function focusCanvasSearchInput(canvasId: string): void {
 
 export function useGlobalSearchHotkey(): void {
   useEffect(() => {
+    const initialActive = document.activeElement;
+    if (
+      initialActive &&
+      (isActiveRightPanel(initialActive) ||
+        Boolean(
+          resolveNodeScopeFromElement(
+            initialActive.closest('[data-search-scope="node"]'),
+          ),
+        ))
+    ) {
+      usePreviewSearchStore.getState().setPreferredSurface('preview');
+    }
+
     const updatePreferredSurface = (e: Event) => {
       const target = e.target;
       if (!(target instanceof Element)) return;
-      const rightPanel = target.closest(
-        '[data-canvas-panel="right"]:not([data-collapsed="true"])',
-      );
-      if (rightPanel && !rightPanel.closest('[inert]')) {
+      if (
+        isActiveRightPanel(target) ||
+        resolveNodeScopeFromElement(
+          target.closest('[data-search-scope="node"]'),
+        )
+      ) {
         usePreviewSearchStore.getState().setPreferredSurface('preview');
         return;
       }
-      const nodeScope = target.closest('[data-search-scope="node"]');
-      if (nodeScope && !isHiddenOrCollapsedPreview(nodeScope)) {
-        usePreviewSearchStore.getState().setPreferredSurface('preview');
-        return;
-      }
-      if (target.closest('[data-search-scope="canvas"]')) {
+      if (
+        target.closest('[data-search-scope="canvas"]') ||
+        isActiveLeftPanel(target)
+      ) {
         usePreviewSearchStore.getState().setPreferredSurface('canvas');
       }
     };
@@ -169,7 +188,10 @@ export function useGlobalSearchHotkey(): void {
 
       const active = document.activeElement;
       if (
-        active?.closest('[data-canvas-search-input], [data-search-row-index]')
+        active?.closest(
+          '[data-canvas-search-input], [data-search-row-index]',
+        ) ||
+        usePreviewSearchStore.getState().preferredSurface === 'canvas'
       ) {
         e.preventDefault();
         focusCanvasSearchInput(canvasId);
@@ -179,22 +201,14 @@ export function useGlobalSearchHotkey(): void {
       const directNode = resolveNodeScopeFromElement(
         active?.closest('[data-search-scope="node"]') ?? null,
       );
-      const rightPanel = active?.closest(
-        '[data-canvas-panel="right"]:not([data-collapsed="true"])',
-      );
-      const focusScope = resolveScopeFromFocus(active);
 
       let candidateNode: ResolvedNodeScope | null = null;
       if (directNode) {
         candidateNode = directNode;
-      } else if (rightPanel && !rightPanel.closest('[inert]')) {
+      } else if (active && isActiveRightPanel(active)) {
         candidateNode = findActivePreviewNodeScope(
-          active?.closest('[data-preview-group-id]') ?? null,
+          active.closest('[data-preview-group-id]'),
         );
-      } else if (focusScope === 'canvas') {
-        if (usePreviewSearchStore.getState().preferredSurface === 'preview') {
-          candidateNode = findActivePreviewNodeScope();
-        }
       } else {
         candidateNode = findActivePreviewNodeScope();
       }

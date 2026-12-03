@@ -26,6 +26,14 @@ export interface CachedDevicePdfFile {
 
 type CachedDeviceFileEntry = CachedDeviceTextFile | CachedDevicePdfFile;
 
+export interface DeviceFileCacheWriteFence {
+  readonly epoch: number;
+  readonly key: string;
+  readonly generation: number;
+}
+
+export type DeviceFileCacheExpectedFence = number | DeviceFileCacheWriteFence;
+
 export interface DeviceFileCacheOptions {
   maxEntries?: number;
   maxBytes?: number;
@@ -39,6 +47,7 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
   const maxEntries = options.maxEntries ?? MAX_DEVICE_FILE_CACHE_ENTRIES;
   const maxBytes = options.maxBytes ?? MAX_DEVICE_FILE_CACHE_BYTES;
   const entries = new Map<string, CachedDeviceFileEntry>();
+  const keyGenerations = new Map<string, number>();
   let totalBytes = 0;
   let epoch = 0;
 
@@ -61,9 +70,19 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
   const upsert = (
     key: string,
     entry: CachedDeviceFileEntry,
-    expectedEpoch?: number,
+    expectedFence?: DeviceFileCacheExpectedFence,
   ): void => {
-    if (expectedEpoch !== undefined && expectedEpoch !== epoch) return;
+    if (expectedFence !== undefined) {
+      if (typeof expectedFence === 'number') {
+        if (expectedFence !== epoch) return;
+      } else if (
+        expectedFence.epoch !== epoch ||
+        expectedFence.key !== key ||
+        expectedFence.generation !== (keyGenerations.get(key) ?? 0)
+      ) {
+        return;
+      }
+    }
     deleteByKey(key);
     if (maxEntries <= 0 || maxBytes < 0 || entry.byteSize > maxBytes) return;
 
@@ -94,7 +113,7 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
       agentletId: string,
       path: string,
       value: { result: FileReadResult; loadedBytes: number },
-      expectedEpoch?: number,
+      expectedFence?: DeviceFileCacheExpectedFence,
     ): void {
       const loadedBytes = Math.max(0, value.loadedBytes);
       upsert(
@@ -105,7 +124,7 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
           loadedBytes,
           byteSize: loadedBytes,
         },
-        expectedEpoch,
+        expectedFence,
       );
     },
 
@@ -124,7 +143,7 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
         contentVersion: string;
         path: string;
       },
-      expectedEpoch?: number,
+      expectedFence?: DeviceFileCacheExpectedFence,
     ): void {
       const byteSize = Math.max(0, value.blob.size);
       upsert(
@@ -137,18 +156,33 @@ export function createDeviceFileCache(options: DeviceFileCacheOptions = {}) {
           path: value.path,
           byteSize,
         },
-        expectedEpoch,
+        expectedFence,
       );
     },
 
     invalidate(agentletId: string, path: string): void {
-      deleteByKey(deviceFileCacheKey(agentletId, path));
+      const key = deviceFileCacheKey(agentletId, path);
+      keyGenerations.set(key, (keyGenerations.get(key) ?? 0) + 1);
+      deleteByKey(key);
     },
 
     clear(): void {
       entries.clear();
+      keyGenerations.clear();
       totalBytes = 0;
       epoch += 1;
+    },
+
+    captureWriteFence(
+      agentletId: string,
+      path: string,
+    ): DeviceFileCacheWriteFence {
+      const key = deviceFileCacheKey(agentletId, path);
+      return {
+        epoch,
+        key,
+        generation: keyGenerations.get(key) ?? 0,
+      };
     },
 
     getEpoch(): number {
@@ -185,9 +219,9 @@ export function setCachedDeviceTextFile(
   agentletId: string,
   path: string,
   value: { result: FileReadResult; loadedBytes: number },
-  expectedEpoch?: number,
+  expectedFence?: DeviceFileCacheExpectedFence,
 ): void {
-  runtimeDeviceFileCache.setText(agentletId, path, value, expectedEpoch);
+  runtimeDeviceFileCache.setText(agentletId, path, value, expectedFence);
 }
 
 export function getCachedDevicePdfFile(
@@ -206,9 +240,9 @@ export function setCachedDevicePdfFile(
     contentVersion: string;
     path: string;
   },
-  expectedEpoch?: number,
+  expectedFence?: DeviceFileCacheExpectedFence,
 ): void {
-  runtimeDeviceFileCache.setPdf(agentletId, path, value, expectedEpoch);
+  runtimeDeviceFileCache.setPdf(agentletId, path, value, expectedFence);
 }
 
 export function invalidateCachedDeviceFile(
@@ -220,6 +254,13 @@ export function invalidateCachedDeviceFile(
 
 export function clearDeviceFileCache(): void {
   runtimeDeviceFileCache.clear();
+}
+
+export function captureDeviceFileCacheWriteFence(
+  agentletId: string,
+  path: string,
+): DeviceFileCacheWriteFence {
+  return runtimeDeviceFileCache.captureWriteFence(agentletId, path);
 }
 
 export function getDeviceFileCacheEpoch(): number {
