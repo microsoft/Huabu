@@ -624,6 +624,79 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).not.toHaveBeenCalled();
   });
 
+  it('opens on a turn, marks its first message for a moment, and reads back for one not loaded yet', () => {
+    const turns: ChatMessage[] = [
+      { id: 'turn-1:0', role: 'user', content: 'First' },
+      {
+        id: 'turn-1:1',
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'One' }],
+      },
+      { id: 'turn-2:0', role: 'user', content: 'Second' },
+    ];
+    const marked = () =>
+      [...container.querySelectorAll('[data-chat-opened-turn]')].map((row) =>
+        row.getAttribute('data-chat-message-id'),
+      );
+
+    // Loaded: straight to the turn's first message.
+    render({
+      messages: turns,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+    expect(marked()).toEqual(['turn-1:0']);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(marked()).toEqual([]);
+
+    // Not loaded: the list opens at the end and reads older history until
+    // the turn shows, then goes to it.
+    const load = vi.fn();
+    const later = turns.slice(2);
+    virtual.jump.mockClear();
+    render({
+      messages: later,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    expect(load).toHaveBeenCalled();
+    expect(marked()).toEqual([]);
+    render({
+      messages: turns,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'start' }),
+    );
+    expect(marked()).toEqual(['turn-1:0']);
+  });
+
+  it('stays where it opened when the turn is not in the conversation', () => {
+    const load = vi.fn();
+    render({
+      openTurn: 'turn-gone',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    expect(load).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
+  });
+
   it('preserves rendering contracts and only marks the actual live assistant', () => {
     render({ isLoading: true });
     expect(

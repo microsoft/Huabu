@@ -45,6 +45,11 @@ interface UserMessageProps {
    * visible in the chat history.
    */
   invokedSkills?: string[];
+  /**
+   * Tint the message's bubble for a moment: it opens the turn a conversation
+   * was opened on. The tint fades when this goes back to `false`.
+   */
+  marked?: boolean;
 }
 
 export const UserMessage = memo(function UserMessage({
@@ -57,6 +62,7 @@ export const UserMessage = memo(function UserMessage({
   selectedNodeIds,
   selectedStrokeIds,
   invokedSkills,
+  marked = false,
 }: UserMessageProps) {
   const { t } = useTranslation();
   const session = useOptionalChatSession();
@@ -111,7 +117,17 @@ export const UserMessage = memo(function UserMessage({
           </div>
         ) : null}
         {content || canvasIntent || hasSkills || !quotedComments?.length ? (
-          <div className="bg-bg-default text-fg-default overflow-hidden rounded-md border border-none px-4 py-2 text-sm">
+          <div
+            data-chat-user-bubble
+            className={cn(
+              'text-fg-default overflow-hidden rounded-md border border-none px-4 py-2 text-sm transition-colors duration-700',
+              // A tint of the information colour over the bubble's own;
+              // on a dark bubble the same share would hardly show.
+              marked
+                ? 'bg-[color-mix(in_srgb,var(--info)_12%,var(--bg-default))] dark:bg-[color-mix(in_srgb,var(--info)_28%,var(--bg-default))]'
+                : 'bg-bg-default',
+            )}
+          >
             <div className="leading-relaxed wrap-anywhere whitespace-pre-wrap">
               {canvasIntent && (
                 <RequestIcon

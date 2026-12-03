@@ -88,6 +88,9 @@
     "error": "Failed",
     "approval": "Waiting for your approval"
   },
+  "agentSources": {
+    "all": "All {{count}} conversations"
+  },
   "unseenChanges": {
     "create": "{{conversation}} · created",
     "update": "{{conversation}} · changed",

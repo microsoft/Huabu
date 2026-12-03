@@ -66,11 +66,30 @@ interface MessageListProps {
   viewKey?: string;
   isActive?: boolean;
   openPosition?: MessageListPreferredPosition;
+  /**
+   * A turn to open on instead of `openPosition`, by its history id: the
+   * list goes to the turn's first message and tints its bubble for a moment.
+   * A turn older than what is loaded is read first; one that cannot be
+   * found leaves the list at `openPosition`.
+   */
+  openTurn?: string;
   openPositionRequestNonce?: number;
   onOpenPositionHandled?: (nonce: number) => void;
 }
 
 const EMPTY_PAGES: ChatHistoryPage[] = [];
+/** How long the turn a conversation was opened on stays marked. */
+const TURN_MARK_MS = 2400;
+
+/** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
+function isOfTurn(messageId: string, turn: string): boolean {
+  return messageId.startsWith(`${turn}:`);
+}
+
+/** The id of a turn's first message among `ids`, if any of it is there. */
+function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
+  return ids.find((id) => isOfTurn(id, turn));
+}
 const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
@@ -137,6 +156,7 @@ function VirtualMessageList({
   viewKey,
   isActive = true,
   openPosition = 'bottom',
+  openTurn,
   openPositionRequestNonce,
   onOpenPositionHandled,
 }: MessageListProps) {
@@ -188,6 +208,10 @@ function VirtualMessageList({
   }, [scroller]);
   const [hasNew, setHasNew] = useState(false);
   const [range, setRange] = useState<ListRange>();
+  /** A turn the opening asked for that is not loaded yet. */
+  const [soughtTurn, setSoughtTurn] = useState<string>();
+  /** The turn the list opened on, while it is marked. */
+  const [markedTurn, setMarkedTurn] = useState<string>();
   const [search, setSearch] = useState<{
     source?: CanvasSearchSource;
     target?: string;
@@ -531,11 +555,19 @@ function VirtualMessageList({
     }
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
-      jump(
-        openPosition === 'last-user'
-          ? [...messages].reverse().find((m) => m.role === 'user')?.id
-          : undefined,
-      );
+      const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      if (turnStart) {
+        jump(turnStart);
+        setMarkedTurn(openTurn);
+      } else {
+        jump(
+          openPosition === 'last-user'
+            ? [...messages].reverse().find((m) => m.role === 'user')?.id
+            : undefined,
+        );
+        // Older than what is loaded: read back until the turn shows.
+        setSoughtTurn(openTurn && hasOlderHistory ? openTurn : undefined);
+      }
       onOpenPositionHandled?.(openPositionRequestNonce);
     } else if (!ready.current) {
       if (saved && !ids.includes(saved.messageId)) {
@@ -982,6 +1014,39 @@ function VirtualMessageList({
     localFind,
   ]);
 
+  // A turn asked for on opening that the loaded history does not reach yet:
+  // read older pages until it shows, then go to it. A history that ends, or
+  // fails, without it leaves the list where the opening put it.
+  useEffect(() => {
+    if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
+    const turnStart = firstOfTurn(ids, soughtTurn);
+    if (turnStart) {
+      jump(turnStart);
+      setMarkedTurn(soughtTurn);
+      setSoughtTurn(undefined);
+    } else if (!hasOlderHistory || olderHistoryError) {
+      setSoughtTurn(undefined);
+    } else {
+      onLoadOlderHistory?.();
+    }
+  }, [
+    soughtTurn,
+    isActive,
+    isLoadingOlderHistory,
+    ids,
+    hasOlderHistory,
+    olderHistoryError,
+    onLoadOlderHistory,
+    jump,
+  ]);
+
+  // The mark on the turn the list opened on fades by itself.
+  useEffect(() => {
+    if (!markedTurn) return;
+    const timer = setTimeout(() => setMarkedTurn(undefined), TURN_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [markedTurn]);
+
   const streamingAssistantId = (() => {
     if (!isLoading) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -1006,9 +1071,15 @@ function VirtualMessageList({
           <StaticPlaceholder />
         </div>
       );
+    // The turn the list opened on is marked on the message that opens it.
+    const opensMarkedTurn =
+      message.role === 'user' &&
+      markedTurn !== undefined &&
+      id === firstOfTurn(ids, markedTurn);
     return (
       <div
         data-chat-message-id={id}
+        data-chat-opened-turn={opensMarkedTurn ? '' : undefined}
         className={`flow-root pb-1 ${CONTENT_INSET}`}
       >
         {message.role === 'user' ? (
@@ -1023,6 +1094,7 @@ function VirtualMessageList({
               selectedNodeIds={message.selectedNodeIds}
               selectedStrokeIds={message.selectedStrokeIds}
               invokedSkills={message.invokedSkills}
+              marked={opensMarkedTurn}
             />
             {message.delivery === 'undelivered' ? (
               <StatusMessage

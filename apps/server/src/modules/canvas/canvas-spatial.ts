@@ -52,6 +52,7 @@ import {
   getEdgeLineType,
   describeFrameLayout,
   type CanvasNode,
+  readAgentSources,
 } from '@huabu/shared/canvas-engine';
 
 import { describeNode, nodeLabel, type NodeInput } from './node-prompt.js';
@@ -60,6 +61,7 @@ import { space } from '../storage/index.js';
 import type { AgentNodeOutline } from '../agent/node-ref.js';
 import type { CanvasFile } from '../storage/index.js';
 import type {
+  NodeAgentSource,
   CanvasNodeType,
   CardinalDirection,
   EdgeDirection,
@@ -423,6 +425,12 @@ export interface InspectNodesArgs {
 export interface InspectNodeResult extends AgentNodeOutline {
   /** Existing conversation association, emitted only for Question nodes. */
   threadId?: string;
+  /**
+   * The conversations whose Agents made or changed the node, the latest
+   * first, each with the Agent Node that owns it. Only conversations that
+   * still have an Agent Node in the Space are listed.
+   */
+  agentSources?: (NodeAgentSource & { agentNodeId: string })[];
   // Per-predicate derived fields (only set when relevant predicate ran).
   distance?: number;
   centerDistance?: number;
@@ -715,6 +723,19 @@ export async function inspectNodes(
   const truncated = total > limit;
   if (truncated) resultNodes = resultNodes.slice(0, limit);
 
+  // Built on first use: most inspected nodes carry no source.
+  let agentNodes: Map<string, string> | undefined;
+  const agentNodeByThread = (): Map<string, string> => {
+    if (agentNodes) return agentNodes;
+    agentNodes = new Map();
+    for (const node of bundle.rawById.values()) {
+      const threadId = node.type === 'question' ? node.data.threadId : null;
+      if (typeof threadId === 'string' && threadId.length > 0)
+        agentNodes.set(threadId, node.id);
+    }
+    return agentNodes;
+  };
+
   const nodes: InspectNodeResult[] = resultNodes.map((s) => {
     const raw = bundle.rawById.get(s.id);
     const parentLabel = s.parentId ? memoLabel(s.parentId) : undefined;
@@ -736,6 +757,13 @@ export async function inspectNodes(
     if (typeof threadId === 'string' && threadId.length > 0) {
       result.threadId = threadId;
     }
+    // Who made or changed the node: the conversations that still have an
+    // Agent Node here, which is what another Agent can read or prompt.
+    const sources = readAgentSources(raw?.data).flatMap((source) => {
+      const agentNodeId = agentNodeByThread().get(source.threadId);
+      return agentNodeId ? [{ ...source, agentNodeId }] : [];
+    });
+    if (sources.length > 0) result.agentSources = sources;
     const style = readVisualStyle(raw);
     if (style) result.style = style;
     const d = derived.get(s.id);

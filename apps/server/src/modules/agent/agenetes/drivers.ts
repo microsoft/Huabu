@@ -20,6 +20,8 @@ import { HISTORY_LOAD_SANITY_LIMIT } from './history-replay.js';
 import { withInkResponse } from './ink-response-driver.js';
 import { huabuPiDriverPorts } from './pi-driver.js';
 import { withWorkspaceStateReports } from './workspace-driver.js';
+import { setSourceTurnProvider } from '../../canvas/source-turn.js';
+import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { resolveReachbackRuntimeEnvironment } from '../acp/reachback-env.js';
 import { getExternalAgentRuntimeConfig } from '../acp/runtime-config.js';
 
@@ -68,6 +70,18 @@ export const agenetes: Agenetes = mountAgenetes({
     safeHistoryLoadLimit: HISTORY_LOAD_SANITY_LIMIT,
     onThresholdExceeded: 'deny',
   },
+});
+
+// The turn an Agent's Space write is made in is the last group the thread's
+// newest history page holds: the turn in flight when there is one, under the
+// id the page will keep giving it once it is folded.
+setSourceTurnProvider(async (canvasId, threadId) => {
+  const page = await agenetes.historyPage(
+    canvasAcpNamespace(canvasId),
+    threadId,
+    { limit: 1, withTail: true },
+  );
+  return page.groups[page.groups.length - 1]?.id;
 });
 
 export { ACP_CAPABILITIES };

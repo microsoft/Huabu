@@ -74,6 +74,7 @@ import {
   nodeAccentPickerValue,
 } from './nodeAccentPickerOptions';
 import { TextFontSizePicker } from './TextFontSizePicker';
+import { NodeAgentSources } from '../attention/NodeAgentSources';
 
 import type { CanvasNodeType, NodeData } from '@/components/Nodes/types';
 
@@ -554,6 +555,9 @@ export const NodeFloatingToolbar = memo(
 
         {/* ── Group 4: Actions ── */}
         {actions}
+
+        {/* ── Group 5: The conversations whose Agents made or changed it ── */}
+        <NodeAgentSources sources={data.agentSources} />
 
         <FloatingToolbar.Divider />
         <DropdownMenu

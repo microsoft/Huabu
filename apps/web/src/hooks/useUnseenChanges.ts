@@ -71,10 +71,14 @@ const RETRY_MAX_MS = 60_000;
  * Keep the marks of a Space true: load what its conversations changed, and
  * record what the person has seen.
  *
- * - A node counts as seen once the person has been on it — it was the only
- *   node selected, which clicking, opening or editing it does — and moved
- *   on. Passing it on the canvas, reading the conversation, or carrying the
- *   conversation on into another turn is not seeing it.
+ * - A node counts as seen once the person is on it — it is the only node
+ *   selected, which clicking, opening or editing it does. Its mark goes at
+ *   once: the way to the conversation is the source entry on the node's
+ *   toolbar, which stays. Passing the node on the canvas, reading the
+ *   conversation, or carrying the conversation on into another turn is not
+ *   seeing it.
+ * - A change that arrives while the person is already on the node is new to
+ *   them: its mark shows, and goes when they move on or click it.
  */
 export function useTrackUnseenChanges(canvasId: string | undefined): void {
   useEffect(() => {
@@ -130,8 +134,8 @@ export function useTrackUnseenChanges(canvasId: string | undefined): void {
         });
     };
 
-    // The only node selected, and whether it carried a mark when the person
-    // came to it or while they stayed.
+    // The only node selected, and whether a mark arrived on it while the
+    // person stayed.
     let selected: string | null = null;
     let marked = false;
     const see = () => {
@@ -151,11 +155,12 @@ export function useTrackUnseenChanges(canvasId: string | undefined): void {
           marked = readUnseenMarks().has(selected);
         return;
       }
-      // Seen when the person moves on, not when they arrive: while they are
-      // on the node its mark stays, and with it the way to the conversation.
+      // What arrived while they were on the node they left is seen now.
       if (selected !== null && marked) markNodesSeen([selected]);
       selected = only;
-      marked = only !== null && readUnseenMarks().has(only);
+      marked = false;
+      // Coming to a node is seeing what it carried.
+      if (only !== null) markNodesSeen([only]);
     };
 
     // The canvas store changes on every pointer tick of a drag; reading all

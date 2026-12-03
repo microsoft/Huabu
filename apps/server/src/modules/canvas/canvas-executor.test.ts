@@ -30,9 +30,11 @@ import { builtInAgentCanvasCommandsParamsSchema } from '@huabu/shared';
 import {
   nodeRevisionOf,
   extractCanvasChanges,
+  isChangeStale,
 } from '@huabu/shared/canvas-engine';
 
 import { applyDeltasOnServer, executeOnServer } from './canvas-executor.js';
+import { setSourceTurnProvider } from './source-turn.js';
 import { setAgentChangeReviewConfig } from '../agent/change-review-config.js';
 import { handleCanvasCommands } from '../agent/tools/handlers/canvas-write.js';
 import {
@@ -422,6 +424,202 @@ describe('executeOnServer — Agent change review policy', () => {
     expect(out.changes).toBeUndefined();
     expect(bodyOf('c1', 'n1')).toBe('second');
     expect(await space('c1').changes.read('thread-1')).toEqual(existing);
+  });
+});
+
+describe('executeOnServer — Agent sources', () => {
+  const sourcesOf = (canvasId: string, id: string) =>
+    (
+      (getCanvasStore(canvasId).read()?.state.nodes ?? []) as {
+        id: string;
+        data?: Record<string, unknown>;
+      }[]
+    ).find((node) => node.id === id)?.data?.['agentSources'];
+
+  it('names the conversation on the node an Agent changed, outside its review record', async () => {
+    seedNote('c1', 'n1', 'hello');
+
+    const out = await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'world', currentRev('c1', 'n1'))],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      computeChanges: true,
+      publish: false,
+    });
+
+    expect(sourcesOf('c1', 'n1')).toEqual([
+      { threadId: 'thread-1', kind: 'update', at: expect.any(Number) },
+    ]);
+    // The record reverts the body alone, so keeping or reverting the change
+    // leaves the source where it is.
+    expect(out.changes?.[0]?.fingerprintKeys).toContain('content');
+    expect(JSON.stringify(out.changes)).not.toContain('agentSources');
+  });
+
+  it('records a source when changes are accepted automatically', async () => {
+    seedNote('c1', 'n1', 'hello');
+    setAgentChangeReviewConfig({ autoAcceptSpaceChanges: true });
+
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'world', currentRev('c1', 'n1'))],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      computeChanges: true,
+      publish: false,
+    });
+
+    expect(await space('c1').changes.read('thread-1')).toHaveLength(0);
+    expect(sourcesOf('c1', 'n1')).toMatchObject([{ threadId: 'thread-1' }]);
+  });
+
+  it('keeps one entry per conversation, the latest first, and leaves an earlier change revertable', async () => {
+    seedNote('c1', 'n1', 'hello');
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'first', currentRev('c1', 'n1'))],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      computeChanges: true,
+      publish: false,
+    });
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: 'n1', patch: { properties: { year: 2026 } } }],
+        } as unknown as CanvasCommand,
+      ],
+      originator: { source: 'agent', threadId: 'thread-2' },
+      computeChanges: true,
+      publish: false,
+    });
+
+    expect(sourcesOf('c1', 'n1')).toMatchObject([
+      { threadId: 'thread-2', kind: 'update' },
+      { threadId: 'thread-1', kind: 'update' },
+    ]);
+    // Another conversation's source on the node does not make the first
+    // conversation's change look modified since.
+    const [record] = await space('c1').changes.read('thread-1');
+    const canvas = getCanvasStore('c1').read();
+    const stored = getCanvasStore('c1').readNode('n1');
+    const nodes = (
+      (canvas?.state.nodes ?? []) as {
+        id: string;
+        data?: Record<string, unknown>;
+      }[]
+    ).map((node) =>
+      node.id === 'n1'
+        ? {
+            ...node,
+            data: {
+              ...node.data,
+              content: stored?.content,
+              provenance: stored?.provenance,
+            },
+          }
+        : node,
+    );
+    expect(record && isChangeStale(record, nodes as never, [])).toBe(false);
+  });
+
+  it('names the turn the write was made in, when the process can tell', async () => {
+    seedNote('c1', 'n1', 'hello');
+    setSourceTurnProvider(async (canvasId, threadId) =>
+      canvasId === 'c1' && threadId === 'thread-1' ? 'turn-7' : undefined,
+    );
+    try {
+      await executeOnServer({
+        canvasId: 'c1',
+        commands: [mergeContent('n1', 'first', currentRev('c1', 'n1'))],
+        originator: { source: 'agent', threadId: 'thread-1' },
+        publish: false,
+      });
+      expect(sourcesOf('c1', 'n1')).toEqual([
+        {
+          threadId: 'thread-1',
+          kind: 'update',
+          at: expect.any(Number),
+          turn: 'turn-7',
+        },
+      ]);
+
+      // A history that cannot be read does not refuse the write.
+      setSourceTurnProvider(async () => {
+        throw new Error('history unavailable');
+      });
+      await executeOnServer({
+        canvasId: 'c1',
+        commands: [mergeContent('n1', 'second', currentRev('c1', 'n1'))],
+        originator: { source: 'agent', threadId: 'thread-1' },
+        publish: false,
+      });
+      expect(bodyOf('c1', 'n1')).toBe('second');
+      expect(sourcesOf('c1', 'n1')).toEqual([
+        { threadId: 'thread-1', kind: 'update', at: expect.any(Number) },
+      ]);
+    } finally {
+      setSourceTurnProvider(undefined);
+    }
+  });
+
+  it('records nothing for a move, a person, or a write without a conversation', async () => {
+    seedNote('c1', 'n1', 'hello');
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [
+        {
+          type: 'SET_NODE_GEOMETRY',
+          items: [{ nodeId: 'n1', position: { x: 40, y: 40 } }],
+        } as unknown as CanvasCommand,
+      ],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      publish: false,
+    });
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'mine')],
+      originator: UI,
+      publish: false,
+    });
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'agent', currentRev('c1', 'n1'))],
+      originator: AGENT,
+      publish: false,
+    });
+
+    expect(bodyOf('c1', 'n1')).toBe('agent');
+    expect(sourcesOf('c1', 'n1')).toBeUndefined();
+  });
+
+  it('marks a node the Agent made as created by its conversation', async () => {
+    seedNote('c1', 'n1', 'hello');
+    const out = await executeOnServer({
+      canvasId: 'c1',
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'note',
+              data: { label: 'New', content: 'made' },
+              position: { x: 500, y: 0 },
+            },
+          ],
+        } as unknown as CanvasCommand,
+      ],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      publish: false,
+    });
+    const created = out.deltas.flatMap((delta) =>
+      delta.type === 'INSERT_NODE' ? [delta.node.id] : [],
+    )[0];
+
+    expect(created && sourcesOf('c1', created)).toMatchObject([
+      { threadId: 'thread-1', kind: 'create' },
+    ]);
+    expect(sourcesOf('c1', 'n1')).toBeUndefined();
   });
 });
 
