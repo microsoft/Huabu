@@ -1160,7 +1160,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         );
     }
     const hostThreadId = headers.data['x-huabu-host-thread-id'];
-    if (hostThreadId && hostThreadId !== params.data.threadId) {
+    if (!hostThreadId || hostThreadId !== params.data.threadId) {
       return reply
         .code(403)
         .send(

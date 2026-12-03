@@ -260,7 +260,7 @@ describe('conversationInOtherGroup', () => {
     ).toEqual({ tabId: 'question', threadId: 'thread-question' });
   });
 
-  it('resolves a conversation tab visible beside a node-free device file target', () => {
+  it('resolves a same-Space conversation tab with a live Question owner beside a node-free device file target', () => {
     const fileTarget = {
       kind: 'file' as const,
       canvasId: CANVAS,
@@ -281,8 +281,60 @@ describe('conversationInOtherGroup', () => {
     ).workspace;
 
     expect(
-      conversationInOtherGroup(workspace, fileTarget, () => undefined),
+      conversationInOtherGroup(workspace, fileTarget, (nodeId) =>
+        nodeId === 'agent-1' ? 'thread-agent-1' : undefined,
+      ),
     ).toEqual({ tabId: 'conv', threadId: 'thread-agent-1' });
+  });
+
+  it('skips cross-Space conversations and read-only conversation transcripts whose Question owner is missing or rebound', () => {
+    const source = open(emptyWorkspace(), node('pdf'), 'pdf').workspace;
+    const remoteConversation = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: 'canvas-2',
+        nodeId: 'agent-remote',
+        threadId: 'thread-remote',
+      },
+      'conv-remote',
+      { openToSide: true },
+    ).workspace;
+    expect(
+      conversationInOtherGroup(
+        remoteConversation,
+        node('pdf'),
+        () => 'thread-remote',
+      ),
+    ).toBeNull();
+
+    const sameSpaceConversation = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'agent-local',
+        threadId: 'thread-local',
+      },
+      'conv-local',
+      { openToSide: true },
+    ).workspace;
+    // Deleted Question owner -> read-only transcript, must fall back to Chat.
+    expect(
+      conversationInOtherGroup(
+        sameSpaceConversation,
+        node('pdf'),
+        () => undefined,
+      ),
+    ).toBeNull();
+    // Rebound Question owner -> mismatched threadId, must fall back to Chat.
+    expect(
+      conversationInOtherGroup(
+        sameSpaceConversation,
+        node('pdf'),
+        () => 'thread-rebound',
+      ),
+    ).toBeNull();
   });
 
   it('returns null in a single group or when the other target is not Chat', () => {

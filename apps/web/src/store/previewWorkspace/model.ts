@@ -176,7 +176,9 @@ export function conversationInOtherGroup(
   sourceTarget: PreviewTarget,
   threadIdForNode: (nodeId: string) => string | undefined,
 ): { tabId: string; threadId: string } | null {
-  if (workspace.groups.length !== 2) return null;
+  if (workspace.groups.length !== 2 || sourceTarget.kind === 'url') {
+    return null;
+  }
 
   const sourceTab = findTabByTarget(workspace, sourceTarget);
   const sourceGroup = sourceTab ? groupOfTab(workspace, sourceTab.id) : null;
@@ -185,13 +187,23 @@ export function conversationInOtherGroup(
     (group) => group.id !== sourceGroup.id,
   );
   const tab = otherGroup ? activeTabOfGroup(workspace, otherGroup.id) : null;
-  if (!tab) return null;
+  if (
+    !tab ||
+    tab.target.kind === 'url' ||
+    tab.target.canvasId !== sourceTarget.canvasId
+  ) {
+    return null;
+  }
   const threadId =
-    tab.target.kind === 'chat' || tab.target.kind === 'conversation'
+    tab.target.kind === 'chat'
       ? tab.target.threadId
-      : tab.target.kind === 'node'
-        ? threadIdForNode(tab.target.nodeId)
-        : undefined;
+      : tab.target.kind === 'conversation'
+        ? threadIdForNode(tab.target.nodeId) === tab.target.threadId
+          ? tab.target.threadId
+          : undefined
+        : tab.target.kind === 'node'
+          ? threadIdForNode(tab.target.nodeId)
+          : undefined;
   return threadId ? { tabId: tab.id, threadId } : null;
 }
 

@@ -29,7 +29,7 @@ export function renderConversationTitleSection(
 
   const example =
     profile.toolset === 'reachback'
-      ? 'Example: `node "$HUABU_RFS_ENTRY" agent title "Concise topic title"` (HTTP fallback: `PUT ${HUABU_RFS_URL}/agent/${HUABU_THREAD_ID}/title` with JSON `{"title": "Concise topic title"}`).'
+      ? 'Example: `node "$HUABU_RFS_ENTRY" agent title "Concise topic title"` (HTTP fallback: `PUT ${HUABU_RFS_URL}/agent/${HUABU_THREAD_ID}/title` with `X-Huabu-Host-Thread-Id: ${HUABU_THREAD_ID}` and JSON `{"title": "Concise topic title"}`).'
       : 'Example: `set_conversation_title({"title": "Concise topic title"})`.';
 
   return [

@@ -751,14 +751,16 @@ export function PdfPreviewCore({
         preview.workspace,
         previewTarget,
         (candidateNodeId) => {
+          if (canvas.isLoading) return undefined;
           const node = canvas.nodes.find(
             (candidate) => candidate.id === candidateNodeId,
           );
           if (!node) return undefined;
-          return (
-            conversationViewForNode(node, canvasId)?.conversationOwner
-              .threadId ?? undefined
-          );
+          const threadId = conversationViewForNode(node, canvasId)
+            ?.conversationOwner.threadId;
+          return threadId && !canvas.pendingForkThreadIds[threadId]
+            ? threadId
+            : undefined;
         },
       );
 

@@ -1032,6 +1032,20 @@ export const CanvasLayerTree = ({
       }
 
       if (!structural && previewVisibleIdSet.has(id)) {
+        const previewState = usePreviewWorkspaceStore.getState();
+        const visibleGroup = previewState.workspace.groups.find((group) => {
+          const activeTab = group.activeTabId
+            ? previewState.workspace.tabs[group.activeTabId]
+            : undefined;
+          return (
+            activeTab?.target.kind === 'node' &&
+            activeTab.target.canvasId === snapshot.canvasId &&
+            activeTab.target.nodeId === id
+          );
+        });
+        if (visibleGroup?.activeTabId) {
+          previewState.activateTab(visibleGroup.activeTabId);
+        }
         rememberPreviewedAgent({
           kind: 'node',
           canvasId: snapshot.canvasId,

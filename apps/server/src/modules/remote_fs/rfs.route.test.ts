@@ -2979,6 +2979,17 @@ describe('POST /api/rfs/:canvasId/agent', () => {
       expect(initialGet.json()).toEqual({ title: 'Question 1' });
       expect(initialGet.json()).not.toHaveProperty('source');
 
+      const missingHeaderPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+        },
+        payload: { title: 'Missing host-thread header' },
+      });
+      expect(missingHeaderPut.statusCode).toBe(403);
+      expect(missingHeaderPut.json().code).toBe('forbidden_thread');
+
       const forbiddenPut = await app.inject({
         method: 'PUT',
         url: '/rfs/c1/agent/thread-self/title',
