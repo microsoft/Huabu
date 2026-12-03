@@ -63,12 +63,17 @@ import {
   rfsUploadParamsSchema,
   rfsInkIntentParamsSchema,
   rfsInkIntentRequestSchema,
+  rfsAgentTitleParamsSchema,
+  rfsSetAgentTitleRequestSchema,
   RFS_SKILL_CLIENT_HEADER,
   rfsSkillClientSchema,
   rfsSkillParamsSchema,
   type RfsSkillParams,
   type RfsInkIntentParams,
   type RfsInkIntentResponse,
+  type RfsAgentTitleParams,
+  type RfsGetAgentTitleResponse,
+  type RfsSetAgentTitleResponse,
   type ApiResult,
   replaceInteractiveViewStateRequestSchema,
   spaceQuerySchema,
@@ -126,6 +131,8 @@ import {
 } from '../agent/agent-thread.service.js';
 import { buildChatEnvelope } from '../agent/conversation/envelope.js';
 import { isPromptDebugEnabled } from '../agent/conversation/prompt/debug-prompt.js';
+import { ConversationTitleConflictError } from '../agent/conversation-title-node-store.js';
+import { conversationTitleService } from '../agent/conversation-title.service.js';
 import {
   listAvailableAgentProfiles,
   SelectableAgentProfileError,
@@ -1111,6 +1118,109 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
       }
       request.log.error({ err: error }, 'rfs Ink intent report failed');
       return reply.code(500).send(rfsError('Failed to report Ink intent.'));
+    }
+  });
+
+  app.get<{
+    Params: RfsAgentTitleParams;
+    Reply: ApiResult<RfsGetAgentTitleResponse>;
+  }>('/:canvasId/agent/:threadId/title', async (request, reply) => {
+    const params = rfsAgentTitleParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply
+        .code(400)
+        .send(rfsError('Invalid Agent title target.', 'validation_failed'));
+    }
+    const { canvasId, threadId } = params.data;
+    if (!(await conversationTitleService.hasConversation(canvasId, threadId))) {
+      return reply
+        .code(404)
+        .send(
+          rfsError('Conversation not found in this Space.', 'thread_not_found'),
+        );
+    }
+    const current = await conversationTitleService.get(canvasId, threadId);
+    return reply.send({ title: current.title });
+  });
+
+  app.put<{
+    Params: RfsAgentTitleParams;
+    Reply: ApiResult<RfsSetAgentTitleResponse>;
+  }>('/:canvasId/agent/:threadId/title', async (request, reply) => {
+    const params = rfsAgentTitleParamsSchema.safeParse(request.params);
+    const headers = rfsExecuteHeadersSchema.safeParse(request.headers);
+    if (!params.success || !headers.success) {
+      return reply
+        .code(400)
+        .send(
+          rfsError(
+            'Invalid Agent title target or headers.',
+            'validation_failed',
+          ),
+        );
+    }
+    const hostThreadId = headers.data['x-huabu-host-thread-id'];
+    if (hostThreadId && hostThreadId !== params.data.threadId) {
+      return reply
+        .code(403)
+        .send(
+          rfsError(
+            'Agents may only update their own conversation title.',
+            'forbidden_thread',
+          ),
+        );
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(
+        Buffer.isBuffer(request.body) ? request.body.toString('utf8') : '',
+      );
+    } catch {
+      return reply
+        .code(400)
+        .send(rfsError('Request body is not valid JSON.', 'invalid_json'));
+    }
+    const body = rfsSetAgentTitleRequestSchema.safeParse(json);
+    if (!body.success) {
+      return reply
+        .code(400)
+        .send(
+          rfsError(
+            body.error.issues[0]?.message ??
+              'Invalid conversation title request.',
+            'validation_failed',
+          ),
+        );
+    }
+    try {
+      const result = await conversationTitleService.setAgentTitle(
+        params.data.canvasId,
+        params.data.threadId,
+        body.data.title,
+      );
+      if (!result.exists) {
+        return reply
+          .code(404)
+          .send(
+            rfsError(
+              'Conversation not found in this Space.',
+              'thread_not_found',
+            ),
+          );
+      }
+      return reply.send({
+        title: result.title.title,
+        updated: result.updated,
+        ...(result.reason ? { reason: result.reason } : {}),
+      });
+    } catch (error) {
+      if (error instanceof ConversationTitleConflictError) {
+        return reply.code(409).send(rfsError(error.message, error.code));
+      }
+      request.log.error({ err: error }, 'rfs Agent title update failed');
+      return reply
+        .code(500)
+        .send(rfsError('Failed to update conversation title.'));
     }
   });
 

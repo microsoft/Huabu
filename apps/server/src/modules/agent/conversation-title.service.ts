@@ -4,14 +4,15 @@
 import { threadIdentityKey } from '@agenetes/runtime';
 
 import {
-  conversationTitleSchema,
   chatInputText,
+  rfsSetAgentTitleRequestSchema,
   setConversationTitleBodySchema,
 } from '@huabu/shared';
 import {
+  acceptsConversationTitle,
   normalizeAcpConversationTitle,
   normalizeConversationTitle,
-  acceptsConversationTitle,
+  normalizeConversationTitleSource,
 } from '@huabu/shared/conversation-title';
 
 import { agenetes } from './agenetes/drivers.js';
@@ -21,9 +22,8 @@ import {
   type QuestionTitleSnapshot,
 } from './conversation-title-node-store.js';
 import { getLogger } from '../../utils/logger.js';
+import { publishCanvasUpdate } from '../canvas/canvas-sync.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
-import { coalesceInFlight } from '../preprocessing/coalesce.js';
-import { ProviderManager } from '../preprocessing/provider-manager.js';
 import { extractTitleFromText } from '../preprocessing/utils.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 
@@ -32,15 +32,18 @@ import type { AgentMetadata } from '@agenetes/protocol';
 import type {
   ConversationTitle,
   QueryConversationTitlesResponse,
+  RfsSetAgentTitleReason,
 } from '@huabu/shared';
 
 export const CONVERSATION_TITLE_METADATA_KEY = 'huabuConversationTitle';
 
 function storedTitle(record: ThreadRecord): ConversationTitle {
-  const parsed = conversationTitleSchema.safeParse(
-    record.hostMetadata?.[CONVERSATION_TITLE_METADATA_KEY],
-  );
-  return parsed.success ? parsed.data : { title: null, source: null };
+  const raw = record.hostMetadata?.[CONVERSATION_TITLE_METADATA_KEY];
+  if (!raw || typeof raw !== 'object') return { title: null, source: null };
+  const candidate = raw as Record<string, unknown>;
+  const source = normalizeConversationTitleSource(candidate.source);
+  const title = typeof candidate.title === 'string' ? candidate.title : null;
+  return title && source ? { title, source } : { title: null, source: null };
 }
 
 function acpTitle(record: ThreadRecord): string | null {
@@ -60,13 +63,20 @@ export function effectiveConversationTitle(
     saved.source === 'acp'
       ? normalizeAcpConversationTitle(saved.title)
       : normalizeConversationTitle(saved.title);
-  if (title && (saved.source === 'user' || saved.source === 'generated'))
+  if (title && (saved.source === 'user' || saved.source === 'agent'))
     return { title, source: saved.source };
   const acp = acpTitle(record);
   if (acp) return { title: acp, source: 'acp' };
   if (title && saved.source === 'fallback')
     return { title, source: 'fallback' };
   return { title: null, source: null };
+}
+
+export interface SetAgentConversationTitleResult {
+  exists: boolean;
+  title: ConversationTitle;
+  updated: boolean;
+  reason?: RfsSetAgentTitleReason;
 }
 
 export interface ConversationTitleDependencies {
@@ -84,15 +94,20 @@ export interface ConversationTitleDependencies {
     canvasId: string,
     threadId: string,
   ) => string | undefined | Promise<string | undefined>;
-  generate: (prompt: string, canvasId: string) => Promise<string | undefined>;
   notifications: (
     canvasId: string,
     threadId: string,
   ) => AsyncIterable<AgentMetadata>;
+  publishTitleInvalidation?: (canvasId: string, threadId: string) => void;
   onError: (error: unknown) => void;
 }
 
-const provider = new ProviderManager();
+const defaultPublishTitleInvalidation = (canvasId: string, threadId: string) =>
+  publishCanvasUpdate(canvasId, {
+    type: 'invalidate',
+    data: { conversationTitleThreadId: threadId },
+  });
+
 const defaults: ConversationTitleDependencies = {
   questions: conversationTitleNodeStore,
   readRecord: async (canvasId, threadId) =>
@@ -117,20 +132,9 @@ const defaults: ConversationTitleDependencies = {
     }
     return undefined;
   },
-  generate: async (prompt, canvasId) =>
-    (
-      await provider.generateContentMeta(
-        prompt,
-        {
-          needLabel: true,
-          needSummary: false,
-          needKeywords: false,
-        },
-        { canvasId },
-      )
-    )?.label,
   notifications: (canvasId, threadId) =>
     agenetes.notifications(threadId, canvasAcpNamespace(canvasId)),
+  publishTitleInvalidation: defaultPublishTitleInvalidation,
   onError: (error) =>
     getLogger('conversation-title').warn(
       { err: error },
@@ -138,14 +142,19 @@ const defaults: ConversationTitleDependencies = {
     ),
 };
 
-/** Shared naming policy; only generation invokes a separate functional Agent. */
+/** Shared conversation naming policy across unbound Chat and Question nodes. */
 export class ConversationTitleService {
-  private readonly inFlight = new Map<string, Promise<void>>();
   private readonly subscriptions = new Map<string, symbol>();
 
   constructor(
     private readonly deps: ConversationTitleDependencies = defaults,
   ) {}
+
+  async hasConversation(canvasId: string, threadId: string): Promise<boolean> {
+    const question = await this.deps.questions?.read(canvasId, threadId);
+    if (question) return true;
+    return Boolean(await this.deps.readRecord(canvasId, threadId));
+  }
 
   async get(canvasId: string, threadId: string): Promise<ConversationTitle> {
     const question = await this.deps.questions?.read(canvasId, threadId);
@@ -159,6 +168,24 @@ export class ConversationTitleService {
       ),
     );
     return { title, source: title ? 'fallback' : null };
+  }
+
+  /**
+   * Resolve the conversation title to surface in this turn's prompt context.
+   * Before Turn 1 has persisted a thread record, derives the same deterministic
+   * first-prompt fallback that `start()` will record so Turn 1 sees it.
+   */
+  async resolvePromptTitle(
+    canvasId: string,
+    threadId: string,
+    content: string,
+  ): Promise<ConversationTitle> {
+    const existing = await this.get(canvasId, threadId);
+    if (existing.title !== null || existing.source !== null) {
+      return existing;
+    }
+    const fallback = normalizeConversationTitle(extractTitleFromText(content));
+    return { title: fallback, source: 'fallback' };
   }
 
   async query(
@@ -187,31 +214,148 @@ export class ConversationTitleService {
     return this.get(canvasId, threadId);
   }
 
-  /** One shared attempt per in-flight request; later turns may retry failures. */
+  async setAgentTitle(
+    canvasId: string,
+    threadId: string,
+    title: string,
+  ): Promise<SetAgentConversationTitleResult> {
+    const parsed = rfsSetAgentTitleRequestSchema.safeParse({ title });
+    if (!parsed.success) throw new Error('Invalid conversation title');
+    const normalized = normalizeConversationTitle(parsed.data.title);
+    if (!normalized) throw new Error('Invalid conversation title');
+
+    return withCanvasMutex(canvasId, async () => {
+      const question = await this.deps.questions?.read(canvasId, threadId);
+      if (question && this.deps.questions) {
+        if (question.title.source === 'user') {
+          return {
+            exists: true,
+            title: question.title,
+            updated: false,
+            reason: 'user_title_protected',
+          };
+        }
+        if (
+          question.title.title === normalized &&
+          question.title.source === 'agent'
+        ) {
+          return {
+            exists: true,
+            title: question.title,
+            updated: false,
+            reason: 'unchanged',
+          };
+        }
+        const wrote = await this.deps.questions.write(
+          canvasId,
+          threadId,
+          question,
+          (current) =>
+            current.title.source === 'user'
+              ? null
+              : { title: normalized, source: 'agent' },
+          true,
+        );
+        const after = await this.deps.questions.read(canvasId, threadId);
+        if (!wrote) {
+          return {
+            exists: true,
+            title: after?.title ?? question.title,
+            updated: false,
+            reason: 'user_title_protected',
+          };
+        }
+        return {
+          exists: true,
+          title: after?.title ?? { title: normalized, source: 'agent' },
+          updated: true,
+        };
+      }
+
+      const record = await this.deps.readRecord(canvasId, threadId);
+      if (!record) {
+        return {
+          exists: false,
+          title: { title: null, source: null },
+          updated: false,
+        };
+      }
+      const current = effectiveConversationTitle(record);
+      if (current.source === 'user') {
+        return {
+          exists: true,
+          title: current,
+          updated: false,
+          reason: 'user_title_protected',
+        };
+      }
+      const saved = storedTitle(record);
+      if (
+        (saved.title === normalized && saved.source === 'agent') ||
+        (current.title === normalized && current.source === 'agent')
+      ) {
+        if (saved.title !== normalized || saved.source !== 'agent') {
+          await this.deps.updateHostMetadata(canvasId, threadId, {
+            [CONVERSATION_TITLE_METADATA_KEY]: {
+              title: normalized,
+              source: 'agent',
+            },
+          });
+        }
+        return {
+          exists: true,
+          title: { title: normalized, source: 'agent' },
+          updated: false,
+          reason: 'unchanged',
+        };
+      }
+      await this.deps.updateHostMetadata(canvasId, threadId, {
+        [CONVERSATION_TITLE_METADATA_KEY]: {
+          title: normalized,
+          source: 'agent',
+        },
+      });
+      (this.deps.publishTitleInvalidation ?? defaultPublishTitleInvalidation)(
+        canvasId,
+        threadId,
+      );
+      return {
+        exists: true,
+        title: { title: normalized, source: 'agent' },
+        updated: true,
+      };
+    });
+  }
+
+  /** Prepare the deterministic first-prompt fallback without invoking an LLM. */
   initialize(
     canvasId: string,
     threadId: string,
     prompt: string,
   ): Promise<void> {
-    return this.initializeTarget(canvasId, threadId, prompt);
+    return this.ensureFallback(canvasId, threadId, prompt);
   }
 
-  /** Preprocess remains an entry, but never returns a second automatic label patch. */
+  /** Preprocess remains an entry for fallback naming without returning a stage patch. */
   async initializeQuestion(
     canvasId: string,
     nodeId: string,
     prompt: string,
   ): Promise<void> {
-    const question = await this.deps.questions?.read(
-      canvasId,
-      undefined,
-      nodeId,
-    );
-    if (!question || question.content !== prompt) return;
-    await this.initializeTarget(canvasId, question.threadId, prompt, question);
+    try {
+      const question = await this.deps.questions?.read(
+        canvasId,
+        undefined,
+        nodeId,
+      );
+      if (!question || question.content !== prompt) return;
+      await this.prepare(canvasId, question.threadId, prompt, question);
+    } catch (error) {
+      this.deps.onError(error);
+    }
   }
 
-  /** Await durable fallback, not title generation, before dispatching a turn. */
+  /** Await durable fallback before dispatching a turn. */
   async ensureFallback(
     canvasId: string,
     threadId: string,
@@ -229,29 +373,7 @@ export class ConversationTitleService {
     threadId: string,
     prompt: string,
   ): Promise<void> {
-    try {
-      await this.prepare(canvasId, threadId, prompt);
-      void this.initialize(canvasId, threadId, prompt);
-    } catch (error) {
-      this.deps.onError(error);
-    }
-  }
-
-  private initializeTarget(
-    canvasId: string,
-    threadId: string | undefined,
-    prompt: string,
-    question?: QuestionTitleSnapshot,
-  ): Promise<void> {
-    const key = threadIdentityKey({
-      namespace: canvasAcpNamespace(canvasId),
-      threadId: threadId ?? question?.nodeId ?? '',
-    });
-    return coalesceInFlight(this.inFlight, key, () =>
-      this.initializeOnce(canvasId, threadId, prompt, question).catch((error) =>
-        this.deps.onError(error),
-      ),
-    );
+    await this.ensureFallback(canvasId, threadId, prompt);
   }
 
   private async prepare(
@@ -280,7 +402,7 @@ export class ConversationTitleService {
     if (
       question?.protected ||
       saved.source === 'user' ||
-      saved.source === 'generated'
+      saved.source === 'agent'
     )
       return;
     const firstPrompt =
@@ -302,23 +424,6 @@ export class ConversationTitleService {
         );
     }
     return { firstPrompt, question: question ?? undefined };
-  }
-
-  private async initializeOnce(
-    canvasId: string,
-    threadId: string | undefined,
-    prompt: string,
-    expected?: QuestionTitleSnapshot,
-  ): Promise<void> {
-    const prepared = await this.prepare(canvasId, threadId, prompt, expected);
-    if (!prepared || !prepared.firstPrompt.trim()) return;
-    const { firstPrompt, question } = prepared;
-    const generated = await this.deps.generate(firstPrompt, canvasId);
-    // Check the latest source after the await; a manual rename wins even if
-    // generation began earlier. Rejected titles are not retained as candidates.
-    const title = normalizeConversationTitle(generated);
-    if (title)
-      await this.writeTitle(canvasId, threadId, title, 'generated', question);
   }
 
   private async acceptAcpTitle(
@@ -411,6 +516,7 @@ export class ConversationTitleService {
           if (
             !acceptsConversationTitle(current.title, source) ||
             (source !== 'user' &&
+              source !== 'agent' &&
               (current.protected ||
                 (expected && current.content !== expected.content)))
           )
@@ -430,6 +536,10 @@ export class ConversationTitleService {
       await this.deps.updateHostMetadata(canvasId, threadId, {
         [CONVERSATION_TITLE_METADATA_KEY]: { title, source },
       });
+      (this.deps.publishTitleInvalidation ?? defaultPublishTitleInvalidation)(
+        canvasId,
+        threadId,
+      );
     }
     return true;
   }

@@ -82,6 +82,11 @@ export const canvasSyncEventSchema = z.discriminatedUnion('type', [
        * that conversation's records again.
        */
       reviewThreadId: z.string().optional(),
+      /**
+       * An unbound conversation whose title changed without a canvas node
+       * write (e.g. agent self-retitling or user rename from another tab).
+       */
+      conversationTitleThreadId: z.string().optional(),
     }),
   }),
   z.object({

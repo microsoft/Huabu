@@ -511,6 +511,26 @@ export const generateImageTool: ToolDefinition = {
   executionMode: 'sequential',
 };
 
+// ==================== Conversation Title ====================
+
+export const setConversationTitleParamsSchema = Type.Object({
+  title: Type.String({
+    minLength: 1,
+    maxLength: 120,
+    description:
+      'Concise single-line plain-text topic phrase (~3-8 words, 1-120 characters) in the conversation\'s language. Omit quotes, Markdown formatting, and trailing periods, e.g. `"PDF annotation sync architecture"`.',
+  }),
+});
+
+export const setConversationTitleTool: ToolDefinition = {
+  name: 'set_conversation_title',
+  label: 'Set conversation title',
+  description:
+    'Set or update the title of **this** conversation (and its bound Question node label when anchored on the Space). Takes no `nodeId` or `threadId` — do NOT use `space_commands` (`UPDATE_NODE`) to rename your own conversation, and do NOT use this tool to rename other Space nodes or to settle an `<ink_intent>` placeholder (`report_ink_intent` owns Ink naming).\n\nCall **only** when `<conversation_title>` is present in the turn and either (1) the current title is `(untitled)` or a generic/truncated placeholder (e.g. `Question 1` or a cut-off prompt snippet), or (2) a multi-turn topic shift has made the current title misleading for the main subject now being discussed. Never call on routine follow-ups, refinements, or debugging within the same topic, and never replace structured status-prefixed labels prescribed by `<space_prompt>`.\n\nReturns JSON `{ title: string | null, updated: boolean, reason?: "user_title_protected" | "unchanged" }`. When `reason` is `"user_title_protected"`, the user manually named this conversation — do not retry. If an error with `code: label_conflict` occurs, another node in this Space already uses that filename; retry at most once with a slightly more specific title if retitling is still warranted.',
+  parameters: setConversationTitleParamsSchema,
+  executionMode: 'sequential',
+};
+
 // ==================== Tool Registry ====================
 
 /**
@@ -542,6 +562,7 @@ export const TOOL_REGISTRY: Readonly<Record<string, ToolDefinition>> =
         fsWriteTool,
         snapshotNodesTool,
         generateImageTool,
+        setConversationTitleTool,
       ].map((t) => [t.name, t] as const),
     ),
   );

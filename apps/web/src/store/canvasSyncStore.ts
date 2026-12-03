@@ -15,6 +15,7 @@ import useCanvasStore, {
 import { MD_BACKED_NODE_TYPES } from '@/store/canvasStore/save/nodeContentFields';
 import { CANVAS_PAGE_ID } from '@/store/canvasStore/sync/pageId';
 import { useChatStore } from '@/store/chatStore';
+import { invalidateConversationTitle } from '@/store/conversationTitleStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { useWorkspaceStore } from '@/store/workspaceStore';
@@ -426,13 +427,20 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       if (event.type === 'invalidate') {
         // A node-content save by another page. An event without node ids is
         // a read-model notice, and this page already shows its own saves.
-        const { nodeIds, originPageId, reviewThreadId } = event.data;
+        const {
+          nodeIds,
+          originPageId,
+          reviewThreadId,
+          conversationTitleThreadId,
+        } = event.data;
         // A review record kept or reverted on another page: the list this
         // page holds for that conversation is out of date.
         if (reviewThreadId)
           void useAcpThreadChangesStore
             .getState()
             .load(canvasId, reviewThreadId);
+        if (conversationTitleThreadId)
+          invalidateConversationTitle(canvasId, conversationTitleThreadId);
         if (!nodeIds?.length || originPageId === CANVAS_PAGE_ID) return;
         if (canvasStore.isLoading) adoptAfterLoad(canvasId, nodeIds);
         else void adoptRemoteNodeContent(canvasId, nodeIds);
@@ -441,6 +449,17 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
 
       if (event.type !== 'update') return;
       const { fromVersion, toVersion, deltas, pendingEffects } = event.data;
+      for (const delta of deltas as Delta[]) {
+        if (delta.type === 'REPLACE_NODE' && delta.next.type === 'question') {
+          const threadId = delta.next.data?.threadId;
+          if (
+            typeof threadId === 'string' &&
+            delta.prev.data?.label !== delta.next.data?.label
+          ) {
+            invalidateConversationTitle(canvasId, threadId);
+          }
+        }
+      }
       let skippedNodeIds: string[] = [];
       // A rename: the title is not part of any node, so it is taken as is.
       // It is the server's value even when this update arrives out of step.

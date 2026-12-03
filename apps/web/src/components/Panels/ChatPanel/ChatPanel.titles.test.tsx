@@ -1173,7 +1173,7 @@ describe('rendered conversation titles', () => {
     expect(title()).toBe(systemLikeTitle);
     expect(overlay()?.textContent).toBe(systemLikeTitle);
     query.mockResolvedValueOnce({
-      titles: { thread: { title: 'Actual question', source: 'generated' } },
+      titles: { thread: { title: 'Actual question', source: 'agent' } },
     });
     await act(async () => refreshConversationTitles('canvas', ['thread']));
     expect(header().textContent).toBe('Actual question');
@@ -1186,7 +1186,7 @@ describe('rendered conversation titles', () => {
   });
 
   it('projects lower-ranked backend names and null into every title surface', async () => {
-    await loadTitle('Generated', 'generated');
+    await loadTitle('Generated', 'agent');
     await renderPanel();
     await act(async () => loadTitle('Backend fallback', 'fallback'));
     expect(header().textContent).toBe('Backend fallback');
@@ -1258,7 +1258,7 @@ describe('rendered conversation titles', () => {
   it('updates both rendered names from server generation and isolates the same thread in another namespace', async () => {
     await renderPanel();
     query.mockResolvedValueOnce({
-      titles: { thread: { title: 'Generated topic', source: 'generated' } },
+      titles: { thread: { title: 'Generated topic', source: 'agent' } },
     });
     await act(async () => refreshConversationTitles('canvas', ['thread']));
     expect(header().textContent).toBe('Generated topic');
@@ -1370,7 +1370,7 @@ describe('rendered conversation titles', () => {
     expect(query).toHaveBeenCalledTimes(2);
     serverTitles.set(conversationTitleKey('canvas', 'thread'), {
       title: 'Generated topic',
-      source: 'generated',
+      source: 'agent',
     });
     await act(async () =>
       event({ type: 'session_info_update', data: { title: 'Late ACP title' } }),
@@ -1675,7 +1675,7 @@ describe('rendered conversation titles', () => {
       titles: Object.fromEntries(
         threadIds.map((id) => [
           id,
-          { title: `Generated ${id}`, source: 'generated' },
+          { title: `Generated ${id}`, source: 'agent' },
         ]),
       ),
     }));

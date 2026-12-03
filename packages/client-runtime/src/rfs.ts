@@ -889,6 +889,25 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           false,
           options.untilAccepted ? thread : undefined,
         ),
+      title: async (nextTitle?: string) => {
+        const currentThreadId = env.HUABU_THREAD_ID?.trim();
+        if (!currentThreadId) {
+          throw new Error('HUABU_THREAD_ID is required for agent title');
+        }
+        const path = `/agent/${segment(currentThreadId)}/title`;
+        if (nextTitle === undefined) {
+          await send({ path, correlate: true });
+          return;
+        }
+        await send({
+          path,
+          method: 'PUT',
+          body: JSON.stringify({ title: nextTitle }),
+          headers: { 'Content-Type': 'application/json' },
+          mutation: true,
+          correlate: true,
+        });
+      },
       services: () => send({ path: '/services' }),
       serviceSkill: (id) => send({ path: `/services/${serviceId(id)}/skill` }),
       serviceManifest: (id) =>
