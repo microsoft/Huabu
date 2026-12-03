@@ -13,8 +13,8 @@ import {
   type DevicePdfErrorKind,
 } from '@/api/device-files';
 import {
+  captureDeviceFileCacheWriteFence,
   getCachedDevicePdfFile,
-  getDeviceFileCacheEpoch,
   invalidateCachedDeviceFile,
   setCachedDevicePdfFile,
 } from '@/api/deviceFileCache';
@@ -137,14 +137,6 @@ export function DevicePdfPreview({
       currentLoaded?.identity === fileIdentity &&
       currentLoaded.refresh === refresh
     ) {
-      if (!getCachedDevicePdfFile(agentletId, path)) {
-        setCachedDevicePdfFile(agentletId, path, {
-          blob: currentLoaded.blob,
-          size: currentLoaded.size,
-          contentVersion: currentLoaded.contentVersion,
-          path: currentLoaded.path,
-        });
-      }
       setPending(false);
       setProgress(null);
       return cleanup;
@@ -166,7 +158,7 @@ export function DevicePdfPreview({
         return cleanup;
       }
     }
-    const cacheEpoch = getDeviceFileCacheEpoch();
+    const writeFence = captureDeviceFileCacheWriteFence(agentletId, path);
     setLoadedPdf(null);
     setErrorState(null);
     setProgress(null);
@@ -192,7 +184,7 @@ export function DevicePdfPreview({
             contentVersion: value.contentVersion,
             path: value.path,
           },
-          cacheEpoch,
+          writeFence,
         );
         setLoadedPdf({
           identity: fileIdentity,

@@ -544,9 +544,34 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     );
     expect(createdBlobs[3]).not.toBe(firstBlob);
 
-    // Encrypted PDF detected during react-pdf parsing evicts the cached Blob.
+    // Encrypted PDF detected during react-pdf parsing evicts the cached Blob
+    // and Activity hide -> show reactivation must NOT repopulate it.
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <FileReferencePreview id="space-node" data={{ fileReference: ref }} />
+        </Activity>,
+      );
+    });
     await act(async () => {
       mocks.documentProps?.onPassword?.(vi.fn(), 1);
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'files.pdfEncrypted',
+    );
+    await act(async () => {
+      root.render(
+        <Activity mode="hidden">
+          <FileReferencePreview id="space-node" data={{ fileReference: ref }} />
+        </Activity>,
+      );
+    });
+    await act(async () => {
+      root.render(
+        <Activity mode="visible">
+          <FileReferencePreview id="space-node" data={{ fileReference: ref }} />
+        </Activity>,
+      );
     });
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
       'files.pdfEncrypted',

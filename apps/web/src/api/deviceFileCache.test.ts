@@ -6,11 +6,13 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import {
+  captureDeviceFileCacheWriteFence,
   clearDeviceFileCache,
   createDeviceFileCache,
   getCachedDevicePdfFile,
   getCachedDeviceTextFile,
   getDeviceFileCacheEpoch,
+  invalidateCachedDeviceFile,
   setCachedDevicePdfFile,
   setCachedDeviceTextFile,
 } from './deviceFileCache';
@@ -143,5 +145,76 @@ describe('deviceFileCache', () => {
       initialEpoch,
     );
     expect(getCachedDeviceTextFile('dev-1', '/stale.md')).toBeUndefined();
+  });
+
+  it('fences pre-invalidation concurrent writes per key without blocking unrelated keys or fresh fences', () => {
+    const preRefreshTextFence = captureDeviceFileCacheWriteFence(
+      'dev-1',
+      '/shared.ts',
+    );
+    const unrelatedFence = captureDeviceFileCacheWriteFence(
+      'dev-1',
+      '/other.ts',
+    );
+
+    // Refresh invalidates /shared.ts and writes fresh bytes under a post-Refresh fence.
+    invalidateCachedDeviceFile('dev-1', '/shared.ts');
+    const postRefreshFence = captureDeviceFileCacheWriteFence(
+      'dev-1',
+      '/shared.ts',
+    );
+    setCachedDeviceTextFile(
+      'dev-1',
+      '/shared.ts',
+      {
+        result: makeTextResult('/shared.ts', 'fresh-after-refresh'),
+        loadedBytes: 19,
+      },
+      postRefreshFence,
+    );
+
+    // Concurrent read started before Refresh finishes later: must NOT overwrite the refreshed entry.
+    setCachedDeviceTextFile(
+      'dev-1',
+      '/shared.ts',
+      {
+        result: makeTextResult('/shared.ts', 'stale-before-refresh'),
+        loadedBytes: 20,
+      },
+      preRefreshTextFence,
+    );
+    expect(getCachedDeviceTextFile('dev-1', '/shared.ts')?.result.text).toBe(
+      'fresh-after-refresh',
+    );
+
+    // Unrelated key's in-flight fence remains valid.
+    setCachedDeviceTextFile(
+      'dev-1',
+      '/other.ts',
+      { result: makeTextResult('/other.ts', 'other-ok'), loadedBytes: 8 },
+      unrelatedFence,
+    );
+    expect(getCachedDeviceTextFile('dev-1', '/other.ts')?.result.text).toBe(
+      'other-ok',
+    );
+
+    // Same per-key generation fence applies to PDF Blob writes.
+    const preRefreshPdfFence = captureDeviceFileCacheWriteFence(
+      'dev-1',
+      '/paper.pdf',
+    );
+    invalidateCachedDeviceFile('dev-1', '/paper.pdf');
+    setCachedDevicePdfFile(
+      'dev-1',
+      '/paper.pdf',
+      {
+        blob: new Blob([new Uint8Array(12)], { type: 'application/pdf' }),
+        size: 12,
+        contentVersion: 'stale-pdf',
+        path: '/paper.pdf',
+      },
+      preRefreshPdfFence,
+    );
+    expect(getCachedDevicePdfFile('dev-1', '/paper.pdf')).toBeUndefined();
   });
 });

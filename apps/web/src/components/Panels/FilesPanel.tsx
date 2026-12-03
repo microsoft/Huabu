@@ -322,6 +322,7 @@ export function FilesPanel() {
     <section
       ref={panelRef}
       className="flex min-h-0 flex-1 flex-col"
+      data-search-scope="canvas"
       aria-label={t('files.title')}
       onKeyDownCapture={(event) => {
         if (!(event.target instanceof HTMLElement)) return;

@@ -167,6 +167,59 @@ function openCommentDestination(
   }
 }
 
+function showDestinationNotification({
+  key,
+  message,
+  duration,
+  actionLabel,
+  isStillValid,
+  onAction,
+}: {
+  key: string;
+  message: string;
+  duration: number;
+  actionLabel: string;
+  isStillValid: () => boolean;
+  onAction: () => void;
+}): void {
+  let cleanedUp = false;
+  let toastId: string | null = null;
+  const onChange = () => {
+    if (!isStillValid()) cleanup();
+  };
+  const unsubscribeChat = useChatStore.subscribe(onChange);
+  const unsubscribeCanvas = useCanvasStore.subscribe(onChange);
+  const unsubscribeScope = useCommentDestinationMemory.subscribe(onChange);
+  function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    unsubscribeChat();
+    unsubscribeCanvas();
+    unsubscribeScope();
+    if (pendingNotifications.get(key) === cleanup) {
+      pendingNotifications.delete(key);
+    }
+    if (toastId !== null) {
+      dismissToast(toastId);
+    }
+  }
+  pendingNotifications.set(key, cleanup);
+  toastId = toast(message, {
+    duration,
+    onDismiss: cleanup,
+    action: {
+      label: actionLabel,
+      onClick: () => {
+        onAction();
+        cleanup();
+      },
+    },
+  });
+  if (cleanedUp) {
+    dismissToast(toastId);
+  }
+}
+
 export function revealQuotedCommentDraft(
   destination: QuotedCommentDestinationTarget,
 ) {
@@ -190,39 +243,22 @@ export function revealQuotedCommentDraft(
     selectThreadQuotedComments(useChatStore.getState(), threadId).some((item) =>
       draftIds.has(item.draftId),
     );
-  const id = toast(
-    i18n.t('messages.commentStaged', { title: destination.title }),
-    {
-      duration: 0,
-      action: {
-        label: i18n.t('messages.viewCommentInput'),
-        onClick: () => {
-          if (!validOwner() || !hasDraft()) {
-            toast(i18n.t('messages.commentDestinationUnavailable'), {
-              tone: 'warning',
-            });
-          } else {
-            openCommentDestination(destination, { focusInput: true });
-          }
-          cleanup();
-        },
-      },
+  showDestinationNotification({
+    key,
+    message: i18n.t('messages.commentStaged', { title: destination.title }),
+    duration: 0,
+    actionLabel: i18n.t('messages.viewCommentInput'),
+    isStillValid: () => validOwner() && hasDraft(),
+    onAction: () => {
+      if (!validOwner() || !hasDraft()) {
+        toast(i18n.t('messages.commentDestinationUnavailable'), {
+          tone: 'warning',
+        });
+      } else {
+        openCommentDestination(destination, { focusInput: true });
+      }
     },
-  );
-  const onChange = () => {
-    if (!validOwner() || !hasDraft()) cleanup();
-  };
-  const unsubscribeChat = useChatStore.subscribe(onChange);
-  const unsubscribeCanvas = useCanvasStore.subscribe(onChange);
-  const unsubscribeScope = useCommentDestinationMemory.subscribe(onChange);
-  const cleanup = () => {
-    dismissToast(id);
-    unsubscribeChat();
-    unsubscribeCanvas();
-    unsubscribeScope();
-    pendingNotifications.delete(key);
-  };
-  pendingNotifications.set(key, cleanup);
+  });
 }
 
 export function revealSentQuotedComment(
@@ -238,39 +274,22 @@ export function revealSentQuotedComment(
     return;
   }
   const validOwner = () => isValidDestinationOwner(destination, scope);
-  const id = toast(
-    i18n.t('messages.commentSent', { title: destination.title }),
-    {
-      duration: SENT_COMMENT_TOAST_DURATION_MS,
-      action: {
-        label: i18n.t('messages.viewCommentConversation'),
-        onClick: () => {
-          if (!validOwner()) {
-            toast(i18n.t('messages.commentDestinationUnavailable'), {
-              tone: 'warning',
-            });
-          } else {
-            openCommentDestination(destination, { focusInput: false });
-          }
-          cleanup();
-        },
-      },
+  showDestinationNotification({
+    key,
+    message: i18n.t('messages.commentSent', { title: destination.title }),
+    duration: SENT_COMMENT_TOAST_DURATION_MS,
+    actionLabel: i18n.t('messages.viewCommentConversation'),
+    isStillValid: validOwner,
+    onAction: () => {
+      if (!validOwner()) {
+        toast(i18n.t('messages.commentDestinationUnavailable'), {
+          tone: 'warning',
+        });
+      } else {
+        openCommentDestination(destination, { focusInput: false });
+      }
     },
-  );
-  const onChange = () => {
-    if (!validOwner()) cleanup();
-  };
-  const unsubscribeChat = useChatStore.subscribe(onChange);
-  const unsubscribeCanvas = useCanvasStore.subscribe(onChange);
-  const unsubscribeScope = useCommentDestinationMemory.subscribe(onChange);
-  const cleanup = () => {
-    dismissToast(id);
-    unsubscribeChat();
-    unsubscribeCanvas();
-    unsubscribeScope();
-    pendingNotifications.delete(key);
-  };
-  pendingNotifications.set(key, cleanup);
+  });
 }
 
 export function resolveChatSessionForThread(
