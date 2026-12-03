@@ -101,12 +101,68 @@ function evict(keep?: string): void {
 }
 
 /** The page as an SVG image source, or `null` when it cannot be drawn. */
+/**
+ * Settle the colour scheme in CSS text: a `prefers-color-scheme` query
+ * becomes one that always or never matches, and a `color-scheme` that
+ * allows both becomes the one in use.
+ */
+function settleColorScheme(css: string, dark: boolean): string {
+  const scheme = dark ? 'dark' : 'light';
+  return css
+    .replace(
+      /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi,
+      (_query, asked: string) =>
+        asked.toLowerCase() === scheme ? '(min-width:0px)' : '(max-width:0px)',
+    )
+    .replace(
+      // The value alone, up to whatever ends it: the declaration's end, a
+      // closing parenthesis (a feature test in \`@supports\`), or its
+      // \`!important\`, each of which is left exactly as it stands.
+      /((?<![\w-])color-scheme\s*:\s*)([^;})!]*)/gi,
+      (declaration: string, property: string, value: string) =>
+        // Only a plain list of scheme keywords naming both is narrowed. A
+        // value built from a function (\`var(--scheme, light dark)\`), or
+        // text that merely looks like a declaration inside a string, is not
+        // such a list and is left alone.
+        /^\s*(?:(?:only|light|dark)\s*)+$/i.test(value) &&
+        /\blight\b/i.test(value) &&
+        /\bdark\b/i.test(value)
+          ? `${property}${scheme}${/\s*$/.exec(value)?.[0] ?? ''}`
+          : declaration,
+    );
+}
+
 export function pageToSvg(
   html: string,
   width: number,
   height: number,
+  /** The colour scheme the live page is shown in. */
+  dark = false,
 ): string | null {
   const page = new DOMParser().parseFromString(html, 'text/html');
+  // The image must not choose a colour scheme for itself: a browser may
+  // answer `prefers-color-scheme` differently inside an image than in the
+  // frame that shows the live page, and the page would change colour as it
+  // shrank. So the scheme is settled here, in the page's own CSS.
+  for (const style of page.querySelectorAll('style'))
+    style.textContent = settleColorScheme(style.textContent ?? '', dark);
+  for (const element of page.querySelectorAll('[style]'))
+    element.setAttribute(
+      'style',
+      settleColorScheme(element.getAttribute('style') ?? '', dark),
+    );
+  for (const element of page.querySelectorAll('[media]'))
+    element.setAttribute(
+      'media',
+      settleColorScheme(element.getAttribute('media') ?? '', dark),
+    );
+  // A page that names one scheme has chosen it; only one that allows both
+  // is narrowed to the scheme in use.
+  for (const meta of page.querySelectorAll('meta[name="color-scheme" i]')) {
+    const content = meta.getAttribute('content') ?? '';
+    if (/\blight\b/i.test(content) && /\bdark\b/i.test(content))
+      meta.setAttribute('content', dark ? 'dark' : 'light');
+  }
   // An image runs no script, so `noscript` fallbacks would show instead of
   // the content the page ships in its markup.
   for (const element of page.querySelectorAll('script, noscript'))
@@ -140,7 +196,7 @@ async function readSource(request: Page): Promise<string | null> {
     if (!response.ok) return null;
     const html = await response.text();
     if (html.length > MAX_HTML_BYTES) return null;
-    const svg = pageToSvg(html, request.width, request.height);
+    const svg = pageToSvg(html, request.width, request.height, request.dark);
     return svg
       ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
       : null;
