@@ -657,7 +657,9 @@ test.describe('canvas mouse mode', () => {
       const bounds = await slider.boundingBox();
       const bar = await slider.locator('span').nth(10).boundingBox();
       if (!bounds || !bar) throw new Error('Audio seek bar has no bounds');
-      const x = bar.x + bar.width / 2;
+      // Bars are spread across the track at fractional positions; a pointer
+      // event only carries whole pixels, so aim at one.
+      const x = Math.round(bar.x + bar.width / 2);
       const expectedTime = ((x - bounds.x) / bounds.width) * 20;
       await page.mouse.click(x, bar.y + bar.height / 2);
       await expect(slider).toBeFocused();
