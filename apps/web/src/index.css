@@ -631,17 +631,19 @@ body,
   height: 25%;
 }
 
-/* Backdrop for a video's name. A straight ramp to transparent shows its
-   upper edge as a line; these stops ease out so it fades with no boundary. */
+/* Backdrop for a video's name. It stays dense behind the text line so the
+   name reads on a white poster, and fades only across the padding above it.
+   A straight ramp to transparent shows its upper edge as a line; these
+   stops ease out so it ends with no boundary. */
 .video-name-scrim {
   --scrim: var(--color-inverse);
   background: linear-gradient(
     to top,
-    color-mix(in srgb, var(--scrim) 60%, transparent) 0%,
-    color-mix(in srgb, var(--scrim) 44%, transparent) 25%,
-    color-mix(in srgb, var(--scrim) 26%, transparent) 50%,
-    color-mix(in srgb, var(--scrim) 11%, transparent) 72%,
-    color-mix(in srgb, var(--scrim) 3%, transparent) 90%,
+    color-mix(in srgb, var(--scrim) 72%, transparent) 0%,
+    color-mix(in srgb, var(--scrim) 72%, transparent) 66%,
+    color-mix(in srgb, var(--scrim) 50%, transparent) 76%,
+    color-mix(in srgb, var(--scrim) 26%, transparent) 86%,
+    color-mix(in srgb, var(--scrim) 9%, transparent) 94%,
     color-mix(in srgb, var(--scrim) 0%, transparent) 100%
   );
 }

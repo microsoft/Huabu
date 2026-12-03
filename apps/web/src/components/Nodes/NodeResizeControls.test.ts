@@ -32,6 +32,17 @@ describe('nodeResizePolicy', () => {
     const policy = nodeResizePolicy('audio');
     expect(policy.filter((control) => control.edge)).toHaveLength(2);
     expect(policy.filter((control) => !control.edge)).toHaveLength(4);
+    // A top corner must not carry the node vertically: it drives a side.
+    expect(
+      policy
+        .filter((control) => !control.edge)
+        .map((control) => [control.position, control.handle]),
+    ).toEqual([
+      ['top-left', 'left'],
+      ['top-right', 'right'],
+      ['bottom-left', 'left'],
+      ['bottom-right', 'right'],
+    ]);
     expect(
       policy.every(
         (control) =>

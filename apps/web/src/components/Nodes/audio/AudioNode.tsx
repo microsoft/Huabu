@@ -404,10 +404,11 @@ export const AudioNode = memo(
               {name}
             </span>
             {/* No `nodrag`: a press that moves drags the node, a press that
-                stays put seeks, so the card is not mostly a dead zone. */}
+                stays put seeks, so the card is not mostly a dead zone. The
+                padding is the 8px gap under the name and 8px below the bars,
+                so the 12px waveform has a 28px target. */}
             <div
-              className="flex h-3 cursor-pointer items-center justify-between overflow-hidden"
-              style={{ marginTop: NODE_CONTENT_SPACING.descriptionGap }}
+              className="-mb-2 flex h-7 cursor-pointer items-center justify-between overflow-hidden py-2"
               onClick={seekTo}
               role="slider"
               aria-label={t('node.seek')}
@@ -429,7 +430,7 @@ export const AudioNode = memo(
                     key={i}
                     aria-hidden
                     className={cn(
-                      'inline-block w-[2px] shrink-0 rounded-full transition-colors',
+                      'inline-block w-[2px] min-w-0 rounded-full transition-colors',
                       played ? 'bg-fg-default' : 'bg-fg-subtle/50',
                     )}
                     style={{ height: `${Math.round(h * 100)}%` }}

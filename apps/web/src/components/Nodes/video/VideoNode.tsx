@@ -231,20 +231,20 @@ function InlineVideoSurface({
               </span>
             )}
           </div>
-          {name && (
-            // Two cuts of one video share a poster; the name tells them apart.
-            <span
-              className="video-name-scrim text-fg-inverse absolute inset-x-0 bottom-0 truncate px-3 pt-4 pb-2"
-              style={{
-                fontSize: NODE_TYPOGRAPHY.metadata.size,
-                lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
-              }}
-              data-video-name
-            >
-              {name}
-            </span>
-          )}
         </div>
+      )}
+      {!active && name && (
+        // Two cuts of one video share a poster; the name tells them apart.
+        <span
+          className="video-name-scrim text-fg-inverse pointer-events-none absolute inset-x-0 bottom-0 truncate rounded-b-[inherit] px-3 pt-4 pb-2"
+          style={{
+            fontSize: NODE_TYPOGRAPHY.metadata.size,
+            lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
+          }}
+          data-video-name
+        >
+          {name}
+        </span>
       )}
     </div>
   );
