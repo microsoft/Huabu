@@ -739,7 +739,7 @@ describe('manual virtual chat', () => {
     );
   });
 
-  it('lands on a turn still running here without reading the history back', () => {
+  it('takes a turn that is not loaded for the one running here only when no older history is unread', () => {
     const load = vi.fn();
     const running: ChatMessage[] = [
       {
@@ -774,7 +774,8 @@ describe('manual virtual chat', () => {
     expect(marked()).toEqual(['local-user']);
     act(() => vi.advanceTimersByTime(3000));
 
-    // With older history unread it may be another turn: beside it, unmarked.
+    // With older history unread it may be an older turn: it is looked for
+    // like any other, and the list waits at the end.
     render({
       messages: running,
       openTurn: 'turn-2',
@@ -783,10 +784,38 @@ describe('manual virtual chat', () => {
       onLoadOlderHistory: load,
     });
     expect(virtual.jump).toHaveBeenLastCalledWith(
-      expect.objectContaining({ index: 1, align: 'start' }),
+      expect.objectContaining({ align: 'end' }),
     );
     expect(marked()).toEqual([]);
-    expect(load).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalled();
+    // The history ends without it: it is the running one after all.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(marked()).toEqual(['local-user']);
+    act(() => vi.advanceTimersByTime(3000));
+
+    // A send that never reached the server started no turn.
+    render({
+      messages: [
+        running[0]!,
+        {
+          id: 'unsent',
+          role: 'user',
+          content: 'Lost',
+          delivery: 'undelivered',
+        },
+      ],
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 3,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(marked()).toEqual([]);
   });
 
   it('stays where it opened when the turn is not in the conversation', () => {

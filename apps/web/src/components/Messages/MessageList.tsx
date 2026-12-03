@@ -96,6 +96,8 @@ function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (!message || message.historyTurnId) break;
+    // A send that never reached the server started no turn.
+    if (message.role === 'user' && message.delivery === 'undelivered') continue;
     start = message.id;
   }
   return start;
@@ -571,21 +573,21 @@ function VirtualMessageList({
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
       const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
-      const liveStart = openTurn ? firstUnsettled(messages) : undefined;
+      // A turn still running on the device that started it is not in the
+      // history yet, so its messages do not carry its id. Only when no
+      // older history is left unread is a turn that is not among the loaded
+      // ones known to be that one; until then it is looked for like any
+      // other, and the list waits at the end, where a running turn is.
+      const liveStart =
+        openTurn && !turnStart && !hasOlderHistory
+          ? firstUnsettled(messages)
+          : undefined;
       // Whatever an earlier request was still reading back for, this one
       // replaces it.
       setSoughtTurn(undefined);
-      if (turnStart) {
-        jump(turnStart);
-        setMarkedMessage(turnStart);
-      } else if (liveStart) {
-        // A turn still running on the device that started it is not in the
-        // history yet, so its messages do not carry its id. A turn that is
-        // not among the loaded ones is that one when nothing older is left
-        // unread; otherwise it may be, and reading the whole history back
-        // to find out would cost more than landing beside it unmarked.
-        jump(liveStart);
-        if (!hasOlderHistory) setMarkedMessage(liveStart);
+      if (turnStart ?? liveStart) {
+        jump(turnStart ?? liveStart);
+        setMarkedMessage(turnStart ?? liveStart);
       } else {
         jump(
           openPosition === 'last-user'
@@ -1042,8 +1044,9 @@ function VirtualMessageList({
   ]);
 
   // A turn asked for on opening that the loaded history does not reach yet:
-  // read older pages until it shows, then go to it. A history that ends, or
-  // fails, without it leaves the list where the opening put it.
+  // read older pages until it shows, then go to it. A history that fails,
+  // or ends without it and with no turn running here, leaves the list where
+  // the opening put it.
   useEffect(() => {
     if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
     const turnStart = firstOfTurn(ids, soughtTurn);
@@ -1052,6 +1055,15 @@ function VirtualMessageList({
       setMarkedMessage(turnStart);
       setSoughtTurn(undefined);
     } else if (!hasOlderHistory || olderHistoryError) {
+      // The whole history holds no such turn: it is the one still running
+      // here, when there is one.
+      const liveStart = olderHistoryError
+        ? undefined
+        : firstUnsettled(messages);
+      if (liveStart) {
+        jump(liveStart);
+        setMarkedMessage(liveStart);
+      }
       setSoughtTurn(undefined);
     } else {
       onLoadOlderHistory?.();
@@ -1061,6 +1073,7 @@ function VirtualMessageList({
     isActive,
     isLoadingOlderHistory,
     ids,
+    messages,
     hasOlderHistory,
     olderHistoryError,
     onLoadOlderHistory,
