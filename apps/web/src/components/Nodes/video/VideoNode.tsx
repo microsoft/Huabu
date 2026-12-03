@@ -5,6 +5,7 @@ import { Download, Maximize2, Play } from 'lucide-react';
 import { memo, useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { resolveArtifactUrl } from '@/api/artifact';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import useCanvasStore from '@/store/canvasStore.ts';
@@ -28,6 +29,7 @@ import {
 import { NodeWrapper } from '../NodeWrapper.tsx';
 import { canPlayVideoInline } from './videoInteraction';
 import { VideoPlayer } from './VideoPlayer';
+import { videoCoverSource } from './videoSource';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { selectSelectedCount } from '../shared/selectedCount';
 
@@ -142,6 +144,7 @@ function InlineVideoSurface({
   const active = activated && eligible;
   const offerPlay = available && !!data.src;
   const name = data.label?.trim();
+  const cover = videoCoverSource(data);
   const { zoom } = useNodePresentation(id, 'video', active ? 'always' : 'none');
   const playbackFailed = useCallback(() => {
     setActivated(false);
@@ -235,16 +238,32 @@ function InlineVideoSurface({
       )}
       {!active && name && (
         // Two cuts of one video share a poster; the name tells them apart.
-        <span
-          className="video-name-scrim text-fg-inverse pointer-events-none absolute inset-x-0 bottom-0 truncate rounded-b-[inherit] px-3 pt-4 pb-2"
-          style={{
-            fontSize: NODE_TYPOGRAPHY.metadata.size,
-            lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
-          }}
+        // The band takes its colour from the poster itself: a copy of the
+        // cover, enlarged and blurred until only its overall colour is left.
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden rounded-b-[inherit]"
           data-video-name
         >
-          {name}
-        </span>
+          {cover && (
+            <img
+              src={resolveArtifactUrl(cover, canvasId)}
+              alt=""
+              aria-hidden
+              draggable={false}
+              className="absolute inset-0 h-full w-full scale-[3] object-cover blur-2xl saturate-150"
+            />
+          )}
+          <div className="bg-inverse/62 absolute inset-0" />
+          <span
+            className="text-fg-inverse relative block truncate px-3 py-2 font-medium"
+            style={{
+              fontSize: NODE_TYPOGRAPHY.metadata.size,
+              lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
+            }}
+          >
+            {name}
+          </span>
+        </div>
       )}
     </div>
   );
