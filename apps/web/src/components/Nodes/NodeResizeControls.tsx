@@ -12,7 +12,10 @@ import {
 import { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
-import { isAlwaysAutoHeightNodeType } from '@huabu/shared/canvas-engine';
+import {
+  getFixedHeight,
+  isWidthOnlyNodeType,
+} from '@huabu/shared/canvas-engine';
 
 import { ResizeGrip } from '@/components/Panels/Canvas/selectionChrome/ResizeGrip';
 import { useRenderedNodeGeometry } from '@/components/Panels/Canvas/useRenderedNodeGeometry';
@@ -32,6 +35,12 @@ export interface ResizeControlPolicy {
   mode: TextResizeMode;
   lockAspect: boolean;
   cursor: string;
+  /**
+   * Native handle to resize through when it differs from where the control
+   * sits. React Flow moves a node vertically for a top-corner drag even when
+   * the resize is horizontal-only, so a fixed-height corner drives a side.
+   */
+  handle?: Position;
 }
 
 const corners = [
@@ -141,7 +150,9 @@ export function nodeResizePolicy(
   keepAspectRatio = false,
 ): ResizeControlPolicy[] {
   const media = type === 'image' || type === 'video';
-  const widthOnly = isAlwaysAutoHeightNodeType(type);
+  const widthOnly = isWidthOnlyNodeType(type);
+  // Content scales with a corner drag; a fixed row only gets wider.
+  const fixedHeight = getFixedHeight(type) !== undefined;
   return [
     ...(media
       ? []
@@ -159,12 +170,22 @@ export function nodeResizePolicy(
     ...corners.map((position) => ({
       position,
       edge: false,
-      mode: widthOnly ? ('scale' as const) : ('fit' as const),
-      lockAspect: widthOnly || media || keepAspectRatio,
-      cursor:
-        position === 'top-left' || position === 'bottom-right'
+      mode: fixedHeight
+        ? ('width' as const)
+        : widthOnly
+          ? ('scale' as const)
+          : ('fit' as const),
+      lockAspect: !fixedHeight && (widthOnly || media || keepAspectRatio),
+      cursor: fixedHeight
+        ? 'ew-resize'
+        : position === 'top-left' || position === 'bottom-right'
           ? 'nwse-resize'
           : 'nesw-resize',
+      ...(fixedHeight && {
+        handle: position.endsWith('right')
+          ? ('right' as const)
+          : ('left' as const),
+      }),
     })),
   ];
 }
@@ -197,7 +218,7 @@ const Control = memo(function Control({
   policy: ResizeControlPolicy;
   geometry: CornerGeometry;
 }) {
-  const { position, edge, mode, lockAspect, cursor } = policy;
+  const { position, edge, mode, lockAspect, cursor, handle } = policy;
   const zoom = geometry?.zoom ?? 1;
   const inset = (geometry?.inset ?? 0) / zoom;
   const callbacks = useRef({ onResizeStart, onResize, onResizeEnd });
@@ -227,7 +248,7 @@ const Control = memo(function Control({
   return (
     <NodeResizeControl
       {...props}
-      position={position}
+      position={handle ?? position}
       variant={edge ? ResizeControlVariant.Line : ResizeControlVariant.Handle}
       autoScale={false}
       keepAspectRatio={lockAspect}

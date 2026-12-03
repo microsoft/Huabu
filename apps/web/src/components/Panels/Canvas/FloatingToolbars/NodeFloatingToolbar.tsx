@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ACCENT_NONE_TOKEN, type FrameNodeData } from '@huabu/shared';
 import {
-  isAlwaysAutoHeightNodeType,
+  isWidthOnlyNodeType,
   SPACE_SHORTCUT_SIZE,
 } from '@huabu/shared/canvas-engine';
 
@@ -258,7 +258,6 @@ export const NodeFloatingToolbar = memo(
     // single-node toolbar is replaced by the multi-select one anyway).
     // Keep the Move panel's trigger mounted while that Canvas-level panel is open.
     const multiSelectModifierHeld = useCanvasMultiSelectModifierHeld();
-    const isTextFlowNode = isAlwaysAutoHeightNodeType(type);
     const accentPickerOptions = useMemo(
       () => translateColorOptions(nodeAccentPickerOptions([type]), t),
       [t, type],
@@ -471,8 +470,8 @@ export const NodeFloatingToolbar = memo(
         >
           <FloatingToolbar.SizePicker
             width={currentWidth}
-            height={isTextFlowNode ? null : currentHeight}
-            showHeight={!isTextFlowNode}
+            height={isWidthOnlyNodeType(type) ? null : currentHeight}
+            showHeight={!isWidthOnlyNodeType(type)}
             minSize={
               type === 'spacePreview'
                 ? (SPACE_SHORTCUT_SIZE.minWidth * cardScale) / 100

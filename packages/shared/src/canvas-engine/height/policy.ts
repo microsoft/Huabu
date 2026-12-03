@@ -69,6 +69,13 @@ export interface HeightPolicy {
    * have no width scale at all and are measured at their actual width.
    */
   minContentScale?: number;
+  /**
+   * Height (px) of a `manual` type whose content is one fixed row, so a
+   * taller box would only add empty space. Creation, resize and geometry
+   * commands always write this height; only the width is authored. A node
+   * saved at another height keeps it until its next geometry write.
+   */
+  fixedHeight?: number;
 }
 
 /**
@@ -122,6 +129,8 @@ const HEIGHT_POLICIES: Readonly<Record<string, HeightPolicy>> = {
   web: { kind: 'manual', refWidth: 400, minContentScale: 0.5 },
   pdf: { kind: 'manual', refWidth: 400, minContentScale: 0.5 },
   office: { kind: 'manual', refWidth: 400, minContentScale: 0.5 },
+  // One row: name over waveform inside the shared 16px content padding.
+  audio: { kind: 'manual', fixedHeight: 80 },
 };
 
 /** Height policy for a node type. Never `undefined`. */
@@ -137,6 +146,25 @@ export function getHeightRefWidth(
   nodeType: string | undefined,
 ): number | undefined {
   return getHeightPolicy(nodeType).refWidth;
+}
+
+/**
+ * The height a node type always has, or `undefined` when its height is
+ * authored or content-derived.
+ */
+export function getFixedHeight(
+  nodeType: string | undefined,
+): number | undefined {
+  return getHeightPolicy(nodeType).fixedHeight;
+}
+
+/**
+ * True when only a node type's width can be authored: its height is either
+ * content-derived or fixed by the type.
+ */
+export function isWidthOnlyNodeType(nodeType: string | undefined): boolean {
+  const policy = getHeightPolicy(nodeType);
+  return policy.kind === 'content' || policy.fixedHeight !== undefined;
 }
 
 /**
