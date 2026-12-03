@@ -506,8 +506,8 @@ for (const direction of [
         });
         expect(quoted[0].quote).toContain('Persistent');
         await expect(
-          page.locator('textarea[name="agent-message"]'),
-        ).toBeFocused();
+          page.getByRole('button', { name: 'View input', exact: true }),
+        ).toBeVisible();
         const moved = await text.boundingBox();
         if (!moved) throw new Error('Missing PDF text after staging');
         await page.mouse.click(

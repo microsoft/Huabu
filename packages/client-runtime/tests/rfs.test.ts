@@ -1547,4 +1547,66 @@ describe('huabu-rfs snapshot command', () => {
       expect((await call(bad, env)).code).toBe(1);
     }
   });
+
+  it('reads and updates own conversation title via agent title [title] and requires HUABU_THREAD_ID', async () => {
+    const requests: Array<{
+      method?: string;
+      url?: string;
+      hostThread?: string | string[];
+      body: string;
+    }> = [];
+    const env = await server((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        requests.push({
+          method: request.method,
+          url: request.url,
+          hostThread: request.headers['x-huabu-host-thread-id'],
+          body,
+        });
+        response.setHeader('content-type', 'application/json');
+        response.end(
+          request.method === 'PUT'
+            ? JSON.stringify({ title: 'Updated topic', updated: true })
+            : JSON.stringify({ title: 'Current topic' }),
+        );
+      });
+    });
+
+    const getRes = await call(['agent', 'title'], env);
+    expect(getRes.code).toBe(0);
+    expect(JSON.parse(getRes.stdout.toString())).toEqual({
+      title: 'Current topic',
+    });
+
+    const putRes = await call(['agent', 'title', 'Updated topic'], env);
+    expect(putRes.code).toBe(0);
+    expect(JSON.parse(putRes.stdout.toString())).toEqual({
+      title: 'Updated topic',
+      updated: true,
+    });
+
+    expect(requests).toEqual([
+      {
+        method: 'GET',
+        url: '/rfs/space/agent/host-thread/title',
+        hostThread: 'host-thread',
+        body: '',
+      },
+      {
+        method: 'PUT',
+        url: '/rfs/space/agent/host-thread/title',
+        hostThread: 'host-thread',
+        body: JSON.stringify({ title: 'Updated topic' }),
+      },
+    ]);
+
+    const withoutThread = { ...env };
+    delete (withoutThread as NodeJS.ProcessEnv).HUABU_THREAD_ID;
+    const missingId = await call(['agent', 'title'], withoutThread);
+    expect(missingId.code).toBe(1);
+    expect(missingId.stderr).toContain('HUABU_THREAD_ID is required');
+  });
 });

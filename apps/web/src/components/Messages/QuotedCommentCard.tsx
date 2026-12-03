@@ -148,7 +148,9 @@ function QuoteSourceButton({
       {source.kind === 'pdf'
         ? `PDF · ${source.pages.join(', ')}`
         : source.kind === 'file-reference'
-          ? source.path
+          ? 'pages' in source
+            ? `${source.path} · PDF ${source.pages.join(', ')}`
+            : source.path
           : 'Note'}
     </Button>
   );

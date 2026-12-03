@@ -35,6 +35,7 @@ import { z } from 'zod';
 
 import { inkIntentReportSchema } from './agent.js';
 import { recentCanvasConversationParamsSchema } from './canvas.js';
+import { titleScopeIdSchema } from './conversation-title.js';
 import { CANVAS_NODE_TYPES } from '../canvas/node.js';
 
 export const RFS_SKILL_CLIENT_HEADER = 'X-Huabu-Skill-Client';
@@ -346,4 +347,48 @@ export const rfsAgentProfilesResponseSchema = z.object({
 });
 export type RfsAgentProfilesResponse = z.infer<
   typeof rfsAgentProfilesResponseSchema
+>;
+
+/** Route params for `GET/PUT /api/rfs/:canvasId/agent/:threadId/title`. */
+export const rfsAgentTitleParamsSchema = z.object({
+  canvasId: titleScopeIdSchema,
+  threadId: titleScopeIdSchema,
+});
+export type RfsAgentTitleParams = z.infer<typeof rfsAgentTitleParamsSchema>;
+
+/** Response for `GET /api/rfs/:canvasId/agent/:threadId/title`. */
+export const rfsGetAgentTitleResponseSchema = z.object({
+  title: z.string().nullable(),
+});
+export type RfsGetAgentTitleResponse = z.infer<
+  typeof rfsGetAgentTitleResponseSchema
+>;
+
+/** Request body for `PUT /api/rfs/:canvasId/agent/:threadId/title`. */
+export const rfsSetAgentTitleRequestSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+  })
+  .strict();
+export type RfsSetAgentTitleRequest = z.infer<
+  typeof rfsSetAgentTitleRequestSchema
+>;
+
+/** Business outcome for `PUT /api/rfs/:canvasId/agent/:threadId/title`. */
+export const rfsSetAgentTitleReasonSchema = z.enum([
+  'user_title_protected',
+  'unchanged',
+]);
+export type RfsSetAgentTitleReason = z.infer<
+  typeof rfsSetAgentTitleReasonSchema
+>;
+
+/** Response for `PUT /api/rfs/:canvasId/agent/:threadId/title`. */
+export const rfsSetAgentTitleResponseSchema = z.object({
+  title: z.string().nullable(),
+  updated: z.boolean(),
+  reason: rfsSetAgentTitleReasonSchema.optional(),
+});
+export type RfsSetAgentTitleResponse = z.infer<
+  typeof rfsSetAgentTitleResponseSchema
 >;

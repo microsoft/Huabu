@@ -92,6 +92,8 @@ function callSummary(
     connection: (count: number) => string;
     updatedPath: (path: string) => string;
     updatedFile: string;
+    updatedTitle: (title: string) => string;
+    updatedConversationTitle: string;
   },
 ): string {
   const payload = ((part.data as { data?: unknown } | undefined)?.data ??
@@ -125,6 +127,12 @@ function callSummary(
     case 'fs_write': {
       const path = str(payload.path);
       return path ? labels.updatedPath(path) : labels.updatedFile;
+    }
+    case 'set_conversation_title': {
+      const nextTitle = str(payload.title);
+      return nextTitle
+        ? labels.updatedTitle(nextTitle)
+        : labels.updatedConversationTitle;
     }
     default:
       return part.toolName;
@@ -224,6 +232,9 @@ export function MergedAgentToolRow({
               t('messages.inspectedConnections', { count: value }),
             updatedPath: (path) => t('messages.updatedPath', { path }),
             updatedFile: t('messages.updatedFile'),
+            updatedTitle: (nextTitle) =>
+              t('messages.updatedTitle', { title: truncate(nextTitle, 60) }),
+            updatedConversationTitle: t('messages.updatedConversationTitle'),
           })
         : (partErrorText(e.part, t('messages.failed')) ?? t('messages.failed'));
       return { ok, text };
@@ -430,6 +441,23 @@ export function MergedAgentToolRow({
               ? t('messages.updatedPath', { path: truncate(path, 60) })
               : t('messages.updatedFile')
             : t('messages.updatedFiles', { count }),
+        nodeRefs: emptyRefs,
+      };
+    }
+
+    if (tool === 'set_conversation_title') {
+      const data =
+        entries[0]?.part.data?.status === 'success'
+          ? ((entries[0].part.data.data ?? {}) as Record<string, unknown>)
+          : {};
+      const nextTitle = typeof data.title === 'string' ? data.title : '';
+      return {
+        title:
+          count === 1
+            ? nextTitle
+              ? t('messages.updatedTitle', { title: truncate(nextTitle, 60) })
+              : t('messages.updatedConversationTitle')
+            : t('messages.updatedConversationTitles', { count }),
         nodeRefs: emptyRefs,
       };
     }

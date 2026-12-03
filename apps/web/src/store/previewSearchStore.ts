@@ -15,12 +15,17 @@ function latestRenderer(nodeId: string): symbol | null {
   );
 }
 
+export type SearchSurfacePreference = 'canvas' | 'preview';
+
 interface PreviewSearchState {
-  /** Opaque search identity: a node ID or a view key for PDF-owned notes. */
+  /** Opaque search identity: a node ID, file target key, or view key. */
   nodeId: string | null;
   query: string;
   isOpen: boolean;
   focusInput: boolean;
+  focusNonce: number;
+  /** Most recently activated surface when DOM focus stays on a trigger control. */
+  preferredSurface: SearchSurfacePreference;
   rendererOwner: symbol | null;
   navigationRequest: {
     occurrenceIndex: number;
@@ -35,6 +40,8 @@ interface PreviewSearchState {
     occurrenceIndex: number,
     source?: CanvasSearchSource,
   ) => void;
+  transferTarget: (fromNodeId: string, toNodeId: string) => void;
+  setPreferredSurface: (surface: SearchSurfacePreference) => void;
   registerRenderer: (nodeId: string, owner: symbol) => () => void;
   consumeNavigation: (nonce: number) => void;
   close: () => void;
@@ -46,6 +53,8 @@ export const usePreviewSearchStore = create<PreviewSearchState>((set, get) => ({
   query: '',
   isOpen: false,
   focusInput: false,
+  focusNonce: 0,
+  preferredSurface: 'canvas',
   navigationRequest: null,
   navigationSequence: 0,
   rendererOwner: null,
@@ -76,14 +85,16 @@ export const usePreviewSearchStore = create<PreviewSearchState>((set, get) => ({
     };
   },
   open: (nodeId) =>
-    set({
+    set((state) => ({
       nodeId,
-      query: '',
+      query: state.isOpen && state.nodeId === nodeId ? state.query : '',
       isOpen: true,
       focusInput: true,
+      focusNonce: state.focusNonce + 1,
+      preferredSurface: 'preview',
       navigationRequest: null,
       rendererOwner: latestRenderer(nodeId),
-    }),
+    })),
   reveal: (nodeId, query, occurrenceIndex, source) =>
     set((state) => {
       const nonce = state.navigationSequence + 1;
@@ -97,6 +108,20 @@ export const usePreviewSearchStore = create<PreviewSearchState>((set, get) => ({
         rendererOwner: latestRenderer(nodeId),
       };
     }),
+  transferTarget: (fromNodeId, toNodeId) =>
+    set((state) =>
+      state.isOpen && state.nodeId === fromNodeId
+        ? {
+            nodeId: toNodeId,
+            navigationRequest: null,
+            rendererOwner: latestRenderer(toNodeId),
+          }
+        : {},
+    ),
+  setPreferredSurface: (preferredSurface) =>
+    set((state) =>
+      state.preferredSurface === preferredSurface ? {} : { preferredSurface },
+    ),
   consumeNavigation: (nonce) =>
     set((state) =>
       state.navigationRequest?.nonce === nonce

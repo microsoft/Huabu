@@ -14,6 +14,10 @@ import {
 import en from '@/i18n/resources/en/common.json';
 import zhCN from '@/i18n/resources/zh-CN/common.json';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useRemoteConversationOwnerStore } from '@/store/remoteConversationOwner';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { MoveSelectionPopover } from './MoveSelectionPopover';
@@ -144,6 +148,21 @@ afterEach(() => {
     moveSelectionDialogOpen: false,
     moveSelectionAnchor: null,
   });
+  usePreviewWorkspaceStore.setState({
+    canvasId: '',
+    workspace: createEmptyWorkspace(),
+    readIntentByTab: {},
+    nodeFocusRequest: null,
+    nodeFocusRequestSeq: 0,
+    chatOpenRequest: null,
+    chatOpenRequestSeq: 0,
+  });
+  usePanelStore.setState({
+    isRightCollapsed: true,
+    isPreviewFullscreen: false,
+  });
+  useRemoteConversationOwnerStore.setState({ entries: {} });
+  localStorage.clear();
   listCanvases.mockReset();
   moveCanvasSelection.mockReset();
   drainPendingSaves.mockReset().mockResolvedValue(undefined);
@@ -969,5 +988,229 @@ describe('MoveSelectionPopover', () => {
       'input[type="checkbox"]',
     );
     expect(checkbox).toBeNull();
+  });
+
+  describe('preview workspace cleanup on move', () => {
+    const moveClosureNodes: Node[] = [
+      {
+        id: 'frame-1',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Frame' },
+        selected: true,
+      },
+      {
+        id: 'pdf-child',
+        type: 'pdf',
+        parentId: 'frame-1',
+        position: { x: 10, y: 10 },
+        data: { label: 'Paper', noteNodeId: 'pdf-hidden-note' },
+      },
+      {
+        id: 'pdf-hidden-note',
+        type: 'note',
+        hidden: true,
+        position: { x: 0, y: 0 },
+        data: { content: 'Hidden note' },
+      },
+      {
+        id: 'question-child',
+        type: 'question',
+        parentId: 'frame-1',
+        position: { x: 20, y: 20 },
+        data: { label: 'Agent', threadId: 'thread-q1' },
+      },
+      {
+        id: 'kept-note',
+        type: 'note',
+        position: { x: 300, y: 0 },
+        data: { label: 'Kept' },
+      },
+    ];
+
+    function seedObservedMovedQuestion() {
+      useRemoteConversationOwnerStore.setState({
+        entries: {
+          known: {
+            lastKnownOwner: {
+              canvasId: 'source',
+              nodeId: 'question-child',
+              threadId: 'thread-q1',
+              spaceTitle: 'Source',
+              source: {
+                hasAuthoredContent: true,
+                agentBinding: { kind: 'internal' },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    it('closes moved root, Frame descendant, hidden PDF Note, and Question previews and collapses an emptied panel even when SSE arrives first', async () => {
+      seedObservedMovedQuestion();
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 4,
+        nodes: moveClosureNodes,
+      });
+      const preview = usePreviewWorkspaceStore.getState();
+      preview.loadForCanvas('source');
+      preview.openPreviewTarget({
+        kind: 'node',
+        canvasId: 'source',
+        nodeId: 'pdf-child',
+      });
+      preview.openPreviewTarget({
+        kind: 'node',
+        canvasId: 'source',
+        nodeId: 'pdf-hidden-note',
+      });
+      preview.openPreviewTarget(
+        {
+          kind: 'node',
+          canvasId: 'source',
+          nodeId: 'question-child',
+        },
+        { openToSide: true },
+      );
+      usePanelStore.setState({
+        isRightCollapsed: false,
+        isPreviewFullscreen: true,
+      });
+
+      listCanvases.mockResolvedValue({ canvases: [] });
+      moveCanvasSelection.mockImplementation(async () => {
+        // Simulate server SSE DELETE_NODES broadcast arriving before HTTP resolves.
+        usePreviewWorkspaceStore.getState().validate(new Set(['kept-note']));
+        return {
+          ...moveResult,
+          movedNodeCount: 4,
+          movedConversationCount: 1,
+          roots: [
+            {
+              sourceNodeId: 'frame-1',
+              destinationNodeId: 'dest-frame-1',
+              label: 'Frame',
+            },
+          ],
+        };
+      });
+
+      const ok = await moveNodesToSpace(
+        'source',
+        ['frame-1'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      );
+
+      expect(ok).toBe(true);
+      expect(usePreviewWorkspaceStore.getState().workspace.tabs).toEqual({});
+      expect(usePreviewWorkspaceStore.getState().workspace.groups).toHaveLength(
+        1,
+      );
+      expect(usePanelStore.getState()).toMatchObject({
+        isRightCollapsed: true,
+        isPreviewFullscreen: false,
+      });
+    });
+
+    it('closes moved tabs while keeping unmoved node, chat, url, file, and third-Space conversation tabs open', async () => {
+      seedObservedMovedQuestion();
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 4,
+        nodes: moveClosureNodes,
+      });
+      const preview = usePreviewWorkspaceStore.getState();
+      preview.loadForCanvas('source');
+      preview.openPreviewTarget({
+        kind: 'conversation',
+        canvasId: 'source',
+        nodeId: 'question-child',
+        threadId: 'thread-q1',
+      });
+      const keptNodeTab = preview.openPreviewTarget({
+        kind: 'node',
+        canvasId: 'source',
+        nodeId: 'kept-note',
+      });
+      const chatTab = preview.openPreviewTarget({
+        kind: 'chat',
+        canvasId: 'source',
+        threadId: 'thread-unbound',
+      });
+      const urlTab = preview.openPreviewTarget({
+        kind: 'url',
+        canvasId: 'source',
+        url: 'https://example.com/',
+      });
+      const fileTab = preview.openPreviewTarget({
+        kind: 'file',
+        canvasId: 'source',
+        agentletId: 'device-1',
+        path: '/workspace/readme.md',
+      });
+      const thirdSpaceConvTab = preview.openPreviewTarget({
+        kind: 'conversation',
+        canvasId: 'third-space',
+        nodeId: 'question-child',
+        threadId: 'thread-third',
+      });
+      usePanelStore.setState({ isRightCollapsed: false });
+
+      listCanvases.mockResolvedValue({ canvases: [] });
+      moveCanvasSelection.mockResolvedValue(moveResult);
+
+      const ok = await moveNodesToSpace(
+        'source',
+        ['frame-1'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      );
+
+      expect(ok).toBe(true);
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toEqual([keptNodeTab, chatTab, urlTab, fileTab, thirdSpaceConvTab]);
+      expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+    });
+
+    it('leaves source previews and panel state intact when the move fails', async () => {
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 4,
+        nodes: moveClosureNodes,
+      });
+      const preview = usePreviewWorkspaceStore.getState();
+      preview.loadForCanvas('source');
+      const tabId = preview.openPreviewTarget({
+        kind: 'node',
+        canvasId: 'source',
+        nodeId: 'pdf-child',
+      });
+      usePanelStore.setState({ isRightCollapsed: false });
+
+      moveCanvasSelection.mockRejectedValue(
+        new ApiError(
+          409,
+          { code: 'MOVE_AGENT_RUNNING', message: 'busy' },
+          'busy',
+        ),
+      );
+
+      const ok = await moveNodesToSpace(
+        'source',
+        ['frame-1'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      );
+
+      expect(ok).toBe(false);
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toEqual([tabId]);
+      expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+    });
   });
 });

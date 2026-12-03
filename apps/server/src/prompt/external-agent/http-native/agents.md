@@ -74,3 +74,21 @@ Only Question Nodes with a non-empty existing association include `threadId`; no
 For asynchronous handoff, submit once with `X-Huabu-Event-Mode: all` (or JSON `eventMode: "all"`). Consume the SSE stream incrementally until `event: accepted`, whose JSON data is `{ "threadId": "...", "turnStartSeq": 1 }` with an optional `requestId`. Validate the target Thread and positive integer sequence, then close only the response stream. This receipt comes from the existing durable turn-start boundary, before the final answer; it is not task completion or implementation authorization. HTTP success, heartbeat comments, `created`, `meta`, or a Thread announcement are not acceptance. Do not buffer the whole stream or poll for completion. Use a bounded submission deadline; errors, missing/mismatched receipts, timeouts, and dropped connections leave acceptance unconfirmed and must not trigger a blind retry or replacement Agent. Older servers without this event cannot confirm an acceptance-only handoff. Default `final` mode remains unchanged.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
+
+## 5. Read or update your own conversation title
+
+An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
+
+```bash
+curl -fsS -H "$AUTH" \
+  -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  "$HUABU_RFS_URL/agent/$HUABU_THREAD_ID/title"
+
+curl -fsS -X PUT -H "$AUTH" \
+  -H "Content-Type: application/json" \
+  -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  --data-binary '{"title":"Concise topic title"}' \
+  "$HUABU_RFS_URL/agent/$HUABU_THREAD_ID/title"
+```
+
+`GET` returns `{ "title": string | null }`. `PUT` requires `X-Huabu-Host-Thread-Id` matching the `:threadId` path segment (`403 forbidden_thread` otherwise) and returns `{ "title": string | null, "updated": boolean, "reason"?: "user_title_protected" | "unchanged" }`. Update only when `<conversation_title>` is present and the current title is an untitled/generic/truncated placeholder or a genuine multi-turn topic shift has occurred; never override user-set titles (`reason: "user_title_protected"`) or structured status labels prescribed by `<space_prompt>`. If HTTP `409` (`label_conflict`) is returned because another node in the Space uses a colliding safe filename, retry at most once with a more specific title.

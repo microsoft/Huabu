@@ -23,6 +23,9 @@ import {
   renderEnvelopeMessages,
   rebuildContextMessages,
 } from './build-prompt.js';
+import { renderConversationTitleSection } from './conversation-title.js';
+import { INTERNAL_PROFILE } from './profile.js';
+import { renderExternalAgentInputs } from '../../acp/preprocessor.js';
 import { createChatSubmission } from '../../agenetes/handle.js';
 import { buildAgentNodePreview } from '../../node-ref.js';
 
@@ -415,6 +418,65 @@ describe('renderEnvelopeMessages', () => {
     expect(flat).toContain('referenceArtifactSrcs');
     expect(flat).toContain('sketch-raster-abc.png');
     expect(flat).not.toContain('[SYSTEM hint:');
+  });
+
+  it('injects <conversation_title> with profile-matched example when source !== user and suppresses it for user titles', async () => {
+    const envelope = makeEnvelope({ text: 'Pivot to database indexing' });
+
+    const internal = await renderEnvelopeMessages(envelope, {
+      ...NO_CANVAS,
+      conversationTitle: {
+        title: 'Question <1> & old topic',
+        source: 'fallback',
+      },
+    });
+    const internalText = textOf(internal.messages[0].content);
+    expect(internalText).toContain('<conversation_title>');
+    expect(internalText).toContain(
+      'Current title: Question &lt;1&gt; &amp; old topic',
+    );
+    expect(internalText).toContain(
+      'set_conversation_title({"title": "Concise topic title"})',
+    );
+    expect(internalText).not.toContain('source=');
+    expect(internalText.indexOf('<conversation_title>')).toBeLessThan(
+      internalText.indexOf('<user_request>'),
+    );
+
+    const external = await renderExternalAgentInputs({
+      envelope,
+      agentAlias: 'claude',
+      canvasId: null,
+      conversationTitle: { title: 'Question 1', source: 'fallback' },
+      logger: { debug: () => {} } as never,
+    });
+    const externalText =
+      external[0]?.type === 'parts'
+        ? external[0].parts
+            .map((p) => (p.type === 'text' ? p.text : ''))
+            .join('\n')
+        : external[0]?.type === 'text'
+          ? external[0].text
+          : '';
+    expect(externalText).toContain('node "$HUABU_RFS_ENTRY" agent title');
+    expect(externalText).toContain(
+      '${HUABU_RFS_URL}/agent/${HUABU_THREAD_ID}/title',
+    );
+    expect(externalText).not.toContain('source=');
+
+    const userProtected = await renderEnvelopeMessages(envelope, {
+      ...NO_CANVAS,
+      conversationTitle: { title: 'User explicit name', source: 'user' },
+    });
+    expect(textOf(userProtected.messages[0].content)).not.toContain(
+      '<conversation_title>',
+    );
+    expect(
+      renderConversationTitleSection(
+        { title: 'User explicit name', source: 'user' },
+        INTERNAL_PROFILE,
+      ),
+    ).toBeUndefined();
   });
 });
 

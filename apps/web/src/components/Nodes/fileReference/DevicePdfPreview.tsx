@@ -1,16 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import {
-  startTransition,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import clsx from 'clsx';
+import { Globe, Scan } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Document } from 'react-pdf';
 
 import {
   DevicePdfLoadError,
@@ -18,25 +12,20 @@ import {
   MAX_DEVICE_PDF_BYTES,
   type DevicePdfErrorKind,
 } from '@/api/device-files';
-import { Button } from '@/components/Common/Button';
-import { Loading } from '@/components/Common/Loading';
 import {
-  DEFAULT_PDF_PAGE_ASPECT_RATIO,
-  updateRetainedPdfPages,
-  updateVisiblePdfPages,
-} from '@/components/Nodes/pdf/pdfPageRendering';
-import { PDFPageWithOverlay } from '@/components/Nodes/pdf/PDFPageWithOverlay';
-import { PDF_DOCUMENT_OPTIONS } from '@/components/Nodes/pdf/pdfWorker';
+  captureDeviceFileCacheWriteFence,
+  getCachedDevicePdfFile,
+  invalidateCachedDeviceFile,
+  setCachedDevicePdfFile,
+} from '@/api/deviceFileCache';
+import { Button } from '@/components/Common/Button';
+import { PdfPreviewCore } from '@/components/Nodes/pdf/PdfPreviewCore';
 import { PDFZoomControls } from '@/components/Nodes/pdf/PDFZoomControls';
-import { usePdfDocumentLifecycle } from '@/components/Nodes/pdf/usePdfDocumentLifecycle';
-import { usePdfZoom } from '@/components/Nodes/pdf/usePdfZoom';
-import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import {
   closePreviewFile,
   openFileReference,
 } from '@/store/previewWorkspace/actions';
-import { readPdfPreviewView } from '@/store/previewWorkspace/scrollMemory';
 import { deviceFileName } from '@/utils/deviceFile';
 import {
   downloadDeviceFile,
@@ -57,12 +46,14 @@ function formatByteSize(bytes: number): string {
 
 export interface DevicePdfPreviewProps {
   id?: string;
+  searchNodeId?: string;
   reference: FileReference;
   scrollViewKey?: string;
 }
 
 export function DevicePdfPreview({
   id,
+  searchNodeId = id,
   reference,
   scrollViewKey,
 }: DevicePdfPreviewProps) {
@@ -72,7 +63,12 @@ export function DevicePdfPreview({
   const canvasId = useCanvasStore((state) => state.canvasId);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
 
-  const [refresh, setRefresh] = useState(0);
+  const [refreshState, setRefreshState] = useState<{
+    identity: string;
+    count: number;
+  }>({ identity: fileIdentity, count: 0 });
+  const refresh =
+    refreshState.identity === fileIdentity ? refreshState.count : 0;
   const [pending, setPending] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -82,10 +78,26 @@ export function DevicePdfPreview({
   } | null>(null);
   const [loadedPdf, setLoadedPdf] = useState<{
     identity: string;
+    refresh: number;
     blob: Blob;
     contentVersion: string;
     size: number;
-  } | null>(null);
+    path: string;
+  } | null>(() => {
+    const cached = getCachedDevicePdfFile(agentletId, path);
+    return cached
+      ? {
+          identity: fileIdentity,
+          refresh: 0,
+          blob: cached.blob,
+          contentVersion: cached.contentVersion,
+          size: cached.size,
+          path: cached.path,
+        }
+      : null;
+  });
+  const loadedPdfRef = useRef(loadedPdf);
+  loadedPdfRef.current = loadedPdf;
   const [errorState, setErrorState] = useState<{
     identity: string;
     kind: PdfViewerErrorKind;
@@ -94,7 +106,6 @@ export function DevicePdfPreview({
 
   const generation = useRef(0);
   const downloadController = useRef<AbortController | null>(null);
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     downloadController.current?.abort();
@@ -109,93 +120,45 @@ export function DevicePdfPreview({
 
   const activePdf = loadedPdf?.identity === fileIdentity ? loadedPdf : null;
   const activeError = errorState?.identity === fileIdentity ? errorState : null;
+
   const sourceKey = activePdf
-    ? `${fileIdentity}\0${activePdf.contentVersion}\0${refresh}`
+    ? `${fileIdentity}\0${activePdf.contentVersion}`
     : fileIdentity;
-
-  const {
-    numPages,
-    isLoaded: docLoaded,
-    handleLoadSuccess: onDocumentLoadSuccess,
-  } = usePdfDocumentLifecycle(sourceKey);
-
-  const [visiblePageIndexes, setVisiblePageIndexes] = useState<
-    ReadonlySet<number>
-  >(() => new Set([0]));
-  const [retainedPageIndexes, setRetainedPageIndexes] = useState<
-    ReadonlySet<number>
-  >(() => new Set([0]));
-  const [pageAspectRatios, setPageAspectRatios] = useState<
-    ReadonlyMap<number, number>
-  >(() => {
-    const saved = readPdfPreviewView(scrollViewKey);
-    return saved?.source === sourceKey
-      ? new Map([[0, saved.aspectRatio]])
-      : new Map();
-  });
-  const [naturalPageWidth, setNaturalPageWidth] = useState(() => {
-    const saved = readPdfPreviewView(scrollViewKey);
-    return saved?.source === sourceKey ? saved.naturalWidth : 612;
-  });
-
-  useEffect(() => {
-    setVisiblePageIndexes(new Set([0]));
-    setRetainedPageIndexes(new Set([0]));
-    const saved = readPdfPreviewView(scrollViewKey);
-    setPageAspectRatios(
-      saved?.source === sourceKey
-        ? new Map([[0, saved.aspectRatio]])
-        : new Map(),
-    );
-    setNaturalPageWidth(saved?.source === sourceKey ? saved.naturalWidth : 612);
-  }, [sourceKey, scrollViewKey]);
-
-  usePreviewScrollMemory(scrollContainerRef, scrollViewKey);
-
-  const zoom = usePdfZoom({
-    containerRef: scrollContainerRef,
-    source: sourceKey,
-    viewKey: scrollViewKey,
-    embedded: false,
-    naturalWidth: naturalPageWidth,
-    aspectRatio: pageAspectRatios.get(0) ?? DEFAULT_PDF_PAGE_ASPECT_RATIO,
-  });
-  const { pageWidth, renderedWidth, scaleFactor } = zoom;
-
-  useEffect(() => {
-    const root = scrollContainerRef.current;
-    if (!root || !numPages || typeof IntersectionObserver === 'undefined')
-      return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const changes = entries.flatMap((entry) => {
-          const pageIndex = Number(
-            (entry.target as HTMLElement).dataset.pdfPageShell,
-          );
-          return Number.isInteger(pageIndex)
-            ? [{ pageIndex, isVisible: entry.isIntersecting }]
-            : [];
-        });
-        startTransition(() => {
-          setVisiblePageIndexes((current) =>
-            updateVisiblePdfPages(current, changes),
-          );
-          setRetainedPageIndexes((current) =>
-            updateRetainedPdfPages(current, changes),
-          );
-        });
-      },
-      { root, rootMargin: '100% 0px' },
-    );
-    root
-      .querySelectorAll<HTMLElement>('[data-pdf-page-shell]')
-      .forEach((page) => observer.observe(page));
-    return () => observer.disconnect();
-  }, [numPages]);
 
   useEffect(() => {
     const current = ++generation.current;
     const abort = new AbortController();
+    const cleanup = () => {
+      generation.current = current + 1;
+      abort.abort();
+    };
+    const currentLoaded = loadedPdfRef.current;
+    if (
+      currentLoaded?.identity === fileIdentity &&
+      currentLoaded.refresh === refresh
+    ) {
+      setPending(false);
+      setProgress(null);
+      return cleanup;
+    }
+    if (refresh === 0) {
+      const cached = getCachedDevicePdfFile(agentletId, path);
+      if (cached) {
+        setErrorState(null);
+        setProgress(null);
+        setPending(false);
+        setLoadedPdf({
+          identity: fileIdentity,
+          refresh: 0,
+          blob: cached.blob,
+          contentVersion: cached.contentVersion,
+          size: cached.size,
+          path: cached.path,
+        });
+        return cleanup;
+      }
+    }
+    const writeFence = captureDeviceFileCacheWriteFence(agentletId, path);
     setLoadedPdf(null);
     setErrorState(null);
     setProgress(null);
@@ -212,11 +175,24 @@ export function DevicePdfPreview({
       .then((value) => {
         if (current !== generation.current || abort.signal.aborted) return;
         const blob = new Blob([value.bytes], { type: 'application/pdf' });
+        setCachedDevicePdfFile(
+          agentletId,
+          path,
+          {
+            blob,
+            size: value.size,
+            contentVersion: value.contentVersion,
+            path: value.path,
+          },
+          writeFence,
+        );
         setLoadedPdf({
           identity: fileIdentity,
+          refresh,
           blob,
           contentVersion: value.contentVersion,
           size: value.size,
+          path: value.path,
         });
       })
       .catch((failure: unknown) => {
@@ -242,45 +218,23 @@ export function DevicePdfPreview({
         }
       });
 
-    return () => {
-      generation.current = current + 1;
-      abort.abort();
-    };
+    return cleanup;
   }, [agentletId, fileIdentity, path, refresh]);
 
-  const handleAspectRatioResolved = useCallback(
-    (pageIndex: number, aspectRatio: number, resolvedNaturalWidth?: number) => {
-      if (!Number.isFinite(aspectRatio) || aspectRatio <= 0) return;
-      if (
-        pageIndex === 0 &&
-        resolvedNaturalWidth &&
-        resolvedNaturalWidth > 0 &&
-        Math.abs(resolvedNaturalWidth - naturalPageWidth) > 0.5
-      ) {
-        setNaturalPageWidth(resolvedNaturalWidth);
-      }
-      setPageAspectRatios((current) => {
-        const previous = current.get(pageIndex);
-        if (
-          previous !== undefined &&
-          Math.abs(previous - aspectRatio) < 0.001
-        ) {
-          return current;
-        }
-        const next = new Map(current);
-        next.set(pageIndex, aspectRatio);
-        return next;
-      });
-    },
-    [naturalPageWidth],
-  );
-
   const handlePassword = useCallback(() => {
+    invalidateCachedDeviceFile(agentletId, path);
     setErrorState({ identity: fileIdentity, kind: 'encrypted' });
-  }, [fileIdentity]);
+  }, [agentletId, fileIdentity, path]);
 
   const handleDocumentError = useCallback(
     (error?: Error) => {
+      if (
+        error?.name === 'AbortException' ||
+        /Transport destroyed|Worker was destroyed/i.test(error?.message ?? '')
+      ) {
+        return;
+      }
+      invalidateCachedDeviceFile(agentletId, path);
       const isPasswordError =
         error?.name === 'PasswordException' ||
         /password/i.test(error?.message ?? '');
@@ -290,7 +244,7 @@ export function DevicePdfPreview({
         detail: error?.message,
       });
     },
-    [fileIdentity],
+    [agentletId, fileIdentity, path],
   );
 
   const errorMessage = useMemo(() => {
@@ -318,189 +272,227 @@ export function DevicePdfPreview({
     }
   }, [activeError, t]);
 
+  const previewTarget = useMemo(() => {
+    if (!canvasId) return undefined;
+    if (id) return { kind: 'node', canvasId, nodeId: id } as const;
+    return {
+      kind: 'file',
+      canvasId,
+      agentletId,
+      path,
+      deviceName: reference.deviceName,
+    } as const;
+  }, [agentletId, canvasId, id, path, reference.deviceName]);
+
+  const activePdfPath = activePdf?.path;
+  const activePdfVersion = activePdf?.contentVersion;
+  const buildCommentSource = useMemo(
+    () =>
+      activePdfPath && activePdfVersion
+        ? (pages: number[], activeCanvasId: string) => ({
+            kind: 'file-reference' as const,
+            canvasId: activeCanvasId,
+            ...(id ? { nodeId: id } : {}),
+            agentletId,
+            path: activePdfPath,
+            contentVersion: activePdfVersion,
+            pages,
+          })
+        : undefined,
+    [activePdfPath, activePdfVersion, agentletId, id],
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs">
-        <span className="text-fg-muted min-w-0 flex-1 break-all">
-          {reference.deviceName ?? agentletId} · {path}
-        </span>
-        {docLoaded && numPages ? (
-          <span className="text-fg-subtle shrink-0 tabular-nums">
-            {t('files.pdfPageCount', { count: numPages })}
-          </span>
-        ) : null}
-        <PDFZoomControls
-          zoom={zoom}
-          disabled={!docLoaded || Boolean(errorMessage)}
-        />
-        {id || !canWrite || !canvasId ? null : (
-          // Opened straight from the file browser: nothing is in the Space yet.
-          // Adding a reference hands this Preview over to the new fileReference node.
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              try {
-                openFileReference(
-                  canvasId,
-                  reference,
-                  deviceFileName(reference.path),
-                );
-                closePreviewFile(reference);
-              } catch (failure) {
-                setErrorState({
-                  identity: fileIdentity,
-                  kind: 'failed',
-                  detail:
-                    failure instanceof Error
-                      ? failure.message
-                      : t('files.creationFailed'),
-                });
-              }
-            }}
+    <PdfPreviewCore
+      nodeId={id}
+      searchNodeId={searchNodeId}
+      scrollViewKey={scrollViewKey}
+      previewTarget={previewTarget}
+      sourceKey={sourceKey}
+      hasSource={Boolean(activePdf) && !errorMessage}
+      searchHasSource={!errorMessage && Boolean(activePdf || pending)}
+      blob={activePdf && !errorMessage ? activePdf.blob : null}
+      documentKey={sourceKey}
+      externalFailed={Boolean(errorMessage)}
+      onDocumentPassword={handlePassword}
+      onDocumentLoadError={handleDocumentError}
+      title={deviceFileName(path) || t('files.readOnlyPdf')}
+      viewportAriaLabel={t('files.readOnlyPdf')}
+      searchRenderer
+      searchUnavailable={Boolean(errorMessage)}
+      pageGapClassName="gap-2"
+      enableSaveSelectionAsNote
+      buildCommentSource={buildCommentSource}
+      renderHeader={(controls) => (
+        <>
+          <div
+            data-search-exclude
+            className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs"
           >
-            {t('files.addToSpace')}
-          </Button>
-        )}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={downloading}
-          onClick={() => {
-            if (downloading) return;
-            setDownloadError(null);
-            if (activePdf) {
-              triggerBlobDownload(
-                activePdf.blob,
-                resolveDeviceDownloadFilename(path),
-              );
-              return;
-            }
-            downloadController.current?.abort();
-            const abort = new AbortController();
-            downloadController.current = abort;
-            setDownloading(true);
-            void downloadDeviceFile(agentletId, path, {
-              signal: abort.signal,
-              mimeType: 'application/pdf',
-            })
-              .catch((failure: unknown) => {
-                if (!abort.signal.aborted) {
-                  setDownloadError(formatDeviceDownloadError(failure, t));
-                }
-              })
-              .finally(() => {
-                if (downloadController.current === abort) {
-                  downloadController.current = null;
-                  setDownloading(false);
-                }
-              });
-          }}
-        >
-          {downloading ? t('files.downloading') : t('files.download')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={pending}
-          onClick={() => {
-            setDownloadError(null);
-            setRefresh((value) => value + 1);
-          }}
-        >
-          {t('files.refresh')}
-        </Button>
-      </div>
-      {errorMessage ? (
-        <div role="alert" className="text-danger p-3 text-xs">
-          {errorMessage}
-        </div>
-      ) : downloadError ? (
-        <div role="alert" className="text-danger p-3 text-xs">
-          {downloadError}
-        </div>
-      ) : null}
-      {pending ? (
-        <div role="status" className="text-fg-muted p-2 text-xs">
-          {progress && progress.totalBytes > 0
-            ? t('files.pdfLoadingProgress', {
-                loaded: formatByteSize(progress.loadedBytes),
-                total: formatByteSize(progress.totalBytes),
-              })
-            : t('files.loading')}
-        </div>
-      ) : null}
-      <div
-        ref={scrollContainerRef}
-        data-pdf-scroll-viewport
-        aria-label={t('files.readOnlyPdf')}
-        className="bg-surface relative min-h-0 flex-1 overflow-x-auto overflow-y-auto p-2"
-      >
-        {activePdf && !errorMessage ? (
-          <>
-            {!docLoaded ? (
-              <Loading layout="overlay" variant="skeleton" />
+            <span className="text-fg-muted min-w-0 flex-1 break-all">
+              {reference.deviceName ?? agentletId} · {path}
+            </span>
+            {!controls.isBrowserMode &&
+            controls.docLoaded &&
+            controls.numPages ? (
+              <span className="text-fg-subtle shrink-0 tabular-nums">
+                {t('files.pdfPageCount', { count: controls.numPages })}
+              </span>
             ) : null}
-            <div
-              className="mx-auto shrink-0"
-              style={{
-                width: pageWidth > 0 ? pageWidth : undefined,
-                minWidth: '100%',
+            {!controls.isBrowserMode ? (
+              <>
+                <PDFZoomControls
+                  zoom={controls.zoom}
+                  disabled={!controls.docLoaded || Boolean(errorMessage)}
+                />
+                {canWrite ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
+                    aria-label={t('node.selectAreaToCapture')}
+                    aria-pressed={controls.captureMode}
+                    disabled={!controls.canCapture}
+                    title={t('node.selectArea')}
+                    className={clsx(
+                      controls.captureMode &&
+                        'text-info-fg bg-info-bg enabled:hover:bg-info-bg-hover',
+                    )}
+                    onClick={controls.toggleCaptureMode}
+                  >
+                    <Scan className="size-3.5" aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
+            {controls.canUseBrowserViewer ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-label={t('node.browserPdfViewer')}
+                aria-pressed={controls.isBrowserMode}
+                disabled={!activePdf || Boolean(errorMessage)}
+                title={
+                  controls.isBrowserMode
+                    ? t('node.switchToBuiltInPdfViewer')
+                    : t('node.switchToBrowserPdfViewer')
+                }
+                className={clsx(
+                  controls.isBrowserMode &&
+                    'text-info-fg bg-info-bg enabled:hover:bg-info-bg-hover',
+                )}
+                onClick={controls.toggleViewerMode}
+              >
+                <Globe className="size-3.5" aria-hidden="true" />
+                {t('node.browserPdfViewerShort')}
+              </Button>
+            ) : null}
+            {id || !canWrite || !canvasId ? null : (
+              // Opened straight from the file browser: nothing is in the Space yet.
+              // Adding a reference hands this Preview over to the new fileReference node.
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  try {
+                    openFileReference(
+                      canvasId,
+                      reference,
+                      deviceFileName(reference.path),
+                    );
+                    closePreviewFile(reference);
+                  } catch (failure) {
+                    setErrorState({
+                      identity: fileIdentity,
+                      kind: 'failed',
+                      detail:
+                        failure instanceof Error
+                          ? failure.message
+                          : t('files.creationFailed'),
+                    });
+                  }
+                }}
+              >
+                {t('files.addToSpace')}
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={downloading}
+              onClick={() => {
+                if (downloading) return;
+                setDownloadError(null);
+                if (activePdf) {
+                  triggerBlobDownload(
+                    activePdf.blob,
+                    resolveDeviceDownloadFilename(path),
+                  );
+                  return;
+                }
+                downloadController.current?.abort();
+                const abort = new AbortController();
+                downloadController.current = abort;
+                setDownloading(true);
+                void downloadDeviceFile(agentletId, path, {
+                  signal: abort.signal,
+                  mimeType: 'application/pdf',
+                })
+                  .catch((failure: unknown) => {
+                    if (!abort.signal.aborted) {
+                      setDownloadError(formatDeviceDownloadError(failure, t));
+                    }
+                  })
+                  .finally(() => {
+                    if (downloadController.current === abort) {
+                      downloadController.current = null;
+                      setDownloading(false);
+                    }
+                  });
               }}
             >
-              <Document
-                key={sourceKey}
-                file={activePdf.blob}
-                options={PDF_DOCUMENT_OPTIONS}
-                onLoadSuccess={onDocumentLoadSuccess}
-                onPassword={handlePassword}
-                onLoadError={handleDocumentError}
-                onSourceError={handleDocumentError}
-                loading=""
-                error=""
-                className="flex flex-col items-center gap-2"
-              >
-                {Array.from({ length: numPages ?? 0 }, (_unused, index) => (
-                  <div
-                    key={`page_${index + 1}`}
-                    data-pdf-page-shell={index}
-                    className="bg-bg-default shrink-0"
-                    style={{
-                      width: pageWidth > 0 ? pageWidth : '100%',
-                      aspectRatio:
-                        pageAspectRatios.get(index) ??
-                        pageAspectRatios.get(0) ??
-                        DEFAULT_PDF_PAGE_ASPECT_RATIO,
-                    }}
-                  >
-                    {visiblePageIndexes.has(index) ||
-                    retainedPageIndexes.has(index) ? (
-                      <div
-                        style={{
-                          width: renderedWidth > 0 ? renderedWidth : undefined,
-                          transformOrigin: 'top left',
-                          transform: `scale(${scaleFactor})`,
-                        }}
-                      >
-                        <PDFPageWithOverlay
-                          pageNumber={index + 1}
-                          pageIndex={index}
-                          pageWidth={
-                            renderedWidth > 0 ? renderedWidth : undefined
-                          }
-                          selectionScale={scaleFactor}
-                          onAspectRatioResolved={handleAspectRatioResolved}
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </Document>
+              {downloading ? t('files.downloading') : t('files.download')}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => {
+                invalidateCachedDeviceFile(agentletId, path);
+                setDownloadError(null);
+                setRefreshState((previous) => ({
+                  identity: fileIdentity,
+                  count:
+                    (previous.identity === fileIdentity ? previous.count : 0) +
+                    1,
+                }));
+              }}
+            >
+              {t('files.refresh')}
+            </Button>
+          </div>
+          {errorMessage ? (
+            <div role="alert" className="text-danger p-3 text-xs">
+              {errorMessage}
             </div>
-          </>
-        ) : null}
-      </div>
-    </div>
+          ) : downloadError ? (
+            <div role="alert" className="text-danger p-3 text-xs">
+              {downloadError}
+            </div>
+          ) : null}
+          {pending ? (
+            <div role="status" className="text-fg-muted p-2 text-xs">
+              {progress && progress.totalBytes > 0
+                ? t('files.pdfLoadingProgress', {
+                    loaded: formatByteSize(progress.loadedBytes),
+                    total: formatByteSize(progress.totalBytes),
+                  })
+                : t('files.loading')}
+            </div>
+          ) : null}
+        </>
+      )}
+    />
   );
 }
 export default DevicePdfPreview;

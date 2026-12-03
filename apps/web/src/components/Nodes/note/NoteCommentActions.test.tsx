@@ -7,14 +7,25 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
+import { ApiError } from '@/api/_client';
+import { agentApi } from '@/api/agent';
 import { getRecentCanvasConversation } from '@/api/canvas';
+import { ToastContainer } from '@/components/Common/Toast';
+import { SelectionCommentAction } from '@/components/Messages/SelectionCommentAction';
 import {
   createMilkdown,
   type MilkdownInstance,
 } from '@/components/Milkdown/createMilkdown';
+import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
+import { resetAgentTurnAcceptanceObserversForTests } from '@/hooks/agentTurnController';
 import { i18n } from '@/i18n';
+import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
-import { useChatStore, selectThreadQuotedComments } from '@/store/chatStore';
+import {
+  useChatStore,
+  selectThreadIsLoading,
+  selectThreadQuotedComments,
+} from '@/store/chatStore';
 import { useCommentDestinationMemory } from '@/store/commentDestinationMemory';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
@@ -22,11 +33,37 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import { NoteCommentActions } from './NoteCommentActions';
 
+import type * as AgentApi from '@/api/agent';
 import type * as CanvasApi from '@/api/canvas';
+import type * as CanvasStoreModule from '@/store/canvasStore';
+import type * as ConversationOwnerModule from '@/store/conversationOwner';
 
+vi.mock('@/api/agent', async (original) => {
+  const actual = await original<typeof AgentApi>();
+  return {
+    ...actual,
+    agentApi: {
+      ...actual.agentApi,
+      streamMessage: vi.fn(),
+    },
+  };
+});
+vi.mock('@/api/conversationTitles', () => ({
+  queryConversationTitles: vi.fn(async () => ({ titles: {} })),
+  setConversationTitle: vi.fn(),
+}));
 vi.mock('@/api/canvas', async (original) => ({
   ...(await original<typeof CanvasApi>()),
   getRecentCanvasConversation: vi.fn(),
+  putNodeContent: vi.fn(async () => ({ revision: 'rev-1' })),
+}));
+vi.mock('@/store/canvasStore', async (original) => ({
+  ...(await original<typeof CanvasStoreModule>()),
+  saveCanvasForSubmission: vi.fn(async () => {}),
+}));
+vi.mock('@/store/conversationOwner', async (original) => ({
+  ...(await original<typeof ConversationOwnerModule>()),
+  awaitConversationDraft: vi.fn(async () => {}),
 }));
 vi.mock('@/hooks/useAcpProfiles', () => ({
   useAcpProfiles: () => ({
@@ -43,12 +80,18 @@ let root: Root;
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   await i18n.changeLanguage('en');
+  resetAgentTurnAcceptanceObserversForTests();
+  vi.mocked(agentApi.streamMessage).mockReset();
+  vi.spyOn(useAcpThreadChangesStore.getState(), 'load').mockResolvedValue(
+    undefined,
+  );
   vi.mocked(getRecentCanvasConversation).mockResolvedValue({
     conversation: null,
   });
   useCanvasStore.setState({
     canvasId: 'space',
     pendingForkThreadIds: {},
+    flushCanvasEvents: vi.fn(async () => {}),
     nodes: [
       {
         id: 'note',
@@ -71,6 +114,10 @@ beforeEach(async () => {
   });
   useChatStore.setState({ threadsById: {} });
   useChatStore.getState().setDraft('thread', 'Keep my instructions');
+  useCommentDestinationMemory.setState({
+    lastComment: null,
+    lastPreview: null,
+  });
   usePanelStore.setState({
     isRightCollapsed: false,
     focusChatInputRequest: null,
@@ -102,19 +149,23 @@ afterEach(async () => {
   await editor.destroy();
   editorRoot.remove();
   host.remove();
+  act(() => useCanvasStore.setState({ canvasId: '', nodes: [] }));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 async function render(mode: 'edit' | 'selection' = 'edit') {
   await act(async () =>
     root.render(
-      <NoteCommentActions
-        editor={editor}
-        surfaceRef={{ current: editorRoot }}
-        canvasId="space"
-        nodeId="note"
-        mode={mode}
-      />,
+      <>
+        <NoteCommentActions
+          editor={editor}
+          surfaceRef={{ current: editorRoot }}
+          canvasId="space"
+          nodeId="note"
+          mode={mode}
+        />
+        <ToastContainer />
+      </>,
     ),
   );
 }
@@ -185,12 +236,26 @@ it.each(['edit', 'selection'] as const)(
     );
     expect(useChatStore.getState().threadsById.thread.messages).toEqual([]);
     expect(useCanvasStore.getState().nodes).toBe(nodes);
+    expect(usePanelStore.getState().focusChatInputRequest).toBeNull();
+    expect(usePreviewWorkspaceStore.getState().workspace.groups).toHaveLength(
+      1,
+    );
+    const viewInputButton = [
+      ...document.querySelectorAll<HTMLButtonElement>('button'),
+    ].find((item) => item.textContent?.trim() === 'View input');
+    expect(viewInputButton).toBeDefined();
+    act(() => viewInputButton?.click());
     expect(usePanelStore.getState().focusChatInputRequest?.threadId).toBe(
       'thread',
     );
-    expect(usePreviewWorkspaceStore.getState().workspace.groups).toHaveLength(
-      2,
-    );
+    const activeTabId =
+      usePreviewWorkspaceStore.getState().workspace.groups[0]?.activeTabId;
+    expect(
+      activeTabId
+        ? usePreviewWorkspaceStore.getState().workspace.tabs[activeTabId]
+            ?.target
+        : undefined,
+    ).toEqual({ kind: 'node', canvasId: 'space', nodeId: 'agent' });
   },
 );
 
@@ -357,4 +422,215 @@ it('keeps the original editing controls directly accessible without a conversati
   expect(document.querySelector('.ink-agent-destination-trigger')).toBeNull();
   expect(document.querySelector('button[aria-label="Copy"]')).toBeNull();
   expect(document.querySelector('button[aria-label="Add as note"]')).toBeNull();
+});
+
+it.each(['ctrlKey', 'metaKey'] as const)(
+  'sends only the current comment with %s+Enter while keeping composer drafts and the active tab intact',
+  async (modifier) => {
+    vi.mocked(agentApi.streamMessage).mockImplementation(
+      async (_content, threadId, _mode, callbacks, options) => {
+        callbacks.onAccepted?.({
+          threadId,
+          turnStartSeq: 1,
+          requestId: options?.requestId,
+        });
+        callbacks.onComplete();
+      },
+    );
+    useChatStore.getState().addQuotedComment('thread', {
+      quote: 'earlier quote',
+      contextBefore: '',
+      contextAfter: '',
+      comment: 'Keep staged comment',
+    });
+    useCanvasStore.setState((state) => ({
+      nodes: state.nodes.map((node) =>
+        node.id === 'agent' || node.id === 'note'
+          ? { ...node, selected: true }
+          : node,
+      ),
+    }));
+    const initialWorkspace = usePreviewWorkspaceStore.getState().workspace;
+
+    await render();
+    await act(async () => commentButton().click());
+    writeComment();
+    const input = document.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Comment"]',
+    );
+    if (!input) throw new Error('Missing comment editor');
+    await act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          [modifier]: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await vi.waitFor(() => {
+      expect(agentApi.streamMessage).toHaveBeenCalledOnce();
+      expect(selectThreadIsLoading(useChatStore.getState(), 'thread')).toBe(
+        false,
+      );
+      expect(hasAgentStreamClaim('space', 'thread')).toBe(false);
+    });
+
+    const [content, calledThreadId, calledMode, , options] =
+      vi.mocked(agentApi.streamMessage).mock.calls[0] ?? [];
+    expect(content).toBe('');
+    expect(calledThreadId).toBe('thread');
+    expect(calledMode).toBe('ask');
+    expect(options).toMatchObject({
+      canvasId: 'space',
+      quotedComments: [
+        {
+          quote: 'selected',
+          comment: 'Explain this',
+          source: { kind: 'note', canvasId: 'space', nodeId: 'note' },
+        },
+      ],
+    });
+    expect(options?.canvasContext?.selectedNodes ?? []).toEqual([]);
+    expect(useChatStore.getState().threadsById.thread.draft).toBe(
+      'Keep my instructions',
+    );
+    expect(
+      selectThreadQuotedComments(useChatStore.getState(), 'thread').map(
+        (item) => item.comment,
+      ),
+    ).toEqual(['Keep staged comment']);
+    expect(usePreviewWorkspaceStore.getState().workspace).toEqual(
+      initialWorkspace,
+    );
+    expect(document.body.textContent).toContain('Comment sent to Reader.');
+    const viewConversation = [
+      ...document.querySelectorAll<HTMLButtonElement>('button'),
+    ].find((item) => item.textContent?.trim() === 'View conversation');
+    expect(viewConversation).toBeDefined();
+    act(() => viewConversation?.click());
+    const activeTabId =
+      usePreviewWorkspaceStore.getState().workspace.groups[0]?.activeTabId;
+    expect(
+      activeTabId
+        ? usePreviewWorkspaceStore.getState().workspace.tabs[activeTabId]
+            ?.target
+        : undefined,
+    ).toEqual({ kind: 'node', canvasId: 'space', nodeId: 'agent' });
+  },
+);
+
+it('restores the comment to composer input if direct send is rejected before acceptance', async () => {
+  vi.mocked(agentApi.streamMessage).mockImplementationOnce(
+    async (_content, _threadId, _mode, callbacks) => {
+      callbacks.onError(new ApiError(400, {}, 'Invalid request'));
+    },
+  );
+  await render();
+  await act(async () => commentButton().click());
+  writeComment();
+  const input = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Comment"]',
+  );
+  if (!input) throw new Error('Missing comment editor');
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(agentApi.streamMessage).toHaveBeenCalledOnce();
+    expect(selectThreadIsLoading(useChatStore.getState(), 'thread')).toBe(
+      false,
+    );
+    expect(hasAgentStreamClaim('space', 'thread')).toBe(false);
+  });
+  expect(
+    selectThreadQuotedComments(useChatStore.getState(), 'thread').map(
+      (item) => item.comment,
+    ),
+  ).toEqual(['Explain this']);
+  expect(document.body.textContent).toContain('Comment added to Reader input.');
+});
+
+it('supports Ctrl/Cmd+Enter isolated direct send inside a Chat conversation without showing a hidden-destination toast', async () => {
+  vi.mocked(agentApi.streamMessage).mockImplementation(
+    async (_content, threadId, _mode, callbacks, options) => {
+      callbacks.onAccepted?.({
+        threadId,
+        turnStartSeq: 1,
+        requestId: options?.requestId,
+      });
+      callbacks.onComplete();
+    },
+  );
+  await act(async () =>
+    root.render(
+      <>
+        <SelectionCommentAction
+          canvasId="space"
+          threadId="thread"
+          capture={() => ({
+            quote: 'assistant passage',
+            contextBefore: 'before ',
+            contextAfter: ' after',
+            source: {
+              kind: 'chat',
+              canvasId: 'space',
+              threadId: 'thread',
+              messageId: 'm-1',
+            },
+          })}
+          onDismiss={() => {}}
+          onEditingChange={() => {}}
+        />
+        <ToastContainer />
+      </>,
+    ),
+  );
+  await act(async () => commentButton().click());
+  writeComment();
+  const input = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Comment"]',
+  );
+  if (!input) throw new Error('Missing comment editor');
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(agentApi.streamMessage).toHaveBeenCalledOnce();
+    expect(selectThreadIsLoading(useChatStore.getState(), 'thread')).toBe(
+      false,
+    );
+    expect(hasAgentStreamClaim('space', 'thread')).toBe(false);
+  });
+  const [content, calledThreadId, , , options] =
+    vi.mocked(agentApi.streamMessage).mock.calls[0] ?? [];
+  expect(content).toBe('');
+  expect(calledThreadId).toBe('thread');
+  expect(options).toMatchObject({
+    quotedComments: [
+      {
+        quote: 'assistant passage',
+        comment: 'Explain this',
+      },
+    ],
+  });
+  expect(useChatStore.getState().threadsById.thread.draft).toBe(
+    'Keep my instructions',
+  );
+  expect(document.body.textContent).not.toContain('Comment sent to');
 });

@@ -4,7 +4,7 @@
 import { z } from 'zod';
 
 // IDs address a single Canvas namespace or thread, never a filesystem path.
-const titleScopeIdSchema = z
+export const titleScopeIdSchema = z
   .string()
   .trim()
   .min(1)
@@ -14,9 +14,19 @@ const titleScopeIdSchema = z
   .regex(/^[^/\\\s\u0000-\u001f]+$/)
   .refine((value) => value !== '.' && value !== '..', 'Invalid identifier');
 
+export const conversationTitleSourceSchema = z.enum([
+  'user',
+  'agent',
+  'acp',
+  'fallback',
+]);
+export type ConversationTitleSource = z.infer<
+  typeof conversationTitleSourceSchema
+>;
+
 export const conversationTitleSchema = z.object({
   title: z.string().nullable(),
-  source: z.enum(['user', 'acp', 'generated', 'fallback']).nullable(),
+  source: conversationTitleSourceSchema.nullable(),
 });
 export type ConversationTitle = z.infer<typeof conversationTitleSchema>;
 

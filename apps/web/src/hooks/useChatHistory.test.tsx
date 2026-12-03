@@ -2111,7 +2111,7 @@ describe('useChatHistory paging', () => {
         threadsById: {},
       });
       const value = title
-        ? { title, source: 'generated' as const }
+        ? { title, source: 'agent' as const }
         : { title: null, source: null };
       useConversationTitleStore.setState({
         entries: {

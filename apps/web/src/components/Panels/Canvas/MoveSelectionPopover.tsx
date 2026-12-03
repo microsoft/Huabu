@@ -5,10 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
-import { getDescendantIds } from '@huabu/shared/canvas-engine';
-
 import { listCanvases } from '@/api/canvas';
-import { moveNodesToSpace } from '@/components/Space/moveNodesToSpace';
+import {
+  moveNodesToSpace,
+  resolveMovedSourceNodeIds,
+} from '@/components/Space/moveNodesToSpace';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { spaceAncestorIds } from '@/utils/spaceHierarchy';
@@ -37,19 +38,9 @@ function MoveSelectionContent() {
     useCanvasStore.getState().nodes.filter((node) => node.selected),
   );
   const selectedNodeIds = selection.map((node) => node.id);
-  const [movedIds] = useState(() => {
-    const ids = new Set(selection.map((node) => node.id));
-    for (const node of selection) {
-      if (node.type === 'frame') {
-        for (const id of getDescendantIds(
-          useCanvasStore.getState().nodes,
-          node.id,
-        ))
-          ids.add(id);
-      }
-    }
-    return ids;
-  });
+  const [movedIds] = useState(() =>
+    resolveMovedSourceNodeIds(useCanvasStore.getState().nodes, selectedNodeIds),
+  );
   const [boundaryEdgeCount] = useState(
     () =>
       useCanvasStore

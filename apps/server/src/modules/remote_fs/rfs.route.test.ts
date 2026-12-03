@@ -76,6 +76,7 @@ import {
   AgentThreadBusyError,
   agentThreadService,
 } from '../agent/agent-thread.service.js';
+import { conversationTitleService } from '../agent/conversation-title.service.js';
 import * as selectableProfiles from '../agent/selectable-agent-profile.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { ServiceProvisionError } from '../services/index.js';
@@ -2908,6 +2909,163 @@ describe('POST /api/rfs/:canvasId/agent', () => {
       expect(res.body).toContain('event: meta');
       expect(res.body).toContain('event: done');
       expect(res.body).toContain('event: end');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('serves symmetric GET and PUT /agent/:threadId/title with self-scoping, user protection, and 409 conflict', async () => {
+    const app = await buildApp();
+    try {
+      const store = getCanvasStore('c1');
+      const now = Date.now();
+      store.write({
+        canvasId: 'c1',
+        title: 'Title RFS Space',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        state: {
+          nodes: [
+            {
+              id: 'node-q-self',
+              type: 'question',
+              position: { x: 0, y: 0 },
+              data: {
+                label: 'Question 1',
+                labelSource: 'auto',
+                threadId: 'thread-self',
+                agentBinding: { kind: 'internal' },
+              },
+            },
+            {
+              id: 'node-note-taken',
+              type: 'note',
+              position: { x: 400, y: 0 },
+              data: {
+                label: 'Taken topic',
+              },
+            },
+          ],
+          edges: [],
+        },
+      });
+      store.writeNode('node-q-self', {
+        nodeId: 'node-q-self',
+        type: 'question',
+        label: 'Question 1',
+        labelSource: 'auto',
+        content: 'Initial prompt',
+      });
+      store.writeNode('node-note-taken', {
+        nodeId: 'node-note-taken',
+        type: 'note',
+        label: 'Taken topic',
+        content: 'Existing note',
+      });
+
+      const missingGet = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/thread-missing/title',
+      });
+      expect(missingGet.statusCode).toBe(404);
+      expect(missingGet.json().code).toBe('thread_not_found');
+
+      const initialGet = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/thread-self/title',
+      });
+      expect(initialGet.statusCode).toBe(200);
+      expect(initialGet.json()).toEqual({ title: 'Question 1' });
+      expect(initialGet.json()).not.toHaveProperty('source');
+
+      const missingHeaderPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+        },
+        payload: { title: 'Missing host-thread header' },
+      });
+      expect(missingHeaderPut.statusCode).toBe(403);
+      expect(missingHeaderPut.json().code).toBe('forbidden_thread');
+
+      const forbiddenPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-other',
+        },
+        payload: { title: 'Cross-thread hijack' },
+      });
+      expect(forbiddenPut.statusCode).toBe(403);
+      expect(forbiddenPut.json().code).toBe('forbidden_thread');
+
+      const conflictPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Taken topic' },
+      });
+      expect(conflictPut.statusCode).toBe(409);
+      expect(conflictPut.json().code).toBe('label_conflict');
+
+      const updatedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: '  Database indexing audit  ' },
+      });
+      expect(updatedPut.statusCode).toBe(200);
+      expect(updatedPut.json()).toEqual({
+        title: 'Database indexing audit',
+        updated: true,
+      });
+
+      const unchangedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Database indexing audit' },
+      });
+      expect(unchangedPut.statusCode).toBe(200);
+      expect(unchangedPut.json()).toEqual({
+        title: 'Database indexing audit',
+        updated: false,
+        reason: 'unchanged',
+      });
+
+      await conversationTitleService.setUserTitle(
+        'c1',
+        'thread-self',
+        'User locked title',
+      );
+
+      const protectedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Agent attempt after user lock' },
+      });
+      expect(protectedPut.statusCode).toBe(200);
+      expect(protectedPut.json()).toEqual({
+        title: 'User locked title',
+        updated: false,
+        reason: 'user_title_protected',
+      });
     } finally {
       await app.close();
     }

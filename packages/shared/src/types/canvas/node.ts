@@ -806,8 +806,14 @@ export function questionNodeAwaitsApproval(data: unknown): boolean {
 /** Question node: AI interaction medium embedded on canvas. */
 export interface QuestionNodeData extends BaseNodeData {
   type: 'question';
-  /** Naming provenance only; the canonical node label remains the title value. */
-  conversationTitleSource?: 'user' | 'generated' | 'acp' | 'fallback' | null;
+  /** Naming provenance only; the canonical node label remains the title value. Legacy `'generated'` normalizes to `'agent'` on read. */
+  conversationTitleSource?:
+    | 'user'
+    | 'agent'
+    | 'generated'
+    | 'acp'
+    | 'fallback'
+    | null;
   /** Server acknowledgement of a canonical execution record; never demoted. */
   bindingState?: AgentNodeBindingState;
   /** Server-owned identity of the current or most recent admitted prompt. */
