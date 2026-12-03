@@ -28,6 +28,20 @@ describe('nodeResizePolicy', () => {
     },
   );
 
+  it('audio only gets wider, from its side edges and from every corner', () => {
+    const policy = nodeResizePolicy('audio');
+    expect(policy.filter((control) => control.edge)).toHaveLength(2);
+    expect(policy.filter((control) => !control.edge)).toHaveLength(4);
+    expect(
+      policy.every(
+        (control) =>
+          control.mode === 'width' &&
+          !control.lockAspect &&
+          control.cursor === 'ew-resize',
+      ),
+    ).toBe(true);
+  });
+
   it.each(['note', 'pdf', 'web'])('%s keeps ordinary box controls', (type) => {
     const policy = nodeResizePolicy(type);
     expect(policy).toHaveLength(8);

@@ -12,7 +12,10 @@ import {
 import { memo, useCallback, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
-import { isAlwaysAutoHeightNodeType } from '@huabu/shared/canvas-engine';
+import {
+  getFixedHeight,
+  isWidthOnlyNodeType,
+} from '@huabu/shared/canvas-engine';
 
 import { ResizeGrip } from '@/components/Panels/Canvas/selectionChrome/ResizeGrip';
 import { useRenderedNodeGeometry } from '@/components/Panels/Canvas/useRenderedNodeGeometry';
@@ -141,7 +144,9 @@ export function nodeResizePolicy(
   keepAspectRatio = false,
 ): ResizeControlPolicy[] {
   const media = type === 'image' || type === 'video';
-  const widthOnly = isAlwaysAutoHeightNodeType(type);
+  const widthOnly = isWidthOnlyNodeType(type);
+  // Content scales with a corner drag; a fixed row only gets wider.
+  const fixedHeight = getFixedHeight(type) !== undefined;
   return [
     ...(media
       ? []
@@ -159,10 +164,15 @@ export function nodeResizePolicy(
     ...corners.map((position) => ({
       position,
       edge: false,
-      mode: widthOnly ? ('scale' as const) : ('fit' as const),
-      lockAspect: widthOnly || media || keepAspectRatio,
-      cursor:
-        position === 'top-left' || position === 'bottom-right'
+      mode: fixedHeight
+        ? ('width' as const)
+        : widthOnly
+          ? ('scale' as const)
+          : ('fit' as const),
+      lockAspect: !fixedHeight && (widthOnly || media || keepAspectRatio),
+      cursor: fixedHeight
+        ? 'ew-resize'
+        : position === 'top-left' || position === 'bottom-right'
           ? 'nwse-resize'
           : 'nesw-resize',
     })),

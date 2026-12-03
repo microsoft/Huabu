@@ -24,6 +24,20 @@ function node(overrides: Partial<Node> = {}): Node {
 }
 
 describe('normalizeNodeHeights', () => {
+  it('brings an audio node saved at another height back to the type height', () => {
+    const legacy = node({
+      type: 'audio',
+      data: { type: 'audio', src: 'a.mp3' },
+      style: { width: 520, height: 56 },
+      measured: { width: 520, height: 56 },
+    });
+    const [fixed] = normalizeNodeHeights([legacy]);
+    expect(fixed.style).toEqual({ width: 520, height: 80 });
+    expect(fixed.measured).toEqual({ width: 520 });
+    const settled = [fixed];
+    expect(normalizeNodeHeights(settled)).toBe(settled);
+  });
+
   it('releases legacy Space preview heights and retains bounded width and identity', () => {
     const original = node({
       type: 'spacePreview',

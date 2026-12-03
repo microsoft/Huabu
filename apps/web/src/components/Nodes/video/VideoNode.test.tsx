@@ -309,6 +309,18 @@ describe('VideoNode', () => {
     expect(mocks.selectNodes).toHaveBeenCalledWith(['video']);
     expect(requireVideo().play).toHaveBeenCalledOnce();
   });
+  it('names the poster and drops the name once the player is active', () => {
+    render();
+    expect(container.querySelector('[data-video-name]')?.textContent).toBe(
+      'Movie',
+    );
+    play();
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    render({ label: ' ' });
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+  });
   it('keeps poster input bubbling while isolating button input', () => {
     const bubbled = vi.fn();
     document.body.addEventListener('pointerdown', bubbled);

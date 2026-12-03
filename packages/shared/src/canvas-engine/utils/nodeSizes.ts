@@ -21,6 +21,7 @@ import {
   SPACE_SHORTCUT_SIZE,
 } from './spaceShortcut.js';
 import {
+  getFixedHeight,
   isAlwaysAutoHeightType,
   isAutoHeightByDefaultType,
 } from '../height/policy.js';
@@ -39,8 +40,8 @@ const DEFAULT_SIZES: Record<string, NodeSize> = {
   office: { width: 400, height: 400 },
   video: { width: 400, height: 300 },
   image: { width: 400, height: 300 },
-  // Compact recorder: fits the recording controls on one row.
-  audio: { width: 400, height: 56 },
+  // One-row player; the height belongs to the type, not the node.
+  audio: { width: 400, height: getFixedHeight('audio') },
   frame: { width: 400, height: 300 },
   spacePreview: {
     width: SPACE_SHORTCUT_SIZE.defaultWidth,
@@ -108,6 +109,9 @@ export function getNodeCreationStyle(
         spaceShortcutScale(opts.data ?? {}),
       ),
     };
+  const fixedHeight = getFixedHeight(nodeType);
+  if (fixedHeight !== undefined)
+    return { width: size.width, height: fixedHeight };
   const shouldWriteHeight =
     typeof size.height === 'number' &&
     (opts.heightIsExplicit

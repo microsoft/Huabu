@@ -631,6 +631,21 @@ body,
   height: 25%;
 }
 
+/* Backdrop for a video's name. A straight ramp to transparent shows its
+   upper edge as a line; these stops ease out so it fades with no boundary. */
+.video-name-scrim {
+  --scrim: var(--color-inverse);
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--scrim) 60%, transparent) 0%,
+    color-mix(in srgb, var(--scrim) 44%, transparent) 25%,
+    color-mix(in srgb, var(--scrim) 26%, transparent) 50%,
+    color-mix(in srgb, var(--scrim) 11%, transparent) 72%,
+    color-mix(in srgb, var(--scrim) 3%, transparent) 90%,
+    color-mix(in srgb, var(--scrim) 0%, transparent) 100%
+  );
+}
+
 /* Disable node interactivity while placing a new node.
    This lets click/drag events pass through existing nodes to the pane/wrapper
    so creation handlers can fire even when clicking on top of a frame. */

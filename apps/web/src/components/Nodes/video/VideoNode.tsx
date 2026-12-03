@@ -28,6 +28,7 @@ import {
 import { NodeWrapper } from '../NodeWrapper.tsx';
 import { canPlayVideoInline } from './videoInteraction';
 import { VideoPlayer } from './VideoPlayer';
+import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { selectSelectedCount } from '../shared/selectedCount';
 
 import type { CanvasVideoNodeData } from '../types.ts';
@@ -140,6 +141,7 @@ function InlineVideoSurface({
   if (activated && !eligible) setActivated(false);
   const active = activated && eligible;
   const offerPlay = available && !!data.src;
+  const name = data.label?.trim();
   const { zoom } = useNodePresentation(id, 'video', active ? 'always' : 'none');
   const playbackFailed = useCallback(() => {
     setActivated(false);
@@ -229,6 +231,19 @@ function InlineVideoSurface({
               </span>
             )}
           </div>
+          {name && (
+            // Two cuts of one video share a poster; the name tells them apart.
+            <span
+              className="video-name-scrim text-fg-inverse absolute inset-x-0 bottom-0 truncate px-3 pt-4 pb-2"
+              style={{
+                fontSize: NODE_TYPOGRAPHY.metadata.size,
+                lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
+              }}
+              data-video-name
+            >
+              {name}
+            </span>
+          )}
         </div>
       )}
     </div>
