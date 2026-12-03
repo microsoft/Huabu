@@ -35,13 +35,9 @@
  * the absence of a height; writing a nominal default over content they
  * measure themselves would be a regression, and folding them into this
  * model is a later step.
- *
- * A type whose policy fixes its height (`audio`) is brought back to that
- * height here, so a node saved at another height does not keep it.
  */
 
 import {
-  getFixedHeight,
   getHeightPolicy,
   materializeAutoHeight,
   resolveHeightMode,
@@ -64,18 +60,6 @@ export function normalizeNodeHeights(nodes: Node[]): Node[] {
       const normalized = normalizeSpaceShortcut(node);
       if (normalized !== node) changed = true;
       return normalized;
-    }
-    const fixedHeight = getFixedHeight(node.type);
-    if (fixedHeight !== undefined) {
-      // Saved before the type fixed its height, or resized taller since.
-      if (node.style?.height === fixedHeight) return node;
-      changed = true;
-      const { height: _stale, ...measured } = node.measured ?? {};
-      return {
-        ...node,
-        style: { ...node.style, height: fixedHeight },
-        measured,
-      };
     }
     if (getHeightPolicy(node.type).kind !== 'toggleable') return node;
 

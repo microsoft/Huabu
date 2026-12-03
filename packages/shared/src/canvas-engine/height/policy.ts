@@ -71,9 +71,9 @@ export interface HeightPolicy {
   minContentScale?: number;
   /**
    * Height (px) of a `manual` type whose content is one fixed row, so a
-   * taller box would only add empty space. The type keeps this height
-   * through creation, resize, geometry commands and load; only its width
-   * is authored.
+   * taller box would only add empty space. Creation, resize and geometry
+   * commands always write this height; only the width is authored. A node
+   * saved at another height keeps it until its next geometry write.
    */
   fixedHeight?: number;
 }
