@@ -257,8 +257,8 @@ function InlineVideoSurface({
           <span
             className="text-fg-inverse relative block truncate px-3 py-2 font-medium"
             style={{
-              fontSize: NODE_TYPOGRAPHY.metadata.size,
-              lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
+              fontSize: NODE_TYPOGRAPHY.body.size,
+              lineHeight: NODE_TYPOGRAPHY.body.lineHeight,
             }}
           >
             {name}
