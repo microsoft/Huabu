@@ -557,7 +557,7 @@ export const NodeFloatingToolbar = memo(
         {actions}
 
         {/* ── Group 5: The conversations whose Agents made or changed it ── */}
-        <NodeAgentSources sources={data.agentSources} />
+        <NodeAgentSources nodeId={id} sources={data.agentSources} />
 
         <FloatingToolbar.Divider />
         <DropdownMenu

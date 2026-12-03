@@ -72,16 +72,18 @@ export const agenetes: Agenetes = mountAgenetes({
   },
 });
 
-// The turn an Agent's Space write is made in is the last group the thread's
-// newest history page holds: the turn in flight when there is one, under the
-// id the page will keep giving it once it is folded.
+// The turn an Agent's Space write is made in is the group in flight on the
+// thread's newest history page, under the id the page will keep giving it
+// once it is folded. A write made while no turn runs belongs to none: the
+// last finished turn did not make it.
 setSourceTurnProvider(async (canvasId, threadId) => {
   const page = await agenetes.historyPage(
     canvasAcpNamespace(canvasId),
     threadId,
     { limit: 1, withTail: true },
   );
-  return page.groups[page.groups.length - 1]?.id;
+  const latest = page.groups[page.groups.length - 1];
+  return latest?.isActive ? latest.id : undefined;
 });
 
 export { ACP_CAPABILITIES };

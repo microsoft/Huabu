@@ -5,6 +5,7 @@ import { useEffect, useMemo } from 'react';
 
 import { readAgentSources } from '@huabu/shared/canvas-engine';
 
+import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
 import {
   getConversationTitle,
@@ -12,8 +13,9 @@ import {
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
 import { openableSources, type OpenableSource } from '@/utils/agentSources';
+import { recordedSources } from '@/utils/unseenChanges';
 
-import type { QuestionNodeData } from '@huabu/shared';
+import type { NodeAgentSource, QuestionNodeData } from '@huabu/shared';
 
 /** The Agent Node of a source's conversation, as much as an avatar needs. */
 export interface SourceAgentNode {
@@ -39,18 +41,40 @@ const SEPARATOR = '\u0000';
 
 /**
  * The conversations whose Agents made or changed a node and that can still
- * be opened, the latest first, from the node's `data.agentSources`.
+ * be opened: the ones the node names (`data.agentSources`), the latest
+ * first, then the ones only its pending review records name.
  *
  * A conversation counts as being here when its Agent Node is on the canvas,
  * or when it has a title: a standalone chat has no node, and its title is
  * the one thing the page can ask the server about it.
  */
-export function useNodeAgentSources(stored: unknown): NodeAgentSourceView[] {
+export function useNodeAgentSources(
+  nodeId: string,
+  stored: unknown,
+): NodeAgentSourceView[] {
   const canvasId = useCanvasStore((state) => state.canvasId);
-  const sources = useMemo(
-    () => readAgentSources({ agentSources: stored }),
-    [stored],
+  // A node written before sources were kept on nodes names none, but a
+  // change of it that is still under review does: the conversations of its
+  // pending review records follow the ones the node names. They carry no
+  // time and no turn. One string, so the selector's result is stable.
+  const recorded = useAcpThreadChangesStore((state) =>
+    recordedSources(state.byThread, nodeId)
+      .map(({ threadId, kind }) => `${kind}${SEPARATOR}${threadId}`)
+      .join('\n'),
   );
+  const sources = useMemo(() => {
+    const named = readAgentSources({ agentSources: stored });
+    const known = new Set(named.map((source) => source.threadId));
+    const reviewed = recorded
+      .split('\n')
+      .filter(Boolean)
+      .map((entry) => {
+        const [kind, threadId] = entry.split(SEPARATOR);
+        return { threadId, kind, at: 0 } as NodeAgentSource;
+      })
+      .filter((source) => !known.has(source.threadId));
+    return [...named, ...reviewed];
+  }, [stored, recorded]);
   const threadIds = useMemo(
     () => sources.map((source) => source.threadId),
     [sources],

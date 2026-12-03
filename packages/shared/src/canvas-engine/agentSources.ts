@@ -61,14 +61,23 @@ export function withoutAgentSources<T extends Record<string, unknown>>(
   return rest;
 }
 
-/** Whether two data payloads differ in a field other than the sources. */
+/**
+ * Data fields that say who owns a node's size. A resize sets them, so they
+ * change with geometry and not with what the node holds.
+ */
+const SIZING_KEYS: ReadonlySet<string> = new Set(['heightMode', 'widthMode']);
+
+/**
+ * Whether two data payloads differ in a field other than the sources and
+ * the sizing fields.
+ */
 function dataChanged(
   prev: Record<string, unknown>,
   next: Record<string, unknown>,
 ): boolean {
   const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
   for (const key of keys) {
-    if (key === AGENT_SOURCES_KEY) continue;
+    if (key === AGENT_SOURCES_KEY || SIZING_KEYS.has(key)) continue;
     if (prev[key] === next[key]) continue;
     if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) return true;
   }
@@ -107,7 +116,7 @@ export function recordAgentSource(
  * carrying the conversation as a source.
  *
  * A node counts as changed when a data field differs; a move or a resize
- * alone does not, the same rule the unseen marks follow. An Agent Node is
+ * alone does not, even one that changes who owns the node's height or width. An Agent Node is
  * not a product of its own conversation.
  *
  * Nodes the write left alone are returned as they are (same identity).

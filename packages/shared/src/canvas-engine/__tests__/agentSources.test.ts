@@ -39,6 +39,14 @@ describe('agent sources', () => {
       { threadId: 'thread-1', kind: 'update', at: 100 },
     ]);
     expect(readAgentSources(after[2].data)).toEqual([]);
+    // A resize that pins an auto-height node changes who owns its height.
+    const [resized] = stampAgentSources(
+      [note('n', { content: 'a', heightMode: 'auto' })],
+      [note('n', { content: 'a', heightMode: 'fixed' })],
+      'thread-1',
+      100,
+    );
+    expect(readAgentSources(resized.data)).toEqual([]);
     expect(readAgentSources(after[3].data)).toEqual([
       { threadId: 'thread-1', kind: 'create', at: 100 },
     ]);

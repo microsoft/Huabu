@@ -56,6 +56,8 @@ function SourceAvatar({
 }
 
 interface NodeAgentSourcesProps {
+  /** The selected node. */
+  nodeId: string;
   /** The selected node's `data.agentSources`. */
   sources: unknown;
 }
@@ -74,12 +76,13 @@ interface NodeAgentSourcesProps {
  * made it. See `docs/architecture/desktop-tabs.md`, "Attention and notices".
  */
 export const NodeAgentSources = memo(function NodeAgentSources({
+  nodeId,
   sources: stored,
 }: NodeAgentSourcesProps) {
   const { t } = useTranslation();
   const canvasId = useCanvasStore((state) => state.canvasId);
   const profiles = useAcpProfilesStore((state) => state.profiles);
-  const sources = useNodeAgentSources(stored);
+  const sources = useNodeAgentSources(nodeId, stored);
   const [latest] = sources;
   if (!canvasId || !latest) return null;
 
