@@ -63,7 +63,7 @@ import {
   getAgentDefaults,
   initializeAgentDefaults,
 } from '../agent-defaults.js';
-import { formatAgentletDeviceDisplayName } from '../agentlet-device-display.js';
+import { resolveAgentletDeviceDisplayName } from '../agentlet-device-display.js';
 
 import type { AgentletConnection } from '@agenetes/agentlet-host';
 import type {
@@ -280,11 +280,11 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
       const devices = connections
         .map((connection) => ({
           agentletId: connection.agentletId,
-          displayName: Object.hasOwn(deviceNames, connection.agentletId)
-            ? deviceNames[connection.agentletId]
-            : formatAgentletDeviceDisplayName(
-                connection.agentletProfile?.machine,
-              ),
+          displayName: resolveAgentletDeviceDisplayName(
+            connection.agentletId,
+            connection.agentletProfile?.machine,
+            deviceNames,
+          ),
           ...(connection.agentletProfile?.machine?.hostname
             ? { hostname: connection.agentletProfile.machine.hostname }
             : {}),

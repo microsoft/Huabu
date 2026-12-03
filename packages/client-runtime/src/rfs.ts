@@ -879,7 +879,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         stdout.write(`${JSON.stringify({ basis: parsed.basis, snapshots })}\n`);
         code = 0;
       },
-      profiles: () => send({ path: '/agent/profiles' }),
+      profiles: () => send({ path: '/agent/profiles', correlate: true }),
       create: (options) => post('/agent', options, false, true),
       prompt: (thread, options) =>
         post(

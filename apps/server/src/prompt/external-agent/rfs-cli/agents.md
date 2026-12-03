@@ -10,6 +10,8 @@ huabu-rfs agent profiles
 
 The entry marked `default: true` is the first selectable external Profile used when Agent creation omits `profileId`. If no entry is marked, explicitly choose an available Profile; do not assume Built-In Pi is an implicit fallback.
 
+Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. Choose by these, not by `alias`; when several fit or none does, ask the user.
+
 The `huabu` Profile uses Huabu's configured model provider. Other Profiles use their own configured runtimes and do not depend on that provider.
 
 ## 2. Create and start an Agent
@@ -34,7 +36,7 @@ huabu-rfs agent create --json '{
   }'
 ```
 
-The parent thread is only a best-effort lineage hint. Missing parents or rejected edges produce a warning in the successful creation response; they never prevent Agent Node creation.
+Your own Agent Node is linked as the parent automatically; set `parentThreadId` only to name another. The parent thread is only a best-effort lineage hint. Missing parents or rejected edges produce a warning in the successful creation response; they never prevent Agent Node creation.
 
 ## 3. Create without starting
 
@@ -50,6 +52,8 @@ huabu-rfs agent create --no-start --json '{
 The JSON response contains the same creation metadata. The Agent remains idle until prompted.
 
 ## 4. Continue an Agent conversation
+
+A mentioned (`@`) or selected Agent Node is the Agent the user means: continue it instead of creating another.
 
 If you know the Agent Node but did not retain its creation response, resolve its existing thread association through `INSPECT_NODES`:
 

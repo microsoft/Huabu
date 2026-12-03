@@ -568,6 +568,66 @@ describe('GET /api/rfs/:canvasId/agent/profiles', () => {
       await app.close();
     }
   });
+
+  it('marks the Profile of the Agent that names its conversation', async () => {
+    const list = vi
+      .spyOn(selectableProfiles, 'listAvailableAgentProfiles')
+      .mockResolvedValue([
+        { id: 'profile-a', alias: 'Researcher', self: true },
+      ]);
+    const resolve = vi
+      .spyOn(agentThreadResolver, 'resolveAgentNode')
+      .mockResolvedValue({
+        canvasId: 'c1',
+        nodeId: 'node-agent',
+        threadId: 'thread-host',
+        agentBinding: {
+          kind: 'external',
+          alias: 'Researcher',
+          profileId: 'profile-a',
+        },
+      });
+    const app = await buildApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/profiles',
+        headers: { 'x-huabu-host-thread-id': 'thread-host' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(resolve).toHaveBeenCalledWith('c1', 'thread-host');
+      expect(list).toHaveBeenCalledWith(undefined, {
+        selfProfileId: 'profile-a',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('still lists Profiles when the calling conversation cannot be resolved', async () => {
+    const list = vi
+      .spyOn(selectableProfiles, 'listAvailableAgentProfiles')
+      .mockResolvedValue([{ id: 'profile-a', alias: 'Researcher' }]);
+    vi.spyOn(agentThreadResolver, 'resolveAgentNode').mockRejectedValue(
+      new Error('Thread thread-host is bound to multiple Canvas nodes'),
+    );
+    const app = await buildApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/profiles',
+        headers: { 'x-huabu-host-thread-id': 'thread-host' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(list).toHaveBeenCalledWith(undefined, {
+        selfProfileId: undefined,
+      });
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('Task RFS adapters', () => {

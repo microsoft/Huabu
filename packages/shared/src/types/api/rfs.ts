@@ -193,6 +193,19 @@ export const rfsAgentEventModeSchema = z.enum(['final', 'all']);
 export type RfsAgentEventMode = z.infer<typeof rfsAgentEventModeSchema>;
 
 /**
+ * The conversation an RFS caller serves, as it names itself in
+ * `X-Huabu-Host-Thread-Id` (its injected `HUABU_THREAD_ID`). It correlates a
+ * request with that conversation; it is not a credential.
+ */
+const hostThreadIdHeaderSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .regex(/^[a-zA-Z0-9_-]+$/)
+  .optional();
+
+/**
  * Validated streaming headers shared by Agent creation and prompting.
  *
  * Fastify normalizes incoming header names to lowercase. Unknown standard
@@ -217,15 +230,20 @@ export const rfsAgentCreateHeadersSchema = rfsAgentHeadersSchema.extend({
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
     .optional(),
-  'x-huabu-host-thread-id': z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    .regex(/^[a-zA-Z0-9_-]+$/)
-    .optional(),
+  'x-huabu-host-thread-id': hostThreadIdHeaderSchema,
 });
 export type RfsAgentCreateHeaders = z.infer<typeof rfsAgentCreateHeadersSchema>;
+
+/**
+ * Validated headers for `GET /api/rfs/:canvasId/agent/profiles`. A caller that
+ * names its own conversation gets its own Profile marked in the answer.
+ */
+export const rfsAgentProfilesHeadersSchema = z
+  .object({ 'x-huabu-host-thread-id': hostThreadIdHeaderSchema })
+  .passthrough();
+export type RfsAgentProfilesHeaders = z.infer<
+  typeof rfsAgentProfilesHeadersSchema
+>;
 
 /** Canonical request headers for `POST /api/rfs/:canvasId/execute`. */
 export const RFS_EXECUTE_HEADERS = {
@@ -247,13 +265,7 @@ export const RFS_EXECUTE_HEADERS = {
  */
 export const rfsExecuteHeadersSchema = z
   .object({
-    'x-huabu-host-thread-id': z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .regex(/^[a-zA-Z0-9_-]+$/)
-      .optional(),
+    'x-huabu-host-thread-id': hostThreadIdHeaderSchema,
     /** Same meaning as the body's `operationId`; the two must agree. */
     'x-huabu-operation-id': z.uuid().optional(),
     /** Same meaning as the body's `basis`; the two must agree. */
@@ -331,11 +343,23 @@ export type RfsAgentCreateResponse = z.infer<
   typeof rfsAgentCreateResponseSchema
 >;
 
-/** One available Agent Profile exposed to an RFS caller. */
+/**
+ * One available Agent Profile exposed to an RFS caller. It says where the
+ * Profile runs and what it is for, so a caller can choose a peer by more than
+ * its name; it never carries the launch command.
+ */
 export const rfsAvailableAgentProfileSchema = z.object({
   id: z.string().min(1),
   alias: z.string().min(1),
   default: z.boolean().optional(),
+  /** The Profile the calling Agent itself runs as. */
+  self: z.boolean().optional(),
+  /** Display name of the device the Profile runs on. */
+  device: z.string().min(1).optional(),
+  /** Directory on that device the Profile starts in. */
+  workingDirPath: z.string().min(1).optional(),
+  /** What the Profile's owner says it is for. */
+  description: z.string().min(1).optional(),
 });
 export type RfsAvailableAgentProfile = z.infer<
   typeof rfsAvailableAgentProfileSchema

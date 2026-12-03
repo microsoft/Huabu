@@ -115,7 +115,7 @@ For `parentId`, `style`, or `properties` fields run `huabu-rfs execute --help CR
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation (`huabu-rfs agent`):
 
-- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then send actual prompt text via `huabu-rfs agent prompt --text-file ./follow-up.txt <threadId>` (add `--until-accepted` for asynchronous handoff once durably accepted). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
 
 ```bash

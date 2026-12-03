@@ -167,6 +167,14 @@ describe('optional raw RFS client', () => {
     expect(submissions).toBe(1);
   });
 
+  it('names the calling conversation when listing Profiles', async () => {
+    const env = await server((request, response) => {
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      response.end('{"profiles":[]}');
+    });
+    expect((await call(['agent', 'profiles'], env)).code).toBe(0);
+  });
+
   it.each([
     ': threadId thread-existing\n\n',
     'event: done\ndata: {"message":"not an acceptance"}\n\n',
