@@ -3,12 +3,15 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
+import {
+  VIEW_ACTION_METADATA,
+  resolveInteractiveViewActionParams,
+} from '@huabu/shared/interactive-view-actions';
+
 import { ApiError } from '@/api/_client';
 import {
   getInteractiveViewRuntime,
-  replaceInteractiveViewDataNode,
-  replaceInteractiveViewState,
-  submitInteractiveViewAction,
+  invokeInteractiveViewAction,
 } from '@/api/interactiveView';
 import useCanvasStore, { adoptRemoteNodeContent } from '@/store/canvasStore';
 import { subscribeCanvasSync } from '@/store/canvasSyncSubscription';
@@ -298,262 +301,9 @@ export function useInteractiveViewBridge(input: {
         });
         return;
       }
-      if (grant.kind === 'data.refresh') {
-        postOutcome(port, {
-          type: 'huabu.view.outcome',
-          requestId: intent.requestId,
-          status: 'pending',
-        });
-        void refreshData(grant.bindingId)
-          .then((data) => {
-            if (!data || portRef.current !== port) return;
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: 'success',
-              result: data as unknown as InteractiveViewJsonValue,
-            });
-          })
-          .catch((error: unknown) => {
-            if (portRef.current !== port) return;
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: 'error',
-              code: 'data_refresh_failed',
-              message:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to refresh bound data',
-            });
-          });
-        return;
-      }
-      if (grant.kind === 'agent.submit') {
-        postOutcome(port, {
-          type: 'huabu.view.outcome',
-          requestId: intent.requestId,
-          status: 'pending',
-        });
-        void submitInteractiveViewAction(canvasId, nodeId, intent.actionId, {
-          ...(intent.input === undefined ? {} : { input: intent.input }),
-        })
-          .then(() => {
-            if (portRef.current !== port) return;
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: 'success',
-              result: { accepted: true },
-            });
-          })
-          .catch((error: unknown) => {
-            if (portRef.current !== port) return;
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: 'error',
-              code:
-                error instanceof ApiError
-                  ? (error.code ?? 'agent_submit_failed')
-                  : 'agent_submit_failed',
-              message:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to submit Interactive View action',
-            });
-          });
-        return;
-      }
-      if (
-        grant.kind === 'navigation.open-node' ||
-        grant.kind === 'navigation.open-thread'
-      ) {
-        const target = asRecord(intent.input);
-        const snapshot = grant.bindingId
-          ? dataRef.current[grant.bindingId]
-          : undefined;
-        const targetId =
-          grant.kind === 'navigation.open-node'
-            ? target?.nodeId
-            : target?.threadId;
-        const allowedIds =
-          grant.kind === 'navigation.open-node'
-            ? snapshot?.references.nodeIds
-            : snapshot?.references.threadIds;
-        if (
-          typeof targetId !== 'string' ||
-          !snapshot ||
-          !allowedIds?.includes(targetId)
-        ) {
-          postOutcome(port, {
-            type: 'huabu.view.outcome',
-            requestId: intent.requestId,
-            status: 'unauthorized',
-            code: 'navigation_target_not_bound',
-            message: 'The navigation target is not present in bound data',
-          });
-          return;
-        }
 
-        const canvas = useCanvasStore.getState();
-        const targetNode =
-          grant.kind === 'navigation.open-node'
-            ? canvas.nodes.find((node) => node.id === targetId)
-            : canvas.nodes.find(
-                (node) =>
-                  (node.data as { threadId?: string }).threadId === targetId,
-              );
-        if (!targetNode) {
-          postOutcome(port, {
-            type: 'huabu.view.outcome',
-            requestId: intent.requestId,
-            status: 'error',
-            code: 'navigation_target_missing',
-            message: 'The bound navigation target no longer exists',
-          });
-          return;
-        }
-
-        canvas.selectNodes([targetNode.id], false);
-        if (grant.kind === 'navigation.open-thread') {
-          openPreviewNode(targetNode.id);
-        }
-        if (canvas.rfInstance && canvas.canvasWrapper) {
-          revealNodesOnCanvas(
-            canvas.rfInstance,
-            canvas.canvasWrapper,
-            [targetNode.id],
-            400,
-          );
-        }
-        postOutcome(port, {
-          type: 'huabu.view.outcome',
-          requestId: intent.requestId,
-          status: 'success',
-          result:
-            grant.kind === 'navigation.open-node'
-              ? { nodeId: targetNode.id }
-              : { threadId: targetId },
-        });
-        return;
-      }
-      if (grant.kind === 'data.replace') {
-        if (!grant.bindingId) {
-          postOutcome(port, {
-            type: 'huabu.view.outcome',
-            requestId: intent.requestId,
-            status: 'unauthorized',
-            code: 'binding_not_granted',
-            message: 'data.replace requires a bound bindingId',
-          });
-          return;
-        }
-        const replaceInput = asRecord(intent.input);
-        const revision =
-          typeof replaceInput?.revision === 'string' &&
-          replaceInput.revision.length > 0
-            ? replaceInput.revision
-            : intent.bindingRevision;
-        const hasValueKey =
-          replaceInput !== null &&
-          Object.prototype.hasOwnProperty.call(replaceInput, 'value');
-        const nextValue = hasValueKey
-          ? (replaceInput.value as InteractiveViewJsonValue)
-          : intent.bindingRevision !== undefined && intent.input !== undefined
-            ? intent.input
-            : undefined;
-        if (
-          typeof revision !== 'string' ||
-          revision.length === 0 ||
-          (!hasValueKey &&
-            (intent.bindingRevision === undefined ||
-              intent.input === undefined))
-        ) {
-          postOutcome(port, {
-            type: 'huabu.view.outcome',
-            requestId: intent.requestId,
-            status: 'error',
-            code: 'invalid_input',
-            message: 'data.replace requires { revision, value }',
-          });
-          return;
-        }
-
-        postOutcome(port, {
-          type: 'huabu.view.outcome',
-          requestId: intent.requestId,
-          status: 'pending',
-        });
-        void replaceInteractiveViewDataNode(canvasId, nodeId, grant.bindingId, {
-          revision,
-          value: nextValue as InteractiveViewJsonValue,
-        })
-          .then((res) => {
-            if (portRef.current !== port) return;
-            const nextBindingMap = { [res.bindingId]: res.snapshot };
-            dataRef.current = { ...dataRef.current, ...nextBindingMap };
-            const update: InteractiveViewDataUpdateV1 = {
-              type: 'huabu.view.data',
-              protocolVersion: 1,
-              nodeId,
-              data: nextBindingMap,
-            };
-            port.postMessage(update);
-            void adoptRemoteNodeContent(canvasId, [res.nodeId]).catch(
-              () => undefined,
-            );
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: 'success',
-              data: nextBindingMap,
-              result: {
-                bindingId: res.bindingId,
-                nodeId: res.nodeId,
-                revision: res.snapshot.revision,
-                value: res.snapshot.value,
-              },
-            });
-          })
-          .catch((error: unknown) => {
-            if (portRef.current !== port) return;
-            const conflict =
-              error instanceof ApiError && error.code === 'data_node_conflict';
-            const details =
-              error instanceof ApiError && isBoundedJsonValue(error.details)
-                ? error.details
-                : null;
-            const detailsRecord = asRecord(details);
-            postOutcome(port, {
-              type: 'huabu.view.outcome',
-              requestId: intent.requestId,
-              status: conflict ? 'conflict' : 'error',
-              code:
-                error instanceof ApiError
-                  ? (error.code ?? 'data_replace_failed')
-                  : 'data_replace_failed',
-              message:
-                error instanceof Error
-                  ? error.message
-                  : 'Failed to replace bound Data Node',
-              ...(typeof detailsRecord?.currentRevision === 'string'
-                ? { currentRevision: detailsRecord.currentRevision }
-                : {}),
-              ...(detailsRecord &&
-              Object.prototype.hasOwnProperty.call(
-                detailsRecord,
-                'currentValue',
-              ) &&
-              isBoundedJsonValue(detailsRecord.currentValue)
-                ? { currentValue: detailsRecord.currentValue }
-                : {}),
-              ...(details !== null ? { details } : {}),
-            });
-          });
-        return;
-      }
-      if (grant.kind !== 'state.replace') {
+      const meta = VIEW_ACTION_METADATA[grant.kind];
+      if (!meta) {
         postOutcome(port, {
           type: 'huabu.view.outcome',
           requestId: intent.requestId,
@@ -564,19 +314,205 @@ export function useInteractiveViewBridge(input: {
         return;
       }
 
-      const stateInput = asRecord(intent.input);
-      if (
-        typeof stateInput?.revision !== 'string' ||
-        !Object.prototype.hasOwnProperty.call(stateInput, 'value')
-      ) {
-        postOutcome(port, {
-          type: 'huabu.view.outcome',
-          requestId: intent.requestId,
-          status: 'error',
-          code: 'invalid_input',
-          message: 'state.replace requires { revision, value }',
-        });
-        return;
+      if (meta.executionLayer === 'browser') {
+        const resolved = resolveInteractiveViewActionParams(
+          grant.kind,
+          intent.input ?? {},
+          grant.params,
+        );
+        if (!resolved.ok) {
+          postOutcome(port, {
+            type: 'huabu.view.outcome',
+            requestId: intent.requestId,
+            status: 'error',
+            code: 'invalid_input',
+            message: resolved.message,
+          });
+          return;
+        }
+
+        if (grant.kind === 'data.refresh') {
+          const targetBindingId =
+            typeof resolved.value.bindingId === 'string' &&
+            resolved.value.bindingId.length > 0
+              ? resolved.value.bindingId
+              : grant.bindingId;
+          postOutcome(port, {
+            type: 'huabu.view.outcome',
+            requestId: intent.requestId,
+            status: 'pending',
+          });
+          void refreshData(targetBindingId)
+            .then((data) => {
+              if (!data || portRef.current !== port) return;
+              postOutcome(port, {
+                type: 'huabu.view.outcome',
+                requestId: intent.requestId,
+                status: 'success',
+                result: data as unknown as InteractiveViewJsonValue,
+              });
+            })
+            .catch((error: unknown) => {
+              if (portRef.current !== port) return;
+              postOutcome(port, {
+                type: 'huabu.view.outcome',
+                requestId: intent.requestId,
+                status: 'error',
+                code: 'data_refresh_failed',
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : 'Failed to refresh bound data',
+              });
+            });
+          return;
+        }
+
+        const canvas = useCanvasStore.getState();
+        const snapshot = grant.bindingId
+          ? dataRef.current[grant.bindingId]
+          : undefined;
+
+        if (grant.kind === 'navigation.open-node') {
+          const targetNodeId = resolved.value.nodeId;
+          if (typeof targetNodeId !== 'string' || targetNodeId.length === 0) {
+            postOutcome(port, {
+              type: 'huabu.view.outcome',
+              requestId: intent.requestId,
+              status: 'error',
+              code: 'invalid_input',
+              message: 'navigation.open-node requires nodeId',
+            });
+            return;
+          }
+          if (grant.bindingId && grant.params?.nodeId === undefined) {
+            if (
+              !snapshot ||
+              !snapshot.references.nodeIds.includes(targetNodeId)
+            ) {
+              postOutcome(port, {
+                type: 'huabu.view.outcome',
+                requestId: intent.requestId,
+                status: 'unauthorized',
+                code: 'navigation_target_not_bound',
+                message: 'The navigation target is not present in bound data',
+              });
+              return;
+            }
+          }
+          const targetNode = canvas.nodes.find(
+            (node) => node.id === targetNodeId,
+          );
+          if (!targetNode) {
+            postOutcome(port, {
+              type: 'huabu.view.outcome',
+              requestId: intent.requestId,
+              status: 'error',
+              code: 'navigation_target_missing',
+              message: 'The navigation target does not exist in this Space',
+            });
+            return;
+          }
+          canvas.selectNodes([targetNode.id], false);
+          if (canvas.rfInstance && canvas.canvasWrapper) {
+            revealNodesOnCanvas(
+              canvas.rfInstance,
+              canvas.canvasWrapper,
+              [targetNode.id],
+              400,
+            );
+          }
+          postOutcome(port, {
+            type: 'huabu.view.outcome',
+            requestId: intent.requestId,
+            status: 'success',
+            result: { nodeId: targetNode.id },
+          });
+          return;
+        }
+
+        if (grant.kind === 'navigation.open-thread') {
+          const requestedThreadId =
+            typeof resolved.value.threadId === 'string' &&
+            resolved.value.threadId.length > 0
+              ? resolved.value.threadId
+              : undefined;
+          const requestedNodeId =
+            typeof resolved.value.nodeId === 'string' &&
+            resolved.value.nodeId.length > 0
+              ? resolved.value.nodeId
+              : undefined;
+          if (!requestedThreadId && !requestedNodeId) {
+            postOutcome(port, {
+              type: 'huabu.view.outcome',
+              requestId: intent.requestId,
+              status: 'error',
+              code: 'invalid_input',
+              message: 'navigation.open-thread requires threadId or nodeId',
+            });
+            return;
+          }
+          const targetNode = requestedThreadId
+            ? canvas.nodes.find(
+                (node) =>
+                  (node.data as { threadId?: string }).threadId ===
+                  requestedThreadId,
+              )
+            : canvas.nodes.find((node) => node.id === requestedNodeId);
+          const resolvedThreadId =
+            requestedThreadId ??
+            (targetNode?.data as { threadId?: string } | undefined)?.threadId;
+
+          if (
+            grant.bindingId &&
+            grant.params?.threadId === undefined &&
+            grant.params?.nodeId === undefined
+          ) {
+            if (
+              !snapshot ||
+              !resolvedThreadId ||
+              !snapshot.references.threadIds.includes(resolvedThreadId)
+            ) {
+              postOutcome(port, {
+                type: 'huabu.view.outcome',
+                requestId: intent.requestId,
+                status: 'unauthorized',
+                code: 'navigation_target_not_bound',
+                message: 'The navigation target is not present in bound data',
+              });
+              return;
+            }
+          }
+
+          if (!targetNode || !resolvedThreadId) {
+            postOutcome(port, {
+              type: 'huabu.view.outcome',
+              requestId: intent.requestId,
+              status: 'error',
+              code: 'navigation_target_missing',
+              message: 'The navigation target does not exist in this Space',
+            });
+            return;
+          }
+
+          canvas.selectNodes([targetNode.id], false);
+          openPreviewNode(targetNode.id);
+          if (canvas.rfInstance && canvas.canvasWrapper) {
+            revealNodesOnCanvas(
+              canvas.rfInstance,
+              canvas.canvasWrapper,
+              [targetNode.id],
+              400,
+            );
+          }
+          postOutcome(port, {
+            type: 'huabu.view.outcome',
+            requestId: intent.requestId,
+            status: 'success',
+            result: { threadId: resolvedThreadId, nodeId: targetNode.id },
+          });
+          return;
+        }
       }
 
       postOutcome(port, {
@@ -584,43 +520,76 @@ export function useInteractiveViewBridge(input: {
         requestId: intent.requestId,
         status: 'pending',
       });
-      void replaceInteractiveViewState(canvasId, nodeId, {
-        revision: stateInput.revision,
-        value: stateInput.value as InteractiveViewJsonValue,
+      void invokeInteractiveViewAction(canvasId, nodeId, {
+        actionId: intent.actionId,
+        ...(intent.input === undefined ? {} : { input: intent.input }),
+        ...(intent.bindingRevision === undefined
+          ? {}
+          : { bindingRevision: intent.bindingRevision }),
       })
-        .then((next) => {
+        .then((invoked) => {
           if (portRef.current !== port) return;
-          resourceRef.current = next;
+          if (invoked.resource) {
+            resourceRef.current = invoked.resource;
+          }
+          if (invoked.data) {
+            dataRef.current = { ...dataRef.current, ...invoked.data };
+            const update: InteractiveViewDataUpdateV1 = {
+              type: 'huabu.view.data',
+              protocolVersion: 1,
+              nodeId,
+              data: invoked.data,
+            };
+            port.postMessage(update);
+          }
+          if (invoked.mutatedNodeIds && invoked.mutatedNodeIds.length > 0) {
+            void adoptRemoteNodeContent(canvasId, invoked.mutatedNodeIds).catch(
+              () => undefined,
+            );
+          }
           postOutcome(port, {
             type: 'huabu.view.outcome',
             requestId: intent.requestId,
             status: 'success',
-            result: {
-              revision: next.revision,
-              state: next.definition.state.value,
-            },
+            ...(invoked.data ? { data: invoked.data } : {}),
+            result: invoked.result,
           });
         })
         .catch((error: unknown) => {
           if (portRef.current !== port) return;
           const conflict =
-            error instanceof ApiError && error.code === 'view_conflict';
-          const details = conflict ? asRecord(error.details) : null;
+            error instanceof ApiError &&
+            (error.code === 'view_conflict' ||
+              error.code === 'data_node_conflict');
+          const details =
+            error instanceof ApiError && isBoundedJsonValue(error.details)
+              ? error.details
+              : null;
+          const detailsRecord = asRecord(details);
           postOutcome(port, {
             type: 'huabu.view.outcome',
             requestId: intent.requestId,
             status: conflict ? 'conflict' : 'error',
             code:
               error instanceof ApiError
-                ? (error.code ?? 'state_replace_failed')
-                : 'state_replace_failed',
+                ? (error.code ?? 'action_invoke_failed')
+                : 'action_invoke_failed',
             message:
               error instanceof Error
                 ? error.message
-                : 'Failed to replace Interactive View state',
-            ...(typeof details?.currentRevision === 'string'
-              ? { currentRevision: details.currentRevision }
+                : 'Failed to invoke Interactive View action',
+            ...(typeof detailsRecord?.currentRevision === 'string'
+              ? { currentRevision: detailsRecord.currentRevision }
               : {}),
+            ...(detailsRecord &&
+            Object.prototype.hasOwnProperty.call(
+              detailsRecord,
+              'currentValue',
+            ) &&
+            isBoundedJsonValue(detailsRecord.currentValue)
+              ? { currentValue: detailsRecord.currentValue }
+              : {}),
+            ...(details !== null ? { details } : {}),
           });
         });
     };

@@ -37,6 +37,10 @@
     "./data-node-validation": {
       "types": "./src/utils/data-node-validation.ts",
       "import": "./src/utils/data-node-validation.ts"
+    },
+    "./interactive-view-actions": {
+      "types": "./src/utils/interactive-view-actions.ts",
+      "import": "./src/utils/interactive-view-actions.ts"
     }
   },
   "files": [

@@ -40,6 +40,11 @@ describe('resolvePasteClipboard interactiveView & data-node remapping', () => {
               kind: 'data.replace',
               bindingId: 'cfg',
             },
+            {
+              actionId: 'read-cfg',
+              kind: 'space.read-node',
+              params: { nodeId: 'node-orig-data' },
+            },
           ],
         },
       },
@@ -94,16 +99,21 @@ describe('resolvePasteClipboard interactiveView & data-node remapping', () => {
 
     expect((pastedWeb?.data as { viewKey?: string })?.viewKey).toBeUndefined();
     const pastedIv = pastedWeb?.data?.interactiveView;
-    expect(pastedIv?.bindings[0]).toEqual({
+    expect(pastedIv?.bindings?.[0]).toEqual({
       bindingId: 'cfg',
       source: { kind: 'data-node', nodeId: pastedData?.id },
     });
-    expect(pastedIv?.bindings[1]).toEqual({
+    expect(pastedIv?.bindings?.[1]).toEqual({
       bindingId: 'refs',
       source: {
         kind: 'canvas.nodes',
         nodeIds: [pastedData?.id, 'node-outside-clipboard'],
       },
+    });
+    expect(pastedIv?.actions?.[1]).toEqual({
+      actionId: 'read-cfg',
+      kind: 'space.read-node',
+      params: { nodeId: pastedData?.id },
     });
   });
 });

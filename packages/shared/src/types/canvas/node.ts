@@ -19,6 +19,7 @@ import type { FileReference } from '../api/device-files.js';
 import type { InkResourceBinding } from '../api/ink-sigil.js';
 import type {
   DataNodeSchemaV1,
+  InteractiveViewDefinitionInputV1,
   InteractiveViewDefinitionV1,
 } from '../api/interactive-view.js';
 
@@ -560,7 +561,9 @@ export interface WebNodeData extends BaseNodeData {
   type: 'web';
   src: string;
   /** Host-validated capability bridge definition for a local HTML artifact. */
-  interactiveView?: InteractiveViewDefinitionV1;
+  interactiveView?:
+    | InteractiveViewDefinitionV1
+    | InteractiveViewDefinitionInputV1;
   /** Optional Agent-defined discovery hint scoped to the owning Canvas. */
   viewKey?: string;
 }

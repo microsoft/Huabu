@@ -18,6 +18,7 @@ import {
   resolveHeightMode,
   withDistinctTrackKeys,
 } from '@huabu/shared/canvas-engine';
+import { remapInteractiveViewIds } from '@huabu/shared/interactive-view-actions';
 
 import { canvasSizeFromStyle, resolveFrameAtPoint } from '../utils';
 
@@ -47,10 +48,20 @@ export default function resolvePasteClipboard(
     return { commands: [], trace: [] };
   }
 
-  // Build id remapping for all clipboard nodes.
+  // Build id remapping for all clipboard nodes (and fresh threadIds for copied question nodes).
   const idMap = new Map<string, CanvasNodeId>();
+  const threadIdMap = new Map<string, string>();
   for (const node of clipboard) {
     idMap.set(node.id, createId('node'));
+    if (
+      node.type === 'question' &&
+      !(node.data as { __forkConversation?: unknown } | undefined)
+        ?.__forkConversation &&
+      typeof node.data?.threadId === 'string' &&
+      node.data.threadId
+    ) {
+      threadIdMap.set(node.data.threadId, createId('thread'));
+    }
   }
 
   // Compute the uniform offset for root nodes.
@@ -133,50 +144,13 @@ export default function resolvePasteClipboard(
         clonedData.interactiveView &&
         typeof clonedData.interactiveView === 'object'
       ) {
-        const iv = clonedData.interactiveView as {
-          bindings?: Array<{
-            bindingId?: string;
-            source?: {
-              kind?: string;
-              nodeId?: string;
-              nodeIds?: string[];
-            };
-            refresh?: unknown;
-          }>;
-        };
-        if (Array.isArray(iv.bindings)) {
-          iv.bindings = iv.bindings.map((binding) => {
-            const source = binding?.source;
-            if (!source || typeof source !== 'object') return binding;
-            if (
-              source.kind === 'data-node' &&
-              typeof source.nodeId === 'string'
-            ) {
-              return {
-                ...binding,
-                source: {
-                  ...source,
-                  nodeId: idMap.get(source.nodeId) ?? source.nodeId,
-                },
-              };
-            }
-            if (
-              source.kind === 'canvas.nodes' &&
-              Array.isArray(source.nodeIds)
-            ) {
-              return {
-                ...binding,
-                source: {
-                  ...source,
-                  nodeIds: source.nodeIds.map((id) =>
-                    typeof id === 'string' ? (idMap.get(id) ?? id) : id,
-                  ),
-                },
-              };
-            }
-            return binding;
-          });
-        }
+        clonedData.interactiveView = remapInteractiveViewIds(
+          clonedData.interactiveView,
+          {
+            mapNodeId: (id) => idMap.get(id) ?? id,
+            mapThreadId: (id) => threadIdMap.get(id) ?? id,
+          },
+        );
       }
     }
     clonedData.label = label;
@@ -212,7 +186,10 @@ export default function resolvePasteClipboard(
       } else {
         delete clonedData.status;
         delete clonedData.runAt;
-        clonedData.threadId = createId('thread');
+        clonedData.threadId =
+          (typeof node.data?.threadId === 'string'
+            ? threadIdMap.get(node.data.threadId)
+            : undefined) ?? createId('thread');
         delete clonedData.errorMessage;
         delete clonedData.responseSummary;
       }

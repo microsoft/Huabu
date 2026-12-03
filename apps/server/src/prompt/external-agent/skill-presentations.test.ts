@@ -27,7 +27,6 @@ describe('external Agent Skill presentations', () => {
     expect(httpFiles).toEqual([
       'access-huabu.md',
       'agents.md',
-      'interactive-views.md',
       'layout.md',
       'pages.md',
       'services.md',
@@ -36,7 +35,6 @@ describe('external Agent Skill presentations', () => {
     expect(cliFiles).toEqual([
       'access-huabu.md',
       'agents.md',
-      'interactive-views.md',
       'layout.md',
       'pages.md',
       'services.md',

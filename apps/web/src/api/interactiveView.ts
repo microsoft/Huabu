@@ -7,12 +7,29 @@ import { routes } from './_routes';
 import type {
   InteractiveViewActionRequest,
   InteractiveViewActionResponse,
+  InteractiveViewInvokeRequest,
+  InteractiveViewInvokeResponse,
   InteractiveViewResource,
   InteractiveViewRuntimeSnapshot,
   ReplaceInteractiveViewDataNodeRequest,
   ReplaceInteractiveViewDataNodeResponse,
   ReplaceInteractiveViewStateRequest,
 } from '@huabu/shared';
+
+export function invokeInteractiveViewAction(
+  canvasId: string,
+  nodeId: string,
+  request: InteractiveViewInvokeRequest,
+): Promise<InteractiveViewInvokeResponse> {
+  return apiFetch<InteractiveViewInvokeResponse>(
+    routes.interactiveViewInvoke(canvasId, nodeId),
+    {
+      method: 'POST',
+      json: request,
+      fallbackMessage: 'Failed to invoke Interactive View action',
+    },
+  );
+}
 
 export function submitInteractiveViewAction(
   canvasId: string,

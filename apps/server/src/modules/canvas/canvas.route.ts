@@ -49,6 +49,7 @@ import {
   ExecuteOutcomeUnknownError,
   ExecuteRequestReusedError,
   CanvasChangeConflictError,
+  InteractiveViewValidationError,
   applyDeltasOnServer,
   executeOnServer,
   toExecuteResponse,
@@ -1481,7 +1482,8 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       if (
         err instanceof AgentNodeEditError ||
         err instanceof NodeCoverError ||
-        err instanceof DataNodeValidationError
+        err instanceof DataNodeValidationError ||
+        err instanceof InteractiveViewValidationError
       ) {
         return reply
           .code(400)

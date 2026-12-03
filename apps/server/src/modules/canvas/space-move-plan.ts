@@ -4,6 +4,7 @@
 import {
   CANVAS_NODE_TYPES,
   createId,
+  remapInteractiveViewIds,
   type CanvasCommand,
   type CanvasEdgeId,
   type CanvasNodeId,
@@ -223,48 +224,10 @@ export function buildSpaceMovePlan(input: {
     if (
       nodeType === 'web' &&
       data.interactiveView &&
-      typeof data.interactiveView === 'object' &&
-      Array.isArray((data.interactiveView as { bindings?: unknown }).bindings)
+      typeof data.interactiveView === 'object'
     ) {
-      const iv = data.interactiveView as {
-        bindings: Array<{
-          source?: {
-            kind?: string;
-            nodeId?: string;
-            nodeIds?: string[];
-          };
-          [key: string]: unknown;
-        }>;
-      };
-      iv.bindings = iv.bindings.map((binding) => {
-        if (
-          binding?.source?.kind === 'data-node' &&
-          typeof binding.source.nodeId === 'string'
-        ) {
-          return {
-            ...binding,
-            source: {
-              ...binding.source,
-              nodeId:
-                nodeIdMap.get(binding.source.nodeId) ?? binding.source.nodeId,
-            },
-          };
-        }
-        if (
-          binding?.source?.kind === 'canvas.nodes' &&
-          Array.isArray(binding.source.nodeIds)
-        ) {
-          return {
-            ...binding,
-            source: {
-              ...binding.source,
-              nodeIds: binding.source.nodeIds.map(
-                (id) => nodeIdMap.get(id) ?? id,
-              ),
-            },
-          };
-        }
-        return binding;
+      data.interactiveView = remapInteractiveViewIds(data.interactiveView, {
+        mapNodeId: (id) => nodeIdMap.get(id) ?? id,
       });
     }
     if (nodeType === 'note') data.heightMode = resolveHeightMode(node);

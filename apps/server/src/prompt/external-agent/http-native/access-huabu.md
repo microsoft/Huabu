@@ -155,8 +155,7 @@ For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent
 Load an authenticated focused guide only when the task requires it (`curl -fsS -H "$AUTH" "$HUABU_RFS_URL/skill/<id>"`):
 
 - `GET skill/layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes.
-- `GET skill/pages` — how to write an HTML page for a `web` node; load it before creating one from a file you write.
+- `GET skill/pages` — how to author static or interactive HTML pages for a `web` node, including Data Node form bindings, Space/Agent capabilities, and `MessagePort` actions.
 - `GET skill/agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `event: accepted` asynchronous handoff semantics.
 - `GET skill/services` — configured provider Service discovery (`/services`), Package archive download (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory `POST /services/<id>/lease`. Never print, persist, or pass leased credentials via argv or shell env.
 - `GET skill/tasks` — durable long-horizon Tasks and Runs.
-- `GET skill/interactive-views` — durable sandboxed HTML Views with Host-owned state, bindings, navigation, and Agent actions.

@@ -48,7 +48,6 @@ import {
   RFS_HEARTBEAT_MIN_SEC,
   createTaskRequestSchema,
   completeTaskRunRequestSchema,
-  createInteractiveViewRequestSchema,
   serviceParamsSchema,
   interactiveViewLookupQuerySchema,
   interactiveViewResourceParamsSchema,
@@ -80,7 +79,6 @@ import {
   startTaskRunRequestSchema,
   type CreateTaskResponse,
   type CompleteTaskRunResponse,
-  type CreateInteractiveViewRequest,
   type RfsAgentEventMode,
   type RfsAgentCreateResponse,
   type RfsAgentProfilesResponse,
@@ -149,6 +147,7 @@ import {
   ExecuteBasisError,
   ExecuteOutcomeUnknownError,
   ExecuteRequestReusedError,
+  InteractiveViewValidationError,
 } from '../canvas/canvas-executor.js';
 import { NodeCoverError } from '../canvas/import-node-src.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
@@ -445,50 +444,6 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
           query.data.viewKey,
         ),
       });
-    } catch (error) {
-      if (error instanceof InteractiveViewServiceError) {
-        return reply
-          .code(interactiveViewStatus(error))
-          .send(rfsError(error.message, error.code));
-      }
-      throw error;
-    }
-  });
-
-  app.post<{
-    Params: { canvasId: string };
-    Body: CreateInteractiveViewRequest;
-  }>('/:canvasId/interactive-views', async (request, reply) => {
-    let json: unknown;
-    try {
-      json = JSON.parse(
-        Buffer.isBuffer(request.body)
-          ? request.body.toString('utf8') || '{}'
-          : '{}',
-      );
-    } catch {
-      return reply
-        .code(400)
-        .send(rfsError('Request body is not valid JSON.', 'invalid_json'));
-    }
-    const parsed = createInteractiveViewRequestSchema.safeParse(json);
-    if (!parsed.success) {
-      return reply
-        .code(400)
-        .send(
-          rfsError(
-            parsed.error.issues[0]?.message ??
-              'Invalid Interactive View request.',
-            'validation_failed',
-          ),
-        );
-    }
-    try {
-      const resource = await interactiveViewService.create(
-        request.params.canvasId,
-        parsed.data,
-      );
-      return reply.code(201).send(resource);
     } catch (error) {
       if (error instanceof InteractiveViewServiceError) {
         return reply
@@ -1022,6 +977,9 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
                 'operation-outcome-unknown',
               ),
             );
+        }
+        if (error instanceof InteractiveViewValidationError) {
+          return reply.code(400).send(rfsError(error.message, error.code));
         }
         if (
           error instanceof NodeCoverError ||

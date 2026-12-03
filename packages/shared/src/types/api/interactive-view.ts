@@ -14,6 +14,15 @@ import {
   validateInteractiveViewState,
   validateInteractiveViewStateSchema,
 } from '../../utils/data-node-validation.js';
+import {
+  INTERACTIVE_VIEW_ACTION_KINDS,
+  remapInteractiveViewIds,
+  resolveInteractiveViewActionParams,
+  validateInteractiveViewDefinitionStructure,
+  VIEW_ACTION_METADATA,
+  type InteractiveViewActionKindV1,
+  type InteractiveViewActionMeta,
+} from '../../utils/interactive-view-actions.js';
 
 import type {
   DataNodeSchemaV1,
@@ -24,18 +33,25 @@ import type {
 
 export {
   DATA_NODE_MAX_BYTES,
+  INTERACTIVE_VIEW_ACTION_KINDS,
   isProhibitedSecretFieldName,
   parseAndNormalizeDataNodeContent,
   parseDataNodeSchemaStructure,
+  remapInteractiveViewIds,
+  resolveInteractiveViewActionParams,
   validateAndFormatDataNodeValue,
   validateDataNodeSecretKeys,
+  validateInteractiveViewDefinitionStructure,
   validateInteractiveViewJsonBounds,
   validateInteractiveViewState,
   validateInteractiveViewStateSchema,
+  VIEW_ACTION_METADATA,
 };
 export type {
   DataNodeSchemaV1,
   DataNodeValidationResult,
+  InteractiveViewActionKindV1,
+  InteractiveViewActionMeta,
   InteractiveViewJsonValue,
   InteractiveViewStateSchemaV1,
 };
@@ -175,22 +191,19 @@ export type InteractiveViewDataBindingV1 = z.infer<
   typeof interactiveViewDataBindingV1Schema
 >;
 
-export const INTERACTIVE_VIEW_ACTION_KINDS = [
-  'state.replace',
-  'data.replace',
-  'data.refresh',
-  'agent.submit',
-  'navigation.open-node',
-  'navigation.open-thread',
-] as const;
-export type InteractiveViewActionKindV1 =
-  (typeof INTERACTIVE_VIEW_ACTION_KINDS)[number];
+export const DEFAULT_INTERACTIVE_VIEW_STATE = {
+  schema: { type: 'null' as const },
+  value: null,
+} as const;
 
 export const interactiveViewActionGrantV1Schema = z
   .object({
     actionId: z.string().min(1).max(128),
     kind: z.enum(INTERACTIVE_VIEW_ACTION_KINDS),
     bindingId: z.string().min(1).max(128).optional(),
+    params: z
+      .record(z.string().min(1).max(128), interactiveViewJsonValueSchema)
+      .optional(),
   })
   .strict();
 export type InteractiveViewActionGrantV1 = z.infer<
@@ -199,33 +212,86 @@ export type InteractiveViewActionGrantV1 = z.infer<
 
 export const interactiveViewDefinitionV1Schema = z
   .object({
-    protocolVersion: z.literal(1),
+    protocolVersion: z.literal(1).default(1),
     ownerThreadId: z.string().min(1).optional(),
     state: z
       .object({
         schema: interactiveViewStateSchemaV1Schema,
         value: interactiveViewJsonValueSchema,
       })
-      .strict(),
-    bindings: z.array(interactiveViewDataBindingV1Schema).max(20),
-    actions: z.array(interactiveViewActionGrantV1Schema).max(50),
+      .strict()
+      .default(() => ({
+        schema: { type: 'null' as const },
+        value: null,
+      })),
+    bindings: z.array(interactiveViewDataBindingV1Schema).max(20).default([]),
+    actions: z.array(interactiveViewActionGrantV1Schema).max(50).default([]),
   })
   .strict()
   .superRefine((value, context) => {
-    if (
-      value.actions.some((action) => action.kind === 'agent.submit') &&
-      !value.ownerThreadId
-    ) {
+    const issue = validateInteractiveViewDefinitionStructure(value);
+    if (issue) {
       context.addIssue({
         code: 'custom',
-        path: ['ownerThreadId'],
-        message: 'ownerThreadId is required when agent.submit is granted',
+        message: issue.message,
       });
     }
   });
 export type InteractiveViewDefinitionV1 = z.infer<
   typeof interactiveViewDefinitionV1Schema
 >;
+export type InteractiveViewDefinitionInputV1 = z.input<
+  typeof interactiveViewDefinitionV1Schema
+>;
+
+/**
+ * Non-cyclic transport wrapper for `interactiveView` on `web` nodes inside
+ * `CREATE_NODES` and `MERGE_NODE_DATA`, compatible with `z.toJSONSchema`
+ * (`target: 'draft-7', reused: 'inline'`) while running full recursive
+ * `interactiveViewDefinitionV1Schema` validation during `safeParse`.
+ */
+export const interactiveViewDefinitionInputSchema: z.ZodType<InteractiveViewDefinitionInputV1> =
+  z
+    .object({
+      protocolVersion: z.literal(1).optional(),
+      ownerThreadId: z.string().min(1).optional(),
+      state: z
+        .object({
+          schema: z.record(z.string(), z.unknown()),
+          value: z.unknown(),
+        })
+        .strict()
+        .optional(),
+      bindings: z.array(interactiveViewDataBindingV1Schema).max(20).optional(),
+      actions: z
+        .array(
+          z
+            .object({
+              actionId: z.string().min(1).max(128),
+              kind: z.enum(INTERACTIVE_VIEW_ACTION_KINDS),
+              bindingId: z.string().min(1).max(128).optional(),
+              params: z
+                .record(z.string().min(1).max(128), z.unknown())
+                .optional(),
+            })
+            .strict(),
+        )
+        .max(50)
+        .optional(),
+    })
+    .strict()
+    .superRefine((raw, context) => {
+      const parsed = interactiveViewDefinitionV1Schema.safeParse(raw);
+      if (!parsed.success) {
+        for (const issue of parsed.error.issues) {
+          context.addIssue({
+            code: 'custom',
+            path: issue.path,
+            message: issue.message,
+          });
+        }
+      }
+    }) as unknown as z.ZodType<InteractiveViewDefinitionInputV1>;
 
 const pointSchema = z
   .object({
@@ -260,10 +326,12 @@ export const interactiveViewBindingParamsSchema =
     })
     .strict();
 
-export const DEFAULT_INTERACTIVE_VIEW_STATE = {
-  schema: { type: 'null' as const },
-  value: null,
-} as const;
+export const interactiveViewActionParamsSchema =
+  interactiveViewResourceParamsSchema
+    .extend({
+      actionId: z.string().min(1).max(128),
+    })
+    .strict();
 
 export const createInteractiveViewRequestSchema = z
   .object({
@@ -295,14 +363,16 @@ export const createInteractiveViewRequestSchema = z
   })
   .strict()
   .superRefine((value, context) => {
-    if (
-      value.actions.some((action) => action.kind === 'agent.submit') &&
-      !value.ownerThreadId
-    ) {
+    const issue = validateInteractiveViewDefinitionStructure({
+      ...(value.ownerThreadId ? { ownerThreadId: value.ownerThreadId } : {}),
+      state: value.state ?? DEFAULT_INTERACTIVE_VIEW_STATE,
+      bindings: value.bindings,
+      actions: value.actions,
+    });
+    if (issue) {
       context.addIssue({
         code: 'custom',
-        path: ['ownerThreadId'],
-        message: 'ownerThreadId is required when agent.submit is granted',
+        message: issue.message,
       });
     }
   });
@@ -506,6 +576,35 @@ export const interactiveViewActionResponseSchema = z
   .strict();
 export type InteractiveViewActionResponse = z.infer<
   typeof interactiveViewActionResponseSchema
+>;
+
+export const interactiveViewInvokeRequestSchema = z
+  .object({
+    actionId: z.string().min(1).max(128),
+    input: z
+      .custom<InteractiveViewJsonValue>()
+      .superRefine((value, context) => {
+        const issue = validateInteractiveViewJsonBounds(value);
+        if (issue) context.addIssue({ code: 'custom', message: issue });
+      })
+      .optional(),
+    bindingRevision: z.string().min(1).optional(),
+  })
+  .strict();
+export type InteractiveViewInvokeRequest = z.infer<
+  typeof interactiveViewInvokeRequestSchema
+>;
+
+export const interactiveViewInvokeResponseSchema = z
+  .object({
+    result: interactiveViewJsonValueSchema,
+    resource: interactiveViewResourceSchema.optional(),
+    data: z.record(z.string(), interactiveViewDataSnapshotV1Schema).optional(),
+    mutatedNodeIds: z.array(z.string().min(1)).optional(),
+  })
+  .strict();
+export type InteractiveViewInvokeResponse = z.infer<
+  typeof interactiveViewInvokeResponseSchema
 >;
 
 export const interactiveViewDataUpdateV1Schema = z

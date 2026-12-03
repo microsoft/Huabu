@@ -20,7 +20,10 @@ import {
   frameLayoutPlacementSchema,
   frameLayoutDescriptionSchema,
 } from './frame-layout.js';
-import { dataNodeSchemaInputSchema } from './interactive-view.js';
+import {
+  dataNodeSchemaInputSchema,
+  interactiveViewDefinitionInputSchema,
+} from './interactive-view.js';
 import {
   ACCENT_PALETTE,
   AGENT_CANVAS_COMMAND_TYPES,
@@ -154,6 +157,19 @@ const agentNodeDataSchema = z
       .describe(
         'Source pointer for media nodes: an artifact key or an HTTPS URL.',
       ),
+    interactiveView: interactiveViewDefinitionInputSchema
+      .optional()
+      .describe(
+        'Web-only host capability bridge definition for a stored HTML artifact (`bindings`, `actions`, optional `state` and `ownerThreadId`).',
+      ),
+    viewKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        'Optional web-only discovery key for an interactive HTML page within this Space.',
+      ),
     coverUrl: z
       .string()
       .max(4096)
@@ -262,6 +278,19 @@ const mergeNodeDataPatchSchema = z
         .describe(
           'Update a data node schema, or pass null to clear an existing schema. Validated against the resulting JSON content.',
         ),
+      interactiveView: interactiveViewDefinitionInputSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Update a web node interactiveView definition, or pass null to clear it and revert to a static HTML page.',
+        ),
+      viewKey: z
+        .string()
+        .min(1)
+        .max(128)
+        .nullable()
+        .optional()
+        .describe('Update or pass null to clear a web node viewKey.'),
       properties: nodePropertiesPatchSchema
         .optional()
         .describe(

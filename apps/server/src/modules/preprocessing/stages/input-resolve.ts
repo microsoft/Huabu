@@ -49,8 +49,7 @@ export function inputResolve(request: PreprocessNodeRequest): ResolvedInput {
   switch (nodeType) {
     case 'note':
     case 'text':
-    case 'question':
-    case 'data': {
+    case 'question': {
       return {
         ...base,
         content: (snapshot.content as string) ?? '',

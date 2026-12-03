@@ -49,7 +49,10 @@ import {
   type CanvasSyncEvent,
   type ExecuteConflict,
   type ExecuteOriginator,
+  type InteractiveViewDefinitionV1,
   type InteractiveViewJsonValue,
+  validateInteractiveViewState,
+  validateInteractiveViewStateSchema,
 } from '@huabu/shared';
 import {
   applySharedPostEffectsFromWriteResult,
@@ -122,6 +125,7 @@ import {
 } from './world-preview-policy.js';
 import { digestJson } from '../../utils/json.js';
 import { getLogger } from '../../utils/logger.js';
+import { agenetes } from '../agent/agenetes/drivers.js';
 import { getAgentChangeReviewConfig } from '../agent/change-review-config.js';
 import { isLabelProtected } from '../preprocessing/label-policy.js';
 import {
@@ -143,6 +147,7 @@ import {
   type SpaceStamps,
   type StoredSaveResult,
 } from '../storage/ports/save.js';
+import { canvasAcpNamespace } from '../workspace/paths.js';
 import {
   acquireWorkspaceOperationLease,
   getWorkspaceKey,
@@ -276,6 +281,360 @@ export interface InteractiveViewConflict {
   expectedRevision: string;
   currentRevision: string;
   currentState: InteractiveViewJsonValue;
+}
+
+const INTERACTIVE_VIEW_RENDERER_ARTIFACT_RE =
+  /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.html?$/i;
+
+export class InteractiveViewValidationError extends Error {
+  constructor(
+    message: string,
+    public readonly code:
+      | 'renderer_not_found'
+      | 'invalid_owner_thread'
+      | 'invalid_state'
+      | 'invalid_definition' = 'invalid_definition',
+  ) {
+    super(message);
+    this.name = 'InteractiveViewValidationError';
+  }
+}
+
+async function validateInteractiveViewPayload(options: {
+  canvasId: string;
+  handle: ReturnType<typeof space>;
+  rawDefinition: unknown;
+  effectiveSrc: string;
+  originSource: ExecuteOriginator['source'];
+  knownNodes: ReadonlyMap<string, { type: string; threadId?: string }>;
+}): Promise<InteractiveViewDefinitionV1> {
+  const {
+    canvasId,
+    handle,
+    rawDefinition,
+    effectiveSrc,
+    originSource,
+    knownNodes,
+  } = options;
+
+  if (rawDefinition && typeof rawDefinition === 'object') {
+    const rawState = (rawDefinition as Record<string, unknown>)['state'];
+    if (rawState && typeof rawState === 'object') {
+      const stateRecord = rawState as Record<string, unknown>;
+      if (stateRecord['schema'] !== undefined) {
+        const schemaIssue = validateInteractiveViewStateSchema(
+          stateRecord['schema'] as never,
+        );
+        if (schemaIssue) {
+          throw new InteractiveViewValidationError(
+            schemaIssue,
+            'invalid_definition',
+          );
+        }
+        if (stateRecord['value'] !== undefined) {
+          const stateIssue = validateInteractiveViewState(
+            stateRecord['schema'] as never,
+            stateRecord['value'] as InteractiveViewJsonValue,
+          );
+          if (stateIssue) {
+            throw new InteractiveViewValidationError(
+              stateIssue,
+              'invalid_state',
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const parsed = interactiveViewDefinitionV1Schema.safeParse(rawDefinition);
+  if (!parsed.success) {
+    throw new InteractiveViewValidationError(
+      parsed.error.issues[0]?.message ?? 'Invalid interactiveView definition.',
+      'invalid_definition',
+    );
+  }
+  const definition = parsed.data;
+
+  if (!INTERACTIVE_VIEW_RENDERER_ARTIFACT_RE.test(effectiveSrc)) {
+    throw new InteractiveViewValidationError(
+      `Interactive View renderer "${effectiveSrc}" must reference a stored .html artifact.`,
+      'renderer_not_found',
+    );
+  }
+  if (originSource === 'agent') {
+    if ((await handle.artifacts.head(effectiveSrc)) === null) {
+      throw new InteractiveViewValidationError(
+        `Renderer artifact ${effectiveSrc} does not exist in this Canvas`,
+        'renderer_not_found',
+      );
+    }
+    if (definition.ownerThreadId) {
+      const hasQuestionNode = [...knownNodes.values()].some(
+        (node) =>
+          node.type === 'question' &&
+          node.threadId === definition.ownerThreadId,
+      );
+      const record = hasQuestionNode
+        ? true
+        : await agenetes.record(
+            canvasAcpNamespace(canvasId),
+            definition.ownerThreadId,
+          );
+      if (!record) {
+        throw new InteractiveViewValidationError(
+          `Owner thread ${definition.ownerThreadId} does not exist in this Canvas`,
+          'invalid_owner_thread',
+        );
+      }
+    }
+    for (const binding of definition.bindings) {
+      if (binding.source.kind === 'data-node') {
+        const target = knownNodes.get(binding.source.nodeId);
+        if (!target || target.type !== 'data') {
+          throw new InteractiveViewValidationError(
+            `Bound Data Node "${binding.source.nodeId}" does not exist in this Canvas`,
+            'invalid_definition',
+          );
+        }
+      }
+    }
+  }
+
+  return definition;
+}
+
+function validateOptionalViewKey(rawViewKey: unknown): string | undefined {
+  if (rawViewKey === undefined || rawViewKey === null) return undefined;
+  if (typeof rawViewKey !== 'string') {
+    throw new InteractiveViewValidationError(
+      'viewKey must be a non-empty string.',
+      'invalid_definition',
+    );
+  }
+  const trimmed = rawViewKey.trim();
+  if (trimmed.length === 0 || trimmed.length > 160) {
+    throw new InteractiveViewValidationError(
+      'viewKey must be between 1 and 160 characters.',
+      'invalid_definition',
+    );
+  }
+  return trimmed;
+}
+
+async function normalizeAndValidateInteractiveViewCommands(
+  canvasId: string,
+  handle: ReturnType<typeof space>,
+  commands: readonly CanvasCommand[],
+  prestateNodes: readonly CanvasNode[],
+  originSource: ExecuteOriginator['source'],
+): Promise<CanvasCommand[]> {
+  const knownNodes = new Map<
+    string,
+    {
+      type: string;
+      src: string;
+      threadId?: string;
+      hasInteractiveView: boolean;
+    }
+  >();
+  for (const node of prestateNodes) {
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    knownNodes.set(node.id, {
+      type: node.type ?? '',
+      src: typeof data['src'] === 'string' ? data['src'] : '',
+      ...(typeof data['threadId'] === 'string'
+        ? { threadId: data['threadId'] }
+        : {}),
+      hasInteractiveView:
+        data['interactiveView'] !== undefined &&
+        data['interactiveView'] !== null,
+    });
+  }
+
+  const out: CanvasCommand[] = [];
+  for (const command of commands) {
+    if (command.type === 'CREATE_NODES') {
+      const nextNodes = [];
+      for (const spec of command.nodes) {
+        const rawData = (spec.data ?? {}) as Record<string, unknown>;
+        if (spec.nodeType !== 'web') {
+          if (
+            rawData['interactiveView'] !== undefined ||
+            rawData['viewKey'] !== undefined
+          ) {
+            throw new InteractiveViewValidationError(
+              'interactiveView and viewKey are only supported on web nodes.',
+              'invalid_definition',
+            );
+          }
+          if (spec.id) {
+            knownNodes.set(spec.id, {
+              type: spec.nodeType,
+              src: typeof rawData['src'] === 'string' ? rawData['src'] : '',
+              ...(typeof rawData['threadId'] === 'string'
+                ? { threadId: rawData['threadId'] }
+                : {}),
+              hasInteractiveView: false,
+            });
+          }
+          nextNodes.push(spec);
+          continue;
+        }
+
+        const viewKey = validateOptionalViewKey(rawData['viewKey']);
+        const src = typeof rawData['src'] === 'string' ? rawData['src'] : '';
+        const hasView =
+          rawData['interactiveView'] !== undefined &&
+          rawData['interactiveView'] !== null;
+        if (!hasView) {
+          if (spec.id) {
+            knownNodes.set(spec.id, {
+              type: 'web',
+              src,
+              hasInteractiveView: false,
+            });
+          }
+          const nextData = { ...(spec.data ?? {}) } as Record<string, unknown>;
+          if (rawData['interactiveView'] === null) {
+            delete nextData['interactiveView'];
+          }
+          if (rawData['viewKey'] === null) {
+            delete nextData['viewKey'];
+          } else if (viewKey !== undefined) {
+            nextData['viewKey'] = viewKey;
+          }
+          nextNodes.push({ ...spec, data: nextData });
+          continue;
+        }
+
+        const normalizedView = await validateInteractiveViewPayload({
+          canvasId,
+          handle,
+          rawDefinition: rawData['interactiveView'],
+          effectiveSrc: src,
+          originSource,
+          knownNodes,
+        });
+        if (spec.id) {
+          knownNodes.set(spec.id, {
+            type: 'web',
+            src,
+            hasInteractiveView: true,
+          });
+        }
+        nextNodes.push({
+          ...spec,
+          data: {
+            ...spec.data,
+            interactiveView: normalizedView,
+            ...(viewKey !== undefined ? { viewKey } : {}),
+          },
+        });
+      }
+      out.push({ ...command, nodes: nextNodes });
+      continue;
+    }
+
+    if (command.type === 'MERGE_NODE_DATA') {
+      const nextPatches = [];
+      for (const entry of command.patches) {
+        const patchRecord = (entry.patch ?? {}) as Record<string, unknown>;
+        const current = knownNodes.get(entry.nodeId);
+        if (current && current.type !== 'web') {
+          if (
+            patchRecord['interactiveView'] !== undefined ||
+            patchRecord['viewKey'] !== undefined
+          ) {
+            throw new InteractiveViewValidationError(
+              'interactiveView and viewKey are only supported on web nodes.',
+              'invalid_definition',
+            );
+          }
+          nextPatches.push(entry);
+          continue;
+        }
+
+        const viewKey = validateOptionalViewKey(patchRecord['viewKey']);
+        const nextSrc =
+          typeof patchRecord['src'] === 'string'
+            ? patchRecord['src']
+            : (current?.src ?? '');
+        const clearingView = patchRecord['interactiveView'] === null;
+        const settingView =
+          patchRecord['interactiveView'] !== undefined &&
+          patchRecord['interactiveView'] !== null;
+
+        if (!settingView) {
+          if (
+            !clearingView &&
+            current?.hasInteractiveView &&
+            'src' in patchRecord
+          ) {
+            if (!INTERACTIVE_VIEW_RENDERER_ARTIFACT_RE.test(nextSrc)) {
+              throw new InteractiveViewValidationError(
+                `Interactive View renderer "${nextSrc}" must reference a stored .html artifact.`,
+                'renderer_not_found',
+              );
+            }
+            if (
+              originSource === 'agent' &&
+              (await handle.artifacts.head(nextSrc)) === null
+            ) {
+              throw new InteractiveViewValidationError(
+                `Renderer artifact ${nextSrc} does not exist in this Canvas`,
+                'renderer_not_found',
+              );
+            }
+          }
+          if (current) {
+            knownNodes.set(entry.nodeId, {
+              ...current,
+              src: nextSrc,
+              hasInteractiveView: clearingView
+                ? false
+                : current.hasInteractiveView,
+            });
+          }
+          nextPatches.push(
+            viewKey !== undefined
+              ? { ...entry, patch: { ...entry.patch, viewKey } }
+              : entry,
+          );
+          continue;
+        }
+
+        const normalizedView = await validateInteractiveViewPayload({
+          canvasId,
+          handle,
+          rawDefinition: patchRecord['interactiveView'],
+          effectiveSrc: nextSrc,
+          originSource,
+          knownNodes,
+        });
+        if (current) {
+          knownNodes.set(entry.nodeId, {
+            ...current,
+            src: nextSrc,
+            hasInteractiveView: true,
+          });
+        }
+        nextPatches.push({
+          ...entry,
+          patch: {
+            ...entry.patch,
+            interactiveView: normalizedView,
+            ...(viewKey !== undefined ? { viewKey } : {}),
+          },
+        });
+      }
+      out.push({ ...command, patches: nextPatches });
+      continue;
+    }
+
+    out.push(command);
+  }
+  return out;
 }
 
 function collectInteractiveViewConflicts(
@@ -2002,6 +2361,17 @@ async function executePreparedOnServerAlreadyLocked(
   );
   let dataCmdOffset = 0;
   mapCommands(() => normalizedDataCommands[dataCmdOffset++] as CanvasCommand);
+
+  const normalizedViewCommands =
+    await normalizeAndValidateInteractiveViewCommands(
+      canvasId,
+      handle,
+      flatCommands(edits),
+      prestateNodes,
+      originator.source,
+    );
+  let viewCmdOffset = 0;
+  mapCommands(() => normalizedViewCommands[viewCmdOffset++] as CanvasCommand);
 
   const everyEditChecked = edits.every(
     (edit) => resolvedOf.get(edit)?.version !== undefined,
