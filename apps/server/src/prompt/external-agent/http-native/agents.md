@@ -86,7 +86,7 @@ A new Agent does not report back by itself. Ask for a report only when your own 
 When done, report back once: prompt the conversation <your HUABU_THREAD_ID> with the result and [title](#node-id) links.
 ```
 
-When you are asked to report back, send that one message after your products are on the Space. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
+When you are asked to report back, send that one message after your products are on the Space, with `X-Huabu-Event-Mode: all`, and close the stream after `accepted` rather than waiting for the answer. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 
