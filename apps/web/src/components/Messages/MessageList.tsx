@@ -991,6 +991,15 @@ function VirtualMessageList({
     }
     return undefined;
   })();
+  /** Resend the message a status row belongs to; none when it has none. */
+  const retryFor = (status: ChatMessage) => {
+    // The row's own message, which is not always the latest one.
+    const sent = messages
+      .slice(0, messages.indexOf(status))
+      .filter((candidate) => candidate.role === 'user')
+      .at(-1);
+    return onRetry && sent?.role === 'user' ? () => onRetry(sent) : undefined;
+  };
   const renderMessage = (_index: number, id: string) => {
     const message = byId.get(id);
     const next = byId.get(ids[_index - first + 1] ?? '');
@@ -1027,7 +1036,7 @@ function VirtualMessageList({
             {message.delivery === 'undelivered' ? (
               <StatusMessage
                 status="error"
-                detail={t('chat.sendNotDelivered')}
+                detail={message.deliveryError ?? t('chat.sendNotDelivered')}
                 onRetry={onRetry && (() => onRetry(message))}
               />
             ) : null}
@@ -1045,17 +1054,7 @@ function VirtualMessageList({
           <StatusMessage
             status={message.status}
             detail={message.detail}
-            onRetry={
-              onRetry &&
-              (() => {
-                // The row's own message, which is not always the latest one.
-                const sent = messages
-                  .slice(0, messages.indexOf(message))
-                  .filter((candidate) => candidate.role === 'user')
-                  .at(-1);
-                if (sent?.role === 'user') onRetry(sent);
-              })
-            }
+            onRetry={retryFor(message)}
           />
         )}
       </div>

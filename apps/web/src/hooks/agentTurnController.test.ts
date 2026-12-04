@@ -3679,6 +3679,53 @@ describe('shared Agent turn input', () => {
       },
     );
 
+    it('shows why the server failed a run it never accepted, with nothing to confirm', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) =>
+          callbacks.onError(new AgentTurnFailedError('Quota exceeded')),
+      );
+      await act(async () => hook.startStream('Hello', 'operate'));
+      expect(
+        useChatStore.getState().threadsById[session.threadId].messages.at(-1),
+      ).toMatchObject({
+        role: 'status',
+        status: 'error',
+        detail: 'Quota exceeded',
+        runFailed: true,
+      });
+      expect(
+        hasUnreconciledAgentTurn(session.ownerCanvasId, session.threadId),
+      ).toBe(false);
+    });
+
+    it('keeps what a server error said once its send is confirmed not received', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) =>
+          callbacks.onError(new ApiError(503, { message: 'Overloaded' }, '')),
+      );
+      await act(async () => hook.startStream('Hello', 'operate'));
+      mocks.stop.mockImplementationOnce(
+        async (_thread, _canvas, requestId) => ({
+          stopped: false,
+          acceptance: null,
+          request: { id: requestId, accepted: false },
+        }),
+      );
+      await act(async () =>
+        reconcileAgentTurnAfterReconnect(
+          session.ownerCanvasId,
+          session.threadId,
+        ),
+      );
+      expect(
+        useChatStore.getState().threadsById[session.threadId].messages.at(-1),
+      ).toMatchObject({
+        role: 'user',
+        delivery: 'undelivered',
+        deliveryError: 'Overloaded',
+      });
+    });
+
     it('lets the queue carry on after a server error whose send is confirmed received', async () => {
       mocks.stream.mockImplementationOnce(
         async (_content, _thread, _mode, callbacks: AgentStreamCallbacks) =>

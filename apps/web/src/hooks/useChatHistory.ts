@@ -15,13 +15,13 @@ import { isCanvasIntent } from '@huabu/shared';
 import { createId } from '@huabu/shared';
 import { settleInkInterpretation } from '@huabu/shared/ink-interpretation';
 
-import { ApiError } from '@/api/_client';
+import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { agentApi } from '@/api/agent';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import {
   HISTORY_PAGE_TURNS,
-  keepUnsentMessages,
+  keepLocalMessages,
   MAX_HISTORY_PAGES,
 } from '@/store/chatHistoryCache';
 import {
@@ -201,10 +201,7 @@ function applyInitialHistoryPage(response: AgentHistoryPageResponse): void {
   const messages = historyTurnsToMessages(response.turns);
   state.setMessages(
     response.threadId,
-    keepUnsentMessages(
-      selectThreadMessages(state, response.threadId),
-      messages,
-    ),
+    keepLocalMessages(selectThreadMessages(state, response.threadId), messages),
   );
   state.setHistoryPages(response.threadId, [
     {
@@ -1077,6 +1074,7 @@ export function useChatHistory(
                 role: 'status',
                 status: 'error',
                 detail: err.message,
+                runFailed: err instanceof AgentTurnFailedError,
               });
               setIsLoading(ownerThreadId, false);
               refreshObservation();

@@ -40,6 +40,8 @@ export const agentConversationOwnerResponseSchema = z.object({
     label: z.string().optional(),
     labelSource: z.enum(['user', 'auto', 'agent']).optional(),
     status: z.enum(['idle', 'running', 'done', 'error']).optional(),
+    /** Why the last run failed; empty unless `status` is `error`. */
+    errorMessage: z.string().optional(),
     viewed: z.boolean().optional(),
     agentMode: z.enum(['ask', 'operate']).optional(),
     agentBinding: agentBindingSchema,

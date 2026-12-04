@@ -32,6 +32,8 @@ export type ConversationOwnerSource = {
   label?: string;
   labelSource?: 'auto' | 'user' | 'agent';
   status?: 'idle' | 'running' | 'done' | 'error';
+  /** Why the last run failed; the server keeps it on the node. */
+  errorMessage?: string;
   viewed?: boolean;
   agentMode?: 'ask' | 'operate';
   agentBinding?: AgentBinding;
@@ -212,6 +214,7 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
     return {
       ...local,
       status: remote.status,
+      errorMessage: remote.errorMessage,
       invocationToken: remote.invocationToken,
       viewed: remote.viewed,
     };
