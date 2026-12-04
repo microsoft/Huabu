@@ -28,6 +28,7 @@ import {
   prepareAgentTurnRetry,
   resumeAgentTurnQueue,
   settleAgentTurnQueue,
+  steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
 
@@ -50,6 +51,8 @@ export interface AgentSubmitOptions {
   notReady?: 'queue' | 'wait';
   /** A built-in settings save is in flight; read them again at send. */
   settingsPending?: boolean;
+  /** Interrupt the running turn and send this one next instead of queueing. */
+  steer?: boolean;
 }
 
 export interface UseAgentStreamReturn {
@@ -157,16 +160,29 @@ export function useAgentStream(
           attachments: [...pending, ...(excerpt ? [excerpt] : [])],
         });
         if (shouldQueue) {
-          chat.enqueueTurn(session.threadId, {
-            id: createId('queued-turn'),
-            prepared,
-            status: 'pending',
-            ...(options?.settingsPending ? { settingsPending: true } : {}),
-          });
+          // Steering only means something while a turn is running; otherwise
+          // the message is simply the next one.
+          const steering =
+            !!options?.steer &&
+            (!!chat.threadsById[session.threadId]?.isPreparing ||
+              selectThreadIsLoading(chat, session.threadId) ||
+              hasAgentStreamClaim(session.ownerCanvasId, session.threadId));
+          chat.enqueueTurn(
+            session.threadId,
+            {
+              id: createId('queued-turn'),
+              prepared,
+              status: 'pending',
+              ...(options?.settingsPending ? { settingsPending: true } : {}),
+              ...(steering ? { steer: true } : {}),
+            },
+            { front: steering },
+          );
           chat.consumeDraft(session.threadId, draft, quotedComments);
           chat.setExcludeCanvasSelection(session.threadId, false);
           chat.clearPendingAttachments(session.threadId);
           if (excerpt) chat.setSelectionAttachment(null);
+          if (steering) steerAgentTurn(session);
           settleAgentTurnQueue(session);
           return;
         }

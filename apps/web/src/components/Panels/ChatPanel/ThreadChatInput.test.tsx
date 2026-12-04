@@ -287,6 +287,7 @@ describe('ThreadChatInput', () => {
       expect.anything(),
       'ask',
       'thread-local draft',
+      undefined,
     );
   });
 });

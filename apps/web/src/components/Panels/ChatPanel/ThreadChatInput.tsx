@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { X } from 'lucide-react';
+import { CornerDownRight, X } from 'lucide-react';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,6 +10,7 @@ import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   createAgentTurnUserMessage,
   resumeAgentTurnQueue,
+  steerAgentTurn,
 } from '@/hooks/agentTurnController';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
@@ -27,7 +28,12 @@ interface ThreadChatInputProps extends Omit<
   'value' | 'onChange' | 'onSubmit'
 > {
   children?: ReactNode;
-  onSubmit: (event: React.FormEvent, mode: AgentMode, draft: string) => void;
+  onSubmit: (
+    event: React.FormEvent,
+    mode: AgentMode,
+    draft: string,
+    steer?: boolean,
+  ) => void;
   /** The thread is not ready to send yet; submissions join the queue. */
   deferSubmission?: boolean;
 }
@@ -72,6 +78,9 @@ export function ThreadChatInput({
     (state) => state.threadsById[threadId]?.queuePaused ?? false,
   );
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
+  const promoteQueuedTurnToSteer = useChatStore(
+    (state) => state.promoteQueuedTurnToSteer,
+  );
   const draft = useChatStore((state) => selectThreadDraft(state, threadId));
   const setDraft = useChatStore((state) => state.setDraft);
   const handleChange = useCallback(
@@ -79,8 +88,8 @@ export function ThreadChatInput({
     [setDraft, threadId],
   );
   const handleSubmit = useCallback(
-    (event: React.FormEvent, mode: AgentMode) => {
-      onSubmit(event, mode, draft);
+    (event: React.FormEvent, mode: AgentMode, steer?: boolean) => {
+      onSubmit(event, mode, draft, steer);
     },
     [draft, onSubmit],
   );
@@ -128,6 +137,24 @@ export function ThreadChatInput({
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
                   <div className="pointer-events-none absolute -top-2 -right-2 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                    {props.isStreaming ? (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        shape="pill"
+                        className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default mr-1 focus-visible:ring-1"
+                        title={t('chat.steerQueuedTurn')}
+                        disabled={turn.status !== 'pending'}
+                        onClick={() => {
+                          promoteQueuedTurnToSteer(threadId, turn.id);
+                          steerAgentTurn(session);
+                          props.onCommit?.();
+                        }}
+                      >
+                        <CornerDownRight aria-hidden="true" />
+                      </Button>
+                    ) : null}
                     <Button
                       variant="ghost"
                       size="sm"
