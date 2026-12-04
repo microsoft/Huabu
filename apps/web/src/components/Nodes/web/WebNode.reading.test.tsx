@@ -217,9 +217,10 @@ describe('WebNode reading presentation', () => {
         canvasId: 'canvas-1',
         nodeId: 'web-1',
         src: 'art_page.html',
-        // The node's content box: its size less the layout border.
-        width: 798,
-        height: 498,
+        // The node's own size: a stored page has no layout border, so what
+        // it is drawn at is what it is shown at.
+        width: 800,
+        height: 500,
       }),
     );
 

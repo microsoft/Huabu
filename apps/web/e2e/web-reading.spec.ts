@@ -330,6 +330,82 @@ test("drawing a still image fetches none of the page's resources", async ({
   expect(fetched).toEqual([]);
 });
 
+test("a stored page's viewport is the node's size, border included", async ({
+  page,
+}) => {
+  // A page made for 1080px, in a node of 1080px, as an Agent creates it.
+  await page.route('**/api/web/preview**', (route) =>
+    route.fulfill({ json: { label: 'Board', summary: 'A board' } }),
+  );
+  await page.route('**/api/web/page**', (route) =>
+    route.fulfill({
+      json: { kind: 'html', src: '/api/canvas/fixture/artifact/fixed.html' },
+    }),
+  );
+  await page.route('**/artifact/fixed.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><style>*{box-sizing:border-box;margin:0}body{width:1080px;height:600px;background:#fff7e6}</style><body><h1>Board</h1></body>',
+    }),
+  );
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'web',
+              data: { label: 'Board', src: 'fixed.html' },
+              position: { x: 100, y: 100 },
+              size: { width: 1080, height: 600 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await setViewport(page, 1);
+  const node = page.locator('.react-flow__node-web');
+  const frame = node.locator('[data-web-reading] iframe');
+  await expect(frame).toHaveCount(1);
+  const nodeBox = await node.boundingBox();
+  const frameBox = await frame.boundingBox();
+  if (!nodeBox || !frameBox) throw new Error('Missing boxes');
+  // The page is given the whole node, so it has nothing to scroll.
+  expect(Math.round(frameBox.width)).toBe(Math.round(nodeBox.width));
+  expect(Math.round(frameBox.height)).toBe(Math.round(nodeBox.height));
+  expect(Math.round(frameBox.width)).toBe(1080);
+  // The boundary is still there, painted above the page.
+  const border = node.locator('[data-node-media-border]');
+  await expect(border).toHaveCount(1);
+  await expect(border).toHaveCSS('border-top-width', '1px');
+  const above = await border.evaluate((element) => {
+    const overlay = element.getBoundingClientRect();
+    const frameElement = element.parentElement?.querySelector('iframe');
+    return {
+      overlayWidth: Math.round(overlay.width),
+      frameWidth: Math.round(frameElement?.getBoundingClientRect().width ?? 0),
+      overlayAfterFrame:
+        !!frameElement &&
+        !!(
+          frameElement.compareDocumentPosition(element) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+        ),
+    };
+  });
+  expect(above).toEqual({
+    overlayWidth: 1080,
+    frameWidth: 1080,
+    overlayAfterFrame: true,
+  });
+});
+
 test('resizing a selected stored page follows the pointer across its frame', async ({
   page,
 }) => {
