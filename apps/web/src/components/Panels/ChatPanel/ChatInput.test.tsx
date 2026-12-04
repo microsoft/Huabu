@@ -216,6 +216,30 @@ describe('ChatInput', () => {
     expect(onSubmit).toHaveBeenCalledTimes(2);
   });
 
+  it('steers with Cmd/Ctrl+Enter only while a turn is running', () => {
+    const { onSubmit } = renderQuotedInput('Change course', true, false, true);
+    const textarea = container?.querySelector('textarea');
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        textarea?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        );
+      });
+    press({});
+    press({ metaKey: true });
+    press({ ctrlKey: true });
+    expect(onSubmit.mock.calls.map((call) => call[2])).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
+
   it.each(['', '   '])('does not queue an empty draft %j', (value) => {
     const { onSubmit } = renderQuotedInput(value, true, false, true);
     const queueButton = container?.querySelector<HTMLButtonElement>(

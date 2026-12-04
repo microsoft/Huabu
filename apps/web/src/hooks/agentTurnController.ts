@@ -381,6 +381,7 @@ export function resetAgentTurnAcceptanceObserversForTests(): void {
   latestAcceptanceSeqByThread.clear();
   hiddenInkIntentToolCalls.clear();
   queueHolds.clear();
+  steeringThreads.clear();
 }
 
 export function registerAcpSessionMetaSink(
@@ -1742,9 +1743,26 @@ function removeThreadMessage(threadId: string, messageId: string): void {
   );
 }
 
-export function stopAgentTurn(session: ChatSession): void {
+/**
+ * Threads whose running turn is being interrupted to make room for a steer.
+ * Unlike an explicit Stop, this interruption keeps the queue running: the
+ * steer is its head and goes out the moment the thread is free.
+ */
+const steeringThreads = new Set<string>();
+
+/** Interrupt the running turn so the queue head, the steer, can go next. */
+export function steerAgentTurn(session: ChatSession): void {
+  steeringThreads.add(session.threadId);
+  useChatStore.getState().setQueuePaused(session.threadId, false);
+  stopAgentTurn(session, { steer: true });
+}
+
+export function stopAgentTurn(
+  session: ChatSession,
+  options: { steer?: boolean } = {},
+): void {
   const { threadId, ownerCanvasId, conversationView } = session;
-  useChatStore.getState().setQueuePaused(threadId, true);
+  if (!options.steer) useChatStore.getState().setQueuePaused(threadId, true);
   const { addMessage, updateMessage, setThreadLoading } =
     useChatStore.getState();
   // Stop this session's thread. Keep the local subscription and claim alive
@@ -1774,7 +1792,11 @@ export function stopAgentTurn(session: ChatSession): void {
         activeTurnRequests.get(key) ?? turnAcceptanceSinks.get(key)?.requestId;
       if (requestId !== currentRequestId) return;
       const reconciled = !!requestId && response.request?.id === requestId;
-      if (!response.stopped && !reconciled) return;
+      if (!response.stopped && !reconciled) {
+        // Nothing was running any more: the steer is an ordinary next turn.
+        steeringThreads.delete(threadId);
+        return;
+      }
       if (response.acceptance) {
         observeAgentTurnAcceptance(scopedCanvasId, response.acceptance);
       } else if (reconciled && response.request?.accepted && sink) {
@@ -1858,6 +1880,8 @@ function agentTurnFailed(result: AgentTurnResult): boolean {
 
 /** Keep the rest of the queue back once a turn is known to have failed. */
 export function pauseAgentTurnQueueAfterFailure(threadId: string): void {
+  // The turn ended because a steer interrupted it, not because it failed.
+  if (steeringThreads.has(threadId)) return;
   const chat = useChatStore.getState();
   if (selectThreadQueuedTurns(chat, threadId).length) {
     chat.setQueuePaused(threadId, true);
@@ -1967,6 +1991,7 @@ async function drainAgentTurnQueue(
         continue;
       }
       chat.setQueuedTurnStatus(threadId, next.id, 'sending');
+      if (next.steer) steeringThreads.delete(threadId);
       const reject = () => {
         const current = useChatStore.getState();
         current.setQueuedTurnStatus(threadId, next.id, 'pending');
@@ -2012,6 +2037,8 @@ async function drainAgentTurnQueue(
           useChatStore.getState().removeQueuedTurn(threadId, next.id);
         }
         if (result.status === 'stopped') {
+          // A steer interrupted this turn on purpose; the queue carries on.
+          if (steeringThreads.has(threadId)) continue;
           useChatStore.getState().setQueuePaused(threadId, true);
           return;
         }

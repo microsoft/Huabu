@@ -32,7 +32,11 @@ import type { AgentMode, AvailableCommand, QuotedComment } from '@huabu/shared';
 export interface ChatInputProps {
   value: string;
   onChange: (value: string) => void;
-  onSubmit: (e: React.FormEvent, mode: AgentMode) => void;
+  /**
+   * `steer` is set by Cmd/Ctrl+Enter: while a turn runs, interrupt it and send
+   * this message next instead of queueing it behind.
+   */
+  onSubmit: (e: React.FormEvent, mode: AgentMode, steer?: boolean) => void;
   /** Reports a persistent composer mutation to the owning preview surface. */
   onCommit?: () => void;
   onStop: () => void;
@@ -365,7 +369,7 @@ export const ChatInput = ({
 
     e.preventDefault();
     historyIndexRef.current = -1;
-    onSubmit(e, mode);
+    onSubmit(e, mode, (e.metaKey || e.ctrlKey) && isStreaming);
   };
 
   // Handle form submission

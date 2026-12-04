@@ -57,6 +57,8 @@ export interface QueuedAgentTurn {
   status: 'pending' | 'sending';
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
+  /** Sent as a steer: it jumped the queue and interrupted the running turn. */
+  steer?: boolean;
 }
 
 export interface ChatThreadState {
@@ -291,8 +293,14 @@ export interface ChatState {
   /** Mark / unmark a thread as having an active streaming run. */
   setThreadLoading: (threadId: string, loading: boolean) => void;
   setThreadPreparing: (threadId: string, preparing: boolean) => void;
-  enqueueTurn: (threadId: string, turn: QueuedAgentTurn) => void;
+  enqueueTurn: (
+    threadId: string,
+    turn: QueuedAgentTurn,
+    options?: { front?: boolean },
+  ) => void;
   removeQueuedTurn: (threadId: string, id: string) => void;
+  /** Move a pending queued turn to the head and mark it as a steer. */
+  promoteQueuedTurnToSteer: (threadId: string, id: string) => void;
   setQueuedTurnStatus: (
     threadId: string,
     id: string,
@@ -905,12 +913,13 @@ export const useChatStore = create<ChatState>()(
             : patchThread(state, threadId, { isPreparing: preparing }),
         ),
 
-      enqueueTurn: (threadId, turn) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            queuedTurns: [...threadOf(state, threadId).queuedTurns, turn],
-          }),
-        ),
+      enqueueTurn: (threadId, turn, options) =>
+        set((state) => {
+          const queued = threadOf(state, threadId).queuedTurns;
+          return patchThread(state, threadId, {
+            queuedTurns: options?.front ? [turn, ...queued] : [...queued, turn],
+          });
+        }),
 
       removeQueuedTurn: (threadId, id) =>
         set((state) =>
@@ -920,6 +929,19 @@ export const useChatStore = create<ChatState>()(
             ),
           }),
         ),
+
+      promoteQueuedTurnToSteer: (threadId, id) =>
+        set((state) => {
+          const queued = threadOf(state, threadId).queuedTurns;
+          const turn = queued.find((item) => item.id === id);
+          if (!turn || turn.status !== 'pending') return state;
+          return patchThread(state, threadId, {
+            queuedTurns: [
+              { ...turn, steer: true },
+              ...queued.filter((item) => item.id !== id),
+            ],
+          });
+        }),
 
       setQueuedTurnStatus: (threadId, id, status) =>
         set((state) =>

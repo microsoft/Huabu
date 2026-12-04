@@ -358,6 +358,75 @@ describe('queued composer turns', () => {
     },
   );
 
+  it('steers: interrupts the running turn, sends the steer next and keeps the queue running', async () => {
+    mocks.stream.mockImplementation(
+      async (
+        content,
+        threadId,
+        _mode,
+        callbacks: AgentStreamCallbacks,
+        options: { signal: AbortSignal },
+      ) => {
+        if (content === 'First') {
+          callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+          await new Promise<void>((resolve) =>
+            options.signal.addEventListener('abort', () => resolve(), {
+              once: true,
+            }),
+          );
+          callbacks.onComplete();
+          return;
+        }
+        finish(callbacks, threadId);
+      },
+    );
+    mocks.stop.mockResolvedValueOnce({
+      stopped: true,
+      acceptance: { threadId: session.threadId, turnStartSeq: 10 },
+    });
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledOnce());
+    await enqueue('Queued');
+    await act(async () => {
+      await hook.startStream('Steer', 'operate', undefined, { steer: true });
+    });
+    await act(async () => {
+      await running;
+    });
+    await waitForQueue();
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    // The steer jumped ahead of the message queued before it.
+    expect(mocks.stream.mock.calls.map(([content]) => content)).toEqual([
+      'First',
+      'Steer',
+      'Queued',
+    ]);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(false);
+  });
+
+  it('treats a steer as an ordinary queued turn when nothing is running', async () => {
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'earlier',
+      status: 'pending',
+      prepared: request(),
+    });
+    useChatStore.getState().setQueuePaused(session.threadId, true);
+    await act(async () => {
+      await hook.startStream('Steer', 'operate', undefined, { steer: true });
+    });
+    expect(mocks.stop).not.toHaveBeenCalled();
+    expect(
+      useChatStore
+        .getState()
+        .threadsById[session.threadId].queuedTurns.map((turn) => turn.steer),
+    ).toEqual([undefined, undefined]);
+  });
+
   it('sends the queued turn after the connection to an accepted turn is lost', async () => {
     {
       const gate = deferred();

@@ -846,12 +846,18 @@ export const ChatPanel = ({
     [holdQueue, threadId, ownerCanvasId],
   );
   const handleSubmit = useCallback(
-    async (e: React.FormEvent, agentMode: AgentMode, draft: string) => {
+    async (
+      e: React.FormEvent,
+      agentMode: AgentMode,
+      draft: string,
+      steer?: boolean,
+    ) => {
       e.preventDefault();
       if (!ownerScopeReady) return;
       const options: AgentSubmitOptions = {
         notReady,
         settingsPending: builtinThreadSettings.saving,
+        ...(steer ? { steer: true } : {}),
       };
       // Strip leading `/<id>` tokens that match a known slash command
       // and forward them as `invokedSkills`. Skill invocation is gated
