@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spyOnAssignedStyle } from '@/__tests__/spyOnAssignedStyle';
 
 import { nodeAccentToken } from './design/nodeAccentPolicy';
-import { nodeBoundaryForAccent } from './design/nodeBoundary';
+import {
+  nodeBoundaryForAccent,
+  nodeBoundaryOverlays,
+  nodeLayoutBorderInset,
+} from './design/nodeBoundary';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
 import { NodeWrapper } from './NodeWrapper';
 
@@ -346,6 +350,52 @@ describe('NodeWrapper radius contract', () => {
       }
     },
   );
+
+  it("paints a stored page's boundary above it, so the node is the page's viewport", () => {
+    for (const src of ['artifact-board.html', 'data:text/html,<p>Hi</p>']) {
+      const { shell, content } = render({
+        type: 'web',
+        data: { type: 'web', src },
+      });
+      const border = shell.querySelector<HTMLElement>(
+        '[data-node-media-border]',
+      );
+      // No layout border: a page made for the node's width is not given
+      // less, which would show as a scrollbar for the difference.
+      expect(shell.style.borderWidth).toBe('0px');
+      expect(border?.parentElement).toBe(shell);
+      expect(border?.style.borderWidth).toBe('1px');
+      expect(border?.hasAttribute('data-node-image-border')).toBe(false);
+      expect(content.style.borderRadius).toBe(shell.style.borderRadius);
+      // The colour is the Note boundary's, whatever the accent.
+      expect(nodeBoundaryOverlays('web', { src })).toBe(true);
+      expect(nodeLayoutBorderInset('web', { src })).toBe(0);
+    }
+  });
+
+  it('keeps the layout border for a remote site, a missing source and other pages', () => {
+    for (const data of [
+      { type: 'web', src: 'https://example.com/page' },
+      { type: 'web', src: 'HTTP://example.com/' },
+      { type: 'web', src: '' },
+    ]) {
+      const { shell } = render({
+        type: 'web',
+        data: data as ComponentProps<typeof NodeWrapper>['data'],
+      });
+      expect(shell.style.borderWidth).toBe('1px');
+      expect(shell.querySelector('[data-node-media-border]')).toBeNull();
+      expect(nodeBoundaryOverlays('web', data)).toBe(false);
+      expect(nodeLayoutBorderInset('web', data)).toBe(1);
+    }
+    // A PDF's source is a file key as well, and is left as it was.
+    const { shell } = render({
+      type: 'pdf',
+      data: { type: 'pdf', src: 'paper.pdf' },
+    });
+    expect(shell.style.borderWidth).toBe('1px');
+    expect(nodeBoundaryOverlays('pdf', { src: 'paper.pdf' })).toBe(false);
+  });
 
   it.each([
     'image',

@@ -486,7 +486,7 @@ export const NodeConnectionHandles = memo(
     const borderInset =
       node?.type === 'frame'
         ? FRAME_DESIGN_CONFIG.appearance.borderWidth
-        : nodeLayoutBorderInset(node?.type);
+        : nodeLayoutBorderInset(node?.type, node?.data);
     const borderLeft = renderedGeometry?.borderLeft ?? borderInset;
     const borderTop = renderedGeometry?.borderTop ?? borderInset;
     // Only the pinned *side* matters here, and only when the pending

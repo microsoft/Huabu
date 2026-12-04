@@ -53,6 +53,7 @@ import { nodeAccentToken } from './design/nodeAccentPolicy';
 import {
   NODE_BORDER_WIDTH,
   nodeBoundaryForAccent,
+  nodeBoundaryOverlays,
   nodeLayoutBorderInset,
 } from './design/nodeBoundary';
 import { nodeMetricsForSize } from './design/nodeDesign';
@@ -687,9 +688,10 @@ export const NodeWrapper = memo(
       type !== 'frame' && accent ? getAccentTokens(accent) : null;
     const shellRadius =
       borderRadius ?? nodeMetricsForSize(nodeWidth, nodeHeight).radius;
-    const hasMediaBorderOverlay = type === 'image' || type === 'video';
-    // Media borders overlay the content; Sketch has no layout border.
-    const borderInset = nodeLayoutBorderInset(type);
+    // Media and stored pages paint the border above the content; Sketch has
+    // no layout border.
+    const hasMediaBorderOverlay = nodeBoundaryOverlays(type, data);
+    const borderInset = nodeLayoutBorderInset(type, data);
     const innerRadius = Math.max(0, shellRadius - borderInset);
     // Accent controls colour only. Editing and dragging can elevate cards;
     // hover and selection are painted by the Canvas HUD without layout changes.
