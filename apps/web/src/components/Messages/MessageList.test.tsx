@@ -693,6 +693,54 @@ describe('manual virtual chat', () => {
     expect(marked()).toEqual(['turn-1:0']);
   });
 
+  it('stops reading back for a turn once the reader takes the view', () => {
+    const load = vi.fn();
+    const loaded: ChatMessage[] = [
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
+    ];
+    render({
+      messages: loaded,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(load).toHaveBeenCalled();
+
+    // The reader scrolls up by hand; the page then arrives.
+    act(() =>
+      container
+        .querySelector('[data-chat-thread-root]')
+        ?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+    );
+    virtual.jump.mockClear();
+    load.mockClear();
+    render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+        ...loaded,
+      ],
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).not.toHaveBeenCalledWith(
+      expect.objectContaining({ align: 'start' }),
+    );
+    expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
+  });
+
   it('lets a later request replace one still reading back', () => {
     const load = vi.fn();
     const loaded: ChatMessage[] = [

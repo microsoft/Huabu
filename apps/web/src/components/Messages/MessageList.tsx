@@ -424,6 +424,9 @@ function VirtualMessageList({
   }, [correctAnchor, saveAnchor, scroller, reportLatestVisible]);
 
   const takeControl = useCallback(() => {
+    // A turn still being read back for is no longer wanted once the reader
+    // has the view: it would take it back when its page arrived.
+    setSoughtTurn(undefined);
     fillingLatest.current = false;
     following.current = false;
     lastScrollTop.current = scroller?.scrollTop ?? 0;

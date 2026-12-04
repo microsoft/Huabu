@@ -52,6 +52,7 @@ import {
 } from './agenetes/conversation-stores.js';
 import { agenetes } from './agenetes/drivers.js';
 import { createChatSubmission } from './agenetes/handle.js';
+import { buildHuabuPiWorkloadSpec } from './agenetes/pi-driver.js';
 import { agentThreadService } from './agent-thread.service.js';
 import { executeOnServer } from '../canvas/canvas-executor.js';
 import { createSpace, space } from '../storage/index.js';
@@ -155,6 +156,63 @@ async function createdSources(canvasId: string) {
   return nodes
     .filter((node) => node.type !== 'question')
     .map((node) => readAgentSources(node.data as Record<string, unknown>));
+}
+
+/**
+ * Run one turn the script holds open: it is recorded as begun, the Agent
+ * speaks, and it stays open until `end` is called, which folds it.
+ */
+async function holdTurn(options: {
+  canvasId: string;
+  threadId: string;
+  requestId: string;
+  seq: number;
+}) {
+  const { canvasId, threadId, requestId, seq } = options;
+  const namespace = canvasAcpNamespace(canvasId);
+  const submission = createChatSubmission({ ...ENVELOPE, requestId });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  mocks.runAgent.mockReset().mockImplementation(async function* (run: {
+    onTurnStarted?: () => void;
+  }) {
+    await conversationEventLogStore.appendTurnStart(
+      namespace,
+      threadId,
+      submission,
+    );
+    run.onTurnStarted?.();
+    yield { type: 'text_delta', data: { content: 'Working on it' } };
+    await gate;
+    yield { type: 'done', data: { message: 'Done' } };
+    return [];
+  });
+  const invocation = await agentThreadService.invoke({
+    threadId,
+    canvasId,
+    requestId,
+    content: 'Write a note',
+    mode: 'ask',
+    envelope: ENVELOPE,
+    logger,
+  });
+  const drained = (async () => {
+    for await (const _event of invocation.events) {
+      // Run the turn to its end.
+    }
+  })();
+  await invocation.acceptance;
+  return {
+    async end() {
+      release();
+      await drained;
+      await conversationTurnStore.append(namespace, threadId, {
+        turn: { request: submission, transcript: [] },
+        seqStart: seq,
+        seqEnd: seq,
+      });
+    },
+  };
 }
 
 describe('the turn an Agent write names', () => {
@@ -354,6 +412,78 @@ describe('the turn an Agent write names', () => {
       await drained;
     } finally {
       begin();
+      await agenetes.close(threadId);
+      await mounted.close();
+    }
+  });
+
+  it('is read again by the next write when a read failed, and again for each run', async () => {
+    const { mounted, canvasId, threadId } = await mountSpace();
+    const read = vi.spyOn(agenetes, 'historyPage');
+    const write = (label: string) =>
+      executeOnServer({
+        canvasId,
+        commands: [createNote(label)],
+        originator: { source: 'agent', threadId },
+        publish: false,
+      });
+    try {
+      const first = await holdTurn({
+        canvasId,
+        threadId,
+        requestId: 'request-one',
+        seq: 1,
+      });
+      read.mockClear();
+      read.mockRejectedValueOnce(new Error('History unavailable'));
+      // The read fails: that write names no turn and is not refused; the
+      // run's next write reads again and names it.
+      await write('Unread');
+      await write('Read');
+      await write('Cached');
+      expect(read).toHaveBeenCalledTimes(2);
+      await first.end();
+
+      // A conversation that has history has its execution record, which the
+      // real runtime writes with the first turn.
+      await agenetes.create(
+        buildHuabuPiWorkloadSpec({
+          kind: 'internal',
+          workloadType: 'Deployment',
+          threadId,
+          namespace: canvasAcpNamespace(canvasId),
+          canvasId,
+          systemPrompt: 'Test',
+          toolNames: [],
+          initialMessages: [],
+          maxIterations: 1,
+          toolExecution: 'sequential',
+        }),
+      );
+
+      // The next run is a new turn under its own id, read afresh.
+      const second = await holdTurn({
+        canvasId,
+        threadId,
+        requestId: 'request-two',
+        seq: 2,
+      });
+      read.mockClear();
+      await write('Next');
+      await write('Next again');
+      expect(read).toHaveBeenCalledTimes(1);
+      await second.end();
+
+      const [unread, again, cached, next] = (
+        await createdSources(canvasId)
+      ).map((sources) => sources[0]?.turn);
+      expect(unread).toBeUndefined();
+      expect(again).toBeDefined();
+      expect(cached).toBe(again);
+      expect(next).toBeDefined();
+      expect(next).not.toBe(again);
+    } finally {
+      read.mockRestore();
       await agenetes.close(threadId);
       await mounted.close();
     }
