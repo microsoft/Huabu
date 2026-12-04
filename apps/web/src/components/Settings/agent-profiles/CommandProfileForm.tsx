@@ -5,6 +5,12 @@ import { CircleAlert, Copy } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import {
+  AGENT_DESCRIPTION_MAX_LENGTH,
+  readAgentDescription,
+  withAgentDescription,
+} from '@huabu/shared';
+
 import { ApiError } from '@/api/_client';
 import { createAcpProfile, updateAcpProfile } from '@/api/acp';
 import { Button } from '@/components/Common/Button';
@@ -86,6 +92,7 @@ export function CommandProfileForm({
   const { t } = useTranslation();
   const commandId = useId();
   const cwdId = useId();
+  const descriptionId = useId();
   const displayNameId = useId();
   const cliId = editing
     ? editing.launch.kind === 'acp-harness'
@@ -93,6 +100,9 @@ export function CommandProfileForm({
       : 'custom'
     : (initialCliId ?? '');
   const [displayName, setDisplayName] = useState(editing?.alias ?? '');
+  const [description, setDescription] = useState(
+    () => readAgentDescription(editing?.customData) ?? '',
+  );
   const [cwd, setCwd] = useState(editing?.workingDirPath ?? '');
   const [command, setCommand] = useState(
     editing?.launch.kind === 'acp-command' ? editing.launch.command : '',
@@ -210,7 +220,10 @@ export function CommandProfileForm({
         await updateAcpProfile(editing.id, {
           expectedRevision: editing.revision ?? 0,
           alias: displayName.trim() || editing.alias,
-          customData: withAgentIcon(editing.customData, icon),
+          customData: withAgentDescription(
+            withAgentIcon(editing.customData, icon),
+            description,
+          ),
           ...(cwdChanged ? { workingDirPath: cwd.trim() } : {}),
           ...(launchChanged ? { launch } : {}),
         });
@@ -221,7 +234,10 @@ export function CommandProfileForm({
           workingDirPath: cwd.trim(),
           launch,
           metadata: { cliId },
-          customData: withAgentIcon(undefined, icon),
+          customData: withAgentDescription(
+            withAgentIcon(undefined, icon),
+            description,
+          ),
         });
       }
       toast(
@@ -379,6 +395,29 @@ export function CommandProfileForm({
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
                 placeholder={defaultName}
+                disabled={fieldsDisabled}
+                className="w-full"
+              />
+            </SettingControl>
+          </SettingRow>
+          <SettingRow
+            labelFor={descriptionId}
+            title={
+              <SettingLabel optional>
+                {t('settings.agentDescription')}
+              </SettingLabel>
+            }
+            description={t('settings.agentDescriptionHint')}
+          >
+            <SettingControl>
+              <TextInput
+                size="field"
+                id={descriptionId}
+                aria-label={t('settings.agentDescription')}
+                value={description}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder={t('settings.agentDescriptionPlaceholder')}
+                maxLength={AGENT_DESCRIPTION_MAX_LENGTH}
                 disabled={fieldsDisabled}
                 className="w-full"
               />

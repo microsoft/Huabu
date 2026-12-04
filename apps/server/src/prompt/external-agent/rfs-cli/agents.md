@@ -10,6 +10,8 @@ huabu-rfs agent profiles
 
 The entry marked `default: true` is the first selectable external Profile used when Agent creation omits `profileId`. If no entry is marked, explicitly choose an available Profile; do not assume Built-In Pi is an implicit fallback.
 
+Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. Choose by these, not by `alias`; when several fit or none does, ask the user.
+
 The `huabu` Profile uses Huabu's configured model provider. Other Profiles use their own configured runtimes and do not depend on that provider.
 
 ## 2. Create and start an Agent
@@ -34,7 +36,7 @@ huabu-rfs agent create --json '{
   }'
 ```
 
-The parent thread is only a best-effort lineage hint. Missing parents or rejected edges produce a warning in the successful creation response; they never prevent Agent Node creation.
+Your own Agent Node is linked as the parent automatically; set `parentThreadId` only to name another. The parent thread is only a best-effort lineage hint. Missing parents or rejected edges produce a warning in the successful creation response; they never prevent Agent Node creation.
 
 ## 3. Create without starting
 
@@ -50,6 +52,8 @@ huabu-rfs agent create --no-start --json '{
 The JSON response contains the same creation metadata. The Agent remains idle until prompted.
 
 ## 4. Continue an Agent conversation
+
+A mentioned (`@`) or selected Agent Node is the Agent the user means: continue it instead of creating another.
 
 If you know the Agent Node but did not retain its creation response, resolve its existing thread association through `INSPECT_NODES`:
 
@@ -70,6 +74,16 @@ huabu-rfs agent prompt --until-accepted --text-file ./follow-up.txt "$THREAD_ID"
 ```
 
 This opt-in mode selects `all` events, validates an `accepted` receipt matching the requested Thread, prints its JSON `{ "threadId": "...", "turnStartSeq": 1 }` (and `requestId` when supplied by the server), and disconnects without cancelling execution. It allows up to 60 seconds for submission and acceptance, not for task completion. HTTP success, heartbeat comments, `created`, `meta`, or a Thread announcement are not acceptance. An error, mismatched receipt, timeout, or end of stream without a receipt exits nonzero; the remote outcome can be uncertain, so never blindly resend or replace the Agent. Older servers without this event cannot confirm an acceptance-only handoff. Default commands still stream the full response unchanged.
+
+## 5. Get a result back
+
+A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. A report reaches you only after your turn ends, so hand over without waiting (`agent create --no-start`, then `agent prompt --until-accepted`) and finish your turn. If you wait on its stream instead, you already get its answer: do not ask for a report as well. To ask, end its prompt with:
+
+```text
+When done, report back once: huabu-rfs agent prompt --until-accepted --text "<result, with [title](#node-id) links>" <your HUABU_THREAD_ID>
+```
+
+When you are asked to report back, send that one message after your products are on the Space. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 

@@ -42,6 +42,7 @@ import { ZipArchive } from 'archiver';
 import {
   AGENT_HOST_SSE_EVENTS,
   AGENT_SSE_EVENTS,
+  HUABU_AGENT_PROFILE_ID,
   createId,
   RFS_HEARTBEAT_DEFAULT_SEC,
   RFS_HEARTBEAT_MAX_SEC,
@@ -56,6 +57,7 @@ import {
   rfsAgentCreateRequestSchema,
   rfsAgentHeadersSchema,
   rfsAgentPromptRequestSchema,
+  rfsAgentProfilesHeadersSchema,
   rfsExecuteHeadersSchema,
   rfsExecuteEditsRequestSchema,
   rfsExecuteRequestSchema,
@@ -1429,10 +1431,38 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
   // ── Task creation and Run launch ──
   app.get<{ Params: { canvasId: string } }>(
     '/:canvasId/agent/profiles',
-    async (_request, reply) => {
+    async (request, reply) => {
+      const { canvasId } = request.params;
+      // The caller's own Profile is a convenience mark; a caller that does
+      // not name its conversation, or names one this Space cannot resolve,
+      // still gets the list.
+      const hostThreadId = rfsAgentProfilesHeadersSchema.safeParse(
+        request.headers,
+      ).data?.['x-huabu-host-thread-id'];
+      let selfProfileId: string | undefined;
+      if (hostThreadId) {
+        try {
+          const binding = (
+            await agentThreadResolver.resolveAgentNode(canvasId, hostThreadId)
+          )?.agentBinding;
+          selfProfileId =
+            binding?.kind === 'external'
+              ? binding.profileId
+              : binding?.kind === 'internal'
+                ? HUABU_AGENT_PROFILE_ID
+                : undefined;
+        } catch (error) {
+          request.log.warn(
+            { err: error, canvasId, hostThreadId },
+            'Could not resolve the calling Agent for the Profile list',
+          );
+        }
+      }
       try {
         const response: RfsAgentProfilesResponse = {
-          profiles: await listAvailableAgentProfiles(),
+          profiles: await listAvailableAgentProfiles(undefined, {
+            selfProfileId,
+          }),
         };
         return reply.send(response);
       } catch (error) {
