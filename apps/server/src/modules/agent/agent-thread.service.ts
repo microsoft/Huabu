@@ -1072,8 +1072,10 @@ export class AgentThreadService {
   ): Promise<string | undefined> {
     const active = this.currentInvocation(threadId, canvasId);
     if (!active || active.canvasId !== canvasId) return undefined;
-    active.sourceTurn ??= active.turnStarted.then(async ({ started }) => {
-      if (!started) return undefined;
+    // A write that arrives before the turn has begun belongs to no turn, and
+    // must not wait for one that may never begin.
+    if (!active.turnStartState?.started) return undefined;
+    active.sourceTurn ??= (async () => {
       const page = await agenetes.historyPage(
         canvasAcpNamespace(canvasId),
         threadId,
@@ -1081,7 +1083,7 @@ export class AgentThreadService {
       );
       const latest = page.groups[page.groups.length - 1];
       return latest?.isActive ? latest.id : undefined;
-    });
+    })();
     try {
       return await active.sourceTurn;
     } catch (error) {
