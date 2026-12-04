@@ -1325,6 +1325,30 @@ export class InteractiveViewService {
           );
         }
 
+        if (
+          parsed.data.connectFromNodeIds &&
+          parsed.data.connectFromNodeIds.length > 0
+        ) {
+          const canvas = await space(canvasId).read();
+          if (!canvas) {
+            throw new InteractiveViewServiceError(
+              'canvas_not_found',
+              `Canvas ${canvasId} does not exist`,
+            );
+          }
+          const existingIds = new Set(
+            (canvas.state.nodes as StoredNode[]).map((node) => node.id),
+          );
+          for (const sourceId of parsed.data.connectFromNodeIds) {
+            if (!existingIds.has(sourceId)) {
+              throw new InteractiveViewServiceError(
+                'node_not_found',
+                `Node "${sourceId}" does not exist in this Space`,
+              );
+            }
+          }
+        }
+
         let parentNodeId: CanvasNodeId | undefined;
         if (parsed.data.parentThreadId) {
           try {
@@ -1449,6 +1473,19 @@ export class InteractiveViewService {
                 },
               },
             ],
+          });
+        }
+        if (
+          parsed.data.connectFromNodeIds &&
+          parsed.data.connectFromNodeIds.length > 0
+        ) {
+          const uniqueSources = [...new Set(parsed.data.connectFromNodeIds)];
+          postCreateCommands.push({
+            type: 'CONNECT_NODES',
+            edges: uniqueSources.map((sourceId) => ({
+              source: sourceId as CanvasNodeId,
+              target: created.nodeId,
+            })),
           });
         }
         if (postCreateCommands.length > 0) {

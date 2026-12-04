@@ -45,9 +45,13 @@ export type NavigationOpenNodeActionInput = z.infer<
 
 export const navigationOpenThreadActionInputSchema = z
   .object({
-    threadId: z.string().min(1),
+    threadId: z.string().min(1).optional(),
+    nodeId: z.string().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .refine((val) => Boolean(val.threadId || val.nodeId), {
+    message: 'navigation.open-thread requires threadId or nodeId',
+  });
 export type NavigationOpenThreadActionInput = z.infer<
   typeof navigationOpenThreadActionInputSchema
 >;
@@ -119,6 +123,10 @@ export const agentCreateActionInputSchema = z
       .min(1)
       .max(200)
       .regex(/^[a-zA-Z0-9_-]+$/)
+      .optional(),
+    connectFromNodeIds: z
+      .array(z.string().trim().min(1).max(200))
+      .max(50)
       .optional(),
     workingDirPath: z.string().optional(),
     additionalInitialPreamble: z.string().optional(),

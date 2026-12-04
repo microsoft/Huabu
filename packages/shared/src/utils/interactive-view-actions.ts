@@ -91,11 +91,7 @@ export const VIEW_ACTION_METADATA: Record<
   'agent.create': {
     executionLayer: 'server',
     requiredSpaceAccess: 'write',
-    grantOnlyKeys: [
-      'workingDirPath',
-      'additionalInitialPreamble',
-      'allowedProfileIds',
-    ],
+    grantOnlyKeys: ['additionalInitialPreamble', 'allowedProfileIds'],
   },
 };
 
@@ -109,7 +105,7 @@ function isPlainObject(
  * Generic partial-application rule for Interactive View action execution:
  *
  * 1. Strips any `grantOnlyKeys` from runtime HTML input so untrusted markup can
- *    never supply host-only fields (such as `workingDirPath`).
+ *    never widen scope constraints (such as `allowedProfileIds` or `nodeTypes`).
  * 2. Overlays `grantParams` on top so any field preset in the View's action
  *    grant unconditionally overrides/locks runtime HTML input.
  */
@@ -293,7 +289,11 @@ const NODE_ID_PARAM_KEYS = new Set([
   'parentId',
   'parentNodeId',
 ]);
-const NODE_ID_ARRAY_PARAM_KEYS = new Set(['ids', 'nodeIds']);
+const NODE_ID_ARRAY_PARAM_KEYS = new Set([
+  'ids',
+  'nodeIds',
+  'connectFromNodeIds',
+]);
 const NESTED_NODE_ID_PARAM_KEYS = new Set(['nearNode', 'connectedTo']);
 const THREAD_ID_PARAM_KEYS = new Set(['threadId', 'parentThreadId']);
 const THREAD_ID_ARRAY_PARAM_KEYS = new Set(['threadIds']);

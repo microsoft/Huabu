@@ -99,10 +99,10 @@ Available action kinds (`interactiveView.actions[]`):
 - `space.read-node`: reads one Node in this Space (`{ nodeId, includeHistory?, historyLimit? }`), returning Data JSON, Note/Text Markdown, media `src`, or Question/Agent `threadId` + conversation `history`.
 - `agent.list-profiles`: lists selectable external Agent Profiles (`{ profiles }`).
 - `agent.prompt`: sends a prompt to an Agent in this Space (`{ prompt, threadId?, nodeId? }`; durable acceptance). Backward-compatible `agent.submit` delivers a structured `huabu.interactive-view` event to `ownerThreadId` (or `params.threadId`).
-- `agent.create`: creates a new Agent Node in this Space (`{ profileId, prompt?, label?, position?, parentId?, start? }`).
+- `agent.create`: creates a new Agent Node in this Space (`{ profileId, prompt?, label?, position?, parentId?, connectFromNodeIds?, workingDirPath?, start? }`).
 - `navigation.open-node` / `navigation.open-thread`: selects/reveals a Node (`{ nodeId }`) or opens an Agent conversation (`{ threadId }` or `{ nodeId }`) in this Space.
 
-Every action grant accepts an optional `params` object (`{ "actionId": "...", "kind": "...", "params": { ... } }`). At execution time, host-only keys (`workingDirPath`, `additionalInitialPreamble`, `allowedProfileIds`, `nodeTypes`) are stripped from untrusted HTML input and `grant.params` is overlaid on top (`{ ...sanitizedHtmlInput, ...grant.params }`), letting you preset or lock any parameter (such as `bindingId`, `threadId`, `byType`, or `allowedProfileIds`) without case-by-case wiring.
+Every action grant accepts an optional `params` object (`{ "actionId": "...", "kind": "...", "params": { ... } }`). At execution time, scope-narrowing grant keys (`additionalInitialPreamble`, `allowedProfileIds`, `nodeTypes`) are stripped from untrusted HTML input and `grant.params` is overlaid on top (`{ ...sanitizedHtmlInput, ...grant.params }`), letting you preset or lock any parameter (such as `bindingId`, `threadId`, `connectFromNodeIds`, `workingDirPath`, `byType`, or `allowedProfileIds`) without case-by-case wiring.
 
 ### Connect to the Host bridge
 

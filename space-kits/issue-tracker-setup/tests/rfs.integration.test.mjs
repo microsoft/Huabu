@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { install, loadKit } from '../scripts/install.mjs';
+import interactiveViewRoutes from '../../../apps/server/src/modules/interactive-view/interactive-view.route.js';
 import rfsRoutes from '../../../apps/server/src/modules/remote_fs/rfs.route.js';
 import { setRequestIdentity } from '../../../apps/server/src/modules/identity/request.js';
 import { UNRESTRICTED_ACCESS } from '../../../apps/server/src/modules/identity/service.js';
@@ -44,25 +45,32 @@ const options = () => ({
   fetchImpl,
 });
 const store = () => getCanvasStore('c1');
-const nodeStyle = (nodeId) =>
-  store()
-    .read()
-    .state.nodes.find((node) => node.id === nodeId)?.data?.style;
 
-function configurationTable({ values, confirmedByUser = true }) {
-  return [
-    '| Field | Value |',
-    '| --- | --- |',
-    ...Object.entries({ ...values, confirmedByUser }).map(
-      ([field, value]) => `| \`${field}\` | ${value ?? ''} |`,
-    ),
-  ].join('\n');
+function configurationJson({ values = {}, confirmedByUser = true }) {
+  return `${JSON.stringify(
+    {
+      schemaVersion: 1,
+      values: {
+        codebasePath: '',
+        fixingProfileId: '',
+        coordinatorProfileId: '',
+        repository: '',
+        worktreeRoot: '',
+        developmentBaseRef: 'origin/main',
+        pullRequestBase: 'main',
+        ...values,
+      },
+      confirmedByUser,
+    },
+    null,
+    2,
+  )}\n`;
 }
 
 function fillConfiguration(nodeId) {
   store().writeNode(nodeId, {
     ...store().readNode(nodeId),
-    content: configurationTable({
+    content: configurationJson({
       values: {
         codebasePath: '/projects/example',
         fixingProfileId: 'project-profile',
@@ -129,6 +137,9 @@ beforeEach(async () => {
     });
   });
   await app.register(rfsRoutes, { prefix: '/rfs' });
+  await app.register(interactiveViewRoutes, {
+    prefix: '/api/interactive-views',
+  });
   await app.ready();
   writes = [];
   requests = [];
@@ -294,7 +305,7 @@ it.each([
   },
 );
 
-it('creates final instruction titles and an inline configuration table without any ledger Note, then an idle Coordinator only after confirmation', async () => {
+it('creates final instruction titles, a JSON Data Node configuration, and an HTML Setup Form without any ledger Note, then an idle Coordinator only after confirmation', async () => {
   const preview = await install(options());
   expect(preview.state).toBe('planned');
   expect(preview.configurationState).toBe('needs_configuration');
@@ -317,12 +328,16 @@ it('creates final instruction titles and an inline configuration table without a
     layout: 'issue-frame-layout',
     safety: 'fixing-agent-preamble',
     coordinatorInstructions: 'coordinator-prompt',
-    configuration: 'configuration',
   })) {
     expect(store().readNode(nodes[role]).content).toBe(
       kit.content[`assets/${file}.md`],
     );
   }
+  const configSidecar = store().readNode(nodes.configuration);
+  expect(configSidecar.type).toBe('data');
+  expect(JSON.parse(configSidecar.content)).toEqual(
+    JSON.parse(kit.content['assets/configuration.json']),
+  );
   const expectedLabels = {
     common: 'prompt: issue tracking common',
     coordinatorPrompt: 'prompt: issue tracking coordinator',
@@ -332,20 +347,24 @@ it('creates final instruction titles and an inline configuration table without a
   for (const [role, label] of Object.entries(expectedLabels)) {
     expect(store().readNode(nodes[role]).label).toBe(label);
   }
-  expect(nodeStyle(nodes.configurationFrame)?.accent).toBe('amber');
-  const warning = store().readNode(nodes.warning);
-  expect(warning.content).toContain('Project coding Agent: project-profile');
-  expect(warning.content).not.toContain('{{AVAILABLE_PROFILES}}');
+  const setupViewState = store()
+    .read()
+    .state.nodes.find((node) => node.id === nodes.setupView);
+  expect(setupViewState?.type).toBe('web');
+  expect(setupViewState?.parentId).toBeUndefined();
   expect(
-    store()
-      .read()
-      .state.nodes.find((node) => node.id === nodes.warning).parentId,
-  ).toBeUndefined();
+    setupViewState?.data?.interactiveView?.bindings[0]?.source?.nodeId,
+  ).toBe(nodes.configuration);
+  const rendererResponse = await app.inject({
+    method: 'GET',
+    url: `/api/interactive-views/c1/${nodes.setupView}/renderer`,
+  });
+  expect(rendererResponse.statusCode).toBe(200);
+  expect(rendererResponse.body).toBe(kit.content['assets/setup-form.html']);
+
   const initialPrompt = await resolveSpacePrompt('c1', 'node-installer');
-  expect(initialPrompt.markdown).toContain(
-    kit.content['assets/configuration.md'],
-  );
-  expect(initialPrompt.markdown).not.toContain('Edit only the Value column');
+  expect(initialPrompt.markdown).toContain('<data id=');
+  expect(initialPrompt.markdown).toContain('"confirmedByUser": false');
   writes.length = 0;
   await install({ ...options(), nodes, apply: true });
   expect(writes).toEqual([]);
@@ -380,7 +399,6 @@ it('creates final instruction titles and an inline configuration table without a
   expect(measured.get(nodes.fixingSkill).absolutePosition.x).toBe(
     measured.get(nodes.common).absolutePosition.x,
   );
-  expect(nodeStyle(nodes.configurationFrame)?.accent).toBe('green');
   for (const [role, label] of Object.entries(expectedLabels)) {
     expect(store().readNode(nodes[role]).label).toBe(label);
   }
@@ -460,7 +478,7 @@ it('validates edited configuration for a non-Huabu repository without recreating
   const nodeId = step1.nodes.configuration;
   store().writeNode(nodeId, {
     ...store().readNode(nodeId),
-    content: configurationTable(configuration),
+    content: configurationJson(configuration),
   });
   writes.length = 0;
   const result = await install({ ...options(), apply: true });
@@ -479,14 +497,12 @@ it('validates edited configuration for a non-Huabu repository without recreating
   configuration.confirmedByUser = false;
   store().writeNode(nodeId, {
     ...store().readNode(nodeId),
-    content: configurationTable(configuration),
+    content: configurationJson(configuration),
   });
   const changed = await install({ ...options(), apply: true });
   expect(changed.state).toBe('needs_configuration');
   expect(changed.configuration).toContain('UNVERIFIED user confirmation');
-  expect(writes).toHaveLength(1);
-  expect(writes[0].path).toMatch(/\/execute$/);
-  expect(nodeStyle(step1.nodes.configurationFrame)?.accent).toBe('amber');
+  expect(writes).toEqual([]);
 });
 
 it('does not let an explicit Profile bypass missing, invalid, or unconfirmed configuration', async () => {
@@ -500,7 +516,7 @@ it('does not let an explicit Profile bypass missing, invalid, or unconfirmed con
   ]) {
     store().writeNode(nodeId, {
       ...store().readNode(nodeId),
-      content: configurationTable({
+      content: configurationJson({
         values: { codebasePath: path, fixingProfileId: 'project-profile' },
         confirmedByUser,
       }),
@@ -670,9 +686,9 @@ it('runs the cloned standalone CLI over huabu-rfs and 3-step workflow with --nod
     values: {
       codebasePath: '/projects/example',
       fixingProfileId: 'project-profile',
-      coordinatorProfileId: null,
-      repository: null,
-      worktreeRoot: null,
+      coordinatorProfileId: '',
+      repository: '',
+      worktreeRoot: '',
       developmentBaseRef: 'origin/main',
       pullRequestBase: 'main',
     },
@@ -680,7 +696,7 @@ it('runs the cloned standalone CLI over huabu-rfs and 3-step workflow with --nod
   };
   store().writeNode(configNodeId, {
     ...store().readNode(configNodeId),
-    content: configurationTable(configuration),
+    content: configurationJson(configuration),
   });
 
   // Step 3: finalize installation passing --nodes from Step 1 conversation history
@@ -708,6 +724,166 @@ it('runs the cloned standalone CLI over huabu-rfs and 3-step workflow with --nod
       .state.nodes.find((node) => node.id === step3.coordinator.nodeId).data
       .agentLaunchOverrides,
   ).toEqual({ workingDirPath: configuration.values.codebasePath });
+  expect(agentThreadService.invoke).not.toHaveBeenCalled();
+  expect(agenetes.create).not.toHaveBeenCalled();
+});
+
+it('completes setup end-to-end via the HTML Setup Form actions (save-config + create-coordinator) and supports spawning replacement Coordinators', async () => {
+  const step1 = await install({ ...options(), apply: true });
+  const { setupView, configuration, coordinatorPrompt } = step1.nodes;
+
+  // 1. Read initial runtime snapshot (config binding) & selectable external Profiles
+  const runtimeRes = await app.inject({
+    method: 'GET',
+    url: `/api/interactive-views/c1/${setupView}/runtime`,
+  });
+  expect(runtimeRes.statusCode).toBe(200);
+  const initialBinding = runtimeRes.json().data.config;
+  expect(initialBinding.value.status).toBe('ready');
+  expect(initialBinding.value.value.confirmedByUser).toBe(false);
+
+  const invokeAction = async (actionId, input = {}) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/interactive-views/c1/${setupView}/invoke`,
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({ actionId, input }),
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json().result;
+  };
+
+  const profileList = await invokeAction('list-profiles');
+  expect(profileList.profiles).toEqual([
+    { id: 'project-profile', alias: 'Project coding Agent' },
+  ]);
+
+  // 2. Save confirmed configuration via save-config (data.replace via /invoke, also rejects invalid schema payloads)
+  const badReplace = await app.inject({
+    method: 'POST',
+    url: `/api/interactive-views/c1/${setupView}/invoke`,
+    headers: { 'content-type': 'application/json' },
+    payload: JSON.stringify({
+      actionId: 'save-config',
+      input: {
+        revision: initialBinding.revision,
+        value: {
+          schemaVersion: 1,
+          values: { unknownKey: 'nope' },
+          confirmedByUser: true,
+        },
+      },
+    }),
+  });
+  expect(badReplace.statusCode).toBe(400);
+
+  const confirmedConfig = {
+    schemaVersion: 1,
+    values: {
+      codebasePath: '/projects/form-configured',
+      fixingProfileId: 'project-profile',
+      coordinatorProfileId: '',
+      repository: 'octo/form-repo',
+      worktreeRoot: '',
+      developmentBaseRef: 'origin/main',
+      pullRequestBase: 'main',
+    },
+    confirmedByUser: true,
+  };
+  const savedResult = await invokeAction('save-config', {
+    revision: initialBinding.revision,
+    value: confirmedConfig,
+  });
+  const savedRevision = savedResult.revision;
+  expect(JSON.parse(store().readNode(configuration).content)).toEqual(
+    confirmedConfig,
+  );
+
+  // 3. Inspect prompt Frame & existing Coordinators, then click "配置完成 · 生成新 Coordinator"
+  const promptFrameRes = await invokeAction('inspect-prompt-frame');
+  const promptFrame = promptFrameRes.nodes[0];
+  expect(promptFrame.id).toBe(coordinatorPrompt);
+
+  const existingBefore = await invokeAction('inspect-coordinators');
+  expect(existingBefore.nodes).toEqual([]);
+
+  const firstCreated = await invokeAction('create-coordinator', {
+    profileId: 'project-profile',
+    workingDirPath: '/projects/form-configured',
+    position: {
+      x: promptFrame.absolutePosition.x,
+      y: promptFrame.absolutePosition.y + promptFrame.size.height + 64,
+    },
+  });
+  expect(firstCreated.nodeId).toBeTruthy();
+  expect(firstCreated.threadId).toBeTruthy();
+  expect(store().readNode(firstCreated.nodeId).label).toBe(
+    'Issue Tracker Coordinator',
+  );
+  expect(
+    store()
+      .read()
+      .state.nodes.find((node) => node.id === firstCreated.nodeId).data
+      .agentLaunchOverrides,
+  ).toEqual({ workingDirPath: '/projects/form-configured' });
+  expect(
+    store()
+      .read()
+      .state.edges.some(
+        (edge) =>
+          edge.source === coordinatorPrompt &&
+          edge.target === firstCreated.nodeId,
+      ),
+  ).toBe(true);
+
+  const coordinatorPromptMarkdown = await resolveSpacePrompt(
+    'c1',
+    firstCreated.nodeId,
+  );
+  expect(coordinatorPromptMarkdown.markdown).toContain(
+    '# Issue Tracker Coordinator',
+  );
+  expect(coordinatorPromptMarkdown.markdown).toContain(
+    '"codebasePath": "/projects/form-configured"',
+  );
+
+  // 4. Re-configure for a new codebasePath and spawn a second replacement Coordinator
+  const updatedConfig = {
+    ...confirmedConfig,
+    values: {
+      ...confirmedConfig.values,
+      codebasePath: '/projects/second-repo',
+    },
+  };
+  await invokeAction('save-config', {
+    revision: savedRevision,
+    value: updatedConfig,
+  });
+
+  const existingAfterFirst = await invokeAction('inspect-coordinators');
+  expect(existingAfterFirst.nodes).toHaveLength(1);
+  const firstMeasured = existingAfterFirst.nodes[0];
+
+  const secondCreated = await invokeAction('create-coordinator', {
+    profileId: 'project-profile',
+    workingDirPath: '/projects/second-repo',
+    position: {
+      x: promptFrame.absolutePosition.x,
+      y: firstMeasured.absolutePosition.y + firstMeasured.size.height + 48,
+    },
+  });
+  expect(secondCreated.nodeId).not.toBe(firstCreated.nodeId);
+  expect(
+    store()
+      .read()
+      .state.nodes.find((node) => node.id === secondCreated.nodeId).data
+      .agentLaunchOverrides,
+  ).toEqual({ workingDirPath: '/projects/second-repo' });
+
+  // Preview via CLI installer also recognizes the form-configured Space as ready
+  const preview = await install(options());
+  expect(preview.state).toBe('ready');
+  expect(preview.coordinator?.nodeId).toBe(secondCreated.nodeId);
   expect(agentThreadService.invoke).not.toHaveBeenCalled();
   expect(agenetes.create).not.toHaveBeenCalled();
 });
