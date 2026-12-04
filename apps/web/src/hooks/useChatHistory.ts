@@ -1002,6 +1002,7 @@ export function useChatHistory(
         assistantId,
         userMessageId,
       };
+      let eventContext: Parameters<typeof handleStreamEvent>[1] | undefined;
       // Flag set to true once we know the server has an active run
       let streaming = false;
       let outcome: 'done' | 'error' | 'interrupted' | undefined;
@@ -1060,12 +1061,15 @@ export function useChatHistory(
                 setIsLoading(ownerThreadId, true);
                 clearStaleMessages();
               }
-              handleStreamEvent(event, {
+              // One context for the whole stream: a steer moves it on to a new
+              // assistant message, and later events must follow it there.
+              eventContext ??= {
                 ...streamContext,
                 titleCanvasId: effectiveConversationView
                   ? undefined
                   : ownerCanvasId,
-              });
+              };
+              handleStreamEvent(event, eventContext);
             },
             onError: (err) => {
               if (cancelled) return;
