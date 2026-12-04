@@ -55,7 +55,9 @@ describe('runAcpAgent durable acceptance', () => {
         expect(submission.rendered).toEqual([
           { type: 'text', text: 'prepared' },
         ]);
-        expect(ctx.drainHostEvents).toBeUndefined();
+        // Always present, so a message steered into the turn reaches the
+        // stream; with nothing to report it drains empty.
+        expect(ctx.drainHostEvents?.()).toEqual([]);
         return emptyEvents();
       }),
     } as unknown as AcpHandle;

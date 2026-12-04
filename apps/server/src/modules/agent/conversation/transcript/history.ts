@@ -382,6 +382,7 @@ export function buildHistoryFromTurns(
     }
 
     // 2. Transcript: assistant / tool items, in emission order.
+    const transcriptStart = messages.length;
     let currentAssistant: Extract<
       ChatHistoryItem,
       { role: 'assistant' }
@@ -460,15 +461,25 @@ export function buildHistoryFromTurns(
         case 'error':
           errorDetail = msg.data.error ?? 'Agent error';
           break;
+        case 'user_steer':
+          // A message sent into the running turn: later output starts a new
+          // assistant item after it, as it reads in the conversation.
+          currentAssistant = null;
+          messages.push({ role: 'user', content: msg.data.content });
+          break;
       }
     }
 
     // Turn-level plan (folded ACP overlay): appended once at the end to
     // this turn's assistant item (the last pushed message when present).
     if (planPart) {
-      const last = messages[messages.length - 1];
-      if (last && last.role === 'assistant') {
-        last.parts.push(planPart);
+      // The last assistant item of this turn; a steer message may follow it.
+      for (let i = messages.length - 1; i >= transcriptStart; i--) {
+        const item = messages[i];
+        if (item && item.role === 'assistant') {
+          item.parts.push(planPart);
+          break;
+        }
       }
     }
 

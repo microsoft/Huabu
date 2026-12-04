@@ -22,6 +22,7 @@ import {
 } from '@huabu/shared/ink-interpretation';
 
 import { AgentTurnFailedError, ApiError } from '@/api/_client';
+import { steerAcpThread } from '@/api/acp';
 import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore, {
@@ -382,6 +383,7 @@ export function resetAgentTurnAcceptanceObserversForTests(): void {
   hiddenInkIntentToolCalls.clear();
   queueHolds.clear();
   steeringThreads.clear();
+  pendingSteerEchoes.clear();
 }
 
 export function registerAcpSessionMetaSink(
@@ -685,6 +687,20 @@ export function handleStreamEvent(
     state.markTurnCompleted(ctx.threadId, ctx.assistantId);
   } else if (event.type === 'error') {
     settleTurnInkInterpretation(ctx, 'error');
+  } else if (event.type === 'user_steer') {
+    const echoes = pendingSteerEchoes.get(ctx.threadId);
+    if (echoes?.[0] === event.data.content) {
+      echoes.shift();
+    } else {
+      addMessage(ctx.threadId, {
+        id: createId('message'),
+        role: 'user',
+        content: event.data.content,
+      });
+    }
+    // What the agent does next answers the steer, so it reads after it.
+    ctx.assistantId = createId('message');
+    ensureAssistantMessage(ctx);
   } else if (event.type === 'text_delta' || event.type === 'thinking_delta') {
     const delta = event.data.content;
     if (!delta) return;
@@ -1750,11 +1766,75 @@ function removeThreadMessage(threadId: string, messageId: string): void {
  */
 const steeringThreads = new Set<string>();
 
-/** Interrupt the running turn so the queue head, the steer, can go next. */
-export function steerAgentTurn(session: ChatSession): void {
-  steeringThreads.add(session.threadId);
-  useChatStore.getState().setQueuePaused(session.threadId, false);
-  stopAgentTurn(session, { steer: true });
+/**
+ * Messages already shown after a successful in-place steer. The stream then
+ * echoes the same message in its turn; the echo is matched against this list
+ * instead of being shown twice.
+ */
+const pendingSteerEchoes = new Map<string, string[]>();
+
+/**
+ * Whether a turn is plain text the agent can take mid-turn as it is. Context
+ * the user attached or selected would be lost on that path, so those turns
+ * interrupt the running one instead.
+ */
+function isPlainSteerTurn(prepared: PreparedAgentTurn): boolean {
+  return (
+    prepared.agentBinding.kind === 'external' &&
+    prepared.inputKind === 'text' &&
+    !!prepared.content.trim() &&
+    !prepared.quotedComments?.length &&
+    !prepared.attachments?.length &&
+    !prepared.invokedSkills?.length &&
+    !prepared.inkResources?.length &&
+    prepared.sources.canvasContext.selectedNodes.length === 0
+  );
+}
+
+/**
+ * Send the queued turn `turnId` as a steer. An agent that takes input
+ * mid-turn gets the message in place and the turn carries on. Otherwise the
+ * running turn is interrupted and the message, which sits at the queue head,
+ * goes out as the next turn.
+ */
+export async function steerAgentTurn(
+  session: ChatSession,
+  turnId: string,
+): Promise<void> {
+  const { threadId, ownerCanvasId, conversationView } = session;
+  // Nothing may go out as an ordinary turn while the steer is being decided.
+  const release = holdAgentTurnQueue(session);
+  try {
+    const turn = selectThreadQueuedTurns(
+      useChatStore.getState(),
+      threadId,
+    ).find((item) => item.id === turnId);
+    if (turn?.status === 'pending' && isPlainSteerTurn(turn.prepared)) {
+      const outcome = await steerAcpThread(
+        threadId,
+        { text: turn.prepared.content },
+        conversationRequestScope(conversationView, ownerCanvasId).canvasId,
+      ).then(
+        (response) => response.outcome,
+        () => 'failed' as const,
+      );
+      if (outcome === 'injected') {
+        const chat = useChatStore.getState();
+        chat.removeQueuedTurn(threadId, turnId);
+        pendingSteerEchoes.set(threadId, [
+          ...(pendingSteerEchoes.get(threadId) ?? []),
+          turn.prepared.content,
+        ]);
+        chat.addMessage(threadId, createAgentTurnUserMessage(turn.prepared));
+        return;
+      }
+    }
+    steeringThreads.add(threadId);
+    useChatStore.getState().setQueuePaused(threadId, false);
+    stopAgentTurn(session, { steer: true });
+  } finally {
+    release();
+  }
 }
 
 export function stopAgentTurn(

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   realize: vi.fn(),
   ensureSession: vi.fn(),
   control: vi.fn(),
+  get: vi.fn(),
   create: vi.fn(),
   rememberModel: vi.fn(),
   preferences: {} as { model?: string; thoughtLevel?: string },
@@ -59,12 +60,13 @@ vi.mock('../agent-thread.service.js', () => ({
 vi.mock('../agenetes/index.js', () => ({
   agenetes: {
     record: () => mocks.record,
-    get: vi.fn(),
+    get: (...args: unknown[]) => mocks.get(...args),
     create: mocks.create,
   },
 }));
 
 import acpThreadsRoutes from './threads.route.js';
+import { registerTurnHostEvents } from './turn-host-events.js';
 
 let app: FastifyInstance | undefined;
 
@@ -77,6 +79,7 @@ afterEach(async () => {
   mocks.realize.mockReset();
   mocks.ensureSession.mockReset();
   mocks.control.mockReset();
+  mocks.get.mockReset();
   mocks.create.mockReset();
   mocks.rememberModel.mockReset();
   mocks.preferences = {};
@@ -459,4 +462,72 @@ describe('ACP cached capability route', () => {
       3,
     );
   });
+});
+
+describe('ACP steer route', () => {
+  async function steer(payload: unknown = { text: 'Change course' }) {
+    const server = await createApp();
+    return server.inject({
+      method: 'POST',
+      url: '/api/acp/threads/thread-1/steer?canvasId=canvas-1',
+      payload: payload as object,
+    });
+  }
+
+  it('records the message in the running turn once the agent takes it in place', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: true });
+    const events: unknown[] = [];
+    const stop = registerTurnHostEvents(
+      'canvas-1',
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    stop();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ outcome: 'injected' });
+    expect(mocks.control).toHaveBeenCalledWith({
+      type: 'steer',
+      data: { blocks: [{ type: 'text', text: 'Change course' }] },
+    });
+    expect(events).toEqual([
+      { type: 'user_steer', data: { content: 'Change course' } },
+    ]);
+  });
+
+  it.each([
+    ['unsupported', 'unsupported'],
+    ['not_running', 'not_running'],
+    ['session_suspended', 'not_running'],
+  ])('reports %s without recording anything', async (code, outcome) => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: false, code, error: 'no' });
+    const events: unknown[] = [];
+    const stop = registerTurnHostEvents(
+      'canvas-1',
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    stop();
+    expect(response.json()).toEqual({ outcome });
+    expect(events).toEqual([]);
+  });
+
+  it('treats a thread without an external session as unable to steer', async () => {
+    mocks.get.mockReturnValue(undefined);
+    const response = await steer();
+    expect(response.json()).toEqual({ outcome: 'unsupported' });
+    expect(mocks.control).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { text: '   ' }, { text: 1 }])(
+    'rejects the invalid body %j',
+    async (payload) => {
+      const response = await steer(payload);
+      expect(response.statusCode).toBe(400);
+      expect(mocks.control).not.toHaveBeenCalled();
+    },
+  );
 });

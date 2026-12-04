@@ -167,10 +167,11 @@ export function useAgentStream(
             (!!chat.threadsById[session.threadId]?.isPreparing ||
               selectThreadIsLoading(chat, session.threadId) ||
               hasAgentStreamClaim(session.ownerCanvasId, session.threadId));
+          const queuedTurnId = createId('queued-turn');
           chat.enqueueTurn(
             session.threadId,
             {
-              id: createId('queued-turn'),
+              id: queuedTurnId,
               prepared,
               status: 'pending',
               ...(options?.settingsPending ? { settingsPending: true } : {}),
@@ -182,7 +183,7 @@ export function useAgentStream(
           chat.setExcludeCanvasSelection(session.threadId, false);
           chat.clearPendingAttachments(session.threadId);
           if (excerpt) chat.setSelectionAttachment(null);
-          if (steering) steerAgentTurn(session);
+          if (steering) void steerAgentTurn(session, queuedTurnId);
           settleAgentTurnQueue(session);
           return;
         }

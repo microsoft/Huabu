@@ -39,6 +39,7 @@ import {
   hasUnreconciledAgentTurn,
   reconcileAgentTurnAfterReconnect,
   holdAgentTurnQueue,
+  steerAgentTurn,
   resetAgentTurnAcceptanceObserversForTests,
   resumeAgentTurnQueue,
   settleAgentTurnQueue,
@@ -56,6 +57,7 @@ import type { ChatAttachment } from '@huabu/shared';
 const mocks = vi.hoisted(() => ({
   stream: vi.fn(),
   stop: vi.fn(),
+  steerAcp: vi.fn(),
   save: vi.fn(),
   validate: vi.fn(),
   draft: vi.fn(),
@@ -100,6 +102,10 @@ vi.mock('@/api/agent', () => ({
     fetchHistoryPage: mocks.history,
     reconnectStream: mocks.reconnect,
   },
+}));
+vi.mock('@/api/acp', async (original) => ({
+  ...((await original()) as object),
+  steerAcpThread: mocks.steerAcp,
 }));
 vi.mock('@/api/conversationTitles', () => ({
   queryConversationTitles: vi.fn(async () => ({ titles: {} })),
@@ -155,6 +161,104 @@ function request(
     sources: captureAgentTurnSources(owner),
   });
 }
+
+describe('steering a running turn', () => {
+  const external = {
+    kind: 'external' as const,
+    profileId: 'profile-1',
+    alias: 'Agent',
+  };
+
+  function queueSteer(content = 'Change course', plain = true) {
+    const prepared = {
+      ...request(),
+      content,
+      agentBinding: external,
+      sources: {
+        canvasId: session.canvasId,
+        canvasContext: { selectedNodes: [] },
+      },
+      ...(plain ? {} : { attachments: [{ id: 'a' } as never] }),
+    };
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'steer-1',
+      prepared,
+      status: 'pending',
+      steer: true,
+    });
+  }
+
+  it('hands the message to an agent that takes it in place, without interrupting', async () => {
+    mocks.steerAcp.mockResolvedValueOnce({ outcome: 'injected' });
+    queueSteer();
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.steerAcp).toHaveBeenCalledWith(
+      session.threadId,
+      { text: 'Change course' },
+      session.ownerCanvasId,
+    );
+    expect(mocks.stop).not.toHaveBeenCalled();
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.queuedTurns).toEqual([]);
+    expect(thread.messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: 'Change course',
+    });
+  });
+
+  it('shows the stream echo of an in-place steer once, and answers after it', async () => {
+    mocks.steerAcp.mockResolvedValueOnce({ outcome: 'injected' });
+    queueSteer();
+    await steerAgentTurn(session, 'steer-1');
+    const ctx = { threadId: session.threadId, assistantId: 'assistant-before' };
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      ctx,
+    );
+    const users = () =>
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].messages.filter((message) => message.role === 'user' && message.content === 'Change course');
+    expect(users()).toHaveLength(1);
+    expect(ctx.assistantId).not.toBe('assistant-before');
+    // A steer sent from elsewhere has no local copy and is shown.
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'From another tab' } },
+      ctx,
+    );
+    expect(
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].messages.some((message) => message.role === 'user' && message.content === 'From another tab'),
+    ).toBe(true);
+  });
+
+  it.each([
+    ['the agent cannot take input mid-turn', { outcome: 'unsupported' }],
+    ['no turn is running', { outcome: 'not_running' }],
+  ])('interrupts the turn instead when %s', async (_name, response) => {
+    mocks.steerAcp.mockResolvedValueOnce(response);
+    mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
+    queueSteer();
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toHaveLength(1);
+  });
+
+  it('interrupts instead of dropping what the message carries', async () => {
+    mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
+    queueSteer('With a file', false);
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.steerAcp).not.toHaveBeenCalled();
+    expect(mocks.stop).toHaveBeenCalledOnce();
+  });
+});
 
 describe('queued composer turns', () => {
   let hook: UseAgentStreamReturn;
