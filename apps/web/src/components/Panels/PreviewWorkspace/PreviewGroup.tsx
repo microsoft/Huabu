@@ -55,6 +55,7 @@ type PreviewGroupProps = {
   chatOpenRequest: {
     tabId: string;
     position: 'last-user' | 'bottom';
+    turn?: string;
     nonce: number;
   } | null;
   onChatOpenRequestHandled: (tabId: string, nonce: number) => void;

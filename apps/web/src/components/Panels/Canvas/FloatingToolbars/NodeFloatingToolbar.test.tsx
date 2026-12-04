@@ -98,6 +98,11 @@ vi.mock('@/components/Common/CanvasFloatingPopover', () => ({
   }) => (open ? <div className={className}>{children}</div> : null),
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
+// The source entry reads the canvas, profile and title stores, which this
+// suite replaces; it is covered by `e2e/node-agent-sources.spec.ts`.
+vi.mock('../attention/NodeAgentSources', () => ({
+  NodeAgentSources: () => null,
+}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 

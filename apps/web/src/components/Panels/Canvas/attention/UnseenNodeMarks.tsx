@@ -2,13 +2,14 @@
 // Licensed under the MIT license.
 
 import { useInternalNode, useStore, useViewport } from '@xyflow/react';
-import { memo, useMemo, useRef } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
+import { readAgentSources } from '@huabu/shared/canvas-engine';
+
 import { AttentionDot } from '@/components/Common/AttentionDot';
 import { cn } from '@/components/Common/cn';
-import { toast } from '@/components/Common/Toast';
 import { Tooltip } from '@/components/Common/Tooltip';
 import {
   markNodesSeen,
@@ -21,10 +22,10 @@ import {
   getConversationTitle,
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
-import { openConversationThread } from '@/store/previewWorkspace/actions';
 
 import { selectionOutlineSize } from '../SelectionOutlines';
 import { useRenderedNodeGeometry } from '../useRenderedNodeGeometry';
+import { openSourceConversation } from './openSourceConversation';
 
 import type { CanvasNode } from '@/components/Nodes/types';
 import type { UnseenMark } from '@/utils/unseenChanges';
@@ -46,6 +47,8 @@ interface MarkProps {
   mark: UnseenMark;
   /** Whether the change arrived while this page was open. */
   arriving: boolean;
+  /** Whether the node is the only one selected. */
+  sole: boolean;
   canvasId: string;
   domNode: HTMLDivElement;
   zoom: number;
@@ -57,6 +60,7 @@ const Mark = memo(function Mark({
   nodeId,
   mark,
   arriving,
+  sole,
   canvasId,
   domNode,
   zoom,
@@ -98,7 +102,25 @@ const Mark = memo(function Mark({
     visible,
   );
   const [first] = mark.sources;
+  // Coming to a node is seeing what it carried, so that mark is not drawn
+  // on the selected node, not even for the moment the record of having seen
+  // it takes. What it carried is told from what arrives while the person is
+  // on the node by the state of the mark when the node was selected: a mark
+  // first drawn on a selected node, or changed since, is new to them.
+  // Only the sole selection counts, as it does for seeing: a node selected
+  // among others keeps its mark, which would otherwise come back when the
+  // selection is dropped.
+  const selected = sole;
+  const state = mark.sources
+    .map((source) => `${source.threadId}:${source.key}`)
+    .join('|');
+  const [seenState, setSeenState] = useState<string | null>(
+    selected ? '' : null,
+  );
+  if (!selected && seenState !== null) setSeenState(null);
+  else if (selected && seenState === null) setSeenState(state);
   if (!visible || !position || !first) return null;
+  if (selected && (seenState === null || seenState === state)) return null;
   const width = geometry ? geometry.width : size.width * zoom;
   const height = geometry ? geometry.height : size.height * zoom;
   const right = geometry
@@ -174,16 +196,13 @@ const Mark = memo(function Mark({
               return;
             // Going to see what was done is seeing it.
             markNodesSeen([nodeId]);
-            void openConversationThread(canvasId, first.threadId).catch(
-              (error: unknown) => {
-                console.error(
-                  '[unseen] Could not open the conversation:',
-                  error,
-                );
-                toast(error instanceof Error ? error.message : String(error), {
-                  tone: 'danger',
-                });
-              },
+            // On the turn that change was made in, when the node names it.
+            openSourceConversation(
+              canvasId,
+              first.threadId,
+              readAgentSources(internalNode.data).find(
+                (source) => source.threadId === first.threadId,
+              )?.turn,
             );
           }}
         >
@@ -217,6 +236,16 @@ export function UnseenNodeMarks() {
   const marks = useUnseenMarks();
   const liveThreads = useAcpThreadChangesStore((state) => state.liveThreads);
   const { x: viewportX, y: viewportY, zoom } = useViewport();
+  // The one node selected, if exactly one is: what counts as being on it.
+  const soleSelection = useStore((state) => {
+    let only: string | null = null;
+    for (const node of state.nodes) {
+      if (!node.selected) continue;
+      if (only !== null) return null;
+      only = node.id;
+    }
+    return only;
+  });
   // A mark arrives once: when it first shows, and only if a conversation
   // that touched the node spoke while this page was open. What it was
   // decided as then, it stays, so the animation is not cut short or replayed
@@ -242,6 +271,7 @@ export function UnseenNodeMarks() {
           nodeId={nodeId}
           mark={mark}
           arriving={arrivals.get(nodeId) === true}
+          sole={soleSelection === nodeId}
           canvasId={canvasId}
           domNode={domNode}
           zoom={zoom}
