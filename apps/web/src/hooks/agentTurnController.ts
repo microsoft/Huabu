@@ -698,9 +698,9 @@ export function handleStreamEvent(
         content: event.data.content,
       });
     }
-    // What the agent does next answers the steer, so it reads after it.
+    // What the agent does next answers the steer, so it reads after it. The
+    // message is created by that output, not here, so no empty block shows.
     ctx.assistantId = createId('message');
-    ensureAssistantMessage(ctx);
   } else if (event.type === 'text_delta' || event.type === 'thinking_delta') {
     const delta = event.data.content;
     if (!delta) return;
@@ -1375,6 +1375,7 @@ async function executePreparedAgentTurn(
 
     const assistantId = createId('message');
     const streamContext = { threadId, assistantId, userMessageId };
+    let eventContext: StreamEventContext | undefined;
 
     // Guard: ensure only one of onError / catch adds an error status
     let errorHandled = false;
@@ -1511,12 +1512,15 @@ async function executePreparedAgentTurn(
                 threadId,
               );
             }
-            handleStreamEvent(event, {
+            // One context for the whole stream: a steer moves it on to a new
+            // assistant message, and later events must follow it there.
+            eventContext ??= {
               ...streamContext,
               titleCanvasId: conversationView
                 ? undefined
                 : session.ownerCanvasId,
-            });
+            };
+            handleStreamEvent(event, eventContext);
           },
           onError: (err) => {
             if (isPageUnloading() || errorHandled || streamClaim.signal.aborted)

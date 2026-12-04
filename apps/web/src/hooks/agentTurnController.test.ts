@@ -236,6 +236,39 @@ describe('steering a running turn', () => {
     ).toBe(true);
   });
 
+  it('reads output after a steer below it, across the events of one stream', async () => {
+    mocks.stream.mockImplementation(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        callbacks.onEvent({ type: 'text_delta', data: { content: 'Before' } });
+        callbacks.onEvent({
+          type: 'user_steer',
+          data: { content: 'Change course' },
+        });
+        callbacks.onEvent({ type: 'text_delta', data: { content: 'After' } });
+        callbacks.onEvent({ type: 'done', data: { message: 'Done' } });
+        callbacks.onComplete();
+      },
+    );
+    await dispatchAgentTurn(request());
+    const messages = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).slice(-4);
+    expect(
+      messages.map((message) =>
+        message.role === 'assistant'
+          ? `assistant:${message.segments.map((s) => ('text' in s ? s.text : '')).join('')}`
+          : `${message.role}:${'content' in message ? message.content : ''}`,
+      ),
+    ).toEqual([
+      'user:Hello',
+      'assistant:Before',
+      'user:Change course',
+      'assistant:After',
+    ]);
+  });
+
   it.each([
     ['the agent cannot take input mid-turn', { outcome: 'unsupported' }],
     ['no turn is running', { outcome: 'not_running' }],
