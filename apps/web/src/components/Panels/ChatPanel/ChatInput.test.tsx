@@ -3,7 +3,7 @@
 
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 
@@ -238,6 +238,81 @@ describe('ChatInput', () => {
       true,
       true,
     ]);
+  });
+
+  describe('steer preview while Cmd/Ctrl is held', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function key(type: 'keydown' | 'keyup', init: KeyboardEventInit) {
+      act(() => {
+        container?.querySelector('textarea')?.dispatchEvent(
+          new KeyboardEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          }),
+        );
+      });
+    }
+    const sendLabel = () =>
+      container
+        ?.querySelector('button[type="submit"]')
+        ?.getAttribute('aria-label');
+
+    it('turns the send button into a steer button after a short hold, and back on release', () => {
+      renderQuotedInput('Change course', true, false, true);
+      expect(sendLabel()).toBe('chat.addToQueue');
+      key('keydown', { key: 'Meta', metaKey: true });
+      act(() => vi.advanceTimersByTime(100));
+      expect(sendLabel()).toBe('chat.addToQueue');
+      act(() => vi.advanceTimersByTime(60));
+      expect(sendLabel()).toBe('chat.steerNow');
+      key('keyup', { key: 'Meta' });
+      expect(sendLabel()).toBe('chat.addToQueue');
+    });
+
+    it('does not flash for a quick chord such as Cmd+C', () => {
+      renderQuotedInput('Change course', true, false, true);
+      key('keydown', { key: 'Meta', metaKey: true });
+      key('keydown', { key: 'c', metaKey: true });
+      act(() => vi.advanceTimersByTime(300));
+      expect(sendLabel()).toBe('chat.addToQueue');
+    });
+
+    it('previews nothing when no turn is running or nothing can be sent', () => {
+      renderQuotedInput('Change course', false, false, true);
+      key('keydown', { key: 'Control', ctrlKey: true });
+      act(() => vi.advanceTimersByTime(300));
+      expect(sendLabel()).toBe('chat.addToQueue');
+      act(() => root?.unmount());
+      renderQuotedInput('', true, false, true);
+      key('keydown', { key: 'Control', ctrlKey: true });
+      act(() => vi.advanceTimersByTime(300));
+      expect(sendLabel()).toBe('chat.addToQueue');
+    });
+
+    it('steers when the previewing button is clicked', () => {
+      const { onSubmit } = renderQuotedInput(
+        'Change course',
+        true,
+        false,
+        true,
+      );
+      key('keydown', { key: 'Meta', metaKey: true });
+      act(() => vi.advanceTimersByTime(200));
+      act(() =>
+        container
+          ?.querySelector<HTMLButtonElement>('button[type="submit"]')
+          ?.click(),
+      );
+      expect(onSubmit).toHaveBeenCalledOnce();
+      expect(onSubmit.mock.calls[0]?.[2]).toBe(true);
+    });
   });
 
   it.each(['', '   '])('does not queue an empty draft %j', (value) => {

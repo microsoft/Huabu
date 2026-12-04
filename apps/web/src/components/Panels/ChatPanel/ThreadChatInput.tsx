@@ -137,24 +137,6 @@ export function ThreadChatInput({
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
                   <div className="pointer-events-none absolute -top-2 -right-2 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                    {props.isStreaming ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        iconOnly
-                        shape="pill"
-                        className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default mr-1 focus-visible:ring-1"
-                        title={t('chat.steerQueuedTurn')}
-                        disabled={turn.status !== 'pending'}
-                        onClick={() => {
-                          promoteQueuedTurnToSteer(threadId, turn.id);
-                          void steerAgentTurn(session, turn.id);
-                          props.onCommit?.();
-                        }}
-                      >
-                        <CornerDownRight aria-hidden="true" />
-                      </Button>
-                    ) : null}
                     <Button
                       variant="ghost"
                       size="sm"
@@ -172,6 +154,23 @@ export function ThreadChatInput({
                     </Button>
                   </div>
                 </div>
+                {props.isStreaming && turn.status === 'pending' ? (
+                  <div className="mt-1 flex justify-end">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      title={t('chat.steerQueuedTurn')}
+                      onClick={() => {
+                        promoteQueuedTurnToSteer(threadId, turn.id);
+                        void steerAgentTurn(session, turn.id);
+                        props.onCommit?.();
+                      }}
+                    >
+                      <CornerDownRight aria-hidden="true" />
+                      {t('chat.steerQueuedLabel')}
+                    </Button>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ol>
