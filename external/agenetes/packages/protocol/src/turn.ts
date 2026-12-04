@@ -17,6 +17,7 @@
 //     its final state.
 //   - `plan`          → the turn's final (replace-semantics) plan.
 //   - `error`         → a folded error row.
+//   - `user_steer`    → a folded user message accepted mid-turn.
 // Some stream frames are deliberately NOT transcript content and never
 // fold in here:
 //   - `meta` / `end`  — Tier-1 envelope sentinels, not turn content.
@@ -44,6 +45,7 @@ import {
   textDeltaEventDataSchema,
   thinkingDeltaEventDataSchema,
   toolCallEventDataSchema,
+  userSteerEventDataSchema,
 } from './stream-event.js';
 
 // ── Per-folded-message data payloads ───────────────────────────────────
@@ -75,6 +77,9 @@ export const foldedPlanDataSchema = planEventDataSchema;
 /** `error` — a folded server-side / tool error row. */
 export const foldedErrorDataSchema = errorEventDataSchema;
 
+/** `user_steer` — a user message accepted into the running turn. */
+export const foldedUserSteerDataSchema = userSteerEventDataSchema;
+
 // ── FoldedMessage union ────────────────────────────────────────────────
 
 /**
@@ -87,6 +92,7 @@ export const FOLDED_MESSAGE_TYPES = {
   ToolCall: 'tool_call',
   Plan: 'plan',
   Error: 'error',
+  UserSteer: 'user_steer',
 } as const;
 
 /**
@@ -102,6 +108,10 @@ export const foldedMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool_call'), data: foldedToolCallDataSchema }),
   z.object({ type: z.literal('plan'), data: foldedPlanDataSchema }),
   z.object({ type: z.literal('error'), data: foldedErrorDataSchema }),
+  z.object({
+    type: z.literal('user_steer'),
+    data: foldedUserSteerDataSchema,
+  }),
 ]);
 
 /** The `FoldedMessage` union type, derived from the schema. */

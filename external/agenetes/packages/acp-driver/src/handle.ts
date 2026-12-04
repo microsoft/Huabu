@@ -316,6 +316,7 @@ const ACP_CONTROL_OPS: AgentCapabilities['supportedControlMessages'] = [
   'set_model',
   'set_config_option',
   'answer_permission',
+  'steer',
 ];
 
 /**
@@ -837,6 +838,22 @@ export class AcpAgentHandle<
         case 'cancel':
           await client.cancel(sessionId);
           return { ok: true };
+        case 'steer': {
+          const outcome = await client.steer(
+            sessionId,
+            msg.data.blocks as AcpContentBlock[],
+          );
+          return outcome === 'injected'
+            ? { ok: true }
+            : {
+                ok: false,
+                code: outcome,
+                error:
+                  outcome === 'unsupported'
+                    ? 'the agent does not accept input during a turn'
+                    : 'no turn is running to join',
+              };
+        }
         case 'set_mode':
           await awaitSelectionReplay(entry);
           await client.setSessionMode(sessionId, msg.data.modeId);

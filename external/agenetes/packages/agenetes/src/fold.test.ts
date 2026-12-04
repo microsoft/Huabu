@@ -32,6 +32,20 @@ describe('createTranscriptFolder', () => {
     ).toEqual([{ type: 'thinking', data: { content: 'Planning' } }]);
   });
 
+  it('folds a mid-turn user message between the text around it', () => {
+    expect(
+      foldAll([
+        { type: 'text_delta', data: { content: 'Before' } },
+        { type: 'user_steer', data: { content: 'Change course' } },
+        { type: 'text_delta', data: { content: 'After' } },
+      ]),
+    ).toEqual([
+      { type: 'text', data: { content: 'Before' } },
+      { type: 'user_steer', data: { content: 'Change course' } },
+      { type: 'text', data: { content: 'After' } },
+    ]);
+  });
+
   it('merges a tool_call with its later tool_call_update to final state', () => {
     const folded = foldAll([
       {
