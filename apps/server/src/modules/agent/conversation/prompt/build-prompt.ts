@@ -26,6 +26,7 @@
  */
 
 import { buildAttachmentParts } from './attachments.js';
+import { renderConversationTitleSection } from './conversation-title.js';
 import {
   INK_INTENT_DIRECTIVE,
   EXTERNAL_INK_INTENT_DIRECTIVE,
@@ -47,6 +48,7 @@ import type { ContentPart, UserContent } from './attachments.js';
 import type { RenderProfile } from './profile.js';
 import type { AgentInput, AgentInputPart, AgentTurn } from '@agenetes/protocol';
 import type { AssistantMessage, Message, Usage } from '@earendil-works/pi-ai';
+import type { ConversationTitle } from '@huabu/shared';
 
 /** A pi-ai conversation message (the built-in agent's context unit). */
 type PiMessage = Message;
@@ -103,9 +105,13 @@ function replayUsage(value: unknown): Usage | null {
 export async function renderTurn(
   env: ChatEnvelope,
   profile: RenderProfile,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<ContentPart[]> {
-  const { canvasId, includeNeighbourhood = true } = opts;
+  const { canvasId, includeNeighbourhood = true, conversationTitle } = opts;
   const { imageAttachments, snapshotAttachments } = env.focus.selection;
   const groundingVisual = env.focus.groundingVisual;
   const resources = env.focus.resources;
@@ -150,13 +156,18 @@ export async function renderTurn(
   const neighbourhoodSection = includeNeighbourhood
     ? renderNeighbourhoodSection(env.focus.anchor, profile)
     : undefined;
+  const conversationTitleSection =
+    includeNeighbourhood && !isInkIntent && !isSelectionIntent
+      ? renderConversationTitleSection(conversationTitle, profile)
+      : undefined;
   const hasContext = Boolean(
     isInkIntent ||
     isSelectionIntent ||
     quotedCommentsSection ||
     skillsSection ||
     selectedNodesSection ||
-    neighbourhoodSection,
+    neighbourhoodSection ||
+    conversationTitleSection,
   );
   const resourceImageIds =
     resources?.bindings
@@ -330,6 +341,9 @@ export async function renderTurn(
   if (neighbourhoodSection) {
     parts.push({ type: 'text', text: neighbourhoodSection });
   }
+  if (conversationTitleSection) {
+    parts.push({ type: 'text', text: conversationTitleSection });
+  }
   if (uploadParts.length > 0) {
     parts.push({
       type: 'text',
@@ -359,7 +373,11 @@ function partsToAgentInputs(parts: readonly AgentInputPart[]): AgentInput[] {
 /** Render one Huabu envelope into the built-in route's canonical inputs. */
 export async function renderInternalAgentInputs(
   env: ChatEnvelope,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<AgentInput[]> {
   return partsToAgentInputs(await renderTurn(env, INTERNAL_PROFILE, opts));
 }
@@ -404,7 +422,11 @@ export function agentInputsToPiMessages(
  */
 export async function renderEnvelopeMessages(
   env: ChatEnvelope,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<{ messages: PiMessage[] }> {
   const inputs = await renderInternalAgentInputs(env, opts);
   return { messages: agentInputsToPiMessages(inputs) };

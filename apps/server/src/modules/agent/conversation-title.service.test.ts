@@ -63,8 +63,8 @@ function fixture() {
       });
     }),
     firstPrompt: vi.fn(() => 'Original first prompt'),
-    generate: vi.fn(async () => 'Semantic title'),
     notifications: vi.fn(async function* () {}),
+    publishTitleInvalidation: vi.fn(),
     onError: vi.fn(),
   };
   const service = new ConversationTitleService(deps);
@@ -94,8 +94,8 @@ function fixture() {
   return { service, deps, records, getRecord, metadata, notify };
 }
 
-describe('generated-first conversation titles', () => {
-  it.each(['generation', 'subscription'])(
+describe('conversation title service (user > agent > acp > fallback)', () => {
+  it.each(['initialization', 'subscription'])(
     'keeps same-ID title %s independent across Workspace owners',
     async (operation) => {
       const { deps, getRecord } = fixture();
@@ -120,13 +120,10 @@ describe('generated-first conversation titles', () => {
           hostMetadata: { ...record.hostMetadata, ...patch },
         });
       });
+      deps.firstPrompt = vi.fn(() => undefined);
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
-      });
-      deps.generate = vi.fn(async () => {
-        if (owner() === 'workspace-a') await gate;
-        return `${owner()} generated`;
       });
       deps.notifications = vi.fn(async function* () {
         yield { sessionInfo: { title: `${owner()} ACP`, updatedAt: null } };
@@ -134,32 +131,23 @@ describe('generated-first conversation titles', () => {
       });
       const service = new ConversationTitleService(deps);
       try {
-        if (operation === 'generation') {
-          const first = inWorkspace('workspace-a', () =>
-            service.initialize('canvas-a', 'thread-a', 'A prompt'),
+        if (operation === 'initialization') {
+          await inWorkspace('workspace-a', () =>
+            service.initialize('canvas-a', 'thread-a', 'Workspace A prompt'),
           );
-          await vi.waitFor(() =>
-            expect(deps.generate).toHaveBeenCalledTimes(1),
+          await inWorkspace('workspace-b', () =>
+            service.initialize('canvas-a', 'thread-a', 'Workspace B prompt'),
           );
-          let secondDone = false;
-          const second = inWorkspace('workspace-b', () =>
-            service.initialize('canvas-a', 'thread-a', 'B prompt'),
-          ).then(() => {
-            secondDone = true;
-          });
-          await vi.waitFor(() => expect(secondDone).toBe(true));
-          expect(
-            records.get('workspace-b')?.hostMetadata?.[
-              CONVERSATION_TITLE_METADATA_KEY
-            ],
-          ).toEqual({ title: 'workspace-b generated', source: 'generated' });
-          release();
-          await Promise.all([first, second]);
           expect(
             records.get('workspace-a')?.hostMetadata?.[
               CONVERSATION_TITLE_METADATA_KEY
             ],
-          ).toEqual({ title: 'workspace-a generated', source: 'generated' });
+          ).toEqual({ title: 'Workspace A prompt', source: 'fallback' });
+          expect(
+            records.get('workspace-b')?.hostMetadata?.[
+              CONVERSATION_TITLE_METADATA_KEY
+            ],
+          ).toEqual({ title: 'Workspace B prompt', source: 'fallback' });
         } else {
           inWorkspace('workspace-a', () =>
             service.subscribe('canvas-a', 'thread-a'),
@@ -194,7 +182,7 @@ describe('generated-first conversation titles', () => {
   );
 
   it('normalizes titles with the shared host and ACP policies', async () => {
-    const { service, deps, getRecord, notify } = fixture();
+    const { service, getRecord, notify } = fixture();
     await notify('  ACP\t title  ');
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: { title: 'ACP title', source: 'acp' },
@@ -203,14 +191,25 @@ describe('generated-first conversation titles', () => {
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: { title: 'ACP title', source: 'acp' },
     });
-    vi.mocked(deps.generate).mockResolvedValueOnce(`  ${'x'.repeat(121)}  `);
-    await service.initialize('canvas-a', 'thread-a', 'Prompt');
+    const agentResult = await service.setAgentTitle(
+      'canvas-a',
+      'thread-a',
+      '  Agent\n\t title  ',
+    );
+    expect(agentResult).toEqual({
+      exists: true,
+      title: { title: 'Agent title', source: 'agent' },
+      updated: true,
+    });
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: {
-        title: 'x'.repeat(120),
-        source: 'generated',
+        title: 'Agent title',
+        source: 'agent',
       },
     });
+    await expect(
+      service.setAgentTitle('canvas-a', 'thread-a', 'x'.repeat(121)),
+    ).rejects.toThrow('Invalid conversation title');
     await service.setUserTitle('canvas-a', 'thread-a', '  Manual\n\t title  ');
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: {
@@ -221,34 +220,12 @@ describe('generated-first conversation titles', () => {
     await expect(
       service.setUserTitle('canvas-a', 'thread-a', ' \n '),
     ).rejects.toThrow('Invalid conversation title');
+    await expect(
+      service.setAgentTitle('canvas-a', 'thread-a', ' \n '),
+    ).rejects.toThrow('Invalid conversation title');
   });
 
-  it.each([undefined, null, '', ' \n ', 42])(
-    'ignores unusable generated title %j',
-    async (value) => {
-      const { service, deps, getRecord, metadata } = fixture();
-      metadata('Retained ACP');
-      // Exercise malformed runtime provider output as well as typed absence.
-      vi.mocked(deps.generate).mockImplementationOnce(
-        vi.fn().mockResolvedValue(value),
-      );
-      await service.initialize('canvas-a', 'thread-a', 'Prompt');
-      expect(deps.generate).toHaveBeenCalledExactlyOnceWith(
-        'Original first prompt',
-        'canvas-a',
-      );
-      expect(
-        (await service.query('canvas-a', ['thread-a'])).titles['thread-a'],
-      ).toEqual({
-        title: 'Retained ACP',
-        source: 'acp',
-      });
-      expect(getRecord().hostMetadata).toBeUndefined();
-      expect(deps.updateHostMetadata).not.toHaveBeenCalled();
-    },
-  );
-
-  it('derives first-prompt fallback on query without persisting or generating', async () => {
+  it('derives first-prompt fallback on query and resolvePromptTitle without persisting', async () => {
     const { service, deps, getRecord } = fixture();
     vi.mocked(deps.firstPrompt).mockReturnValue('Intro\n# **First** heading');
     const before = JSON.stringify(getRecord());
@@ -260,56 +237,36 @@ describe('generated-first conversation titles', () => {
       title: null,
       source: null,
     });
+    expect(
+      await service.resolvePromptTitle(
+        'canvas-a',
+        'thread-a',
+        '# **Live** submission',
+      ),
+    ).toEqual({
+      title: 'Live submission',
+      source: 'fallback',
+    });
     expect(JSON.stringify(getRecord())).toBe(before);
-    expect(deps.generate).not.toHaveBeenCalled();
     expect(deps.updateHostMetadata).not.toHaveBeenCalled();
   });
 
-  it('uses the submission before history exists and retries failed generation later', async () => {
+  it('persists deterministic fallback from submission before history exists and skips blank prompts', async () => {
     const { service, deps, getRecord } = fixture();
     vi.mocked(deps.firstPrompt).mockReturnValue(undefined);
-    vi.mocked(deps.generate).mockResolvedValueOnce(undefined);
+    await service.initialize('canvas-a', 'thread-a', ' \n ');
+    expect(getRecord().hostMetadata).toBeUndefined();
     await service.initialize('canvas-a', 'thread-a', '# **First** submission');
-    expect(deps.generate).toHaveBeenCalledExactlyOnceWith(
-      '# **First** submission',
-      'canvas-a',
-    );
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: {
         title: 'First submission',
         source: 'fallback',
       },
     });
-    vi.mocked(deps.firstPrompt).mockReturnValue('# **First** submission');
-    await new ConversationTitleService(deps).initialize(
-      'canvas-a',
-      'thread-a',
-      'Later turn',
-    );
-    expect(deps.generate).toHaveBeenCalledTimes(2);
-    expect(deps.generate).toHaveBeenLastCalledWith(
-      '# **First** submission',
-      'canvas-a',
-    );
-    expect(getRecord().hostMetadata).toEqual({
-      [CONVERSATION_TITLE_METADATA_KEY]: {
-        title: 'Semantic title',
-        source: 'generated',
-      },
-    });
   });
 
-  it('does not generate from an empty prompt', async () => {
-    const { service, deps, getRecord } = fixture();
-    vi.mocked(deps.firstPrompt).mockReturnValue(undefined);
-    await service.initialize('canvas-a', 'thread-a', ' \n ');
-    expect(deps.generate).not.toHaveBeenCalled();
-    expect(getRecord().hostMetadata).toBeUndefined();
-  });
-
-  it('persists only the current title and source, rejecting lower-priority writes', async () => {
+  it('supports setAgentTitle topic-drift updates, unchanged short-circuit, and strict user protection', async () => {
     const { service, deps, getRecord, metadata, notify } = fixture();
-    vi.mocked(deps.generate).mockResolvedValueOnce(undefined);
     await service.initialize('canvas-a', 'thread-a', 'Prompt');
     expect(getRecord().hostMetadata?.[CONVERSATION_TITLE_METADATA_KEY]).toEqual(
       {
@@ -324,38 +281,57 @@ describe('generated-first conversation titles', () => {
         source: 'acp',
       },
     );
-    let complete!: (title: string) => void;
-    vi.mocked(deps.generate).mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          complete = resolve;
-        }),
-    );
-    const competing = new ConversationTitleService(deps).initialize(
+    expect(
+      await service.setAgentTitle('canvas-a', 'thread-a', 'Initial topic'),
+    ).toEqual({
+      exists: true,
+      title: { title: 'Initial topic', source: 'agent' },
+      updated: true,
+    });
+    expect(deps.publishTitleInvalidation).toHaveBeenCalledWith(
       'canvas-a',
       'thread-a',
-      'Competing request',
     );
-    await vi.waitFor(() => expect(deps.generate).toHaveBeenCalledTimes(2));
-    vi.mocked(deps.generate).mockResolvedValueOnce('Generated');
-    await service.initialize('canvas-a', 'thread-a', 'Prompt');
+    vi.mocked(deps.updateHostMetadata).mockClear();
+    expect(
+      await service.setAgentTitle('canvas-a', 'thread-a', '  Initial topic  '),
+    ).toEqual({
+      exists: true,
+      title: { title: 'Initial topic', source: 'agent' },
+      updated: false,
+      reason: 'unchanged',
+    });
+    expect(deps.updateHostMetadata).not.toHaveBeenCalled();
+    expect(
+      await service.setAgentTitle('canvas-a', 'thread-a', 'Drifted topic'),
+    ).toEqual({
+      exists: true,
+      title: { title: 'Drifted topic', source: 'agent' },
+      updated: true,
+    });
     vi.mocked(deps.updateHostMetadata).mockClear();
     metadata('Late ACP');
     await notify('Late ACP');
-    complete('Second generation');
-    await competing;
     expect(getRecord().hostMetadata?.[CONVERSATION_TITLE_METADATA_KEY]).toEqual(
       {
-        title: 'Generated',
-        source: 'generated',
+        title: 'Drifted topic',
+        source: 'agent',
       },
     );
     expect(deps.updateHostMetadata).not.toHaveBeenCalled();
+
     await service.setUserTitle('canvas-a', 'thread-a', 'Manual');
     vi.mocked(deps.updateHostMetadata).mockClear();
+    expect(
+      await service.setAgentTitle('canvas-a', 'thread-a', 'Attempted override'),
+    ).toEqual({
+      exists: true,
+      title: { title: 'Manual', source: 'user' },
+      updated: false,
+      reason: 'user_title_protected',
+    });
     await service.initialize('canvas-a', 'thread-a', 'Rejected');
     await notify('Rejected ACP');
-    expect(deps.generate).toHaveBeenCalledTimes(3);
     expect(getRecord().hostMetadata?.[CONVERSATION_TITLE_METADATA_KEY]).toEqual(
       {
         title: 'Manual',
@@ -364,48 +340,61 @@ describe('generated-first conversation titles', () => {
     );
     expect(deps.updateHostMetadata).not.toHaveBeenCalled();
     expect(
-      await new ConversationTitleService(deps).get('canvas-a', 'thread-a'),
-    ).toEqual({ title: 'Manual', source: 'user' });
-    await service.setUserTitle('canvas-a', 'thread-a', 'Second manual');
-    expect((await service.get('canvas-a', 'thread-a')).title).toBe(
-      'Second manual',
-    );
+      await service.resolvePromptTitle(
+        'canvas-a',
+        'thread-a',
+        'Next turn prompt',
+      ),
+    ).toEqual({
+      title: 'Manual',
+      source: 'user',
+    });
   });
 
-  it('rejects late generation and ACP after a manual rename without retaining candidates', async () => {
-    const { service, deps, getRecord, notify } = fixture();
-    let complete!: (title: string) => void;
-    vi.mocked(deps.generate).mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          complete = resolve;
-        }),
-    );
-    const running = service.initialize('canvas-a', 'thread-a', 'Prompt');
-    await vi.waitFor(() => expect(deps.generate).toHaveBeenCalledOnce());
-    await notify('ACP name');
-    await service.setUserTitle('canvas-a', 'thread-a', 'Manual panel');
-    vi.mocked(deps.updateHostMetadata).mockClear();
-    complete('Late generated');
-    await running;
+  it('normalizes legacy stored generated titles to agent and allows setAgentTitle to update them', async () => {
+    const { service, records, getRecord, metadata, notify } = fixture();
+    records.set('canvas-a/thread-a', {
+      ...getRecord(),
+      hostMetadata: {
+        otherFeature: { enabled: true },
+        [CONVERSATION_TITLE_METADATA_KEY]: {
+          title: 'Legacy generated title',
+          source: 'generated',
+        },
+      },
+    });
+    expect(await service.get('canvas-a', 'thread-a')).toEqual({
+      title: 'Legacy generated title',
+      source: 'agent',
+    });
+    metadata('Late ACP');
     await notify('Late ACP');
-    await new ConversationTitleService(deps).initialize(
-      'canvas-a',
-      'thread-a',
-      'Retry',
-    );
-    expect(deps.generate).toHaveBeenCalledOnce();
-    expect(deps.updateHostMetadata).not.toHaveBeenCalled();
+    expect(await service.get('canvas-a', 'thread-a')).toEqual({
+      title: 'Legacy generated title',
+      source: 'agent',
+    });
+    expect(
+      await service.setAgentTitle(
+        'canvas-a',
+        'thread-a',
+        'Refined agent title',
+      ),
+    ).toEqual({
+      exists: true,
+      title: { title: 'Refined agent title', source: 'agent' },
+      updated: true,
+    });
     expect(getRecord().hostMetadata).toEqual({
+      otherFeature: { enabled: true },
       [CONVERSATION_TITLE_METADATA_KEY]: {
-        title: 'Manual panel',
-        source: 'user',
+        title: 'Refined agent title',
+        source: 'agent',
       },
     });
   });
 
-  it('orders manual > generated > current ACP > saved ACP > fallback without driver metadata writes', async () => {
-    const { service, deps, metadata, getRecord, notify } = fixture();
+  it('orders manual > agent > current ACP > saved ACP > fallback without driver metadata writes', async () => {
+    const { service, metadata, getRecord, notify } = fixture();
     expect(await service.get('canvas-a', 'thread-a')).toEqual({
       title: 'Original first prompt',
       source: 'fallback',
@@ -418,16 +407,12 @@ describe('generated-first conversation titles', () => {
     });
     metadata('');
     expect((await service.get('canvas-a', 'thread-a')).title).toBe('Saved ACP');
-    await service.initialize('canvas-a', 'thread-a', 'Later prompt');
-    expect(deps.generate).toHaveBeenCalledExactlyOnceWith(
-      'Original first prompt',
-      'canvas-a',
-    );
+    await service.setAgentTitle('canvas-a', 'thread-a', 'Agent title');
     metadata('Late ACP');
     await notify('Late ACP');
     expect(await service.get('canvas-a', 'thread-a')).toEqual({
-      title: 'Semantic title',
-      source: 'generated',
+      title: 'Agent title',
+      source: 'agent',
     });
     expect(
       await service.setUserTitle('canvas-a', 'thread-a', ' My name '),
@@ -436,71 +421,9 @@ describe('generated-first conversation titles', () => {
       source: 'user',
     });
     expect(getRecord().state.metadata?.sessionInfo?.title).toBe('Late ACP');
-    await new ConversationTitleService(deps).initialize(
-      'canvas-a',
-      'thread-a',
-      'Retry',
-    );
-    expect(deps.generate).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['undefined', 'failure'])(
-    'keeps ACP after %s and retries once on a future initialize',
-    async (outcome) => {
-      const { service, deps, metadata, records, getRecord } = fixture();
-      metadata('ACP fallback');
-      records.set('canvas-a/thread-a', {
-        ...getRecord(),
-        hostMetadata: {
-          otherFeature: { enabled: true },
-          [CONVERSATION_TITLE_METADATA_KEY]: {
-            title: 'ACP fallback',
-            source: 'acp',
-          },
-        },
-      });
-      vi.mocked(deps.generate).mockImplementationOnce(async () => {
-        if (outcome === 'failure') throw new Error('provider unavailable');
-        return undefined;
-      });
-      await Promise.all([
-        service.initialize('canvas-a', 'thread-a', 'Later request'),
-        service.initialize('canvas-a', 'thread-a', 'Concurrent request'),
-      ]);
-      expect(deps.generate).toHaveBeenCalledTimes(1);
-      expect(await service.get('canvas-a', 'thread-a')).toEqual({
-        title: 'ACP fallback',
-        source: 'acp',
-      });
-      expect(deps.onError).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
-      const restarted = new ConversationTitleService(deps);
-      await restarted.initialize(
-        'canvas-a',
-        'thread-a',
-        'Configured model now',
-      );
-      expect(deps.generate).toHaveBeenCalledTimes(2);
-      expect(deps.generate).toHaveBeenLastCalledWith(
-        'Original first prompt',
-        'canvas-a',
-      );
-      expect((await restarted.get('canvas-a', 'thread-a')).source).toBe(
-        'generated',
-      );
-      expect(getRecord().hostMetadata).toEqual({
-        otherFeature: { enabled: true },
-        [CONVERSATION_TITLE_METADATA_KEY]: {
-          title: 'Semantic title',
-          source: 'generated',
-        },
-      });
-      expect(getRecord().state.metadata?.sessionInfo?.title).toBe(
-        'ACP fallback',
-      );
-    },
-  );
-
-  it('accepts prompt-like ACP text and never mutates or pays for query reads', async () => {
+  it('accepts prompt-like ACP text and never mutates query reads', async () => {
     const { service, deps, metadata, getRecord, notify } = fixture();
     const title =
       'You are a helpful assistant collaborating with a user inside **Huabu**';
@@ -513,7 +436,6 @@ describe('generated-first conversation titles', () => {
       source: 'acp',
     });
     expect(JSON.stringify(getRecord())).toBe(before);
-    expect(deps.generate).not.toHaveBeenCalled();
     expect(deps.updateHostMetadata).not.toHaveBeenCalled();
     await notify(title);
     metadata('x'.repeat(121));
@@ -542,40 +464,6 @@ describe('generated-first conversation titles', () => {
     },
   );
 
-  it('coalesces initialization and upgrades ACP with late generation', async () => {
-    const { service, deps, metadata, getRecord, notify } = fixture();
-    let complete!: (title: string) => void;
-    deps.generate = vi.fn(
-      () =>
-        new Promise<string>((resolve) => {
-          complete = resolve;
-        }),
-    );
-    const running = service.initialize('canvas-a', 'thread-a', 'Prompt');
-    const concurrent = service.initialize('canvas-a', 'thread-a', 'Later');
-    expect(concurrent).toBe(running);
-    await vi.waitFor(() => expect(deps.generate).toHaveBeenCalledOnce());
-    metadata('ACP arrived');
-    await notify('ACP arrived');
-    complete('Slow generated');
-    await Promise.all([running, concurrent]);
-    await notify('Late ACP');
-    expect(await service.get('canvas-a', 'thread-a')).toEqual({
-      title: 'Slow generated',
-      source: 'generated',
-    });
-    expect(getRecord().hostMetadata).toEqual({
-      [CONVERSATION_TITLE_METADATA_KEY]: {
-        title: 'Slow generated',
-        source: 'generated',
-      },
-    });
-    expect(deps.generate).toHaveBeenCalledExactlyOnceWith(
-      'Original first prompt',
-      'canvas-a',
-    );
-  });
-
   it('skips duplicate persisted ACP writes across restart and accepts changed titles', async () => {
     const { deps, metadata, getRecord, notify } = fixture();
     metadata('First ACP');
@@ -595,11 +483,14 @@ describe('generated-first conversation titles', () => {
     expect(deps.updateHostMetadata).toHaveBeenCalledOnce();
   });
 
-  it('validates manual names and does not create or rename absent/cross-canvas threads', async () => {
+  it('validates names and does not create or rename absent/cross-canvas threads', async () => {
     const { service, deps, notify } = fixture();
     await expect(
       service.setUserTitle('canvas-a', 'thread-a', 'x'.repeat(121)),
     ).rejects.toThrow('Invalid conversation title');
+    expect(await service.hasConversation('canvas-a', 'thread-a')).toBe(true);
+    expect(await service.hasConversation('canvas-a', 'missing')).toBe(false);
+    expect(await service.hasConversation('canvas-b', 'thread-a')).toBe(false);
     expect(await service.query('canvas-b', ['thread-a', '__proto__'])).toEqual({
       titles: {
         'thread-a': { title: null, source: null },
@@ -609,10 +500,16 @@ describe('generated-first conversation titles', () => {
     expect(
       await service.setUserTitle('canvas-b', 'thread-a', 'Name'),
     ).toBeNull();
+    expect(await service.setAgentTitle('canvas-b', 'thread-a', 'Name')).toEqual(
+      {
+        exists: false,
+        title: { title: null, source: null },
+        updated: false,
+      },
+    );
     await service.initialize('canvas-a', 'missing', 'Prompt');
     await service.initialize('canvas-b', 'thread-a', 'Generated');
     await notify('ACP', service, 'canvas-b');
-    expect(deps.generate).not.toHaveBeenCalled();
     expect(deps.firstPrompt).not.toHaveBeenCalled();
     expect(deps.updateHostMetadata).not.toHaveBeenCalled();
     expect(
@@ -681,7 +578,6 @@ describe('generated-first conversation titles', () => {
     expect(getRecord().hostMetadata).toEqual({
       [CONVERSATION_TITLE_METADATA_KEY]: { title: 'Manual', source: 'user' },
     });
-    expect(deps.generate).not.toHaveBeenCalled();
   });
 
   it('subscribes once per namespace and retains queued useful ACP after blanks', async () => {
@@ -719,7 +615,6 @@ describe('generated-first conversation titles', () => {
         records.get(`${canvas}/thread-a`)?.state.metadata?.sessionInfo?.title,
       ).toBe('');
     }
-    expect(deps.generate).not.toHaveBeenCalled();
     expect(deps.onError).not.toHaveBeenCalled();
     service.subscribe('canvas-a', 'thread-a');
     await vi.waitFor(() => expect(finished).toHaveLength(3));

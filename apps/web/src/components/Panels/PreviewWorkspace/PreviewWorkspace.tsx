@@ -48,6 +48,7 @@ import { openNewChat as createWorkspaceChat } from '@/store/previewWorkspace/act
 import {
   messageListViewKey,
   nodePreviewViewKey,
+  previewTargetKey,
   reconcilePreviewScrollTargets,
 } from '@/store/previewWorkspace/scrollMemory';
 import {
@@ -226,9 +227,9 @@ export function PreviewWorkspace({
         if (target.kind === 'chat' || target.kind === 'conversation') {
           return messageListViewKey(target.canvasId, target.threadId);
         }
+        if (target.kind === 'file') return previewTargetKey(target);
         // Cross-origin frame scroll state is neither accessible nor retained.
-        // Neither has a node to key by, and a device file is re-read on open.
-        if (target.kind === 'url' || target.kind === 'file') return undefined;
+        if (target.kind === 'url') return undefined;
 
         const node = state.nodes.find(
           (candidate) => candidate.id === target.nodeId,
@@ -276,10 +277,15 @@ export function PreviewWorkspace({
 
   const closeWorkspaceTab = (tabId: string) => {
     closingFocusRef.current = document.activeElement;
-    const currentWorkspace = usePreviewWorkspaceStore.getState().workspace;
-    const isFinalTab = Object.keys(currentWorkspace.tabs).length === 1;
+    const before = usePreviewWorkspaceStore.getState().workspace;
     closeTab(tabId);
-    if (isFinalTab) collapseAfterClose();
+    const after = usePreviewWorkspaceStore.getState().workspace;
+    if (
+      Object.keys(before.tabs).length > 0 &&
+      Object.keys(after.tabs).length === 0
+    ) {
+      collapseAfterClose();
+    }
   };
   const closeWorkspaceTabs = (tabId: string, scope: ClosePreviewTabsScope) => {
     closingFocusRef.current = document.activeElement;

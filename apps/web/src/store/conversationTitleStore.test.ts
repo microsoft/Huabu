@@ -81,10 +81,7 @@ beforeEach(() => {
   });
   query.mockImplementation(async ({ threadIds }) => ({
     titles: Object.fromEntries(
-      threadIds.map((id) => [
-        id,
-        { title: `Title ${id}`, source: 'generated' },
-      ]),
+      threadIds.map((id) => [id, { title: `Title ${id}`, source: 'agent' }]),
     ),
   }));
   save.mockImplementation(async (_canvas, _thread, { title }) => ({
@@ -403,7 +400,7 @@ describe('conversation titles', () => {
   });
 
   it.each<ConversationTitle>([
-    { title: 'Backend generated', source: 'generated' },
+    { title: 'Backend generated', source: 'agent' },
     { title: 'Backend ACP', source: 'acp' },
     { title: 'Backend fallback', source: 'fallback' },
     { title: null, source: null },
@@ -474,7 +471,7 @@ describe('conversation titles', () => {
     ]);
     result.resolve({
       titles: Object.fromEntries(
-        ids.map((id) => [id, { title: id, source: 'generated' }]),
+        ids.map((id) => [id, { title: id, source: 'agent' }]),
       ),
     });
     await Promise.all([first, duplicate]);
@@ -524,7 +521,7 @@ describe('conversation titles', () => {
     ).toBeGreaterThan(revision);
     expect(query).toHaveBeenCalledTimes(1);
     result.resolve({
-      titles: { thread: { title: 'Obsolete', source: 'generated' } },
+      titles: { thread: { title: 'Obsolete', source: 'agent' } },
     });
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
     expect(current()).toEqual({ title: 'Displayed', source: 'fallback' });
@@ -743,7 +740,7 @@ describe('conversation titles', () => {
     invalidateConversationTitle('canvas', 'thread');
     invalidateConversationTitle('canvas', 'thread');
     result.resolve({
-      titles: { thread: { title: 'Generated', source: 'generated' } },
+      titles: { thread: { title: 'Generated', source: 'agent' } },
     });
     await loading;
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
@@ -754,7 +751,7 @@ describe('conversation titles', () => {
     );
     expect(useConversationTitleStore.getState().entries[key].value).toEqual({
       title: 'Title thread',
-      source: 'generated',
+      source: 'agent',
     });
   });
 

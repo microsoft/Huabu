@@ -466,6 +466,65 @@ describe('moveCanvasSelection', () => {
     expect(await space('source').nodes.read('node-notes')).toBeNull();
   });
 
+  it('ignores Markdown image syntax inside Note code spans and code blocks during move', async () => {
+    createCanvas('source', 'Source');
+    createCanvas('destination', 'Destination');
+    await space('source').artifacts.put(
+      'artifact-real.png',
+      Buffer.from('real-image'),
+    );
+    const content = [
+      'Embed syntax: `![](<artifactKey>)` or `![alt](artifact-real.png)`.',
+      '',
+      '```markdown',
+      '![example](<missingArtifact>)',
+      '![same](artifact-real.png)',
+      '```',
+      '',
+      '![actual](artifact-real.png)',
+    ].join('\n');
+    const seeded = await executeOnServer({
+      canvasId: 'source',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-doc-note',
+              nodeType: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Syntax Guide', content },
+            },
+          ],
+        },
+      ],
+    });
+
+    const moved = await moveCanvasSelection('source', {
+      selectedNodeIds: ['node-doc-note'],
+      destination: { kind: 'existing', canvasId: 'destination' },
+      createSourcePreview: false,
+      expectedSourceVersion: seeded.toVersion,
+    });
+
+    const movedNote = (
+      await space('destination').nodes.read(moved.roots[0].destinationNodeId)
+    )?.record;
+    expect(movedNote?.content).toContain(
+      'Embed syntax: `![](<artifactKey>)` or `![alt](artifact-real.png)`.',
+    );
+    expect(movedNote?.content).toContain(
+      '```markdown\n![example](<missingArtifact>)\n![same](artifact-real.png)\n```',
+    );
+    const clonedKey = movedNote?.content.match(/!\[actual\]\(([^)]+)\)/)?.[1];
+    expect(clonedKey).toMatch(/^artifact-.+\.png$/);
+    expect(clonedKey).not.toBe('artifact-real.png');
+    expect(await space('destination').artifacts.read(clonedKey ?? '')).toEqual(
+      Buffer.from('real-image'),
+    );
+  });
+
   it('refuses to copy an artifact cited from a Space the caller may not read', async () => {
     createCanvas('source', 'Source');
     createCanvas('destination', 'Destination');

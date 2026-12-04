@@ -58,3 +58,54 @@ it('preserves a cross-conversation Chat quotation identity', () => {
     '<message_id>source-message</message_id>',
   );
 });
+
+it('renders file-reference PDF page evidence with device provenance and optional node_id', () => {
+  const request = agentRequestSchema.parse({
+    content: 'Review these PDF passages',
+    quotedComments: [
+      {
+        quote: 'Node-free excerpt',
+        comment: 'Check theorem 1',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'file-reference',
+          canvasId: 'space',
+          agentletId: 'dev-1',
+          path: '/papers/theorem.pdf',
+          contentVersion: 'b'.repeat(64),
+          pages: [2, 3],
+        },
+      },
+      {
+        quote: 'Pinned node excerpt',
+        comment: 'Compare corollary',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'file-reference',
+          canvasId: 'space',
+          nodeId: 'node-ref-1',
+          agentletId: 'dev-1',
+          path: '/papers/theorem.pdf',
+          contentVersion: 'b'.repeat(64),
+          pages: [5],
+        },
+      },
+    ],
+  });
+  const text = renderQuotedComments(request.quotedComments);
+  expect(text).toContain(
+    'captured from a read-only PDF preview on the source device.',
+  );
+  expect(text).toContain('<kind>file-reference</kind>');
+  expect(text).toContain('<agentlet_id>dev-1</agentlet_id>');
+  expect(text).toContain('<path>/papers/theorem.pdf</path>');
+  expect(text).toContain(
+    `<content_version>${'b'.repeat(64)}</content_version>`,
+  );
+  expect(text).toContain('<pages>2, 3</pages>');
+  expect(text).toContain('<node_id>node-ref-1</node_id>');
+  expect(text).toContain('<pages>5</pages>');
+  expect(text).not.toContain('offset_unit="utf-16"');
+});

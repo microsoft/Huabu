@@ -88,7 +88,7 @@ export async function readDeviceFileBytes(
   return response.result;
 }
 
-function hasPdfMagicHeader(bytes: Uint8Array): boolean {
+export function hasPdfMagicHeader(bytes: Uint8Array): boolean {
   // ISO 32000-1 permits `%PDF-` within the first 1024 bytes of a document.
   const limit = Math.min(bytes.length, 1024) - 5;
   for (let index = 0; index <= limit; index++) {

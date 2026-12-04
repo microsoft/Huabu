@@ -331,4 +331,75 @@ describe('PreviewGroup retention', () => {
     await act(async () => renderGroup(workspace));
     expect(trackers.rendererProps.get('b')?.activationId).not.toBe(original);
   });
+
+  it('retains inactive file and fileReference tabs in the single warm slot while unmounting URL tabs', async () => {
+    useCanvasStore.setState({
+      nodes: [
+        {
+          ...node('fileRef'),
+          type: 'fileReference',
+          data: {
+            fileReference: { agentletId: 'dev-1', path: '/notes.md' },
+          },
+        },
+      ],
+    });
+    let workspace = createEmptyWorkspace('g1');
+    workspace = openTarget(
+      workspace,
+      {
+        kind: 'file',
+        canvasId: 'canvas',
+        agentletId: 'dev-1',
+        path: '/explorer.ts',
+      },
+      {},
+      { tabId: 'fileTab' },
+    ).workspace;
+    workspace = openTarget(
+      workspace,
+      { kind: 'node', canvasId: 'canvas', nodeId: 'fileRef' },
+      {},
+      { tabId: 'refTab' },
+    ).workspace;
+
+    await act(async () => renderGroup(workspace));
+    expect(
+      container.querySelector('[data-testid="renderer-fileTab"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-refTab"]'),
+    ).not.toBeNull();
+
+    workspace = openTarget(
+      workspace,
+      { kind: 'url', canvasId: 'canvas', url: 'https://example.com' },
+      {},
+      { tabId: 'urlTab' },
+    ).workspace;
+    await act(async () => renderGroup(workspace));
+    // Active URL tab + warm refTab stay mounted; older fileTab unmounts beyond the 1-warm-tab cap.
+    expect(
+      container.querySelector('[data-testid="renderer-urlTab"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-refTab"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-fileTab"]'),
+    ).toBeNull();
+
+    // Switching back to fileTab unmounts urlTab (not eligible for warm retention) while keeping refTab warm.
+    workspace = activateTab(workspace, 'fileTab');
+    await act(async () => renderGroup(workspace));
+    expect(
+      container.querySelector('[data-testid="renderer-fileTab"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-refTab"]'),
+    ).not.toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-urlTab"]'),
+    ).toBeNull();
+  });
 });

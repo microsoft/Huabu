@@ -3,6 +3,12 @@
 
 import { create } from 'zustand';
 
+import {
+  replacedNodeType,
+  type CanvasChangeRecord,
+  type Delta,
+} from '@huabu/shared/canvas-engine';
+
 import { getCanvasContentChanges } from '@/api/canvasSync';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
@@ -15,6 +21,7 @@ import useCanvasStore, {
 import { MD_BACKED_NODE_TYPES } from '@/store/canvasStore/save/nodeContentFields';
 import { CANVAS_PAGE_ID } from '@/store/canvasStore/sync/pageId';
 import { useChatStore } from '@/store/chatStore';
+import { invalidateConversationTitle } from '@/store/conversationTitleStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { useSeenChangesStore } from '@/store/seenChangesStore';
@@ -22,7 +29,6 @@ import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { subscribeCanvasSync } from './canvasSyncSubscription';
 
-import type { CanvasChangeRecord, Delta } from '@huabu/shared/canvas-engine';
 import type { Node } from '@xyflow/react';
 
 /**
@@ -430,8 +436,13 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       if (event.type === 'invalidate') {
         // A node-content save by another page. An event without node ids is
         // a read-model notice, and this page already shows its own saves.
-        const { nodeIds, originPageId, reviewThreadId, seenChanged } =
-          event.data;
+        const {
+          nodeIds,
+          originPageId,
+          reviewThreadId,
+          conversationTitleThreadId,
+          seenChanged,
+        } = event.data;
         // The person may have seen something on another device.
         if (seenChanged) void useSeenChangesStore.getState().refresh();
         // A review record kept or reverted on another page: the list this
@@ -440,6 +451,8 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
           void useAcpThreadChangesStore
             .getState()
             .load(canvasId, reviewThreadId);
+        if (conversationTitleThreadId)
+          invalidateConversationTitle(canvasId, conversationTitleThreadId);
         if (!nodeIds?.length || originPageId === CANVAS_PAGE_ID) return;
         if (canvasStore.isLoading) adoptAfterLoad(canvasId, nodeIds);
         else void adoptRemoteNodeContent(canvasId, nodeIds);
@@ -448,6 +461,24 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
 
       if (event.type !== 'update') return;
       const { fromVersion, toVersion, deltas, pendingEffects } = event.data;
+      for (const delta of deltas as Delta[]) {
+        if (
+          delta.type === 'REPLACE_NODE' &&
+          replacedNodeType(delta) === 'question' &&
+          delta.prev.data?.label !== delta.next.data?.label
+        ) {
+          const threadId =
+            delta.next.data?.threadId ??
+            (
+              canvasStore.nodes.find((n) => n.id === delta.next.id)?.data as
+                | { threadId?: unknown }
+                | undefined
+            )?.threadId;
+          if (typeof threadId === 'string') {
+            invalidateConversationTitle(canvasId, threadId);
+          }
+        }
+      }
       let skippedNodeIds: string[] = [];
       // A rename: the title is not part of any node, so it is taken as is.
       // It is the server's value even when this update arrives out of step.

@@ -58,6 +58,10 @@ import {
   type ReportInkIntentArgs,
 } from './handlers/report-ink-intent.js';
 import {
+  handleSetConversationTitle,
+  type SetConversationTitleArgs,
+} from './handlers/set-conversation-title.js';
+import {
   handleSnapshotNodes,
   type SnapshotNodesArgs,
 } from './handlers/snapshot-node.js';
@@ -347,6 +351,17 @@ export async function executeTool(
           ),
         ),
       );
+
+    case 'set_conversation_title':
+      return withStableWorkspace(async () => {
+        const authorized = await withAuthorizedCanvasId<
+          Omit<SetConversationTitleArgs, 'threadId'>
+        >(args, 'set_conversation_title', 'write');
+        return handleSetConversationTitle({
+          ...authorized,
+          threadId: context?.threadId,
+        });
+      });
 
     default:
       throw new Error(`Unknown tool: ${name}`);

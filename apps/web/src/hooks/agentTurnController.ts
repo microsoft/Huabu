@@ -650,6 +650,13 @@ function applyInternalToolResult(
         data: mergedResponse,
       }),
   );
+  if (
+    toolName === 'set_conversation_title' &&
+    toolResponse.status === 'success' &&
+    ctx.titleCanvasId
+  ) {
+    invalidateConversationTitle(ctx.titleCanvasId, ctx.threadId);
+  }
 }
 
 /**

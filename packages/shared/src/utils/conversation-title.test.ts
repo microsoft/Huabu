@@ -4,9 +4,12 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  acceptsConversationTitle,
   extractTitleFromText,
   normalizeAcpConversationTitle,
   normalizeConversationTitle,
+  normalizeConversationTitleSource,
+  questionConversationTitle,
   stripInlineMarkdown,
 } from './conversation-title.js';
 
@@ -113,4 +116,71 @@ describe('stripInlineMarkdown links', () => {
       expect(performance.now() - started).toBeLessThan(1_000);
     },
   );
+});
+
+describe('conversation title source priority and provenance', () => {
+  it('normalizes legacy generated provenance to agent and rejects unknown sources', () => {
+    expect(normalizeConversationTitleSource('generated')).toBe('agent');
+    expect(normalizeConversationTitleSource('agent')).toBe('agent');
+    expect(normalizeConversationTitleSource('user')).toBe('user');
+    expect(normalizeConversationTitleSource('acp')).toBe('acp');
+    expect(normalizeConversationTitleSource('fallback')).toBe('fallback');
+    expect(normalizeConversationTitleSource('unknown')).toBeNull();
+  });
+
+  it('orders user > agent > acp > fallback while allowing same-rank updates', () => {
+    const t = (source: unknown, title: string | null = 'Title') =>
+      ({ title, source }) as Parameters<typeof acceptsConversationTitle>[0];
+    expect(
+      acceptsConversationTitle({ title: null, source: null }, 'fallback'),
+    ).toBe(true);
+    expect(acceptsConversationTitle(t('fallback'), 'acp')).toBe(true);
+    expect(acceptsConversationTitle(t('acp'), 'agent')).toBe(true);
+    expect(acceptsConversationTitle(t('agent'), 'agent')).toBe(true);
+    expect(acceptsConversationTitle(t('generated'), 'agent')).toBe(true);
+    expect(acceptsConversationTitle(t('agent'), 'acp')).toBe(false);
+    expect(acceptsConversationTitle(t('generated'), 'acp')).toBe(false);
+    expect(acceptsConversationTitle(t('user'), 'agent')).toBe(false);
+    expect(acceptsConversationTitle(t('user'), 'user')).toBe(true);
+  });
+
+  it('maps Question node label provenance accurately across user, agent, and legacy generated sources', () => {
+    expect(
+      questionConversationTitle({
+        label: 'User chosen',
+        labelSource: 'user',
+      }),
+    ).toEqual({
+      protected: true,
+      title: { title: 'User chosen', source: 'user' },
+    });
+    expect(
+      questionConversationTitle({
+        label: 'Agent chosen',
+        labelSource: 'agent',
+      }),
+    ).toEqual({
+      protected: true,
+      title: { title: 'Agent chosen', source: 'agent' },
+    });
+    expect(
+      questionConversationTitle({
+        label: 'Legacy generated',
+        labelSource: 'auto',
+        conversationTitleSource: 'generated',
+      }),
+    ).toEqual({
+      protected: false,
+      title: { title: 'Legacy generated', source: 'agent' },
+    });
+    expect(
+      questionConversationTitle({
+        label: 'Question 1',
+        labelSource: 'auto',
+      }),
+    ).toEqual({
+      protected: false,
+      title: { title: 'Question 1', source: 'fallback' },
+    });
+  });
 });

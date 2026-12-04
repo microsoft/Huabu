@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   drawn: new Map<string, string>(),
   unreadable: false,
   requests: [] as unknown[],
+  // What a framed page is told here; `null` while it is not yet known.
+  frameDark: false as boolean | null,
 }));
 
 vi.mock('@xyflow/react', () => ({
@@ -21,6 +23,9 @@ vi.mock('@xyflow/react', () => ({
     selector({ transform: [0, 0, 1], nodeLookup: new Map() }),
 }));
 vi.mock('@/api/web', () => ({ getWebPage: mocks.getWebPage }));
+vi.mock('./frameColorScheme', () => ({
+  useFramePrefersDark: () => mocks.frameDark,
+}));
 vi.mock('@/api/artifact', () => ({
   resolveArtifactUrl: (src: string, canvasId: string) =>
     `/api/canvas/${canvasId}/artifact/${src}`,
@@ -76,6 +81,7 @@ describe('usePageThumbnail', () => {
     mocks.drawn.clear();
     mocks.requests.length = 0;
     mocks.unreadable = false;
+    mocks.frameDark = false;
     // Lookups are remembered per node, so each test has its own.
     nodeId = `web-${++node}`;
     mocks.getWebPage.mockResolvedValue({ kind: 'html', src: 'board.html' });
@@ -196,5 +202,20 @@ describe('usePageThumbnail', () => {
     await advance(0);
     expect(mocks.requests.length).toBe(before + 1);
     expect(result.url).toBe('blob:board-v2.html');
+  });
+
+  it('draws in the scheme a framed page is given, once that is known', async () => {
+    // Not known yet: nothing is looked up or drawn, so no image in the wrong
+    // scheme ever shows.
+    mocks.frameDark = null;
+    await render({ src: 'board.html' });
+    expect(result).toEqual({ url: null, unavailable: false });
+    expect(mocks.getWebPage).not.toHaveBeenCalled();
+    expect(mocks.requests).toEqual([]);
+
+    mocks.frameDark = true;
+    await render({ src: 'board.html' });
+    expect(mocks.requests).toEqual([expect.objectContaining({ dark: true })]);
+    expect(result.url).toBe('blob:board.html');
   });
 });

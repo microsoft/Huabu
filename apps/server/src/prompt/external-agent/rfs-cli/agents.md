@@ -86,3 +86,14 @@ When done, report back once: huabu-rfs agent prompt --until-accepted --text "<re
 When you are asked to report back, send that one message after your products are on the Space. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
+
+## 5. Read or update your own conversation title
+
+An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
+
+```bash
+huabu-rfs agent title
+huabu-rfs agent title "Concise topic title"
+```
+
+Omitting `[title]` reads `{ "title": string | null }`. Passing `[title]` sends `PUT` and returns `{ "title": string | null, "updated": boolean, "reason"?: "user_title_protected" | "unchanged" }`. Update only when `<conversation_title>` is present and the current title is an untitled/generic/truncated placeholder or a genuine multi-turn topic shift has occurred; never override user-set titles (`reason: "user_title_protected"`) or structured status labels prescribed by `<space_prompt>`. If HTTP `409` (`label_conflict`) is returned because another node in the Space uses a colliding safe filename, retry at most once with a more specific title.

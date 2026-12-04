@@ -29,6 +29,7 @@ import useCanvasStore from '@/store/canvasStore.ts';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { useExternalImportsStore } from '@/store/externalImportsStore';
 import { usePanelStore } from '@/store/panelStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
@@ -1031,11 +1032,28 @@ export const CanvasLayerTree = ({
       }
 
       if (!structural && previewVisibleIdSet.has(id)) {
+        const previewState = usePreviewWorkspaceStore.getState();
+        const visibleGroup = previewState.workspace.groups.find((group) => {
+          const activeTab = group.activeTabId
+            ? previewState.workspace.tabs[group.activeTabId]
+            : undefined;
+          return (
+            activeTab?.target.kind === 'node' &&
+            activeTab.target.canvasId === snapshot.canvasId &&
+            activeTab.target.nodeId === id
+          );
+        });
+        if (visibleGroup?.activeTabId) {
+          previewState.activateTab(visibleGroup.activeTabId);
+        }
         rememberPreviewedAgent({
           kind: 'node',
           canvasId: snapshot.canvasId,
           nodeId: id,
         });
+        if (hasNodePreview(node.type ?? '')) {
+          usePreviewSearchStore.getState().setPreferredSurface('preview');
+        }
       }
 
       if (snapshot.rfInstance && snapshot.canvasWrapper) {

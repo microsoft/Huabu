@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activateTab,
   activeTabOfGroup,
+  closeMovedNodeTabs,
   closeTab,
   closeTabs,
   closeEmptyGroup,
@@ -257,6 +258,83 @@ describe('conversationInOtherGroup', () => {
         nodeId === 'question' ? 'thread-question' : undefined,
       ),
     ).toEqual({ tabId: 'question', threadId: 'thread-question' });
+  });
+
+  it('resolves a same-Space conversation tab with a live Question owner beside a node-free device file target', () => {
+    const fileTarget = {
+      kind: 'file' as const,
+      canvasId: CANVAS,
+      agentletId: 'dev-1',
+      path: '/papers/spec.pdf',
+    };
+    const source = open(emptyWorkspace(), fileTarget, 'file-pdf').workspace;
+    const workspace = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'agent-1',
+        threadId: 'thread-agent-1',
+      },
+      'conv',
+      { openToSide: true },
+    ).workspace;
+
+    expect(
+      conversationInOtherGroup(workspace, fileTarget, (nodeId) =>
+        nodeId === 'agent-1' ? 'thread-agent-1' : undefined,
+      ),
+    ).toEqual({ tabId: 'conv', threadId: 'thread-agent-1' });
+  });
+
+  it('skips cross-Space conversations and read-only conversation transcripts whose Question owner is missing or rebound', () => {
+    const source = open(emptyWorkspace(), node('pdf'), 'pdf').workspace;
+    const remoteConversation = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: 'canvas-2',
+        nodeId: 'agent-remote',
+        threadId: 'thread-remote',
+      },
+      'conv-remote',
+      { openToSide: true },
+    ).workspace;
+    expect(
+      conversationInOtherGroup(
+        remoteConversation,
+        node('pdf'),
+        () => 'thread-remote',
+      ),
+    ).toBeNull();
+
+    const sameSpaceConversation = open(
+      source,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'agent-local',
+        threadId: 'thread-local',
+      },
+      'conv-local',
+      { openToSide: true },
+    ).workspace;
+    // Deleted Question owner -> read-only transcript, must fall back to Chat.
+    expect(
+      conversationInOtherGroup(
+        sameSpaceConversation,
+        node('pdf'),
+        () => undefined,
+      ),
+    ).toBeNull();
+    // Rebound Question owner -> mismatched threadId, must fall back to Chat.
+    expect(
+      conversationInOtherGroup(
+        sameSpaceConversation,
+        node('pdf'),
+        () => 'thread-rebound',
+      ),
+    ).toBeNull();
   });
 
   it('returns null in a single group or when the other target is not Chat', () => {
@@ -817,5 +895,79 @@ describe('device file targets', () => {
   it('rejects a file target whose path is not absolute', () => {
     expect(normalizePreviewTarget(file)).toEqual(file);
     expect(normalizePreviewTarget({ ...file, path: 'a.txt' })).toBeNull();
+  });
+});
+
+describe('closeMovedNodeTabs', () => {
+  it('closes moved source node and conversation tabs across split groups while preserving unrelated targets', () => {
+    let ws = open(
+      emptyWorkspace(),
+      node('moved-note'),
+      't-moved-note',
+    ).workspace;
+    ws = open(ws, node('kept-note'), 't-kept-note').workspace;
+    ws = open(ws, chat('thread-chat'), 't-chat').workspace;
+    ws = open(
+      ws,
+      { kind: 'url', canvasId: CANVAS, url: 'https://example.com/' },
+      't-url',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'file',
+        canvasId: CANVAS,
+        agentletId: 'device',
+        path: '/root/a.txt',
+      },
+      't-file',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'conversation',
+        canvasId: 'third-space',
+        nodeId: 'moved-question',
+        threadId: 'thread-remote',
+      },
+      't-remote-conv',
+    ).workspace;
+    ws = open(
+      ws,
+      {
+        kind: 'conversation',
+        canvasId: CANVAS,
+        nodeId: 'moved-question',
+        threadId: 'thread-moved',
+      },
+      't-moved-conv',
+      { openToSide: true },
+      'g2',
+    ).workspace;
+    ws = activateTab(ws, 't-moved-note');
+
+    const closed = closeMovedNodeTabs(
+      ws,
+      CANVAS,
+      new Set(['moved-note', 'moved-question']),
+    );
+
+    expect(closed.groups).toHaveLength(1);
+    expect(closed.groups[0].id).toBe('g1');
+    expect(closed.groups[0].tabIds).toEqual([
+      't-kept-note',
+      't-chat',
+      't-url',
+      't-file',
+      't-remote-conv',
+    ]);
+    expect(closed.groups[0].activeTabId).toBe('t-kept-note');
+  });
+
+  it('returns the original workspace reference when nothing matches', () => {
+    const ws = open(emptyWorkspace(), node('kept'), 't1').workspace;
+    expect(closeMovedNodeTabs(ws, CANVAS, new Set(['missing']))).toBe(ws);
+    expect(closeMovedNodeTabs(ws, '', new Set(['kept']))).toBe(ws);
+    expect(closeMovedNodeTabs(ws, CANVAS, new Set())).toBe(ws);
   });
 });

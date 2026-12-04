@@ -22,7 +22,10 @@ export function CanvasSidebar({
   const mode = usePanelStore((state) => state.leftMode);
   const setMode = usePanelStore((state) => state.setLeftMode);
   return (
-    <div className="bg-surface flex h-full min-h-0 flex-col">
+    <div
+      className="bg-surface flex h-full min-h-0 flex-col"
+      data-search-scope="canvas"
+    >
       {!isCollapsed ? (
         <TabGroup
           size="sm"

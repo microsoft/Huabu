@@ -108,6 +108,7 @@ interface AgentThreadServiceDependencies {
   runInternal: typeof runAgent;
   closeHandle: (threadId: string, canvasId?: string) => void | Promise<void>;
   confirmBinding?: typeof agentNodeBinding.confirm;
+  resolveConversationTitle?: typeof conversationTitleService.resolvePromptTitle;
 }
 
 export function externalBindingFromWorkloadSpec(
@@ -209,6 +210,8 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
   closeHandle: async (threadId, canvasId) =>
     await agenetes.close(threadId, canvasAcpNamespace(canvasId ?? '')),
   confirmBinding: (...args) => agentNodeBinding.confirm(...args),
+  resolveConversationTitle: (canvasId, threadId, content) =>
+    conversationTitleService.resolvePromptTitle(canvasId, threadId, content),
 };
 
 export class AgentThreadBusyError extends Error {
@@ -858,6 +861,7 @@ export class AgentThreadService {
           threadId: options.threadId,
           canvasId: options.canvasId,
           modelId: options.modelId,
+          resolveConversationTitle: this.dependencies.resolveConversationTitle,
           logger: options.logger,
         });
       }

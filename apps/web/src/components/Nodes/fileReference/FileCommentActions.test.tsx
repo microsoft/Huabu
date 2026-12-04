@@ -7,10 +7,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { agentApi } from '@/api/agent';
 import { getRecentCanvasConversation } from '@/api/canvas';
+import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
+import { resetAgentTurnAcceptanceObserversForTests } from '@/hooks/agentTurnController';
 import { i18n } from '@/i18n';
+import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
-import { useChatStore } from '@/store/chatStore';
+import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
 import {
   rememberPreviewedAgent,
   useCommentDestinationMemory,
@@ -23,8 +27,11 @@ import { copyToClipboard } from '@/utils/io/clipboard';
 
 import { captureFileComment, FileCommentActions } from './FileCommentActions';
 
+import type * as AgentApi from '@/api/agent';
 import type * as CanvasApi from '@/api/canvas';
 import type { toast } from '@/components/Common/Toast';
+import type * as CanvasStoreModule from '@/store/canvasStore';
+import type * as ConversationOwnerModule from '@/store/conversationOwner';
 import type { FileReadResult } from '@huabu/shared';
 
 const notices = vi.hoisted(() => ({
@@ -35,9 +42,27 @@ vi.mock('@/components/Common/Toast', () => notices);
 vi.mock('@/utils/io/clipboard', () => ({
   copyToClipboard: vi.fn().mockResolvedValue(undefined),
 }));
+vi.mock('@/api/agent', async (original) => {
+  const actual = await original<typeof AgentApi>();
+  return {
+    ...actual,
+    agentApi: {
+      ...actual.agentApi,
+      streamMessage: vi.fn(),
+    },
+  };
+});
 vi.mock('@/api/canvas', async (original) => ({
   ...(await original<typeof CanvasApi>()),
   getRecentCanvasConversation: vi.fn(),
+}));
+vi.mock('@/store/canvasStore', async (original) => ({
+  ...(await original<typeof CanvasStoreModule>()),
+  saveCanvasForSubmission: vi.fn(async () => {}),
+}));
+vi.mock('@/store/conversationOwner', async (original) => ({
+  ...(await original<typeof ConversationOwnerModule>()),
+  awaitConversationDraft: vi.fn(async () => {}),
 }));
 
 const text = 'before 😀 selected passage after\nsecond line';
@@ -62,6 +87,11 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
   notices.toast.mockClear();
   notices.dismissToast.mockClear();
+  resetAgentTurnAcceptanceObserversForTests();
+  vi.mocked(agentApi.streamMessage).mockReset();
+  vi.spyOn(useAcpThreadChangesStore.getState(), 'load').mockResolvedValue(
+    undefined,
+  );
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(undefined);
   vi.mocked(getRecentCanvasConversation).mockResolvedValue({
     conversation: null,
@@ -475,4 +505,78 @@ it('preserves selected line breaks when saving a multiline source excerpt', asyn
       origin: { type: 'user-excerpt', excerptFromNodeId: 'file' },
     },
   });
+});
+
+it('sends only the captured file comment on Ctrl+Enter while preserving composer draft and active tab', async () => {
+  vi.mocked(agentApi.streamMessage).mockImplementation(
+    async (_content, threadId, _mode, callbacks, options) => {
+      callbacks.onAccepted?.({
+        threadId,
+        turnStartSeq: 1,
+        requestId: options?.requestId,
+      });
+      callbacks.onComplete();
+    },
+  );
+  const workspace = usePreviewWorkspaceStore.getState().workspace;
+  await render();
+  await act(async () => button('Comment').click());
+  const input = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Comment"]',
+  );
+  if (!input) throw new Error('Missing Comment input');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )?.set?.call(input, 'Direct file question');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(agentApi.streamMessage).toHaveBeenCalledOnce();
+    expect(selectThreadIsLoading(useChatStore.getState(), 'thread')).toBe(
+      false,
+    );
+    expect(hasAgentStreamClaim('space', 'thread')).toBe(false);
+  });
+  const [content, calledThreadId, , , options] =
+    vi.mocked(agentApi.streamMessage).mock.calls[0] ?? [];
+  expect(content).toBe('');
+  expect(calledThreadId).toBe('thread');
+  expect(options).toMatchObject({
+    quotedComments: [
+      {
+        quote: 'selected passage',
+        comment: 'Direct file question',
+        source: {
+          kind: 'file-reference',
+          path: file.path,
+          contentVersion: file.contentVersion,
+        },
+      },
+    ],
+  });
+  expect(useChatStore.getState().threadsById.thread.draft).toBe(
+    'Keep instructions',
+  );
+  expect(
+    useChatStore.getState().threadsById.thread.pendingQuotedComments,
+  ).toEqual([]);
+  expect(usePreviewWorkspaceStore.getState().workspace).toBe(workspace);
+  expect(notices.toast).toHaveBeenCalledWith(
+    'Comment sent to Reader.',
+    expect.objectContaining({
+      action: expect.objectContaining({ label: 'View conversation' }),
+    }),
+  );
 });

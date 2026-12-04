@@ -15,7 +15,7 @@ The shared recipes below use Huabu operation names directly. Over RFS, obtain ge
 | `web`, `pdf`, `office` | 400 × 400px                                                                          |
 | `video`                | 400 × 300px                                                                          |
 | `image`                | 400px wide; height follows the source aspect ratio (300px nominal before resolution) |
-| `audio`                | 400 × 56px                                                                           |
+| `audio`                | 400px wide; height is always 80px, whatever is requested                             |
 | `frame`                | 400 × 300px                                                                          |
 | `question`             | 400px wide; content-driven height (80px nominal layout height)                       |
 

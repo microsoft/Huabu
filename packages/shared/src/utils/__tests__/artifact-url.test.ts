@@ -101,6 +101,49 @@ describe('collectMarkdownArtifactRefs', () => {
     expect(collectMarkdownArtifactRefs('')).toEqual([]);
     expect(collectMarkdownArtifactRefs('plain text')).toEqual([]);
   });
+
+  it('ignores image syntax inside code spans, code blocks, and escaped text while collecting real images', () => {
+    const markdown = [
+      'Inline code: `![](<artifactKey>)` and `` `![alt](<otherKey>)` ``.',
+      'Escaped bang: \\![escaped](escaped_art.png)',
+      '',
+      '```markdown',
+      '![fenced-backtick](fenced_one.png)',
+      '```',
+      '',
+      '~~~md',
+      '![fenced-tilde](<fenced_two.png>)',
+      '~~~',
+      '',
+      '    ![indented](indented_art.png)',
+      '',
+      '> ```',
+      '> ![quoted-fence](quoted_fence.png)',
+      '> ```',
+      '>',
+      '> ![quoted-real](art_quoted.png)',
+      '',
+      '- List item with continuation image:',
+      '  ![list-real](<art_list.png>)',
+      '  and inline sample `![sample](list_code.png)`',
+      '',
+      'Unclosed backtick ` still lets real ![after-tick](art_tick.png) parse.',
+      '',
+      '| Syntax | Output |',
+      '| --- | --- |',
+      '| `![](table_code.png)` | ![table-real](art_table.png "cell (1)") |',
+      '',
+      '```markdown',
+      '![unclosed-fence](unclosed_fence.png)',
+    ].join('\n');
+
+    expect(collectMarkdownArtifactRefs(markdown)).toEqual([
+      'art_quoted.png',
+      'art_list.png',
+      'art_tick.png',
+      'art_table.png',
+    ]);
+  });
 });
 
 describe('rewriteMarkdownArtifactRefs', () => {
@@ -126,6 +169,37 @@ describe('rewriteMarkdownArtifactRefs', () => {
   it('leaves markdown links untouched', () => {
     expect(rewriteMarkdownArtifactRefs('[a](old.png)', () => 'new.png')).toBe(
       '[a](old.png)',
+    );
+  });
+
+  it('rewrites real inline images without mutating matching code spans or code blocks', () => {
+    const markdown = [
+      'Syntax guide: `![](<artifactKey>)` and `![](art_same.png)`.',
+      '',
+      '![diagram](art_same.png "caption (v1)")',
+      '',
+      '```md',
+      '![](art_same.png)',
+      '![angle](<art_same.png>)',
+      '```',
+      '',
+      '[![linked](<art_same.png>)](https://example.com)',
+    ].join('\n');
+
+    const map = new Map([['art_same.png', 'art_cloned.png']]);
+    expect(rewriteMarkdownArtifactRefs(markdown, (ref) => map.get(ref))).toBe(
+      [
+        'Syntax guide: `![](<artifactKey>)` and `![](art_same.png)`.',
+        '',
+        '![diagram](art_cloned.png "caption (v1)")',
+        '',
+        '```md',
+        '![](art_same.png)',
+        '![angle](<art_same.png>)',
+        '```',
+        '',
+        '[![linked](art_cloned.png)](https://example.com)',
+      ].join('\n'),
     );
   });
 });

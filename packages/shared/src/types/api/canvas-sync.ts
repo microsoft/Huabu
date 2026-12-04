@@ -83,6 +83,11 @@ export const canvasSyncEventSchema = z.discriminatedUnion('type', [
        */
       reviewThreadId: z.string().optional(),
       /**
+       * An unbound conversation whose title changed without a canvas node
+       * write (e.g. agent self-retitling or user rename from another tab).
+       */
+      conversationTitleThreadId: z.string().optional(),
+      /**
        * Someone recorded what they have seen of the Space's changes. A page
        * reads its own person's record again: it may be theirs, written from
        * another device.

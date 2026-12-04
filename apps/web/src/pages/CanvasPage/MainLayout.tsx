@@ -1,7 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Loading } from '@/components/Common/Loading';
@@ -45,6 +51,11 @@ export const MainLayout = ({
   const toggleLeftPanel = usePanelStore((s) => s.toggleLeftPanel);
   const isRightCollapsed = usePanelStore((s) => s.isRightCollapsed);
   const toggleRightPanel = usePanelStore((s) => s.toggleRightPanel);
+  const setRightCollapsed = usePanelStore((s) => s.setRightCollapsed);
+  const collapseRightPanel = useCallback(
+    () => setRightCollapsed(true),
+    [setRightCollapsed],
+  );
   const isPreviewFullscreen = usePanelStore((s) => s.isPreviewFullscreen);
   const togglePreviewFullscreen = usePanelStore(
     (s) => s.togglePreviewFullscreen,
@@ -522,7 +533,7 @@ export const MainLayout = ({
                 rightPanel as React.ReactElement<LayoutInjectedProps>,
                 {
                   isCollapsed: false,
-                  onToggle: toggleRightPanel,
+                  onToggle: collapseRightPanel,
                   isFullscreen: displayedPreviewFullscreen,
                   onToggleFullscreen: handleTogglePreviewFullscreen,
                 },

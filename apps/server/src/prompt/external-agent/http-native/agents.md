@@ -89,3 +89,21 @@ When done, report back once: prompt the conversation <your HUABU_THREAD_ID> with
 When you are asked to report back, send that one message after your products are on the Space. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
+
+## 5. Read or update your own conversation title
+
+An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
+
+```bash
+curl -fsS -H "$AUTH" \
+  -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  "$HUABU_RFS_URL/agent/$HUABU_THREAD_ID/title"
+
+curl -fsS -X PUT -H "$AUTH" \
+  -H "Content-Type: application/json" \
+  -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  --data-binary '{"title":"Concise topic title"}' \
+  "$HUABU_RFS_URL/agent/$HUABU_THREAD_ID/title"
+```
+
+`GET` returns `{ "title": string | null }`. `PUT` requires `X-Huabu-Host-Thread-Id` matching the `:threadId` path segment (`403 forbidden_thread` otherwise) and returns `{ "title": string | null, "updated": boolean, "reason"?: "user_title_protected" | "unchanged" }`. Update only when `<conversation_title>` is present and the current title is an untitled/generic/truncated placeholder or a genuine multi-turn topic shift has occurred; never override user-set titles (`reason: "user_title_protected"`) or structured status labels prescribed by `<space_prompt>`. If HTTP `409` (`label_conflict`) is returned because another node in the Space uses a colliding safe filename, retry at most once with a more specific title.

@@ -9,6 +9,7 @@ import { CanvasLayerTree, resolveCollisionY } from './CanvasLayerTree';
 import useCanvasStore from '../../../store/canvasStore';
 import { useCommentDestinationMemory } from '../../../store/commentDestinationMemory';
 import { usePanelStore } from '../../../store/panelStore';
+import { usePreviewSearchStore } from '../../../store/previewSearchStore';
 import { createEmptyWorkspace } from '../../../store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '../../../store/previewWorkspace/store';
 
@@ -340,6 +341,41 @@ describe('CanvasLayerTree activation', () => {
     expect(row('note-1').getAttribute('aria-selected')).toBe('true');
     expect(row('note-1').querySelector('.bg-info-bg')).not.toBeNull();
     expect(row('note-1').querySelector('.ring-info.ring-1')).toBeNull();
+  });
+
+  it('activates the split group containing an already visible node and sets preview search intent', async () => {
+    await renderTree([item('pdf-1', 'pdf'), item('pdf-2', 'pdf')]);
+    act(() => {
+      const store = usePreviewWorkspaceStore.getState();
+      store.openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'pdf-1',
+      });
+      store.openPreviewTarget(
+        {
+          kind: 'node',
+          canvasId: CANVAS_ID,
+          nodeId: 'pdf-2',
+        },
+        { openToSide: true },
+      );
+      usePreviewSearchStore.getState().setPreferredSurface('canvas');
+    });
+
+    const beforeGroups = usePreviewWorkspaceStore.getState().workspace.groups;
+    expect(beforeGroups).toHaveLength(2);
+    expect(usePreviewWorkspaceStore.getState().workspace.activeGroupId).toBe(
+      beforeGroups[1].id,
+    );
+
+    act(() => row('pdf-1').click());
+
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
+    expect(usePreviewWorkspaceStore.getState().workspace.activeGroupId).toBe(
+      beforeGroups[0].id,
+    );
+    expect(usePreviewSearchStore.getState().preferredSurface).toBe('preview');
   });
 
   it('expands a Frame and collapses it on repeated primary activation', async () => {

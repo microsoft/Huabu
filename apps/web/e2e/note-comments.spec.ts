@@ -223,7 +223,9 @@ for (const mode of ['mouse', 'touch'] as const) {
     await commentInput.fill('Explain this passage');
     if (mode === 'touch') await addComment.tap();
     else await addComment.click();
-    await expect(page.locator('textarea[name="agent-message"]')).toBeFocused();
+    await expect(
+      page.getByRole('button', { name: 'View input', exact: true }),
+    ).toBeVisible();
     const after = await page.evaluate(async ({ threadId }) => {
       const previewPath = '/src/store/previewWorkspace/store.ts';
       const canvasPath = '/src/store/canvasStore.ts';
@@ -247,10 +249,11 @@ for (const mode of ['mouse', 'touch'] as const) {
         focus: usePanelStore.getState().focusChatInputRequest,
       };
     }, destination);
-    expect(after.workspace.groups).toHaveLength(2);
+    expect(after.workspace).toEqual(before.workspace);
     expect(after.nodeIds).toEqual(before.nodeIds);
     expect(after.collapsed).toBe(before.collapsed);
     expect(after.viewport).toBe(before.viewport);
+    expect(after.focus).toBeNull();
     expect(after.thread.draft).toBe('Keep these instructions');
     expect(after.thread.pendingQuotedComments).toMatchObject([
       {
@@ -265,6 +268,7 @@ for (const mode of ['mouse', 'touch'] as const) {
       },
     ]);
     expect(turns).toBe(0);
+    await page.getByRole('button', { name: 'View input', exact: true }).click();
     const composer = page.locator('textarea[name="agent-message"]');
     await expect(composer).toHaveValue('Keep these instructions');
     await expect(composer).toBeFocused();
@@ -275,6 +279,17 @@ for (const mode of ['mouse', 'touch'] as const) {
       'snapshotRevision',
     );
     if (mode === 'mouse') {
+      await page.evaluate(async () => {
+        const previewPath = '/src/store/previewWorkspace/actions.ts';
+        const { openPreviewNode } = (await import(
+          previewPath
+        )) as typeof PreviewActions;
+        openPreviewNode('node-note-comment-source', {
+          transient: false,
+          focusEditor: true,
+        });
+      });
+      await expect(editor).toBeVisible();
       await editor.locator('p').first().click({ clickCount: 3 });
       await page
         .getByRole('button', { name: 'Comment on selection', exact: true })
@@ -293,6 +308,9 @@ for (const mode of ['mouse', 'touch'] as const) {
       await page
         .getByRole('button', { name: 'Add to input', exact: true })
         .click();
+      await expect(
+        page.getByRole('button', { name: 'View input', exact: true }),
+      ).toBeVisible();
       const drafts = await page.evaluate(async () => {
         const chatPath = '/src/store/chatStore.ts';
         const { useChatStore } = (await import(chatPath)) as typeof ChatModule;
