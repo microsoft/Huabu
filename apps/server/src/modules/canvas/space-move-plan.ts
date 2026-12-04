@@ -26,10 +26,20 @@ import {
 const DESTINATION_GAP = 160;
 const MOVABLE_TYPES = new Set<CanvasNodeType>(CANVAS_NODE_TYPES);
 
+export interface LinkedPdfOwnerPair {
+  noteNodeId: string;
+  pdfNodeId: string;
+}
+
 export class SpaceMovePlanError extends Error {
   constructor(
-    readonly code: 'missing-node' | 'not-movable' | 'invalid-hierarchy',
+    readonly code:
+      | 'missing-node'
+      | 'not-movable'
+      | 'pdf-owner-missing'
+      | 'invalid-hierarchy',
     readonly nodeId: string,
+    readonly linkedPdfOwners?: readonly LinkedPdfOwnerPair[],
   ) {
     super(`Cannot move node ${nodeId}: ${code}`);
     this.name = 'SpaceMovePlanError';
@@ -45,6 +55,7 @@ export interface SpaceMovePlan {
   nodeIdMap: Map<string, CanvasNodeId>;
   movedFrameCount: number;
   movedThreadIds: string[];
+  linkedPdfOwners: LinkedPdfOwnerPair[];
   omittedBoundaryEdges: Array<{
     edgeId: string;
     source: string;
@@ -125,22 +136,14 @@ function expandedMoveIds(
   return includePdfNotes(nodes, moved);
 }
 
-export function buildSpaceMovePlan(input: {
-  sourceNodes: readonly CanvasNode[];
-  sourceEdges: readonly CanvasEdge[];
-  destinationNodes: readonly CanvasNode[];
-  selectedNodeIds: readonly string[];
-  destinationCanvasId: string;
-  createSourcePreview: boolean;
-}): SpaceMovePlan {
-  const {
-    sourceNodes,
-    sourceEdges,
-    destinationNodes,
-    selectedNodeIds,
-    destinationCanvasId,
-    createSourcePreview,
-  } = input;
+export function resolveSelectionClosureIds(
+  sourceNodes: readonly CanvasNode[],
+  selectedNodeIds: readonly string[],
+  options?: { includeLinkedPdfOwners?: boolean },
+): {
+  movedIds: Set<string>;
+  linkedPdfOwners: LinkedPdfOwnerPair[];
+} {
   assertAcyclic(sourceNodes);
   const byId = new Map(sourceNodes.map((node) => [node.id, node]));
   for (const nodeId of new Set(selectedNodeIds)) {
@@ -151,16 +154,78 @@ export function buildSpaceMovePlan(input: {
     }
   }
 
-  const rootIds = normalizedRoots(selectedNodeIds, byId);
-  const movedIds = expandedMoveIds(rootIds, sourceNodes);
+  const initialRoots = normalizedRoots(selectedNodeIds, byId);
+  const initialMovedIds = expandedMoveIds(initialRoots, sourceNodes);
+  const linkedPdfOwners: LinkedPdfOwnerPair[] = [];
   for (const owner of sourceNodes) {
     if (
       typeof owner.data.noteNodeId === 'string' &&
-      movedIds.has(owner.data.noteNodeId) &&
-      !movedIds.has(owner.id)
-    )
-      throw new SpaceMovePlanError('not-movable', owner.data.noteNodeId);
+      initialMovedIds.has(owner.data.noteNodeId) &&
+      !initialMovedIds.has(owner.id)
+    ) {
+      if (owner.type !== 'pdf') {
+        throw new SpaceMovePlanError('not-movable', owner.data.noteNodeId);
+      }
+      linkedPdfOwners.push({
+        noteNodeId: owner.data.noteNodeId,
+        pdfNodeId: owner.id,
+      });
+    }
   }
+
+  if (linkedPdfOwners.length === 0 || !options?.includeLinkedPdfOwners) {
+    return { movedIds: initialMovedIds, linkedPdfOwners };
+  }
+
+  const expandedSelection = [
+    ...selectedNodeIds,
+    ...linkedPdfOwners.map((pair) => pair.pdfNodeId),
+  ];
+  const expandedRoots = normalizedRoots(expandedSelection, byId);
+  return {
+    movedIds: expandedMoveIds(expandedRoots, sourceNodes),
+    linkedPdfOwners,
+  };
+}
+
+export function buildSpaceMovePlan(input: {
+  sourceNodes: readonly CanvasNode[];
+  sourceEdges: readonly CanvasEdge[];
+  destinationNodes: readonly CanvasNode[];
+  selectedNodeIds: readonly string[];
+  destinationCanvasId: string;
+  createSourcePreview: boolean;
+  includeLinkedPdfOwners?: boolean;
+}): SpaceMovePlan {
+  const {
+    sourceNodes,
+    sourceEdges,
+    destinationNodes,
+    selectedNodeIds,
+    destinationCanvasId,
+    createSourcePreview,
+    includeLinkedPdfOwners = false,
+  } = input;
+  const byId = new Map(sourceNodes.map((node) => [node.id, node]));
+  const { movedIds, linkedPdfOwners } = resolveSelectionClosureIds(
+    sourceNodes,
+    selectedNodeIds,
+    { includeLinkedPdfOwners },
+  );
+  if (linkedPdfOwners.length > 0 && !includeLinkedPdfOwners) {
+    throw new SpaceMovePlanError(
+      'pdf-owner-missing',
+      linkedPdfOwners[0]!.noteNodeId,
+      linkedPdfOwners,
+    );
+  }
+  const sourceNoteIds = pdfNoteIds(sourceNodes);
+  const effectiveSelection = includeLinkedPdfOwners
+    ? [...selectedNodeIds, ...linkedPdfOwners.map((pair) => pair.pdfNodeId)]
+    : selectedNodeIds;
+  const rootIds = normalizedRoots(effectiveSelection, byId).filter(
+    (nodeId) => !sourceNoteIds.has(nodeId),
+  );
   for (const nodeId of movedIds) {
     const node = byId.get(nodeId);
     if (!node || !MOVABLE_TYPES.has(node.type as CanvasNodeType)) {
@@ -171,7 +236,6 @@ export function buildSpaceMovePlan(input: {
   const nodeIdMap = new Map<string, CanvasNodeId>();
   for (const nodeId of movedIds) nodeIdMap.set(nodeId, createId('node'));
 
-  const sourceNoteIds = pdfNoteIds(sourceNodes);
   const destinationNoteIds = pdfNoteIds(destinationNodes);
   const destinationRight = destinationNodes.reduce((right, node) => {
     if (destinationNoteIds.has(node.id)) return right;
@@ -349,6 +413,7 @@ export function buildSpaceMovePlan(input: {
       (nodeId) => byId.get(nodeId)?.type === 'frame',
     ).length,
     movedThreadIds: [...new Set(movedThreadIds)].sort(),
+    linkedPdfOwners,
     omittedBoundaryEdges,
     renamedNodes,
   };

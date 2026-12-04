@@ -17,6 +17,7 @@ import {
   REQUEST_CREATE_CHILD_SPACE,
   type CreateChildSpaceIntent,
 } from './createChildSpaceAction';
+import { MoveConfirmationModal } from './MoveConfirmationModal';
 import { moveNodesToSpace } from './moveNodesToSpace';
 import { placeChildSpace } from './placeChildSpace';
 import { SpaceDeletionDialog } from './SpaceDeletionDialog';
@@ -94,6 +95,7 @@ export function SpaceActions() {
   }, [canvasId, workspaceId]);
   return (
     <>
+      <MoveConfirmationModal />
       {action && (
         <SpaceOrganizationPopover
           key={`${workspaceId}:${canvasId}`}
