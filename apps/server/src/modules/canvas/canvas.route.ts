@@ -186,6 +186,12 @@ const HISTORY_EXPORT_IGNORE = [
  */
 const SAVE_STATE_EXPORT_IGNORE = '.history/save/**';
 
+/**
+ * Artifacts the sweep set aside because nothing uses them. A copy has no use
+ * for them either. Never exported.
+ */
+const HELD_ARTIFACTS_EXPORT_IGNORE = '.held/**';
+
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -1878,8 +1884,8 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       cwd: canvasDir,
       dot: true,
       ignore: includeHistory
-        ? [SAVE_STATE_EXPORT_IGNORE]
-        : [...HISTORY_EXPORT_IGNORE],
+        ? [SAVE_STATE_EXPORT_IGNORE, HELD_ARTIFACTS_EXPORT_IGNORE]
+        : [...HISTORY_EXPORT_IGNORE, HELD_ARTIFACTS_EXPORT_IGNORE],
     });
 
     void archive.finalize();

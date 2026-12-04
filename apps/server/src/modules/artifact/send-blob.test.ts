@@ -53,6 +53,9 @@ function fakeScope(blobs: Record<string, Buffer>): BlobScope {
     async materialize() {
       return null;
     },
+    async delete() {
+      return false;
+    },
     async deleteAll() {},
   };
 }
