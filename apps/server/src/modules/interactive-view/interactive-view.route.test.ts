@@ -9,6 +9,8 @@ import {
   InteractiveViewServiceError,
   interactiveViewService,
 } from './interactive-view.service.js';
+import { setRequestIdentity } from '../identity/request.js';
+import { registerSpaceAccess } from '../security/space-access.js';
 
 async function buildApp() {
   const app = fastify();
@@ -41,6 +43,7 @@ describe('Interactive View action route', () => {
         'node-view',
         'approve-plan',
         { approved: true },
+        expect.anything(),
         expect.anything(),
       );
     } finally {
@@ -82,6 +85,62 @@ describe('Interactive View action route', () => {
 
       expect(response.statusCode).toBe(400);
       expect(submit).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('dispatches /invoke and maps SPACE_ACCESS_REQUIRED to 403 for read-only principals on write actions', async () => {
+    const invoke = vi
+      .spyOn(interactiveViewService, 'invoke')
+      .mockResolvedValueOnce({
+        result: { items: [] },
+      })
+      .mockImplementationOnce(async (_c, _n, _a, _i, _l, guards) => {
+        await guards?.requireWriteAccess?.();
+        return { result: { ok: true } };
+      });
+
+    const app = fastify();
+    app.addHook('onRequest', async (request) => {
+      setRequestIdentity(request, {
+        principal: { principalId: 'viewer', kind: 'user' },
+        member: true,
+        owner: false,
+        access: {
+          can: async (level) => level === 'read',
+          claim: async () => {},
+          workspaces: async () => 'all',
+        },
+      });
+    });
+    registerSpaceAccess(app);
+    await app.register(interactiveViewRoutes, {
+      prefix: '/api/interactive-views',
+    });
+    await app.ready();
+
+    try {
+      const readRes = await app.inject({
+        method: 'POST',
+        url: '/api/interactive-views/shared/node-view/invoke',
+        payload: { actionId: 'inspect' },
+      });
+      expect(readRes.statusCode).toBe(200);
+      expect(readRes.json()).toEqual({
+        result: { items: [] },
+      });
+
+      const writeRes = await app.inject({
+        method: 'POST',
+        url: '/api/interactive-views/shared/node-view/invoke',
+        payload: { actionId: 'save', input: { revision: 'r1', value: {} } },
+      });
+      expect(writeRes.statusCode).toBe(403);
+      expect(writeRes.json()).toMatchObject({
+        code: 'SPACE_ACCESS_REQUIRED',
+      });
+      expect(invoke).toHaveBeenCalledTimes(2);
     } finally {
       await app.close();
     }

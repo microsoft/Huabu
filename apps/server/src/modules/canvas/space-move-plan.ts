@@ -4,6 +4,7 @@
 import {
   CANVAS_NODE_TYPES,
   createId,
+  remapInteractiveViewIds,
   type CanvasCommand,
   type CanvasEdgeId,
   type CanvasNodeId,
@@ -220,6 +221,15 @@ export function buildSpaceMovePlan(input: {
     const data = structuredClone(node.data ?? {});
     if (typeof data.noteNodeId === 'string')
       data.noteNodeId = nodeIdMap.get(data.noteNodeId);
+    if (
+      nodeType === 'web' &&
+      data.interactiveView &&
+      typeof data.interactiveView === 'object'
+    ) {
+      data.interactiveView = remapInteractiveViewIds(data.interactiveView, {
+        mapNodeId: (id) => nodeIdMap.get(id) ?? id,
+      });
+    }
     if (nodeType === 'note') data.heightMode = resolveHeightMode(node);
     const originalLabel =
       typeof data.label === 'string' ? data.label.trim() : '';

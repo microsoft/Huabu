@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "values": {
+    "codebasePath": "",
+    "fixingProfileId": "",
+    "coordinatorProfileId": "",
+    "repository": "",
+    "worktreeRoot": "",
+    "developmentBaseRef": "origin/main",
+    "pullRequestBase": "main"
+  },
+  "confirmedByUser": false
+}

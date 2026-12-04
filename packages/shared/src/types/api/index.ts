@@ -43,6 +43,7 @@ export * from './space-hierarchy.js';
 export * from './agent-profile.js';
 export * from './task.js';
 export * from './interactive-view.js';
+export * from './interactive-view-actions.js';
 export * from './deployment.js';
 export * from './identity.js';
 export * from './agent-node.js';

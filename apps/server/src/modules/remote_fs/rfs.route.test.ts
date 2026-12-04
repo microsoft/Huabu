@@ -405,9 +405,9 @@ describe('GET /api/rfs/:canvasId/skill', () => {
         method: 'GET',
         url: '/rfs/c1/skill/agents',
       });
-      const interactiveViews = await app.inject({
+      const pages = await app.inject({
         method: 'GET',
-        url: '/rfs/c1/skill/interactive-views',
+        url: '/rfs/c1/skill/pages',
       });
       const services = await app.inject({
         method: 'GET',
@@ -426,12 +426,12 @@ describe('GET /api/rfs/:canvasId/skill', () => {
       expect(layout.body).toContain('# Layout Recipes');
       expect(tasks.body).toContain('# Durable Tasks and Runs');
       expect(agents.body).toContain('# Creating and Prompting Agents');
-      expect(interactiveViews.body).toContain('# Building Interactive Views');
+      expect(pages.body).toContain('# HTML Pages');
       expect(services.statusCode).toBe(200);
       expect(services.body).toContain('# Using Huabu Services');
       expect(services.body).toContain('withServiceContext');
       expect(services.body).toContain('urllib.request');
-      expect(interactiveViews.body).toContain('huabu.view.connect');
+      expect(pages.body).toContain('huabu.view.connect');
       expect(unknown.statusCode).toBe(404);
       expect(unknown.json()).toMatchObject({ code: 'skill_not_found' });
       expect(traversal.statusCode).toBe(404);
@@ -507,18 +507,26 @@ describe('GET /api/rfs/:canvasId/skill', () => {
     },
   );
 
-  it('does not expose Task/View Skills to the CLI presentation', async () => {
+  it('exposes unified Pages Skill (with interactiveView guidance) to CLI presentation while keeping Tasks HTTP-only', async () => {
     const app = await buildApp();
     try {
-      for (const id of ['tasks', 'interactive-views']) {
-        const response = await app.inject({
-          method: 'GET',
-          url: `/rfs/c1/skill/${id}`,
-          headers: { 'x-huabu-skill-client': 'rfs-cli' },
-        });
-        expect(response.statusCode).toBe(404);
-        expect(response.json()).toMatchObject({ code: 'skill_not_found' });
-      }
+      const tasksResponse = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/skill/tasks',
+        headers: { 'x-huabu-skill-client': 'rfs-cli' },
+      });
+      expect(tasksResponse.statusCode).toBe(404);
+      expect(tasksResponse.json()).toMatchObject({ code: 'skill_not_found' });
+
+      const pagesResponse = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/skill/pages',
+        headers: { 'x-huabu-skill-client': 'rfs-cli' },
+      });
+      expect(pagesResponse.statusCode).toBe(200);
+      expect(pagesResponse.body).toContain('# HTML Pages');
+      expect(pagesResponse.body).toContain('interactiveView');
+      expect(pagesResponse.body).toContain('huabu.view.connect');
     } finally {
       await app.close();
     }

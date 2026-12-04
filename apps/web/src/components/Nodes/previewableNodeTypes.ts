@@ -8,6 +8,7 @@
  */
 const PREVIEWABLE_NODE_TYPES = [
   'fileReference',
+  'data',
   'note',
   'web',
   'pdf',

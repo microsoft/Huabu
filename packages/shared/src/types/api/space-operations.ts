@@ -21,6 +21,10 @@ import {
   frameLayoutDescriptionSchema,
 } from './frame-layout.js';
 import {
+  dataNodeSchemaInputSchema,
+  interactiveViewDefinitionInputSchema,
+} from './interactive-view.js';
+import {
   ACCENT_PALETTE,
   AGENT_CANVAS_COMMAND_TYPES,
   AGENT_CREATABLE_NODE_TYPES,
@@ -139,7 +143,12 @@ const agentNodeDataSchema = z
       .string()
       .optional()
       .describe(
-        'Markdown content for note nodes or plain text for text/question nodes.',
+        'Markdown content for note nodes, serialized JSON string for data nodes, or plain text for text/question nodes.',
+      ),
+    dataSchema: dataNodeSchemaInputSchema
+      .optional()
+      .describe(
+        'Optional bounded JSON schema for data nodes (data-node only; validated against content and prohibited secret field names).',
       ),
     src: z
       .string()
@@ -147,6 +156,19 @@ const agentNodeDataSchema = z
       .optional()
       .describe(
         'Source pointer for media nodes: an artifact key or an HTTPS URL.',
+      ),
+    interactiveView: interactiveViewDefinitionInputSchema
+      .optional()
+      .describe(
+        'Web-only host capability bridge definition for a stored HTML artifact (`bindings`, `actions`, optional `state` and `ownerThreadId`).',
+      ),
+    viewKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        'Optional web-only discovery key for an interactive HTML page within this Space.',
       ),
     coverUrl: z
       .string()
@@ -160,7 +182,7 @@ const agentNodeDataSchema = z
   })
   .strict()
   .describe(
-    'Node data. Fields depend on nodeType: note/text/question use content; web/image/pdf/office/video/audio use src; frame uses label.',
+    'Node data. Fields depend on nodeType: note/text/question use content; data uses JSON content and optional dataSchema; web/image/pdf/office/video/audio use src; frame uses label.',
   );
 
 const agentNodeCreateInputSchema = z
@@ -250,6 +272,25 @@ const mergeNodeDataPatchSchema = z
   .object({
     nodeId: z.string().min(1),
     patch: agentNodeDataSchema.extend({
+      dataSchema: dataNodeSchemaInputSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Update a data node schema, or pass null to clear an existing schema. Validated against the resulting JSON content.',
+        ),
+      interactiveView: interactiveViewDefinitionInputSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Update a web node interactiveView definition, or pass null to clear it and revert to a static HTML page.',
+        ),
+      viewKey: z
+        .string()
+        .min(1)
+        .max(128)
+        .nullable()
+        .optional()
+        .describe('Update or pass null to clear a web node viewKey.'),
       properties: nodePropertiesPatchSchema
         .optional()
         .describe(

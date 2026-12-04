@@ -11,6 +11,7 @@ import {
   chatEnvelopeSchema,
   createId,
   interactiveViewAgentEventV1Schema,
+  remapInteractiveViewIds,
 } from '@huabu/shared';
 import {
   withDistinctPaintKeys,
@@ -426,6 +427,15 @@ export async function remapImportedSpace(
               knownTool
                 ? rewrite(item, key, field, internalHistory)
                 : item,
+            ];
+          }
+          if (key === 'interactiveView') {
+            return [
+              key,
+              remapInteractiveViewIds(item, {
+                mapNodeId: (id) => identities.get(id) ?? rewriteLinks(id),
+                mapThreadId: (id) => threads.get(id) ?? id,
+              }),
             ];
           }
           if (key === 'state' || key === 'schema' || key === 'value')
