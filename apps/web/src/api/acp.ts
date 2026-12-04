@@ -34,6 +34,8 @@ import type {
   AcpPermissionDecisionResponse,
   AcpProfileMutationResponse,
   AcpProfilesListResponse,
+  AcpSteerRequest,
+  AcpSteerResponse,
   CreateAcpProfileBody,
   PatchAgentProfileBody,
   AcpThreadCachedMetaResponse,
@@ -261,6 +263,22 @@ export async function respondAcpPermission(
       fallbackMessage: 'Failed to submit permission decision',
     },
   );
+}
+
+/**
+ * Deliver a message into the turn running on this thread, without starting a
+ * new one. Any outcome other than `injected` means nothing was sent.
+ */
+export async function steerAcpThread(
+  threadId: string,
+  request: AcpSteerRequest,
+  canvasId: string,
+): Promise<AcpSteerResponse> {
+  return apiFetch<AcpSteerResponse>(routes.acpThreadSteer(threadId, canvasId), {
+    method: 'POST',
+    json: request,
+    fallbackMessage: 'Failed to steer the running turn',
+  });
 }
 
 // ── Session-meta set-RPCs ──────────────────────────────────────────

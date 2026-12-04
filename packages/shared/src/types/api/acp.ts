@@ -440,6 +440,24 @@ export const acpPermissionDecisionResponseSchema = z.object({
   resolved: z.boolean(),
 }) satisfies z.ZodType<AcpPermissionDecisionResponse>;
 
+// ─── Steering ──────────────────────────────────────────────────────────
+
+/** A user message to deliver into the turn running on the thread. */
+export const acpSteerRequestSchema = z.object({
+  text: z.string().trim().min(1).max(100_000),
+});
+export type AcpSteerRequest = z.infer<typeof acpSteerRequestSchema>;
+
+/**
+ * `injected`: the agent took the message into the running turn. Anything else
+ * means nothing was sent and the caller falls back to interrupting the turn:
+ * `unsupported` (the agent cannot take input mid-turn) or `not_running`.
+ */
+export const acpSteerResponseSchema = z.object({
+  outcome: z.enum(['injected', 'unsupported', 'not_running']),
+});
+export type AcpSteerResponse = z.infer<typeof acpSteerResponseSchema>;
+
 // ─── Session-meta set-RPCs (zod) ───────────────────────────────────────
 
 const externalAgentInteractionTargetSchema = z.object({

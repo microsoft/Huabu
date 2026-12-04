@@ -148,7 +148,7 @@ export function ThreadChatInput({
                         disabled={turn.status !== 'pending'}
                         onClick={() => {
                           promoteQueuedTurnToSteer(threadId, turn.id);
-                          steerAgentTurn(session);
+                          void steerAgentTurn(session, turn.id);
                           props.onCommit?.();
                         }}
                       >

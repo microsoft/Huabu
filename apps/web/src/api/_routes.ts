@@ -233,6 +233,8 @@ export const routes = {
   },
   acpThreadPermission: (threadId: string, canvasId: string) =>
     `/acp/threads/${enc(threadId)}/permission?canvasId=${enc(canvasId)}`,
+  acpThreadSteer: (threadId: string, canvasId: string) =>
+    `/acp/threads/${enc(threadId)}/steer?canvasId=${enc(canvasId)}`,
   acpThreadMode: (threadId: string) => `/acp/threads/${enc(threadId)}/mode`,
   acpThreadModel: (threadId: string) => `/acp/threads/${enc(threadId)}/model`,
   acpThreadConfigOption: (threadId: string) =>

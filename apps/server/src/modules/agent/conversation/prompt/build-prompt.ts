@@ -581,6 +581,15 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
         isError: data.status === 'failed',
         timestamp: Date.now(),
       } as unknown as PiMessage);
+    } else if (msg.type === 'user_steer') {
+      // A message the user sent into the running turn replays as a user
+      // message between the rounds around it.
+      flushRound();
+      out.push({
+        role: 'user',
+        content: msg.data.content,
+        timestamp: Date.now(),
+      });
     } else if (msg.type === 'error') {
       errorDetail = (msg.data as { error: string }).error;
     }

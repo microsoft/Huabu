@@ -10,6 +10,7 @@ import {
 import {
   acpPermissionDecisionQuerySchema,
   acpPermissionDecisionSchema,
+  acpSteerRequestSchema,
   acpThreadCachedMetaQuerySchema,
   setAcpSessionConfigOptionRequestSchema,
   setAcpSessionModeRequestSchema,
@@ -28,6 +29,7 @@ import {
   rememberProfileConfigPreference,
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
+import { pushTurnHostEvent } from './turn-host-events.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
@@ -40,6 +42,7 @@ import type { AgentMetadata } from '@agenetes/protocol';
 import type {
   AcpPermissionDecisionResponse,
   AcpSessionMetaSnapshot,
+  AcpSteerResponse,
   AcpThreadCachedMetaQuery,
   AcpThreadCachedMetaResponse,
   SetAcpSessionConfigOptionResponse,
@@ -386,6 +389,67 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
           ),
         );
     return { resolved: ack.ok };
+  });
+
+  /**
+   * Deliver a user message into the turn running on this thread.
+   *
+   * `injected` means the agent took the message into the running turn, and the
+   * message is recorded in that turn's stream at the point it was sent. Any
+   * other outcome means nothing was sent: the agent cannot take input mid-turn
+   * (`unsupported`, including a thread with no external session) or no turn is
+   * running (`not_running`). The caller then interrupts the turn instead.
+   */
+  app.post<{
+    Params: ThreadParams;
+    Reply: AcpSteerResponse | { message: string; code?: string };
+  }>('/threads/:threadId/steer', async (request, reply) => {
+    const { threadId } = request.params;
+    const query = acpPermissionDecisionQuerySchema.safeParse(request.query);
+    const personal = personalSettingsOwner() !== null;
+    if (!query.success || (personal && !query.data.canvasId)) {
+      return reply.status(400).send({
+        message: 'A valid Space query is required',
+        code: 'validation_failed',
+      });
+    }
+    const body = acpSteerRequestSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.status(400).send({
+        message: 'Invalid request body',
+        code: 'validation_failed',
+      });
+    }
+    const { canvasId } = query.data;
+    const namespace = canvasId ? canvasAcpNamespace(canvasId) : undefined;
+    const record = namespace
+      ? await agenetes.record(namespace, threadId)
+      : undefined;
+    const agentletId = resolveThreadAgentletId(record);
+    if (agentletId) await requireOwnAgentlet(agentletId);
+    const handle = agenetes.get(threadId, namespace);
+    if (!handle) return { outcome: 'unsupported' as const };
+    const text = body.data.text;
+    const ack = await handle.control({
+      type: 'steer',
+      data: { blocks: [{ type: 'text', text }] },
+    });
+    if (!ack.ok)
+      return {
+        outcome: ack.code === 'unsupported' ? 'unsupported' : 'not_running',
+      };
+    // The turn's driver drains this into the stream ahead of its next event.
+    if (
+      !pushTurnHostEvent(canvasId, threadId, {
+        type: 'user_steer',
+        data: { content: text },
+      })
+    )
+      request.log.warn(
+        { threadId },
+        '[acp/threads] steered message was accepted after its turn settled',
+      );
+    return { outcome: 'injected' as const };
   });
 
   // ── Session-meta set-RPCs ─────────────────────────────────────────
