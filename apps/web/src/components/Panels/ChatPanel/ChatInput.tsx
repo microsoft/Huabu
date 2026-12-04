@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, CornerDownRight, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -101,6 +101,9 @@ export interface ChatInputProps {
   connectedTop?: boolean;
 }
 
+/** Long enough that Cmd+C, Cmd+V and other quick chords never flash the button. */
+const STEER_CHORD_HOLD_MS = 150;
+
 export const ChatInput = ({
   value,
   onChange,
@@ -129,6 +132,32 @@ export const ChatInput = ({
     text: '',
     quotedComments: [],
   });
+  // True once Cmd/Ctrl has been held alone for a moment: the send button then
+  // shows that Enter now steers instead of queueing.
+  const [chordHeld, setChordHeld] = useState(false);
+  const chordTimerRef = useRef<number | undefined>(undefined);
+  const releaseChord = useCallback(() => {
+    window.clearTimeout(chordTimerRef.current);
+    chordTimerRef.current = undefined;
+    setChordHeld(false);
+  }, []);
+  useEffect(() => () => window.clearTimeout(chordTimerRef.current), []);
+  const handleChordKeyDown: React.KeyboardEventHandler = (e) => {
+    const isChordKey = e.key === 'Meta' || e.key === 'Control';
+    const otherModifier = e.shiftKey || e.altKey;
+    if (!isChordKey || otherModifier || e.nativeEvent.isComposing) {
+      // Any other key means a chord is under way: it runs, the preview goes.
+      releaseChord();
+    } else if (!e.repeat && chordTimerRef.current === undefined) {
+      chordTimerRef.current = window.setTimeout(
+        () => setChordHeld(true),
+        STEER_CHORD_HOLD_MS,
+      );
+    }
+  };
+  const handleChordKeyUp: React.KeyboardEventHandler = (e) => {
+    if (e.key === 'Meta' || e.key === 'Control') releaseChord();
+  };
   const focusComposer = useCallback(() => {
     textareaRef.current?.focus({ preventScroll: true });
   }, []);
@@ -307,6 +336,7 @@ export const ChatInput = ({
   const handleKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement> = (
     e,
   ) => {
+    handleChordKeyDown(e);
     if (disabled) return;
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (mention.handleKeyDown(e)) return;
@@ -372,11 +402,15 @@ export const ChatInput = ({
     onSubmit(e, mode, (e.metaKey || e.ctrlKey) && isStreaming);
   };
 
+  // While the chord is held on a busy thread, the send button steers.
+  const steerPreview =
+    chordHeld && isStreaming && queueSubmission && !isSubmitDisabled;
+
   // Handle form submission
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if ((!isStreaming || queueSubmission) && !isSubmitDisabled) {
-      onSubmit(e, mode);
+      onSubmit(e, mode, steerPreview ? true : undefined);
     }
   };
 
@@ -442,11 +476,17 @@ export const ChatInput = ({
                 syncCaret();
               }}
               onKeyDown={handleKeyDown}
-              onKeyUp={syncCaret}
+              onKeyUp={(e) => {
+                handleChordKeyUp(e);
+                syncCaret();
+              }}
               onClick={syncCaret}
               onSelect={syncCaret}
               onFocus={mention.onFocus}
-              onBlur={mention.onBlur}
+              onBlur={() => {
+                releaseChord();
+                mention.onBlur();
+              }}
               onCompositionStart={mention.onCompositionStart}
               onCompositionEnd={mention.onCompositionEnd}
               onPaste={handlePaste}
@@ -498,17 +538,23 @@ export const ChatInput = ({
                   size="md"
                   type="submit"
                   title={t(
-                    queueSubmission
-                      ? 'chat.addToQueueHint'
-                      : 'chat.sendMessage',
+                    steerPreview
+                      ? 'chat.steerNowHint'
+                      : queueSubmission
+                        ? 'chat.addToQueueHint'
+                        : 'chat.sendMessage',
                   )}
                   disabled={isSubmitDisabled}
                   aria-label={t(
-                    queueSubmission ? 'chat.addToQueue' : 'chat.send',
+                    steerPreview
+                      ? 'chat.steerNow'
+                      : queueSubmission
+                        ? 'chat.addToQueue'
+                        : 'chat.send',
                   )}
                   className="size-7 p-1"
                 >
-                  <ArrowUp />
+                  {steerPreview ? <CornerDownRight /> : <ArrowUp />}
                 </Button>
               ) : null}
             </div>
