@@ -4,17 +4,10 @@
 import { NODE_SHELL_INSET } from '@huabu/shared/canvas-engine';
 
 import { getAccentTokens, isWhiteAccent } from './accentTokens';
+import { isLocalWebSource } from '../web/webSource';
+
 
 export const NODE_BORDER_WIDTH = NODE_SHELL_INSET / 2;
-
-/**
- * A page stored in the Space (a file key or `data:` URI) is a view the Space
- * made, laid out for a width its author chose; a remote site is a link.
- */
-function isStoredPage(data: object | undefined): boolean {
-  const src = (data as { src?: unknown } | undefined)?.src;
-  return typeof src === 'string' && src !== '' && !/^https?:\/\//i.test(src);
-}
 
 /**
  * Whether the boundary is painted above the content instead of taking layout
@@ -32,7 +25,8 @@ export function nodeBoundaryOverlays(
   return (
     type === 'image' ||
     type === 'video' ||
-    (type === 'web' && isStoredPage(data))
+    (type === 'web' &&
+      isLocalWebSource((data as { src?: unknown } | undefined)?.src))
   );
 }
 

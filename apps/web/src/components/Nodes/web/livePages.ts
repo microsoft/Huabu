@@ -7,6 +7,7 @@ import {
 } from '@/config/semanticZoom';
 
 import { hasMissingFile } from '../missingFile';
+import { isLocalWebSource } from './webSource';
 
 import type { ReactFlowState } from '@xyflow/react';
 
@@ -16,12 +17,7 @@ import type { ReactFlowState } from '@xyflow/react';
  */
 export const PAGE_RETRY_DELAYS_MS = [2_000, 8_000, 30_000];
 
-const REMOTE_URL_RE = /^https?:\/\//i;
-
-/** A page stored in the Space (a file key or `data:` URI), not a remote site. */
-export function isLocalWebSource(src: unknown): boolean {
-  return typeof src === 'string' && src !== '' && !REMOTE_URL_RE.test(src);
-}
+export { isLocalWebSource };
 
 type LookupNode = NonNullable<ReturnType<ReactFlowState['nodeLookup']['get']>>;
 
