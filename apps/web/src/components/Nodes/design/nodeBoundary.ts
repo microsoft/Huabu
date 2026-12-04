@@ -6,7 +6,6 @@ import { NODE_SHELL_INSET } from '@huabu/shared/canvas-engine';
 import { getAccentTokens, isWhiteAccent } from './accentTokens';
 import { isLocalWebSource } from '../web/webSource';
 
-
 export const NODE_BORDER_WIDTH = NODE_SHELL_INSET / 2;
 
 /**
