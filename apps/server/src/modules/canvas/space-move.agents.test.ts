@@ -555,12 +555,20 @@ forEachProductProfile((profile, label) => {
           });
         }
         if (reason === 'pending') {
-          await storage
-            .space(SOURCE)
-            .changes.append(
-              `${THREAD}-1`,
-              extractCanvasChanges([{ type: 'INSERT_NODE', node: nodes[0] }]),
-            );
+          await storage.space(SOURCE).changes.append(
+            `${THREAD}-1`,
+            extractCanvasChanges([
+              {
+                type: 'DELETE_NODE',
+                node: {
+                  id: 'node-deleted-outside',
+                  type: 'note',
+                  position: { x: 0, y: 0 },
+                  data: { label: 'Deleted Note', content: 'body' },
+                },
+              },
+            ]),
+          );
         }
         if (reason === 'invalid-binding') {
           const spec = await runtime.record(canvasAcpNamespace(SOURCE), THREAD);
@@ -916,6 +924,174 @@ forEachProductProfile((profile, label) => {
           message: 'The selection could not be moved',
         });
         expect(failed.body).not.toContain(PRIVATE_ERROR);
+      } finally {
+        await app.close();
+      }
+    });
+
+    it('silently auto-resolves stale changes, co-moved changes, and completed Task Runs', async () => {
+      await seed(['internal', 'external']);
+      assert.ok(nodes[0] && nodes[1]);
+      // 1. Co-moved change on nodes[0]
+      await storage
+        .space(SOURCE)
+        .changes.append(
+          THREAD,
+          extractCanvasChanges([{ type: 'INSERT_NODE', node: nodes[0] }]),
+        );
+      // 2. Stale change referencing a non-existent created node
+      await storage.space(SOURCE).changes.append(
+        `${THREAD}-1`,
+        extractCanvasChanges([
+          {
+            type: 'INSERT_NODE',
+            node: {
+              id: 'node-already-gone',
+              type: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Gone', content: 'stale' },
+            },
+          },
+        ]),
+      );
+      // 3. Completed Task Run on rootThreadId
+      const tasks = storage.space(SOURCE).tasks;
+      await tasks.create({
+        taskId: 'task-done',
+        canvasId: SOURCE,
+        goal: 'Done goal',
+        defaultRootProfileId: 'profile-test',
+        anchorNodeId: nodes[0].id,
+        createdAt: 1,
+      });
+      await tasks.runs.create({
+        runId: 'run-done',
+        taskId: 'task-done',
+        canvasIdSnapshot: SOURCE,
+        goalSnapshot: 'Done goal',
+        rootProfileIdSnapshot: 'profile-test',
+        status: 'completed',
+        createdAt: 2,
+        startedAt: 3,
+        completion: { completedAt: 4 },
+        rootThreadId: `${THREAD}-1`,
+      });
+
+      const publish = vi.spyOn(canvasSync, 'publishCanvasUpdate');
+      const result = await move();
+      expect(result.movedConversationCount).toBe(2);
+      expect(await storage.space(SOURCE).changes.read(THREAD)).toEqual([]);
+      expect(await storage.space(SOURCE).changes.read(`${THREAD}-1`)).toEqual(
+        [],
+      );
+      expect(publish).toHaveBeenCalledWith(SOURCE, {
+        type: 'invalidate',
+        data: { reviewThreadId: THREAD },
+      });
+      expect(publish).toHaveBeenCalledWith(SOURCE, {
+        type: 'invalidate',
+        data: { reviewThreadId: `${THREAD}-1` },
+      });
+    });
+
+    it('validates live pending changes before createSpace and accepts them when confirmed', async () => {
+      await seed(['internal', 'external']);
+      await storage.space(SOURCE).changes.append(
+        `${THREAD}-1`,
+        extractCanvasChanges([
+          {
+            type: 'DELETE_NODE',
+            node: {
+              id: 'node-deleted-outside',
+              type: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Deleted Note', content: 'body' },
+            },
+          },
+        ]),
+      );
+      assert.ok(nodes[1]);
+      const createSpy = vi.spyOn(storage, 'createSpace');
+      await expect(
+        moveCanvasSelection(SOURCE, {
+          selectedNodeIds: nodes.map((node) => node.id),
+          destination: { kind: 'new', title: 'Child Space', asChild: true },
+          createSourcePreview: true,
+          expectedSourceVersion: 1,
+        }),
+      ).rejects.toMatchObject({
+        code: 'MOVE_AGENT_PENDING_CHANGES',
+        details: {
+          kind: 'resolution_required',
+          pendingChanges: {
+            changeCount: 1,
+            affectedNodes: [
+              {
+                nodeId: nodes[1].id,
+                label: 'Synthetic Agent 1',
+                nodeType: 'question',
+              },
+            ],
+          },
+        },
+      });
+      expect(createSpy).not.toHaveBeenCalled();
+
+      const confirmed = await moveCanvasSelection(SOURCE, {
+        selectedNodeIds: nodes.map((node) => node.id),
+        destination: { kind: 'new', title: 'Child Space', asChild: true },
+        createSourcePreview: true,
+        expectedSourceVersion: 1,
+        acceptPendingChanges: true,
+      });
+      expect(confirmed.destination).toMatchObject({
+        title: 'Child Space',
+        created: true,
+      });
+      expect(await storage.space(SOURCE).changes.read(`${THREAD}-1`)).toEqual(
+        [],
+      );
+    });
+
+    it('attributes running Agent nodes in blocked details without leaking threadIds', async () => {
+      await seed(['internal', 'external']);
+      assert.ok(nodes[1]);
+      vi.spyOn(agentThreadService, 'isActive').mockImplementation(
+        (threadId) => threadId === `${THREAD}-1`,
+      );
+      const app = fastify();
+      await app.register(multipart);
+      await app.register(canvasRoutes);
+      try {
+        const response = await app.inject({
+          method: 'POST',
+          url: `/${SOURCE}/move-selection`,
+          payload: {
+            selectedNodeIds: nodes.map((node) => node.id),
+            destination: { kind: 'existing', canvasId: DESTINATION },
+            createSourcePreview: true,
+            expectedSourceVersion: 1,
+          },
+        });
+        expect(response.statusCode).toBe(409);
+        expect(response.json()).toEqual({
+          code: 'MOVE_AGENT_RUNNING',
+          message: expect.any(String),
+          details: {
+            kind: 'blocked',
+            blockingNodes: [
+              {
+                nodeId: nodes[1].id,
+                label: 'Synthetic Agent 1',
+                nodeType: 'question',
+              },
+            ],
+          },
+        });
+        expect(response.json().details.blockingNodes[0]).not.toHaveProperty(
+          'threadId',
+        );
+        expect(response.body).not.toContain(PRIVATE_ERROR);
       } finally {
         await app.close();
       }

@@ -7,17 +7,24 @@ import { AgenetesError } from '@agenetes/runtime';
 
 import {
   ARTIFACT_DATA_FIELDS,
+  CANVAS_NODE_TYPES,
   collectMarkdownArtifactRefs,
   createId,
   markdownArtifactFields,
   parseArtifactRef,
   rewriteMarkdownArtifactRefs,
+  type CanvasNodeType,
+  type MoveSelectionAffectedNode,
   type MoveSelectionBody,
   type MoveSelectionErrorCode,
+  type MoveSelectionErrorDetails,
+  type MoveSelectionLinkedPdfPair,
   type MoveSelectionResponse,
 } from '@huabu/shared';
 import {
   invertDeltas,
+  isChangeStale,
+  type CanvasChangeRecord,
   type CanvasEdge,
   type CanvasNode,
 } from '@huabu/shared/canvas-engine';
@@ -29,9 +36,11 @@ import {
   publishCanvasExecution,
   type ExecuteOnServerOutput,
 } from './canvas-executor.js';
+import { publishCanvasUpdate } from './canvas-sync.js';
 import { hierarchyAncestors } from './space-hierarchy.js';
 import {
   buildSpaceMovePlan,
+  resolveSelectionClosureIds,
   SpaceMovePlanError,
   type SpaceMovePlan,
 } from './space-move-plan.js';
@@ -120,16 +129,94 @@ const MOVE_MESSAGES: Record<MoveSelectionErrorCode, string> = {
 
 export class SpaceMoveError extends Error {
   readonly cause?: unknown;
+  readonly details?: MoveSelectionErrorDetails;
 
   constructor(
     readonly code: MoveSelectionErrorCode,
     readonly statusCode = 409,
-    options?: { cause: unknown },
+    options?: { cause?: unknown; details?: MoveSelectionErrorDetails },
   ) {
     super(MOVE_MESSAGES[code]);
     this.name = 'SpaceMoveError';
     this.cause = options?.cause;
+    this.details = options?.details;
   }
+}
+
+const KNOWN_NODE_TYPES = new Set<string>(CANVAS_NODE_TYPES);
+
+function setsEqual(
+  left: ReadonlySet<string>,
+  right: ReadonlySet<string>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const item of left) {
+    if (!right.has(item)) return false;
+  }
+  return true;
+}
+
+function toAffectedNode(
+  node: CanvasNode,
+  members: ReadonlyArray<{ canvasId: string; title: string | null }>,
+): MoveSelectionAffectedNode {
+  const rawLabel =
+    typeof node.data?.label === 'string' ? node.data.label.trim() : '';
+  const targetCanvasId =
+    node.type === 'spacePreview' &&
+    typeof node.data?.targetCanvasId === 'string'
+      ? node.data.targetCanvasId
+      : undefined;
+  const targetTitle = targetCanvasId
+    ? members.find((item) => item.canvasId === targetCanvasId)?.title?.trim()
+    : undefined;
+  return {
+    nodeId: node.id,
+    label: rawLabel || targetTitle || '',
+    ...(node.type && KNOWN_NODE_TYPES.has(node.type)
+      ? { nodeType: node.type as CanvasNodeType }
+      : {}),
+  };
+}
+
+function dedupeAffectedNodes(
+  nodes: readonly MoveSelectionAffectedNode[],
+): MoveSelectionAffectedNode[] {
+  const seen = new Set<string>();
+  const out: MoveSelectionAffectedNode[] = [];
+  for (const node of nodes) {
+    if (seen.has(node.nodeId)) continue;
+    seen.add(node.nodeId);
+    out.push(node);
+  }
+  return out;
+}
+
+function isChangeContainedInMove(
+  record: CanvasChangeRecord,
+  movedIds: ReadonlySet<string>,
+): boolean {
+  return record.revertDeltas.every((delta) => {
+    switch (delta.type) {
+      case 'DELETE_NODE':
+        return movedIds.has(delta.node.id);
+      case 'REPLACE_NODE':
+        return movedIds.has(delta.prev.id);
+      case 'INSERT_NODE':
+        return false;
+      case 'DELETE_EDGE':
+      case 'INSERT_EDGE':
+        return (
+          movedIds.has(delta.edge.source) && movedIds.has(delta.edge.target)
+        );
+      case 'REPLACE_EDGE':
+        return (
+          movedIds.has(delta.prev.source) && movedIds.has(delta.prev.target)
+        );
+      default:
+        return false;
+    }
+  });
 }
 
 function moveFailure(error: unknown): SpaceMoveError {
@@ -223,14 +310,101 @@ export interface SpaceMoveAccess {
   claim(canvasId: string): Promise<void>;
 }
 
+function collectNodeArtifactRefs(
+  node: CanvasNode,
+  sourceCanvasId: string,
+  destinationCanvasId: string,
+): Array<{ owner: string; key: string }> {
+  const refs: Array<{ owner: string; key: string }> = [];
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  const pushRef = (raw: unknown) => {
+    const ref = parseArtifactRef(raw);
+    if (!ref) return;
+    const owner = ref.canvasId ?? sourceCanvasId;
+    if (owner === destinationCanvasId) return;
+    refs.push({ owner, key: ref.key });
+  };
+  for (const field of ARTIFACT_DATA_FIELDS) {
+    pushRef(data[field]);
+  }
+  for (const field of markdownArtifactFields({
+    ...data,
+    type: node.type ?? data.type,
+  })) {
+    const markdown = data[field];
+    if (typeof markdown !== 'string') continue;
+    for (const raw of collectMarkdownArtifactRefs(markdown)) {
+      pushRef(raw);
+    }
+  }
+  return refs;
+}
+
+async function findNodesWithMissingArtifacts(
+  sourceCanvasId: string,
+  destinationCanvasId: string,
+  nodes: readonly CanvasNode[],
+  access: SpaceMoveAccess | undefined,
+  members: ReadonlyArray<{ canvasId: string; title: string | null }>,
+): Promise<MoveSelectionAffectedNode[]> {
+  const refsByNodeId = new Map<string, Array<{ owner: string; key: string }>>();
+  const keysByOwner = new Map<string, Set<string>>();
+  for (const node of nodes) {
+    const refs = collectNodeArtifactRefs(
+      node,
+      sourceCanvasId,
+      destinationCanvasId,
+    );
+    if (refs.length === 0) continue;
+    refsByNodeId.set(node.id, refs);
+    for (const ref of refs) {
+      let keys = keysByOwner.get(ref.owner);
+      if (!keys) {
+        keys = new Set<string>();
+        keysByOwner.set(ref.owner, keys);
+      }
+      keys.add(ref.key);
+    }
+  }
+  if (keysByOwner.size === 0) return [];
+
+  const presentByOwner = new Map<string, ReadonlySet<string>>();
+  await Promise.all(
+    [...keysByOwner.entries()].map(async ([owner, keys]) => {
+      const readable =
+        owner === sourceCanvasId || !access || (await access.canRead(owner));
+      if (!readable) {
+        presentByOwner.set(owner, new Set());
+        return;
+      }
+      presentByOwner.set(
+        owner,
+        await space(owner).artifacts.hasMany([...keys]),
+      );
+    }),
+  );
+
+  return dedupeAffectedNodes(
+    nodes
+      .filter((node) => {
+        const refs = refsByNodeId.get(node.id);
+        if (!refs) return false;
+        return refs.some((ref) => !presentByOwner.get(ref.owner)?.has(ref.key));
+      })
+      .map((node) => toAffectedNode(node, members)),
+  );
+}
+
 async function cloneArtifacts(
   sourceCanvasId: string,
   destinationCanvasId: string,
   nodes: readonly CanvasNode[],
   access: SpaceMoveAccess | undefined,
+  options?: { allowMissingArtifacts?: boolean },
 ): Promise<CanvasNode[]> {
   const destination = space(destinationCanvasId).artifacts;
   const cloned = new Map<string, string>();
+  const allowMissingArtifacts = options?.allowMissingArtifacts === true;
 
   const cloneRef = async (raw: unknown): Promise<string | undefined> => {
     const ref = parseArtifactRef(raw);
@@ -241,12 +415,16 @@ async function cloneArtifacts(
     const existing = cloned.get(cacheKey);
     if (existing) return existing;
     // A cited Space the caller may not read is as absent as a missing one.
-    if (owner !== sourceCanvasId && access && !(await access.canRead(owner))) {
-      throw new SpaceMoveError('MOVE_ARTIFACT_MISSING');
-    }
-    const body = await space(owner).artifacts.read(ref.key);
+    const readable =
+      owner === sourceCanvasId || !access || (await access.canRead(owner));
+    const body = readable ? await space(owner).artifacts.read(ref.key) : null;
     if (!body) {
-      throw new SpaceMoveError('MOVE_ARTIFACT_MISSING');
+      if (!allowMissingArtifacts) {
+        throw new SpaceMoveError('MOVE_ARTIFACT_MISSING');
+      }
+      const unbackedKey = `${createId('artifact')}${path.extname(ref.key)}`;
+      cloned.set(cacheKey, unbackedKey);
+      return unbackedKey;
     }
     const key = `${createId('artifact')}${path.extname(ref.key)}`;
     await destination.put(key, body);
@@ -360,29 +538,84 @@ async function moveCanvasSelectionUnlocked(
         if (!destination && input.destination.kind === 'existing') {
           throw new SpaceMoveError('MOVE_DESTINATION_MISSING', 404);
         }
-        if (source.version !== input.expectedSourceVersion) {
-          throw new SpaceMoveError('MOVE_SOURCE_STALE');
-        }
 
         const hydratedSource = hydrateCanvasNodes(
           sourceRecords,
           source.state.nodes as CanvasNode[],
         );
+        const sourceEdges = (source.state.edges ?? []) as CanvasEdge[];
         const hydratedDestination = destination
           ? hydrateCanvasNodes(
               destinationRecords,
               destination.state.nodes as CanvasNode[],
             )
           : [];
+        const sourceById = new Map(
+          hydratedSource.map((node) => [node.id, node]),
+        );
+
+        if (
+          source.version !== input.expectedSourceVersion &&
+          !input.expectedMovedNodeIds
+        ) {
+          throw new SpaceMoveError('MOVE_SOURCE_STALE');
+        }
+
+        let requestedClosure: ReturnType<typeof resolveSelectionClosureIds>;
+        try {
+          requestedClosure = resolveSelectionClosureIds(
+            hydratedSource,
+            input.selectedNodeIds,
+            { includeLinkedPdfOwners: Boolean(input.includeLinkedPdfOwners) },
+          );
+        } catch (error) {
+          if (error instanceof SpaceMovePlanError) {
+            if (error.code === 'missing-node') {
+              throw new SpaceMoveError(
+                source.version !== input.expectedSourceVersion
+                  ? 'MOVE_SOURCE_STALE'
+                  : 'MOVE_SOURCE_NODE_MISSING',
+                409,
+                { cause: error },
+              );
+            }
+            const offender = sourceById.get(error.nodeId);
+            throw new SpaceMoveError('MOVE_NODE_NOT_MOVABLE', 409, {
+              cause: error,
+              ...(offender
+                ? {
+                    details: {
+                      kind: 'blocked',
+                      blockingNodes: [toAffectedNode(offender, members)],
+                    },
+                  }
+                : {}),
+            });
+          }
+          throw error;
+        }
+        if (
+          input.expectedMovedNodeIds &&
+          !setsEqual(
+            requestedClosure.movedIds,
+            new Set(input.expectedMovedNodeIds),
+          )
+        ) {
+          throw new SpaceMoveError('MOVE_SOURCE_STALE');
+        }
+
+        // Build candidate plan with PDF owners included so all Tier 3 and
+        // Tier 2 validations inspect the complete effective closure in one pass.
         let plan: SpaceMovePlan;
         try {
           plan = buildSpaceMovePlan({
             sourceNodes: hydratedSource,
-            sourceEdges: (source.state.edges ?? []) as CanvasEdge[],
+            sourceEdges,
             destinationNodes: hydratedDestination,
             selectedNodeIds: input.selectedNodeIds,
             destinationCanvasId,
             createSourcePreview: input.createSourcePreview,
+            includeLinkedPdfOwners: true,
           });
         } catch (error) {
           if (error instanceof SpaceMovePlanError) {
@@ -390,7 +623,18 @@ async function moveCanvasSelectionUnlocked(
               error.code === 'missing-node'
                 ? 'MOVE_SOURCE_NODE_MISSING'
                 : 'MOVE_NODE_NOT_MOVABLE';
-            throw new SpaceMoveError(code, 409, { cause: error });
+            const offender = sourceById.get(error.nodeId);
+            throw new SpaceMoveError(code, 409, {
+              cause: error,
+              ...(offender && code === 'MOVE_NODE_NOT_MOVABLE'
+                ? {
+                    details: {
+                      kind: 'blocked',
+                      blockingNodes: [toAffectedNode(offender, members)],
+                    },
+                  }
+                : {}),
+            });
           }
           throw error;
         }
@@ -412,80 +656,136 @@ async function moveCanvasSelectionUnlocked(
                   )
                 : [],
           );
+          const cycleEntries: MoveSelectionAffectedNode[] = [];
           for (const child of ownedChildren) {
             // Do this under the hierarchy lock, before creating a destination,
             // claiming it, or writing any moved content.
             if (access && !(await access.canManage(child.canvasId)))
               throw new SpaceMoveError('MOVE_NODE_NOT_MOVABLE', 403);
-            const entry = hydratedSource.find(
-              (node) => node.id === child.parentEntryNodeId,
-            );
+            const entry = child.parentEntryNodeId
+              ? sourceById.get(child.parentEntryNodeId)
+              : undefined;
             if (
               entry?.type !== 'spacePreview' ||
               entry.data.targetCanvasId !== child.canvasId
             ) {
-              throw new SpaceMoveError('MOVE_NODE_NOT_MOVABLE');
+              throw new SpaceMoveError('MOVE_NODE_NOT_MOVABLE', 409, {
+                ...(entry
+                  ? {
+                      details: {
+                        kind: 'blocked',
+                        blockingNodes: [toAffectedNode(entry, members)],
+                      },
+                    }
+                  : {}),
+              });
             }
             if (destinationAncestors.has(child.canvasId)) {
-              throw new SpaceMoveError('MOVE_HIERARCHY_CYCLE');
+              cycleEntries.push(toAffectedNode(entry, members));
             }
+          }
+          if (cycleEntries.length > 0) {
+            throw new SpaceMoveError('MOVE_HIERARCHY_CYCLE', 409, {
+              details: {
+                kind: 'blocked',
+                blockingNodes: dedupeAffectedNodes(cycleEntries),
+              },
+            });
           }
         }
 
-        if (input.destination.kind === 'new') {
-          phase = 'destination-create';
-          const created = await createSpace(
-            destinationCanvasId,
-            input.destination.title,
-          );
-          if (!created.ok)
-            throw new SpaceMoveError('MOVE_DESTINATION_CREATE_FAILED');
-          destination = created.record;
-          createdDestination = true;
-          phase = 'destination-claim';
-          await access?.claim(destinationCanvasId);
-          // Parent changes and their compensation also need the new member.
-          members = await repository.list();
-        }
-        if (!destination)
-          throw new SpaceMoveError('MOVE_DESTINATION_MISSING', 404);
-
         const taskSnapshot = await sourceHandle.tasks.read();
-        if (
-          taskSnapshot.runs.some(
-            (run) =>
-              (run.rootNodeId && plan.movedIds.has(run.rootNodeId)) ||
-              (run.rootThreadId &&
-                plan.movedThreadIds.includes(run.rootThreadId)),
-          )
-        ) {
-          throw new SpaceMoveError('MOVE_AGENT_TASK_OWNED');
+        const activeTaskNodes: MoveSelectionAffectedNode[] = [];
+        for (const run of taskSnapshot.runs) {
+          if (run.status !== 'pending' && run.status !== 'running') continue;
+          const byNode =
+            run.rootNodeId && plan.movedIds.has(run.rootNodeId)
+              ? sourceById.get(run.rootNodeId)
+              : undefined;
+          if (byNode) activeTaskNodes.push(toAffectedNode(byNode, members));
+          if (
+            run.rootThreadId &&
+            plan.movedThreadIds.includes(run.rootThreadId)
+          ) {
+            const byThread = hydratedSource.find(
+              (node) =>
+                plan.movedIds.has(node.id) &&
+                node.data.threadId === run.rootThreadId,
+            );
+            if (byThread) {
+              activeTaskNodes.push(toAffectedNode(byThread, members));
+            }
+          }
         }
+        if (activeTaskNodes.length > 0) {
+          throw new SpaceMoveError('MOVE_AGENT_TASK_OWNED', 409, {
+            details: {
+              kind: 'blocked',
+              blockingNodes: dedupeAffectedNodes(activeTaskNodes),
+            },
+          });
+        }
+
         const releaseThreads: Array<() => void> = [];
         const threadMoves: Array<{
           threadId: string;
           sourceSpec: WorkloadSpec;
           targetSpec: WorkloadSpec;
         }> = [];
+        const threadsWithChangesToClear: Array<{
+          threadId: string;
+          changeIds: string[];
+        }> = [];
         try {
+          const runningAgentNodes: MoveSelectionAffectedNode[] = [];
           for (const threadId of plan.movedThreadIds) {
+            const agentNode = hydratedSource.find(
+              (node) =>
+                plan.movedIds.has(node.id) && node.data.threadId === threadId,
+            );
             if (agentThreadService.isActive(threadId, sourceCanvasId)) {
-              throw new SpaceMoveError('MOVE_AGENT_RUNNING');
+              if (agentNode) {
+                runningAgentNodes.push(toAffectedNode(agentNode, members));
+              } else {
+                throw new SpaceMoveError('MOVE_AGENT_RUNNING');
+              }
+              continue;
             }
             // Admission precedes the Canvas write lock in agent requests.
             // Reserve both conversation scopes through rehome/compensation,
             // pushing each release immediately so a busy target unwinds source.
+            let acquiredBoth = true;
             for (const namespace of [
               canvasAcpNamespace(sourceCanvasId),
               canvasAcpNamespace(destinationCanvasId),
             ]) {
               const release = acquireAgentTurn(threadId, namespace);
-              if (!release) throw new SpaceMoveError('MOVE_AGENT_RUNNING');
+              if (!release) {
+                acquiredBoth = false;
+                break;
+              }
               releaseThreads.push(release);
             }
-            if ((await sourceHandle.changes.read(threadId)).length > 0) {
-              throw new SpaceMoveError('MOVE_AGENT_PENDING_CHANGES');
+            if (!acquiredBoth) {
+              if (agentNode) {
+                runningAgentNodes.push(toAffectedNode(agentNode, members));
+                continue;
+              }
+              throw new SpaceMoveError('MOVE_AGENT_RUNNING');
             }
+          }
+          if (runningAgentNodes.length > 0) {
+            throw new SpaceMoveError('MOVE_AGENT_RUNNING', 409, {
+              details: {
+                kind: 'blocked',
+                blockingNodes: dedupeAffectedNodes(runningAgentNodes),
+              },
+            });
+          }
+
+          let externalPendingChangeCount = 0;
+          const pendingChangeAgentNodes: MoveSelectionAffectedNode[] = [];
+          for (const threadId of plan.movedThreadIds) {
             const namespace = canvasAcpNamespace(sourceCanvasId);
             const record = await agenetes.record(namespace, threadId);
             if (!record) {
@@ -495,39 +795,155 @@ async function moveCanvasSelectionUnlocked(
               );
               if (!target)
                 throw new SpaceMoveError('MOVE_AGENT_HISTORY_INVALID');
-              await agentNodeBinding.confirm(target, { alreadyLocked: true });
-              continue;
+              await agentNodeBinding.confirm(target, {
+                alreadyLocked: true,
+                record: null,
+              });
+            } else {
+              const target = await agentThreadResolver.resolveAgentNode(
+                sourceCanvasId,
+                threadId,
+              );
+              if (!target)
+                throw new SpaceMoveError('MOVE_AGENT_HISTORY_INVALID');
+              await agentNodeBinding.confirm(
+                { ...target, bindingState: 'bound' },
+                { required: true, alreadyLocked: true, record },
+              );
+              const movedNode = hydratedSource.find(
+                (node) => node.data.threadId === threadId,
+              );
+              if (movedNode)
+                movedNode.data = { ...movedNode.data, bindingState: 'bound' };
+              threadMoves.push({
+                threadId,
+                sourceSpec: record.spec,
+                targetSpec: movedWorkloadSpec(record.spec, destinationCanvasId),
+              });
             }
-            const target = await agentThreadResolver.resolveAgentNode(
-              sourceCanvasId,
-              threadId,
-            );
-            if (!target) throw new SpaceMoveError('MOVE_AGENT_HISTORY_INVALID');
-            await agentNodeBinding.confirm(
-              { ...target, bindingState: 'bound' },
-              { required: true, alreadyLocked: true },
-            );
-            const movedNode = hydratedSource.find(
-              (node) => node.data.threadId === threadId,
-            );
-            if (movedNode)
-              movedNode.data = { ...movedNode.data, bindingState: 'bound' };
-            threadMoves.push({
-              threadId,
-              sourceSpec: record.spec,
-              targetSpec: movedWorkloadSpec(record.spec, destinationCanvasId),
-            });
+
+            const changeRecords = await sourceHandle.changes.read(threadId);
+            if (changeRecords.length > 0) {
+              threadsWithChangesToClear.push({
+                threadId,
+                changeIds: changeRecords.map((item) => item.id),
+              });
+              const externalLiveChanges = changeRecords.filter(
+                (item) =>
+                  !isChangeStale(item, hydratedSource, sourceEdges) &&
+                  !isChangeContainedInMove(item, plan.movedIds),
+              );
+              if (externalLiveChanges.length > 0) {
+                externalPendingChangeCount += externalLiveChanges.length;
+                const agentNode = hydratedSource.find(
+                  (node) =>
+                    plan.movedIds.has(node.id) &&
+                    node.data.threadId === threadId,
+                );
+                if (agentNode) {
+                  pendingChangeAgentNodes.push(
+                    toAffectedNode(agentNode, members),
+                  );
+                }
+              }
+            }
           }
 
           const movedNodes = hydratedSource.filter((node) =>
             plan.movedIds.has(node.id),
           );
+          const unmovedPdfPairs: MoveSelectionLinkedPdfPair[] =
+            !input.includeLinkedPdfOwners &&
+            requestedClosure.linkedPdfOwners.length > 0
+              ? requestedClosure.linkedPdfOwners.flatMap((pair) => {
+                  const noteNode = sourceById.get(pair.noteNodeId);
+                  const pdfNode = sourceById.get(pair.pdfNodeId);
+                  if (!noteNode || !pdfNode) return [];
+                  return [
+                    {
+                      noteNode: toAffectedNode(noteNode, members),
+                      pdfNode: toAffectedNode(pdfNode, members),
+                    },
+                  ];
+                })
+              : [];
+          const missingArtifactNodes = await findNodesWithMissingArtifacts(
+            sourceCanvasId,
+            destinationCanvasId,
+            movedNodes,
+            access,
+            members,
+          );
+
+          const needsPendingChangesConfirm =
+            externalPendingChangeCount > 0 && !input.acceptPendingChanges;
+          const needsLinkedPdfConfirm = unmovedPdfPairs.length > 0;
+          const needsMissingArtifactsConfirm =
+            missingArtifactNodes.length > 0 && !input.allowMissingArtifacts;
+
+          if (
+            needsPendingChangesConfirm ||
+            needsLinkedPdfConfirm ||
+            needsMissingArtifactsConfirm
+          ) {
+            const primaryCode: MoveSelectionErrorCode =
+              needsPendingChangesConfirm
+                ? 'MOVE_AGENT_PENDING_CHANGES'
+                : needsLinkedPdfConfirm
+                  ? 'MOVE_NODE_NOT_MOVABLE'
+                  : 'MOVE_ARTIFACT_MISSING';
+            throw new SpaceMoveError(primaryCode, 409, {
+              details: {
+                kind: 'resolution_required',
+                ...(needsPendingChangesConfirm
+                  ? {
+                      pendingChanges: {
+                        changeCount: externalPendingChangeCount,
+                        affectedNodes: dedupeAffectedNodes(
+                          pendingChangeAgentNodes,
+                        ),
+                      },
+                    }
+                  : {}),
+                ...(needsLinkedPdfConfirm
+                  ? { linkedPdfNotes: unmovedPdfPairs }
+                  : {}),
+                ...(needsMissingArtifactsConfirm
+                  ? {
+                      missingArtifacts: {
+                        affectedNodes: missingArtifactNodes,
+                      },
+                    }
+                  : {}),
+              },
+            });
+          }
+
+          if (input.destination.kind === 'new') {
+            phase = 'destination-create';
+            const created = await createSpace(
+              destinationCanvasId,
+              input.destination.title,
+            );
+            if (!created.ok)
+              throw new SpaceMoveError('MOVE_DESTINATION_CREATE_FAILED');
+            destination = created.record;
+            createdDestination = true;
+            phase = 'destination-claim';
+            await access?.claim(destinationCanvasId);
+            // Parent changes and their compensation also need the new member.
+            members = await repository.list();
+          }
+          if (!destination)
+            throw new SpaceMoveError('MOVE_DESTINATION_MISSING', 404);
+
           phase = 'artifacts';
           const rewrittenNodes = await cloneArtifacts(
             sourceCanvasId,
             destinationCanvasId,
             movedNodes,
             access,
+            { allowMissingArtifacts: Boolean(input.allowMissingArtifacts) },
           );
           const rewrittenById = new Map(
             rewrittenNodes.map((node) => [node.id, node]),
@@ -536,11 +952,12 @@ async function moveCanvasSelectionUnlocked(
             sourceNodes: hydratedSource.map(
               (node) => rewrittenById.get(node.id) ?? node,
             ),
-            sourceEdges: (source.state.edges ?? []) as CanvasEdge[],
+            sourceEdges,
             destinationNodes: hydratedDestination,
             selectedNodeIds: input.selectedNodeIds,
             destinationCanvasId,
             createSourcePreview: input.createSourcePreview,
+            includeLinkedPdfOwners: Boolean(input.includeLinkedPdfOwners),
           });
 
           phase = 'destination-write';
@@ -656,6 +1073,32 @@ async function moveCanvasSelectionUnlocked(
             phase = 'publication';
             publishCanvasExecution(destinationWrite);
             publishCanvasExecution(sourceWrite);
+            for (const entry of threadsWithChangesToClear) {
+              try {
+                let anyRemoved = false;
+                for (const changeId of entry.changeIds) {
+                  if (
+                    await sourceHandle.changes.delete(entry.threadId, changeId)
+                  ) {
+                    anyRemoved = true;
+                  }
+                }
+                if (anyRemoved) {
+                  publishCanvasUpdate(sourceCanvasId, {
+                    type: 'invalidate',
+                    data: { reviewThreadId: entry.threadId },
+                  });
+                }
+              } catch (cleanupError) {
+                log.warn(
+                  {
+                    phase: 'changes-cleanup',
+                    failureKind: failureKind(cleanupError),
+                  },
+                  'Failed to clean up moved thread change records on source',
+                );
+              }
+            }
             const create = plan.commands.find(
               (command) => command.type === 'CREATE_NODES',
             );

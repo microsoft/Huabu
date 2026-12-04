@@ -199,6 +199,25 @@
       "destinationConflict": "The destination Space has conflicting content. Reload it and resolve the conflict or choose another Space.",
       "reconcile": "The move may be incomplete. Reload and check both the source and destination Spaces, and reconcile their contents before trying again."
     },
+    "errorsNamed": {
+      "nodeNotMovable": "Cannot move {{nodes}}. Change the selection.",
+      "hierarchyCycle": "Cannot move {{nodes}} into itself or one of its descendant Spaces.",
+      "agentRunning": "{{nodes}} is currently running. Wait for it to finish before moving.",
+      "agentTaskOwned": "{{nodes}} belongs to an active task run and cannot be moved yet."
+    },
+    "confirmDialog": {
+      "title": "Confirm move adjustments",
+      "description": "Review the following items before moving to \"{{destination}}\":",
+      "pendingChangesTitle": "{{count}} unreviewed Agent change(s) on this Space",
+      "pendingChangesDescription": "Confirming will accept these pending changes on the source Space and move the Agent conversation:",
+      "linkedPdfTitle": "Linked PDF companion notes selected",
+      "linkedPdfDescription": "PDF companion notes stay paired with their PDF. Confirming will also move:",
+      "linkedPdfItem": "{{note}} → {{pdf}}",
+      "missingArtifactsTitle": "Missing attachments",
+      "missingArtifactsDescription": "Some original files are unavailable and will be moved as placeholders:",
+      "cancel": "Cancel",
+      "confirm": "Confirm & move"
+    },
     "loadingTargets": "Loading destination Spaces…",
     "targetsUnavailable": "Destination Spaces could not be loaded.",
     "noTargets": "No existing destination Spaces",

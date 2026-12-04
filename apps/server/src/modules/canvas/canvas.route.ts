@@ -1368,6 +1368,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(error.statusCode).send({
           code: error.code,
           message: error.message,
+          ...(error.details !== undefined ? { details: error.details } : {}),
         });
       }
       request.log.error(
