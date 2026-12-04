@@ -1080,12 +1080,16 @@ function VirtualMessageList({
     jump,
   ]);
 
-  // The mark on the turn the list opened on fades by itself.
+  // The mark on the turn the list opened on fades by itself, counted from
+  // when the message is there to be seen: a row of an evicted page is a
+  // placeholder until its page is read again, and a hidden list shows none.
+  const markedIsShown =
+    markedMessage !== undefined && isActive && byId.has(markedMessage);
   useEffect(() => {
-    if (!markedMessage) return;
+    if (!markedIsShown) return;
     const timer = setTimeout(() => setMarkedMessage(undefined), TURN_MARK_MS);
     return () => clearTimeout(timer);
-  }, [markedMessage]);
+  }, [markedIsShown, markedMessage]);
 
   const streamingAssistantId = (() => {
     if (!isLoading) return undefined;

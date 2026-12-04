@@ -57,6 +57,7 @@ import {
   executeCanvasEdits,
   extractCanvasChanges,
   isChangeStale,
+  keepAgentSources,
   hasValidPdfNoteOwnership,
   hidePdfNotes,
   pdfNoteId,
@@ -1932,16 +1933,22 @@ async function executePreparedOnServerAlreadyLocked(
   // What an Agent made or changed names its conversation, on the node, so
   // the way back to that conversation outlives the review of the change and
   // does not depend on one being recorded.
+  // No Agent's write sets or drops them itself, whichever entry it came
+  // through and whether or not it names a conversation.
+  const guardedNodes =
+    originator.source === 'agent'
+      ? keepAgentSources(prestateNodes, settledNodes)
+      : settledNodes;
   const finalNodes =
     originator.source === 'agent' && originator.threadId
       ? stampAgentSources(
           prestateNodes,
-          settledNodes,
+          guardedNodes,
           originator.threadId,
           Date.now(),
           input.sourceTurn,
         )
-      : settledNodes;
+      : guardedNodes;
   const threadOwners = new Set<string>();
   for (const node of finalNodes) {
     if (node.type !== 'question' || typeof node.data.threadId !== 'string')

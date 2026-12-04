@@ -154,6 +154,7 @@ export {
 export {
   AGENT_SOURCES_KEY,
   AGENT_SOURCES_LIMIT,
+  keepAgentSources,
   readAgentSources,
   recordAgentSource,
   stampAgentSources,

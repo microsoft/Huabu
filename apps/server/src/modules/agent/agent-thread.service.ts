@@ -31,6 +31,7 @@ import { planSkillDispatch } from './skill-model-routing.js';
 import { resolveSpacePrompt } from './space-instruction-frames.js';
 import { acquireAgentTurn, waitForAgentTurnRelease } from './turn-lease.js';
 import { loadAgent } from '../../prompt/index.js';
+import { setSourceTurnProvider } from '../canvas/source-turn.js';
 import { getStructuredStore } from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 import {
@@ -297,6 +298,11 @@ interface ActiveAgentInvocation {
   errorMessage?: string;
   /** Drop the node's waiting-for-approval mark once nothing is pending. */
   refreshApproval?: () => Promise<void>;
+  /**
+   * The id the conversation's history gives this run's turn, read once on
+   * the run's first Space write; see {@link AgentThreadService.sourceTurn}.
+   */
+  sourceTurn?: Promise<string | undefined>;
 }
 
 interface PendingAgentPreparation {
@@ -1050,6 +1056,41 @@ export class AgentThreadService {
     await this.currentInvocation(threadId, canvasId)?.refreshApproval?.();
   }
 
+  /**
+   * The id the conversation's history gives the turn `threadId` is running
+   * in this Space, or nothing when it runs none: a write made between turns
+   * belongs to no turn.
+   *
+   * It is the id of the group in flight on the thread's newest history
+   * page, which is the id that turn keeps once it is folded. Reading that
+   * page materializes the turn's event log, so it is read once per run and
+   * the answer kept with the run, not once per write.
+   */
+  async sourceTurn(
+    canvasId: string,
+    threadId: string,
+  ): Promise<string | undefined> {
+    const active = this.currentInvocation(threadId, canvasId);
+    if (!active || active.canvasId !== canvasId) return undefined;
+    active.sourceTurn ??= active.turnStarted.then(async ({ started }) => {
+      if (!started) return undefined;
+      const page = await agenetes.historyPage(
+        canvasAcpNamespace(canvasId),
+        threadId,
+        { limit: 1, withTail: true },
+      );
+      const latest = page.groups[page.groups.length - 1];
+      return latest?.isActive ? latest.id : undefined;
+    });
+    try {
+      return await active.sourceTurn;
+    } catch (error) {
+      // A read that failed is tried again by the run's next write.
+      active.sourceTurn = undefined;
+      throw error;
+    }
+  }
+
   isActive(threadId: string, canvasId?: string): boolean {
     const active = this.currentInvocation(threadId, canvasId);
     if (!active) return false;
@@ -1209,3 +1250,9 @@ export class AgentThreadService {
 }
 
 export const agentThreadService = new AgentThreadService();
+
+// The executor names, on what an Agent's write makes or changes, the turn
+// the write was made in; this module knows which turn a thread is running.
+setSourceTurnProvider((canvasId, threadId) =>
+  agentThreadService.sourceTurn(canvasId, threadId),
+);

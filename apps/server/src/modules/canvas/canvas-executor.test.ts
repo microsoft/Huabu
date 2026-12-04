@@ -593,6 +593,38 @@ describe('executeOnServer — Agent sources', () => {
     expect(sourcesOf('c1', 'n1')).toBeUndefined();
   });
 
+  it('does not let an Agent write, forge or erase a source itself', async () => {
+    seedNote('c1', 'n1', 'hello');
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [mergeContent('n1', 'first', currentRev('c1', 'n1'))],
+      originator: { source: 'agent', threadId: 'thread-1' },
+      publish: false,
+    });
+    const stored = sourcesOf('c1', 'n1');
+    const patch = (agentSources: unknown): CanvasCommand =>
+      ({
+        type: 'MERGE_NODE_DATA',
+        patches: [{ nodeId: 'n1', patch: { agentSources } }],
+      }) as unknown as CanvasCommand;
+
+    // The plain execute entry takes any patch key and names no conversation.
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [patch([{ threadId: 'forged', kind: 'create', at: 1 }])],
+      originator: AGENT,
+      publish: false,
+    });
+    expect(sourcesOf('c1', 'n1')).toEqual(stored);
+    await executeOnServer({
+      canvasId: 'c1',
+      commands: [patch(null)],
+      originator: AGENT,
+      publish: false,
+    });
+    expect(sourcesOf('c1', 'n1')).toEqual(stored);
+  });
+
   it('marks a node the Agent made as created by its conversation', async () => {
     seedNote('c1', 'n1', 'hello');
     const out = await executeOnServer({

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_SOURCES_LIMIT,
   extractCanvasChanges,
+  keepAgentSources,
   readAgentSources,
   recordAgentSource,
   stampAgentSources,
@@ -47,6 +48,28 @@ describe('agent sources', () => {
       100,
     );
     expect(readAgentSources(resized.data)).toEqual([]);
+    // So does a move inside a structured Frame, and a reorder.
+    const [moved2] = stampAgentSources(
+      [
+        note('n', {
+          content: 'a',
+          trackKey: 'a0',
+          frameColumn: 0,
+          paintKey: 'a',
+        }),
+      ],
+      [
+        note('n', {
+          content: 'a',
+          trackKey: 'a1',
+          frameColumn: 1,
+          paintKey: 'b',
+        }),
+      ],
+      'thread-1',
+      100,
+    );
+    expect(readAgentSources(moved2.data)).toEqual([]);
     expect(readAgentSources(after[3].data)).toEqual([
       { threadId: 'thread-1', kind: 'create', at: 100 },
     ]);
@@ -130,6 +153,33 @@ describe('agent sources', () => {
     expect(readAgentSources(second.data)).toEqual([
       { threadId: 'thread-1', kind: 'update', at: 2 },
     ]);
+  });
+
+  it('undoes whatever a write did to the sources', () => {
+    const stored = [{ threadId: 'thread-1', kind: 'create', at: 1 }];
+    const kept = note('kept', { content: 'a', agentSources: stored });
+    const forged = note('forged', { content: 'a', agentSources: stored });
+    const erased = note('erased', { content: 'a', agentSources: stored });
+    const plain = note('plain', { content: 'a' });
+    const after = keepAgentSources(
+      [kept, forged, erased, plain],
+      [
+        kept,
+        note('forged', {
+          content: 'b',
+          agentSources: [{ threadId: 'other', kind: 'create', at: 9 }],
+        }),
+        note('erased', { content: 'b' }),
+        note('plain', { content: 'a', agentSources: stored }),
+        note('made', { content: 'new', agentSources: stored }),
+      ],
+    );
+
+    expect(after[0]).toBe(kept);
+    expect(after[1].data).toEqual({ content: 'b', agentSources: stored });
+    expect(after[2].data).toEqual({ content: 'b', agentSources: stored });
+    expect(after[3].data).toEqual({ content: 'a' });
+    expect(after[4].data).toEqual({ content: 'new' });
   });
 
   it('reads only well-formed sources', () => {

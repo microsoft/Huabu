@@ -62,14 +62,22 @@ export function withoutAgentSources<T extends Record<string, unknown>>(
 }
 
 /**
- * Data fields that say who owns a node's size. A resize sets them, so they
- * change with geometry and not with what the node holds.
+ * Data fields that follow where a node is and how big, not what it holds:
+ * who owns its size, its place in a structured Frame, and its paint order.
+ * A move, a resize or a reorder sets them.
  */
-const SIZING_KEYS: ReadonlySet<string> = new Set(['heightMode', 'widthMode']);
+const PLACEMENT_KEYS: ReadonlySet<string> = new Set([
+  'heightMode',
+  'widthMode',
+  'trackKey',
+  'frameColumn',
+  'frameRow',
+  'paintKey',
+]);
 
 /**
  * Whether two data payloads differ in a field other than the sources and
- * the sizing fields.
+ * the placement fields.
  */
 function dataChanged(
   prev: Record<string, unknown>,
@@ -77,7 +85,7 @@ function dataChanged(
 ): boolean {
   const keys = new Set([...Object.keys(prev), ...Object.keys(next)]);
   for (const key of keys) {
-    if (key === AGENT_SOURCES_KEY || SIZING_KEYS.has(key)) continue;
+    if (key === AGENT_SOURCES_KEY || PLACEMENT_KEYS.has(key)) continue;
     if (prev[key] === next[key]) continue;
     if (JSON.stringify(prev[key]) !== JSON.stringify(next[key])) return true;
   }
@@ -112,11 +120,42 @@ export function recordAgentSource(
 }
 
 /**
+ * The nodes after an Agent's write with their sources as they were stored:
+ * whatever the write set, dropped or put on a new node is undone. Sources
+ * are the server's to write, whichever entry the write came through and
+ * whether or not it names a conversation.
+ *
+ * Nodes whose sources the write left alone are returned as they are.
+ */
+export function keepAgentSources(
+  before: readonly CanvasNode[],
+  after: readonly CanvasNode[],
+): CanvasNode[] {
+  const original = new Map(before.map((node) => [node.id, node]));
+  return after.map((node) => {
+    const prev = original.get(node.id);
+    if (prev === node) return node;
+    const data = (node.data ?? {}) as Record<string, unknown>;
+    const stored = (prev?.data as Record<string, unknown> | undefined)?.[
+      AGENT_SOURCES_KEY
+    ];
+    if (data[AGENT_SOURCES_KEY] === stored) return node;
+    const rest = withoutAgentSources(data);
+    return {
+      ...node,
+      data:
+        stored === undefined ? rest : { ...rest, [AGENT_SOURCES_KEY]: stored },
+    } as CanvasNode;
+  });
+}
+
+/**
  * The nodes after an Agent's write, each node the write made or changed
  * carrying the conversation as a source.
  *
  * A node counts as changed when a data field differs; a move or a resize
- * alone does not, even one that changes who owns the node's height or width. An Agent Node is
+ * alone does not, even one that changes who owns the node's size, its place
+ * in a structured Frame or its paint order. An Agent Node is
  * not a product of its own conversation.
  *
  * Nodes the write left alone are returned as they are (same identity).
