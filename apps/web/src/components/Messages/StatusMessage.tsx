@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { BadgeInfo, RefreshCw, XCircle } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '../Common/Button';
@@ -14,34 +14,22 @@ interface StatusMessageProps {
   onRetry?: () => void;
 }
 
-const STATUS_CONFIG: Record<
-  StatusType,
-  {
-    icon: typeof XCircle;
-    labelKey: 'messages.generationInterrupted' | 'messages.somethingWentWrong';
-    bg: string;
-    iconColor: string;
-    textColor: string;
-    retryHoverBg: string;
-  }
-> = {
+/**
+ * Tone only: the tinted strip and coloured text carry the state, so there is
+ * no leading status icon. The retry icon is the sole control.
+ */
+const STATUS_CONFIG = {
   interrupted: {
-    icon: BadgeInfo,
     labelKey: 'messages.generationInterrupted',
-    bg: 'bg-info-bg',
-    iconColor: 'text-info-fg',
-    textColor: 'text-fg-default',
-    retryHoverBg: 'enabled:hover:bg-info-bg-hover',
+    tone: 'info',
+    container: 'bg-info-bg text-info-fg',
   },
   error: {
-    icon: XCircle,
     labelKey: 'messages.somethingWentWrong',
-    bg: 'bg-danger-bg',
-    iconColor: 'text-danger-fg',
-    textColor: 'text-danger-fg',
-    retryHoverBg: 'enabled:hover:bg-hover',
+    tone: 'danger',
+    container: 'bg-danger-bg text-danger-fg',
   },
-};
+} as const;
 
 export const StatusMessage = ({
   status,
@@ -50,24 +38,23 @@ export const StatusMessage = ({
 }: StatusMessageProps) => {
   const { t } = useTranslation();
   const config = STATUS_CONFIG[status];
-  const Icon = config.icon;
 
   return (
     <div className="flex justify-start">
       <div
-        className={`my-2 flex w-full items-start gap-2 rounded-md px-3 py-1.5 text-xs leading-5 ${config.bg}`}
+        className={`my-2 flex w-full items-start gap-2 rounded-md py-[5px] pr-1 pl-3 text-xs leading-5 ${config.container}`}
       >
-        <Icon size={16} className={`mt-0.5 shrink-0 ${config.iconColor}`} />
-        <span className={`min-w-0 flex-1 wrap-anywhere ${config.textColor}`}>
+        <span className="min-w-0 flex-1 py-0.5 wrap-anywhere">
           {detail || t(config.labelKey)}
         </span>
         {onRetry && (
           <Button
             variant="ghost"
+            tone={config.tone}
             iconOnly
             size="sm"
             onClick={onRetry}
-            className={`shrink-0 ${config.textColor} ${config.retryHoverBg}`}
+            className="enabled:hover:bg-surface/60 shrink-0"
             title={t('messages.retry')}
           >
             <RefreshCw />
