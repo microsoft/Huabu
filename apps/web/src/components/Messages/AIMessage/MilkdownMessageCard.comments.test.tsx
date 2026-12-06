@@ -334,13 +334,10 @@ it('cancels an unwritten comment without changing the draft', async () => {
       );
     });
 
-    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
-      confirmComment();
-    }
-
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
-    const serialized = JSON.stringify(sendQuotedCommentDirectMock.mock.calls[0] ?? []);
-    expect(serialized).toContain('operate');
+    const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string; threadId?: string }; mode?: string } | undefined;
+    expect(callArg?.session).toMatchObject({ id: 'explicit-session', owner: 'explicit-owner', threadId: 'thread' });
+    expect(callArg?.mode).toBe('operate');
   });
 
   it('falls back cleanly when chatSession and mode props are omitted', async () => {
@@ -381,10 +378,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
         })
       );
     });
-
-    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
-      confirmComment();
-    }
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
 });
