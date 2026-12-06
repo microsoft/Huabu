@@ -263,7 +263,7 @@ export const useToolStore = create<ToolState>()(
     }),
     {
       name: 'huabu-sketch-tools',
-      version: 5,
+      version: 4,
       merge: (persisted, current) => ({
         ...current,
         ...DEFAULT_TOOL_PREFERENCES,

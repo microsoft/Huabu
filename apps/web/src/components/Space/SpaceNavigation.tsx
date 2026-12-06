@@ -19,14 +19,11 @@ import {
   DropdownMenu,
   DropdownMenuLink,
 } from '@/components/Common/DropdownMenu';
+import { usePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { spaceAncestorIds } from '@/utils/spaceHierarchy';
-import {
-  buildSpacePath,
-  parseSpaceRoute,
-  usePreferredSpacePath,
-} from '@/utils/spaceRoute';
+import { buildSpacePath, parseSpaceRoute } from '@/utils/spaceRoute';
 
 export function SpaceNavigation({
   children,

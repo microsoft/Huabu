@@ -89,6 +89,7 @@ describe('Studio PreviewWorkspacePanel', () => {
       edges: [],
     });
     usePanelStore.setState({
+      isStudio: true,
       isLeftCollapsed: true,
       isRightCollapsed: false,
       isPreviewFullscreen: true,

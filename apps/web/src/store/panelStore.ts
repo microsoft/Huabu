@@ -68,9 +68,12 @@ interface PanelState {
   setRightWidthPx: (width: number) => void;
   /** Transient presentation mode; fullscreen never survives a reload. */
   isPreviewFullscreen: boolean;
+  /** True while `/studio/:canvasId` is the active Space route. */
+  isStudio: boolean;
   setPreviewFullscreen: (fullscreen: boolean) => void;
   togglePreviewFullscreen: () => void;
   enterStudio: (options: { openSidebar: boolean }) => void;
+  exitStudio: (options?: { collapseRightIfEmpty?: boolean }) => void;
   setRightCollapsed: (collapsed: boolean) => void;
   toggleRightPanel: () => void;
   /**
@@ -176,6 +179,7 @@ export const usePanelStore = create<PanelState>()(
       rightWidthPx: 420,
       setRightWidthPx: (width) => set({ rightWidthPx: width }),
       isPreviewFullscreen: false,
+      isStudio: false,
       setPreviewFullscreen: (fullscreen) =>
         set({
           isPreviewFullscreen: fullscreen,
@@ -188,17 +192,22 @@ export const usePanelStore = create<PanelState>()(
         })),
       enterStudio: ({ openSidebar }) =>
         set((s) => ({
+          isStudio: true,
           isPreviewFullscreen: true,
           isRightCollapsed: false,
-          isLeftCollapsed: s.isPreviewFullscreen
-            ? s.isLeftCollapsed
-            : !openSidebar,
-          leftMode: s.isPreviewFullscreen
+          isLeftCollapsed: s.isStudio ? s.isLeftCollapsed : !openSidebar,
+          leftMode: s.isStudio
             ? s.leftMode
             : s.leftMode === 'files'
               ? 'files'
               : 'topics',
         })),
+      exitStudio: (options) =>
+        set({
+          isStudio: false,
+          isPreviewFullscreen: false,
+          ...(options?.collapseRightIfEmpty ? { isRightCollapsed: true } : {}),
+        }),
       setRightCollapsed: (collapsed) =>
         set((s) => {
           const nextFullscreen = collapsed ? false : s.isPreviewFullscreen;
@@ -221,7 +230,7 @@ export const usePanelStore = create<PanelState>()(
       requestOpenRightPanel: () =>
         set((s) => ({
           isRightCollapsed: false,
-          ...(s.isPreviewFullscreen && isMobileViewport()
+          ...(s.isStudio && isMobileViewport()
             ? { isLeftCollapsed: true }
             : {}),
         })),

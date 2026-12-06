@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router-dom';
 
 import { isDesktopInputFrozen } from '@/utils/desktopInput';
 import { pageLifecycle } from '@/utils/pageLifecycle';
-import { resolvePreferredSpacePath } from '@/utils/spaceRoute';
+import { resolveNewSpacePath } from '@/utils/spaceRoute';
 
 import { useEffectiveInputMode } from './useInputMode';
 import { ApiError } from '../api/_client';
@@ -49,7 +49,7 @@ export function useCanvasActions(): UseCanvasActionsResult {
         const response = await createCanvas();
         window.dispatchEvent(new Event('canvas-list-changed'));
         if (isDesktopInputFrozen()) return;
-        navigate(resolvePreferredSpacePath(response.canvasId), {
+        navigate(resolveNewSpacePath(response.canvasId), {
           state: {
             newCanvasPlacement: {
               canvasId: response.canvasId,
@@ -83,7 +83,7 @@ export function useCanvasActions(): UseCanvasActionsResult {
           const result = await importCanvas(file);
           window.dispatchEvent(new Event('canvas-list-changed'));
           if (isDesktopInputFrozen()) return;
-          navigate(resolvePreferredSpacePath(result.canvasId));
+          navigate(resolveNewSpacePath(result.canvasId));
         });
       } catch (err) {
         toast(

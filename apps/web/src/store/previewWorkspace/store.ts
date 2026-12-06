@@ -108,7 +108,7 @@ function collapseIfWorkspaceEmptied(
     return;
   }
   const panel = usePanelStore.getState();
-  if (panel.isPreviewFullscreen) {
+  if (panel.isStudio) {
     if (canvasId && readWorkspace(canvasId) !== null) {
       flush();
     }
@@ -272,10 +272,13 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       // recorded a choice starts closed when it has nothing to show (every
       // new Canvas) and otherwise keeps the panel as the user has it.
       const panel = usePanelStore.getState();
-      panel.setRightCollapsed(
-        readWorkspaceCollapsed(canvasId) ??
-          (Object.keys(workspace.tabs).length === 0 || panel.isRightCollapsed),
-      );
+      if (!panel.isStudio) {
+        panel.setRightCollapsed(
+          readWorkspaceCollapsed(canvasId) ??
+            (Object.keys(workspace.tabs).length === 0 ||
+              panel.isRightCollapsed),
+        );
+      }
     },
 
     flush: () => {

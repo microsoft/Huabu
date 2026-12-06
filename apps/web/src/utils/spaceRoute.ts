@@ -1,10 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { useToolStore, type SpaceViewPreference } from '@/store/toolStore';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 
 export type SpaceView = 'canvas' | 'studio';
 
@@ -91,61 +90,22 @@ export function buildSpacePath(
   return `/${view}/${encodeURIComponent(canvasId)}`;
 }
 
-function isWorldSpace(canvasId: string, worldCanvasId: string | null): boolean {
-  return worldCanvasId !== null && canvasId === worldCanvasId;
-}
-
 /**
- * Imperative resolver for event handlers navigating into a Space.
- * World always opens on `/canvas/:worldId`.
+ * Imperative resolver for newly created or imported Spaces (which are never
+ * the Workspace's `World` Space) without importing `workspaceStore`.
  */
-export function resolvePreferredSpaceView(
+export function resolveNewSpacePath(
   canvasId: string,
   preferenceOverride?: SpaceViewPreference,
   mobileOverride?: boolean,
-): SpaceView {
-  const worldCanvasId =
-    typeof useWorkspaceStore.getState === 'function'
-      ? useWorkspaceStore.getState().worldCanvasId
-      : null;
-  if (isWorldSpace(canvasId, worldCanvasId)) return 'canvas';
+): string {
   const preference =
     preferenceOverride ??
     (typeof useToolStore.getState === 'function'
       ? useToolStore.getState().spaceViewPreference
       : 'auto');
-  return resolveEffectiveSpaceView(
-    preference,
-    mobileOverride ?? isMobileViewport(),
-  );
-}
-
-export function resolvePreferredSpacePath(
-  canvasId: string,
-  preferenceOverride?: SpaceViewPreference,
-  mobileOverride?: boolean,
-): string {
   return buildSpacePath(
     canvasId,
-    resolvePreferredSpaceView(canvasId, preferenceOverride, mobileOverride),
-  );
-}
-
-/**
- * Reactive resolver for `<Link>` surfaces rendering Space entry hrefs.
- */
-export function usePreferredSpacePath(): (canvasId: string) => string {
-  const preference = useToolStore((s) => s.spaceViewPreference);
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
-  const mobile = useIsMobileViewport();
-  const effectiveView = resolveEffectiveSpaceView(preference, mobile);
-
-  return useCallback(
-    (canvasId: string) =>
-      buildSpacePath(
-        canvasId,
-        isWorldSpace(canvasId, worldCanvasId) ? 'canvas' : effectiveView,
-      ),
-    [effectiveView, worldCanvasId],
+    resolveEffectiveSpaceView(preference, mobileOverride ?? isMobileViewport()),
   );
 }

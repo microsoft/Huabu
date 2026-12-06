@@ -135,23 +135,17 @@ export default function CanvasPage() {
       const hasOpenPreviews =
         Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length >
         0;
-      const panel = usePanelStore.getState();
-      panel.setPreviewFullscreen(false);
-      if (!hasOpenPreviews) {
-        panel.setRightCollapsed(true);
-      }
-    } else if (!isStudioRoute && previous === null) {
-      if (usePanelStore.getState().isPreviewFullscreen) {
-        usePanelStore.getState().setPreviewFullscreen(false);
-      }
+      usePanelStore
+        .getState()
+        .exitStudio({ collapseRightIfEmpty: !hasOpenPreviews });
     }
     previousStudioRouteRef.current = isStudioRoute;
   }, [isStudioRoute]);
 
   useEffect(
     () => () => {
-      if (usePanelStore.getState().isPreviewFullscreen) {
-        usePanelStore.getState().setPreviewFullscreen(false);
+      if (usePanelStore.getState().isStudio) {
+        usePanelStore.getState().exitStudio();
       }
     },
     [],

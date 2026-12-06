@@ -9,7 +9,6 @@ import useCanvasStore from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
 import { standaloneThreadsOf } from '@/store/spaceThreads';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { resolvePreferredSpacePath } from '@/utils/spaceRoute';
 import { readNoticePreferences } from '@/utils/turnNoticePreferences';
 import {
   composeNotice,
@@ -20,6 +19,7 @@ import {
 import { markTouches } from '@/utils/unseenChanges';
 
 import { getElectronBridge } from './useElectron';
+import { resolvePreferredSpacePath } from './usePreferredSpacePath';
 import { readUnseenMarks } from './useUnseenChanges';
 
 import type { DesktopTabNotice } from '@huabu/shared/desktop-tabs';

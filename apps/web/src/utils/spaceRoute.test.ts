@@ -3,13 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import {
   buildSpacePath,
   parseSpaceRoute,
   resolveEffectiveSpaceView,
-  resolvePreferredSpacePath,
 } from './spaceRoute';
 
 describe('spaceRoute', () => {

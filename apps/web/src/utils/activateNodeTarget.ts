@@ -113,8 +113,8 @@ export function openNodeReference(
   if (targetCanvasId === loadedCanvasId) {
     // In Studio (Canvas unmounted), open the target in Preview so following an
     // in-document `#node-...` link surfaces the referenced node directly.
-    const inFullscreenPreview = usePanelStore.getState().isPreviewFullscreen;
-    activateNodeTarget(reference.nodeId, { openPreview: inFullscreenPreview });
+    const inStudio = usePanelStore.getState().isStudio;
+    activateNodeTarget(reference.nodeId, { openPreview: inStudio });
     return true;
   }
   const url = new URL(

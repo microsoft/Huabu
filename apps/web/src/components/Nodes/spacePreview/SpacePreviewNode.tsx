@@ -24,6 +24,7 @@ import {
   getElectronBridge,
   requireDesktopTabSuccess,
 } from '@/hooks/useElectron';
+import { resolvePreferredSpaceView } from '@/hooks/usePreferredSpacePath';
 import { useTextAutoSize } from '@/hooks/useTextAutoSize';
 import useCanvasStore from '@/store/canvasStore';
 import { useIdentityStore } from '@/store/identityStore';
@@ -33,7 +34,7 @@ import {
   FONT_FAMILY_CSS,
   getQuestionFontOpts,
 } from '@/utils/node/nodeFontConfig';
-import { buildSpacePath, resolvePreferredSpaceView } from '@/utils/spaceRoute';
+import { buildSpacePath } from '@/utils/spaceRoute';
 
 import { SpaceAgentActivity } from './SpaceAgentActivity';
 import {

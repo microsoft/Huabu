@@ -43,6 +43,7 @@ import {
   isElectron,
   requireDesktopTabSuccess,
 } from '../hooks/useElectron';
+import { usePreferredSpacePath } from '../hooks/usePreferredSpacePath';
 import { i18n as translations } from '../i18n';
 import {
   useCanCreateSpaces,
@@ -50,7 +51,6 @@ import {
   useWorkspaceStore,
 } from '../store/workspaceStore';
 import { spaceAncestorIds } from '../utils/spaceHierarchy';
-import { usePreferredSpacePath } from '../utils/spaceRoute';
 
 import type { CanvasSummary } from '@huabu/shared';
 import type { DesktopTabsSnapshot } from '@huabu/shared/desktop-tabs';

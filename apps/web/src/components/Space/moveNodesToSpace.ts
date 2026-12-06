@@ -6,6 +6,7 @@ import { getDescendantIds, includePdfNotes } from '@huabu/shared/canvas-engine';
 import { ApiError } from '@/api/_client';
 import { moveCanvasSelection } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
+import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import { i18n } from '@/i18n';
 import useCanvasStore, {
   drainPendingSaves,
@@ -15,7 +16,6 @@ import { useCanvasSyncStore } from '@/store/canvasSyncStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
-import { resolvePreferredSpacePath } from '@/utils/spaceRoute';
 
 import {
   cancelMoveConfirmation,
