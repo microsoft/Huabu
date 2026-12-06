@@ -380,4 +380,9 @@ it('cancels an unwritten comment without changing the draft', async () => {
     });
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
+    const fallbackArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { threadId?: string }; mode?: string } | undefined;
+    expect(fallbackArg?.mode).toBe('ask');
+    if (fallbackArg?.session) {
+      expect(fallbackArg.session.threadId).toBe('thread');
+    }
 });
