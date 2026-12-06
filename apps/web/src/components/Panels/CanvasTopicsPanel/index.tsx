@@ -127,13 +127,65 @@ function SectionHeaderIcon({
   );
 }
 
+function JumpToSpaceButton({
+  targetCanvasId,
+  currentCanvasId,
+  workspaceId,
+  label,
+  testId,
+}: {
+  targetCanvasId: string;
+  currentCanvasId: string | null;
+  workspaceId: string | null;
+  label: string;
+  testId: string;
+}) {
+  const navigate = useNavigate();
+  const handleClick = useCallback(
+    (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      const currentView = parseSpaceRoute(window.location.pathname)?.view;
+      const worldId = useWorkspaceStore.getState().worldCanvasId;
+      const path =
+        worldId && targetCanvasId === worldId
+          ? buildSpacePath(targetCanvasId, 'canvas')
+          : currentView === 'studio'
+            ? buildSpacePath(targetCanvasId, 'studio')
+            : resolvePreferredSpacePath(targetCanvasId);
+      navigate(path, {
+        state: currentCanvasId
+          ? { returnToSpace: currentCanvasId, workspaceId }
+          : undefined,
+      });
+      if (isMobileViewport()) {
+        usePanelStore.getState().setLeftCollapsed(true);
+      }
+    },
+    [currentCanvasId, navigate, targetCanvasId, workspaceId],
+  );
+
+  return (
+    <Button
+      variant="ghost"
+      iconOnly
+      size="sm"
+      onClick={handleClick}
+      className={clsx(SIDEBAR_ROW_ACTION_CLASS, 'max-md:opacity-100')}
+      title={label}
+      aria-label={label}
+      data-testid={testId}
+    >
+      <ArrowUpRight />
+    </Button>
+  );
+}
+
 export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   isCollapsed,
   isContentMounted = true,
   onToggle,
 }) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const canvasId = useCanvasStore((s) => s.canvasId);
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
@@ -374,26 +426,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     }
   }, []);
 
-  const jumpToSpace = useCallback(
-    (targetCanvasId: string) => {
-      const currentView = parseSpaceRoute(window.location.pathname)?.view;
-      const worldId = useWorkspaceStore.getState().worldCanvasId;
-      const path =
-        worldId && targetCanvasId === worldId
-          ? buildSpacePath(targetCanvasId, 'canvas')
-          : currentView === 'studio'
-            ? buildSpacePath(targetCanvasId, 'studio')
-            : resolvePreferredSpacePath(targetCanvasId);
-      navigate(path, {
-        state: canvasId ? { returnToSpace: canvasId, workspaceId } : undefined,
-      });
-      if (isMobileViewport()) {
-        usePanelStore.getState().setLeftCollapsed(true);
-      }
-    },
-    [canvasId, navigate, workspaceId],
-  );
-
   const renderNodeRow = useCallback(
     (nodeId: string, depth: number) => {
       const node = nodeById.get(nodeId);
@@ -480,24 +512,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                     >
                       {spaceLabel}
                     </span>
-                    <Button
-                      variant="ghost"
-                      iconOnly
-                      size="sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        jumpToSpace(item.canvasId);
-                      }}
-                      className={clsx(
-                        SIDEBAR_ROW_ACTION_CLASS,
-                        'max-md:opacity-100',
-                      )}
-                      title={openSpaceLabel}
-                      aria-label={openSpaceLabel}
-                      data-testid={`topic-open-space-${item.canvasId}-${item.agent.nodeId}`}
-                    >
-                      <ArrowUpRight />
-                    </Button>
+                    <JumpToSpaceButton
+                      targetCanvasId={item.canvasId}
+                      currentCanvasId={canvasId}
+                      workspaceId={workspaceId}
+                      label={openSpaceLabel}
+                      testId={`topic-open-space-${item.canvasId}-${item.agent.nodeId}`}
+                    />
                   </>
                 }
               />
@@ -508,13 +529,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   }, [
     activateRemoteAgent,
     activeRemoteKey,
+    canvasId,
     collapsedSectionIds,
-    jumpToSpace,
     otherSpaceItems,
     otherSpacesAttentionStatus,
     spaceTitles,
     t,
     toggleSection,
+    workspaceId,
   ]);
 
   const renderSection = useCallback(
