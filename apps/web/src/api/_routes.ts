@@ -64,6 +64,10 @@ export const routes = {
 
   // ── Canvas ────────────────────────────────────────────────────────
   canvasList: '/canvas',
+  workspaceActiveAgents: (excludeCanvasId?: string) =>
+    excludeCanvasId
+      ? `/canvas/active-agents?excludeCanvasId=${enc(excludeCanvasId)}`
+      : '/canvas/active-agents',
   spaceCardQuery: '/canvas/cards/query',
   spaceTitle: (canvasId: string) => `/canvas/${enc(canvasId)}/title`,
   canvasImport: '/canvas/import',

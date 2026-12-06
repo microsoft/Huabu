@@ -1,7 +1,26 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { classifySpaceInstructionFrame } from '../../types/canvas/node.js';
+import {
+  classifySpaceInstructionFrame,
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '../../types/canvas/node.js';
+
+export type TopicAttentionStatus =
+  | 'approval'
+  | 'error'
+  | 'unread'
+  | 'running'
+  | 'idle';
+
+export const TOPIC_ATTENTION_PRIORITY: Record<TopicAttentionStatus, number> = {
+  approval: 4,
+  error: 3,
+  unread: 2,
+  running: 1,
+  idle: 0,
+};
 
 export interface TopicClusterableNode {
   id: string;
@@ -32,6 +51,10 @@ export interface TopicCluster {
   nodeIds: string[];
   /** True when the cluster represents a Prompt or Skill instruction Frame. */
   isInstruction: boolean;
+  /** Highest live attention/activity status across Agent members in this cluster. */
+  attentionStatus: TopicAttentionStatus;
+  /** Latest finite `lastActivityAt` timestamp across members in this cluster (`0` when absent). */
+  lastActivityAt: number;
 }
 
 export interface TopicClusteringResult {
@@ -39,6 +62,8 @@ export interface TopicClusteringResult {
   clusters: TopicCluster[];
   /** Isolated Question/Agent nodes not connected to any other node or Frame. */
   standaloneAgentIds: string[];
+  /** Highest live attention/activity status across standalone Agents. */
+  standaloneAgentsAttentionStatus: TopicAttentionStatus;
   /** Isolated non-Agent content nodes not connected to any other node or Frame. */
   unclusteredNodeIds: string[];
 }
@@ -46,10 +71,48 @@ export interface TopicClusteringResult {
 export interface ComputeTopicClustersOptions {
   /** Include freehand `sketch` nodes in topic clustering. Defaults to `false`. */
   includeSketches?: boolean;
+  /**
+   * Optional per-node sort-priority floor overrides (for example, latching an
+   * unread Agent's status while its Preview tab remains open so marking it
+   * viewed does not immediately jump its Topic cluster down the sidebar).
+   * Live `attentionStatus` badges remain unlatched.
+   */
+  sortStatusOverrides?:
+    | ReadonlyMap<string, TopicAttentionStatus>
+    | Readonly<Record<string, TopicAttentionStatus>>;
 }
 
 function normalizedLabel(label: unknown): string {
   return typeof label === 'string' ? label.trim() : '';
+}
+
+export function getTopicAgentAttentionStatus(
+  data: Record<string, unknown>,
+): TopicAttentionStatus {
+  if (questionNodeAwaitsApproval(data)) return 'approval';
+  const status = getQuestionNodeStatus(data);
+  if (status === 'running') return 'running';
+  if (data.viewed === false) {
+    if (status === 'error') return 'error';
+    if (status === 'done') return 'unread';
+  }
+  return 'idle';
+}
+
+export function getNodeLastActivityAt(data: Record<string, unknown>): number {
+  const value = data.lastActivityAt;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : 0;
+}
+
+function lookupStatusOverride(
+  overrides: ComputeTopicClustersOptions['sortStatusOverrides'],
+  nodeId: string,
+): TopicAttentionStatus | undefined {
+  if (!overrides) return undefined;
+  if (overrides instanceof Map) return overrides.get(nodeId);
+  return (overrides as Readonly<Record<string, TopicAttentionStatus>>)[nodeId];
 }
 
 /**
@@ -100,6 +163,7 @@ export function computeTopicClusters(
     return {
       clusters: [],
       standaloneAgentIds: [],
+      standaloneAgentsAttentionStatus: 'idle',
       unclusteredNodeIds: [],
     };
   }
@@ -237,8 +301,59 @@ export function computeTopicClusters(
     return degDiff !== 0 ? degDiff : byZOrderDesc(a, b);
   };
 
-  const workingClusters: Array<{ cluster: TopicCluster; maxOrder: number }> =
-    [];
+  const liveAttentionById = new Map<string, TopicAttentionStatus>();
+  const sortPriorityById = new Map<string, number>();
+  const activityAtById = new Map<string, number>();
+
+  for (const node of candidateNodes) {
+    const liveStatus: TopicAttentionStatus =
+      node.type === 'question'
+        ? getTopicAgentAttentionStatus(node.data)
+        : 'idle';
+    liveAttentionById.set(node.id, liveStatus);
+    const override = lookupStatusOverride(
+      options?.sortStatusOverrides,
+      node.id,
+    );
+    const effectivePriority = Math.max(
+      TOPIC_ATTENTION_PRIORITY[liveStatus],
+      override ? TOPIC_ATTENTION_PRIORITY[override] : 0,
+    );
+    sortPriorityById.set(node.id, effectivePriority);
+    activityAtById.set(node.id, getNodeLastActivityAt(node.data));
+  }
+
+  const byAgentActivityDesc = (
+    a: TopicClusterableNode,
+    b: TopicClusterableNode,
+  ): number => {
+    const prioDiff =
+      (sortPriorityById.get(b.id) ?? 0) - (sortPriorityById.get(a.id) ?? 0);
+    if (prioDiff !== 0) return prioDiff;
+    const actDiff =
+      (activityAtById.get(b.id) ?? 0) - (activityAtById.get(a.id) ?? 0);
+    if (actDiff !== 0) return actDiff;
+    return byDegreeThenZOrder(a, b);
+  };
+
+  const byStandaloneAgentActivityDesc = (
+    a: TopicClusterableNode,
+    b: TopicClusterableNode,
+  ): number => {
+    const prioDiff =
+      (sortPriorityById.get(b.id) ?? 0) - (sortPriorityById.get(a.id) ?? 0);
+    if (prioDiff !== 0) return prioDiff;
+    const actDiff =
+      (activityAtById.get(b.id) ?? 0) - (activityAtById.get(a.id) ?? 0);
+    if (actDiff !== 0) return actDiff;
+    return byZOrderDesc(a, b);
+  };
+
+  const workingClusters: Array<{
+    cluster: TopicCluster;
+    sortPriority: number;
+    maxOrder: number;
+  }> = [];
   const instructionClusters: Array<{
     cluster: TopicCluster;
     maxOrder: number;
@@ -266,11 +381,12 @@ export function computeTopicClusters(
       instructionFrameIds.has(frame.id),
     );
 
-    // Order members: Agent/Question nodes first (by degree, then z-order),
-    // followed by supporting content nodes (by z-order).
-    const agentMembers = members
-      .filter((node) => node.type === 'question')
-      .sort(byDegreeThenZOrder);
+    const rawAgents = members.filter((node) => node.type === 'question');
+    // Keep anchor selection strictly topological (degree -> z-order) so cluster
+    // IDs and titles never flicker when an Agent starts or finishes a turn.
+    const topologicalAgents = rawAgents.slice().sort(byDegreeThenZOrder);
+    // Order displayed members: active/attention Agents first, then content by z-order.
+    const agentMembers = rawAgents.slice().sort(byAgentActivityDesc);
     const otherMembers = members
       .filter((node) => node.type !== 'question')
       .sort(byZOrderDesc);
@@ -280,7 +396,7 @@ export function computeTopicClusters(
     // 1. Outermost Frame in this component with a non-empty label
     // 2. Highest-degree Agent node with a non-empty label
     // 3. Highest-degree content node with a non-empty label
-    // 4. First ordered member (or first Frame)
+    // 4. First topological member (or first Frame)
     const componentFrameIds = new Set(frames.map((f) => f.id));
     const rootFrames = frames
       .filter((f) => !f.parentId || !componentFrameIds.has(f.parentId))
@@ -291,7 +407,7 @@ export function computeTopicClusters(
         .slice()
         .sort(byZOrderDesc)
         .find((f) => normalizedLabel(f.data.label).length > 0);
-    const labeledAgent = agentMembers.find(
+    const labeledAgent = topologicalAgents.find(
       (n) => normalizedLabel(n.data.label).length > 0,
     );
     const labeledContent = otherMembers
@@ -303,7 +419,8 @@ export function computeTopicClusters(
       labeledFrame ??
       labeledAgent ??
       labeledContent ??
-      orderedMembers[0] ??
+      topologicalAgents[0] ??
+      otherMembers[0] ??
       frames[0];
 
     const maxOrder = component.reduce(
@@ -311,25 +428,67 @@ export function computeTopicClusters(
       -1,
     );
 
+    let attentionStatus: TopicAttentionStatus = 'idle';
+    let sortPriority = 0;
+    let lastActivityAt = 0;
+    for (const member of members) {
+      const memberLive = liveAttentionById.get(member.id) ?? 'idle';
+      if (
+        TOPIC_ATTENTION_PRIORITY[memberLive] >
+        TOPIC_ATTENTION_PRIORITY[attentionStatus]
+      ) {
+        attentionStatus = memberLive;
+      }
+      sortPriority = Math.max(
+        sortPriority,
+        sortPriorityById.get(member.id) ?? 0,
+      );
+      lastActivityAt = Math.max(
+        lastActivityAt,
+        activityAtById.get(member.id) ?? 0,
+      );
+    }
+
     const cluster: TopicCluster = {
       id: `topic:${anchor.id}`,
       anchorNodeId: anchor.id,
       title: normalizedLabel(anchor.data.label),
       nodeIds: orderedMembers.map((node) => node.id),
       isInstruction,
+      attentionStatus,
+      lastActivityAt,
     };
 
     if (isInstruction) {
       instructionClusters.push({ cluster, maxOrder });
     } else {
-      workingClusters.push({ cluster, maxOrder });
+      workingClusters.push({ cluster, sortPriority, maxOrder });
     }
   }
 
-  workingClusters.sort((a, b) => b.maxOrder - a.maxOrder);
+  workingClusters.sort((a, b) => {
+    if (b.sortPriority !== a.sortPriority) {
+      return b.sortPriority - a.sortPriority;
+    }
+    if (b.cluster.lastActivityAt !== a.cluster.lastActivityAt) {
+      return b.cluster.lastActivityAt - a.cluster.lastActivityAt;
+    }
+    return b.maxOrder - a.maxOrder;
+  });
   instructionClusters.sort((a, b) => b.maxOrder - a.maxOrder);
-  standaloneAgents.sort(byZOrderDesc);
+  standaloneAgents.sort(byStandaloneAgentActivityDesc);
   unclusteredNodes.sort(byZOrderDesc);
+
+  let standaloneAgentsAttentionStatus: TopicAttentionStatus = 'idle';
+  for (const agent of standaloneAgents) {
+    const live = liveAttentionById.get(agent.id) ?? 'idle';
+    if (
+      TOPIC_ATTENTION_PRIORITY[live] >
+      TOPIC_ATTENTION_PRIORITY[standaloneAgentsAttentionStatus]
+    ) {
+      standaloneAgentsAttentionStatus = live;
+    }
+  }
 
   return {
     clusters: [
@@ -337,6 +496,7 @@ export function computeTopicClusters(
       ...instructionClusters.map((entry) => entry.cluster),
     ],
     standaloneAgentIds: standaloneAgents.map((node) => node.id),
+    standaloneAgentsAttentionStatus,
     unclusteredNodeIds: unclusteredNodes.map((node) => node.id),
   };
 }

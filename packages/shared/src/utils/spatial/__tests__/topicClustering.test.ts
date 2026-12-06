@@ -37,9 +37,12 @@ describe('computeTopicClusters', () => {
         title: 'Literature Synthesis',
         nodeIds: ['node-agent-1', 'node-pdf-1', 'node-note-1'],
         isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
       },
     ]);
     expect(result.standaloneAgentIds).toEqual(['node-agent-solo']);
+    expect(result.standaloneAgentsAttentionStatus).toBe('idle');
     expect(result.unclusteredNodeIds).toEqual(['node-loose']);
   });
 
@@ -99,6 +102,8 @@ describe('computeTopicClusters', () => {
         title: 'Issues',
         nodeIds: ['agent-526', 'agent-531'],
         isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
       },
       {
         id: 'topic:frame-prompt',
@@ -106,6 +111,8 @@ describe('computeTopicClusters', () => {
         title: 'prompt: coordinator',
         nodeIds: ['note-prompt'],
         isInstruction: true,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
       },
     ]);
     expect(result.standaloneAgentIds).toEqual([
@@ -144,8 +151,148 @@ describe('computeTopicClusters', () => {
         title: 'Key Takeaways',
         nodeIds: ['note-summary', 'pdf-1'],
         isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
       },
     ]);
     expect(result.unclusteredNodeIds).toEqual([]);
+  });
+
+  it('orders working clusters and standalone Agents by attention priority then recency while keeping anchor identity stable', () => {
+    const nodes = [
+      // Cluster 1 (oldest z-order): awaiting approval -> highest priority
+      { id: 'f-approval', type: 'frame', data: { label: 'Release Gate' } },
+      {
+        id: 'q-approval',
+        type: 'question',
+        parentId: 'f-approval',
+        data: {
+          label: 'Deploy Agent',
+          status: 'running',
+          awaitingApproval: true,
+          lastActivityAt: 100,
+        },
+      },
+      // Cluster 2: running -> priority below unread/error
+      { id: 'f-running', type: 'frame', data: { label: 'Benchmark' } },
+      {
+        id: 'q-running',
+        type: 'question',
+        parentId: 'f-running',
+        data: {
+          label: 'Runner',
+          status: 'running',
+          lastActivityAt: 900,
+        },
+      },
+      // Cluster 3: unread done -> priority above running, below error/approval
+      { id: 'f-unread', type: 'frame', data: { label: 'Paper Review' } },
+      {
+        id: 'q-unread',
+        type: 'question',
+        parentId: 'f-unread',
+        data: {
+          label: 'Reviewer',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 300,
+        },
+      },
+      // Cluster 4: unviewed error -> priority below approval, above unread
+      { id: 'f-error', type: 'frame', data: { label: 'Migration' } },
+      {
+        id: 'q-error',
+        type: 'question',
+        parentId: 'f-error',
+        data: {
+          label: 'Migrator',
+          status: 'error',
+          viewed: false,
+          lastActivityAt: 200,
+        },
+      },
+      // Cluster 5 (highest z-order): viewed done -> idle, ordered after active clusters
+      {
+        id: 'q-hub',
+        type: 'question',
+        data: {
+          label: 'Architecture Hub',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 500,
+        },
+      },
+      {
+        id: 'q-secondary',
+        type: 'question',
+        data: {
+          label: 'Follow-up Agent',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 800,
+        },
+      },
+      { id: 'n-spec', type: 'note', data: { label: 'Spec' } },
+      // Standalone Agents
+      {
+        id: 'solo-idle',
+        type: 'question',
+        data: {
+          label: 'Idle Solo',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 999,
+        },
+      },
+      {
+        id: 'solo-unread',
+        type: 'question',
+        data: {
+          label: 'Unread Solo',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 100,
+        },
+      },
+    ];
+    const edges = [
+      { source: 'q-hub', target: 'n-spec' },
+      { source: 'q-hub', target: 'q-secondary' },
+    ];
+
+    const result = computeTopicClusters(nodes, edges);
+
+    expect(result.clusters.map((c) => [c.title, c.attentionStatus])).toEqual([
+      ['Release Gate', 'approval'],
+      ['Migration', 'error'],
+      ['Paper Review', 'unread'],
+      ['Benchmark', 'running'],
+      ['Architecture Hub', 'idle'],
+    ]);
+    // Inside 'Architecture Hub', q-hub has degree 2 so it remains the topological
+    // anchor, while q-secondary has newer lastActivityAt (800 > 500) so it sorts first!
+    const hubCluster = result.clusters[4];
+    expect(hubCluster.id).toBe('topic:q-hub');
+    expect(hubCluster.nodeIds).toEqual(['q-secondary', 'q-hub', 'n-spec']);
+
+    expect(result.standaloneAgentIds).toEqual(['solo-unread', 'solo-idle']);
+    expect(result.standaloneAgentsAttentionStatus).toBe('unread');
+
+    // Anti-jump sortStatusOverrides: when q-unread is marked viewed:true while
+    // open in Preview, its live attentionStatus clears to 'idle' while its
+    // cluster stays in its unread sort slot until the user switches tabs.
+    const viewedNodes = nodes.map((n) =>
+      n.id === 'q-unread' ? { ...n, data: { ...n.data, viewed: true } } : n,
+    );
+    const latched = computeTopicClusters(viewedNodes, edges, {
+      sortStatusOverrides: { 'q-unread': 'unread' },
+    });
+    expect(latched.clusters.map((c) => [c.title, c.attentionStatus])).toEqual([
+      ['Release Gate', 'approval'],
+      ['Migration', 'error'],
+      ['Paper Review', 'idle'],
+      ['Benchmark', 'running'],
+      ['Architecture Hub', 'idle'],
+    ]);
   });
 });

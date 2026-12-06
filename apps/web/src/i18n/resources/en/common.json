@@ -1038,6 +1038,8 @@
   "topics": {
     "title": "Topics",
     "empty": "No items in this Space yet",
+    "otherSpaces": "Other Spaces",
+    "openSpace": "Open Space {{space}}",
     "standaloneAgents": "Agents",
     "unclustered": "Other items",
     "untitled": "Untitled"
