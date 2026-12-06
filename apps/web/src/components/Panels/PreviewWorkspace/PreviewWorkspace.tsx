@@ -357,7 +357,7 @@ export function PreviewWorkspace({
   const [isResizing, setIsResizing] = useState(false);
   const [activeDragTabId, setActiveDragTabId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const singleMobilePane = isMobileViewport && (isStudio || isFullscreen);
+  const singleMobilePane = isMobileViewport;
   const renderedGroups = useMemo(() => {
     if (!singleMobilePane || workspace.groups.length <= 1) {
       return workspace.groups;

@@ -13,6 +13,7 @@ import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import { PreviewWorkspacePanel } from './PreviewWorkspacePanel';
+import { CanvasHeader } from '../Header/CanvasHeader';
 
 import type * as RemoteOwner from '@/store/remoteConversationOwner';
 import type { Node } from '@xyflow/react';
@@ -20,6 +21,10 @@ import type { Node } from '@xyflow/react';
 const navigateMock = vi.fn();
 vi.mock('react-router-dom', () => ({
   useNavigate: () => navigateMock,
+  useLocation: () => ({ pathname: '/studio/space-studio', search: '' }),
+}));
+vi.mock('../Header/AppMenu', () => ({
+  AppMenu: () => <div data-testid="app-menu" />,
 }));
 vi.mock('@/store/remoteConversationOwner', async (original) => ({
   ...(await original<typeof RemoteOwner>()),
@@ -212,5 +217,79 @@ describe('Studio PreviewWorkspacePanel', () => {
         value: previousInnerWidth,
       });
     }
+  });
+
+  it('consolidates split groups on <768px non-Studio Preview and applies min-w-0 to tabpanel', () => {
+    const previousInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 402,
+    });
+
+    try {
+      act(() => {
+        openPreviewNode('node-1', { transient: false });
+        usePreviewWorkspaceStore.getState().splitGroup();
+        openPreviewNode('node-2', { transient: false });
+        root?.render(
+          <PreviewWorkspacePanel isFullscreen={false} isStudio={false} />,
+        );
+      });
+
+      expect(usePreviewWorkspaceStore.getState().workspace.groups).toHaveLength(
+        2,
+      );
+      expect(
+        container?.querySelectorAll('[data-preview-group-id]'),
+      ).toHaveLength(1);
+      expect(container?.querySelectorAll('[role="tab"]')).toHaveLength(2);
+      const tabPanel = container?.querySelector('[role="tabpanel"]');
+      expect(tabPanel?.classList.contains('min-w-0')).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: previousInnerWidth,
+      });
+    }
+  });
+
+  it('renders a labeled Topics button in CanvasHeader mobileBar with aria-expanded state', () => {
+    const onToggle = vi.fn();
+
+    act(() => {
+      root?.render(
+        <CanvasHeader isCollapsed onToggle={onToggle} mobileBar>
+          <span>My Space</span>
+        </CanvasHeader>,
+      );
+    });
+
+    const toggle = container?.querySelector<HTMLButtonElement>(
+      '[data-testid="mobile-studio-drawer-toggle"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle?.textContent).toContain('Topics');
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+
+    act(() => {
+      toggle?.click();
+    });
+    expect(onToggle).toHaveBeenCalledOnce();
+
+    act(() => {
+      root?.render(
+        <CanvasHeader isCollapsed={false} onToggle={onToggle} mobileBar>
+          <span>My Space</span>
+        </CanvasHeader>,
+      );
+    });
+
+    expect(
+      container
+        ?.querySelector('[data-testid="mobile-studio-drawer-toggle"]')
+        ?.getAttribute('aria-expanded'),
+    ).toBe('true');
   });
 });

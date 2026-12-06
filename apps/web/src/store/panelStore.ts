@@ -228,12 +228,10 @@ export const usePanelStore = create<PanelState>()(
           ...(!s.isRightCollapsed ? { isPreviewFullscreen: false } : {}),
         })),
       requestOpenRightPanel: () =>
-        set((s) => ({
+        set({
           isRightCollapsed: false,
-          ...(s.isStudio && isMobileViewport()
-            ? { isLeftCollapsed: true }
-            : {}),
-        })),
+          ...(isMobileViewport() ? { isLeftCollapsed: true } : {}),
+        }),
 
       focusChatInputRequest: null,
       requestFocusChatInput: (threadId) =>

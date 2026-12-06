@@ -158,7 +158,7 @@ export const CanvasMenu: React.FC<{
       <span
         ref={sizerRef}
         aria-hidden
-        className="invisible absolute pr-0.5 pl-1.5 text-[15px] leading-6 font-medium whitespace-pre"
+        className="invisible absolute pr-0.5 pl-1.5 text-[15px] leading-6 font-medium whitespace-pre max-md:text-base"
       >
         {draftTitle || '\u00a0'}
       </span>
@@ -176,7 +176,7 @@ export const CanvasMenu: React.FC<{
           // out of the clipped group.
           wrapperClassName="inline-flex max-w-full min-w-0"
           autoComplete="off"
-          className="text-fg-default focus:shadow-bottom m-0 h-7 max-w-full min-w-8 overflow-hidden bg-transparent py-0.5 pr-0.5 pl-1.5 text-[15px] leading-6 font-medium text-ellipsis outline-none"
+          className="text-fg-default focus:shadow-bottom m-0 h-7 max-w-full min-w-8 overflow-hidden bg-transparent py-0.5 pr-0.5 pl-1.5 text-[15px] leading-6 font-medium text-ellipsis outline-none max-md:text-base"
           value={draftTitle}
           readOnly={!canManage}
           onChange={(e) => setDraftTitle(e.target.value)}

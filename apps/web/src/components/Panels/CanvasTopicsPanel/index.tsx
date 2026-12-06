@@ -119,7 +119,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
 
       const panel = usePanelStore.getState();
-      if (panel.isPreviewFullscreen && isMobileViewport()) {
+      if (isMobileViewport()) {
         panel.setLeftCollapsed(true);
       }
     },

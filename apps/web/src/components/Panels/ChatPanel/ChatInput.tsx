@@ -448,7 +448,7 @@ export const ChatInput = ({
               placeholder={currentPlaceholder}
               disabled={disabled}
               rows={2}
-              className="text-fg-default placeholder:text-fg-muted max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto overscroll-contain bg-transparent text-sm focus:outline-none disabled:cursor-not-allowed"
+              className="text-fg-default placeholder:text-fg-muted max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto overscroll-contain bg-transparent text-sm focus:outline-none disabled:cursor-not-allowed max-md:text-base"
             />
             {!mention.open && slash.slashState && (
               <SlashCommandMenu
