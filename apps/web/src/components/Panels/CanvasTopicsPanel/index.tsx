@@ -19,6 +19,7 @@ import {
   type SpaceCardAgent,
   type TopicAttentionStatus,
   type TopicCluster,
+  type TopicWorkingItem,
 } from '@huabu/shared';
 
 import { hasNodePreview } from '@/components/Nodes/previews';
@@ -224,22 +225,45 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     [nodes],
   );
 
+  const activeTargetNode = activePreviewNodeId
+    ? nodeById.get(activePreviewNodeId)
+    : undefined;
+  const activeTargetLiveStatus: TopicAttentionStatus =
+    activeTargetNode?.type === 'question'
+      ? getTopicAgentAttentionStatus(activeTargetNode.data)
+      : 'idle';
+
   if (activePreviewNodeId !== prevActiveNodeId) {
     setPrevActiveNodeId(activePreviewNodeId);
-    if (!activePreviewNodeId) {
-      if (latchedNode) setLatchedNode(null);
-    } else if (!latchedNode || latchedNode.nodeId !== activePreviewNodeId) {
-      const targetNode = nodeById.get(activePreviewNodeId);
-      const status =
-        targetNode?.type === 'question'
-          ? getTopicAgentAttentionStatus(targetNode.data)
-          : 'idle';
-      if (status === 'unread' || status === 'error') {
-        setLatchedNode({ nodeId: activePreviewNodeId, status });
-      } else if (latchedNode) {
+    if (!activePreviewNodeId || activeTargetLiveStatus === 'idle') {
+      if (latchedNode && latchedNode.nodeId !== activePreviewNodeId) {
+        setLatchedNode(null);
+      } else if (!activePreviewNodeId && latchedNode) {
         setLatchedNode(null);
       }
+    } else if (
+      !latchedNode ||
+      latchedNode.nodeId !== activePreviewNodeId ||
+      TOPIC_ATTENTION_PRIORITY[activeTargetLiveStatus] >
+        TOPIC_ATTENTION_PRIORITY[latchedNode.status]
+    ) {
+      setLatchedNode({
+        nodeId: activePreviewNodeId,
+        status: activeTargetLiveStatus,
+      });
     }
+  } else if (
+    activePreviewNodeId &&
+    activeTargetLiveStatus !== 'idle' &&
+    (!latchedNode ||
+      latchedNode.nodeId !== activePreviewNodeId ||
+      TOPIC_ATTENTION_PRIORITY[activeTargetLiveStatus] >
+        TOPIC_ATTENTION_PRIORITY[latchedNode.status])
+  ) {
+    setLatchedNode({
+      nodeId: activePreviewNodeId,
+      status: activeTargetLiveStatus,
+    });
   }
 
   if (
@@ -261,6 +285,9 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     if (!isContentMounted) {
       return {
         clusters: [] as TopicCluster[],
+        workingItems: [] as TopicWorkingItem[],
+        instructionClusters: [] as TopicCluster[],
+        idleStandaloneAgentIds: [] as string[],
         standaloneAgentIds: [] as string[],
         standaloneAgentsAttentionStatus: 'idle' as TopicAttentionStatus,
         unclusteredNodeIds: [] as string[],
@@ -367,7 +394,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     (node: Node, permanent: boolean) => {
       if (node.type === 'question') {
         const preStatus = getTopicAgentAttentionStatus(node.data);
-        if (preStatus === 'unread' || preStatus === 'error') {
+        if (preStatus !== 'idle') {
           setLatchedNode({ nodeId: node.id, status: preStatus });
         }
       }
@@ -410,7 +437,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   );
 
   const activateRemoteAgent = useCallback((item: RemoteActiveAgentItem) => {
-    if (item.agent.status === 'unread' || item.agent.status === 'error') {
+    if (item.agent.status !== 'idle') {
       setLatchedRemoteItem(item);
     }
     const tabId = openSpaceConversation(
@@ -614,19 +641,37 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
             >
               {renderOtherSpacesSection()}
-              {snapshot.clusters.map((cluster) =>
+              {snapshot.workingItems.map((item) =>
+                item.kind === 'cluster' ? (
+                  renderSection(
+                    item.cluster.id,
+                    item.cluster.title || t('topics.untitled'),
+                    item.cluster.nodeIds,
+                    item.cluster.attentionStatus,
+                  )
+                ) : (
+                  <div
+                    key={`promoted:${item.nodeId}`}
+                    className="mb-1"
+                    data-testid={`topic-promoted-agent-${item.nodeId}`}
+                  >
+                    {renderNodeRow(item.nodeId, 0)}
+                  </div>
+                ),
+              )}
+              {renderSection(
+                'standalone-agents',
+                t('topics.standaloneAgents'),
+                snapshot.idleStandaloneAgentIds,
+                'idle',
+              )}
+              {snapshot.instructionClusters.map((cluster) =>
                 renderSection(
                   cluster.id,
                   cluster.title || t('topics.untitled'),
                   cluster.nodeIds,
                   cluster.attentionStatus,
                 ),
-              )}
-              {renderSection(
-                'standalone-agents',
-                t('topics.standaloneAgents'),
-                snapshot.standaloneAgentIds,
-                snapshot.standaloneAgentsAttentionStatus,
               )}
               {renderSection(
                 'unclustered',

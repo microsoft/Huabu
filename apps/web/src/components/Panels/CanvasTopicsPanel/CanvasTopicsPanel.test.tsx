@@ -267,6 +267,188 @@ describe('CanvasTopicsPanel', () => {
     ]);
   });
 
+  it('promotes only an active standalone Coordinator Agent into the working pool, latches it when streaming finishes in the active tab, and sinks prompt Frames below Standalone Agents', () => {
+    const makeNodes = (
+      coord2Data: Record<string, unknown>,
+    ): Array<ReturnType<typeof useCanvasStore.getState>['nodes'][number]> => [
+      {
+        id: 'frame-prompt',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'prompt: issue tracking coordinator',
+          labelSource: 'user',
+        },
+      },
+      {
+        id: 'note-prompt',
+        type: 'note',
+        parentId: 'frame-prompt',
+        position: { x: 10, y: 10 },
+        data: { label: 'Prompt Instructions' },
+      },
+      {
+        id: 'frame-issues',
+        type: 'frame',
+        position: { x: 0, y: 200 },
+        data: { label: 'Issues' },
+      },
+      {
+        id: 'node-issue-idle',
+        type: 'question',
+        parentId: 'frame-issues',
+        position: { x: 10, y: 10 },
+        data: {
+          label: '🚀 #531 · Studio view',
+          threadId: 'thread-531',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 900,
+        },
+      },
+      {
+        id: 'coord-1',
+        type: 'question',
+        position: { x: 0, y: -120 },
+        data: {
+          label: 'Issue Tracker Coordinator',
+          threadId: 'thread-coord-1',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 800,
+        },
+      },
+      {
+        id: 'coord-2',
+        type: 'question',
+        position: { x: 0, y: -60 },
+        data: {
+          label: 'Issue Tracker Coordinator (2)',
+          threadId: 'thread-coord-2',
+          ...coord2Data,
+        },
+      },
+      {
+        id: 'loose-note',
+        type: 'note',
+        position: { x: 500, y: 500 },
+        data: { label: 'Scratchpad' },
+      },
+    ];
+
+    const edges = [
+      { id: 'e1', source: 'frame-prompt', target: 'coord-1' },
+      { id: 'e2', source: 'frame-prompt', target: 'coord-2' },
+    ];
+
+    // 1. Start with both Coordinators idle; open Coordinator (2) in Preview.
+    useCanvasStore.setState({
+      nodes: makeNodes({
+        status: 'done',
+        viewed: true,
+        lastActivityAt: 850,
+      }),
+      edges,
+    });
+
+    const topLevelIds = () =>
+      Array.from(
+        container?.querySelectorAll(
+          '[role="tree"] > [data-testid^="topic-section-"], [role="tree"] > [data-testid^="topic-promoted-agent-"]',
+        ) ?? [],
+      ).map((el) => el.getAttribute('data-testid'));
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(topLevelIds()).toEqual([
+      'topic-section-topic:frame-issues',
+      'topic-section-standalone-agents',
+      'topic-section-topic:frame-prompt',
+      'topic-section-unclustered',
+    ]);
+
+    const coord2InitialRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-coord-2"]',
+    );
+    act(() => {
+      coord2InitialRow?.click();
+    });
+
+    // 2. Dispatch a task on Coordinator (2) -> status flips to 'running'.
+    // Only Coordinator (2) promotes to the top; Coordinator (1) stays in Standalone Agents!
+    act(() => {
+      useCanvasStore.setState({
+        nodes: makeNodes({
+          status: 'running',
+          viewed: true,
+          lastActivityAt: 1000,
+        }),
+      });
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(topLevelIds()).toEqual([
+      'topic-promoted-agent-coord-2',
+      'topic-section-topic:frame-issues',
+      'topic-section-standalone-agents',
+      'topic-section-topic:frame-prompt',
+      'topic-section-unclustered',
+    ]);
+    expect(
+      container?.querySelector(
+        '[data-testid="topic-section-standalone-agents"]',
+      )?.textContent,
+    ).toContain('Agents (1)');
+
+    // 3. Coordinator (2) finishes streaming while still open in Preview
+    // (auto-acknowledged: status='done', viewed=true -> live 'idle').
+    // Anti-jump latch keeps it in place while the user reads the reply!
+    act(() => {
+      useCanvasStore.setState({
+        nodes: makeNodes({
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 1050,
+        }),
+      });
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(topLevelIds()).toEqual([
+      'topic-promoted-agent-coord-2',
+      'topic-section-topic:frame-issues',
+      'topic-section-standalone-agents',
+      'topic-section-topic:frame-prompt',
+      'topic-section-unclustered',
+    ]);
+
+    // 4. User switches Preview tab to another node -> latch releases and
+    // Coordinator (2) settles cleanly back into Standalone Agents (2).
+    const issueRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-issue-idle"]',
+    );
+    act(() => {
+      issueRow?.click();
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(topLevelIds()).toEqual([
+      'topic-section-topic:frame-issues',
+      'topic-section-standalone-agents',
+      'topic-section-topic:frame-prompt',
+      'topic-section-unclustered',
+    ]);
+    expect(
+      container?.querySelector(
+        '[data-testid="topic-section-standalone-agents"]',
+      )?.textContent,
+    ).toContain('Agents (2)');
+  });
+
   it('renders Other Spaces at the top when remote Spaces have active Agents, opens cross-Space Preview on click, and jumps to Space via action button', () => {
     mocks.remoteSpaces = [
       {

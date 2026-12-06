@@ -57,10 +57,29 @@ export interface TopicCluster {
   lastActivityAt: number;
 }
 
+export type TopicWorkingItem =
+  | { kind: 'cluster'; cluster: TopicCluster }
+  | {
+      kind: 'standaloneAgent';
+      nodeId: string;
+      attentionStatus: TopicAttentionStatus;
+      lastActivityAt: number;
+    };
+
 export interface TopicClusteringResult {
   /** Working and instruction topic clusters containing related nodes. */
   clusters: TopicCluster[];
-  /** Isolated Question/Agent nodes not connected to any other node or Frame. */
+  /**
+   * Top-level working items ordered by activity priority -> `lastActivityAt` -> z-order:
+   * all non-instruction working clusters mixed with promoted standalone Agents
+   * (standalone `question` nodes that are active, unviewed, or sort-latched).
+   */
+  workingItems: TopicWorkingItem[];
+  /** Static Prompt and Skill instruction Frame clusters (`isInstruction: true`). */
+  instructionClusters: TopicCluster[];
+  /** Idle/viewed standalone Question/Agent nodes remaining in the fallback group. */
+  idleStandaloneAgentIds: string[];
+  /** All isolated Question/Agent nodes not connected to any other node or Frame. */
   standaloneAgentIds: string[];
   /** Highest live attention/activity status across standalone Agents. */
   standaloneAgentsAttentionStatus: TopicAttentionStatus;
@@ -162,6 +181,9 @@ export function computeTopicClusters(
   if (candidateNodes.length === 0) {
     return {
       clusters: [],
+      workingItems: [],
+      instructionClusters: [],
+      idleStandaloneAgentIds: [],
       standaloneAgentIds: [],
       standaloneAgentsAttentionStatus: 'idle',
       unclusteredNodeIds: [],
@@ -479,6 +501,19 @@ export function computeTopicClusters(
   standaloneAgents.sort(byStandaloneAgentActivityDesc);
   unclusteredNodes.sort(byZOrderDesc);
 
+  const workingEntries: Array<{
+    item: TopicWorkingItem;
+    sortPriority: number;
+    lastActivityAt: number;
+    maxOrder: number;
+  }> = workingClusters.map((entry) => ({
+    item: { kind: 'cluster', cluster: entry.cluster },
+    sortPriority: entry.sortPriority,
+    lastActivityAt: entry.cluster.lastActivityAt,
+    maxOrder: entry.maxOrder,
+  }));
+
+  const idleStandaloneAgentIds: string[] = [];
   let standaloneAgentsAttentionStatus: TopicAttentionStatus = 'idle';
   for (const agent of standaloneAgents) {
     const live = liveAttentionById.get(agent.id) ?? 'idle';
@@ -488,13 +523,47 @@ export function computeTopicClusters(
     ) {
       standaloneAgentsAttentionStatus = live;
     }
+    const effectivePriority = sortPriorityById.get(agent.id) ?? 0;
+    if (effectivePriority > 0) {
+      const lastActivityAt = activityAtById.get(agent.id) ?? 0;
+      workingEntries.push({
+        item: {
+          kind: 'standaloneAgent',
+          nodeId: agent.id,
+          attentionStatus: live,
+          lastActivityAt,
+        },
+        sortPriority: effectivePriority,
+        lastActivityAt,
+        maxOrder: orderIndexById.get(agent.id) ?? 0,
+      });
+    } else {
+      idleStandaloneAgentIds.push(agent.id);
+    }
   }
+
+  workingEntries.sort((a, b) => {
+    if (b.sortPriority !== a.sortPriority) {
+      return b.sortPriority - a.sortPriority;
+    }
+    if (b.lastActivityAt !== a.lastActivityAt) {
+      return b.lastActivityAt - a.lastActivityAt;
+    }
+    return b.maxOrder - a.maxOrder;
+  });
+
+  const orderedInstructionClusters = instructionClusters.map(
+    (entry) => entry.cluster,
+  );
 
   return {
     clusters: [
       ...workingClusters.map((entry) => entry.cluster),
-      ...instructionClusters.map((entry) => entry.cluster),
+      ...orderedInstructionClusters,
     ],
+    workingItems: workingEntries.map((entry) => entry.item),
+    instructionClusters: orderedInstructionClusters,
+    idleStandaloneAgentIds,
     standaloneAgentIds: standaloneAgents.map((node) => node.id),
     standaloneAgentsAttentionStatus,
     unclusteredNodeIds: unclusteredNodes.map((node) => node.id),
