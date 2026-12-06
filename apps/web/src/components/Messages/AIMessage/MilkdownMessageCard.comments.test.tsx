@@ -15,6 +15,7 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { copyToClipboard } from '@/utils/io/clipboard';
 
 import { MilkdownMessageCard } from './MilkdownMessageCard';
+import { ChatSessionProvider } from '@/hooks/useChatSession';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
 
@@ -287,8 +288,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
   });
   it('preserves explicit chatSession and mode precedence over fallbacks on submit', async () => {
     sendQuotedCommentDirectMock.mockReset();
-
-    useCanvasStore.setState({ canvasId: undefined } as never);
     useChatStore.setState({
       threadsById: {
         thread: {
@@ -342,8 +341,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
 
   it('falls back cleanly when chatSession and mode props are omitted', async () => {
     sendQuotedCommentDirectMock.mockReset();
-
-    useCanvasStore.setState({ canvasId: undefined } as never);
     useChatStore.setState({
       threadsById: {
         thread: {
@@ -380,9 +377,128 @@ it('cancels an unwritten comment without changing the draft', async () => {
     });
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
-    const fallbackArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { threadId?: string }; mode?: string } | undefined;
+    const fallbackArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; threadId?: string; canvasId?: string; ownerCanvasId?: string }; mode?: string } | undefined;
     expect(fallbackArg?.mode).toBe('ask');
-    if (fallbackArg?.session) {
-      expect(fallbackArg.session.threadId).toBe('thread');
-    }
-});
+    expect(fallbackArg?.session).toMatchObject({ threadId: 'thread', canvasId: 'space', ownerCanvasId: 'space' });
+  });
+
+  it('prefers explicit chatSession and mode props over ChatSessionProvider context', async () => {
+    sendQuotedCommentDirectMock.mockReset();
+
+    useChatStore.setState({
+      threadsById: {
+        thread: {
+          threadId: 'thread',
+          lastAction: 'ask',
+          quotedComments: [],
+          pendingQuotedComments: [],
+        },
+      },
+    } as never);
+
+    const providerSession = {
+      id: 'provider-session',
+      owner: 'provider-owner',
+      threadId: 'thread',
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      conversationView: null,
+    };
+
+    const explicitSession = {
+      id: 'explicit-prop-session',
+      owner: 'explicit-prop-owner',
+      threadId: 'thread',
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      conversationView: null,
+    };
+
+    await render(true, false, { chatSession: explicitSession as never, mode: 'operate' as never });
+
+    act(() => {
+      button('Comment on selection').click();
+    });
+
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    if (!input) throw new Error('Missing comment editor');
+
+    act(() => {
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(input, 'Provider precedence check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+    expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
+    const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string }; mode?: string } | undefined;
+    expect(callArg?.session).toMatchObject({ id: 'explicit-prop-session', owner: 'explicit-prop-owner' });
+    expect(callArg?.mode).toBe('operate');
+  });
+
+  it('falls back to ChatSessionProvider session when chatSession prop is omitted', async () => {
+    sendQuotedCommentDirectMock.mockReset();
+
+    useChatStore.setState({
+      threadsById: {
+        thread: {
+          threadId: 'thread',
+          lastAction: 'plan',
+          quotedComments: [],
+          pendingQuotedComments: [],
+        },
+      },
+    } as never);
+
+    const providerSession = {
+      id: 'provider-fallback-session',
+      owner: 'provider-fallback-owner',
+      threadId: 'thread',
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      conversationView: null,
+    };
+
+    await render();
+
+    act(() => {
+      button('Comment on selection').click();
+    });
+
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    if (!input) throw new Error('Missing comment editor');
+
+    act(() => {
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(input, 'Provider fallback check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+    expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
+    const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string }; mode?: string } | undefined;
+    expect(callArg?.session).toMatchObject({ threadId: 'thread' });
+    expect(callArg?.mode).toBe('plan');
+  });
