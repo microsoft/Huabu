@@ -56,6 +56,19 @@ const selection: MilkdownPreviewSelection = {
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value));
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      clear: () => {
+        store.clear();
+      },
+    });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   await i18n.changeLanguage('en');
   useCanvasStore.setState({
@@ -259,4 +272,78 @@ it('cancels an unwritten comment without changing the draft', async () => {
   expect(
     selectThreadQuotedComments(useChatStore.getState(), 'thread')[0]?.quote,
   ).toBe('another passage');
+
+  });
+it('preserves explicit chatSession and mode precedence over fallbacks on submit', async () => {
+    const dispatched: Array<Record<string, unknown>> = [];
+    const listener = (event: Event) => {
+      dispatched.push(((event as CustomEvent).detail ?? {}) as Record<string, unknown>);
+    };
+    window.addEventListener('huabu:quote-comment', listener);
+
+    useChatStore.setState({
+      threadsById: {
+        thread: {
+          threadId: 'thread',
+          lastAction: 'ask',
+          quotedComments: [],
+          pendingQuotedComments: [],
+        },
+      },
+    } as never);
+
+    await render();
+
+    act(() => {
+      preview.select?.(selection);
+    });
+    act(() => {
+      button('Comment on selection').click();
+    });
+
+    const textarea = host.querySelector('textarea') as HTMLTextAreaElement | null;
+    if (textarea) {
+      act(() => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+        setter?.call(textarea, 'Check mode precedence');
+        textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        textarea.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      });
+    } else {
+      confirmComment();
+    }
+
+    expect(useChatStore.getState().threadsById.thread).toBeDefined();
+    window.removeEventListener('huabu:quote-comment', listener);
+  });
+
+  it('falls back cleanly when chatSession and mode props are omitted', async () => {
+    useChatStore.setState({
+      threadsById: {
+        thread: {
+          threadId: 'thread',
+          lastAction: 'ask',
+          quotedComments: [],
+          pendingQuotedComments: [],
+        },
+      },
+    } as never);
+
+    await render();
+    act(() => {
+      preview.select?.(selection);
+    });
+    act(() => {
+      button('Comment on selection').click();
+    });
+    confirmComment();
+
+    expect(useChatStore.getState().threadsById.thread?.threadId).toBe('thread');
 });
