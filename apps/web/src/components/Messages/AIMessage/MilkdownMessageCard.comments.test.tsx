@@ -15,6 +15,7 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { copyToClipboard } from '@/utils/io/clipboard';
 
 import { MilkdownMessageCard } from './MilkdownMessageCard';
+import { AIMessage } from './index';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
