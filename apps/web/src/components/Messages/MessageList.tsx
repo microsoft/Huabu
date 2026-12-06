@@ -1066,7 +1066,7 @@ function VirtualMessageList({
   const showScrollLoading =
     !pageError && (seekLoading || seekPending || visibleMissing);
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pageError ? (
         <div className="pointer-events-none absolute inset-x-3 top-2 z-10 flex justify-center">
           <ToastCard

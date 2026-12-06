@@ -373,6 +373,8 @@
 /* Code / pre — Crepe ships 10px padding which feels chunky next to
    14px text. Inline `code` already inherits a sane 87.5%. */
 .milkdown .ProseMirror pre {
+  max-width: 100%;
+  overflow-x: auto;
   padding: 0.5rem 0.625rem;
   font-size: 0.8125rem;
   line-height: 1.5;
@@ -382,6 +384,10 @@
    transparency, which makes the cell grid nearly disappear on our
    light surfaces. Use the app's default edge token at full strength so
    tables retain a visible structure in both themes. */
+.milkdown .milkdown-table-block {
+  max-width: 100%;
+  overflow-x: auto;
+}
 .milkdown .milkdown-table-block th,
 .milkdown .milkdown-table-block td {
   border-color: var(--edge-default);
@@ -882,6 +888,8 @@
 .milkdown .milkdown-code-block {
   /* At rest: no chrome. Both preview-only renders and the read-only
      case (chat cards) sit flush with the surrounding prose. */
+  max-width: 100%;
+  overflow-x: auto;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;

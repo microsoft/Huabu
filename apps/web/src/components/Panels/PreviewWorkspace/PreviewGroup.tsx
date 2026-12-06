@@ -292,7 +292,7 @@ export function PreviewGroup({
         aria-labelledby={
           activeTab ? tabElementId(group.id, activeTab.id) : undefined
         }
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 min-w-0 flex-1 overflow-auto"
       >
         {activeTab ? (
           retainedTabs.map((tab) => {

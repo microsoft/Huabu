@@ -2,7 +2,13 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import { AppWindow, LayoutGrid, PanelLeft, PanelLeftClose } from 'lucide-react';
+import {
+  AppWindow,
+  FolderTree,
+  LayoutGrid,
+  PanelLeft,
+  PanelLeftClose,
+} from 'lucide-react';
 import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -100,23 +106,25 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
       )}
       {mobileBar && onToggle && (
         <Button
-          variant="ghost"
-          iconOnly
+          variant="outline"
           size="sm"
           data-testid="mobile-studio-drawer-toggle"
-          className="text-fg-subtle enabled:hover:text-fg-default shrink-0"
+          aria-expanded={!isCollapsed}
+          className="text-fg-default shrink-0 gap-1 px-2 py-1 font-medium"
           tooltipWrapperClassName="inline-flex shrink-0"
+          tooltipPlacement="bottom"
           onClick={onToggle}
-          title={isCollapsed ? t('layers.show') : t('layers.collapse')}
+          title={isCollapsed ? t('studio.browseTopics') : t('layers.collapse')}
           aria-label={
-            isCollapsed ? t('layers.showPanel') : t('layers.collapsePanel')
+            isCollapsed ? t('studio.browseTopics') : t('layers.collapsePanel')
           }
         >
           {isCollapsed ? (
-            <PanelLeft className="h-4! w-4!" />
+            <FolderTree className="h-3.5! w-3.5! shrink-0" />
           ) : (
-            <PanelLeftClose className="h-4! w-4!" />
+            <PanelLeftClose className="h-3.5! w-3.5! shrink-0" />
           )}
+          <span>{t('topics.title')}</span>
         </Button>
       )}
       {!vertical && (
