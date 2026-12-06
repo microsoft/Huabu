@@ -11,12 +11,15 @@ import { copyToClipboard } from '@/utils/io/clipboard';
 import { FragmentSelectionActions } from './AIMessage/FragmentSelectionActions';
 import { SelectionCommentAction } from './SelectionCommentAction';
 
-import type { QuotedComment } from '@huabu/shared';
+import type { AgentMode, QuotedComment } from '@huabu/shared';
+import type { ChatSession } from '@/hooks/useChatSession';
 import type { ReactNode } from 'react';
 
 export function TextSelectionToolbar({
   canvasId,
   threadId,
+  chatSession,
+  mode,
   quote,
   position,
   selectionRect,
@@ -30,6 +33,8 @@ export function TextSelectionToolbar({
 }: {
   canvasId: string;
   threadId?: string;
+  chatSession?: ChatSession;
+  mode?: AgentMode;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
   selectionRect?: DOMRect;
@@ -85,6 +90,8 @@ export function TextSelectionToolbar({
             )}
           >
             <SelectionCommentAction
+            chatSession={chatSession}
+            mode={mode}
               canvasId={canvasId}
               threadId={threadId}
               capture={() => quote}

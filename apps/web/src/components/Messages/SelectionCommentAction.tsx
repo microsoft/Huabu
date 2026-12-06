@@ -42,18 +42,23 @@ import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
 export function SelectionCommentAction({
   canvasId,
   threadId,
+  chatSession,
+  mode,
   capture,
   onDismiss,
   onEditingChange,
 }: {
   canvasId: string;
   threadId?: string;
+  chatSession?: ChatSession;
+  mode?: AgentMode;
   capture: () => Omit<QuotedComment, 'comment'> | null;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const chatSession = useOptionalChatSession();
+  const fallbackChatSession = useOptionalChatSession();
+  const resolvedChatSession = chatSession ?? fallbackChatSession;
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
@@ -101,10 +106,10 @@ export function SelectionCommentAction({
             return;
           }
           const session =
-            chatSession && chatSession.threadId === threadId
-              ? chatSession
+            resolvedChatSession && resolvedChatSession.threadId === threadId
+              ? resolvedChatSession
               : resolveChatSessionForThread(canvasId, threadId);
-          const mode = selectThreadLastAction(
+          const resolvedMode = mode ?? selectThreadLastAction(
             useChatStore.getState(),
             threadId,
           );
@@ -112,7 +117,7 @@ export function SelectionCommentAction({
           dismiss();
           void sendQuotedCommentDirect({
             session,
-            mode,
+            mode: resolvedMode,
             quotedComment: { ...snapshot.quote, comment },
           });
         }}

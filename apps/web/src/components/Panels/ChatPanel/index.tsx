@@ -1148,6 +1148,8 @@ export const ChatPanel = ({
             />
           )}
           <MessageList
+              chatSession={session}
+              mode={mode}
             onLatestVisibleChange={setIsLatestVisible}
             messages={messages}
             historyPages={historyPages}

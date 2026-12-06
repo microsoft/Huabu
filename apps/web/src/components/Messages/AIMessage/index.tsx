@@ -1,3 +1,5 @@
+import type { AgentMode } from '../../../../../../packages/shared/src/types/agent/agent';
+import type { ChatSession } from '@/hooks/useChatSession';
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
@@ -38,6 +40,8 @@ import { ThinkingIndicator } from '../../Common/ThinkingIndicator';
 import { AssistantDisclosure } from '../AssistantDisclosure';
 
 interface AIMessageProps {
+  chatSession?: ChatSession;
+  mode?: AgentMode;
   messageId: string;
   segments: AssistantSegment[];
   isStreaming?: boolean;
@@ -185,6 +189,8 @@ function ActivityDisclosure({
 }
 
 export const AIMessage = memo(function AIMessage({
+  chatSession,
+  mode,
   messageId,
   segments,
   isStreaming,
@@ -313,6 +319,8 @@ export const AIMessage = memo(function AIMessage({
             >
               <div className="leading-relaxed">
                 <MilkdownMessageCard
+          chatSession={chatSession}
+          mode={mode}
                   content={seg.text}
                   threadId={threadId}
                   messageId={messageId}

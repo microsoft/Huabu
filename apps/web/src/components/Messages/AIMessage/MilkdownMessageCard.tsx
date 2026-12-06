@@ -16,11 +16,14 @@ import { openDocumentLink } from '@/utils/openDocumentLink';
 
 import { TextSelectionToolbar } from '../TextSelectionToolbar';
 
+import type { ChatSession } from '@/hooks/useChatSession';
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
 import type { ImageDragPayload, NoteDragPayload } from '@/utils/io/dragDrop';
-import type { NodeOrigin } from '@huabu/shared';
+import type { NodeOrigin, AgentMode } from '@huabu/shared';
 
 interface MilkdownMessageCardProps {
+  chatSession?: ChatSession;
+  mode?: AgentMode;
   content: string;
   /**
    * Thread id passed down by the parent message component. Threaded
@@ -98,6 +101,8 @@ export function buildImageDragPayload(
 }
 
 export const MilkdownMessageCard = memo(function MilkdownMessageCard({
+  chatSession,
+  mode,
   content,
   threadId,
   messageId,
@@ -161,6 +166,8 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
       />
       {enableComments && messageId && selection ? (
         <TextSelectionToolbar
+          chatSession={chatSession}
+          mode={mode}
           canvasId={activeCanvasId}
           threadId={threadId}
           position={selection.position}

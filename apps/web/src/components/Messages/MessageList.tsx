@@ -32,10 +32,11 @@ import { UserMessage } from './UserMessage';
 
 import '@/components/Common/scrollbar.css';
 
+import type { ChatSession } from '@/hooks/useChatSession';
 import type { MessageListPreferredPosition } from './messageListScroll';
 import type { ChatHistoryPage } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
-import type { CanvasSearchSource } from '@huabu/shared';
+import type { CanvasSearchSource, AgentMode } from '@huabu/shared';
 import type {
   ListRange,
   ScrollSeekPlaceholderProps,
@@ -43,6 +44,8 @@ import type {
 } from 'react-virtuoso';
 
 interface MessageListProps {
+  chatSession?: ChatSession;
+  mode?: AgentMode;
   onLatestVisibleChange?: (visible: boolean) => void;
   messages: ChatMessage[];
   activationId?: number;
@@ -116,6 +119,8 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
 });
 
 function VirtualMessageList({
+  chatSession,
+  mode,
   onLatestVisibleChange,
   messages,
   activationId,
@@ -1034,6 +1039,8 @@ function VirtualMessageList({
           </>
         ) : message.role === 'assistant' ? (
           <AIMessage
+                chatSession={chatSession}
+                mode={mode}
             messageId={id}
             segments={message.segments}
             isStreaming={id === streamingAssistantId}
