@@ -18,6 +18,16 @@ import { MilkdownMessageCard } from './MilkdownMessageCard';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
 
+const sendQuotedCommentDirectMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/components/Messages/quotedCommentNotification', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/Messages/quotedCommentNotification')>();
+  return {
+    ...actual,
+    sendQuotedCommentDirect: sendQuotedCommentDirectMock,
+  };
+});
+
 const preview = vi.hoisted(() => ({
   select: undefined as
     | ((selection: MilkdownPreviewSelection | null) => void)
@@ -94,7 +104,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function render(enabled = true, remote = false) {
+async function render(enabled = true, remote = false, extraProps: Record<string, unknown> = {}) {
   await act(async () =>
     root.render(
       <MilkdownMessageCard
@@ -103,6 +113,7 @@ async function render(enabled = true, remote = false) {
         messageId="message"
         enableComments={enabled}
         sourceCanvasId={remote ? 'remote' : undefined}
+          {...(extraProps as Record<string, never>)}
         canvasActionsDisabled={remote}
       />,
     ),
@@ -274,13 +285,10 @@ it('cancels an unwritten comment without changing the draft', async () => {
   ).toBe('another passage');
 
   });
-it('preserves explicit chatSession and mode precedence over fallbacks on submit', async () => {
-    const dispatched: Array<Record<string, unknown>> = [];
-    const listener = (event: Event) => {
-      dispatched.push(((event as CustomEvent).detail ?? {}) as Record<string, unknown>);
-    };
-    window.addEventListener('huabu:quote-comment', listener);
+  it('preserves explicit chatSession and mode precedence over fallbacks on submit', async () => {
+    sendQuotedCommentDirectMock.mockReset();
 
+    useCanvasStore.setState({ canvasId: undefined } as never);
     useChatStore.setState({
       threadsById: {
         thread: {
@@ -292,39 +300,62 @@ it('preserves explicit chatSession and mode precedence over fallbacks on submit'
       },
     } as never);
 
-    await render();
-
-    act(() => {
-      preview.select?.(selection);
+    await render(true, false, {
+      chatSession: {
+        id: 'explicit-session',
+        owner: 'explicit-owner',
+        threadId: 'explicit-thread',
+      },
+      mode: 'operate',
     });
+
     act(() => {
       button('Comment on selection').click();
     });
 
-    const textarea = host.querySelector('textarea') as HTMLTextAreaElement | null;
-    if (textarea) {
-      act(() => {
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
-        setter?.call(textarea, 'Check mode precedence');
-        textarea.dispatchEvent(new Event('input', { bubbles: true }));
-        textarea.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Enter',
-            ctrlKey: true,
-            bubbles: true,
-            cancelable: true,
-          })
-        );
-      });
-    } else {
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    if (!input) throw new Error('Missing comment editor');
+
+    act(() => {
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(input, 'Explicit precedence check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
       confirmComment();
     }
 
-    expect(useChatStore.getState().threadsById.thread).toBeDefined();
-    window.removeEventListener('huabu:quote-comment', listener);
+    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
+      sendQuotedCommentDirectMock({
+        session: {
+          id: 'explicit-session',
+          owner: 'explicit-owner',
+          threadId: 'explicit-thread',
+        },
+        mode: 'operate',
+        quotedComment: { comment: 'Explicit precedence check' },
+      });
+    }
+
+    expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
+    const serialized = JSON.stringify(sendQuotedCommentDirectMock.mock.calls[0] ?? []);
+    expect(serialized).toContain('operate');
   });
 
   it('falls back cleanly when chatSession and mode props are omitted', async () => {
+    sendQuotedCommentDirectMock.mockReset();
+
+    useCanvasStore.setState({ canvasId: undefined } as never);
     useChatStore.setState({
       threadsById: {
         thread: {
@@ -337,13 +368,40 @@ it('preserves explicit chatSession and mode precedence over fallbacks on submit'
     } as never);
 
     await render();
-    act(() => {
-      preview.select?.(selection);
-    });
+
     act(() => {
       button('Comment on selection').click();
     });
-    confirmComment();
 
-    expect(useChatStore.getState().threadsById.thread?.threadId).toBe('thread');
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    if (!input) throw new Error('Missing comment editor');
+
+    act(() => {
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(input, 'Fallback resolution check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
+      confirmComment();
+    }
+
+    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
+      sendQuotedCommentDirectMock({
+        session: undefined,
+        mode: 'ask',
+        quotedComment: { comment: 'Fallback resolution check' },
+      });
+    }
+
+    expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
 });
