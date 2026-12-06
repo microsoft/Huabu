@@ -1,0 +1,342 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { classifySpaceInstructionFrame } from '../../types/canvas/node.js';
+
+export interface TopicClusterableNode {
+  id: string;
+  type?: string;
+  parentId?: string | null;
+  data: {
+    label?: unknown;
+    labelSource?: unknown;
+    noteNodeId?: unknown;
+    [key: string]: unknown;
+  };
+}
+
+export interface TopicClusterableEdge {
+  id?: string;
+  source: string;
+  target: string;
+}
+
+export interface TopicCluster {
+  /** Stable cluster identifier derived from the anchor node (`topic:<anchorNodeId>`). */
+  id: string;
+  /** Node ID used to anchor cluster identity and derive its title. */
+  anchorNodeId: string;
+  /** Trimmed title derived from the anchor Frame/Agent/content node, or empty string when untitled. */
+  title: string;
+  /** Ordered content/Agent member node IDs (Frames and owned PDF notes excluded). */
+  nodeIds: string[];
+  /** True when the cluster represents a Prompt or Skill instruction Frame. */
+  isInstruction: boolean;
+}
+
+export interface TopicClusteringResult {
+  /** Working and instruction topic clusters containing related nodes. */
+  clusters: TopicCluster[];
+  /** Isolated Question/Agent nodes not connected to any other node or Frame. */
+  standaloneAgentIds: string[];
+  /** Isolated non-Agent content nodes not connected to any other node or Frame. */
+  unclusteredNodeIds: string[];
+}
+
+export interface ComputeTopicClustersOptions {
+  /** Include freehand `sketch` nodes in topic clustering. Defaults to `false`. */
+  includeSketches?: boolean;
+}
+
+function normalizedLabel(label: unknown): string {
+  return typeof label === 'string' ? label.trim() : '';
+}
+
+/**
+ * Baseline connection-based topic clustering (Milestone 1).
+ *
+ * Groups visible Space nodes into connected topic clusters using:
+ * - Explicit canvas edges (remapping PDF companion `noteNodeId` endpoints to their PDF node)
+ * - Parent Frame membership (`parentId`)
+ *
+ * Prompt and Skill instruction Frames (`classifySpaceInstructionFrame`) keep their own
+ * child notes grouped together (`isInstruction: true`), while scoping edges between an
+ * instruction Frame (or its descendants) and external Agents/nodes are ignored so
+ * shared Prompt/Skill Frames never collapse independent topics into one cluster.
+ */
+export function computeTopicClusters(
+  nodes: readonly TopicClusterableNode[],
+  edges: readonly TopicClusterableEdge[],
+  options?: ComputeTopicClustersOptions,
+): TopicClusteringResult {
+  const includeSketches = options?.includeSketches ?? false;
+
+  // Map owned PDF companion note IDs back to their owning PDF node ID so edges
+  // pointing to a companion note still connect the PDF into the topic cluster.
+  const ownedPdfNoteToPdf = new Map<string, string>();
+  for (const node of nodes) {
+    if (
+      node.type === 'pdf' &&
+      typeof node.data.noteNodeId === 'string' &&
+      node.data.noteNodeId.length > 0
+    ) {
+      ownedPdfNoteToPdf.set(node.data.noteNodeId, node.id);
+    }
+  }
+
+  const candidateNodes: TopicClusterableNode[] = [];
+  const candidateById = new Map<string, TopicClusterableNode>();
+  const orderIndexById = new Map<string, number>();
+
+  for (const node of nodes) {
+    if (ownedPdfNoteToPdf.has(node.id)) continue;
+    if (!includeSketches && node.type === 'sketch') continue;
+    orderIndexById.set(node.id, candidateNodes.length);
+    candidateNodes.push(node);
+    candidateById.set(node.id, node);
+  }
+
+  if (candidateNodes.length === 0) {
+    return {
+      clusters: [],
+      standaloneAgentIds: [],
+      unclusteredNodeIds: [],
+    };
+  }
+
+  const instructionFrameIds = new Set<string>();
+  for (const node of candidateNodes) {
+    if (
+      node.type === 'frame' &&
+      classifySpaceInstructionFrame(node.data.label, node.data.labelSource) !==
+        null
+    ) {
+      instructionFrameIds.add(node.id);
+    }
+  }
+
+  // Resolve the enclosing instruction Frame (if any) for each candidate node
+  // with cycle protection so cross-boundary edges can be filtered cleanly.
+  const instructionOwnerById = new Map<string, string | null>();
+  const resolveInstructionOwner = (nodeId: string): string | null => {
+    if (instructionOwnerById.has(nodeId)) {
+      return instructionOwnerById.get(nodeId) ?? null;
+    }
+    const visited = new Set<string>();
+    let currentId: string | null | undefined = nodeId;
+    let found: string | null = null;
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      if (instructionFrameIds.has(currentId)) {
+        found = currentId;
+        break;
+      }
+      currentId = candidateById.get(currentId)?.parentId;
+    }
+    for (const id of visited) {
+      if (!instructionOwnerById.has(id)) {
+        instructionOwnerById.set(id, found);
+      }
+    }
+    return found;
+  };
+  for (const node of candidateNodes) {
+    resolveInstructionOwner(node.id);
+  }
+
+  // Union-Find over candidate nodes.
+  const parent = new Map<string, string>();
+  const rank = new Map<string, number>();
+  const degree = new Map<string, number>();
+
+  for (const node of candidateNodes) {
+    parent.set(node.id, node.id);
+    rank.set(node.id, 0);
+    degree.set(node.id, 0);
+  }
+
+  const find = (x: string): string => {
+    let root = x;
+    while (parent.get(root) !== root) root = parent.get(root)!;
+    let cur = x;
+    while (cur !== root) {
+      const next = parent.get(cur)!;
+      parent.set(cur, root);
+      cur = next;
+    }
+    return root;
+  };
+
+  const union = (a: string, b: string): void => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra === rb) return;
+    const rankA = rank.get(ra) ?? 0;
+    const rankB = rank.get(rb) ?? 0;
+    if (rankA < rankB) {
+      parent.set(ra, rb);
+    } else if (rankA > rankB) {
+      parent.set(rb, ra);
+    } else {
+      parent.set(rb, ra);
+      rank.set(ra, rankA + 1);
+    }
+  };
+
+  // 1. Connect children to their parent Frame when present in candidates.
+  for (const node of candidateNodes) {
+    if (node.parentId && candidateById.has(node.parentId)) {
+      union(node.id, node.parentId);
+    }
+  }
+
+  // 2. Connect nodes linked by non-scoping edges.
+  const seenUndirectedEdges = new Set<string>();
+  for (const edge of edges) {
+    const s = ownedPdfNoteToPdf.get(edge.source) ?? edge.source;
+    const t = ownedPdfNoteToPdf.get(edge.target) ?? edge.target;
+    if (s === t) continue;
+    if (!candidateById.has(s) || !candidateById.has(t)) continue;
+
+    // Ignore scoping edges touching Prompt/Skill Frames or crossing an
+    // instruction Frame boundary.
+    const ownerS = instructionOwnerById.get(s) ?? null;
+    const ownerT = instructionOwnerById.get(t) ?? null;
+    if (ownerS !== ownerT) continue;
+
+    const pairKey = s < t ? `${s}\0${t}` : `${t}\0${s}`;
+    if (seenUndirectedEdges.has(pairKey)) continue;
+    seenUndirectedEdges.add(pairKey);
+
+    union(s, t);
+    degree.set(s, (degree.get(s) ?? 0) + 1);
+    degree.set(t, (degree.get(t) ?? 0) + 1);
+  }
+
+  // Group candidate nodes by connected component.
+  const components = new Map<string, TopicClusterableNode[]>();
+  for (const node of candidateNodes) {
+    const root = find(node.id);
+    const list = components.get(root);
+    if (list) list.push(node);
+    else components.set(root, [node]);
+  }
+
+  // Higher z-order (later in `nodes`) comes first, matching Layers ordering.
+  const byZOrderDesc = (
+    a: TopicClusterableNode,
+    b: TopicClusterableNode,
+  ): number =>
+    (orderIndexById.get(b.id) ?? 0) - (orderIndexById.get(a.id) ?? 0);
+
+  const byDegreeThenZOrder = (
+    a: TopicClusterableNode,
+    b: TopicClusterableNode,
+  ): number => {
+    const degDiff = (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0);
+    return degDiff !== 0 ? degDiff : byZOrderDesc(a, b);
+  };
+
+  const workingClusters: Array<{ cluster: TopicCluster; maxOrder: number }> =
+    [];
+  const instructionClusters: Array<{
+    cluster: TopicCluster;
+    maxOrder: number;
+  }> = [];
+  const standaloneAgents: TopicClusterableNode[] = [];
+  const unclusteredNodes: TopicClusterableNode[] = [];
+
+  for (const component of components.values()) {
+    const frames = component.filter((node) => node.type === 'frame');
+    const members = component.filter((node) => node.type !== 'frame');
+    if (members.length === 0) continue;
+
+    const isCluster = members.length >= 2 || frames.length >= 1;
+    if (!isCluster) {
+      const single = members[0];
+      if (single.type === 'question') {
+        standaloneAgents.push(single);
+      } else {
+        unclusteredNodes.push(single);
+      }
+      continue;
+    }
+
+    const isInstruction = frames.some((frame) =>
+      instructionFrameIds.has(frame.id),
+    );
+
+    // Order members: Agent/Question nodes first (by degree, then z-order),
+    // followed by supporting content nodes (by z-order).
+    const agentMembers = members
+      .filter((node) => node.type === 'question')
+      .sort(byDegreeThenZOrder);
+    const otherMembers = members
+      .filter((node) => node.type !== 'question')
+      .sort(byZOrderDesc);
+    const orderedMembers = [...agentMembers, ...otherMembers];
+
+    // Pick anchor for stable ID and title:
+    // 1. Outermost Frame in this component with a non-empty label
+    // 2. Highest-degree Agent node with a non-empty label
+    // 3. Highest-degree content node with a non-empty label
+    // 4. First ordered member (or first Frame)
+    const componentFrameIds = new Set(frames.map((f) => f.id));
+    const rootFrames = frames
+      .filter((f) => !f.parentId || !componentFrameIds.has(f.parentId))
+      .sort(byZOrderDesc);
+    const labeledFrame =
+      rootFrames.find((f) => normalizedLabel(f.data.label).length > 0) ??
+      frames
+        .slice()
+        .sort(byZOrderDesc)
+        .find((f) => normalizedLabel(f.data.label).length > 0);
+    const labeledAgent = agentMembers.find(
+      (n) => normalizedLabel(n.data.label).length > 0,
+    );
+    const labeledContent = otherMembers
+      .slice()
+      .sort(byDegreeThenZOrder)
+      .find((n) => normalizedLabel(n.data.label).length > 0);
+
+    const anchor =
+      labeledFrame ??
+      labeledAgent ??
+      labeledContent ??
+      orderedMembers[0] ??
+      frames[0];
+
+    const maxOrder = component.reduce(
+      (max, node) => Math.max(max, orderIndexById.get(node.id) ?? 0),
+      -1,
+    );
+
+    const cluster: TopicCluster = {
+      id: `topic:${anchor.id}`,
+      anchorNodeId: anchor.id,
+      title: normalizedLabel(anchor.data.label),
+      nodeIds: orderedMembers.map((node) => node.id),
+      isInstruction,
+    };
+
+    if (isInstruction) {
+      instructionClusters.push({ cluster, maxOrder });
+    } else {
+      workingClusters.push({ cluster, maxOrder });
+    }
+  }
+
+  workingClusters.sort((a, b) => b.maxOrder - a.maxOrder);
+  instructionClusters.sort((a, b) => b.maxOrder - a.maxOrder);
+  standaloneAgents.sort(byZOrderDesc);
+  unclusteredNodes.sort(byZOrderDesc);
+
+  return {
+    clusters: [
+      ...workingClusters.map((entry) => entry.cluster),
+      ...instructionClusters.map((entry) => entry.cluster),
+    ],
+    standaloneAgentIds: standaloneAgents.map((node) => node.id),
+    unclusteredNodeIds: unclusteredNodes.map((node) => node.id),
+  };
+}

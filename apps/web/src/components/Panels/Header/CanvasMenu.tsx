@@ -27,11 +27,16 @@ import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
 import { toast } from '../../Common/Toast.tsx';
 import { useSpaceParentMove } from '../../Space/useSpaceParentMove';
 
+import type { SpaceView } from '@/utils/spaceRoute';
+
 /**
  * canvas title + dropdown menu.
  * Sits in the header and exposes Export / Import canvas actions.
  */
-export const CanvasMenu: React.FC = () => {
+export const CanvasMenu: React.FC<{
+  spaceView?: SpaceView;
+  onSwitchSpaceView?: (view: SpaceView) => void;
+}> = ({ spaceView, onSwitchSpaceView }) => {
   const { t } = useTranslation();
   const canvasTitle = useCanvasStore((s) => s.canvasTitle);
   const tryRename = useCanvasStore((s) => s.tryRename);
@@ -234,6 +239,25 @@ export const CanvasMenu: React.FC = () => {
           >
             {t('actions.redo')}
           </DropdownMenuItem>
+          {!isWorld && onSwitchSpaceView && spaceView && (
+            <>
+              <div role="separator" className={MENU_SEPARATOR_CLASS} />
+              <DropdownMenuItem
+                onClick={() => {
+                  setIsOpen(false);
+                  onSwitchSpaceView(
+                    spaceView === 'studio' ? 'canvas' : 'studio',
+                  );
+                }}
+              >
+                {t(
+                  spaceView === 'studio'
+                    ? 'studio.switchToCanvas'
+                    : 'studio.switchToStudio',
+                )}
+              </DropdownMenuItem>
+            </>
+          )}
           <div role="separator" className={MENU_SEPARATOR_CLASS} />
           <DropdownMenuItem onClick={() => void handleExport()}>
             {t('canvasHeader.exportCanvas')}

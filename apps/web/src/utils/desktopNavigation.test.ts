@@ -27,7 +27,9 @@ const location = (pathname: string) => ({
 describe('desktop navigation routing', () => {
   it('leaves browser and same-Space navigation unchanged', () => {
     expect(desktopNavigation(undefined, location('/canvas/a'))).toBeNull();
+    expect(desktopNavigation(undefined, location('/studio/a'))).toBeNull();
     expect(desktopNavigation(space, location('/canvas/a'))).toBeNull();
+    expect(desktopNavigation(space, location('/studio/a'))).toBeNull();
     expect(desktopNavigation(home, location('/setup'))).toBeNull();
   });
 
@@ -41,6 +43,21 @@ describe('desktop navigation routing', () => {
     });
     expect(desktopNavigationPath(target!)).toBe('/canvas/b?node=n#section');
     expect(desktopNavigation(home, location('/canvas/b'))).toEqual(target);
+
+    const studioTarget = desktopNavigation(space, location('/studio/b'));
+    expect(studioTarget).toEqual({
+      canvasId: 'b',
+      spaceView: 'studio',
+      search: '?node=n',
+      hash: '#section',
+      state: location('').state,
+    });
+    expect(desktopNavigationPath(studioTarget!)).toBe(
+      '/studio/b?node=n#section',
+    );
+    expect(desktopNavigation(home, location('/studio/b'))).toEqual(
+      studioTarget,
+    );
   });
 
   it('returns to the existing Home for list and Workspace setup routes', () => {

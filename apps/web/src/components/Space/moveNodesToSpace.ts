@@ -6,6 +6,7 @@ import { getDescendantIds, includePdfNotes } from '@huabu/shared/canvas-engine';
 import { ApiError } from '@/api/_client';
 import { moveCanvasSelection } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
+import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import { i18n } from '@/i18n';
 import useCanvasStore, {
   drainPendingSaves,
@@ -319,18 +320,15 @@ export async function moveNodesToSpace(
                 });
                 return;
               }
-              navigate(
-                `/canvas/${encodeURIComponent(result.destination.canvasId)}`,
-                {
-                  state: {
-                    returnToSpace: canvasId,
-                    workspaceId,
-                    focusNodeIds: result.roots.map(
-                      (root) => root.destinationNodeId,
-                    ),
-                  },
+              navigate(resolvePreferredSpacePath(result.destination.canvasId), {
+                state: {
+                  returnToSpace: canvasId,
+                  workspaceId,
+                  focusNodeIds: result.roots.map(
+                    (root) => root.destinationNodeId,
+                  ),
                 },
-              );
+              });
             },
           },
         },

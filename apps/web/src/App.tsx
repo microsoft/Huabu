@@ -296,18 +296,18 @@ export default function App() {
                 { path: '/', element: <WorkspaceLanding /> },
                 { path: '/spaces', element: <CanvasListPage /> },
                 {
-                  path: '/canvas/:canvasId',
+                  // Shared layout route so switching `/canvas/:canvasId` ⇄
+                  // `/studio/:canvasId` keeps the same `CanvasPage` mounted
+                  // without re-fetching Space state or dropping active sessions.
                   element: (
-                    // `React.lazy` rather than the router's own `lazy` option:
-                    // a route element that is always defined keeps the router
-                    // synchronous, so the title bar and the rest of
-                    // `RootLayout` stay mounted while the chunk arrives
-                    // instead of the whole tree waiting on route
-                    // initialisation.
                     <Suspense fallback={<WorkspaceLoadingScreen />}>
                       <CanvasPage />
                     </Suspense>
                   ),
+                  children: [
+                    { path: '/canvas/:canvasId', element: null },
+                    { path: '/studio/:canvasId', element: null },
+                  ],
                 },
                 { path: '*', element: <Navigate to="/" replace /> },
               ],

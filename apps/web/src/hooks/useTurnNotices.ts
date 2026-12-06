@@ -19,6 +19,7 @@ import {
 import { markTouches } from '@/utils/unseenChanges';
 
 import { getElectronBridge } from './useElectron';
+import { resolvePreferredSpacePath } from './usePreferredSpacePath';
 import { readUnseenMarks } from './useUnseenChanges';
 
 import type { DesktopTabNotice } from '@huabu/shared/desktop-tabs';
@@ -67,7 +68,7 @@ export function useTurnNotices(canvasId: string | undefined): void {
       notification.onclose = () => shown.delete(notification);
       notification.onclick = () => {
         window.focus();
-        navigate(`/canvas/${encodeURIComponent(canvasId)}`, {
+        navigate(resolvePreferredSpacePath(canvasId), {
           state:
             notice.nodeIds.length > 0
               ? { focusNodeIds: notice.nodeIds, workspaceId }

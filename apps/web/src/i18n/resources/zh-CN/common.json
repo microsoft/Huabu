@@ -321,6 +321,11 @@
     "title": "设置",
     "open": "打开设置",
     "general": "通用",
+    "defaultSpaceView": "默认 Space 视图",
+    "defaultSpaceViewDescription": "选择进入 Space 时默认打开的视图模式。",
+    "spaceView_auto": "自动（{{resolved}}）",
+    "spaceView_canvas": "画布",
+    "spaceView_studio": "Studio",
     "people": "成员",
     "agent": "Agent",
     "capabilities": "能力",
@@ -1020,6 +1025,22 @@
     "emptyGroup": "此分组没有打开的预览",
     "emptyWorkspace": "在 Space 上双击节点即可在此预览",
     "nodeUnavailable": "此节点已不存在"
+  },
+  "studio": {
+    "title": "Studio",
+    "switchToStudio": "切换到 Studio",
+    "switchToCanvas": "切换到画布",
+    "emptyTitle": "欢迎使用 Studio",
+    "emptyDescription": "从侧栏打开主题或节点，或直接新建笔记与 Agent 对话。",
+    "newNote": "新建笔记",
+    "browseTopics": "浏览主题"
+  },
+  "topics": {
+    "title": "主题",
+    "empty": "当前 Space 暂无内容",
+    "standaloneAgents": "独立 Agent",
+    "unclustered": "其他内容",
+    "untitled": "未命名"
   },
   "node": {
     "properties": "属性",

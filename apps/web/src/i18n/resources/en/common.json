@@ -321,6 +321,11 @@
     "title": "Settings",
     "open": "Open settings",
     "general": "General",
+    "defaultSpaceView": "Default Space view",
+    "defaultSpaceViewDescription": "Choose which view opens when entering a Space.",
+    "spaceView_auto": "Auto ({{resolved}})",
+    "spaceView_canvas": "Canvas",
+    "spaceView_studio": "Studio",
     "people": "People",
     "agent": "Agent",
     "capabilities": "Capabilities",
@@ -1020,6 +1025,22 @@
     "emptyGroup": "No preview open in this group",
     "emptyWorkspace": "Double-click a node on the Space to preview it here",
     "nodeUnavailable": "This node is no longer available"
+  },
+  "studio": {
+    "title": "Studio",
+    "switchToStudio": "Switch to Studio",
+    "switchToCanvas": "Switch to Canvas",
+    "emptyTitle": "Welcome to Studio",
+    "emptyDescription": "Open a topic or item from the sidebar, or start a new Note or Agent conversation.",
+    "newNote": "New Note",
+    "browseTopics": "Browse Topics"
+  },
+  "topics": {
+    "title": "Topics",
+    "empty": "No items in this Space yet",
+    "standaloneAgents": "Agents",
+    "unclustered": "Other items",
+    "untitled": "Untitled"
   },
   "node": {
     "properties": "Properties",

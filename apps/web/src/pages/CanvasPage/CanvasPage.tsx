@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { ArrowLeft } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 
@@ -19,6 +19,12 @@ import {
 import { fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { readNodeDeepLinkIntent } from '@/utils/nodeDeepLink';
 import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
+import {
+  buildSpacePath,
+  isMobileViewport,
+  parseSpaceRoute,
+  type SpaceView,
+} from '@/utils/spaceRoute';
 
 import { Loading } from '../../components/Common/Loading';
 import { toast } from '../../components/Common/Toast';
@@ -98,6 +104,60 @@ export default function CanvasPage() {
   const worldId = useWorkspaceStore((s) => s.worldCanvasId);
   const spaceSummaries = useWorkspaceStore((s) => s.spaceSummaries);
   const nodeCount = useStore((s) => s.nodes.length);
+  const spaceRoute = parseSpaceRoute(location.pathname);
+  const isWorld = Boolean(canvasId && worldId && canvasId === worldId);
+  const isStudioRoute = spaceRoute?.view === 'studio' && !isWorld;
+  const previousStudioRouteRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    if (!canvasId || !isWorld || spaceRoute?.view !== 'studio') return;
+    navigate(
+      `${buildSpacePath(canvasId, 'canvas')}${location.search}${location.hash}`,
+      { replace: true, state: location.state },
+    );
+  }, [
+    canvasId,
+    isWorld,
+    location.hash,
+    location.search,
+    location.state,
+    navigate,
+    spaceRoute?.view,
+  ]);
+
+  useLayoutEffect(() => {
+    const previous = previousStudioRouteRef.current;
+    if (isStudioRoute && previous !== true) {
+      usePanelStore
+        .getState()
+        .enterStudio({ openSidebar: !isMobileViewport() });
+    } else if (!isStudioRoute && previous === true) {
+      const hasOpenPreviews =
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length >
+        0;
+      usePanelStore
+        .getState()
+        .exitStudio({ collapseRightIfEmpty: !hasOpenPreviews });
+    }
+    previousStudioRouteRef.current = isStudioRoute;
+  }, [isStudioRoute]);
+
+  useEffect(
+    () => () => {
+      if (usePanelStore.getState().isStudio) {
+        usePanelStore.getState().exitStudio();
+      }
+    },
+    [],
+  );
+
+  const handleSwitchSpaceView = useCallback(
+    (targetView: SpaceView) => {
+      if (!canvasId || isWorld) return;
+      navigate(buildSpacePath(canvasId, targetView));
+    },
+    [canvasId, isWorld, navigate],
+  );
   // Subscribed so the very first render can detect a mismatch between the
   // URL canvas and whatever (stale or empty) canvas is currently in the
   // store — without this we'd flash the previous canvas's `MainLayout`
@@ -283,13 +343,14 @@ export default function CanvasPage() {
     }
 
     // A document link that crossed Spaces only locates, and must not pull the
-    // user out of fullscreen; URL entry leaves fullscreen and opens a preview.
+    // user out of fullscreen; URL entry on `/canvas/:id` leaves transient
+    // fullscreen and opens a preview, while `/studio/:id` stays in Studio.
     const locateOnly = isLocateOnlyNavigation(location.state);
-    if (isPreviewFullscreen && !locateOnly) {
+    if (isPreviewFullscreen && !locateOnly && !isStudioRoute) {
       usePanelStore.getState().setPreviewFullscreen(false);
       return;
     }
-    if (!rfInstance && !isPreviewFullscreen) return;
+    if (!rfInstance && !isPreviewFullscreen && !isStudioRoute) return;
 
     consumedDeepLinkActivationRef.current = activation;
     activateNodeTarget(intent.nodeId, { openPreview: !locateOnly });
@@ -297,6 +358,7 @@ export default function CanvasPage() {
     canvasId,
     isLoading,
     isPreviewFullscreen,
+    isStudioRoute,
     location.key,
     location.search,
     location.state,
@@ -420,6 +482,9 @@ export default function CanvasPage() {
         header={<CanvasHeader />}
         leftPanel={<CanvasSidebar />}
         rightPanel={<PreviewWorkspacePanel />}
+        isStudio={isStudioRoute}
+        spaceView={isWorld ? undefined : isStudioRoute ? 'studio' : 'canvas'}
+        onSwitchSpaceView={isWorld ? undefined : handleSwitchSpaceView}
       >
         <CenterArea canvasShortcutsDisabled={isShortcutsOpen} />
       </MainLayout>

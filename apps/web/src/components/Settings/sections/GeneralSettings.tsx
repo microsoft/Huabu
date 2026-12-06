@@ -17,9 +17,17 @@ import { useEffectiveInputMode } from '@/hooks/useInputMode';
 import { supportedLngs, type SupportedLanguage } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { useManagesDeployment } from '@/store/identityStore';
-import { useToolStore, type InputModePreference } from '@/store/toolStore';
+import {
+  useToolStore,
+  type InputModePreference,
+  type SpaceViewPreference,
+} from '@/store/toolStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { writeApplicationPreference } from '@/utils/desktopStorage';
+import {
+  resolveEffectiveSpaceView,
+  useIsMobileViewport,
+} from '@/utils/spaceRoute';
 
 /** Native language names, shown regardless of the active UI language. */
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
@@ -53,7 +61,18 @@ export const GeneralSettings: React.FC = () => {
   const setInputModePreference = useToolStore(
     (state) => state.setInputModePreference,
   );
+  const spaceViewPreference = useToolStore(
+    (state) => state.spaceViewPreference,
+  );
+  const setSpaceViewPreference = useToolStore(
+    (state) => state.setSpaceViewPreference,
+  );
   const effectiveInputMode = useEffectiveInputMode();
+  const isMobileViewport = useIsMobileViewport();
+  const effectiveSpaceView = resolveEffectiveSpaceView(
+    spaceViewPreference,
+    isMobileViewport,
+  );
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
   const updaterAvailable = !!getElectronBridge()?.updater;
   const managesDeployment = useManagesDeployment();
@@ -89,6 +108,28 @@ export const GeneralSettings: React.FC = () => {
           onChange={handleChange}
           title={t('settings.language')}
           ariaLabel={t('settings.language')}
+        />
+      </SettingRow>
+      <SettingRow
+        title={t('settings.defaultSpaceView')}
+        description={t('settings.defaultSpaceViewDescription')}
+      >
+        <Select<SpaceViewPreference>
+          appearance="field"
+          options={[
+            {
+              value: 'auto',
+              label: t('settings.automaticResolved', {
+                mode: t(`settings.spaceView_${effectiveSpaceView}`),
+              }),
+            },
+            { value: 'canvas', label: t('settings.spaceView_canvas') },
+            { value: 'studio', label: t('settings.spaceView_studio') },
+          ]}
+          value={spaceViewPreference}
+          onChange={setSpaceViewPreference}
+          title={t('settings.defaultSpaceView')}
+          ariaLabel={t('settings.defaultSpaceView')}
         />
       </SettingRow>
       <SettingRow

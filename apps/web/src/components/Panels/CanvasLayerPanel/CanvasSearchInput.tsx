@@ -25,6 +25,7 @@ import { TextInput } from '../../Common/TextInput';
 
 interface CanvasSearchInputProps {
   inputRef?: React.RefObject<HTMLInputElement>;
+  closeOnUnmount?: boolean;
 }
 
 const searchShortcutKeys = getShortcutKeys('search.open');
@@ -45,6 +46,7 @@ export function ensureCanvasSearchScope(canvasId: string | null): void {
 
 export const CanvasSearchInput = ({
   inputRef: externalRef,
+  closeOnUnmount = true,
 }: CanvasSearchInputProps): React.JSX.Element => {
   const { t } = useTranslation();
   const localRef = useRef<HTMLInputElement>(null);
@@ -73,17 +75,18 @@ export const CanvasSearchInput = ({
   useEffect(() => {
     if (focusRequest === null || isLeftCollapsed) return;
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || input.closest('.hidden')) return;
     input.focus({ preventScroll: true });
     input.select();
     usePanelStore.setState({ focusCanvasSearchRequest: null });
   }, [focusRequest, isLeftCollapsed, inputRef]);
 
   useEffect(() => {
+    if (!closeOnUnmount) return;
     return () => {
       useSearchStore.getState().close();
     };
-  }, []);
+  }, [closeOnUnmount]);
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
