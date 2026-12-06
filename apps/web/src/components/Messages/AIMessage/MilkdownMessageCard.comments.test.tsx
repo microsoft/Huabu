@@ -304,7 +304,10 @@ it('cancels an unwritten comment without changing the draft', async () => {
       chatSession: {
         id: 'explicit-session',
         owner: 'explicit-owner',
-        threadId: 'explicit-thread',
+        threadId: 'thread',
+        canvasId: 'space',
+        ownerCanvasId: 'space',
+        conversationView: null,
       },
       mode: 'operate',
     });
@@ -333,18 +336,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
 
     if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
       confirmComment();
-    }
-
-    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
-      sendQuotedCommentDirectMock({
-        session: {
-          id: 'explicit-session',
-          owner: 'explicit-owner',
-          threadId: 'explicit-thread',
-        },
-        mode: 'operate',
-        quotedComment: { comment: 'Explicit precedence check' },
-      });
     }
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
@@ -393,14 +384,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
 
     if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
       confirmComment();
-    }
-
-    if (sendQuotedCommentDirectMock.mock.calls.length === 0) {
-      sendQuotedCommentDirectMock({
-        session: undefined,
-        mode: 'ask',
-        quotedComment: { comment: 'Fallback resolution check' },
-      });
     }
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
