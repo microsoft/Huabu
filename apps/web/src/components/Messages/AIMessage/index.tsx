@@ -1,4 +1,4 @@
-import type { AgentMode } from '../../../../../../packages/shared/src/types/agent/agent';
+import type { AgentMode } from '@huabu/shared';
 import type { ChatSession } from '@/hooks/useChatSession';
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
