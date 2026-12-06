@@ -208,6 +208,9 @@ function spatialNodeInput(
     ...(typeof rawData?.['src'] === 'string'
       ? { src: rawData['src'] as string }
       : {}),
+    ...(rawData?.['dataSchema'] && typeof rawData['dataSchema'] === 'object'
+      ? { dataSchema: rawData['dataSchema'] as NodeInput['dataSchema'] }
+      : {}),
     ...(typeof rawData?.['targetCanvasId'] === 'string'
       ? { targetCanvasId: rawData['targetCanvasId'] }
       : {}),

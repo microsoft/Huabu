@@ -17,6 +17,10 @@
 
 import { create } from 'zustand';
 
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '../dataPreviewDraftStore';
 import { usePanelStore } from '../panelStore';
 import { usePreviewSearchStore } from '../previewSearchStore';
 import { findObservedConversation } from '../remoteConversationOwner';
@@ -129,7 +133,18 @@ function commitWorkspace(
   const removedTabIds = Object.keys(state.workspace.tabs).filter(
     (tabId) => !workspace.tabs[tabId],
   );
-  for (const tabId of removedTabIds) beforeTabRemoved?.(tabId);
+  const removedDraftKeys: string[] = [];
+  for (const tabId of removedTabIds) {
+    beforeTabRemoved?.(tabId);
+    const target = state.workspace.tabs[tabId]?.target;
+    if (target?.kind === 'node') {
+      const key = dataPreviewDraftKey(target.canvasId, target.nodeId);
+      if (key) removedDraftKeys.push(key);
+    }
+  }
+  if (removedDraftKeys.length > 0) {
+    useDataPreviewDraftStore.getState().clearSessions(removedDraftKeys);
+  }
 
   return {
     workspace,

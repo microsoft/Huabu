@@ -54,4 +54,38 @@ describe('dedupeDisplayLabel', () => {
       normalizeForCompare(toSafeFilename(longLabel, 'node-1')),
     );
   });
+
+  it('terminates when characters expand under NFC to MAX_FILENAME_LENGTH', () => {
+    // U+0958 (length 1) canonically decomposes under NFC to U+0915 + U+093C (length 2).
+    const expandingLabel = '\u0958'.repeat(MAX_FILENAME_LENGTH / 2);
+    const baseSafe = toSafeFilename(expandingLabel, 'node-1');
+    expect(baseSafe).toHaveLength(MAX_FILENAME_LENGTH);
+
+    const allocated = dedupeDisplayLabel(expandingLabel, 'node-2', [baseSafe]);
+    expect(allocated.endsWith(' (2)')).toBe(true);
+    expect(normalizeForCompare(toSafeFilename(allocated, 'node-2'))).not.toBe(
+      normalizeForCompare(baseSafe),
+    );
+  });
+
+  it('does not leave a dangling UTF-16 high surrogate when trimming astral stems', () => {
+    // 60 astral code points = 120 UTF-16 code units; maxStem for " (10)" is 115 (odd).
+    const astralLabel = '🚀'.repeat(MAX_FILENAME_LENGTH / 2);
+    const existing = [
+      toSafeFilename(astralLabel, 'node-1'),
+      ...Array.from({ length: 8 }, (_, idx) =>
+        toSafeFilename(
+          `${astralLabel.slice(0, 116)} (${idx + 2})`,
+          `node-${idx + 2}`,
+        ),
+      ),
+    ];
+    const allocated = dedupeDisplayLabel(astralLabel, 'node-10', existing);
+    expect(allocated.endsWith(' (10)')).toBe(true);
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(
+        allocated,
+      ),
+    ).toBe(false);
+  });
 });

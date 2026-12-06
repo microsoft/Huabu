@@ -158,7 +158,7 @@ describe('agentCanvasCommandSchema', () => {
     );
   });
 
-  it('accepts revision-guarded content updates', () => {
+  it('accepts revision-guarded content and dataSchema updates and documents expectRev for both', () => {
     expect(
       agentCanvasCommandSchema.safeParse({
         type: 'MERGE_NODE_DATA',
@@ -168,9 +168,20 @@ describe('agentCanvasCommandSchema', () => {
             expectRev: 'rev-1',
             patch: { content: 'Updated' },
           },
+          {
+            nodeId: 'node-2',
+            expectRev: 'rev-2',
+            patch: { dataSchema: null },
+          },
         ],
       }).success,
     ).toBe(true);
+    expect(AGENT_COMMAND_SCHEMAS.MERGE_NODE_DATA.description).toContain(
+      'dataSchema',
+    );
+    expect(AGENT_COMMAND_SCHEMAS.MERGE_NODE_DATA.description).toContain(
+      'without content or dataSchema is ignored',
+    );
   });
 
   it('requires explicit positions and rejects caller-assigned create ids', () => {

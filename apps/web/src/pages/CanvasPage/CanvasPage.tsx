@@ -15,6 +15,7 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import {
   activateNodeTarget,
   isLocateOnlyNavigation,
+  openNodePreview,
 } from '@/utils/activateNodeTarget';
 import { fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { readNodeDeepLinkIntent } from '@/utils/nodeDeepLink';
@@ -127,17 +128,14 @@ export default function CanvasPage() {
 
   useLayoutEffect(() => {
     const previous = previousStudioRouteRef.current;
-    if (isStudioRoute && previous !== true) {
-      usePanelStore
-        .getState()
-        .enterStudio({ openSidebar: !isMobileViewport() });
-    } else if (!isStudioRoute && previous === true) {
+    const panel = usePanelStore.getState();
+    if (isStudioRoute && (previous !== true || !panel.isStudio)) {
+      panel.enterStudio({ openSidebar: !isMobileViewport() });
+    } else if (!isStudioRoute && (previous === true || panel.isStudio)) {
       const hasOpenPreviews =
         Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length >
         0;
-      usePanelStore
-        .getState()
-        .exitStudio({ collapseRightIfEmpty: !hasOpenPreviews });
+      panel.exitStudio({ collapseRightIfEmpty: !hasOpenPreviews });
     }
     previousStudioRouteRef.current = isStudioRoute;
   }, [isStudioRoute]);
@@ -276,6 +274,31 @@ export default function CanvasPage() {
         state: remainingState,
       });
     };
+    if (isStudioRoute) {
+      if (previewCanvasId !== canvasId) return;
+      const canvas = useStore.getState();
+      if (canvas.canvasId !== canvasId) return;
+      const nodesById = new Map(canvas.nodes.map((node) => [node.id, node]));
+      const targets = ids.filter((id) => nodesById.has(id));
+      if (targets.length > 0) {
+        canvas.selectNodes(targets, false);
+        useStore.setState({ pendingRevealNodeIds: targets });
+        let anyPreviewOpened = false;
+        for (const targetId of targets) {
+          const targetNode = nodesById.get(targetId);
+          if (targetNode && openNodePreview(targetNode)) {
+            anyPreviewOpened = true;
+          }
+        }
+        usePanelStore
+          .getState()
+          .requestLayerLocate(targets[0], { open: !anyPreviewOpened });
+      } else {
+        toast(t('canvasPage.nodeTargetUnavailable'), { tone: 'warning' });
+      }
+      consumeIntent();
+      return;
+    }
     if (isPreviewFullscreen) {
       consumeIntent();
       return;
@@ -300,8 +323,10 @@ export default function CanvasPage() {
     canvasId,
     isLoading,
     isPreviewFullscreen,
+    isStudioRoute,
     location,
     navigate,
+    previewCanvasId,
     rfInstance,
     storeCanvasId,
     t,

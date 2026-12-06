@@ -32,6 +32,10 @@ import { useBrowserPdfBlobUrl } from '@/components/Nodes/pdf/browserPdfViewer';
 import useCanvasStore from '@/store/canvasStore';
 import * as canvasModule from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
   openFileReference,
@@ -230,6 +234,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  useDataPreviewDraftStore.getState().reset();
   useCanvasStore.setState({
     nodes: [],
     canvasId: '',
@@ -1504,6 +1509,62 @@ describe('tab batch close menu', () => {
     expect(store().workspace.tabs).toEqual({});
     expect(store().workspace.groups).toHaveLength(1);
     expect(onCollapse).toHaveBeenCalledOnce();
+  });
+
+  it('prompts before closing a tab or batch containing a dirty Data Node draft', async () => {
+    const dataTab = openNode('data-1');
+    const noteTab = openNode('note-1');
+    const draftKey = dataPreviewDraftKey(CANVAS_ID, 'data-1')!;
+    useDataPreviewDraftStore.getState().setSession(draftKey, {
+      draftText: '{"dirty":true}',
+      baselineText: '{"dirty":false}',
+      baseRev: 'rev-1',
+      activeSchema: null,
+      saveError: null,
+      conflict: null,
+    });
+
+    render([
+      canvasNode('data-1', 'Config Data', 'data'),
+      canvasNode('note-1', 'Notes', 'note'),
+    ]);
+
+    // Closing via batch menu "Close other tabs" on noteTab intercepts because data-1 is dirty
+    await openMenu(noteTab);
+    await act(async () => menuItem('Close other tabs')?.click());
+
+    // Tab was NOT closed yet; dirty dataTab was activated and discard modal appeared
+    expect(store().workspace.tabs[dataTab]).toBeDefined();
+    expect(store().workspace.groups[0].activeTabId).toBe(dataTab);
+    const keepBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="preview-workspace-keep-editing"]',
+    );
+    expect(keepBtn).not.toBeNull();
+    await act(async () => keepBtn?.click());
+    expect(
+      document.querySelector('[data-testid="preview-workspace-keep-editing"]'),
+    ).toBeNull();
+    expect(
+      useDataPreviewDraftStore.getState().sessions[draftKey],
+    ).toBeDefined();
+
+    // Direct tab close button also prompts, and confirming Discard clears draft & closes tab
+    const closeDataBtn = container?.querySelector<HTMLButtonElement>(
+      `[data-preview-tab-id="${dataTab}"] button[aria-label^="Close "]`,
+    );
+    expect(closeDataBtn).not.toBeNull();
+    await act(async () => closeDataBtn?.click());
+
+    const discardBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="preview-workspace-discard-changes"]',
+    );
+    expect(discardBtn).not.toBeNull();
+    await act(async () => discardBtn?.click());
+
+    expect(store().workspace.tabs[dataTab]).toBeUndefined();
+    expect(
+      useDataPreviewDraftStore.getState().sessions[draftKey],
+    ).toBeUndefined();
   });
 });
 

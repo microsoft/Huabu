@@ -38,6 +38,9 @@ vi.mock('@/hooks/useElectron', () => ({
 
 import '@/i18n';
 import { CanvasConflictError } from '@/api/canvas';
+import { useDataPreviewDraftStore } from '@/store/dataPreviewDraftStore';
+import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import { DataPreview } from './DataPreview';
 
@@ -81,6 +84,11 @@ describe('DataPreview', () => {
       dataSchema: testSchema,
       contentMissing: false,
     });
+    useDataPreviewDraftStore.getState().reset();
+    usePreviewWorkspaceStore.setState({
+      canvasId: 'canvas-1',
+      workspace: createEmptyWorkspace('g1'),
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -89,6 +97,7 @@ describe('DataPreview', () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    useDataPreviewDraftStore.getState().reset();
   });
 
   it('opens in Read-Only mode by default and hides Edit for read-only viewers', async () => {
@@ -354,5 +363,84 @@ describe('DataPreview', () => {
         expectRev: 'rev-remote-9',
       },
     );
+  });
+
+  it('retains unsaved drafts across unmount/remount, promotes transient tabs on edit, and guards beforeunload while unmounted', async () => {
+    const tabId = usePreviewWorkspaceStore
+      .getState()
+      .openPreviewTarget(
+        { kind: 'node', canvasId: 'canvas-1', nodeId: 'node-data-1' },
+        { transient: true },
+      );
+    expect(
+      usePreviewWorkspaceStore.getState().workspace.tabs[tabId].transient,
+    ).toBe(true);
+
+    await act(async () => {
+      root.render(
+        <DataPreview
+          id="node-data-1"
+          data={{
+            label: 'Tracker Config',
+            content: '{"repo":"microsoft/Huabu","confirmedByUser":true}',
+            dataSchema: testSchema,
+          }}
+        />,
+      );
+    });
+
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="data-preview-edit"]',
+        ) as HTMLButtonElement
+      ).click();
+      await Promise.resolve();
+    });
+
+    // Entering edit promotes a transient tab so browsing another node does not replace it
+    expect(
+      usePreviewWorkspaceStore.getState().workspace.tabs[tabId].transient,
+    ).toBe(false);
+
+    const editor = container.querySelector(
+      '[data-testid="data-preview-editor"]',
+    ) as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeValue(
+        editor,
+        '{\n  "repo": "microsoft/EvictedDraft",\n  "confirmedByUser": false\n}',
+      );
+    });
+
+    // Simulate PreviewGroup evicting DataPreview when > MAX_RETAINED_PREVIEW_TABS are opened
+    await act(async () => {
+      root.render(null);
+    });
+
+    // beforeunload still warns even while the DataPreview component is unmounted
+    const unloadEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(unloadEvent);
+    expect(unloadEvent.defaultPrevented).toBe(true);
+
+    // Remounting restores edit mode and the exact unsaved draft
+    await act(async () => {
+      root.render(
+        <DataPreview
+          id="node-data-1"
+          data={{
+            label: 'Tracker Config',
+            content: '{"repo":"microsoft/Huabu","confirmedByUser":true}',
+            dataSchema: testSchema,
+          }}
+        />,
+      );
+    });
+
+    const restoredEditor = container.querySelector(
+      '[data-testid="data-preview-editor"]',
+    ) as HTMLTextAreaElement | null;
+    expect(restoredEditor).not.toBeNull();
+    expect(restoredEditor?.value).toContain('microsoft/EvictedDraft');
   });
 });
