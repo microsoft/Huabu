@@ -46,6 +46,36 @@ export function dedupeName(base: string, existing: Iterable<string>): string {
   return `${base} (${i})`;
 }
 
+/**
+ * Allocate a collision-free display label under {@link toSafeFilename} /
+ * {@link normalizeForCompare} rules, preserving the original display text and
+ * trimming the stem if ` (N)` would otherwise be truncated at
+ * {@link MAX_FILENAME_LENGTH}.
+ */
+export function dedupeDisplayLabel(
+  label: string,
+  fallbackId: string,
+  existingSafeNames: Iterable<string>,
+): string {
+  const taken = new Set<string>();
+  for (const name of existingSafeNames) taken.add(normalizeForCompare(name));
+  const baseSafe = toSafeFilename(label, fallbackId);
+  if (!taken.has(normalizeForCompare(baseSafe))) return label;
+  let i = 2;
+  for (;;) {
+    const suffix = ` (${i})`;
+    const maxStem = Math.max(1, MAX_FILENAME_LENGTH - suffix.length);
+    const stem =
+      label.length > maxStem || baseSafe.length > maxStem
+        ? label.slice(0, maxStem).trimEnd()
+        : label;
+    const candidate = `${stem}${suffix}`;
+    if (!taken.has(normalizeForCompare(toSafeFilename(candidate, fallbackId))))
+      return candidate;
+    i += 1;
+  }
+}
+
 /** Like {@link dedupeName} but preserves the file extension. */
 export function dedupeArtifactFilename(
   filename: string,

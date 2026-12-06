@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import {
+  createId,
   interactiveViewDefinitionV1Schema,
   interactiveViewJsonRevision,
   interactiveViewRevision,
@@ -14,6 +15,7 @@ import {
   validateInteractiveViewState,
   VIEW_ACTION_METADATA,
   type CanvasCommand,
+  type CanvasEdgeId,
   type CanvasNodeId,
   type CanvasNodeType,
   type ChatHistoryItem,
@@ -27,7 +29,9 @@ import {
   type ReplaceInteractiveViewDataNodeResponse,
 } from '@huabu/shared';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
+import { normalizeConversationTitle } from '@huabu/shared/conversation-title';
 
+import { dedupeDisplayLabel, toSafeFilename } from '../../utils/naming.js';
 import { agenetes, INTERNAL_DRIVER_KIND } from '../agent/agenetes/drivers.js';
 import { createInteractiveViewSubmission } from '../agent/agenetes/handle.js';
 import {
@@ -52,12 +56,15 @@ import {
 } from '../agent/selectable-agent-profile.js';
 import {
   executeOnServer,
+  executeOnServerAlreadyLocked,
   type InteractiveViewConflict,
 } from '../canvas/canvas-executor.js';
 import { publishCanvasUpdate } from '../canvas/canvas-sync.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
+import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { getStructuredStore, space, updateNode } from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
+import { acquireWorkspaceOperationLease } from '../workspace.js';
 
 import type { NodeContent } from '../storage/index.js';
 import type { FastifyBaseLogger } from 'fastify';
@@ -1442,58 +1449,97 @@ export class InteractiveViewService {
           throw error;
         }
 
-        const postCreateCommands: CanvasCommand[] = [];
-        if (parsed.data.parentId) {
-          postCreateCommands.push({
-            type: 'SET_NODE_PARENT',
-            nodeIds: [created.nodeId],
-            parentId: parsed.data.parentId as CanvasNodeId,
-          });
-          if (parsed.data.position) {
-            postCreateCommands.push({
-              type: 'SET_NODE_GEOMETRY',
-              items: [
-                {
-                  nodeId: created.nodeId,
-                  position: parsed.data.position,
-                },
-              ],
-            });
-          }
-        }
-        if (parsed.data.label) {
-          postCreateCommands.push({
-            type: 'MERGE_NODE_DATA',
-            patches: [
-              {
-                nodeId: created.nodeId,
-                patch: {
-                  label: parsed.data.label,
-                  labelSource: 'agent',
-                },
-              },
-            ],
-          });
-        }
-        if (
+        const normalizedLabel = parsed.data.label
+          ? (normalizeConversationTitle(parsed.data.label) ??
+            parsed.data.label.trim())
+          : null;
+        const uniqueConnectSources =
           parsed.data.connectFromNodeIds &&
           parsed.data.connectFromNodeIds.length > 0
+            ? [...new Set(parsed.data.connectFromNodeIds)]
+            : [];
+        if (
+          parsed.data.parentId ||
+          normalizedLabel ||
+          uniqueConnectSources.length > 0
         ) {
-          const uniqueSources = [...new Set(parsed.data.connectFromNodeIds)];
-          postCreateCommands.push({
-            type: 'CONNECT_NODES',
-            edges: uniqueSources.map((sourceId) => ({
-              source: sourceId as CanvasNodeId,
-              target: created.nodeId,
-            })),
-          });
-        }
-        if (postCreateCommands.length > 0) {
-          await executeOnServer({
-            canvasId,
-            commands: postCreateCommands,
-            originator: { source: 'ui' },
-          });
+          const lease = acquireWorkspaceOperationLease();
+          try {
+            await withCanvasMutex(canvasId, async () => {
+              const postCreateCommands: CanvasCommand[] = [];
+              if (parsed.data.parentId) {
+                postCreateCommands.push({
+                  type: 'SET_NODE_PARENT',
+                  nodeIds: [created.nodeId],
+                  parentId: parsed.data.parentId as CanvasNodeId,
+                });
+                if (parsed.data.position) {
+                  postCreateCommands.push({
+                    type: 'SET_NODE_GEOMETRY',
+                    items: [
+                      {
+                        nodeId: created.nodeId,
+                        position: parsed.data.position,
+                      },
+                    ],
+                  });
+                }
+              }
+              if (normalizedLabel) {
+                const records = await space(canvasId).nodes.list();
+                const taken = [...records]
+                  .filter(([id]) => id !== created.nodeId)
+                  .map(([id, snapshot]) => {
+                    const existingLabel =
+                      typeof snapshot.record.label === 'string' &&
+                      snapshot.record.label.trim().length > 0
+                        ? snapshot.record.label
+                        : null;
+                    return toSafeFilename(existingLabel, id);
+                  });
+                const resolvedLabel = dedupeDisplayLabel(
+                  normalizedLabel,
+                  created.nodeId,
+                  taken,
+                );
+                postCreateCommands.push({
+                  type: 'MERGE_NODE_DATA',
+                  patches: [
+                    {
+                      nodeId: created.nodeId,
+                      patch: {
+                        label: resolvedLabel,
+                        labelSource: 'user',
+                      },
+                    },
+                  ],
+                });
+              }
+              if (uniqueConnectSources.length > 0) {
+                postCreateCommands.push({
+                  type: 'CONNECT_NODES',
+                  edges: uniqueConnectSources.map((sourceId) => ({
+                    id: createId('edge') as CanvasEdgeId,
+                    source: sourceId as CanvasNodeId,
+                    target: created.nodeId,
+                  })),
+                });
+              }
+              await executeOnServerAlreadyLocked({
+                canvasId,
+                commands: postCreateCommands,
+                originator: { source: 'ui' },
+              });
+            });
+          } finally {
+            lease.release();
+          }
+          if (normalizedLabel) {
+            publishCanvasUpdate(canvasId, {
+              type: 'invalidate',
+              data: { conversationTitleThreadId: created.threadId },
+            });
+          }
         }
 
         if (shouldStart && parsed.data.prompt) {
