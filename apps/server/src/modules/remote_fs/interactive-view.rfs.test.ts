@@ -858,6 +858,12 @@ describe('Interactive View RFS resources & /invoke gateway', () => {
       expect(createdAgent.result.nodeId).toMatch(/^node-/);
       expect(createdAgent.result.threadId).toMatch(/^thread-/);
       expect(createdAgent.mutatedNodeIds).toEqual([createdAgent.result.nodeId]);
+      expect(
+        getCanvasStore('c1').readNode(createdAgent.result.nodeId),
+      ).toMatchObject({
+        label: 'Spawned Assistant',
+        labelSource: 'user',
+      });
       expect(getCanvasStore('c1').read()?.state.edges).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -866,6 +872,49 @@ describe('Interactive View RFS resources & /invoke gateway', () => {
           }),
         ]),
       );
+
+      // Duplicate explicit labels allocate " (2)" with labelSource: 'user', and block Agent self-retitling
+      const secondAgentRes = await app.inject({
+        method: 'POST',
+        url: `/interactive-views/c1/${panelNodeId}/invoke`,
+        payload: {
+          actionId: 'create-agent',
+          input: {
+            profileId: 'huabu',
+            label: 'Spawned Assistant',
+            position: { x: 640, y: 560 },
+          },
+        },
+      });
+      expect(secondAgentRes.statusCode).toBe(200);
+      const secondAgent = secondAgentRes.json<{
+        result: { nodeId: string; threadId: string };
+      }>();
+      expect(
+        getCanvasStore('c1').readNode(secondAgent.result.nodeId),
+      ).toMatchObject({
+        label: 'Spawned Assistant (2)',
+        labelSource: 'user',
+      });
+
+      const retitleRes = await app.inject({
+        method: 'PUT',
+        url: `/rfs/c1/agent/${secondAgent.result.threadId}/title`,
+        headers: {
+          authorization: 'Bearer test-token',
+          'x-huabu-host-thread-id': secondAgent.result.threadId,
+        },
+        payload: { title: 'Topic Drift Title' },
+      });
+      expect(retitleRes.statusCode).toBe(200);
+      expect(retitleRes.json()).toMatchObject({
+        updated: false,
+        reason: 'user_title_protected',
+        title: 'Spawned Assistant (2)',
+      });
+      expect(
+        getCanvasStore('c1').readNode(secondAgent.result.nodeId)?.label,
+      ).toBe('Spawned Assistant (2)');
     } finally {
       await app.close();
     }

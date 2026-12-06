@@ -817,9 +817,10 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
   });
   expect(firstCreated.nodeId).toBeTruthy();
   expect(firstCreated.threadId).toBeTruthy();
-  expect(store().readNode(firstCreated.nodeId).label).toBe(
-    'Issue Tracker Coordinator',
-  );
+  expect(store().readNode(firstCreated.nodeId)).toMatchObject({
+    label: 'Issue Tracker Coordinator',
+    labelSource: 'user',
+  });
   expect(
     store()
       .read()
@@ -873,12 +874,37 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
     },
   });
   expect(secondCreated.nodeId).not.toBe(firstCreated.nodeId);
+  expect(store().readNode(secondCreated.nodeId)).toMatchObject({
+    label: 'Issue Tracker Coordinator (2)',
+    labelSource: 'user',
+  });
   expect(
     store()
       .read()
       .state.nodes.find((node) => node.id === secondCreated.nodeId).data
       .agentLaunchOverrides,
   ).toEqual({ workingDirPath: '/projects/second-repo' });
+
+  // Coordinator Agent self-retitling on topic drift must not overwrite user-created Coordinator titles
+  const selfRetitle = await app.inject({
+    method: 'PUT',
+    url: `/rfs/c1/agent/${secondCreated.threadId}/title`,
+    headers: {
+      authorization: 'Bearer fixture-only',
+      'content-type': 'application/json',
+      'x-huabu-host-thread-id': secondCreated.threadId,
+    },
+    payload: JSON.stringify({ title: 'Frame 与节点标题语义缩放评估' }),
+  });
+  expect(selfRetitle.statusCode).toBe(200);
+  expect(selfRetitle.json()).toMatchObject({
+    updated: false,
+    reason: 'user_title_protected',
+    title: 'Issue Tracker Coordinator (2)',
+  });
+  expect(store().readNode(secondCreated.nodeId).label).toBe(
+    'Issue Tracker Coordinator (2)',
+  );
 
   // Preview via CLI installer also recognizes the form-configured Space as ready
   const preview = await install(options());

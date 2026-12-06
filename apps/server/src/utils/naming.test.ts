@@ -5,7 +5,12 @@ import { performance } from 'node:perf_hooks';
 
 import { describe, expect, it } from 'vitest';
 
-import { toSafeFilename } from './naming.js';
+import {
+  dedupeDisplayLabel,
+  MAX_FILENAME_LENGTH,
+  normalizeForCompare,
+  toSafeFilename,
+} from './naming.js';
 
 describe('toSafeFilename boundary cleanup', () => {
   it.each([
@@ -32,4 +37,21 @@ describe('toSafeFilename boundary cleanup', () => {
       expect(elapsed).toBeLessThan(1_000);
     },
   );
+});
+
+describe('dedupeDisplayLabel', () => {
+  it('preserves display punctuation while deduplicating by safe filename', () => {
+    expect(
+      dedupeDisplayLabel('Ops: Coordinator', 'node-2', ['Ops_ Coordinator']),
+    ).toBe('Ops: Coordinator (2)');
+  });
+
+  it('trims near-limit stems so the (N) suffix survives MAX_FILENAME_LENGTH', () => {
+    const longLabel = 'x'.repeat(MAX_FILENAME_LENGTH);
+    const allocated = dedupeDisplayLabel(longLabel, 'node-2', [longLabel]);
+    expect(allocated.endsWith(' (2)')).toBe(true);
+    expect(normalizeForCompare(toSafeFilename(allocated, 'node-2'))).not.toBe(
+      normalizeForCompare(toSafeFilename(longLabel, 'node-1')),
+    );
+  });
 });
