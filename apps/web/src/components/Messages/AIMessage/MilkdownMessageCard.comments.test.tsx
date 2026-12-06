@@ -414,7 +414,24 @@ it('cancels an unwritten comment without changing the draft', async () => {
       conversationView: null,
     };
 
-    await render(true, false, { chatSession: explicitSession as never, mode: 'operate' as never });
+    await act(async () => {
+      root.render(
+        <ChatSessionProvider value={providerSession as never}>
+          <MilkdownMessageCard
+            content="Answer"
+            threadId="thread"
+            messageId="message"
+            enableComments={true}
+            chatSession={explicitSession as never}
+            mode={'operate' as never}
+          />
+        </ChatSessionProvider>
+      );
+    });
+
+    act(() => {
+      preview.select?.(selection);
+    });
 
     act(() => {
       button('Comment on selection').click();
@@ -470,7 +487,22 @@ it('cancels an unwritten comment without changing the draft', async () => {
       conversationView: null,
     };
 
-    await render();
+    await act(async () => {
+      root.render(
+        <ChatSessionProvider value={providerSession as never}>
+          <MilkdownMessageCard
+            content="Answer"
+            threadId="thread"
+            messageId="message"
+            enableComments={true}
+          />
+        </ChatSessionProvider>
+      );
+    });
+
+    act(() => {
+      preview.select?.(selection);
+    });
 
     act(() => {
       button('Comment on selection').click();
@@ -499,6 +531,6 @@ it('cancels an unwritten comment without changing the draft', async () => {
 
     expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
     const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string }; mode?: string } | undefined;
-    expect(callArg?.session).toMatchObject({ threadId: 'thread' });
+    expect(callArg?.session).toMatchObject({ id: 'provider-fallback-session', owner: 'provider-fallback-owner' });
     expect(callArg?.mode).toBe('plan');
   });
