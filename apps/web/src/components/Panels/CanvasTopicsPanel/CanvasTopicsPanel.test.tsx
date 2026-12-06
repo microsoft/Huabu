@@ -10,18 +10,28 @@ import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { CanvasTopicsPanel } from './index';
 
+import type { WorkspaceActiveAgentSpace } from '@huabu/shared';
 import type { Edge, Node } from '@xyflow/react';
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  remoteSpaces: [] as WorkspaceActiveAgentSpace[],
+}));
 
 vi.mock('@/components/Common/Loading', () => ({
   Loading: () => <div role="status" />,
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }));
+vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
+vi.mock('./useWorkspaceActiveAgents', () => ({
+  useWorkspaceActiveAgents: () => mocks.remoteSpaces,
+}));
 vi.mock('@/components/Panels/CanvasLayerPanel/LayerNodeIcon', () => ({
-  LayerNodeIcon: ({ type }: { type: string }) => (
-    <span data-testid={`icon-${type}`} />
+  LayerNodeIcon: ({ node }: { node: { type?: string } }) => (
+    <span data-testid={`icon-${node.type ?? 'unknown'}`} />
   ),
 }));
 vi.mock('@/components/Panels/CanvasLayerPanel/CanvasSearchInput', () => ({
@@ -40,9 +50,16 @@ describe('CanvasTopicsPanel', () => {
   let root: Root | null = null;
 
   beforeEach(() => {
+    mocks.navigate.mockReset();
+    mocks.remoteSpaces = [];
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      worldCanvasId: 'world-1',
+      spaceTitles: {},
+    });
     usePreviewWorkspaceStore.setState({
       canvasId: 'space-1',
       workspace: createEmptyWorkspace(),
@@ -148,5 +165,177 @@ describe('CanvasTopicsPanel', () => {
         value: previousInnerWidth,
       });
     }
+  });
+
+  it('keeps an unread Topic cluster latched in place while its Preview tab stays active, then re-sorts when switching away', () => {
+    const baseNodes: Node[] = [
+      // Lower z-order cluster, but unread -> sorts first!
+      {
+        id: 'frame-unread',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Unread Topic' },
+      },
+      {
+        id: 'node-q-unread',
+        type: 'question',
+        parentId: 'frame-unread',
+        position: { x: 20, y: 20 },
+        data: {
+          label: 'Unread Agent',
+          threadId: 'thread-unread',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 100,
+        },
+      },
+      // Higher z-order cluster, already viewed -> sorts second
+      {
+        id: 'frame-idle',
+        type: 'frame',
+        position: { x: 400, y: 0 },
+        data: { label: 'Idle Topic' },
+      },
+      {
+        id: 'node-n-idle',
+        type: 'note',
+        parentId: 'frame-idle',
+        position: { x: 420, y: 20 },
+        data: { label: 'Idle Note', content: 'Hello', lastActivityAt: 500 },
+      },
+    ];
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: baseNodes,
+      edges: [],
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const sectionIds = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-section-topic:"]',
+        ) ?? [],
+      ).map((el) => el.dataset.testid);
+
+    expect(sectionIds()).toEqual([
+      'topic-section-topic:frame-unread',
+      'topic-section-topic:frame-idle',
+    ]);
+
+    // Click 'Unread Agent' -> opens Preview tab; server/store flips viewed: true.
+    const unreadRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-q-unread"]',
+    );
+    act(() => {
+      unreadRow?.click();
+      useCanvasStore.setState({
+        nodes: baseNodes.map((n) =>
+          n.id === 'node-q-unread'
+            ? { ...n, data: { ...n.data, viewed: true } }
+            : n,
+        ),
+      });
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    // While 'node-q-unread' remains the active Preview tab, 'Unread Topic' stays latched on top!
+    expect(sectionIds()).toEqual([
+      'topic-section-topic:frame-unread',
+      'topic-section-topic:frame-idle',
+    ]);
+
+    // Switch active Preview tab to 'Idle Note' -> latch releases and 'Idle Topic' (newer activity / z-order) moves to top!
+    const idleRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-n-idle"]',
+    );
+    act(() => {
+      idleRow?.click();
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(sectionIds()).toEqual([
+      'topic-section-topic:frame-idle',
+      'topic-section-topic:frame-unread',
+    ]);
+  });
+
+  it('renders Other Spaces at the top when remote Spaces have active Agents, opens cross-Space Preview on click, and jumps to Space via action button', () => {
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-2',
+        title: 'API Refactor',
+        updatedAt: 1000,
+        agents: [
+          {
+            nodeId: 'remote-q1',
+            threadId: 'remote-t1',
+            title: '🟣 #526 · Space move warning',
+            status: 'approval',
+            lastActivityAt: 950,
+          },
+        ],
+      },
+    ];
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [],
+      edges: [],
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const otherSection = container?.querySelector(
+      '[data-testid="topic-section-other-spaces"]',
+    );
+    expect(otherSection).not.toBeNull();
+    expect(otherSection?.textContent).toContain('Other Spaces (1)');
+    expect(otherSection?.textContent).toContain('🟣 #526 · Space move warning');
+    expect(otherSection?.textContent).toContain('API Refactor');
+
+    const remoteRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-remote-agent-space-2-remote-q1"]',
+    );
+    act(() => {
+      remoteRow?.click();
+    });
+
+    const openTabs = Object.values(
+      usePreviewWorkspaceStore.getState().workspace.tabs,
+    );
+    expect(openTabs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          target: {
+            kind: 'conversation',
+            canvasId: 'space-2',
+            nodeId: 'remote-q1',
+            threadId: 'remote-t1',
+          },
+        }),
+      ]),
+    );
+
+    const openSpaceBtn = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-open-space-space-2-remote-q1"]',
+    );
+    act(() => {
+      openSpaceBtn?.click();
+    });
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/(canvas|studio)\/space-2$/),
+      expect.objectContaining({
+        state: { returnToSpace: 'space-1', workspaceId: 'ws-1' },
+      }),
+    );
   });
 });

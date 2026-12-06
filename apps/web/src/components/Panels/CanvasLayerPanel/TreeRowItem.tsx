@@ -43,6 +43,7 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   isDragging?: boolean;
   isDragActive?: boolean;
   missingFileLabel?: string;
+  trailing?: ReactNode;
 
   // Frame/Group specific
   isCollapsible?: boolean;
@@ -120,6 +121,7 @@ export const TreeRowItem = React.memo(
     isDragging,
     isDragActive = false,
     missingFileLabel,
+    trailing,
     isCollapsible = false,
     isCollapsed = false,
     onToggleCollapse,
@@ -344,6 +346,7 @@ export const TreeRowItem = React.memo(
 
           {/* Action buttons on the right */}
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {trailing}
             {missingFileLabel && (
               <Tooltip content={missingFileLabel}>
                 <span

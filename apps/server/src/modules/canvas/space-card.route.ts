@@ -8,18 +8,45 @@ import {
   renameSpaceBodySchema,
   spaceCardAgentSchema,
   spaceCardQuerySchema,
+  TOPIC_ATTENTION_PRIORITY,
+  workspaceActiveAgentsQuerySchema,
 } from '@huabu/shared';
 
 import { publishCanvasUpdate } from './canvas-sync.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
 import { canReadSpace, getSpaceAccess } from '../security/space-access.js';
-import { getStructuredStore, space } from '../storage/index.js';
+import {
+  getStructuredStore,
+  isWorldCanvasId,
+  space,
+} from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
-import type { SpaceAgentActivity, SpaceCardSnapshot } from '@huabu/shared';
+import type {
+  SpaceAgentActivity,
+  SpaceCardSnapshot,
+  TopicAttentionStatus,
+  WorkspaceActiveAgentSpace,
+} from '@huabu/shared';
 import type { FastifyInstance } from 'fastify';
+
+const MAX_RECENT_WORKSPACE_SPACES = 50;
+
+function activeAgentPriority(
+  status: SpaceAgentActivity[number]['status'],
+): number {
+  if (
+    status === 'approval' ||
+    status === 'error' ||
+    status === 'unread' ||
+    status === 'running'
+  ) {
+    return TOPIC_ATTENTION_PRIORITY[status as TopicAttentionStatus];
+  }
+  return 0;
+}
 
 export function summarizeSpaceAgents(
   nodes: readonly unknown[],
@@ -48,7 +75,11 @@ export function summarizeSpaceAgents(
     seen.add(data.threadId);
     let status: SpaceAgentActivity[number]['status'] = 'idle';
     if (isActive(data.threadId)) {
-      status = needsApproval(data.threadId) ? 'approval' : 'running';
+      status =
+        needsApproval(data.threadId) ||
+        ('awaitingApproval' in data && data.awaitingApproval === true)
+          ? 'approval'
+          : 'running';
     } else if ('status' in data) {
       if (data.status === 'running') status = 'unknown';
       else if ('viewed' in data && data.viewed === false) {
@@ -69,6 +100,134 @@ export function summarizeSpaceAgents(
 }
 
 export function registerSpaceCardRoutes(app: FastifyInstance): void {
+  app.get('/active-agents', async (request, reply) => {
+    const parsed = workspaceActiveAgentsQuerySchema.safeParse(request.query);
+    if (!parsed.success)
+      return reply
+        .code(400)
+        .send({ message: 'Invalid workspace active agents query' });
+    reply.header('Cache-Control', 'no-store');
+    const { excludeCanvasId } = parsed.data;
+    const lease = acquireWorkspaceOperationLease();
+    try {
+      const summaries = await getStructuredStore().spaces().list();
+      const activeIds = agentThreadService.activeCanvasIds();
+      const sortedSummaries = summaries
+        .filter(
+          (summary) =>
+            summary.canvasId !== excludeCanvasId &&
+            !isWorldCanvasId(summary.canvasId),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const summaryCanvasIds = new Set(
+        sortedSummaries.map((summary) => summary.canvasId),
+      );
+
+      const candidateIds = new Set<string>();
+      for (const id of activeIds) {
+        if (
+          id !== excludeCanvasId &&
+          !isWorldCanvasId(id) &&
+          summaryCanvasIds.has(id)
+        ) {
+          candidateIds.add(id);
+        }
+      }
+      for (const summary of sortedSummaries) {
+        if (candidateIds.size >= MAX_RECENT_WORKSPACE_SPACES + activeIds.size) {
+          break;
+        }
+        candidateIds.add(summary.canvasId);
+      }
+
+      const evaluated = await Promise.all(
+        [...candidateIds].map(
+          async (
+            canvasId,
+          ): Promise<{
+            entry: WorkspaceActiveAgentSpace;
+            maxPriority: number;
+            maxActivityAt: number;
+          } | null> => {
+            try {
+              if (!(await canReadSpace(request, canvasId))) return null;
+              const access = await getSpaceAccess(request, canvasId);
+              if (!access.write) return null;
+
+              const handle = space(canvasId);
+              const record = await handle.read();
+              if (!record) return null;
+
+              const namespace = canvasAcpNamespace(canvasId);
+              const allAgents = summarizeSpaceAgents(
+                record.state.nodes,
+                (threadId) => agentThreadService.isActive(threadId, canvasId),
+                (threadId) =>
+                  acpSessionRegistry.hasPendingPermissions(threadId, namespace),
+              );
+              const notable = allAgents.filter(
+                (agent) => activeAgentPriority(agent.status) > 0,
+              );
+              if (notable.length === 0) return null;
+
+              const labels = await handle.nodes.readMany(
+                notable.map((agent) => agent.nodeId),
+              );
+              for (const agent of notable) {
+                agent.title = labels.get(agent.nodeId)?.record.label ?? null;
+              }
+              notable.sort((a, b) => {
+                const prioDiff =
+                  activeAgentPriority(b.status) - activeAgentPriority(a.status);
+                if (prioDiff !== 0) return prioDiff;
+                return (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
+              });
+
+              const maxPriority = activeAgentPriority(notable[0].status);
+              const maxActivityAt = notable.reduce(
+                (max, agent) => Math.max(max, agent.lastActivityAt ?? 0),
+                0,
+              );
+              return {
+                entry: {
+                  canvasId,
+                  title: record.title,
+                  updatedAt: record.updatedAt,
+                  agents: notable,
+                },
+                maxPriority,
+                maxActivityAt,
+              };
+            } catch (error) {
+              request.log.error(
+                { err: error, canvasId },
+                'Workspace active agent scan failed for Space',
+              );
+              return null;
+            }
+          },
+        ),
+      );
+
+      const spaces = evaluated
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .sort((a, b) => {
+          if (b.maxPriority !== a.maxPriority) {
+            return b.maxPriority - a.maxPriority;
+          }
+          if (b.maxActivityAt !== a.maxActivityAt) {
+            return b.maxActivityAt - a.maxActivityAt;
+          }
+          return b.entry.updatedAt - a.entry.updatedAt;
+        })
+        .map((item) => item.entry);
+
+      return reply.send({ spaces });
+    } finally {
+      lease.release();
+    }
+  });
+
   app.post('/cards/query', async (request, reply) => {
     const parsed = spaceCardQuerySchema.safeParse(request.body);
     if (!parsed.success)
