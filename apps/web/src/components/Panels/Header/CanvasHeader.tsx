@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import { PanelLeft, PanelLeftClose } from 'lucide-react';
+import { AppWindow, LayoutGrid, PanelLeft, PanelLeftClose } from 'lucide-react';
 import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,6 +14,8 @@ import {
 import { AppMenu } from './AppMenu.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { Button } from '../../Common/Button';
+
+import type { SpaceView } from '@/utils/spaceRoute';
 
 interface CanvasHeaderProps {
   children?: React.ReactNode;
@@ -34,6 +36,10 @@ interface CanvasHeaderProps {
    */
   compact?: boolean;
   vertical?: boolean;
+  /** Full-width mobile top bar used by Studio on `< 768px` viewports. */
+  mobileBar?: boolean;
+  spaceView?: SpaceView;
+  onSwitchSpaceView?: (view: SpaceView) => void;
 }
 
 /**
@@ -47,14 +53,20 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
   onToggle,
   compact = false,
   vertical = false,
+  mobileBar = false,
+  spaceView,
+  onSwitchSpaceView,
 }) => {
   const { t } = useTranslation();
   const headerRef = useRef<HTMLElement>(null);
   const widthBoundaryRef = useRef<HTMLSpanElement>(null);
-  // The desktop title bar (`WindowChrome`) shows a Home button for
-  // back-to-list navigation; here the logo hosts the workspace-level
-  // `AppMenu` (new / import canvas, switch workspace, settings, …), so
-  // the two affordances no longer duplicate each other.
+  const nextSpaceView: SpaceView | undefined =
+    spaceView === 'studio'
+      ? 'canvas'
+      : spaceView === 'canvas'
+        ? 'studio'
+        : undefined;
+
   return (
     <header
       ref={headerRef}
@@ -63,10 +75,13 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
         'bg-surface relative flex items-center overflow-hidden',
         vertical
           ? 'border-edge-default h-full w-12 flex-col gap-1 border-r px-2 py-2'
-          : compact
-            ? 'gap-0.5'
-            : 'gap-1',
+          : mobileBar
+            ? 'border-edge-default h-11 w-full gap-1 border-b px-2'
+            : compact
+              ? 'gap-0.5'
+              : 'gap-1',
         !vertical &&
+          !mobileBar &&
           (isCollapsed
             ? 'shadow-bottom h-10 max-w-[min(36rem,calc(100vw-7rem))] rounded-lg border-0 px-2'
             : compact
@@ -75,13 +90,34 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
       )}
     >
       {/* Keep the width budget independent of the currently visible crumbs. */}
-      {isCollapsed && !vertical && (
+      {isCollapsed && !vertical && !mobileBar && (
         <span
           ref={widthBoundaryRef}
           aria-hidden
           className="pointer-events-none invisible absolute h-0 w-screen"
           style={{ maxWidth: 'inherit' }}
         />
+      )}
+      {mobileBar && onToggle && (
+        <Button
+          variant="ghost"
+          iconOnly
+          size="sm"
+          data-testid="mobile-studio-drawer-toggle"
+          className="text-fg-subtle enabled:hover:text-fg-default shrink-0"
+          tooltipWrapperClassName="inline-flex shrink-0"
+          onClick={onToggle}
+          title={isCollapsed ? t('layers.show') : t('layers.collapse')}
+          aria-label={
+            isCollapsed ? t('layers.showPanel') : t('layers.collapsePanel')
+          }
+        >
+          {isCollapsed ? (
+            <PanelLeft className="h-4! w-4!" />
+          ) : (
+            <PanelLeftClose className="h-4! w-4!" />
+          )}
+        </Button>
       )}
       {!vertical && (
         <>
@@ -91,12 +127,22 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
             triggerClassName={compact ? 'h-6 w-6 p-0' : undefined}
           />
 
-          <div className={clsx('min-w-0', isCollapsed ? 'shrink' : 'flex-1')}>
+          <div
+            className={clsx(
+              'min-w-0',
+              isCollapsed && !mobileBar ? 'shrink' : 'flex-1',
+            )}
+          >
             {children ?? (
               <SpaceNavigation
-                widthBoundary={isCollapsed ? widthBoundaryRef : headerRef}
+                widthBoundary={
+                  isCollapsed && !mobileBar ? widthBoundaryRef : headerRef
+                }
               >
-                <CanvasMenu />
+                <CanvasMenu
+                  spaceView={spaceView}
+                  onSwitchSpaceView={onSwitchSpaceView}
+                />
               </SpaceNavigation>
             )}
           </div>
@@ -107,14 +153,38 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
         className={clsx(
           'flex shrink-0 items-center gap-1 empty:hidden',
           vertical ? 'flex-col' : 'ml-1',
-          // The icon is drawn inside its button's padding. Pull the button
-          // out by that much so the icon itself, not its box, meets the right
-          // edge of the panel content below.
-          !vertical && !isCollapsed && '-mr-[5px]',
+          !vertical && !mobileBar && !isCollapsed && '-mr-[5px]',
         )}
       >
         {!vertical && <SpaceReturnButton />}
-        {onToggle && (
+        {onSwitchSpaceView && nextSpaceView && (
+          <Button
+            variant="ghost"
+            iconOnly
+            size={vertical ? 'md' : 'sm'}
+            data-testid="switch-space-view"
+            className="text-fg-subtle enabled:hover:text-fg-default"
+            tooltipWrapperClassName="inline-flex shrink-0"
+            onClick={() => onSwitchSpaceView(nextSpaceView)}
+            title={t(
+              nextSpaceView === 'studio'
+                ? 'studio.switchToStudio'
+                : 'studio.switchToCanvas',
+            )}
+            aria-label={t(
+              nextSpaceView === 'studio'
+                ? 'studio.switchToStudio'
+                : 'studio.switchToCanvas',
+            )}
+          >
+            {nextSpaceView === 'studio' ? (
+              <AppWindow className="h-4! w-4!" />
+            ) : (
+              <LayoutGrid className="h-4! w-4!" />
+            )}
+          </Button>
+        )}
+        {!mobileBar && onToggle && (
           <Button
             variant="ghost"
             iconOnly

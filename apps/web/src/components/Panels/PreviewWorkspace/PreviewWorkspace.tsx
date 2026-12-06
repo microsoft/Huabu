@@ -36,6 +36,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { createId } from '@huabu/shared';
+
 import { TabPointerSensor } from '@/components/Common/TabPointerSensor';
 import { createQuestionNodeAndCompose } from '@/components/Nodes/question/questionCompose';
 import { useConversationTitles } from '@/hooks/useConversationTitles';
@@ -44,7 +46,10 @@ import useCanvasStore, {
   endNodeEditing,
 } from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
-import { openNewChat as createWorkspaceChat } from '@/store/previewWorkspace/actions';
+import {
+  openNewChat as createWorkspaceChat,
+  openPreviewNode,
+} from '@/store/previewWorkspace/actions';
 import {
   messageListViewKey,
   nodePreviewViewKey,
@@ -56,6 +61,7 @@ import {
   type PreviewWorkspaceState,
 } from '@/store/previewWorkspace/store';
 import { pageLifecycle } from '@/utils/pageLifecycle';
+import { useIsMobileViewport } from '@/utils/spaceRoute';
 
 import { PreviewGroup } from './PreviewGroup';
 import { PreviewTabDragOverlay } from './PreviewTab';
@@ -149,14 +155,21 @@ const tabCollisionDetection: CollisionDetection = (args) => {
 export function PreviewWorkspace({
   onCollapse,
   isFullscreen = false,
+  isStudio = false,
   onToggleFullscreen,
+  onSwitchToCanvas,
+  onOpenTopics,
 }: {
   /** Collapses the surface, when the host offers that. */
   onCollapse?: () => void;
   isFullscreen?: boolean;
+  isStudio?: boolean;
   onToggleFullscreen?: () => void;
+  onSwitchToCanvas?: () => void;
+  onOpenTopics?: () => void;
 } = {}) {
   const { t } = useTranslation();
+  const isMobileViewport = useIsMobileViewport();
   const workspace = usePreviewWorkspaceStore(selectWorkspace);
   useEffect(
     () =>
@@ -320,13 +333,54 @@ export function PreviewWorkspace({
       isCurrent: () => selectCanWriteCanvas(useCanvasStore.getState()),
     });
   };
+  const openNewNote = (groupId: string) => {
+    const canvas = useCanvasStore.getState();
+    if (!canvasId || !selectCanWriteCanvas(canvas)) return;
+    const noteId = createId('node');
+    canvas.addNode({
+      id: noteId,
+      nodeType: 'note',
+      data: { content: '', origin: { type: 'user-created' } },
+      selectOnCreate: true,
+    });
+    if (useCanvasStore.getState().nodes.some((node) => node.id === noteId)) {
+      openPreviewNode(noteId, {
+        groupId,
+        transient: false,
+        userInitiated: true,
+      });
+    }
+  };
 
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorDragCleanupRef = useRef<(() => void) | null>(null);
   const [isResizing, setIsResizing] = useState(false);
   const [activeDragTabId, setActiveDragTabId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
-  const isSplit = workspace.groups.length > 1;
+  const singleMobilePane = isMobileViewport && (isStudio || isFullscreen);
+  const renderedGroups = useMemo(() => {
+    if (!singleMobilePane || workspace.groups.length <= 1) {
+      return workspace.groups;
+    }
+    const primary =
+      workspace.groups.find(
+        (candidate) => candidate.id === workspace.activeGroupId,
+      ) ?? workspace.groups[0];
+    const allTabIds = workspace.groups.flatMap((candidate) => candidate.tabIds);
+    const activeTabId =
+      primary.activeTabId ??
+      workspace.groups.find((candidate) => candidate.activeTabId !== null)
+        ?.activeTabId ??
+      null;
+    return [
+      {
+        ...primary,
+        tabIds: allTabIds,
+        activeTabId,
+      },
+    ];
+  }, [singleMobilePane, workspace.activeGroupId, workspace.groups]);
+  const isSplit = renderedGroups.length > 1;
   const sensors = useSensors(
     useSensor(TabPointerSensor, {
       activationConstraint: { distance: 5 },
@@ -450,7 +504,7 @@ export function PreviewWorkspace({
       onDragCancel={clearTabDrag}
     >
       <div ref={containerRef} className="flex h-full w-full overflow-hidden">
-        {workspace.groups.map((group, index) => (
+        {renderedGroups.map((group, index) => (
           <Fragment key={group.id}>
             {index > 0 && (
               /*
@@ -490,7 +544,7 @@ export function PreviewWorkspace({
                 adjacentNodeTarget={
                   isSplit
                     ? (() => {
-                        const otherGroup = workspace.groups[1 - index];
+                        const otherGroup = renderedGroups[1 - index];
                         const otherTarget = otherGroup?.activeTabId
                           ? workspace.tabs[otherGroup.activeTabId]?.target
                           : undefined;
@@ -500,7 +554,9 @@ export function PreviewWorkspace({
                       })()
                     : undefined
                 }
-                isFocused={group.id === workspace.activeGroupId}
+                isFocused={
+                  singleMobilePane || group.id === workspace.activeGroupId
+                }
                 onFocus={() => setActiveGroup(group.id)}
                 onActivate={activateWorkspaceTab}
                 onClose={closeWorkspaceTab}
@@ -510,19 +566,31 @@ export function PreviewWorkspace({
                 onNodeFocusRequestHandled={consumeNodeFocusRequest}
                 chatOpenRequest={chatOpenRequest}
                 onChatOpenRequestHandled={consumeChatOpenRequest}
-                onSplit={splitGroup}
-                onCloseEmptyGroup={() => closeWorkspaceEmptyGroup(group.id)}
+                onSplit={singleMobilePane ? undefined : splitGroup}
+                onCloseEmptyGroup={
+                  singleMobilePane
+                    ? undefined
+                    : () => closeWorkspaceEmptyGroup(group.id)
+                }
                 onNewChat={() => openNewChat(group.id)}
                 onNewAgent={canWrite ? () => openNewAgent(group.id) : undefined}
+                onNewNote={canWrite ? () => openNewNote(group.id) : undefined}
+                onOpenTopics={onOpenTopics}
                 tabDropIndicator={tabDropIndicator}
                 isFullscreen={isFullscreen}
+                isStudio={isStudio}
                 onToggleFullscreen={
-                  index === workspace.groups.length - 1
+                  index === renderedGroups.length - 1
                     ? onToggleFullscreen
                     : undefined
                 }
+                onSwitchToCanvas={
+                  index === renderedGroups.length - 1 && !singleMobilePane
+                    ? onSwitchToCanvas
+                    : undefined
+                }
                 onCollapse={
-                  index === workspace.groups.length - 1 ? onCollapse : undefined
+                  index === renderedGroups.length - 1 ? onCollapse : undefined
                 }
               />
             </div>

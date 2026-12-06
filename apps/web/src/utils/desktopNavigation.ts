@@ -11,13 +11,15 @@ export function desktopNavigation(
   location: { pathname: string; search: string; hash: string; state?: unknown },
 ): DesktopTabNavigation | null {
   if (!context || context.role === 'shell') return null;
-  const match = /^\/canvas\/([^/]+)\/?$/.exec(location.pathname);
+  const match = /^\/(canvas|studio)\/([^/]+)\/?$/.exec(location.pathname);
   if (match) {
-    const canvasId = decodeURIComponent(match[1]);
+    const spaceView = match[1] as 'canvas' | 'studio';
+    const canvasId = decodeURIComponent(match[2]);
     return canvasId === context.canvasId
       ? null
       : {
           canvasId,
+          ...(spaceView === 'studio' ? { spaceView: 'studio' } : {}),
           search: location.search,
           hash: location.hash,
           state: location.state,
@@ -37,5 +39,6 @@ export function desktopNavigation(
 }
 
 export function desktopNavigationPath(target: DesktopTabNavigation): string {
-  return `${target.canvasId ? `/canvas/${encodeURIComponent(target.canvasId)}` : (target.homePath ?? '/spaces')}${target.search ?? ''}${target.hash ?? ''}`;
+  const spacePrefix = target.spaceView === 'studio' ? 'studio' : 'canvas';
+  return `${target.canvasId ? `/${spacePrefix}/${encodeURIComponent(target.canvasId)}` : (target.homePath ?? '/spaces')}${target.search ?? ''}${target.hash ?? ''}`;
 }

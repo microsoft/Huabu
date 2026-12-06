@@ -50,6 +50,7 @@ import {
   useWorkspaceStore,
 } from '../store/workspaceStore';
 import { spaceAncestorIds } from '../utils/spaceHierarchy';
+import { usePreferredSpacePath } from '../utils/spaceRoute';
 
 import type { CanvasSummary } from '@huabu/shared';
 import type { DesktopTabsSnapshot } from '@huabu/shared/desktop-tabs';
@@ -60,6 +61,7 @@ import type { DesktopTabsSnapshot } from '@huabu/shared/desktop-tabs';
  */
 export default function CanvasListPage() {
   const { t, i18n } = useTranslation();
+  const preferredSpacePath = usePreferredSpacePath();
   const { move, busy: moving, canMove } = useSpaceParentMove();
   const [canvases, setCanvases] = useState<CanvasSummary[]>([]);
   const [listedWorkspaceId, setListedWorkspaceId] = useState<string | null>(
@@ -584,7 +586,7 @@ export default function CanvasListPage() {
                   className="group border-edge-default bg-surface hover:border-edge-default relative flex flex-col rounded-xl border p-5 text-left transition-all hover:shadow-md"
                 >
                   <Link
-                    to={`/canvas/${canvas.canvasId}`}
+                    to={preferredSpacePath(canvas.canvasId)}
                     onClick={() =>
                       setSpaceTitle(
                         canvas.canvasId,

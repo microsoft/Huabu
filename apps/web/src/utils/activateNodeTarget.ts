@@ -66,11 +66,11 @@ export function activateNodeTarget(
     // reading — and queue the reveal for when the Canvas is mounted again.
     useCanvasStore.setState({ pendingRevealNodeIds: [node.id] });
   }
-  // Layers mirrors the location: it follows when already showing, and is
-  // opened only when the Canvas cannot show the node itself.
+  // Sidebar mirrors the location: it follows when Layers is showing, and opens
+  // only when the Canvas cannot show the node AND no preview was just opened.
   usePanelStore
     .getState()
-    .requestLayerLocate(node.id, { open: !canvasMounted });
+    .requestLayerLocate(node.id, { open: !canvasMounted && !openPreview });
   return true;
 }
 
@@ -111,7 +111,10 @@ export function openNodeReference(
   const loadedCanvasId = useCanvasStore.getState().canvasId;
   const targetCanvasId = reference.canvasId ?? sourceCanvasId ?? loadedCanvasId;
   if (targetCanvasId === loadedCanvasId) {
-    activateNodeTarget(reference.nodeId, { openPreview: false });
+    // In Studio (Canvas unmounted), open the target in Preview so following an
+    // in-document `#node-...` link surfaces the referenced node directly.
+    const inFullscreenPreview = usePanelStore.getState().isPreviewFullscreen;
+    activateNodeTarget(reference.nodeId, { openPreview: inFullscreenPreview });
     return true;
   }
   const url = new URL(

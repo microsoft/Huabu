@@ -32,7 +32,8 @@ export function classifyLink(url: string, serverOrigin: string): LinkTarget {
     path === '/' ||
     path === '/spaces' ||
     path === '/setup' ||
-    path.startsWith('/canvas/')
+    path.startsWith('/canvas/') ||
+    path.startsWith('/studio/')
   )
     return 'application';
   return ARTIFACT_IMAGE.test(path) ? 'image' : 'file';

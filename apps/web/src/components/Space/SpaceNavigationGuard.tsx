@@ -18,6 +18,7 @@ import useCanvasStore, {
   drainPendingSaves,
 } from '@/store/canvasStore';
 import { desktopNavigation } from '@/utils/desktopNavigation';
+import { parseSpaceRoute } from '@/utils/spaceRoute';
 
 import { settleDepartures } from './spaceDeparture';
 
@@ -39,15 +40,22 @@ export function SpaceNavigationGuard() {
     dialog?.showModal();
     return () => dialog?.close();
   }, [isDraining]);
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      desktopNavigation(tabs?.context, nextLocation) !== null ||
-      (currentLocation.pathname.startsWith('/canvas/') &&
-        currentLocation.pathname !== nextLocation.pathname),
-  );
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (desktopNavigation(tabs?.context, nextLocation) !== null) return true;
+    const currentSpace = parseSpaceRoute(currentLocation.pathname);
+    if (!currentSpace) return false;
+    const nextSpace = parseSpaceRoute(nextLocation.pathname);
+    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space;
+    // any other pathname change (leaving the Space or query-only updates inside
+    // `/canvas/:id` handled as before when pathname differs) drains saves.
+    return (
+      currentLocation.pathname !== nextLocation.pathname &&
+      currentSpace.canvasId !== nextSpace?.canvasId
+    );
+  });
   // Off a Space: whoever asked to leave it may go on.
   useEffect(() => {
-    if (!pathname.startsWith('/canvas/')) settleDepartures(true);
+    if (!parseSpaceRoute(pathname)) settleDepartures(true);
   }, [pathname]);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;

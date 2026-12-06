@@ -10,6 +10,7 @@ import { savedBeforeLeaving } from '../../store/canvasStore';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useWorkspaceSwitcherUiStore } from '../../store/workspaceSwitcherUiStore';
 import { setDesktopInputFrozen } from '../../utils/desktopInput';
+import { parseSpaceRoute } from '../../utils/spaceRoute';
 import { dismissToast, toast } from '../Common/Toast';
 import { leaveSpace } from '../Space/spaceDeparture';
 
@@ -113,7 +114,7 @@ async function switchWorkspace(change: () => Promise<void>): Promise<boolean> {
     // Leave the old Workspace's Space before it stops being reachable, for a
     // route that does not depend on which Workspace is current: `/` would
     // resolve against the old Workspace and could open its World.
-    const leaving = route?.pathname.startsWith('/canvas/') ? route : null;
+    const leaving = parseSpaceRoute(route?.pathname) ? route : null;
     if (leaving && !(await leaveSpace(leaving.navigate, '/spaces')))
       return false;
     try {

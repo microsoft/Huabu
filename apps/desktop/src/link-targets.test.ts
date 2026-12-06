@@ -11,6 +11,7 @@ it.each([
   [`${ORIGIN}/`, 'application'],
   [`${ORIGIN}/spaces`, 'application'],
   [`${ORIGIN}/canvas/one?node=a`, 'application'],
+  [`${ORIGIN}/studio/one?node=a`, 'application'],
   [`${ORIGIN}/api/canvas/one/artifact/shot.png`, 'image'],
   [`${ORIGIN}/api/canvas/one/artifact/dir/photo.JPEG?v=2`, 'image'],
   // A document that can run script is never opened as a page of the app.

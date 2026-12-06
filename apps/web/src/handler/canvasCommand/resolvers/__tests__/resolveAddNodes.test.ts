@@ -87,6 +87,39 @@ describe('resolveAddNodes', () => {
     },
   );
 
+  it('places unpositioned Studio nodes to the right of existing root nodes when viewportCenter is absent', () => {
+    const existingNodes: Node[] = [
+      {
+        id: 'node-existing',
+        type: 'note',
+        position: { x: 100, y: 120 },
+        style: { width: 320, height: 240 },
+        data: {},
+      },
+    ];
+    const resolution = resolveAddNodes(
+      {
+        type: 'ADD_NODES',
+        inputs: [
+          {
+            id: 'node-studio-note',
+            nodeType: 'note',
+            data: { origin: { type: 'user-created' } },
+          },
+        ],
+      },
+      { nodes: existingNodes, edges: [] },
+    );
+
+    const committed = executeCanvasCommands(
+      { source: 'ui', commands: resolution.commands },
+      { nodes: existingNodes, edges: [], canvasId: 'canvas-1' },
+    ).writeResult.nodes;
+    const added = committed.find((n) => n.id === 'node-studio-note');
+    expect(added?.position.x).toBeGreaterThanOrEqual(100 + 320 + 64);
+    expect(added?.position.y).toBe(120);
+  });
+
   it.each(['user-excerpt', 'user-from-chat', 'user-uploaded'] as const)(
     'does not request editing for a note created from %s content',
     (originType) => {

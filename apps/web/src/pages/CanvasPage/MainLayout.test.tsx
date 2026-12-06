@@ -779,4 +779,82 @@ describe('MainLayout Chat motion', () => {
       container?.querySelector('[data-testid="mounted-canvas"]'),
     ).not.toBeNull();
   });
+
+  it('renders mobile Studio top bar, full-width preview slot, and dismissible overlay drawer below 768px', () => {
+    const previousInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 375,
+    });
+
+    try {
+      usePanelStore.setState({
+        isLeftCollapsed: true,
+        isRightCollapsed: true,
+        isPreviewFullscreen: true,
+      });
+
+      act(() => {
+        root?.render(
+          <MainLayout
+            header={<InspectableHeader />}
+            leftPanel={<LayoutChild />}
+            rightPanel={<LayoutChild />}
+            isStudio
+          >
+            <MountedCanvas />
+          </MainLayout>,
+        );
+      });
+
+      const layout = container?.firstElementChild as HTMLElement;
+      expect(layout?.dataset.studioMobile).toBe('true');
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-topbar"]'),
+      ).not.toBeNull();
+      expect(
+        container?.querySelector('[data-fullscreen-header-rail]'),
+      ).toBeNull();
+
+      const slot = container?.querySelector<HTMLElement>(
+        '[data-right-panel-slot]',
+      );
+      expect(slot?.style.width).toBe('100%');
+      expect(slot?.getAttribute('inert')).toBeNull();
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-scrim"]'),
+      ).toBeNull();
+
+      act(() => {
+        usePanelStore.getState().setLeftCollapsed(false);
+      });
+
+      const leftPanel = container?.querySelector<HTMLElement>(
+        '[data-canvas-panel="left"]',
+      );
+      expect(
+        Number.parseInt(leftPanel?.style.width ?? '0', 10),
+      ).toBeLessThanOrEqual(320);
+      const scrim = container?.querySelector<HTMLElement>(
+        '[data-testid="mobile-studio-scrim"]',
+      );
+      expect(scrim).not.toBeNull();
+
+      act(() => {
+        scrim?.click();
+      });
+
+      expect(usePanelStore.getState().isLeftCollapsed).toBe(true);
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-scrim"]'),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: previousInnerWidth,
+      });
+    }
+  });
 });

@@ -15,6 +15,7 @@ import { useCanvasSyncStore } from '@/store/canvasSyncStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
+import { resolvePreferredSpacePath } from '@/utils/spaceRoute';
 
 import {
   cancelMoveConfirmation,
@@ -319,18 +320,15 @@ export async function moveNodesToSpace(
                 });
                 return;
               }
-              navigate(
-                `/canvas/${encodeURIComponent(result.destination.canvasId)}`,
-                {
-                  state: {
-                    returnToSpace: canvasId,
-                    workspaceId,
-                    focusNodeIds: result.roots.map(
-                      (root) => root.destinationNodeId,
-                    ),
-                  },
+              navigate(resolvePreferredSpacePath(result.destination.canvasId), {
+                state: {
+                  returnToSpace: canvasId,
+                  workspaceId,
+                  focusNodeIds: result.roots.map(
+                    (root) => root.destinationNodeId,
+                  ),
                 },
-              );
+              });
             },
           },
         },

@@ -9,6 +9,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
 import { standaloneThreadsOf } from '@/store/spaceThreads';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { resolvePreferredSpacePath } from '@/utils/spaceRoute';
 import { readNoticePreferences } from '@/utils/turnNoticePreferences';
 import {
   composeNotice,
@@ -67,7 +68,7 @@ export function useTurnNotices(canvasId: string | undefined): void {
       notification.onclose = () => shown.delete(notification);
       notification.onclick = () => {
         window.focus();
-        navigate(`/canvas/${encodeURIComponent(canvasId)}`, {
+        navigate(resolvePreferredSpacePath(canvasId), {
           state:
             notice.nodeIds.length > 0
               ? { focusNodeIds: notice.nodeIds, workspaceId }

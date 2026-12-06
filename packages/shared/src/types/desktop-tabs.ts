@@ -23,6 +23,7 @@ export interface DesktopTabContext {
 
 export interface DesktopTabNavigation {
   canvasId: string | null;
+  spaceView?: 'canvas' | 'studio';
   openIn?: 'new-tab' | 'current-tab';
   search?: string;
   hash?: string;

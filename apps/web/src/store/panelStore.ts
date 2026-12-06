@@ -5,9 +5,10 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { desktopSpaceStorage } from '@/utils/desktopStorage';
+import { isMobileViewport } from '@/utils/spaceRoute';
 
 interface PanelState {
-  leftMode: 'layers' | 'files';
+  leftMode: 'layers' | 'topics' | 'files';
   filesLocation: { canvasId: string; agentletId: string; path: string } | null;
   /**
    * Last directory browsed per Space and device; see {@link filesPathKey}.
@@ -20,7 +21,7 @@ interface PanelState {
     agentletId: string;
     path: string;
   }) => void;
-  setLeftMode: (mode: 'layers' | 'files') => void;
+  setLeftMode: (mode: 'layers' | 'topics' | 'files') => void;
   /**
    * Collapse state for the left (layer) side panel.
    *
@@ -69,6 +70,7 @@ interface PanelState {
   isPreviewFullscreen: boolean;
   setPreviewFullscreen: (fullscreen: boolean) => void;
   togglePreviewFullscreen: () => void;
+  enterStudio: (options: { openSidebar: boolean }) => void;
   setRightCollapsed: (collapsed: boolean) => void;
   toggleRightPanel: () => void;
   /**
@@ -144,7 +146,7 @@ export const usePanelStore = create<PanelState>()(
       requestFocusCanvasSearch: () =>
         set((s) => ({
           isLeftCollapsed: false,
-          leftMode: 'layers',
+          leftMode: s.leftMode === 'topics' ? 'topics' : 'layers',
           focusCanvasSearchRequest: (s.focusCanvasSearchRequest ?? 0) + 1,
         })),
 
@@ -184,6 +186,19 @@ export const usePanelStore = create<PanelState>()(
           isPreviewFullscreen: !s.isPreviewFullscreen,
           ...(!s.isPreviewFullscreen ? { isRightCollapsed: false } : {}),
         })),
+      enterStudio: ({ openSidebar }) =>
+        set((s) => ({
+          isPreviewFullscreen: true,
+          isRightCollapsed: false,
+          isLeftCollapsed: s.isPreviewFullscreen
+            ? s.isLeftCollapsed
+            : !openSidebar,
+          leftMode: s.isPreviewFullscreen
+            ? s.leftMode
+            : s.leftMode === 'files'
+              ? 'files'
+              : 'topics',
+        })),
       setRightCollapsed: (collapsed) =>
         set((s) => {
           const nextFullscreen = collapsed ? false : s.isPreviewFullscreen;
@@ -204,9 +219,12 @@ export const usePanelStore = create<PanelState>()(
           ...(!s.isRightCollapsed ? { isPreviewFullscreen: false } : {}),
         })),
       requestOpenRightPanel: () =>
-        set({
+        set((s) => ({
           isRightCollapsed: false,
-        }),
+          ...(s.isPreviewFullscreen && isMobileViewport()
+            ? { isLeftCollapsed: true }
+            : {}),
+        })),
 
       focusChatInputRequest: null,
       requestFocusChatInput: (threadId) =>

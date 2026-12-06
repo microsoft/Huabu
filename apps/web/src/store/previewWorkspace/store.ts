@@ -108,6 +108,12 @@ function collapseIfWorkspaceEmptied(
     return;
   }
   const panel = usePanelStore.getState();
+  if (panel.isPreviewFullscreen) {
+    if (canvasId && readWorkspace(canvasId) !== null) {
+      flush();
+    }
+    return;
+  }
   const wasCollapsed = panel.isRightCollapsed;
   panel.setRightCollapsed(true);
   if (wasCollapsed && canvasId && readWorkspace(canvasId) !== null) {
