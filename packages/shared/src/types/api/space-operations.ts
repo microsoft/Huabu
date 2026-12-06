@@ -276,7 +276,7 @@ const mergeNodeDataPatchSchema = z
         .nullable()
         .optional()
         .describe(
-          'Update a data node schema, or pass null to clear an existing schema. Requires a fresh read and expectRev, and is validated against the resulting JSON content.',
+          'Update a data node schema, or pass null to clear an existing schema. Requires reading the node first and is validated against the resulting JSON content.',
         ),
       interactiveView: interactiveViewDefinitionInputSchema
         .nullable()
@@ -538,7 +538,7 @@ export const builtInMergeNodeDataCommandSchema = z
   })
   .strict()
   .describe(
-    'Merge patches into node data. Content revisions are injected from the built-in turn read-set.',
+    'Merge patches into node data. Content and dataSchema revisions are injected from the built-in turn read-set.',
   );
 
 export const builtInAgentCanvasCommandSchema = z.discriminatedUnion('type', [
