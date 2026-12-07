@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   postCanvasExecute: vi.fn(),
   getCanvas: vi.fn(),
   putNodeContent: vi.fn(),
+  getNodeContent: vi.fn(),
   postCanvasEvents: vi.fn(),
 }));
 vi.mock('../api', async (actual) => ({
@@ -38,6 +39,7 @@ import { i18n } from '@/i18n';
 import { canvasHistoryManager } from './canvasHistoryManager';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
+  adoptRemoteNodeContent,
   drainPendingSaves,
   hasUnsavedCanvasEdits,
   requestCanvasResync,
@@ -1929,6 +1931,21 @@ describe('renderer-measured boxes', () => {
       style: { width: 200 },
       data: { type: 'question', label, content: 'The question asked', ...data },
     });
+    /** The card is on screen: React Flow has mounted a renderer for it. */
+    const mount = () => {
+      const element = document.createElement('div');
+      element.className = 'react-flow__node';
+      element.dataset.id = TEXT;
+      document.body.append(element);
+      return element;
+    };
+    let mounted: HTMLElement;
+    beforeEach(() => {
+      mounted = mount();
+    });
+    afterEach(() => {
+      mounted.remove();
+    });
 
     it('reports a box measured for another label, without any earlier measurement', async () => {
       const oldKey = measuredSizeKey(question('A long first title that wraps'));
@@ -1968,6 +1985,55 @@ describe('renderer-measured boxes', () => {
         height: 104,
         measuredFor: measuredSizeKey(serverNode(TEXT) as Node),
       });
+    });
+
+    it('reports the box again when a rename arrives as fetched content, the card unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      // Another page or preprocessing renamed it: the page is told to fetch.
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      expect(node(TEXT).data.label).toBe('A title from preprocessing');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('leaves a card that is off screen to report when it comes back', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // What the store keeps for it is the box of the old title.
+      expect(own).toHaveLength(1);
+      // Back on screen, its renderer measures the card afresh.
+      mounted = mount();
+      measure(200, 309);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
     });
 
     it('reports the box again when another page renames the card and the box is unchanged', async () => {

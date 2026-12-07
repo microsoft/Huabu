@@ -1656,9 +1656,24 @@ function scheduleMeasuredSizeCheck(
   if (nodeIds.length === 0) return;
   const { canvasId } = useCanvasStore.getState();
   setTimeout(() => {
-    if (useCanvasStore.getState().canvasId === canvasId)
-      reportMeasuredSizes(nodeIds);
+    if (useCanvasStore.getState().canvasId !== canvasId) return;
+    // A node scrolled out of view has no renderer: the box the store keeps
+    // for it is the one measured before whatever changed, and filing that
+    // under the new key would make it look fresh. Its next measurement, when
+    // it comes back into view, reports it.
+    const rendered = nodeIds.filter(isNodeRendered);
+    if (rendered.length > 0) reportMeasuredSizes(rendered);
   }, MEASURED_SIZE_SETTLE_MS);
+}
+
+/** Whether a renderer is mounted for the node (offscreen nodes are not). */
+function isNodeRendered(nodeId: string): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.querySelector(
+      `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
+    ) !== null
+  );
 }
 
 /**
@@ -1819,6 +1834,7 @@ const browserSync = createBrowserSync({
     // A paint key put back to the server's, or a parent, changes where a
     // node stands; the store orders the array by the keys on the way in.
     state._setStateRaw({ nodes });
+    scheduleMeasuredSizeCheck(state.nodes, nodes);
   },
   onRejected: ({ canvasId, outcome }) => {
     if (useCanvasStore.getState().canvasId !== canvasId) return;
@@ -1930,10 +1946,11 @@ function applyFetchedNodeContent(
   const row = remote.deltas[0];
   const next =
     row?.type === 'REPLACE_NODE' ? (row.next as unknown as Node) : local;
-  if (next !== local)
-    state._setStateRaw({
-      nodes: state.nodes.map((node) => (node.id === nodeId ? next : node)),
-    });
+  if (next !== local) {
+    const nodes = state.nodes.map((node) => (node.id === nodeId ? next : node));
+    state._setStateRaw({ nodes });
+    scheduleMeasuredSizeCheck(state.nodes, nodes);
+  }
   remote.finish();
   return remoteContentOutcome(local, next, patch, remote.withheld);
 }
