@@ -59,6 +59,12 @@ export interface QueuedAgentTurn {
   settingsPending?: boolean;
   /** Sent as a steer: it jumped the queue and interrupted the running turn. */
   steer?: boolean;
+  /**
+   * A steer for it failed without an answer, so the agent may have taken it.
+   * It waits in the queue like any message, and is dropped if the stream shows
+   * the agent did take it.
+   */
+  steerAmbiguous?: boolean;
 }
 
 export interface ChatThreadState {
@@ -307,6 +313,8 @@ export interface ChatState {
   removeQueuedTurn: (threadId: string, id: string) => void;
   /** Move a pending queued turn to the head and mark it as a steer. */
   promoteQueuedTurnToSteer: (threadId: string, id: string) => void;
+  /** A steer for this queued turn got no answer: it is an ordinary turn again. */
+  markQueuedTurnSteerAmbiguous: (threadId: string, id: string) => void;
   setQueuedTurnStatus: (
     threadId: string,
     id: string,
@@ -955,6 +963,17 @@ export const useChatStore = create<ChatState>()(
             ],
           });
         }),
+
+      markQueuedTurnSteerAmbiguous: (threadId, id) =>
+        set((state) =>
+          patchThread(state, threadId, {
+            queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
+              turn.id === id
+                ? { ...turn, steer: false, steerAmbiguous: true }
+                : turn,
+            ),
+          }),
+        ),
 
       setQueuedTurnStatus: (threadId, id, status) =>
         set((state) =>

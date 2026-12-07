@@ -397,6 +397,57 @@ describe('steering a running turn', () => {
     ).toBe(true);
   });
 
+  it('neither interrupts nor resends a steer that got no answer, and drops it once the stream shows it was taken', async () => {
+    mocks.steerAcp.mockRejectedValueOnce(new Error('connection lost'));
+    queueSteer();
+    // A turn is running: the message keeps waiting rather than being sent.
+    const running = holdAgentTurnQueue(session);
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.stop).not.toHaveBeenCalled();
+    const queued = () =>
+      useChatStore.getState().threadsById[session.threadId].queuedTurns;
+    expect(queued()).toMatchObject([
+      { id: 'steer-1', status: 'pending', steerAmbiguous: true },
+    ]);
+    expect(queued()[0]?.steer).toBe(false);
+    // The agent had taken it after all: the stream echoes it.
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      { threadId: session.threadId, assistantId: 'assistant-before' },
+    );
+    expect(queued()).toEqual([]);
+    running();
+    expect(mocks.stream).not.toHaveBeenCalled();
+    expect(
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].messages.filter((message) => message.role === 'user' && message.content === 'Change course'),
+    ).toHaveLength(1);
+  });
+
+  it('drops a steer that got no answer when the stream had already shown it', async () => {
+    let fail!: (error: Error) => void;
+    mocks.steerAcp.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    queueSteer();
+    const steering = steerAgentTurn(session, 'steer-1');
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      { threadId: session.threadId, assistantId: 'assistant-before' },
+    );
+    fail(new Error('connection lost'));
+    await steering;
+    expect(mocks.stop).not.toHaveBeenCalled();
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+  });
+
   it.each([
     ['the agent cannot take input mid-turn', { outcome: 'unsupported' }],
     ['no turn is running', { outcome: 'not_running' }],
@@ -736,6 +787,50 @@ describe('queued composer turns', () => {
       'First',
       'Second',
     ]);
+  });
+
+  it('puts a queued message back to waiting when a steer interrupts its preparation', async () => {
+    const preparing = deferred();
+    mocks.save.mockReturnValueOnce(preparing.promise);
+    mocks.stream.mockImplementation(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        finish(callbacks, threadId);
+      },
+    );
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'first',
+      status: 'pending',
+      prepared: { ...request(), content: 'First' },
+    });
+    settleAgentTurnQueue(session);
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+    // The steer carries a file, so it cannot be injected and interrupts.
+    useChatStore.getState().enqueueTurn(
+      session.threadId,
+      {
+        id: 'steer',
+        status: 'pending',
+        steer: true,
+        prepared: {
+          ...request(),
+          content: 'Steer',
+          attachments: [{ id: 'a' } as never],
+        },
+      },
+      { front: true },
+    );
+    await act(async () => {
+      await steerAgentTurn(session, 'steer');
+    });
+    await waitForQueue();
+    // Nothing was stuck behind Resume: the steer went first, then the message.
+    expect(mocks.stream.mock.calls.map(([content]) => content)).toEqual([
+      'Steer',
+      'First',
+    ]);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(false);
   });
 
   it('sends the queued turn after the connection to an accepted turn is lost', async () => {

@@ -62,6 +62,7 @@ import {
   inkTurnOutcome,
   settleTurnInkInterpretation,
 } from './agentTurnInk';
+import { forgetSteersShownByResponse } from './agentTurnSteer';
 import { handleStreamEvent } from './useAgentStream';
 
 import type { ChatSession } from './useChatSession';
@@ -1028,15 +1029,22 @@ export function useChatHistory(
           ownerThreadId,
         );
         let keptRequest = false;
+        const droppedSteers: string[] = [];
         useChatStore.getState().setMessages(
           ownerThreadId,
           current.filter((message) => {
             if (message.historyTurnActive !== true) return true;
-            if (message.role !== 'user' || keptRequest) return false;
-            keptRequest = true;
-            return true;
+            if (message.role !== 'user') return false;
+            if (!keptRequest) {
+              keptRequest = true;
+              return true;
+            }
+            droppedSteers.push(message.content);
+            return false;
           }),
         );
+        // What a steer response showed there is gone; the replay shows it.
+        forgetSteersShownByResponse(ownerThreadId, droppedSteers);
       };
 
       const result = await agentApi
