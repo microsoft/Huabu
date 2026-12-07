@@ -5,7 +5,6 @@ import { artifactApiPath, parseArtifactRef } from '@huabu/shared';
 
 import { escapeXmlText } from './node-element.js';
 
-
 import type { ChatAttachment, QuotedComment } from '@huabu/shared';
 
 /** Name shared by an image comment's text block and the visuals that follow it. */
