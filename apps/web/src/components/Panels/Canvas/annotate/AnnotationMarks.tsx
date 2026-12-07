@@ -135,7 +135,10 @@ export function NoteAnnotationMarks({
       const texts = blocks.map(noteBlockText);
       setBoxes(
         marks.flatMap((mark) => {
-          const run = findQuotedBlocks(texts, mark.quote);
+          const run = findQuotedBlocks(texts, mark.quote, {
+            before: mark.contextBefore,
+            after: mark.contextAfter,
+          });
           if (!run) return [];
           const top = blocks[run.start].getBoundingClientRect().top;
           const bottom = blocks[run.end].getBoundingClientRect().bottom;

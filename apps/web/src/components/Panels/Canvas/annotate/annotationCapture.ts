@@ -215,6 +215,16 @@ export async function renderRegionVisuals(
   }
 }
 
+/** A separate element for the bitmap at `url`, or null if it cannot load. */
+function loadImage(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => resolve(null);
+    image.src = url;
+  });
+}
+
 export function captureImageAnnotation(args: {
   canvasId: string;
   nodeId: string;
@@ -230,9 +240,14 @@ export function captureImageAnnotation(args: {
     height: image.naturalHeight,
   });
   if (!painted) return { kind: 'unavailable' };
-  const region = isClickSized(args.area)
-    ? undefined
-    : (regionInImage(painted, args.area) ?? undefined);
+  const click = isClickSized(args.area);
+  const region = click ? undefined : regionInImage(painted, args.area);
+  // A drag that stays in the letterboxing points at nothing; only a click
+  // means the whole image.
+  if (!click && !region) return { kind: 'unavailable' };
+  // The node reuses its <img> when the Image is replaced, so the bitmap the
+  // region refers to is loaded again from the address captured now.
+  const capturedUrl = image.currentSrc || image.src;
   const base = {
     kind: 'image' as const,
     canvasId: args.canvasId,
@@ -267,7 +282,10 @@ export function captureImageAnnotation(args: {
       },
       quote: quote({ ...base, region }),
       prepareQuote: async () => {
-        const visuals = await renderRegionVisuals(image, region);
+        const frozen = await loadImage(capturedUrl);
+        const visuals = frozen
+          ? await renderRegionVisuals(frozen, region)
+          : null;
         if (!visuals) return quote({ ...base, region });
         const upload = (blob: Blob, name: string) =>
           uploadImage(

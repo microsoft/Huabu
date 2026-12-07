@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { artifactApiPath, parseArtifactRef } from '@huabu/shared';
+
 import { escapeXmlText } from './node-element.js';
+
 
 import type { ChatAttachment, QuotedComment } from '@huabu/shared';
 
@@ -23,11 +26,19 @@ export function quotedCommentVisuals(
     const source = item.source;
     if (source?.kind !== 'image') return [];
     const name = imageCommentVisualName(index + 1);
+    // A bare artifact key belongs to the Space the comment was captured in,
+    // which need not be the destination turn's Space.
+    const qualified = (url: string): string => {
+      const ref = parseArtifactRef(url);
+      return ref && ref.canvasId === null
+        ? artifactApiPath(source.canvasId, ref.key)
+        : url;
+    };
     const visual = (url: string, what: string): ChatAttachment => ({
       type: 'image',
       source: 'selection',
       originNodeId: source.nodeId,
-      url,
+      url: qualified(url),
       label: `${name}: ${what}`,
     });
     if (!source.region) return [visual(source.src, 'the commented image')];

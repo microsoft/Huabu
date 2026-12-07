@@ -167,21 +167,21 @@ it('names an image region and supplies its outlined image and crop as visuals', 
       type: 'image',
       source: 'selection',
       originNodeId: 'image-1',
-      url: 'artifact-outline.png',
+      url: '/api/canvas/space/artifact/artifact-outline.png',
       label: 'Quoted comment 2: the image with the commented region outlined',
     },
     {
       type: 'image',
       source: 'selection',
       originNodeId: 'image-1',
-      url: 'artifact-crop.png',
+      url: '/api/canvas/space/artifact/artifact-crop.png',
       label: 'Quoted comment 2: the commented region, cropped',
     },
     {
       type: 'image',
       source: 'selection',
       originNodeId: 'image-2',
-      url: 'artifact-whole.png',
+      url: '/api/canvas/space/artifact/artifact-whole.png',
       label: 'Quoted comment 3: the commented image',
     },
   ]);
@@ -209,7 +209,7 @@ it('falls back to the captured image when a region has no rendered visuals', () 
       type: 'image',
       source: 'selection',
       originNodeId: 'image-1',
-      url: 'artifact-src.png',
+      url: '/api/canvas/space/artifact/artifact-src.png',
       label: 'Quoted comment 1: the image (region outline unavailable)',
     },
   ]);
@@ -242,4 +242,28 @@ it('rejects an image region that leaves the image', () => {
       }).success,
     ).toBe(false);
   }
+});
+
+it('qualifies bare visual keys with the capture Space and leaves other URLs alone', () => {
+  const visuals = quotedCommentVisuals([
+    {
+      quote: 'Mockup',
+      comment: 'Here',
+      contextBefore: '',
+      contextAfter: '',
+      source: {
+        kind: 'image',
+        canvasId: 'elsewhere',
+        nodeId: 'image-1',
+        src: '/api/canvas/other/artifact/artifact-src.png',
+        region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        overlay: 'artifact-outline.png',
+        crop: 'https://example.com/crop.png',
+      },
+    },
+  ]);
+  expect(visuals.map((visual) => visual.url)).toEqual([
+    '/api/canvas/elsewhere/artifact/artifact-outline.png',
+    'https://example.com/crop.png',
+  ]);
 });

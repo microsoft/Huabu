@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
+import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
@@ -333,6 +334,7 @@ export function DocumentCommentEditor({
       .getState()
       .addQuotedComment(session.threadId, { ...staging, comment });
     target.rememberStaged(session.threadId);
+    adoptStagedConversation(session.threadId);
     onDismiss();
     revealQuotedCommentDraft(destinationTarget);
     return true;
@@ -428,6 +430,8 @@ export function DocumentCommentEditor({
           target.loading || unavailable || (!target.destination && !newChoice)
         }
         loading={target.loading}
+        // The evidence is made for the destination chosen at confirmation.
+        disabled={preparing}
         builtInModes={['operate', 'ask']}
         menuLabel={t('messages.commentDestination')}
         // The picker sits under the comment field, so its tooltip goes below

@@ -33,6 +33,24 @@ const useOpenableConversations = create<{ threadIds: ReadonlySet<string> }>(
 );
 
 /**
+ * Conversations that comments were just staged into but that have no Agent
+ * node or Chat tab yet, such as one created from the destination menu's New
+ * tab. They stay openable until their draft is gone.
+ */
+const stagedConversations = new Set<string>();
+
+/** Marks `threadId` openable though nothing on the Canvas shows it yet. */
+export function adoptStagedConversation(threadId: string): void {
+  stagedConversations.add(threadId);
+  const current = useOpenableConversations.getState().threadIds;
+  if (!current.has(threadId)) {
+    useOpenableConversations.setState({
+      threadIds: new Set([...current, threadId]),
+    });
+  }
+}
+
+/**
  * Keeps the set of openable conversations current: those owned by an Agent
  * node on the Canvas, those open in a Chat tab, and the Space's own Chat.
  * Called once, by the Canvas.
@@ -56,6 +74,14 @@ export function useSyncOpenableConversations(
       if (tab.target.kind === 'chat') next.add(tab.target.threadId);
     }
     if (spaceThreadId) next.add(spaceThreadId);
+    const { threadsById } = useChatStore.getState();
+    for (const threadId of [...stagedConversations]) {
+      if (threadsById[threadId]?.pendingQuotedComments.length) {
+        next.add(threadId);
+      } else {
+        stagedConversations.delete(threadId);
+      }
+    }
     const current = useOpenableConversations.getState().threadIds;
     if (
       next.size !== current.size ||
@@ -84,6 +110,9 @@ export interface AnnotationMark {
   /** The staged comment's draft id, or `pending` while its form is open. */
   key: string;
   quote: string;
+  /** Text around the quotation, which tells equal blocks apart. */
+  contextBefore: string;
+  contextAfter: string;
   /** Present on an Image mark that refers to part of the image. */
   region?: ImageRegion;
 }
@@ -136,6 +165,8 @@ export function useAnnotationMarks(
     ): AnnotationMark => ({
       key,
       quote: comment.quote,
+      contextBefore: comment.contextBefore,
+      contextAfter: comment.contextAfter,
       ...(comment.source?.kind === 'image' && comment.source.region
         ? { region: comment.source.region }
         : {}),
