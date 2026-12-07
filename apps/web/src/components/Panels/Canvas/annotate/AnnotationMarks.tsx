@@ -1,0 +1,210 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { useLayoutEffect, useState, type RefObject } from 'react';
+
+import { cn } from '@/components/Common/cn';
+
+import { noteBlockElements, noteBlockText } from './annotationCapture';
+import { findQuotedBlocks } from './annotationGeometry';
+import {
+  useAnnotationHighlight,
+  useAnnotationMarks,
+  type AnnotationMark,
+} from './annotationMarkStore';
+
+/**
+ * Draws the comments that point at an Image over its painted bitmap. Rendered
+ * inside the Image's own box, so it pans, zooms and resizes with the node.
+ */
+export function ImageAnnotationMarks({
+  canvasId,
+  nodeId,
+  natural,
+  src,
+}: {
+  canvasId: string | null;
+  nodeId: string;
+  /** The bitmap's natural size; marks wait for it. */
+  natural: { width: number; height: number } | null;
+  /** The Image's current source. */
+  src: string;
+}) {
+  const marks = useAnnotationMarks(canvasId, nodeId, src);
+  const highlighted = useAnnotationHighlight((state) => state.key);
+  if (marks.length === 0 || !natural?.width || !natural.height) return null;
+  const ratio = natural.width / natural.height;
+  return (
+    <div
+      data-annotation-marks=""
+      data-canvas-grounding-exclude=""
+      className="pointer-events-none absolute inset-0 flex items-center justify-center"
+      style={{ containerType: 'size' }}
+    >
+      {/* The box an `object-fit: contain` bitmap is painted in. */}
+      <div
+        className="relative"
+        style={{
+          width: `min(100cqw, calc(100cqh * ${ratio}))`,
+          height: `min(100cqh, calc(100cqw / ${ratio}))`,
+        }}
+      >
+        {marks.map((mark) =>
+          mark.region ? (
+            <div
+              key={mark.key}
+              data-annotation-mark={
+                mark.key === 'pending' ? 'pending' : 'staged'
+              }
+              data-annotation-highlighted={
+                mark.key === highlighted || undefined
+              }
+              className={cn(
+                'border-info absolute rounded-xs border-2 transition-colors',
+                mark.key === highlighted
+                  ? 'bg-info/30'
+                  : 'bg-canvas-overlay-subtle',
+              )}
+              style={{
+                left: `${mark.region.x * 100}%`,
+                top: `${mark.region.y * 100}%`,
+                width: `${mark.region.width * 100}%`,
+                height: `${mark.region.height * 100}%`,
+              }}
+            />
+          ) : (
+            <div
+              key={mark.key}
+              data-annotation-mark={
+                mark.key === 'pending' ? 'pending' : 'staged'
+              }
+              data-annotation-highlighted={
+                mark.key === highlighted || undefined
+              }
+              className={cn(
+                'border-info absolute inset-0 border-2 transition-colors',
+                mark.key === highlighted && 'bg-info/20',
+              )}
+            />
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface NoteMarkBox {
+  mark: AnnotationMark;
+  top: number;
+  height: number;
+}
+
+/**
+ * Tints the blocks that staged comments quote in a Note card. Rendered inside
+ * the Note's scrolling document host, so a mark scrolls with its block.
+ * `revision` changes whenever the rendered document may have changed.
+ */
+export function NoteAnnotationMarks({
+  canvasId,
+  nodeId,
+  hostRef,
+  revision,
+}: {
+  canvasId: string | null;
+  nodeId: string;
+  hostRef: RefObject<HTMLDivElement | null>;
+  revision: unknown;
+}) {
+  const marks = useAnnotationMarks(canvasId, nodeId);
+  const highlighted = useAnnotationHighlight((state) => state.key);
+  const [boxes, setBoxes] = useState<NoteMarkBox[]>([]);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || marks.length === 0) {
+      setBoxes((current) => (current.length ? [] : current));
+      return;
+    }
+    const measure = () => {
+      const nodeElement = host.closest('.react-flow__node');
+      const blocks = nodeElement ? noteBlockElements(nodeElement) : null;
+      if (!blocks) {
+        setBoxes([]);
+        return;
+      }
+      const hostRect = host.getBoundingClientRect();
+      // Screen px per layout px: the host is drawn under the Canvas zoom.
+      const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
+      const texts = blocks.map(noteBlockText);
+      setBoxes(
+        marks.flatMap((mark) => {
+          const run = findQuotedBlocks(texts, mark.quote, {
+            before: mark.contextBefore,
+            after: mark.contextAfter,
+          });
+          if (!run) return [];
+          const top = blocks[run.start].getBoundingClientRect().top;
+          const bottom = blocks[run.end].getBoundingClientRect().bottom;
+          return [
+            {
+              mark,
+              top: (top - hostRect.top) / zoom,
+              height: (bottom - top) / zoom,
+            },
+          ];
+        }),
+      );
+    };
+    measure();
+    // The document mounts and reflows after this effect; follow its size.
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    // Milkdown inserts and edits the document without changing the host's
+    // size, so follow its DOM too, apart from the marks drawn here.
+    const mutations = new MutationObserver((records) => {
+      if (
+        records.some(
+          (record) =>
+            !(
+              record.target instanceof Element
+                ? record.target
+                : record.target.parentElement
+            )?.closest('[data-annotation-marks]'),
+        )
+      ) {
+        measure();
+      }
+    });
+    mutations.observe(host, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
+  }, [hostRef, marks, revision]);
+
+  if (boxes.length === 0) return null;
+  return (
+    <div
+      data-annotation-marks=""
+      data-canvas-grounding-exclude=""
+      className="pointer-events-none absolute inset-0"
+    >
+      {boxes.map(({ mark, top, height }) => (
+        <div
+          key={mark.key}
+          data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+          data-annotation-highlighted={mark.key === highlighted || undefined}
+          className={cn(
+            'absolute right-1 left-1 rounded-xs transition-colors',
+            mark.key === highlighted ? 'bg-info/30' : 'bg-canvas-overlay-drop',
+          )}
+          style={{ top, height }}
+        />
+      ))}
+    </div>
+  );
+}

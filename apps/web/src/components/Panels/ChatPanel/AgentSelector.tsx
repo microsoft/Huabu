@@ -23,12 +23,13 @@ import { useTranslation } from 'react-i18next';
 
 import { AgentIcon } from '@/components/Common/AgentIcon';
 import { Button } from '@/components/Common/Button';
-import { MENU_SURFACE_CLASS } from '@/components/Common/menuStyles';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
 import { resolveQuestionAgentPresentation } from '@/utils/questionAgentPresentation';
 
 import {
+  AGENT_MENU_SURFACE_CLASS,
   AgentMenuOptions,
+  shortAgentAlias,
   useAddAgentEditor,
   type AgentChoice,
 } from './agentMenu';
@@ -100,7 +101,7 @@ function describeBinding(
           withFace
         />
       ),
-      label: presentation.alias,
+      label: shortAgentAlias(presentation.alias),
     };
   }
   return mode === 'operate'
@@ -218,7 +219,7 @@ export const AgentSelector = ({
           onDismiss={handleDismiss}
           anchor="bottom-left"
           offset={{ x: 0, y: -4 }}
-          className={`${MENU_SURFACE_CLASS} flex max-h-[calc(100dvh-24px)] max-w-[min(20rem,calc(100vw-1rem))] flex-col overflow-y-auto overscroll-contain`}
+          className={`${AGENT_MENU_SURFACE_CLASS} flex max-h-[calc(100dvh-24px)] max-w-[min(20rem,calc(100vw-1rem))] min-w-48 flex-col overflow-y-auto overscroll-contain`}
         >
           <AgentMenuOptions
             heading={t('chat.agentHeading')}
@@ -226,6 +227,7 @@ export const AgentSelector = ({
             currentMode={currentMode}
             profiles={profiles}
             currentRowTitle={t('chat.currentAgentThread')}
+            compactAliases
             onSelect={handleSelect}
             onAddAgent={
               onRefreshProfiles

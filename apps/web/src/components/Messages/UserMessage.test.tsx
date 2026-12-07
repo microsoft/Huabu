@@ -87,9 +87,11 @@ describe('UserMessage', () => {
           (item) => item.textContent,
         ),
       ).toEqual(['First passage', 'Second passage']);
-      for (const quote of container.querySelectorAll('blockquote')) {
-        expect(quote.classList.contains('border-l-2')).toBe(true);
-        expect(quote.classList.contains('border-edge-default')).toBe(true);
+      // Each comment is the same grey rounded rectangle as in the composer.
+      for (const card of container.querySelectorAll('[data-quoted-comment]')) {
+        expect(card.classList.contains('rounded-xl')).toBe(true);
+        expect(card.classList.contains('bg-bg-default')).toBe(true);
+        expect(card.querySelector('.w-0\\.5')).toBeNull();
       }
       expect(container.querySelector('svg.lucide-quote')).toBeNull();
       expect(container.textContent).toContain('Explain this.');

@@ -367,6 +367,12 @@ it('does not create a new conversation until a written comment is confirmed', as
       .querySelector<HTMLButtonElement>('.ink-agent-destination-trigger')
       ?.click(),
   );
+  // The menu opens on Continue; a new Agent is on the New tab.
+  act(() =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+      .find((tab) => tab.textContent === 'New')
+      ?.click(),
+  );
   const next = [
     ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
   ].find((item) => item.textContent?.includes('Agent'));

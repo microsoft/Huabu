@@ -5,7 +5,10 @@ import { expect, it } from 'vitest';
 
 import { agentRequestSchema } from '@huabu/shared';
 
-import { renderQuotedComments } from './quoted-comments.js';
+import {
+  quotedCommentVisuals,
+  renderQuotedComments,
+} from './quoted-comments.js';
 
 it('preserves PDF page evidence and an authored comment alongside the user task', () => {
   const request = agentRequestSchema.parse({
@@ -108,4 +111,159 @@ it('renders file-reference PDF page evidence with device provenance and optional
   expect(text).toContain('<node_id>node-ref-1</node_id>');
   expect(text).toContain('<pages>5</pages>');
   expect(text).not.toContain('offset_unit="utf-16"');
+});
+
+it('names an image region and supplies its outlined image and crop as visuals', () => {
+  const request = agentRequestSchema.parse({
+    content: '',
+    quotedComments: [
+      {
+        quote: 'A passage',
+        comment: 'First',
+        contextBefore: '',
+        contextAfter: '',
+      },
+      {
+        quote: 'Mock<up>',
+        comment: 'Too tight here',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'image',
+          canvasId: 'space',
+          nodeId: 'image-1',
+          src: 'artifact-src.png',
+          region: { x: 0.25, y: 0.1, width: 0.5, height: 0.4 },
+          overlay: 'artifact-outline.png',
+          crop: 'artifact-crop.png',
+        },
+      },
+      {
+        quote: 'Whole',
+        comment: 'Too dark',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'image',
+          canvasId: 'space',
+          nodeId: 'image-2',
+          src: 'artifact-whole.png',
+        },
+      },
+    ],
+  });
+  const text = renderQuotedComments(request.quotedComments);
+  expect(text).toContain('<kind>image</kind>');
+  expect(text).toContain('<node_id>image-1</node_id>');
+  expect(text).toContain(
+    '<region unit="fraction-of-image" x="0.25" y="0.1" width="0.5" height="0.4" />',
+  );
+  expect(text).toContain('visuals named "Quoted comment 2"');
+  expect(text).toContain('<region>whole image</region>');
+  expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
+
+  expect(quotedCommentVisuals(request.quotedComments)).toEqual([
+    {
+      type: 'image',
+      source: 'selection',
+      originNodeId: 'image-1',
+      url: '/api/canvas/space/artifact/artifact-outline.png',
+      label: 'Quoted comment 2: the image with the commented region outlined',
+    },
+    {
+      type: 'image',
+      source: 'selection',
+      originNodeId: 'image-1',
+      url: '/api/canvas/space/artifact/artifact-crop.png',
+      label: 'Quoted comment 2: the commented region, cropped',
+    },
+    {
+      type: 'image',
+      source: 'selection',
+      originNodeId: 'image-2',
+      url: '/api/canvas/space/artifact/artifact-whole.png',
+      label: 'Quoted comment 3: the commented image',
+    },
+  ]);
+});
+
+it('falls back to the captured image when a region has no rendered visuals', () => {
+  expect(
+    quotedCommentVisuals([
+      {
+        quote: 'Mockup',
+        comment: 'Here',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'image',
+          canvasId: 'space',
+          nodeId: 'image-1',
+          src: 'artifact-src.png',
+          region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        },
+      },
+    ]),
+  ).toEqual([
+    {
+      type: 'image',
+      source: 'selection',
+      originNodeId: 'image-1',
+      url: '/api/canvas/space/artifact/artifact-src.png',
+      label: 'Quoted comment 1: the image (region outline unavailable)',
+    },
+  ]);
+});
+
+it('rejects an image region that leaves the image', () => {
+  const source = {
+    kind: 'image',
+    canvasId: 'space',
+    nodeId: 'image-1',
+    src: 'artifact-src.png',
+  };
+  for (const region of [
+    { x: 0.8, y: 0, width: 0.5, height: 0.5 },
+    { x: 0, y: 0, width: 0, height: 0.5 },
+    { x: -0.1, y: 0, width: 0.5, height: 0.5 },
+  ]) {
+    expect(
+      agentRequestSchema.safeParse({
+        content: '',
+        quotedComments: [
+          {
+            quote: 'Mockup',
+            comment: 'Here',
+            contextBefore: '',
+            contextAfter: '',
+            source: { ...source, region },
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  }
+});
+
+it('qualifies bare visual keys with the capture Space and leaves other URLs alone', () => {
+  const visuals = quotedCommentVisuals([
+    {
+      quote: 'Mockup',
+      comment: 'Here',
+      contextBefore: '',
+      contextAfter: '',
+      source: {
+        kind: 'image',
+        canvasId: 'elsewhere',
+        nodeId: 'image-1',
+        src: '/api/canvas/other/artifact/artifact-src.png',
+        region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+        overlay: 'artifact-outline.png',
+        crop: 'https://example.com/crop.png',
+      },
+    },
+  ]);
+  expect(visuals.map((visual) => visual.url)).toEqual([
+    '/api/canvas/elsewhere/artifact/artifact-outline.png',
+    'https://example.com/crop.png',
+  ]);
 });

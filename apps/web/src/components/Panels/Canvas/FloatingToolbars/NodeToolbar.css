@@ -44,6 +44,16 @@
   color: var(--info-fg);
   background: var(--info-bg);
 }
+/* The Agent tint is an image and the hover rule above resets the whole
+   background, so it is set again here to stay under hover. A pressed control
+   takes the blue selected fill instead. */
+.node-floating-toolbar button.bg-agent-tint:not([aria-pressed='true']) {
+  background-image: linear-gradient(
+    100deg,
+    var(--agent-tint-from),
+    var(--agent-tint-to)
+  );
+}
 .node-floating-toolbar button.node-toolbar-text-format[aria-pressed='true'] {
   color: var(--info-fg);
   background: transparent;

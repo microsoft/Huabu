@@ -7,7 +7,9 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
+import { scrollTooltipOnKey } from '@/components/Common/scrollTooltipOnKey';
 import { TextArea } from '@/components/Common/TextArea';
+import { Tooltip } from '@/components/Common/Tooltip';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { formatShortcut } from '@/utils/platform';
 
@@ -52,7 +54,7 @@ export function FragmentCommentPopover({
       position={selection.position}
       offset={{ x: 4, y: 8 }}
       onDismiss={onDismiss}
-      className="w-80 rounded-lg p-3"
+      className="w-80 rounded-3xl p-2"
       onOpenAutoFocus={() => inputRef.current?.focus({ preventScroll: true })}
     >
       <form
@@ -62,20 +64,42 @@ export function FragmentCommentPopover({
           if (comment.trim() && !addDisabled) onAdd(comment);
         }}
       >
-        <figure className="bg-hover/60 min-w-0 rounded-md px-2 py-1.5">
+        <figure className="min-w-0 px-[19px] pt-1">
           <figcaption className="sr-only">
             {t('messages.fragmentQuotedPassage')}
           </figcaption>
-          <blockquote className="border-edge-default text-fg-muted max-h-24 min-w-0 overflow-auto overscroll-contain border-l-2 pl-2 text-xs wrap-anywhere whitespace-pre-wrap">
-            {selection.text.trim()}
+          {/* One line, so the input below stays the focus; focusing or
+              hovering the line shows the full passage. */}
+          <blockquote className="min-w-0">
+            <Tooltip
+              content={selection.text.trim()}
+              interactive
+              wrapperClassName="block w-full min-w-0"
+              contentClassName="max-h-[min(60dvh,24rem)] max-w-[min(90vw,24rem)] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap"
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`${t('messages.fragmentQuotedPassage')}: ${selection.text.trim()}`}
+                onKeyDown={scrollTooltipOnKey}
+                className="text-fg-subtle focus-visible:ring-info block w-full min-w-0 cursor-default truncate px-0 py-0 text-left text-xs font-normal focus-visible:ring-1 enabled:hover:bg-transparent"
+              >
+                {selection.text.trim()}
+              </Button>
+            </Tooltip>
           </blockquote>
         </figure>
-        {children}
-        <div className="relative">
+        {/* The same box as the chat input: the destination and the send
+            control sit in its footer row. Corners are concentric: the panel
+            (24px radius) is 8px from the box (16px), and the box is 8px from
+            the destination's hover surface (8px). The quotation lines up
+            with the field's text: 1px border, 8px padding, 10px field inset. */}
+        <div className="focus-within:border-info focus-within:ring-info-bg border-edge-default bg-surface rounded-2xl border p-2 transition-colors focus-within:ring-2">
           <TextArea
             ref={inputRef}
             rows={2}
-            className="focus:border-info block max-h-[calc(6lh+0.875rem)] min-h-[calc(2lh+0.875rem)] w-full resize-none overflow-y-auto overscroll-contain pr-9 focus:ring-0"
+            size="md"
+            className="placeholder:text-fg-muted block max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2.5 py-1.5 focus:ring-0"
             aria-label={t('messages.fragmentComment')}
             placeholder={t('messages.fragmentCommentPlaceholder')}
             value={comment}
@@ -106,32 +130,37 @@ export function FragmentCommentPopover({
               event.currentTarget.form?.requestSubmit();
             }}
           />
-          <Button
-            size="sm"
-            variant="ghost"
-            shape="pill"
-            iconOnly
-            type="submit"
-            aria-label={addLabel}
-            title={submitTitle}
-            tooltipWrapperClassName="absolute right-1 bottom-1"
-            disabled={!comment.trim() || addDisabled}
-            onClick={(event) => {
-              if (
-                onSend &&
-                (event.ctrlKey || event.metaKey) &&
-                !event.altKey &&
-                !event.shiftKey
-              ) {
-                event.preventDefault();
-                if (comment.trim() && !addDisabled) {
-                  onSend(comment);
+          <div className="mt-1 flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg">
+              {children}
+            </div>
+            <Button
+              variant="solid"
+              shape="pill"
+              iconOnly
+              size="md"
+              type="submit"
+              aria-label={addLabel}
+              title={submitTitle}
+              className="size-7 shrink-0 p-1"
+              disabled={!comment.trim() || addDisabled}
+              onClick={(event) => {
+                if (
+                  onSend &&
+                  (event.ctrlKey || event.metaKey) &&
+                  !event.altKey &&
+                  !event.shiftKey
+                ) {
+                  event.preventDefault();
+                  if (comment.trim() && !addDisabled) {
+                    onSend(comment);
+                  }
                 }
-              }
-            }}
-          >
-            <ArrowUp aria-hidden="true" />
-          </Button>
+              }}
+            >
+              <ArrowUp aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </form>
     </Popover>

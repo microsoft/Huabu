@@ -10,6 +10,7 @@ import {
   DropdownMenuSubmenu,
 } from '@/components/Common/DropdownMenu';
 import { resolveSetCardScale } from '@/handler/canvasCommand/resolvers/resolveSetCardScale';
+import { useToolStore } from '@/store/toolStore';
 import { QUESTION_NODE_DEFAULT_FONT_SIZE } from '@/utils/node/nodeFontConfig';
 
 import { NodeFloatingToolbar } from './NodeFloatingToolbar';
@@ -465,6 +466,47 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
       expect(button.disabled).toBe(false);
     },
   );
+
+  it('offers Annotate on an Image and a Note for the mouse only', () => {
+    useToolStore.getState().chooseCanvasTool('select', false);
+    const entry = () =>
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="toolbar.tools.annotate"]',
+      );
+    render({
+      id: 'node',
+      type: 'image',
+      data: { type: 'image', src: 'a.png' },
+    });
+    expect(entry()).not.toBeNull();
+    expect(entry()?.className).toContain('bg-agent-tint');
+    act(() => entry()?.click());
+    expect(useToolStore.getState().mouseToolPreference).toBe('annotate');
+    // While Annotate is the tool the entry reads as pressed, and a second
+    // press goes back to Select.
+    expect(entry()?.getAttribute('aria-pressed')).toBe('true');
+    act(() => entry()?.click());
+    expect(useToolStore.getState().mouseToolPreference).toBe('select');
+    expect(entry()?.getAttribute('aria-pressed')).toBe('false');
+
+    render({
+      id: 'node',
+      type: 'note',
+      data: { type: 'note', content: '' },
+    });
+    expect(entry()).not.toBeNull();
+
+    render({ type: 'video', data: { type: 'video', src: 'video.webm' } });
+    expect(entry()).toBeNull();
+
+    mocks.isNotMouse = true;
+    render({
+      id: 'node',
+      type: 'image',
+      data: { type: 'image', src: 'a.png' },
+    });
+    expect(entry()).toBeNull();
+  });
 
   it('uses a 32px button for non-mouse input', () => {
     mocks.isNotMouse = true;

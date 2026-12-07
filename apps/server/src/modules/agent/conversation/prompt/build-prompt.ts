@@ -37,7 +37,10 @@ import { renderInvokedSkillsSection } from './invoked-skills.js';
 import { renderNeighbourhoodSection } from './neighbourhood.js';
 import { escapeXmlText } from './node-element.js';
 import { INTERNAL_PROFILE } from './profile.js';
-import { renderQuotedComments } from './quoted-comments.js';
+import {
+  quotedCommentVisuals,
+  renderQuotedComments,
+} from './quoted-comments.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { renderSelectedNodesSection } from './selected-nodes.js';
 import { renderSketchRasterHint } from './sketch-hint.js';
@@ -354,6 +357,14 @@ export async function renderTurn(
   }
   if (quotedCommentsSection) {
     parts.push({ type: 'text', text: quotedCommentsSection });
+    // Image comments point at pixels; their visuals follow the block that
+    // names them.
+    parts.push(
+      ...(await buildAttachmentParts(
+        quotedCommentVisuals(env.user.quotedComments),
+        canvasId,
+      )),
+    );
   }
   parts.push({
     type: 'text',

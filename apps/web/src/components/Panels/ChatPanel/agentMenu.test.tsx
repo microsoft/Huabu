@@ -5,11 +5,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  MENU_ITEM_CLASS,
-  MENU_GROUP_CLASS,
-  MENU_SECTION_LABEL_CLASS,
-} from '@/components/Common/menuStyles';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
 
 import { AgentMenuOptions } from './agentMenu';
@@ -100,12 +95,16 @@ describe('AgentMenuOptions', () => {
     const externalHeading = [
       ...container.querySelectorAll('[role="presentation"]'),
     ].find((element) => element.textContent === 'chat.externalAgents');
-    expect(externalHeading?.className).toBe(MENU_SECTION_LABEL_CLASS);
-    expect(externalHeading?.parentElement?.className).toBe(MENU_GROUP_CLASS);
+    // The shared label, with the Agent menus' 16px line so it is a 24px box.
+    expect(externalHeading?.className).toContain('text-fg-muted');
+    expect(externalHeading?.className).toContain('leading-4');
+    expect(externalHeading?.className).not.toContain('leading-[18px]');
+    expect(externalHeading?.parentElement?.className).toBe('mt-2 first:mt-0');
     expect(container.querySelectorAll('[role="separator"]')).toHaveLength(0);
-    expect(container.querySelectorAll('[role="menuitem"]')[2]?.className).toBe(
-      MENU_ITEM_CLASS,
-    );
+    // A row is the shared menu item with the Agent menus' 8px radius.
+    const externalRow = container.querySelectorAll('[role="menuitem"]')[2];
+    expect(externalRow?.classList.contains('rounded-lg')).toBe(true);
+    expect(externalRow?.classList.contains('rounded-md')).toBe(false);
   });
 
   it('keeps a separator for the trailing Add agent action only', () => {
