@@ -1652,7 +1652,20 @@ function reportMeasuredSizes(
     onSettled: (outcome) => {
       if (outcome.kind === 'response') {
         // Answered, even if the server kept its box: nothing left to retry.
-        for (const item of items) staleBoxCorrections.delete(item.nodeId);
+        // Not when the page has measured the node again since — that
+        // measurement is its own correction, and may still be waiting.
+        for (const item of items) {
+          const latest = localSizes.get(item.nodeId);
+          if (
+            latest === undefined ||
+            sameBox(latest, {
+              key: item.measuredFor,
+              width: item.width,
+              height: item.height,
+            })
+          )
+            staleBoxCorrections.delete(item.nodeId);
+        }
         return;
       }
       // Never delivered: the next measurement reports it again.

@@ -2042,6 +2042,46 @@ describe('renderer-measured boxes', () => {
     ]);
   });
 
+  it('keeps a newer stale-box correction when an earlier one is answered meanwhile', async () => {
+    const stored = text();
+    seed({
+      ...stored,
+      data: {
+        ...stored.data,
+        measuredSize: {
+          width: 200,
+          height: 340,
+          measuredFor: measuredSizeKey(stored),
+        },
+      },
+    });
+    let saved!: () => void;
+    api.putNodeContent.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          saved = () => resolve({ nodeId: TEXT, label: null, rev: 'rev-2' });
+        }),
+    );
+    // One correction is on its way ...
+    measure(200, 309);
+    expect(own).toHaveLength(1);
+    // ... when a rename shortens the card again and waits for its save.
+    state().updateNodeData(TEXT, { label: 'An even shorter title' });
+    measure(200, 278);
+    expect(own).toHaveLength(1);
+
+    // The first answer must not take the newer correction with it.
+    await answer(0);
+    await vi.advanceTimersByTimeAsync(3_000);
+    saved();
+    await flush();
+    const sent = own.slice(1).flatMap((entry) => commandsOf(entry.request));
+    expect(sent).toContainEqual({
+      type: 'APPLY_MEASURED_SIZE',
+      items: [item(200, 278)],
+    });
+  });
+
   it('sends a stale-box correction again once its delivery has been given up on', async () => {
     const stored = text();
     seed({
