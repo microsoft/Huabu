@@ -34,6 +34,7 @@ export {
 export type {
   CanvasNodeType,
   AgentCreatableNodeType,
+  NodeAgentSource,
   NodeOrigin,
   NodeOriginType,
   NodeStyle,

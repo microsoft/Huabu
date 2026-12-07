@@ -624,6 +624,271 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).not.toHaveBeenCalled();
   });
 
+  it('opens on a turn, marks its first message for a moment, and reads back for one not loaded yet', () => {
+    const turns: ChatMessage[] = [
+      {
+        id: 'turn-1:0',
+        role: 'user',
+        content: 'First',
+        historyTurnId: 'turn-1',
+      },
+      {
+        id: 'turn-1:1',
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'One' }],
+        historyTurnId: 'turn-1',
+      },
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
+    ];
+    const marked = () =>
+      [...container.querySelectorAll('[data-chat-opened-turn]')].map((row) =>
+        row.getAttribute('data-chat-message-id'),
+      );
+
+    // Loaded: straight to the turn's first message.
+    render({
+      messages: turns,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+    expect(marked()).toEqual(['turn-1:0']);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(marked()).toEqual([]);
+
+    // Not loaded: the list opens at the end and reads older history until
+    // the turn shows, then goes to it.
+    const load = vi.fn();
+    const later = turns.slice(2);
+    virtual.jump.mockClear();
+    render({
+      messages: later,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    expect(load).toHaveBeenCalled();
+    expect(marked()).toEqual([]);
+    render({
+      messages: turns,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'start' }),
+    );
+    expect(marked()).toEqual(['turn-1:0']);
+  });
+
+  it('stops reading back for a turn once the reader takes the view', () => {
+    const load = vi.fn();
+    const loaded: ChatMessage[] = [
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
+    ];
+    render({
+      messages: loaded,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(load).toHaveBeenCalled();
+
+    // The reader scrolls up by hand; the page then arrives.
+    act(() =>
+      container
+        .querySelector('[data-chat-thread-root]')
+        ?.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+    );
+    virtual.jump.mockClear();
+    load.mockClear();
+    render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+        ...loaded,
+      ],
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).not.toHaveBeenCalledWith(
+      expect.objectContaining({ align: 'start' }),
+    );
+    expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
+  });
+
+  it('lets a later request replace one still reading back', () => {
+    const load = vi.fn();
+    const loaded: ChatMessage[] = [
+      {
+        id: 'turn-2:0',
+        role: 'user',
+        content: 'Second',
+        historyTurnId: 'turn-2',
+      },
+    ];
+    render({
+      messages: loaded,
+      openTurn: 'turn-1',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    render({
+      messages: loaded,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    virtual.jump.mockClear();
+    // The older page arrives: the first request no longer takes the view.
+    render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+        ...loaded,
+      ],
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).not.toHaveBeenCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+  });
+
+  it('takes a turn that is not loaded for the one running here only when no older history is unread', () => {
+    const load = vi.fn();
+    const running: ChatMessage[] = [
+      {
+        id: 'turn-1:0',
+        role: 'user',
+        content: 'First',
+        historyTurnId: 'turn-1',
+      },
+      { id: 'local-user', role: 'user', content: 'Now' },
+      {
+        id: 'local-assistant',
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Working' }],
+      },
+    ];
+    const marked = () =>
+      [...container.querySelectorAll('[data-chat-opened-turn]')].map((row) =>
+        row.getAttribute('data-chat-message-id'),
+      );
+
+    // Nothing older is unread, so the turn that is not loaded is this one.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 1, align: 'start' }),
+    );
+    expect(marked()).toEqual(['local-user']);
+    act(() => vi.advanceTimersByTime(3000));
+
+    // With older history unread it may be an older turn: it is looked for
+    // like any other, and the list waits at the end.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: true,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    expect(marked()).toEqual([]);
+    expect(load).toHaveBeenCalled();
+    // The history ends without it: it is the running one after all.
+    render({
+      messages: running,
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 2,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(marked()).toEqual(['local-user']);
+    act(() => vi.advanceTimersByTime(3000));
+
+    // A send that never reached the server started no turn.
+    render({
+      messages: [
+        running[0]!,
+        {
+          id: 'unsent',
+          role: 'user',
+          content: 'Lost',
+          delivery: 'undelivered',
+        },
+      ],
+      openTurn: 'turn-2',
+      openPositionRequestNonce: 3,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(marked()).toEqual([]);
+  });
+
+  it('stays where it opened when the turn is not in the conversation', () => {
+    const load = vi.fn();
+    render({
+      messages: [
+        {
+          id: 'turn-1:0',
+          role: 'user',
+          content: 'First',
+          historyTurnId: 'turn-1',
+        },
+      ],
+      openTurn: 'turn-gone',
+      openPositionRequestNonce: 1,
+      hasOlderHistory: false,
+      onLoadOlderHistory: load,
+    });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ align: 'end' }),
+    );
+    expect(load).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
+  });
+
   it('preserves rendering contracts and only marks the actual live assistant', () => {
     render({ isLoading: true });
     expect(

@@ -150,6 +150,17 @@ export {
   isChangeStale,
 } from './change.js';
 
+// ── Agent sources (which conversations made or changed a node) ────────────
+export {
+  AGENT_SOURCES_KEY,
+  AGENT_SOURCES_LIMIT,
+  keepAgentSources,
+  readAgentSources,
+  recordAgentSource,
+  stampAgentSources,
+  withoutAgentSources,
+} from './agentSources.js';
+
 // ── Command registry (handler / meta maps) ────────────────────────────────
 export {
   HANDLERS,

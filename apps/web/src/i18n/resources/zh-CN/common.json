@@ -88,6 +88,10 @@
     "error": "出错了",
     "approval": "等你批准"
   },
+  "agentSources": {
+    "open": "打开对话：{{title}}",
+    "all": "全部 {{count}} 个对话"
+  },
   "unseenChanges": {
     "create": "{{conversation}} · 新建",
     "update": "{{conversation}} · 改过",

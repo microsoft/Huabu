@@ -29,7 +29,7 @@ Re-fetch the relevant capability when validation fails. Validation and transport
 
 Send one bounded query object to `POST query`. Inspect responses report `count`, `total`, and `truncated`; search responses report `count` and `truncated`—narrow predicates or raise `limit` within the advertised maximum when truncated. Every response also returns `basis` (a Space read-version token for `POST execute`):
 
-- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`).
+- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`; a node an Agent made or changed includes `agentSources`, the conversations that did, latest first).
 - `GET_SPACE_OUTLINE` — whole-Space orientation, bounding box, and clusters when no anchor is known.
 - `INSPECT_EDGES` — edge endpoints and complete visual style.
 - `SEARCH` — bounded literal search across labels, metadata, node bodies, and question threads.

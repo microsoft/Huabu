@@ -48,6 +48,32 @@ function marks(record: CanvasChangeRecord): record is CanvasChangeRecord & {
 }
 
 /**
+ * What the conversations' pending review records say was done to a node:
+ * one entry per conversation that made or changed it, by the same rule as
+ * the marks. A node written before sources were kept on nodes has only
+ * these to lead back to its conversations.
+ */
+export function recordedSources(
+  byThread: Readonly<Record<string, readonly CanvasChangeRecord[]>>,
+  nodeId: string,
+): { threadId: string; kind: 'create' | 'update' }[] {
+  const sources: { threadId: string; kind: 'create' | 'update' }[] = [];
+  for (const [threadId, records] of Object.entries(byThread)) {
+    const own = records.filter(
+      (record) => marks(record) && record.nodeId === nodeId,
+    );
+    if (own.length === 0) continue;
+    sources.push({
+      threadId,
+      kind: own.some((record) => record.kind === 'create')
+        ? 'create'
+        : 'update',
+    });
+  }
+  return sources;
+}
+
+/**
  * The unseen mark of each node, by node id.
  *
  * @param seen What the person has seen: conversation → node → the state of

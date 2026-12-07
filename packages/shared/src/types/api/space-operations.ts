@@ -931,6 +931,19 @@ const inspectNodesResultSchema = z
     nodes: z.array(
       spaceNodeResultSchema.extend({
         threadId: z.string().min(1).optional(),
+        agentSources: z
+          .array(
+            z
+              .object({
+                threadId: z.string().min(1),
+                kind: z.enum(['create', 'update']),
+                at: z.number(),
+                turn: z.string().min(1).optional(),
+                agentNodeId: z.string().min(1),
+              })
+              .strict(),
+          )
+          .optional(),
         distance: z.number().optional(),
         centerDistance: z.number().optional(),
         direction: z.enum(['left', 'right', 'above', 'below']).optional(),
