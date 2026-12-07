@@ -54,6 +54,7 @@ describe('CanvasTopicsPanel', () => {
     mocks.navigate.mockReset();
     registerAppNavigate(mocks.navigate);
     mocks.remoteSpaces = [];
+    window.localStorage.removeItem('huabu:topics:otherSpacesIdleLimit');
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -170,41 +171,101 @@ describe('CanvasTopicsPanel', () => {
     }
   });
 
-  it('keeps an unread Topic cluster latched in place while its Preview tab stays active, then re-sorts when switching away', () => {
+  it('keeps an opened unread Topic latched in exact row position while active, then places it at the top of the MRU tier below remaining unread Topics on tab switch', () => {
     const baseNodes: Node[] = [
-      // Lower z-order cluster, but unread -> sorts first!
+      // Unread Topic A (newer unread -> row 1)
       {
-        id: 'frame-unread',
+        id: 'frame-unread-a',
         type: 'frame',
         position: { x: 0, y: 0 },
-        data: { label: 'Unread Topic' },
+        data: { label: 'Unread Topic A' },
       },
       {
-        id: 'node-q-unread',
+        id: 'node-q-unread-a',
         type: 'question',
-        parentId: 'frame-unread',
+        parentId: 'frame-unread-a',
         position: { x: 20, y: 20 },
         data: {
-          label: 'Unread Agent',
-          threadId: 'thread-unread',
+          label: 'Unread Agent A',
+          threadId: 'thread-unread-a',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 900,
+        },
+      },
+      // Unread Topic B (older unread -> row 2)
+      {
+        id: 'frame-unread-b',
+        type: 'frame',
+        position: { x: 200, y: 0 },
+        data: { label: 'Unread Topic B' },
+      },
+      {
+        id: 'node-q-unread-b',
+        type: 'question',
+        parentId: 'frame-unread-b',
+        position: { x: 220, y: 20 },
+        data: {
+          label: 'Unread Agent B',
+          threadId: 'thread-unread-b',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 200,
+        },
+      },
+      // Unread Topic C (oldest unread -> row 3)
+      {
+        id: 'frame-unread-c',
+        type: 'frame',
+        position: { x: 300, y: 0 },
+        data: { label: 'Unread Topic C' },
+      },
+      {
+        id: 'node-q-unread-c',
+        type: 'question',
+        parentId: 'frame-unread-c',
+        position: { x: 320, y: 20 },
+        data: {
+          label: 'Unread Agent C',
+          threadId: 'thread-unread-c',
           status: 'done',
           viewed: false,
           lastActivityAt: 100,
         },
       },
-      // Higher z-order cluster, already viewed -> sorts second
+      // Previously viewed Topic with high historical lastActivityAt (Tier 2 -> row 4)
       {
-        id: 'frame-idle',
+        id: 'frame-recent',
         type: 'frame',
         position: { x: 400, y: 0 },
-        data: { label: 'Idle Topic' },
+        data: { label: 'Recent Topic' },
       },
       {
-        id: 'node-n-idle',
-        type: 'note',
-        parentId: 'frame-idle',
+        id: 'node-q-recent',
+        type: 'question',
+        parentId: 'frame-recent',
         position: { x: 420, y: 20 },
-        data: { label: 'Idle Note', content: 'Hello', lastActivityAt: 500 },
+        data: {
+          label: 'Recent Agent',
+          threadId: 'thread-recent',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 950,
+        },
+      },
+      // Static Topic without Agent activity (Tier 3 -> row 4)
+      {
+        id: 'frame-static',
+        type: 'frame',
+        position: { x: 600, y: 0 },
+        data: { label: 'Static Topic' },
+      },
+      {
+        id: 'node-n-static',
+        type: 'note',
+        parentId: 'frame-static',
+        position: { x: 620, y: 20 },
+        data: { label: 'Static Note', content: 'Reference' },
       },
     ];
     useCanvasStore.setState({
@@ -225,19 +286,23 @@ describe('CanvasTopicsPanel', () => {
       ).map((el) => el.dataset.testid);
 
     expect(sectionIds()).toEqual([
-      'topic-section-topic:frame-unread',
-      'topic-section-topic:frame-idle',
+      'topic-section-topic:frame-unread-a',
+      'topic-section-topic:frame-unread-b',
+      'topic-section-topic:frame-unread-c',
+      'topic-section-topic:frame-recent',
+      'topic-section-topic:frame-static',
     ]);
 
-    // Click 'Unread Agent' -> opens Preview tab; server/store flips viewed: true.
-    const unreadRow = container?.querySelector<HTMLElement>(
-      '[data-testid="topic-node-node-q-unread"]',
+    // Click 'Unread Agent B' (row 2) -> viewed flips to true.
+    // Dual latch keeps it at row 2 (neither jumping above Unread A nor dropping below Unread C).
+    const unreadBRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-q-unread-b"]',
     );
     act(() => {
-      unreadRow?.click();
+      unreadBRow?.click();
       useCanvasStore.setState({
         nodes: baseNodes.map((n) =>
-          n.id === 'node-q-unread'
+          n.id === 'node-q-unread-b'
             ? { ...n, data: { ...n.data, viewed: true } }
             : n,
         ),
@@ -247,30 +312,67 @@ describe('CanvasTopicsPanel', () => {
       root?.render(<CanvasTopicsPanel />);
     });
 
-    // While 'node-q-unread' remains the active Preview tab, 'Unread Topic' stays latched on top!
     expect(sectionIds()).toEqual([
-      'topic-section-topic:frame-unread',
-      'topic-section-topic:frame-idle',
+      'topic-section-topic:frame-unread-a',
+      'topic-section-topic:frame-unread-b',
+      'topic-section-topic:frame-unread-c',
+      'topic-section-topic:frame-recent',
+      'topic-section-topic:frame-static',
     ]);
 
-    // Switch active Preview tab to 'Idle Note' -> latch releases and 'Idle Topic' (newer activity / z-order) moves to top!
-    const idleRow = container?.querySelector<HTMLElement>(
-      '[data-testid="topic-node-node-n-idle"]',
+    // Switch active Preview tab to 'Static Note' -> latch releases and
+    // 'Unread Topic B' settles into Tier 2 right below remaining unreads (A, C)
+    // and ABOVE 'Recent Topic' (even though Recent had higher raw lastActivityAt 950)!
+    const staticRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-n-static"]',
     );
     act(() => {
-      idleRow?.click();
+      staticRow?.click();
     });
     act(() => {
       root?.render(<CanvasTopicsPanel />);
     });
 
     expect(sectionIds()).toEqual([
-      'topic-section-topic:frame-idle',
-      'topic-section-topic:frame-unread',
+      'topic-section-topic:frame-unread-a',
+      'topic-section-topic:frame-unread-c',
+      'topic-section-topic:frame-unread-b',
+      'topic-section-topic:frame-recent',
+      'topic-section-topic:frame-static',
+    ]);
+
+    // Now read 'Unread Agent C' (raw lastActivityAt 100 < Unread B's 200) and switch away ->
+    // 'Unread Topic C' (viewed more recently) lands above 'Unread Topic B' in Tier 2!
+    const unreadCRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-q-unread-c"]',
+    );
+    act(() => {
+      unreadCRow?.click();
+      useCanvasStore.setState({
+        nodes: useCanvasStore
+          .getState()
+          .nodes.map((n) =>
+            n.id === 'node-q-unread-c'
+              ? { ...n, data: { ...n.data, viewed: true } }
+              : n,
+          ),
+      });
+    });
+    act(() => {
+      staticRow?.click();
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(sectionIds()).toEqual([
+      'topic-section-topic:frame-unread-a',
+      'topic-section-topic:frame-unread-c',
+      'topic-section-topic:frame-unread-b',
+      'topic-section-topic:frame-recent',
+      'topic-section-topic:frame-static',
     ]);
   });
 
-  it('promotes only an active standalone Coordinator Agent into the working pool, latches it when streaming finishes in the active tab, and sinks prompt Frames below Standalone Agents', () => {
+  it('retains active and viewed standalone Coordinator Agents in the working MRU queue, keeps static Questions in Standalone Agents, and auto-collapses prompt/skill Frames by default', () => {
     const makeNodes = (
       coord2Data: Record<string, unknown>,
     ): Array<ReturnType<typeof useCanvasStore.getState>['nodes'][number]> => [
@@ -289,6 +391,22 @@ describe('CanvasTopicsPanel', () => {
         parentId: 'frame-prompt',
         position: { x: 10, y: 10 },
         data: { label: 'Prompt Instructions' },
+      },
+      {
+        id: 'frame-skill',
+        type: 'frame',
+        position: { x: 250, y: 0 },
+        data: {
+          label: 'skill: issue fixing',
+          labelSource: 'user',
+        },
+      },
+      {
+        id: 'note-skill',
+        type: 'note',
+        parentId: 'frame-skill',
+        position: { x: 260, y: 10 },
+        data: { label: 'Safety Contract' },
       },
       {
         id: 'frame-issues',
@@ -332,6 +450,14 @@ describe('CanvasTopicsPanel', () => {
         },
       },
       {
+        id: 'draft-question',
+        type: 'question',
+        position: { x: 0, y: -180 },
+        data: {
+          label: 'Static Draft Question',
+        },
+      },
+      {
         id: 'loose-note',
         type: 'note',
         position: { x: 500, y: 500 },
@@ -344,7 +470,9 @@ describe('CanvasTopicsPanel', () => {
       { id: 'e2', source: 'frame-prompt', target: 'coord-2' },
     ];
 
-    // 1. Start with both Coordinators idle; open Coordinator (2) in Preview.
+    // 1. Both Coordinators were previously active (850 and 800) so they sit in Tier 2
+    // below Issues (900), while static draft-question stays in Standalone Agents (1)
+    // and prompt:/skill: Frames render auto-collapsed by default!
     useCanvasStore.setState({
       nodes: makeNodes({
         status: 'done',
@@ -367,10 +495,44 @@ describe('CanvasTopicsPanel', () => {
 
     expect(topLevelIds()).toEqual([
       'topic-section-topic:frame-issues',
+      'topic-promoted-agent-coord-2',
+      'topic-promoted-agent-coord-1',
       'topic-section-standalone-agents',
+      'topic-section-topic:frame-skill',
       'topic-section-topic:frame-prompt',
       'topic-section-unclustered',
     ]);
+    expect(
+      container?.querySelector(
+        '[data-testid="topic-section-standalone-agents"]',
+      )?.textContent,
+    ).toContain('Agents (1)');
+
+    // Instruction Frames default to collapsed; ordinary Topic clusters default to expanded.
+    const issuesHeader = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-section-topic:frame-issues"] > [role="treeitem"]',
+    );
+    const promptHeader = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-section-topic:frame-prompt"] > [role="treeitem"]',
+    );
+    const skillHeader = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-section-topic:frame-skill"] > [role="treeitem"]',
+    );
+    expect(issuesHeader?.getAttribute('aria-expanded')).toBe('true');
+    expect(promptHeader?.getAttribute('aria-expanded')).toBe('false');
+    expect(skillHeader?.getAttribute('aria-expanded')).toBe('false');
+    expect(
+      container?.querySelector('[data-testid="topic-node-note-prompt"]'),
+    ).toBeNull();
+
+    // Manually expanding prompt: Frame reveals its child note and persists across store updates!
+    act(() => {
+      promptHeader?.click();
+    });
+    expect(promptHeader?.getAttribute('aria-expanded')).toBe('true');
+    expect(
+      container?.querySelector('[data-testid="topic-node-note-prompt"]'),
+    ).not.toBeNull();
 
     const coord2InitialRow = container?.querySelector<HTMLElement>(
       '[data-testid="topic-node-coord-2"]',
@@ -380,7 +542,7 @@ describe('CanvasTopicsPanel', () => {
     });
 
     // 2. Dispatch a task on Coordinator (2) -> status flips to 'running'.
-    // Only Coordinator (2) promotes to the top; Coordinator (1) stays in Standalone Agents!
+    // Coordinator (2) rises to Tier 1 at the top; manual expand on prompt Frame stays intact.
     act(() => {
       useCanvasStore.setState({
         nodes: makeNodes({
@@ -395,19 +557,17 @@ describe('CanvasTopicsPanel', () => {
     expect(topLevelIds()).toEqual([
       'topic-promoted-agent-coord-2',
       'topic-section-topic:frame-issues',
+      'topic-promoted-agent-coord-1',
       'topic-section-standalone-agents',
+      'topic-section-topic:frame-skill',
       'topic-section-topic:frame-prompt',
       'topic-section-unclustered',
     ]);
     expect(
-      container?.querySelector(
-        '[data-testid="topic-section-standalone-agents"]',
-      )?.textContent,
-    ).toContain('Agents (1)');
+      container?.querySelector('[data-testid="topic-node-note-prompt"]'),
+    ).not.toBeNull();
 
-    // 3. Coordinator (2) finishes streaming while still open in Preview
-    // (auto-acknowledged: status='done', viewed=true -> live 'idle').
-    // Anti-jump latch keeps it in place while the user reads the reply!
+    // 3. Coordinator (2) finishes streaming while still open in Preview -> stays latched.
     act(() => {
       useCanvasStore.setState({
         nodes: makeNodes({
@@ -422,13 +582,15 @@ describe('CanvasTopicsPanel', () => {
     expect(topLevelIds()).toEqual([
       'topic-promoted-agent-coord-2',
       'topic-section-topic:frame-issues',
+      'topic-promoted-agent-coord-1',
       'topic-section-standalone-agents',
+      'topic-section-topic:frame-skill',
       'topic-section-topic:frame-prompt',
       'topic-section-unclustered',
     ]);
 
-    // 4. User switches Preview tab to another node -> latch releases and
-    // Coordinator (2) settles cleanly back into Standalone Agents (2).
+    // 4. User switches Preview tab to Issues -> latch releases, and Coordinator (2)
+    // remains in Tier 2 at the top of recent items instead of dropping to Standalone Agents!
     const issueRow = container?.querySelector<HTMLElement>(
       '[data-testid="topic-node-node-issue-idle"]',
     );
@@ -440,16 +602,14 @@ describe('CanvasTopicsPanel', () => {
     });
 
     expect(topLevelIds()).toEqual([
+      'topic-promoted-agent-coord-2',
       'topic-section-topic:frame-issues',
+      'topic-promoted-agent-coord-1',
       'topic-section-standalone-agents',
+      'topic-section-topic:frame-skill',
       'topic-section-topic:frame-prompt',
       'topic-section-unclustered',
     ]);
-    expect(
-      container?.querySelector(
-        '[data-testid="topic-section-standalone-agents"]',
-      )?.textContent,
-    ).toContain('Agents (2)');
   });
 
   it('renders Other Spaces at the top when remote Spaces have active Agents, opens cross-Space Preview on click, and jumps to Space via action button', () => {
@@ -614,5 +774,133 @@ describe('CanvasTopicsPanel', () => {
     ]);
     useCanvasStore.getState().setMoveSelectionDialogOpen(false);
     selectNodesSpy.mockRestore();
+  });
+
+  it('smart-collapses Other Spaces when only recent idle items exist, switches 5/10/20 limit via header menu, and retains newly viewed remote items in MRU order', () => {
+    const idleAgents = Array.from({ length: 7 }, (_, i) => ({
+      nodeId: `remote-idle-${i + 1}`,
+      threadId: `remote-thread-${i + 1}`,
+      title: `Idle Remote ${i + 1}`,
+      status: 'idle' as const,
+      lastActivityAt: 1000 - i * 10,
+    }));
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-2',
+        title: 'Backend Space',
+        updatedAt: 1000,
+        agents: idleAgents,
+      },
+    ];
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'local-note',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Local Note', content: '# Note' },
+        },
+      ],
+      edges: [],
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    // Cold entry with only idle history: defaults to 5 items and starts collapsed!
+    const otherHeader = () =>
+      container?.querySelector<HTMLElement>(
+        '[data-testid="topic-section-other-spaces"] > [role="treeitem"]',
+      );
+    expect(otherHeader()?.textContent).toContain('Other Spaces (5)');
+    expect(otherHeader()?.getAttribute('aria-expanded')).toBe('false');
+
+    // Open Other Spaces header menu -> switch limit from 5 to 10 (persisted in localStorage).
+    act(() => {
+      otherHeader()?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    const limit10Item = document.querySelector<HTMLElement>(
+      '[data-testid="topic-other-spaces-limit-10"]',
+    );
+    expect(limit10Item).not.toBeNull();
+    act(() => {
+      limit10Item?.click();
+    });
+    expect(
+      window.localStorage.getItem('huabu:topics:otherSpacesIdleLimit'),
+    ).toBe('10');
+    expect(otherHeader()?.textContent).toContain('Other Spaces (7)');
+
+    // When a remote unread notification arrives, Other Spaces auto-expands!
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-2',
+        title: 'Backend Space',
+        updatedAt: 1100,
+        agents: [
+          {
+            nodeId: 'remote-unread',
+            threadId: 'remote-thread-unread',
+            title: 'Unread Remote Alert',
+            status: 'unread',
+            lastActivityAt: 200,
+          },
+          ...idleAgents,
+        ],
+      },
+    ];
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+    expect(otherHeader()?.getAttribute('aria-expanded')).toBe('true');
+
+    const remoteIds = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-remote-agent-"]',
+        ) ?? [],
+      ).map((el) => el.dataset.testid);
+    expect(remoteIds()[0]).toBe('topic-remote-agent-space-2-remote-unread');
+
+    // Click the unread remote item, poll flips status -> 'idle', then switch to local note:
+    // Other Spaces stays expanded for the session and keeps the just-viewed remote item on top of Tier 2!
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>(
+          '[data-testid="topic-remote-agent-space-2-remote-unread"]',
+        )
+        ?.click();
+      mocks.remoteSpaces = [
+        {
+          canvasId: 'space-2',
+          title: 'Backend Space',
+          updatedAt: 1100,
+          agents: [
+            {
+              nodeId: 'remote-unread',
+              threadId: 'remote-thread-unread',
+              title: 'Unread Remote Alert',
+              status: 'idle',
+              lastActivityAt: 200,
+            },
+            ...idleAgents,
+          ],
+        },
+      ];
+      root?.render(<CanvasTopicsPanel />);
+    });
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>('[data-testid="topic-node-local-note"]')
+        ?.click();
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(otherHeader()?.getAttribute('aria-expanded')).toBe('true');
+    expect(remoteIds()[0]).toBe('topic-remote-agent-space-2-remote-unread');
   });
 });
