@@ -123,7 +123,6 @@ import { EdgeStyleToolbar } from './FloatingToolbars/EdgeStyleToolbar.tsx';
 import { MultiSelectToolbar } from './FloatingToolbars/MultiSelectToolbar.tsx';
 import { StrokeSelectionToolbar } from './FloatingToolbars/StrokeSelectionToolbar.tsx';
 import { ImportPlaceholderLayer } from './ImportPlaceholderLayer.tsx';
-import { MoveSelectionPopover } from './MoveSelectionPopover.tsx';
 import { MultiSelectResizer } from './MultiSelectResizer.tsx';
 import { CanvasPresenceLayer } from './presence/CanvasPresenceLayer.tsx';
 import { SelectionOutlines } from './SelectionOutlines.tsx';
@@ -1621,7 +1620,6 @@ const CanvasContent: React.FC<CanvasProps> = ({
             {!isBoxSelecting && <StrokeSelectionToolbar />}
             <InkSigilLayer tool={tool} />
             {!isBoxSelecting && <EdgeStyleToolbar />}
-            <MoveSelectionPopover />
             <ConnectedNodePicker
               anchor={connectPicker?.anchor ?? null}
               tether={

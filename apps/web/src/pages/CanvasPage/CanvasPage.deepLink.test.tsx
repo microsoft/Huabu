@@ -577,7 +577,7 @@ describe('CanvasPage node deep-link navigation', () => {
       },
     );
 
-    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(selectNodes).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('node-1', {
       transient: false,
       markReadIntent: false,
@@ -597,9 +597,20 @@ describe('CanvasPage node deep-link navigation', () => {
       await router.navigate(`/studio/${CANVAS_ID}?node=node-1`);
     });
 
-    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(selectNodes).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).not.toHaveBeenCalled();
     expect(usePanelStore.getState().isLeftCollapsed).toBe(false);
     expect(usePanelStore.getState().layerLocateRequest?.nodeId).toBe('node-1');
+  });
+
+  it('clears pre-existing Canvas node selection when entering Studio', async () => {
+    await renderAt(`/studio/${CANVAS_ID}`, {
+      ...node('note'),
+      selected: true,
+    });
+
+    expect(
+      useCanvasStore.getState().nodes.some((candidate) => candidate.selected),
+    ).toBe(false);
   });
 });

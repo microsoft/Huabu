@@ -3,6 +3,10 @@
 
 import { toast } from '@/components/Common/Toast';
 import { hasNodePreview } from '@/components/Nodes/previewableNodeTypes';
+import {
+  getSpacePreviewTargetId,
+  openSpaceShortcutTarget,
+} from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
@@ -55,7 +59,9 @@ export function activateNodeTarget(
     return false;
   }
 
-  canvas.selectNodes([node.id], false);
+  if (!usePanelStore.getState().isStudio) {
+    canvas.selectNodes([node.id], false);
+  }
   const previewOpened = openPreview && openNodePreview(node);
   const { rfInstance, canvasWrapper } = canvas;
   const canvasMounted = !!rfInstance && !!canvasWrapper;
@@ -79,6 +85,15 @@ export function openNodePreview(node: {
   type?: string;
   data: Record<string, unknown>;
 }): boolean {
+  if (node.type === 'spacePreview') {
+    const targetCanvasId = getSpacePreviewTargetId(node);
+    if (targetCanvasId) {
+      return openSpaceShortcutTarget({
+        targetCanvasId,
+        entryNodeId: node.id,
+      });
+    }
+  }
   const isQuestion = node.type === 'question';
   const hasThread =
     typeof node.data.threadId === 'string' && node.data.threadId.length > 0;

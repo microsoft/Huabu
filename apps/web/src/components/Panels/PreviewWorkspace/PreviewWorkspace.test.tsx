@@ -2324,4 +2324,86 @@ describe('right panel host', () => {
     });
     usePreviewSearchStore.getState().close();
   });
+
+  it('exposes node Space actions on PreviewTab context menu and offers New child Space + unselected New Note in Studio', () => {
+    openNode('a');
+    useCanvasStore.setState({
+      nodes: [canvasNode('a', 'Alpha')],
+      canvasId: CANVAS_ID,
+    });
+    const addNode = vi
+      .spyOn(useCanvasStore.getState(), 'addNode')
+      .mockImplementation((input) => {
+        const id = input.id;
+        assert(id);
+        useCanvasStore.setState((state) => ({
+          nodes: [
+            ...state.nodes,
+            {
+              id,
+              type: input.nodeType,
+              position: { x: 0, y: 0 },
+              data: input.data ?? {},
+              selected: Boolean(input.selectOnCreate),
+            },
+          ],
+        }));
+      });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      act(() => root?.render(<PreviewWorkspace isFullscreen isStudio />));
+
+      // Right-click PreviewTab -> node actions appear and Move targets 'a' explicitly.
+      const tabEl = tabs()[0];
+      act(() => {
+        tabEl.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+      });
+      const menuLabels = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).map((el) => el.textContent ?? '');
+      expect(menuLabels.some((label) => label.includes('Copy link'))).toBe(
+        true,
+      );
+      expect(
+        menuLabels.some((label) => label.includes('Collect into child Space')),
+      ).toBe(true);
+      const moveItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes('Move to another Space'));
+      expect(moveItem).toBeDefined();
+      act(() => moveItem?.click());
+      expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(true);
+      expect(useCanvasStore.getState().moveSelectionTargetIds).toEqual(['a']);
+      useCanvasStore.getState().setMoveSelectionDialogOpen(false);
+
+      // Open Studio creation dropdown -> offers New child Space and creates New Note unselected.
+      const optionsTrigger = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Conversation creation options"]',
+      );
+      expect(optionsTrigger).not.toBeNull();
+      act(() => optionsTrigger?.click());
+
+      const creationItems = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      );
+      expect(
+        creationItems.some((el) => el.textContent?.includes('New child Space')),
+      ).toBe(true);
+      const newNoteItem = creationItems.find((el) =>
+        el.textContent?.toLowerCase().includes('new note'),
+      );
+      expect(newNoteItem).toBeDefined();
+      act(() => newNoteItem?.click());
+
+      expect(addNode).toHaveBeenCalledOnce();
+      expect(addNode.mock.calls[0][0].selectOnCreate).toBe(false);
+    } finally {
+      addNode.mockRestore();
+    }
+  });
 });

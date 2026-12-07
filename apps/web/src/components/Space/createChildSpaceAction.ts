@@ -10,6 +10,7 @@ export interface CreateChildSpaceIntent {
   workspaceId: string | null;
   nodeIds: string[];
   position?: { x: number; y: number };
+  autoPlace?: boolean;
 }
 
 export function requestCreateChildSpace(
@@ -18,13 +19,20 @@ export function requestCreateChildSpace(
     .getState()
     .nodes.filter((node) => node.selected)
     .map((node) => node.id),
+  options?: { autoPlace?: boolean },
 ): void {
   const { canvasId } = useCanvasStore.getState();
   const { workspaceId, worldCanvasId } = useWorkspaceStore.getState();
-  if (canvasId === worldCanvasId || (!position && nodeIds.length === 0)) return;
+  const autoPlace = options?.autoPlace ?? false;
+  if (
+    canvasId === worldCanvasId ||
+    (!position && !autoPlace && nodeIds.length === 0)
+  ) {
+    return;
+  }
   window.dispatchEvent(
     new CustomEvent<CreateChildSpaceIntent>(REQUEST_CREATE_CHILD_SPACE, {
-      detail: { canvasId, workspaceId, nodeIds, position },
+      detail: { canvasId, workspaceId, nodeIds, position, autoPlace },
     }),
   );
 }

@@ -55,7 +55,7 @@ export function SpaceActions() {
             },
             navigate,
           );
-        } else if (intent.position) {
+        } else if (intent.position || intent.autoPlace) {
           await placeChildSpace(intent.canvasId, intent.position);
         }
       } finally {

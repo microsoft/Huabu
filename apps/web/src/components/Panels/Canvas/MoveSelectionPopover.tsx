@@ -34,9 +34,18 @@ function MoveSelectionContent() {
   const [canvasId] = useState(currentCanvasId);
   const currentWorkspaceId = useWorkspaceStore((state) => state.workspaceId);
   const [workspaceId] = useState(currentWorkspaceId);
-  const [selection] = useState(() =>
-    useCanvasStore.getState().nodes.filter((node) => node.selected),
+  const explicitTargetIds = useCanvasStore(
+    (state) => state.moveSelectionTargetIds,
   );
+  const [explicitMode] = useState(() => explicitTargetIds !== null);
+  const [selection] = useState(() => {
+    const liveNodes = useCanvasStore.getState().nodes;
+    if (explicitTargetIds !== null) {
+      const targetSet = new Set(explicitTargetIds);
+      return liveNodes.filter((node) => targetSet.has(node.id));
+    }
+    return liveNodes.filter((node) => node.selected);
+  });
   const selectedNodeIds = selection.map((node) => node.id);
   const [movedIds] = useState(() =>
     resolveMovedSourceNodeIds(useCanvasStore.getState().nodes, selectedNodeIds),
@@ -54,6 +63,14 @@ function MoveSelectionContent() {
     [selection],
   );
   const selectionMatches = useCanvasStore((state) => {
+    if (selectionIds.size === 0) return false;
+    if (explicitMode) {
+      let found = 0;
+      for (const node of state.nodes) {
+        if (selectionIds.has(node.id)) found += 1;
+      }
+      return found === selectionIds.size;
+    }
     const selected = state.nodes.filter((node) => node.selected);
     return (
       selected.length === selectionIds.size &&

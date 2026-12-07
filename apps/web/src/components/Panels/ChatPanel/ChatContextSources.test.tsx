@@ -17,6 +17,7 @@ import {
   useChatStore,
 } from '@/store/chatStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { usePanelStore } from '@/store/panelStore';
 
 import { ChatContextSources } from './ChatContextSources';
 
@@ -108,6 +109,7 @@ beforeEach(() => {
     edges: [],
   });
   useGesturePreviewStore.setState({ sketchStrokeSelection: {} });
+  usePanelStore.setState({ isStudio: false });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -538,5 +540,30 @@ describe('ChatContextSources', () => {
     ).toBe('随消息发送');
     expect(container.textContent).toContain('1 个已选节点');
     expect(button('将此摘录固定到当前对话')).toBeDefined();
+  });
+
+  it('suppresses implicit Canvas selection in Studio while preserving explicit attachments and adjacent candidates', () => {
+    usePanelStore.setState({ isStudio: true });
+    setNodes([
+      node('Implicit Selected', { selected: true }),
+      node('Adjacent Note'),
+      node('Pinned Note'),
+    ]);
+    useGesturePreviewStore.setState({
+      sketchStrokeSelection: { ink: ['stroke-1'] },
+    });
+    useChatStore.getState().addPendingAttachment(session.threadId, {
+      type: 'text',
+      source: 'selection',
+      originNodeId: 'Pinned Note',
+      label: 'Pinned Note',
+    });
+
+    render({ adjacentNodeSourceId: 'Adjacent Note' });
+
+    expect(container.textContent).not.toContain('selected node');
+    expect(container.querySelector('[data-context-selection]')).toBeNull();
+    expect(container.textContent).toContain('Pinned Note');
+    expect(button('Add Adjacent Note')).toBeDefined();
   });
 });

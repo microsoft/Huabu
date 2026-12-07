@@ -19,6 +19,7 @@ import {
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -42,6 +43,7 @@ import { Button } from '@/components/Common/Button';
 import { Modal } from '@/components/Common/Modal';
 import { TabPointerSensor } from '@/components/Common/TabPointerSensor';
 import { createQuestionNodeAndCompose } from '@/components/Nodes/question/questionCompose';
+import { requestCreateChildSpace } from '@/components/Space/createChildSpaceAction';
 import { useConversationTitles } from '@/hooks/useConversationTitles';
 import useCanvasStore, {
   selectCanWriteCanvas,
@@ -71,6 +73,13 @@ import {
   usePreviewWorkspaceStore,
   type PreviewWorkspaceState,
 } from '@/store/previewWorkspace/store';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import {
+  clearPointerChatDropHover,
+  dropNodesOnChatAtPoint,
+  extractDndPointerCoordinates,
+  updatePointerChatDropHover,
+} from '@/utils/io/chatNodeDrop';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 import { useIsMobileViewport } from '@/utils/spaceRoute';
 
@@ -198,6 +207,7 @@ export function PreviewWorkspace({
   );
   useConversationTitles(workspace);
   const canvasId = usePreviewWorkspaceStore((s) => s.canvasId);
+  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const nodeFocusRequest = usePreviewWorkspaceStore((s) => s.nodeFocusRequest);
   const chatOpenRequest = usePreviewWorkspaceStore((s) => s.chatOpenRequest);
@@ -415,7 +425,8 @@ export function PreviewWorkspace({
     const canvas = useCanvasStore.getState();
     if (!canvasId || !selectCanWriteCanvas(canvas)) return;
     void createQuestionNodeAndCompose({
-      addNode: (input) => canvas.addNode({ ...input, selectOnCreate: true }),
+      addNode: (input) =>
+        canvas.addNode({ ...input, selectOnCreate: !isStudio }),
       canvasId,
       previewOptions: { groupId, transient: false },
       isCurrent: () => selectCanWriteCanvas(useCanvasStore.getState()),
@@ -429,7 +440,7 @@ export function PreviewWorkspace({
       id: noteId,
       nodeType: 'note',
       data: { content: '', origin: { type: 'user-created' } },
-      selectOnCreate: true,
+      selectOnCreate: !isStudio,
     });
     if (useCanvasStore.getState().nodes.some((node) => node.id === noteId)) {
       openPreviewNode(noteId, {
@@ -439,6 +450,17 @@ export function PreviewWorkspace({
       });
     }
   };
+  const openNewChildSpace = useCallback(() => {
+    const canvas = useCanvasStore.getState();
+    if (
+      !canvasId ||
+      canvasId === worldCanvasId ||
+      !selectCanWriteCanvas(canvas)
+    ) {
+      return;
+    }
+    requestCreateChildSpace(undefined, [], { autoPlace: true });
+  }, [canvasId, worldCanvasId]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorDragCleanupRef = useRef<(() => void) | null>(null);
@@ -479,6 +501,7 @@ export function PreviewWorkspace({
   );
 
   const clearTabDrag = useCallback(() => {
+    clearPointerChatDropHover();
     setActiveDragTabId(null);
     setDragOverId(null);
   }, []);
@@ -487,15 +510,46 @@ export function PreviewWorkspace({
     setActiveDragTabId(String(active.id));
   }, []);
 
+  const onTabDragMove = useCallback((event: DragMoveEvent) => {
+    const tab =
+      usePreviewWorkspaceStore.getState().workspace.tabs[
+        String(event.active.id)
+      ];
+    if (tab?.target.kind !== 'node') {
+      clearPointerChatDropHover();
+      return;
+    }
+    if (
+      updatePointerChatDropHover(
+        extractDndPointerCoordinates(event),
+        tab.target.canvasId,
+      )
+    ) {
+      setDragOverId(null);
+    }
+  }, []);
+
   const onTabDragOver = useCallback(({ over }: DragOverEvent) => {
     setDragOverId(over ? String(over.id) : null);
   }, []);
 
   const onTabDragEnd = useCallback(
-    ({ active, over }: DragEndEvent) => {
-      clearTabDrag();
-      if (!over) return;
+    (event: DragEndEvent) => {
+      const { active, over } = event;
       const tabId = String(active.id);
+      const tab = usePreviewWorkspaceStore.getState().workspace.tabs[tabId];
+      clearTabDrag();
+      if (
+        tab?.target.kind === 'node' &&
+        dropNodesOnChatAtPoint(
+          extractDndPointerCoordinates(event),
+          tab.target.canvasId,
+          [tab.target.nodeId],
+        )
+      ) {
+        return;
+      }
+      if (!over) return;
       const destination = resolveTabDropDestination(
         usePreviewWorkspaceStore.getState().workspace,
         tabId,
@@ -587,6 +641,7 @@ export function PreviewWorkspace({
       sensors={sensors}
       collisionDetection={tabCollisionDetection}
       onDragStart={onTabDragStart}
+      onDragMove={onTabDragMove}
       onDragOver={onTabDragOver}
       onDragEnd={onTabDragEnd}
       onDragCancel={clearTabDrag}
@@ -663,6 +718,14 @@ export function PreviewWorkspace({
                 onNewChat={() => openNewChat(group.id)}
                 onNewAgent={canWrite ? () => openNewAgent(group.id) : undefined}
                 onNewNote={canWrite ? () => openNewNote(group.id) : undefined}
+                onNewChildSpace={
+                  isStudio &&
+                  canWrite &&
+                  Boolean(canvasId) &&
+                  canvasId !== worldCanvasId
+                    ? openNewChildSpace
+                    : undefined
+                }
                 onOpenTopics={onOpenTopics}
                 tabDropIndicator={tabDropIndicator}
                 isFullscreen={isFullscreen}

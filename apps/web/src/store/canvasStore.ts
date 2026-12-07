@@ -565,9 +565,11 @@ type RFState = {
   canvasNotFound: boolean;
   moveSelectionDialogOpen: boolean;
   moveSelectionAnchor: HTMLElement | null;
+  moveSelectionTargetIds: string[] | null;
   setMoveSelectionDialogOpen: (
     open: boolean,
     anchor?: HTMLElement | null,
+    targetIds?: readonly string[] | null,
   ) => void;
 
   /**
@@ -3646,10 +3648,13 @@ const useCanvasStore = create<RFState>()(
     canvasNotFound: false,
     moveSelectionDialogOpen: false,
     moveSelectionAnchor: null,
-    setMoveSelectionDialogOpen: (open, anchor) =>
+    moveSelectionTargetIds: null,
+    setMoveSelectionDialogOpen: (open, anchor, targetIds) =>
       set({
         moveSelectionDialogOpen: open,
         moveSelectionAnchor: open ? (anchor ?? null) : null,
+        moveSelectionTargetIds:
+          open && targetIds && targetIds.length > 0 ? [...targetIds] : null,
       }),
     // Placeholder — the contentSaveMiddleware injects the real raw setter
     // that bypasses autosave scheduling. Calling it before middleware has

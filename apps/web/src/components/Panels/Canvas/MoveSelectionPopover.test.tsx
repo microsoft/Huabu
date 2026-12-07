@@ -1669,4 +1669,69 @@ describe('MoveSelectionPopover', () => {
       ).toBeUndefined();
     });
   });
+
+  it('moves explicit target node IDs from Studio even when no nodes have selected=true', async () => {
+    listCanvases.mockResolvedValue({
+      canvases: [{ canvasId: 'destination', title: 'Destination' }],
+    });
+    moveCanvasSelection.mockResolvedValue({
+      movedNodeCount: 1,
+      movedConversationCount: 0,
+      destination: {
+        canvasId: 'destination',
+        title: 'Destination',
+      },
+      roots: [
+        {
+          sourceNodeId: 'node-explicit',
+          destinationNodeId: 'moved-node',
+        },
+      ],
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const trigger = document.createElement('button');
+    container.appendChild(trigger);
+    useCanvasStore.setState({
+      canvasId: 'source',
+      version: 1,
+      nodes: [
+        {
+          id: 'node-explicit',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Explicit Studio Note' },
+          selected: false,
+        },
+      ],
+    });
+    useCanvasStore
+      .getState()
+      .setMoveSelectionDialogOpen(true, trigger, ['node-explicit']);
+
+    const host = document.createElement('div');
+    container.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<MoveSelectionPopover />));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const destButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Destination"]',
+    );
+    expect(destButton).not.toBeNull();
+    await act(async () => destButton?.click());
+
+    expect(moveCanvasSelection).toHaveBeenCalledWith(
+      'source',
+      expect.objectContaining({
+        selectedNodeIds: ['node-explicit'],
+        destination: { kind: 'existing', canvasId: 'destination' },
+      }),
+    );
+    expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(false);
+    expect(useCanvasStore.getState().moveSelectionTargetIds).toBeNull();
+  });
 });
