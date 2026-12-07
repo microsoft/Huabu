@@ -43,6 +43,7 @@ import useCanvasStore, {
   drainPendingSaves,
   hasUnsavedCanvasEdits,
   requestCanvasResync,
+  requestMeasuredSizeCheck,
   resetCanvasSyncForTests,
   setCanvasSyncLineageForTests,
 } from './canvasStore';
@@ -2034,6 +2035,42 @@ describe('renderer-measured boxes', () => {
       expect(commandsOf(own[1].request)).toEqual([
         { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
       ]);
+    });
+
+    it('checks a card that is mounted again at the size the store holds', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Back on screen at the same size: React Flow measures what the store
+      // holds, so it emits nothing, and the mount asks for the check.
+      mounted = mount();
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('says nothing when a card mounts and the store already holds its box', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
     });
 
     it('reports the box again when another page renames the card and the box is unchanged', async () => {

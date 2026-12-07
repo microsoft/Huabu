@@ -1654,16 +1654,44 @@ function scheduleMeasuredSizeCheck(
       : [];
   });
   if (nodeIds.length === 0) return;
+  reportRenderedSizesAfterReflow(nodeIds);
+}
+
+/**
+ * Report the box of each of `nodeIds` that has a renderer, once the renderer
+ * has reflowed. A node scrolled out of view has none: the box the store keeps
+ * for it is the one measured before whatever changed, and filing that under
+ * the new key would make it look fresh. {@link requestMeasuredSizeCheck}
+ * brings it back when it is mounted again.
+ */
+function reportRenderedSizesAfterReflow(nodeIds: readonly string[]): void {
   const { canvasId } = useCanvasStore.getState();
   setTimeout(() => {
     if (useCanvasStore.getState().canvasId !== canvasId) return;
-    // A node scrolled out of view has no renderer: the box the store keeps
-    // for it is the one measured before whatever changed, and filing that
-    // under the new key would make it look fresh. Its next measurement, when
-    // it comes back into view, reports it.
     const rendered = nodeIds.filter(isNodeRendered);
     if (rendered.length > 0) reportMeasuredSizes(rendered);
   }, MEASURED_SIZE_SETTLE_MS);
+}
+
+const mountedNodeChecks = new Set<string>();
+
+/**
+ * A node's renderer has been mounted (it came into view, or the Space was
+ * opened): check what is stored for it against what the renderer measured.
+ * React Flow emits no measurement when a remounted node measures what the
+ * store already holds, so a node renamed while offscreen, whose card is the
+ * same size, would otherwise keep its box under the old key. Nodes mounted in
+ * the same moment are checked together.
+ */
+export function requestMeasuredSizeCheck(nodeId: string): void {
+  const first = mountedNodeChecks.size === 0;
+  mountedNodeChecks.add(nodeId);
+  if (!first) return;
+  queueMicrotask(() => {
+    const nodeIds = [...mountedNodeChecks];
+    mountedNodeChecks.clear();
+    reportRenderedSizesAfterReflow(nodeIds);
+  });
 }
 
 /** Whether a renderer is mounted for the node (offscreen nodes are not). */
