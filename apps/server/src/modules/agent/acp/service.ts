@@ -322,7 +322,7 @@ export async function* runAcpAgent(
     [];
   // Host-owned events for this turn, drained into the stream in order with
   // the agent's own: Ink reports, and user messages steered into the turn.
-  const stopHostEvents = registerTurnHostEvents(
+  const hostEvents = registerTurnHostEvents(
     canvasId,
     opts.threadId,
     reportEvents,
@@ -380,10 +380,17 @@ export async function* runAcpAgent(
         await agenetes.logMetadata(canvasAcpNamespace(canvasId), opts.threadId)
       ).eventCount,
     });
-    yield* iterator;
+    for await (const event of iterator) {
+      if (event.type === 'done' || event.type === 'error') {
+        // A steer still being acknowledged joins this turn before it closes.
+        await hostEvents.settleSteers();
+        yield* reportEvents.splice(0);
+      }
+      yield event;
+    }
   } finally {
     signal?.removeEventListener('abort', finishInk);
     finishInk();
-    stopHostEvents();
+    hostEvents.stop();
   }
 }

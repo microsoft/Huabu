@@ -141,7 +141,21 @@ export const ChatInput = ({
     chordTimerRef.current = undefined;
     setChordHeld(false);
   }, []);
-  useEffect(() => () => window.clearTimeout(chordTimerRef.current), []);
+  // Released anywhere: clicking the previewing button moves focus off the
+  // textarea, so the key coming up is not seen there.
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Meta' || e.key === 'Control') releaseChord();
+    };
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseChord);
+    return () => {
+      window.clearTimeout(chordTimerRef.current);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseChord);
+    };
+  }, [releaseChord]);
+  const formRef = useRef<HTMLFormElement | null>(null);
   const handleChordKeyDown: React.KeyboardEventHandler = (e) => {
     const isChordKey = e.key === 'Meta' || e.key === 'Control';
     const otherModifier = e.shiftKey || e.altKey;
@@ -154,9 +168,6 @@ export const ChatInput = ({
         STEER_CHORD_HOLD_MS,
       );
     }
-  };
-  const handleChordKeyUp: React.KeyboardEventHandler = (e) => {
-    if (e.key === 'Meta' || e.key === 'Control') releaseChord();
   };
   const focusComposer = useCallback(() => {
     textareaRef.current?.focus({ preventScroll: true });
@@ -420,7 +431,7 @@ export const ChatInput = ({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <form onSubmit={handleSubmit} className="w-full">
+      <form ref={formRef} onSubmit={handleSubmit} className="w-full">
         <div
           data-chat-input-surface
           className={`group/composer focus-within:border-info focus-within:ring-info-bg relative border px-3 pt-3 pb-2 transition-colors focus-within:ring-2 ${connectedTop ? 'rounded-t-none rounded-b-2xl' : 'rounded-2xl'} ${isDragOver ? 'border-edge-default bg-info-bg' : 'border-edge-default bg-surface'}`}
@@ -476,15 +487,20 @@ export const ChatInput = ({
                 syncCaret();
               }}
               onKeyDown={handleKeyDown}
-              onKeyUp={(e) => {
-                handleChordKeyUp(e);
-                syncCaret();
-              }}
+              onKeyUp={syncCaret}
               onClick={syncCaret}
               onSelect={syncCaret}
               onFocus={mention.onFocus}
-              onBlur={() => {
-                releaseChord();
+              onBlur={(e) => {
+                // Focus moving to a control of this composer, the send button
+                // being clicked, keeps the preview the click is made on.
+                if (
+                  !(
+                    e.relatedTarget instanceof Node &&
+                    formRef.current?.contains(e.relatedTarget)
+                  )
+                )
+                  releaseChord();
                 mention.onBlur();
               }}
               onCompositionStart={mention.onCompositionStart}

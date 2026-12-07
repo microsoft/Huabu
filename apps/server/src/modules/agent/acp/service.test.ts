@@ -19,6 +19,7 @@ vi.mock('../../workspace/paths.js', () => ({
 }));
 
 import { runAcpAgent } from './service.js';
+import { beginTurnSteer } from './turn-host-events.js';
 import { inkInterpretationFromFoldedToolCall } from '../conversation/transcript/history.js';
 import {
   activeInkIntentOwnerNodeId,
@@ -104,6 +105,52 @@ describe('runAcpAgent durable acceptance', () => {
       turnStartSeq: 7,
     });
     expect(isActiveInkIntentTurn('canvas-1', 'thread-1')).toBe(false);
+  });
+
+  it('records a steer still being acknowledged before the turn ends', async () => {
+    const handle = {
+      run: vi.fn(() =>
+        (async function* () {
+          yield { type: 'text_delta', data: { content: 'Before' } };
+          // The agent has not answered yet when the driver is done.
+          const lease = beginTurnSteer('canvas-1', 'thread-1');
+          setTimeout(() => {
+            lease?.record({ type: 'user_steer', data: { content: 'Change' } });
+            lease?.release();
+          }, 20);
+          yield { type: 'done', data: { message: 'Done' } };
+        })(),
+      ),
+    } as unknown as AcpHandle;
+    const seen: string[] = [];
+    for await (const event of runAcpAgent({
+      handle,
+      binding: { profileId: 'profile-1', alias: 'External Agent' },
+      threadId: 'thread-1',
+      canvasId: 'canvas-1',
+      envelope: {
+        user: { text: 'Normal text turn', attachments: [] },
+        skills: { invokedIds: [], resolved: [] },
+        focus: {
+          selection: {
+            refs: [],
+            selectedIds: [],
+            imageAttachments: [],
+            snapshotAttachments: [],
+          },
+        },
+      } as ChatEnvelope,
+      submission: {
+        type: 'huabu.chat',
+        content: {} as ChatEnvelope,
+        rendered: [{ type: 'text', text: 'prepared' }],
+      } as HuabuSubmission,
+      overlay: emptyAcpOverlay(),
+      logger: { info: vi.fn() } as unknown as FastifyBaseLogger,
+    })) {
+      seen.push(event.type);
+    }
+    expect(seen).toEqual(['text_delta', 'user_steer', 'done']);
   });
 
   it.each(['complete', 'error', 'cancel'] as const)(

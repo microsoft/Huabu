@@ -1019,18 +1019,23 @@ export function useChatHistory(
       };
 
       // The reconnect event buffer replays the active Tier-1 projection.
-      // Keep the active request and every persisted part of its display group.
+      // Keep the active request only: the replay brings back everything after
+      // it, messages steered into the turn included, so those rows hydrated
+      // from history would be shown twice.
       const clearStaleMessages = () => {
         const current = selectThreadMessages(
           useChatStore.getState(),
           ownerThreadId,
         );
+        let keptRequest = false;
         useChatStore.getState().setMessages(
           ownerThreadId,
-          current.filter(
-            (message) =>
-              message.historyTurnActive !== true || message.role === 'user',
-          ),
+          current.filter((message) => {
+            if (message.historyTurnActive !== true) return true;
+            if (message.role !== 'user' || keptRequest) return false;
+            keptRequest = true;
+            return true;
+          }),
         );
       };
 
