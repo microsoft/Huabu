@@ -101,7 +101,7 @@
   --context-control-width: 28px;
   --context-control-height: 28px;
   --context-control-padding: 6px;
-  --context-icon-size: 15px;
+  --context-icon-size: 16px;
   --context-icon-stroke: 1.5;
   --canvas-popover-available-width: var(
     --popover-available-width,

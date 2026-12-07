@@ -83,8 +83,9 @@ export const AiSummaryButton = ({
                   setOpen(false);
                   triggerRef.current?.focus({ preventScroll: true });
                 }}
+                className="[&_svg]:h-3.5 [&_svg]:w-3.5"
               >
-                <X size={13} />
+                <X size={14} />
               </Button>
             </div>
             {hasSummary && (

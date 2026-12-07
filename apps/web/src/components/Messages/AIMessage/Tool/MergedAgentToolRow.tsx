@@ -633,9 +633,9 @@ export function MergedAgentToolRow({
                   className="text-fg-muted flex items-center gap-1.5 text-xs"
                 >
                   {entry.ok ? (
-                    <Check size={11} className="text-fg-muted/60 shrink-0" />
+                    <Check size={10} className="text-fg-muted/60 shrink-0" />
                   ) : (
-                    <XIcon size={11} className="text-danger-fg shrink-0" />
+                    <XIcon size={10} className="text-danger-fg shrink-0" />
                   )}
                   {entry.ok && entry.nodeId ? (
                     <NodeRef
@@ -660,7 +660,7 @@ export function MergedAgentToolRow({
                     key={`fail-${i}`}
                     className="text-fg-muted flex items-center gap-1.5 text-xs"
                   >
-                    <XIcon size={11} className="text-danger-fg shrink-0" />
+                    <XIcon size={10} className="text-danger-fg shrink-0" />
                     <span className="text-danger-fg truncate" title={msg}>
                       {msg}
                     </span>
@@ -674,7 +674,7 @@ export function MergedAgentToolRow({
                       key={`${ref.nodeId}-${i}`}
                       className="text-fg-muted flex items-center gap-1.5 text-xs"
                     >
-                      <Check size={11} className="text-fg-muted/60 shrink-0" />
+                      <Check size={10} className="text-fg-muted/60 shrink-0" />
                       <span className="truncate">
                         <NodeRef
                           nodeId={ref.nodeId}
@@ -701,9 +701,9 @@ export function MergedAgentToolRow({
                   className="text-fg-muted flex items-center gap-1.5 text-xs"
                 >
                   {entry.ok ? (
-                    <Check size={11} className="text-fg-muted/60 shrink-0" />
+                    <Check size={10} className="text-fg-muted/60 shrink-0" />
                   ) : (
-                    <XIcon size={11} className="text-danger-fg shrink-0" />
+                    <XIcon size={10} className="text-danger-fg shrink-0" />
                   )}
                   <span
                     className={`truncate ${entry.ok ? '' : 'text-danger-fg'}`}
