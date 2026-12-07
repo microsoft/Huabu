@@ -8,15 +8,32 @@ import { escapeXmlText } from './node-element.js';
 import type { ChatAttachment, QuotedComment } from '@huabu/shared';
 
 /** Name shared by an image comment's text block and the visuals that follow it. */
-function imageCommentVisualName(ordinal: number): string {
+export function imageCommentVisualName(ordinal: number): string {
   return `Quoted comment ${ordinal}`;
+}
+
+type ImageSource = Extract<
+  NonNullable<QuotedComment['source']>,
+  { kind: 'image' }
+>;
+
+/**
+ * A bare artifact key belongs to the Space the comment was captured in, which
+ * need not be the destination turn's Space.
+ */
+export function qualifyImageUrl(source: ImageSource, url: string): string {
+  const ref = parseArtifactRef(url);
+  return ref && ref.canvasId === null
+    ? artifactApiPath(source.canvasId, ref.key)
+    : url;
 }
 
 /**
  * The visuals of image comments, in comment order, as selection attachments
- * for {@link buildAttachmentParts}. A region comment contributes the image
- * with its region outlined and then the crop; a whole-image comment
- * contributes the image itself.
+ * for {@link buildAttachmentParts}. A whole-image comment contributes the image
+ * itself; a region comment contributes its crop. The image with every region
+ * of the turn outlined and numbered is one image per source, rendered by
+ * `regionOverlayParts` once all of the turn's comments are known.
  */
 export function quotedCommentVisuals(
   comments: readonly QuotedComment[] | undefined,
@@ -25,33 +42,17 @@ export function quotedCommentVisuals(
     const source = item.source;
     if (source?.kind !== 'image') return [];
     const name = imageCommentVisualName(index + 1);
-    // A bare artifact key belongs to the Space the comment was captured in,
-    // which need not be the destination turn's Space.
-    const qualified = (url: string): string => {
-      const ref = parseArtifactRef(url);
-      return ref && ref.canvasId === null
-        ? artifactApiPath(source.canvasId, ref.key)
-        : url;
-    };
     const visual = (url: string, what: string): ChatAttachment => ({
       type: 'image',
       source: 'selection',
       originNodeId: source.nodeId,
-      url: qualified(url),
+      url: qualifyImageUrl(source, url),
       label: `${name}: ${what}`,
     });
     if (!source.region) return [visual(source.src, 'the commented image')];
-    return [
-      visual(
-        source.overlay ?? source.src,
-        source.overlay
-          ? 'the image with the commented region outlined'
-          : 'the image (region outline unavailable)',
-      ),
-      ...(source.crop
-        ? [visual(source.crop, 'the commented region, cropped')]
-        : []),
-    ];
+    return source.crop
+      ? [visual(source.crop, 'the commented region, cropped')]
+      : [];
   });
 }
 
@@ -67,7 +68,7 @@ export function renderQuotedComments(
         '<quoted_comment>',
         ...(item.source?.kind === 'image'
           ? [
-              `This comment points at an Image node on the Canvas, not at text. The visuals named "${imageCommentVisualName(index + 1)}" after this block show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`,
+              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(index + 1)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`,
               '<source>',
               '<kind>image</kind>',
               `<canvas_id>${escapeXmlText(item.source.canvasId)}</canvas_id>`,
