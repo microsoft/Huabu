@@ -864,4 +864,49 @@ describe('assistant activity presentation', () => {
       },
     });
   });
+
+  it('preserves PlanCard manual state when plan moves to the end on history reconciliation and collapses untouched plans on completion', () => {
+    const livePlan: AssistantSegment = {
+      kind: 'plan',
+      entries: [
+        { content: 'Done 1', status: 'completed', priority: 'medium' },
+        { content: 'Current step', status: 'in_progress', priority: 'medium' },
+      ],
+    };
+    render([livePlan, ...initial, { kind: 'text', text: 'Working...' }], {
+      isStreaming: true,
+    });
+    const planToggle = () =>
+      container.querySelector(
+        '[data-assistant-plan] button[aria-expanded]',
+      ) as HTMLButtonElement;
+    const initialPlanToggle = planToggle();
+    expect(initialPlanToggle.getAttribute('aria-expanded')).toBe('true');
+
+    // Untouched plan collapses when turn finishes or enters a terminal status.
+    render([livePlan, ...initial, { kind: 'text', text: 'Stopped' }], {
+      isStreaming: true,
+      endStatus: 'interrupted',
+    });
+    expect(planToggle()).toBe(initialPlanToggle);
+    expect(planToggle().getAttribute('aria-expanded')).toBe('false');
+
+    // Manual expansion persists even when history reconciliation moves `plan` to the tail.
+    act(() => planToggle().click());
+    expect(planToggle().getAttribute('aria-expanded')).toBe('true');
+
+    const settledPlan: AssistantSegment = {
+      kind: 'plan',
+      entries: [
+        { content: 'Done 1', status: 'completed', priority: 'medium' },
+        { content: 'Current step', status: 'completed', priority: 'medium' },
+      ],
+    };
+    render([...initial, { kind: 'text', text: 'Finished' }, settledPlan], {
+      isStreaming: false,
+    });
+    expect(planToggle()).toBe(initialPlanToggle);
+    expect(planToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(container.textContent).toContain('Current step');
+  });
 });

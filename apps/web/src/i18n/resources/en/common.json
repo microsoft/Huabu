@@ -1587,6 +1587,8 @@
     "copyPlan": "Copy plan",
     "copyPlanMarkdown": "Copy plan as markdown checklist",
     "planInProgress": "In progress…",
+    "planCompletedItems_one": "{{count}} completed item",
+    "planCompletedItems_other": "{{count}} completed items",
     "permissionRequested": "Permission requested",
     "permissionRequestAria": "Agent permission request",
     "cancelled": "Cancelled",
