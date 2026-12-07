@@ -109,7 +109,10 @@ import {
   writeDragDecision,
 } from '@/handler/snap/snapSession';
 import { getElectronBridge } from '@/hooks/useElectron';
-import { getCanvasViewportCenter } from '@/utils/canvasViewport';
+import {
+  getCanvasViewportCenter,
+  getMountedCanvasViewportCenter,
+} from '@/utils/canvasViewport';
 import {
   desktopStorageKey,
   readApplicationPreference,
@@ -211,6 +214,10 @@ import {
   type CanvasSyncState,
 } from './canvasStore/sync/syncStatus';
 import { useChatStore } from './chatStore';
+import {
+  hasDirtyDataPreviewSessions,
+  useDataPreviewDraftStore,
+} from './dataPreviewDraftStore';
 import { useGesturePreviewStore } from './gesturePreviewStore';
 import { usePanelStore } from './panelStore';
 import {
@@ -2806,6 +2813,7 @@ export async function discardPendingSaves(canvasId: string): Promise<void> {
       throw new Error('Space changed while discarding edits');
     nodeContentQueue.discardCanvas(canvasId);
     canvasHistoryManager.clearCanvas(canvasId);
+    useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
     useCanvasStore.getState()._setStateRaw({
       canvasId: '',
       canvasTitle: '',
@@ -2864,7 +2872,11 @@ export async function savedBeforeLeaving(): Promise<boolean> {
 export function hasUnsavedCanvasEdits(): boolean {
   const { canvasId } = useCanvasStore.getState();
   if (!canvasId) return false;
-  return hasUnsavedContent() || browserSync.queue.hasUserPending(canvasId);
+  return (
+    hasUnsavedContent() ||
+    browserSync.queue.hasUserPending(canvasId) ||
+    hasDirtyDataPreviewSessions(canvasId)
+  );
 }
 
 /** Unsaved work of the per-node content PUT. */
@@ -4247,13 +4259,19 @@ const useCanvasStore = create<RFState>()(
           return;
         }
       }
-      // Fullscreen Preview unmounts Canvas; retain a nearby placement until
-      // the queued reveal can run against the restored, unobscured viewport.
-      const viewportCenter = getCanvasViewportCenter(get());
+      // Studio and Fullscreen Preview unmount Canvas: distinguish a live
+      // mounted viewport from a stored viewport so initial empty-Space creates
+      // stay near the saved view while subsequent unmounted creates step
+      // cleanly to the right instead of stacking on a frozen centre.
+      const viewportCenter = getMountedCanvasViewportCenter(get());
+      const savedViewportCenter = viewportCenter
+        ? undefined
+        : getCanvasViewportCenter(get());
       const uiState: UiResolverState = {
         nodes: get().nodes,
         edges: get().edges,
         ...(viewportCenter ? { viewportCenter } : {}),
+        ...(savedViewportCenter ? { savedViewportCenter } : {}),
       };
       const execution = resolveUiIntent(intent, uiState);
       if (execution.rejectionKey) {
