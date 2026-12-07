@@ -1982,6 +1982,12 @@
     "overwriteWithDraft": "用我的草稿覆盖",
     "discardModalTitle": "放弃未保存的 JSON 修改？",
     "discardModalBody": "你对该数据节点的草稿修改尚未保存。",
+    "unsavedCloseModalTitle": "关闭前是否保存 JSON 修改？",
+    "unsavedCloseModalBody": "数据节点中有未保存的 JSON 草稿修改。你可以保存修改、放弃修改，或取消以继续编辑。",
+    "unsavedMoveModalTitle": "移动前是否保存 JSON 修改？",
+    "unsavedMoveModalBody": "移动操作会将已保存的数据节点内容迁移至“{{destination}}”。请先保存 JSON 草稿、放弃修改，或取消。",
+    "unsavedDraftCancelled": "已取消关闭。",
+    "unsavedDraftBlocked": "请先保存或放弃未保存的数据节点 JSON 修改后再继续。",
     "keepEditing": "继续编辑",
     "discardChanges": "放弃修改",
     "emptyValue": "空 JSON"

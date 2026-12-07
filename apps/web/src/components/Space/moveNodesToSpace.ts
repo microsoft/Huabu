@@ -13,6 +13,12 @@ import useCanvasStore, {
   requestCanvasResync,
 } from '@/store/canvasStore';
 import { useCanvasSyncStore } from '@/store/canvasSyncStore';
+import {
+  cancelDataDraftResolution,
+  isDataDraftResolutionHostMounted,
+  isDataPreviewNodeDirty,
+  requestDataDraftResolution,
+} from '@/store/dataPreviewDraftStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
@@ -151,6 +157,7 @@ let feedbackGeneration = 0;
 export function dismissMoveSuccessToasts() {
   feedbackGeneration++;
   cancelMoveConfirmation();
+  cancelDataDraftResolution('move');
   for (const id of successToastIds) dismissToast(id);
   successToastIds.clear();
 }
@@ -229,7 +236,7 @@ export async function moveNodesToSpace(
   > =>
     pageLifecycle.run('updating', async () => {
       await drainPendingSaves();
-      const source = useCanvasStore.getState();
+      let source = useCanvasStore.getState();
       if (
         generation !== feedbackGeneration ||
         source.canvasId !== canvasId ||
@@ -246,6 +253,39 @@ export async function moveNodesToSpace(
         selectedNodeIds,
         { includeLinkedPdfOwners: flags.includeLinkedPdfOwners },
       );
+      const dirtyDataNodeIds = [...movedSourceNodeIds].filter((nodeId) =>
+        isDataPreviewNodeDirty(canvasId, nodeId),
+      );
+      if (dirtyDataNodeIds.length > 0) {
+        if (!isDataDraftResolutionHostMounted()) {
+          toast(i18n.t('dataNode.unsavedDraftBlocked'), {
+            tone: 'danger',
+            duration: 0,
+          });
+          return { kind: 'completed', moved: false };
+        }
+        const draftOutcome = await requestDataDraftResolution({
+          reason: 'move',
+          canvasId,
+          nodeIds: dirtyDataNodeIds,
+          destinationTitle: resolveDestinationLabel(destination),
+        });
+        if (draftOutcome === 'cancelled') {
+          return { kind: 'completed', moved: false };
+        }
+        source = useCanvasStore.getState();
+        if (
+          generation !== feedbackGeneration ||
+          source.canvasId !== canvasId ||
+          useWorkspaceStore.getState().workspaceId !== workspaceId
+        ) {
+          toast(i18n.t('moveSelection.errors.sourceStale'), {
+            tone: 'danger',
+            duration: 0,
+          });
+          return { kind: 'completed', moved: false };
+        }
+      }
       const releasePendingMove = usePreviewWorkspaceStore
         .getState()
         .markPendingNodeMove(canvasId, movedSourceNodeIds);

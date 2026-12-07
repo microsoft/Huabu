@@ -120,6 +120,51 @@ describe('resolveAddNodes', () => {
     expect(added?.position.y).toBe(120);
   });
 
+  it('steps repeated Studio root creations to the right even when savedViewportCenter is retained', () => {
+    const savedViewportCenter = { x: 900, y: 600 };
+    const firstResolution = resolveAddNodes(
+      {
+        type: 'ADD_NODES',
+        inputs: [
+          {
+            id: 'node-studio-1',
+            nodeType: 'note',
+            size: { width: 300, height: 180 },
+            data: { origin: { type: 'user-created' } },
+          },
+        ],
+      },
+      { nodes: [], edges: [], savedViewportCenter },
+    );
+    const afterFirst = executeCanvasCommands(
+      { source: 'ui', commands: firstResolution.commands },
+      { nodes: [], edges: [], canvasId: 'canvas-1' },
+    ).writeResult.nodes;
+    const first = afterFirst.find((n) => n.id === 'node-studio-1');
+    expect(first?.position).toEqual({ x: 750, y: 510 });
+
+    const secondResolution = resolveAddNodes(
+      {
+        type: 'ADD_NODES',
+        inputs: [
+          {
+            id: 'node-studio-2',
+            nodeType: 'note',
+            size: { width: 300, height: 180 },
+            data: { origin: { type: 'user-created' } },
+          },
+        ],
+      },
+      { nodes: afterFirst, edges: [], savedViewportCenter },
+    );
+    const afterSecond = executeCanvasCommands(
+      { source: 'ui', commands: secondResolution.commands },
+      { nodes: afterFirst, edges: [], canvasId: 'canvas-1' },
+    ).writeResult.nodes;
+    const second = afterSecond.find((n) => n.id === 'node-studio-2');
+    expect(second?.position).toEqual({ x: 750 + 300 + 64, y: 510 });
+  });
+
   it.each(['user-excerpt', 'user-from-chat', 'user-uploaded'] as const)(
     'does not request editing for a note created from %s content',
     (originType) => {

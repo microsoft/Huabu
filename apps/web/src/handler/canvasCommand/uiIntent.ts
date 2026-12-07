@@ -355,15 +355,21 @@ export interface UiResolverState {
   nodes: Node[];
   edges: Edge[];
   /**
-   * Flow-space coordinate of the current viewport centre. Filled in by
-   * `dispatchUiIntent` from the live React Flow instance + canvas wrapper
-   * rect. Resolvers use it as the anchor when a new node has no explicit
-   * `placementPoint` (e.g. "Add as note" from a chat panel), so the node
-   * lands in the unobscured visible area. When Canvas is unmounted, the
-   * stored viewport supplies a fallback centre. Without either viewport,
-   * resolvers default to `(0, 0)` and reveal automatic additions on mount.
+   * Flow-space coordinate of the live mounted Canvas viewport centre. Filled
+   * in by `dispatchUiIntent` only when React Flow and the canvas wrapper are
+   * mounted with a non-empty visible area. Resolvers use it as the anchor when
+   * a new node has no explicit `placementPoint` (e.g. "Add as note" from a
+   * chat panel), so the node lands in the unobscured visible area.
    */
   viewportCenter?: Point;
+  /**
+   * Fallback flow-space centre derived from a stored/retained `viewport` when
+   * Canvas is unmounted (e.g. Studio or Fullscreen Preview). Used only when no
+   * root nodes exist yet, so repeated creations while Canvas is unmounted step
+   * cleanly to the right of existing root nodes instead of overlapping on a
+   * frozen viewport centre.
+   */
+  savedViewportCenter?: Point;
 }
 
 // ---------------------------------------------------------------------------

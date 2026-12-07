@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/_client';
 import { dismissToast, toast, ToastContainer } from '@/components/Common/Toast';
+import { DataDraftResolutionModal } from '@/components/Nodes/data/DataDraftResolutionModal';
 import { MoveConfirmationModal } from '@/components/Space/MoveConfirmationModal';
 import {
   dismissMoveSuccessToasts,
@@ -16,6 +17,10 @@ import en from '@/i18n/resources/en/common.json';
 import zhCN from '@/i18n/resources/zh-CN/common.json';
 import useCanvasStore from '@/store/canvasStore';
 import { useCanvasSyncStore } from '@/store/canvasSyncStore';
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
@@ -33,17 +38,21 @@ import type { Node } from '@xyflow/react';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const {
+  adoptRemoteNodeContent,
   drainPendingSaves,
   requestCanvasResync,
   listCanvases,
   moveCanvasSelection,
+  putNodeContent,
   translate,
   navigate,
 } = vi.hoisted(() => ({
+  adoptRemoteNodeContent: vi.fn().mockResolvedValue(undefined),
   drainPendingSaves: vi.fn().mockResolvedValue(undefined),
   requestCanvasResync: vi.fn(),
   listCanvases: vi.fn(),
   moveCanvasSelection: vi.fn(),
+  putNodeContent: vi.fn(),
   translate: vi.fn((key: string, options?: Record<string, unknown>) =>
     options?.nodes ? `${key}:${String(options.nodes)}` : key,
   ),
@@ -81,10 +90,12 @@ vi.mock('@/api/canvas', async (importOriginal) => ({
   ...(await importOriginal()),
   listCanvases,
   moveCanvasSelection,
+  putNodeContent,
 }));
 
 vi.mock('@/store/canvasStore', async (importOriginal) => ({
   ...(await importOriginal()),
+  adoptRemoteNodeContent,
   drainPendingSaves,
   requestCanvasResync,
 }));
@@ -170,9 +181,12 @@ afterEach(() => {
     isPreviewFullscreen: false,
   });
   useRemoteConversationOwnerStore.setState({ entries: {} });
+  useDataPreviewDraftStore.getState().reset();
   localStorage.clear();
   listCanvases.mockReset();
   moveCanvasSelection.mockReset();
+  putNodeContent.mockReset();
+  adoptRemoteNodeContent.mockReset().mockResolvedValue(undefined);
   drainPendingSaves.mockReset().mockResolvedValue(undefined);
   requestCanvasResync.mockReset();
   useCanvasSyncStore.setState({ canvasId: null });
@@ -1495,6 +1509,164 @@ describe('MoveSelectionPopover', () => {
         navigate,
       );
       expect(requestCanvasResync).toHaveBeenCalledExactlyOnceWith('source');
+    });
+
+    it('requires Save / Discard / Cancel before moving a Data Node (including Frame descendants) with an unsaved preview draft', async () => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<DataDraftResolutionModal />));
+
+      const draftKey = dataPreviewDraftKey('source', 'node-data-child')!;
+      const setupFrameWithDirtyDataChild = () => {
+        act(() => {
+          useCanvasStore.setState({
+            canvasId: 'source',
+            version: 7,
+            nodes: [
+              {
+                id: 'frame-1',
+                type: 'frame',
+                position: { x: 0, y: 0 },
+                data: { label: 'Config Frame' },
+                selected: true,
+              },
+              {
+                id: 'node-data-child',
+                type: 'data',
+                parentId: 'frame-1',
+                position: { x: 24, y: 40 },
+                data: { label: 'Config JSON', rev: 'rev-4' },
+              },
+            ],
+          });
+          const preview = usePreviewWorkspaceStore.getState();
+          preview.loadForCanvas('source');
+          preview.openPreviewTarget(
+            { kind: 'node', canvasId: 'source', nodeId: 'node-data-child' },
+            { transient: false },
+          );
+          useDataPreviewDraftStore.getState().setSession(draftKey, {
+            draftText: '{"env": "staging"}',
+            baselineText: '{\n  "env": "dev"\n}',
+            baseRev: 'rev-4',
+            activeSchema: null,
+            conflict: null,
+            saveError: null,
+          });
+        });
+      };
+
+      // 1. Cancel aborts before issuing moveCanvasSelection and preserves the draft + preview tab.
+      setupFrameWithDirtyDataChild();
+      let cancelMove!: Promise<boolean>;
+      await act(async () => {
+        cancelMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const cancelBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-cancel"]',
+      );
+      expect(cancelBtn).not.toBeNull();
+      await act(async () => cancelBtn?.click());
+
+      expect(await cancelMove).toBe(false);
+      expect(putNodeContent).not.toHaveBeenCalled();
+      expect(moveCanvasSelection).not.toHaveBeenCalled();
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey]?.draftText,
+      ).toBe('{"env": "staging"}');
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toHaveLength(1);
+
+      // 2. Save persists normalized JSON before issuing moveCanvasSelection.
+      const callOrder: string[] = [];
+      putNodeContent.mockImplementation(async () => {
+        callOrder.push('putNodeContent');
+        useCanvasStore.setState({ version: 8 });
+        return { rev: 'rev-5' };
+      });
+      moveCanvasSelection.mockImplementation(async () => {
+        callOrder.push('moveCanvasSelection');
+        return {
+          ...moveResult,
+          roots: [
+            {
+              sourceNodeId: 'frame-1',
+              destinationNodeId: 'moved-frame-1',
+              label: 'Config Frame',
+            },
+          ],
+        };
+      });
+
+      let saveMove!: Promise<boolean>;
+      await act(async () => {
+        saveMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const saveBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-save"]',
+      );
+      expect(saveBtn).not.toBeNull();
+      await act(async () => saveBtn?.click());
+
+      expect(await saveMove).toBe(true);
+      expect(callOrder).toEqual(['putNodeContent', 'moveCanvasSelection']);
+      expect(putNodeContent).toHaveBeenCalledExactlyOnceWith(
+        'source',
+        'node-data-child',
+        {
+          nodeType: 'data',
+          content: '{\n  "env": "staging"\n}',
+          expectRev: 'rev-4',
+        },
+      );
+      expect(moveCanvasSelection).toHaveBeenCalledWith(
+        'source',
+        expect.objectContaining({
+          expectedSourceVersion: 8,
+          expectedMovedNodeIds: ['frame-1', 'node-data-child'],
+        }),
+      );
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey],
+      ).toBeUndefined();
+
+      // 3. Discard clears the dirty draft without saving and proceeds with moveCanvasSelection.
+      putNodeContent.mockClear();
+      moveCanvasSelection.mockClear();
+      setupFrameWithDirtyDataChild();
+      let discardMove!: Promise<boolean>;
+      await act(async () => {
+        discardMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const discardBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-discard"]',
+      );
+      expect(discardBtn).not.toBeNull();
+      await act(async () => discardBtn?.click());
+
+      expect(await discardMove).toBe(true);
+      expect(putNodeContent).not.toHaveBeenCalled();
+      expect(moveCanvasSelection).toHaveBeenCalledTimes(1);
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey],
+      ).toBeUndefined();
     });
   });
 });

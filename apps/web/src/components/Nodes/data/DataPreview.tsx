@@ -15,15 +15,11 @@ import { useTranslation } from 'react-i18next';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 import { parseAndNormalizeDataNodeContent } from '@huabu/shared/data-node-validation';
 
-import { ApiError } from '@/api/_client';
-import {
-  CanvasConflictError,
-  getNodeContent,
-  putNodeContent,
-} from '@/api/canvas';
+import { getNodeContent } from '@/api/canvas';
 import { Button } from '@/components/Common/Button';
 import { Modal } from '@/components/Common/Modal';
 import { TextArea } from '@/components/Common/TextArea';
+import { saveDataPreviewDraft } from '@/components/Nodes/data/dataPreviewDraftActions';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
 import useCanvasStore, {
   adoptRemoteNodeContent,
@@ -31,6 +27,7 @@ import useCanvasStore, {
 } from '@/store/canvasStore';
 import {
   dataPreviewDraftKey,
+  isDataDraftResolutionOpen,
   isDataPreviewSessionDirty,
   useDataPreviewDraftStore,
   type DataPreviewConflictState,
@@ -181,7 +178,7 @@ export function DataPreview({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
+      if (event.key !== 'Escape' || isDataDraftResolutionOpen()) {
         return;
       }
       event.preventDefault();
@@ -286,64 +283,16 @@ export function DataPreview({
       }
 
       setSaving(true);
-      patchSession((current) => ({ ...current, saveError: null }));
       try {
-        await putNodeContent(canvasId, id, {
-          nodeType: 'data',
-          content: draftValidation.formatted,
-          expectRev: expectRevision,
+        await saveDataPreviewDraft(canvasId, id, {
+          expectRevision,
+          fallbackRawContent: rawContent,
         });
-        await adoptRemoteNodeContent(canvasId, [id]).catch(() => undefined);
-        setSession(null);
-      } catch (error) {
-        const isConflict =
-          (error instanceof CanvasConflictError &&
-            error.code === 'NODE_CONTENT_CONFLICT') ||
-          (error instanceof ApiError && error.status === 409);
-        if (isConflict) {
-          let latestRev =
-            error instanceof CanvasConflictError && error.currentRev
-              ? error.currentRev
-              : expectRevision;
-          let latestContent = rawContent;
-          let latestSchema = effectiveSchema;
-          try {
-            const latest = await getNodeContent(canvasId, id);
-            if (latest && !latest.contentMissing) {
-              latestRev = latest.rev;
-              latestContent = latest.content;
-              latestSchema = latest.dataSchema ?? null;
-            }
-          } catch {
-            // Keep draft intact even if secondary fetch fails.
-          }
-          patchSession((current) => ({
-            ...current,
-            activeSchema: latestSchema,
-            conflict: {
-              latestRev,
-              latestContent,
-              latestSchema,
-            },
-          }));
-          return;
-        }
-        const message = error instanceof Error ? error.message : String(error);
-        patchSession((current) => ({ ...current, saveError: message }));
       } finally {
         setSaving(false);
       }
     },
-    [
-      canvasId,
-      draftValidation,
-      effectiveSchema,
-      id,
-      onContentChange,
-      patchSession,
-      rawContent,
-      setSession,
-    ],
+    [canvasId, draftValidation, id, onContentChange, rawContent, setSession],
   );
 
   const handleReloadLatest = useCallback(async () => {

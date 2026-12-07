@@ -1982,6 +1982,12 @@
     "overwriteWithDraft": "Overwrite with my draft",
     "discardModalTitle": "Discard unsaved JSON changes?",
     "discardModalBody": "Your draft changes to this Data Node have not been saved yet.",
+    "unsavedCloseModalTitle": "Save JSON changes before closing?",
+    "unsavedCloseModalBody": "You have unsaved JSON draft changes in Data Nodes. Save them, discard them, or cancel to keep editing.",
+    "unsavedMoveModalTitle": "Save JSON changes before moving?",
+    "unsavedMoveModalBody": "Moving transfers saved Data Node content to \"{{destination}}\". Save your JSON draft first, discard it, or cancel.",
+    "unsavedDraftCancelled": "Closing was cancelled.",
+    "unsavedDraftBlocked": "Save or discard unsaved Data Node JSON changes before continuing.",
     "keepEditing": "Keep editing",
     "discardChanges": "Discard changes",
     "emptyValue": "Empty JSON"

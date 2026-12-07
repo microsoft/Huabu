@@ -74,6 +74,8 @@ const VIEWPORT_FALLBACK_HEIGHT =
 
 function unmountedCanvasFallbackAnchor(
   ui: UiResolverState,
+  nodeType: CanvasNodeType,
+  size: NodeSize | undefined,
   parentId: CanvasNodeId | undefined,
   staggerIndex: number,
 ): Point {
@@ -83,6 +85,14 @@ function unmountedCanvasFallbackAnchor(
   }
   const rootNodes = ui.nodes.filter((node) => !node.parentId);
   if (rootNodes.length === 0) {
+    if (ui.savedViewportCenter) {
+      return viewportCenterAnchor(
+        nodeType,
+        size,
+        ui.savedViewportCenter,
+        staggerIndex,
+      );
+    }
     return { x: offset, y: offset };
   }
   let maxRight = -Infinity;
@@ -200,6 +210,8 @@ function materializeAddNode(
         )
       : unmountedCanvasFallbackAnchor(
           ui,
+          input.nodeType,
+          size,
           parentId ?? undefined,
           fallbackStaggerIndex,
         );
