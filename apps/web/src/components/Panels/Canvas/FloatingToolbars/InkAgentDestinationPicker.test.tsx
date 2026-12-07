@@ -160,6 +160,15 @@ function newConversationRow(title: string) {
   return item;
 }
 
+/** The Continue / New tab buttons, which are radio items of the menu. */
+function tab(name: string) {
+  const item = [
+    ...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+  ].find((button) => button.textContent === name);
+  if (!item) throw new Error(`Missing tab: ${name}`);
+  return item;
+}
+
 async function openMenu() {
   await act(async () => {
     trigger().click();
@@ -196,42 +205,67 @@ describe('InkAgentDestinationPicker', () => {
     });
   });
 
-  it('renders external Agents as a subordinate label within New conversation', async () => {
+  it('renders external Agents as a subordinate label within the New tab', async () => {
     await render();
     await openMenu();
+    // A chosen new Agent opens the menu on the New tab.
+    expect(tab('New').getAttribute('aria-checked')).toBe('true');
+    expect(tab('Continue').getAttribute('aria-checked')).toBe('false');
     const groups = required(menu()).querySelectorAll('[role="group"]');
     expect(groups).toHaveLength(2);
     const newGroup = required(groups[1]);
+    // The tab names the group, so the group has no heading of its own.
+    expect(newGroup.firstElementChild?.getAttribute('role')).toBe('menuitem');
     const externalHeading = [...newGroup.querySelectorAll('div')].find(
       (element) => element.textContent === en.chat.externalAgents,
     );
     expect(externalHeading?.classList.contains('text-fg-muted')).toBe(true);
     expect(externalHeading?.classList.contains('px-2')).toBe(true);
     expect(externalHeading?.classList.contains('uppercase')).toBe(false);
-    expect(externalHeading?.querySelector('.bg-edge-default')).toBeNull();
-    const continueHeading = required(groups[0]).firstElementChild;
-    const newHeading = newGroup.firstElementChild;
-    expect(continueHeading?.classList.contains('uppercase')).toBe(false);
-    expect(newHeading?.classList.contains('uppercase')).toBe(false);
-    for (const heading of [continueHeading, newHeading]) {
-      expect(heading?.classList.contains('font-normal')).toBe(true);
-      expect(heading?.classList.contains('text-xs')).toBe(true);
-    }
     expect(externalHeading?.classList.contains('font-normal')).toBe(true);
+    expect(externalHeading?.classList.contains('text-xs')).toBe(true);
     expect(externalHeading?.parentElement?.classList.contains('mt-2')).toBe(
       true,
     );
-    expect(externalHeading?.parentElement?.classList.contains('ml-4')).toBe(
-      false,
-    );
-    expect(externalHeading?.classList.contains('text-xs')).toBe(true);
-    expect(newGroup.previousElementSibling?.getAttribute('role')).toBe(
-      'separator',
-    );
-    expect(newGroup.previousElementSibling?.classList.contains('my-2')).toBe(
-      true,
-    );
     expect(newGroup.classList.contains('border-t')).toBe(false);
+    expect(menu()?.querySelector('[role="separator"]')).toBeNull();
+  });
+
+  it('opens on Continue unless a new Agent is the current choice, and switches without closing', async () => {
+    await render({ binding: null });
+    await openMenu();
+    expect(tab('Continue').getAttribute('aria-checked')).toBe('true');
+    expect(row('First review').disabled).toBe(false);
+    await act(async () => tab('New').click());
+    expect(menu()).not.toBeNull();
+    expect(tab('New').getAttribute('aria-checked')).toBe('true');
+    expect(newConversationRow(en.chat.modeAgent).disabled).toBe(false);
+    expect(menu()?.textContent).not.toContain('First review');
+    await act(async () => tab('Continue').click());
+    expect(row('First review').disabled).toBe(false);
+    expect(props.onNewConversation).not.toHaveBeenCalled();
+    expect(props.onContinueConversation).not.toHaveBeenCalled();
+  });
+
+  it('opens on Continue while a conversation is the current choice and marks it', async () => {
+    await render({ selectedNodeId: 'first' });
+    await openMenu();
+    expect(tab('Continue').getAttribute('aria-checked')).toBe('true');
+    expect(row('First review').classList.contains('bg-info-bg')).toBe(true);
+    expect(row('First review').querySelector('svg')).not.toBeNull();
+    expect(row('Second review').classList.contains('bg-info-bg')).toBe(false);
+  });
+
+  it('names external Agents without the device they run on and keeps the full alias in a tooltip', async () => {
+    const alias = 'Codex (192.168.0.106: darwin arm64)';
+    await render({
+      binding: null,
+      conversations: [],
+      profiles: [{ ...required(profiles[0]), alias }],
+    });
+    await openMenu();
+    expect(newConversationRow('Codex').textContent).toBe('Codex');
+    expect(menu()?.textContent).not.toContain('192.168.0.106');
   });
 
   it('shows unresolved conversation choice without implying a new conversation', async () => {
@@ -296,6 +330,7 @@ describe('InkAgentDestinationPicker', () => {
   it('reuses shared new-Agent choices and reports the choice without mutating controlled state', async () => {
     await render({ binding: null });
     await openMenu();
+    await act(async () => tab('New').click());
     await act(async () => newConversationRow('Reviewer').click());
     expect(props.onNewConversation).toHaveBeenCalledExactlyOnceWith({
       mode: 'operate',
@@ -309,19 +344,21 @@ describe('InkAgentDestinationPicker', () => {
     expect(trigger().textContent).toBe('New · Reviewer');
   });
 
-  it('retains an all-busy continuation group and hides it only after its last conversation is removed', async () => {
-    await render({ conversations: [required(conversations[1])] });
+  it('retains an all-busy continuation tab and drops the tabs only after its last conversation is removed', async () => {
+    await render({
+      binding: null,
+      conversations: [required(conversations[1])],
+    });
     await openMenu();
-    const groups = menu()?.querySelectorAll('[role="group"]');
-    expect(groups).toHaveLength(2);
-    expect(groups?.[0]?.textContent).toContain('Continue conversation');
-    expect(groups?.[1]?.textContent).toContain('New conversation');
+    expect(menu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
     expect(row('Busy review').disabled).toBe(true);
     await render({ conversations: [] });
+    expect(menu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(0);
     expect(menu()?.querySelectorAll('[role="group"]')).toHaveLength(1);
+    expect(menu()?.textContent).toContain('New conversation');
     expect(menu()?.textContent).not.toContain('Busy review');
     await render({ conversations });
-    expect(menu()?.querySelectorAll('[role="group"]')).toHaveLength(2);
+    expect(menu()?.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
   });
 
   it('distinguishes conversations sharing one Profile and retains the selected title and Agent identity', async () => {
@@ -358,7 +395,9 @@ describe('InkAgentDestinationPicker', () => {
     );
     expect(row('Busy review').disabled).toBe(true);
     expect(row('Busy review').textContent).toContain('Running');
-    expect(row('Reviewer').disabled).toBe(false);
+    await act(async () => tab('New').click());
+    expect(newConversationRow('Reviewer').disabled).toBe(false);
+    await act(async () => tab('Continue').click());
     await act(async () => row('Busy review').click());
     expect(props.onContinueConversation).not.toHaveBeenCalled();
     await render({
@@ -427,18 +466,21 @@ describe('InkAgentDestinationPicker', () => {
   });
 
   it('supports keyboard opening, roving focus, disabled-row skipping, Escape and Tab dismissal', async () => {
-    await render();
+    await render({ selectedNodeId: 'first' });
     trigger().focus();
     await key(trigger(), 'ArrowDown');
+    // The tabs come first in the menu, then the rows of the open tab.
+    expect(document.activeElement).toBe(tab('Continue'));
+    await key(document.activeElement, 'ArrowDown');
+    expect(document.activeElement).toBe(tab('New'));
+    await key(document.activeElement, 'ArrowDown');
     expect(document.activeElement).toBe(row('First review'));
     await key(document.activeElement, 'End');
-    expect(document.activeElement).toBe(newConversationRow('Reviewer'));
+    expect(document.activeElement).toBe(row('Second review'));
     await key(document.activeElement, 'ArrowUp');
-    expect(document.activeElement).toBe(newConversationRow('Agent'));
-    await key(document.activeElement, 'ArrowDown');
-    expect(document.activeElement).toBe(newConversationRow('Reviewer'));
-    await key(document.activeElement, 'Home');
     expect(document.activeElement).toBe(row('First review'));
+    await key(document.activeElement, 'Home');
+    expect(document.activeElement).toBe(tab('Continue'));
     await key(document.activeElement, 'Escape');
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -446,7 +488,7 @@ describe('InkAgentDestinationPicker', () => {
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(trigger());
     await key(trigger(), 'ArrowUp');
-    expect(document.activeElement).toBe(newConversationRow('Reviewer'));
+    expect(document.activeElement).toBe(row('Second review'));
     await key(document.activeElement, 'Tab');
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(trigger());
@@ -455,7 +497,7 @@ describe('InkAgentDestinationPicker', () => {
   it.each(['mouse', 'touch'])(
     'moves focus into a %s-opened menu and restores it after keyboard dismissal or choice',
     async (pointerType) => {
-      await render();
+      await render({ selectedNodeId: 'first' });
       const previousFocus = document.createElement('div');
       previousFocus.tabIndex = 0;
       required(container).append(previousFocus);
@@ -470,11 +512,11 @@ describe('InkAgentDestinationPicker', () => {
         );
       });
       await openMenu();
-      expect(document.activeElement).toBe(row('First review'));
+      expect(document.activeElement).toBe(tab('Continue'));
       await key(document.activeElement, 'End');
-      expect(document.activeElement).toBe(newConversationRow('Reviewer'));
+      expect(document.activeElement).toBe(row('Second review'));
       await key(document.activeElement, 'ArrowUp');
-      expect(document.activeElement).toBe(newConversationRow('Agent'));
+      expect(document.activeElement).toBe(row('First review'));
       await key(document.activeElement, 'Escape');
       await act(async () => {
         await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -482,7 +524,7 @@ describe('InkAgentDestinationPicker', () => {
       expect(menu()).toBeNull();
       expect(document.activeElement).toBe(trigger());
       await openMenu();
-      expect(document.activeElement).toBe(row('First review'));
+      expect(document.activeElement).toBe(tab('Continue'));
       await act(async () => row('First review').click());
       expect(props.onContinueConversation).toHaveBeenCalledExactlyOnceWith(
         'first',
@@ -494,6 +536,37 @@ describe('InkAgentDestinationPicker', () => {
       expect(document.activeElement).toBe(trigger());
     },
   );
+
+  it('shows no focus ring in a menu opened with a pointer until the keyboard is used', async () => {
+    await render({ selectedNodeId: 'first' });
+    await act(async () => {
+      trigger().dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          pointerType: 'mouse',
+        }),
+      );
+    });
+    await openMenu();
+    const content = required(menu()?.querySelector('[data-quiet]'));
+    // Focus still moves into the menu for assistive technology.
+    expect(document.activeElement).toBe(tab('Continue'));
+    expect(content.className).toContain('focus-visible]:ring-0');
+    await key(document.activeElement, 'ArrowDown');
+    expect(menu()?.querySelector('[data-quiet]')).toBeNull();
+  });
+
+  it('opens from the edge and with the width its caller asks for', async () => {
+    await render({
+      menuAlign: 'bottom-left',
+      menuOffset: { x: -9, y: 23 },
+      menuClassName: 'w-[302px]',
+    });
+    await openMenu();
+    expect(menu()?.className).toContain('w-[302px]');
+    expect(menu()?.className).not.toContain('w-80');
+  });
 
   it('preserves pointer selection, marks portalled chrome, and does not cancel touch activation', async () => {
     await render();
@@ -569,10 +642,10 @@ describe('InkAgentDestinationPicker', () => {
     expect(trigger().textContent).toBe('选择 Agent');
     await openMenu();
     expect(menu()?.textContent).toContain('新建会话');
-    expect(menu()?.textContent).not.toContain('继续会话');
+    expect(menu()?.textContent).not.toContain('继续');
     expect(menu()?.textContent).not.toContain('当前画布暂无可继续的会话');
     await render({ conversations });
-    expect(menu()?.textContent).toContain('继续会话');
+    expect(menu()?.textContent).toContain('继续');
     expect(menu()?.textContent).not.toContain('当前画布');
   });
 });

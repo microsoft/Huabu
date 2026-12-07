@@ -378,6 +378,8 @@ describe('NodeToolbar', () => {
       expect(selected?.classList.contains('enabled:hover:bg-info-bg')).toBe(
         true,
       );
+      // A pressed Agent button gives up its tint for the same blue as the rest.
+      expect(selected?.classList.contains('bg-agent-tint')).toBe(false);
       expect(container.querySelectorAll('button.bg-info-bg')).toHaveLength(1);
       expect(selected?.getAttribute('aria-pressed')).toBe('true');
       expect(

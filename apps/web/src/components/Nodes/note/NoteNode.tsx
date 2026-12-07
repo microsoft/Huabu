@@ -24,6 +24,7 @@ import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { Loading } from '@/components/Common/Loading';
 import { MilkdownPreview } from '@/components/Milkdown';
+import { NoteAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
 import { NODE_TYPE_LABEL } from '@/config/nodeIcons';
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
@@ -628,6 +629,14 @@ export const NoteNode = memo(
                     )}
                   </div>
                 )}
+                {hydrated ? (
+                  <NoteAnnotationMarks
+                    canvasId={canvasId}
+                    nodeId={id}
+                    hostRef={previewHostRef}
+                    revision={markdown}
+                  />
+                ) : null}
               </NoteContentViewport>
               {touchReading && (
                 <span role="status" className="sr-only">

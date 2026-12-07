@@ -4,6 +4,7 @@
 import clsx from 'clsx';
 import {
   Lasso,
+  SquareDashedMousePointer,
   MousePointer2,
   Hand,
   UploadCloud,
@@ -13,7 +14,14 @@ import {
   Redo2,
   Sparkles,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { SpaceOrganizationPopover } from '@/components/Space/SpaceOrganizationPopover';
@@ -47,11 +55,26 @@ import { SketchModeSwitcher } from '../../Nodes/sketch/SketchModeSwitcher.tsx';
 import { SketchSettingsPanel } from '../../Nodes/sketch/SketchSettingsPanel.tsx';
 
 import type { AddNodeInput } from '@/handler/canvasCommand/uiIntent';
+import type { CanvasTool } from '@/store/toolStore';
 
 interface NodeToolbarProps {
-  activeTool: 'select' | 'pan' | 'lasso';
-  onToolChange: (tool: 'select' | 'pan' | 'lasso') => void;
+  activeTool: CanvasTool;
+  onToolChange: (tool: CanvasTool) => void;
 }
+
+const TOOL_ICONS: Record<CanvasTool, ReactNode> = {
+  select: <MousePointer2 />,
+  pan: <Hand />,
+  lasso: <Lasso />,
+  annotate: <SquareDashedMousePointer />,
+};
+
+const TOOL_SHORTCUT_BADGES: Record<CanvasTool, string> = {
+  select: 'S',
+  pan: 'P',
+  lasso: 'L',
+  annotate: 'C',
+};
 
 const MAIN_TOOL_BUTTON_CLASS =
   'h-9 w-9 shrink-0 p-2.5 [&>span]:right-1 [&>span]:bottom-1';
@@ -90,20 +113,13 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
   // Mouse tools share a SplitSelect with shortcut hints. Touch and pen use a
   // dedicated Lasso button while Select remains an internal direct-manipulation
   // state.
-  const toolOptions = useMemo<SplitSelectOption<'select' | 'pan' | 'lasso'>[]>(
+  const toolOptions = useMemo<SplitSelectOption<CanvasTool>[]>(
     () =>
       getAvailableCanvasTools(false).map((value) => ({
         value,
         label: t(`toolbar.tools.${value}`),
-        icon:
-          value === 'select' ? (
-            <MousePointer2 />
-          ) : value === 'pan' ? (
-            <Hand />
-          ) : (
-            <Lasso />
-          ),
-        shortcut: value === 'select' ? 'S' : value === 'pan' ? 'P' : 'L',
+        icon: TOOL_ICONS[value],
+        shortcut: TOOL_SHORTCUT_BADGES[value],
       })),
     [t],
   );
@@ -139,6 +155,11 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
       if (matchesShortcut(e, 'tool.lasso')) {
         e.preventDefault();
         onToolChange('lasso');
+        return;
+      }
+      if (matchesShortcut(e, 'tool.annotate')) {
+        e.preventDefault();
+        onToolChange('annotate');
         return;
       }
       if (matchesShortcut(e, 'mode.frame')) {
@@ -310,7 +331,7 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
               <Lasso />
             </Button>
           ) : (
-            <SplitSelect<'select' | 'pan' | 'lasso'>
+            <SplitSelect<CanvasTool>
               options={toolOptions}
               value={activeTool}
               onPrimaryAction={(tool) => {
@@ -324,17 +345,12 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
               size="md"
               iconOnly
               align="top-left"
-              primaryTitle={
-                activeTool === 'lasso'
-                  ? toolTitle(t('toolbar.tools.lasso'), 'L')
-                  : activeTool === 'pan'
-                    ? toolTitle(t('toolbar.tools.pan'), 'P')
-                    : toolTitle(t('toolbar.tools.select'), 'S')
-              }
+              primaryTitle={toolTitle(
+                t(`toolbar.tools.${activeTool}`),
+                TOOL_SHORTCUT_BADGES[activeTool],
+              )}
               menuTitle={t('toolbar.tools.moreTools')}
-              primaryShortcutBadge={
-                activeTool === 'lasso' ? 'L' : activeTool === 'pan' ? 'P' : 'S'
-              }
+              primaryShortcutBadge={TOOL_SHORTCUT_BADGES[activeTool]}
               primaryShortcutBadgeActive={!pendingNodeType}
               primaryPressed={!pendingNodeType}
               primaryButtonClassName={clsx(
@@ -543,8 +559,9 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
             className={clsx(
               'h-9 shrink-0 gap-1.5 px-2 py-0 font-normal whitespace-nowrap [&>span]:right-1 [&>span]:bottom-1',
               !isNotMouse && 'pr-4',
-              pendingNodeType === 'question' &&
-                'text-info-fg bg-info-bg enabled:hover:bg-info-bg',
+              pendingNodeType === 'question'
+                ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
+                : 'bg-agent-tint',
             )}
             onClick={() => togglePendingNodeType('question')}
           >

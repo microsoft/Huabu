@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { MessageSquare } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
@@ -150,16 +150,29 @@ export function SelectionCommentAction({
   );
 }
 
-function DocumentCommentEditor({
+/**
+ * The quotation/comment form with its destination picker, for a passage
+ * captured outside a conversation. Confirming stages the comment in the
+ * chosen conversation's draft (or sends it at once) and reveals that
+ * conversation.
+ */
+export function DocumentCommentEditor({
   canvasId,
   quote,
   position,
   onDismiss,
+  prepareQuote,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
   onDismiss: () => void;
+  /**
+   * Finishes evidence that is costly to produce, such as uploaded visuals,
+   * once the user confirms. Resolving to null rejects the confirmation and
+   * keeps the form open; `quote` is still what the form displays.
+   */
+  prepareQuote?: () => Promise<Omit<QuotedComment, 'comment'> | null>;
 }) {
   const { t } = useTranslation();
   const target = useCommentDestination(canvasId);
@@ -168,6 +181,14 @@ function DocumentCommentEditor({
   const profiles = useAcpProfiles();
   const nodes = useCanvasStore((state) => state.nodes);
   const [error, setError] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const conversations: InkAgentConversationOption[] = target.candidates.flatMap(
     (item) => {
       const node = nodes.find((entry) => entry.id === item.nodeId);
@@ -212,11 +233,8 @@ function DocumentCommentEditor({
     toast(t('messages.commentDestinationUnavailable'), { tone: 'warning' });
   }
 
-  function resolveSubmissionDestination(): {
-    session: ChatSession;
-    mode: AgentMode;
-    destinationTarget: QuotedCommentDestinationTarget;
-  } | null {
+  /** The destination this form would submit to, or null after rejecting it. */
+  function checkDestination() {
     const destination = target.destination;
     const agentChoice = newChoice;
     const canvas = useCanvasStore.getState();
@@ -242,6 +260,17 @@ function DocumentCommentEditor({
       rejectDestination();
       return null;
     }
+    return { agentChoice, view };
+  }
+
+  function resolveSubmissionDestination(): {
+    session: ChatSession;
+    mode: AgentMode;
+    destinationTarget: QuotedCommentDestinationTarget;
+  } | null {
+    const checked = checkDestination();
+    if (!checked) return null;
+    const { agentChoice, view } = checked;
     if (view) {
       const { threadId } = view.conversationOwner;
       const candidate = target.candidates.find(
@@ -293,35 +322,73 @@ function DocumentCommentEditor({
     };
   }
 
-  function stage(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  function commitStage(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
     const resolved = resolveSubmissionDestination();
-    if (!resolved) return;
+    if (!resolved) return false;
     const { session, destinationTarget } = resolved;
     useChatStore
       .getState()
-      .addQuotedComment(session.threadId, { ...quote, comment });
+      .addQuotedComment(session.threadId, { ...staging, comment });
     target.rememberStaged(session.threadId);
-    staged.current = true;
     onDismiss();
     revealQuotedCommentDraft(destinationTarget);
+    return true;
   }
 
-  function send(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  function commitSend(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
     const resolved = resolveSubmissionDestination();
-    if (!resolved) return;
+    if (!resolved) return false;
     const { session, mode, destinationTarget } = resolved;
     target.rememberStaged(session.threadId);
-    staged.current = true;
     onDismiss();
     void sendQuotedCommentDirect({
       session,
       mode,
-      quotedComment: { ...quote, comment },
+      quotedComment: { ...staging, comment },
       destination: destinationTarget,
     });
+    return true;
   }
+
+  /** Stages or sends once any evidence the quotation still needs is ready. */
+  function submit(
+    comment: string,
+    commit: (
+      comment: string,
+      staging: Omit<QuotedComment, 'comment'>,
+    ) => boolean,
+  ) {
+    if (!comment.trim() || staged.current) return;
+    if (!prepareQuote) {
+      staged.current = commit(comment, quote);
+      return;
+    }
+    // Reject an unusable destination before producing the evidence.
+    if (!checkDestination()) return;
+    staged.current = true;
+    setPreparing(true);
+    void prepareQuote()
+      .catch(() => null)
+      .then((prepared) => {
+        if (!mounted.current) return;
+        setPreparing(false);
+        if (!prepared) {
+          staged.current = false;
+          toast(t('messages.commentEvidenceFailed'), { tone: 'warning' });
+          return;
+        }
+        staged.current = commit(comment, prepared);
+      });
+  }
+
+  const stage = (comment: string) => submit(comment, commitStage);
+  const send = (comment: string) => submit(comment, commitSend);
 
   return (
     <FragmentCommentPopover
@@ -335,7 +402,10 @@ function DocumentCommentEditor({
       onAdd={stage}
       onSend={send}
       addDisabled={
-        target.loading || unavailable || (!target.destination && !newChoice)
+        preparing ||
+        target.loading ||
+        unavailable ||
+        (!target.destination && !newChoice)
       }
     >
       {quote.source?.kind === 'file-reference' ? (
@@ -360,6 +430,15 @@ function DocumentCommentEditor({
         loading={target.loading}
         builtInModes={['operate', 'ask']}
         menuLabel={t('messages.commentDestination')}
+        // The picker sits under the comment field, so its tooltip goes below
+        // rather than over what is being typed.
+        tooltipPlacement="bottom"
+        // The menu is as wide as the input box and starts at its left edge,
+        // just below the panel: the trigger sits 9px inside the box's left and
+        // bottom edges, and the panel is 8px beyond the box.
+        menuAlign="bottom-left"
+        menuOffset={{ x: -9, y: 23 }}
+        menuClassName="w-[302px] max-w-[calc(100vw-24px)]"
         unavailableReason={
           issue || unavailable || error
             ? {

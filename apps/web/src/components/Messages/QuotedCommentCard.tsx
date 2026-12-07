@@ -1,11 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { resolveArtifactUrl } from '@/api/artifact';
 import { Button } from '@/components/Common/Button';
+import { cn } from '@/components/Common/cn';
 import { Tooltip } from '@/components/Common/Tooltip';
 import { useSearchSource } from '@/hooks/useSearchSource';
 import useCanvasStore from '@/store/canvasStore';
@@ -16,8 +18,20 @@ import { useWorkspaceStore } from '@/store/workspaceStore';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
 import type { QuotedComment } from '@huabu/shared';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
+type QuoteSource = NonNullable<QuotedComment['source']>;
+type OpenableSource = Exclude<QuoteSource, { kind: 'chat' }>;
+type ImageSource = Extract<QuoteSource, { kind: 'image' }>;
+
+/** Height of the cropped image shown for an Image comment's region. */
+const REGION_THUMB_HEIGHT = 32;
+
+/**
+ * A comment and what it is about: the selected content on one quiet line, the
+ * comment beneath it, and one rule tying the two together. There is no source
+ * name; the selected content itself opens its source, and its tooltip names it.
+ */
 export function QuotedCommentCard({
   comment,
   action,
@@ -27,131 +41,259 @@ export function QuotedCommentCard({
   action?: ReactNode;
   children?: ReactNode;
 }) {
-  const { t } = useTranslation();
   const quoteRef = useRef<HTMLButtonElement>(null);
   const commentRef = useRef<HTMLParagraphElement>(null);
   useSearchSource(quoteRef, comment.quote, 'text');
   useSearchSource(commentRef, comment.comment, 'text');
   const source = comment.source;
+  const line = {
+    quote: comment.quote,
+    buttonRef: quoteRef,
+    // Keeps the line clear of the action that appears over its end.
+    reserveAction: Boolean(action),
+  };
   return (
     <div
       data-quoted-comment
-      className="group/quoted-comment bg-hover/50 relative flex w-full max-w-full min-w-0 flex-col gap-1 rounded-lg p-2"
+      className="group/quoted-comment bg-bg-default relative flex w-full max-w-full min-w-0 rounded-xl px-3 pt-3.5 pb-2.5"
     >
-      {source && source.kind !== 'chat' ? (
-        <QuoteSourceButton source={source} />
-      ) : null}
-      <div className="flex min-w-0 items-center gap-1.5">
-        <blockquote className="border-edge-default min-w-0 flex-1 border-l-2 pl-2">
-          <Tooltip
-            content={comment.quote}
-            interactive
-            wrapperClassName="block w-full min-w-0"
-            contentClassName="max-h-[min(60dvh,24rem)] max-w-[min(90vw,24rem)] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap"
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        {source && source.kind !== 'chat' ? (
+          <SourceQuoteLine {...line} source={source} />
+        ) : (
+          <QuoteLine {...line} source={source} />
+        )}
+        {children ?? (
+          <p
+            ref={commentRef}
+            className="text-fg-default text-sm wrap-anywhere whitespace-pre-wrap"
           >
-            <Button
-              ref={quoteRef}
-              variant="ghost"
-              size="sm"
-              aria-label={t('messages.fragmentQuotedPassage')}
-              className="text-fg-muted focus-visible:ring-info block w-full min-w-0 truncate px-0 py-0 text-left text-xs font-normal focus-visible:ring-1"
-              onKeyDown={(event) => {
-                if (event.altKey || event.ctrlKey || event.metaKey) return;
-                const tooltipId =
-                  event.currentTarget.getAttribute('aria-describedby');
-                const tooltip = tooltipId
-                  ? event.currentTarget.ownerDocument.getElementById(tooltipId)
-                  : null;
-                if (!tooltip || tooltip.scrollHeight <= tooltip.clientHeight)
-                  return;
-                const page = tooltip.clientHeight;
-                const amounts: Record<string, number> = {
-                  ArrowDown: 16,
-                  ArrowUp: -16,
-                  PageDown: page,
-                  PageUp: -page,
-                  Home: -tooltip.scrollHeight,
-                  End: tooltip.scrollHeight,
-                };
-                const amount = amounts[event.key];
-                if (amount === undefined) return;
-                event.preventDefault();
-                event.stopPropagation();
-                tooltip.scrollBy({ top: amount });
-              }}
-            >
-              {comment.quote}
-            </Button>
-          </Tooltip>
-        </blockquote>
+            {comment.comment}
+          </p>
+        )}
       </div>
       {action ? (
-        <div className="pointer-events-none absolute top-1 right-1 z-10 opacity-0 transition-opacity group-focus-within/quoted-comment:pointer-events-auto group-focus-within/quoted-comment:opacity-100 group-hover/quoted-comment:pointer-events-auto group-hover/quoted-comment:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+        <div className="pointer-events-none absolute top-1.5 right-1.5 z-10 opacity-0 transition-opacity group-focus-within/quoted-comment:pointer-events-auto group-focus-within/quoted-comment:opacity-100 group-hover/quoted-comment:pointer-events-auto group-hover/quoted-comment:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
           {action}
         </div>
       ) : null}
-      {children ?? (
-        <p
-          ref={commentRef}
-          className="text-fg-default text-sm wrap-anywhere whitespace-pre-wrap"
-        >
-          {comment.comment}
-        </p>
-      )}
     </div>
   );
 }
 
-function QuoteSourceButton({
+interface QuoteLineProps {
+  quote: string;
+  source: QuoteSource | undefined;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  reserveAction: boolean;
+  /** Present when the line opens the quotation's source. */
+  onOpen?: () => void;
+  /** What the tooltip says about where the quotation is from. */
+  origin?: string;
+}
+
+/** A source in a Space or on a device: its line opens it. */
+function SourceQuoteLine(props: QuoteLineProps & { source: OpenableSource }) {
+  const { source } = props;
+  const onOpen = useOpenQuoteSource(source);
+  const title = useSourceTitle(source);
+  const origin =
+    source.kind === 'pdf'
+      ? `${title ?? 'PDF'} · ${source.pages.join(', ')}`
+      : source.kind === 'file-reference'
+        ? 'pages' in source
+          ? `${source.path} · PDF ${source.pages.join(', ')}`
+          : source.path
+        : title;
+  return <QuoteLine {...props} onOpen={onOpen} origin={origin} />;
+}
+
+function QuoteLine({
+  quote,
   source,
-}: {
-  source: Exclude<NonNullable<QuotedComment['source']>, { kind: 'chat' }>;
-}) {
+  buttonRef,
+  reserveAction,
+  onOpen,
+  origin,
+}: QuoteLineProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const image =
+    source?.kind === 'image' && source.region
+      ? { src: source.src, canvasId: source.canvasId, region: source.region }
+      : null;
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      title={t('messages.quoteSource')}
-      className="text-fg-muted w-fit max-w-full px-0 text-xs"
-      onClick={() => {
-        const canvasId = useCanvasStore.getState().canvasId;
-        if (source.kind === 'file-reference' && !source.nodeId) {
-          // Captured from the file browser: the file lives on a device, not
-          // in any Space, so it reopens here whichever Space it came from.
-          openPreviewFile({ agentletId: source.agentletId, path: source.path });
-          return;
+    <blockquote className={cn('min-w-0', reserveAction && 'pr-7')}>
+      <Tooltip
+        content={
+          origin ? (
+            <>
+              <span className="text-fg-muted mb-1 block text-xs">{origin}</span>
+              {image ? null : quote}
+            </>
+          ) : (
+            quote
+          )
         }
-        const nodeId = source.nodeId;
-        if (!nodeId) return;
-        if (source.canvasId !== canvasId) {
-          const url = new URL(
-            buildNodeDeepLink(window.location.origin, source.canvasId, nodeId),
-          );
-          navigate(`${url.pathname}${url.search}`, {
-            state: {
-              returnToSpace: canvasId,
-              workspaceId: useWorkspaceStore.getState().workspaceId,
-            },
-          });
-          return;
-        }
-        usePanelStore.getState().requestOpenRightPanel();
-        usePreviewWorkspaceStore.getState().openPreviewTarget({
-          kind: 'node',
-          canvasId: source.canvasId,
-          nodeId,
-        });
-      }}
-    >
-      {source.kind === 'pdf'
-        ? `PDF · ${source.pages.join(', ')}`
-        : source.kind === 'file-reference'
-          ? 'pages' in source
-            ? `${source.path} · PDF ${source.pages.join(', ')}`
-            : source.path
-          : 'Note'}
-    </Button>
+        interactive
+        wrapperClassName="block w-full min-w-0"
+        contentClassName="max-h-[min(60dvh,24rem)] max-w-[min(90vw,24rem)] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap"
+      >
+        <Button
+          ref={buttonRef}
+          variant="ghost"
+          size="sm"
+          aria-label={t('messages.fragmentQuotedPassage')}
+          // Plain text at rest. A line that opens its source gets a hand
+          // cursor and a slightly darker tone on hover; the rule beside it
+          // turns blue with the card. It is deliberately not styled as a link.
+          className={cn(
+            'text-fg-subtle focus-visible:ring-info block w-full min-w-0 px-0 py-0 text-left text-xs font-normal focus-visible:ring-1 enabled:hover:bg-transparent',
+            image ? 'overflow-hidden' : 'truncate',
+            onOpen
+              ? 'enabled:hover:text-fg-muted cursor-pointer'
+              : 'cursor-default',
+          )}
+          onClick={onOpen}
+          onKeyDown={(event) => {
+            if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const tooltipId =
+              event.currentTarget.getAttribute('aria-describedby');
+            const tooltip = tooltipId
+              ? event.currentTarget.ownerDocument.getElementById(tooltipId)
+              : null;
+            if (!tooltip || tooltip.scrollHeight <= tooltip.clientHeight)
+              return;
+            const page = tooltip.clientHeight;
+            const amounts: Record<string, number> = {
+              ArrowDown: 16,
+              ArrowUp: -16,
+              PageDown: page,
+              PageUp: -page,
+              Home: -tooltip.scrollHeight,
+              End: tooltip.scrollHeight,
+            };
+            const amount = amounts[event.key];
+            if (amount === undefined) return;
+            event.preventDefault();
+            event.stopPropagation();
+            tooltip.scrollBy({ top: amount });
+          }}
+        >
+          {image ? (
+            <>
+              <RegionThumb {...image} />
+              {/* Keeps the node's title as the control's name and search text. */}
+              <span className="sr-only">{quote}</span>
+            </>
+          ) : (
+            quote
+          )}
+        </Button>
+      </Tooltip>
+    </blockquote>
   );
+}
+
+/** The part of an image a comment points at, cropped from the displayed bitmap. */
+function RegionThumb({
+  src,
+  canvasId,
+  region,
+}: {
+  src: string;
+  canvasId: string;
+  region: NonNullable<ImageSource['region']>;
+}) {
+  const url = resolveArtifactUrl(src, canvasId);
+  const [ratio, setRatio] = useState<number | null>(null);
+  useEffect(() => {
+    // The crop's shape needs the bitmap's natural size, which is not stored.
+    let current = true;
+    const bitmap = new Image();
+    bitmap.onload = () => {
+      if (!current || !bitmap.naturalWidth || !bitmap.naturalHeight) return;
+      setRatio(
+        (region.width * bitmap.naturalWidth) /
+          (region.height * bitmap.naturalHeight),
+      );
+    };
+    bitmap.src = url;
+    return () => {
+      current = false;
+      bitmap.onload = null;
+    };
+  }, [url, region.width, region.height]);
+  // Shifts a window of `size` through the image so it starts at `offset`.
+  const position = (offset: number, size: number) =>
+    size >= 1 ? 0 : (offset / (1 - size)) * 100;
+  return (
+    <span
+      aria-hidden="true"
+      data-quoted-region
+      className={cn(
+        'border-edge-default block rounded-sm border bg-no-repeat',
+        // Holds the line's height while the bitmap loads, so nothing shifts.
+        ratio === null && 'bg-hover w-16',
+      )}
+      style={{
+        height: REGION_THUMB_HEIGHT,
+        maxWidth: '100%',
+        ...(ratio === null
+          ? undefined
+          : {
+              width: Math.round(REGION_THUMB_HEIGHT * ratio),
+              backgroundImage: `url("${url}")`,
+              backgroundSize: `${100 / region.width}% ${100 / region.height}%`,
+              backgroundPosition: `${position(region.x, region.width)}% ${position(region.y, region.height)}%`,
+            }),
+      }}
+    />
+  );
+}
+
+/**
+ * The source node's current title, when that node is on the open Canvas. A
+ * source in another Space, or one that was deleted, has none.
+ */
+function useSourceTitle(source: OpenableSource): string | undefined {
+  return useCanvasStore((state) => {
+    if (!source.nodeId || state.canvasId !== source.canvasId) return undefined;
+    const label = state.nodes.find((node) => node.id === source.nodeId)?.data
+      .label;
+    return typeof label === 'string' && label.trim() ? label.trim() : undefined;
+  });
+}
+
+/** Opens a quotation's source: a device file, or a node in its own Space. */
+function useOpenQuoteSource(source: OpenableSource): () => void {
+  const navigate = useNavigate();
+  return () => {
+    const canvasId = useCanvasStore.getState().canvasId;
+    if (source.kind === 'file-reference' && !source.nodeId) {
+      // Captured from the file browser: the file lives on a device, not
+      // in any Space, so it reopens here whichever Space it came from.
+      openPreviewFile({ agentletId: source.agentletId, path: source.path });
+      return;
+    }
+    const nodeId = source.nodeId;
+    if (!nodeId) return;
+    if (source.canvasId !== canvasId) {
+      const url = new URL(
+        buildNodeDeepLink(window.location.origin, source.canvasId, nodeId),
+      );
+      navigate(`${url.pathname}${url.search}`, {
+        state: {
+          returnToSpace: canvasId,
+          workspaceId: useWorkspaceStore.getState().workspaceId,
+        },
+      });
+      return;
+    }
+    usePanelStore.getState().requestOpenRightPanel();
+    usePreviewWorkspaceStore.getState().openPreviewTarget({
+      kind: 'node',
+      canvasId: source.canvasId,
+      nodeId,
+    });
+  };
 }

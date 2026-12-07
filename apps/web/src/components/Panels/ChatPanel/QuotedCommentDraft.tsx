@@ -8,17 +8,22 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/Common/Button';
 import { TextArea } from '@/components/Common/TextArea';
 import { QuotedCommentCard } from '@/components/Messages/QuotedCommentCard';
+import { useAnnotationHighlight } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
+import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 
 import type { QuotedComment } from '@huabu/shared';
 
 export function QuotedCommentDraft({
   comment,
+  markKey,
   disabled,
   onChange,
   onRemove,
   onKeyboardEditEnd,
 }: {
   comment: QuotedComment;
+  /** Identifies this draft's mark on the Canvas, to highlight it on hover. */
+  markKey?: string;
   disabled: boolean;
   onChange: (value: string) => void;
   onRemove: () => void;
@@ -31,6 +36,16 @@ export function QuotedCommentDraft({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const errorId = useId();
   const invalid = !comment.comment.trim();
+  useAutoSizeTextArea(inputRef, comment.comment, editing);
+  const setHighlight = useAnnotationHighlight((state) => state.set);
+  useEffect(
+    () => () => {
+      if (markKey && useAnnotationHighlight.getState().key === markKey) {
+        setHighlight(null);
+      }
+    },
+    [markKey, setHighlight],
+  );
 
   useEffect(() => {
     if (!editing) return;
@@ -47,90 +62,102 @@ export function QuotedCommentDraft({
   };
 
   return (
-    <QuotedCommentCard
-      comment={comment}
-      action={
-        <Button
-          size="sm"
-          variant="ghost"
-          shape="pill"
-          iconOnly
-          className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
-          title={t('messages.removeQuotedComment')}
-          disabled={disabled}
-          onClick={onRemove}
-        >
-          <X aria-hidden="true" />
-        </Button>
-      }
+    // Pointing at a draft shows which place on the Canvas it is about.
+    <div
+      className="contents"
+      onPointerEnter={() => markKey && setHighlight(markKey)}
+      onPointerLeave={() => markKey && setHighlight(null)}
     >
-      {editing ? (
-        <>
-          <TextArea
-            ref={inputRef}
-            aria-label={t('messages.fragmentComment')}
-            aria-invalid={invalid}
-            aria-describedby={invalid ? errorId : undefined}
-            autoComplete="off"
-            name="quoted-comment"
-            rows={Math.min(4, Math.max(2, comment.comment.split('\n').length))}
-            className="w-full resize-y"
-            placeholder={t('messages.fragmentCommentPlaceholder')}
-            value={comment.comment}
+      <QuotedCommentCard
+        comment={comment}
+        action={
+          <Button
+            size="sm"
+            variant="ghost"
+            shape="pill"
+            iconOnly
+            className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
+            title={t('messages.removeQuotedComment')}
             disabled={disabled}
-            required
-            onChange={(event) => onChange(event.target.value)}
-            onBlur={finishEditing}
-            onKeyDown={(event) => {
-              event.stopPropagation();
-              if (event.key === 'Enter') {
-                if (
-                  event.nativeEvent.isComposing ||
-                  event.nativeEvent.keyCode === 229
+            onClick={onRemove}
+          >
+            <X aria-hidden="true" />
+          </Button>
+        }
+      >
+        {editing ? (
+          <>
+            <TextArea
+              ref={inputRef}
+              aria-label={t('messages.fragmentComment')}
+              aria-invalid={invalid}
+              aria-describedby={invalid ? errorId : undefined}
+              autoComplete="off"
+              name="quoted-comment"
+              rows={1}
+              size="md"
+              // Edited where it stands: the same text metrics as the resting
+              // comment, with only a surface to show the field is live.
+              className="bg-hover -ml-1 block w-[calc(100%+0.25rem)] resize-none overflow-hidden border-transparent px-1 py-0.5 text-sm leading-5 focus:ring-0"
+              placeholder={t('messages.fragmentCommentPlaceholder')}
+              value={comment.comment}
+              disabled={disabled}
+              required
+              onChange={(event) => onChange(event.target.value)}
+              onBlur={finishEditing}
+              onKeyDown={(event) => {
+                event.stopPropagation();
+                if (event.key === 'Enter') {
+                  if (
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229
+                  ) {
+                    event.preventDefault();
+                    return;
+                  }
+                  if (event.shiftKey) return;
+                  event.preventDefault();
+                  finishEditing();
+                  if (!invalid) onKeyboardEditEnd();
+                } else if (
+                  event.key === 'Escape' &&
+                  !event.nativeEvent.isComposing
                 ) {
                   event.preventDefault();
-                  return;
+                  settled.current = true;
+                  onChange(original.current);
+                  setEditing(false);
+                  onKeyboardEditEnd();
                 }
-                if (event.shiftKey) return;
-                event.preventDefault();
-                finishEditing();
-                if (!invalid) onKeyboardEditEnd();
-              } else if (
-                event.key === 'Escape' &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault();
-                settled.current = true;
-                onChange(original.current);
-                setEditing(false);
-                onKeyboardEditEnd();
-              }
+              }}
+            />
+            {invalid ? (
+              <p id={errorId} role="alert" className="text-danger text-xs">
+                {t('messages.quotedCommentRequired')}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t('messages.editQuotedComment')}
+            disabled={disabled}
+            // Reads as editable text: a text cursor and a hover surface, on
+            // the same box the field takes when it is clicked.
+            className="text-fg-default focus-visible:ring-info -ml-1 w-[calc(100%+0.25rem)] cursor-text justify-start rounded-md border border-transparent px-1 py-0.5 text-left text-sm leading-5 font-normal focus-visible:ring-1"
+            onClick={() => {
+              original.current = comment.comment;
+              settled.current = false;
+              setEditing(true);
             }}
-          />
-          {invalid ? (
-            <p id={errorId} role="alert" className="text-danger text-xs">
-              {t('messages.quotedCommentRequired')}
-            </p>
-          ) : null}
-        </>
-      ) : (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t('messages.editQuotedComment')}
-          disabled={disabled}
-          className="text-fg-default focus-visible:ring-info w-full justify-start px-0 py-0 text-left text-sm font-normal focus-visible:ring-1"
-          onClick={() => {
-            original.current = comment.comment;
-            settled.current = false;
-            setEditing(true);
-          }}
-        >
-          <span className="min-w-0 wrap-anywhere whitespace-pre-wrap">
-            {comment.comment || t('messages.fragmentCommentPlaceholder')}
-          </span>
-        </Button>
-      )}
-    </QuotedCommentCard>
+          >
+            <span className="min-w-0 flex-1 wrap-anywhere whitespace-pre-wrap">
+              {comment.comment || t('messages.fragmentCommentPlaceholder')}
+            </span>
+          </Button>
+        )}
+      </QuotedCommentCard>
+    </div>
   );
 }

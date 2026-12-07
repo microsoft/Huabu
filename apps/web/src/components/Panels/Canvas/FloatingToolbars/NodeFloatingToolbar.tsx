@@ -7,6 +7,7 @@ import {
   Link,
   SquareArrowRightEnter,
   Settings2,
+  SquareDashedMousePointer,
   Trash2,
 } from 'lucide-react';
 import {
@@ -60,6 +61,7 @@ import {
   selectIsNodeOpen,
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
+import { useToolStore } from '@/store/toolStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { resolveGeometryEdit } from '@/utils/node/geometry';
@@ -250,6 +252,9 @@ export const NodeFloatingToolbar = memo(
     // The toolbar's distance from the node depends on the pointer. Hold it
     // through a press so its controls stay under the pointer that hit them.
     const offsetIsNotMouse = usePressSettledIsNotMouse();
+    const annotating = useToolStore(
+      (s) => s.mouseToolPreference === 'annotate' && !s.pendingNodeType,
+    );
     // While the user holds the multi-select modifier (Ctrl / Cmd) they are
     // reaching for *another* node to add to the selection — this toolbar,
     // pinned above the current node, would occlude that target. Stand it
@@ -652,6 +657,33 @@ export const NodeFloatingToolbar = memo(
             </DropdownMenuItem>
           </div>
         </DropdownMenu>
+
+        {/* An Image or a Note can be annotated: point at part of it and
+            comment to an Agent. Annotate is a mouse tool. */}
+        {(type === 'image' || type === 'note') && !offsetIsNotMouse && (
+          <>
+            <FloatingToolbar.Divider />
+            <Button
+              variant="ghost"
+              iconOnly
+              className={
+                annotating
+                  ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
+                  : 'bg-agent-tint'
+              }
+              title={`${t('toolbar.tools.annotate')} (${formatShortcutById('tool.annotate')})`}
+              aria-label={t('toolbar.tools.annotate')}
+              aria-pressed={annotating}
+              onClick={() =>
+                useToolStore
+                  .getState()
+                  .chooseCanvasTool(annotating ? 'select' : 'annotate', false)
+              }
+            >
+              <SquareDashedMousePointer />
+            </Button>
+          </>
+        )}
       </CanvasFloatingPopover>
     );
   },

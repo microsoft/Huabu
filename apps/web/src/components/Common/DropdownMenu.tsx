@@ -106,6 +106,8 @@ export const DropdownMenuItem: React.FC<DropdownMenuItemProps> = ({
     tone="neutral"
     role={role}
     tabIndex={-1}
+    // A row is as wide as its menu; a tooltip's wrapper must not size it.
+    tooltipWrapperClassName="block w-full min-w-0"
     className={cn(MENU_ITEM_CLASS, className)}
     {...props}
   >

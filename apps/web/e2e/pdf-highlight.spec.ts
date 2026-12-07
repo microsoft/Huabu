@@ -476,8 +476,17 @@ for (const direction of [
           .getByRole('textbox', { name: 'Comment', exact: true })
           .fill('Explain the highlight');
         await page.locator('.ink-agent-destination-trigger').click();
-        await page
-          .getByRole('menu', { name: 'Comment destination' })
+        const destinations = page.getByRole('menu', {
+          name: 'Comment destination',
+        });
+        // With conversations to continue the menu opens on Continue; a new
+        // conversation is on the New tab.
+        const newTab = destinations.getByRole('menuitemradio', {
+          name: 'New',
+          exact: true,
+        });
+        if (await newTab.count()) await newTab.click();
+        await destinations
           .getByRole('menuitem', { name: 'Chat Built-In Pi', exact: true })
           .click();
         expect(

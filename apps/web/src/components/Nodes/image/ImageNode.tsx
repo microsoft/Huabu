@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
+import { ImageAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
 import useCanvasStore from '@/store/canvasStore.ts';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import {
@@ -35,6 +36,10 @@ export const ImageNode = memo(
     const src = data?.src;
     const missingFileKind = getMissingFileKind(data);
     const [imgLoaded, setImgLoaded] = useState(false);
+    const [natural, setNatural] = useState<{
+      width: number;
+      height: number;
+    } | null>(null);
     useEffect(() => {
       // Reset loading state whenever the source changes so the
       // placeholder re-appears for the new image.
@@ -92,7 +97,13 @@ export const ImageNode = memo(
                     src={resolveArtifactUrl(src, canvasId)}
                     alt={data?.label || t('node.nodeImage')}
                     className="pointer-events-none h-full w-full rounded-[inherit] border-0 object-contain"
-                    onLoad={() => setImgLoaded(true)}
+                    onLoad={(event) => {
+                      setImgLoaded(true);
+                      setNatural({
+                        width: event.currentTarget.naturalWidth,
+                        height: event.currentTarget.naturalHeight,
+                      });
+                    }}
                     onError={() => setImgLoaded(true)}
                     style={imgLoaded ? undefined : { visibility: 'hidden' }}
                   />
@@ -118,6 +129,11 @@ export const ImageNode = memo(
                       />
                     </div>
                   )}
+                  <ImageAnnotationMarks
+                    canvasId={canvasId}
+                    nodeId={id}
+                    natural={natural}
+                  />
                 </>
               ) : (
                 <div className="text-fg-subtle flex h-full w-full items-center justify-center text-sm">

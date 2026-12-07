@@ -59,13 +59,16 @@ export type { ChatEnvelope, ResolvedSkill } from '@huabu/shared';
 
 /**
  * Whether this turn carries any image content the model must be able to
- * accept — off-canvas uploads, selection image attachments, or composite
- * snapshots. Used by the vision guard when routing a workload onto the
+ * accept — off-canvas uploads, image comments, selection image attachments,
+ * or composite snapshots. Used by the vision guard when routing a workload onto the
  * Utility tier (see `skill-model-routing.ts` / `resolveForRole`).
  */
 export function envelopeHasImage(envelope: ChatEnvelope): boolean {
   return (
     envelope.user.attachments.some((a) => a.type === 'image') ||
+    (envelope.user.quotedComments ?? []).some(
+      (comment) => comment.source?.kind === 'image',
+    ) ||
     envelope.focus.groundingVisual !== undefined ||
     envelope.focus.selection.imageAttachments.length > 0 ||
     envelope.focus.selection.snapshotAttachments.length > 0
