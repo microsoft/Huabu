@@ -2064,6 +2064,26 @@ describe('renderer-measured boxes', () => {
       ]);
     });
 
+    it('checks a card renamed behind the page when the Space is loaded in place', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      // The renderers stay mounted through a refresh, so nothing is measured.
+      await state().loadCanvas(SPACE, { inPlace: true });
+      expect(node(TEXT).data.label).toBe('Renamed meanwhile');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
     it('says nothing when a card mounts and the store already holds its box', async () => {
       seed(question('First title'));
       measure(200, 340);

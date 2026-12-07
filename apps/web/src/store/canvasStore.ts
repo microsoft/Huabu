@@ -4700,6 +4700,7 @@ const useCanvasStore = create<RFState>()(
           if (hint && !hint.provisional)
             reportedHeightKeys.set(node.id, hint.measuredFor);
         }
+        const shownNodes = get().nodes;
         // Do not autosave the loaded baseline again. The no-autosave setter
         // also skips history availability sync, so restore those flags here.
         get()._setStateRaw({
@@ -4720,6 +4721,9 @@ const useCanvasStore = create<RFState>()(
         usePreviewWorkspaceStore
           .getState()
           .validate(new Set(warmedNodes.map((node) => node.id)));
+        // A refresh keeps the renderers mounted: a card renamed meanwhile is
+        // not measured again, though its box is stored under the old key.
+        if (inPlace) scheduleMeasuredSizeCheck(shownNodes, warmedNodes);
 
         // Persist Note warmup hints unless the header write already included them.
         if (
