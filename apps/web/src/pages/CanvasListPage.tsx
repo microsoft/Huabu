@@ -469,9 +469,6 @@ export default function CanvasListPage() {
                   {t('canvasList.title')}
                 </h2>
               )}
-              <p className="text-fg-muted mt-1 text-sm">
-                {t('canvasList.subtitle')}
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative w-full sm:w-64">
