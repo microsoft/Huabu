@@ -74,7 +74,7 @@ Connected-device browsing and the bundled ACP proxy are documented in [device-fi
 | [note-node.md](./architecture/note-node.md)                                     | Note node: Markdown data model, save path, and in-document input (Tab indentation, link activation).     |
 | [data-node.md](./architecture/data-node.md)                                     | Data node: canonical JSON body, optional `dataSchema`, protected preview, and HTML form bindings.        |
 | [preview-workspace.md](./architecture/preview-workspace.md)                     | Right-side node and Chat tabs, groups, session isolation, focus requests, persistence, and validation.   |
-| [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, shared metadata summaries, retained scene projection API, and managed World entries.    |
+| [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, Space ownership hierarchy, shared metadata summaries, and retained scene projection.    |
 | [web-architecture.md](./architecture/web-architecture.md)                       | Frontend (`apps/web/src/`) layout, dependency rules, and conventions.                                    |
 
 ---
@@ -115,29 +115,29 @@ Connected-device browsing and the bundled ACP proxy are documented in [device-fi
 
 ### Shipped
 
-| Doc                                                                                                  | Summary                                                                                                           |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [agent-reachback-rfs.md](./proposals/agent-reachback-rfs.md)                                         | Canvas-scoped RFS file plane, ask-agent control plane, and skill bootstrap.                                       |
-| [agenetes-agentlet-gateway-consolidation.md](./proposals/agenetes-agentlet-gateway-consolidation.md) | Agenetes-owned stateless Agentlet Gateway and ACP placement.                                                      |
-| [agenetes-thread-rehydration-and-forking.md](./proposals/agenetes-thread-rehydration-and-forking.md) | Durable-thread recovery and driver-owned rehydration.                                                             |
-| [agent-request-render-resolution.md](./proposals/agent-request-render-resolution.md)                 | Generic agent submission and input boundary.                                                                      |
-| [canvas-pointer-router.md](./proposals/canvas-pointer-router.md)                                     | Unified pointer routing and recognizer takeover priority.                                                         |
-| [layered-architecture.md](./proposals/layered-architecture.md)                                       | Interaction-, protocol-, and task-driven architecture layers.                                                     |
-| [node-write-unification-plan.md](./proposals/node-write-unification-plan.md)                         | Unified authored-content persistence and revision handling.                                                       |
-| [space-preview-and-world-redesign.md](./proposals/space-preview-and-world-redesign.md)               | View-only Space previews and preview-based World; legacy compatibility clauses superseded, zoom-through deferred. |
-| [pi-harness-driver-refactor-plan.md](./proposals/pi-harness-driver-refactor-plan.md)                 | Agenetes harness driver boundary.                                                                                 |
-| [question-node-zoom-lod-avatar.md](./proposals/question-node-zoom-lod-avatar.md)                     | Continuous zoom takeover: question node's agent mark stands in at deep zoom.                                      |
-| [unified-external-agent-settings.md](./proposals/unified-external-agent-settings.md)                 | Unified command-backed and manifest-backed Agent Profiles.                                                        |
-| [unified-node-order.md](./proposals/unified-node-order.md)                                           | Implemented, not merged: paint order, Column/Row reading order and Grid cells as each node's own keys.            |
-| [unified-preview-workspace.md](./proposals/unified-preview-workspace.md)                             | Default tabbed and split workspace for node previews and unbound chats.                                           |
+| Doc                                                                                                  | Summary                                                                                                |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [agent-reachback-rfs.md](./proposals/agent-reachback-rfs.md)                                         | Canvas-scoped RFS file plane, ask-agent control plane, and skill bootstrap.                            |
+| [agenetes-agentlet-gateway-consolidation.md](./proposals/agenetes-agentlet-gateway-consolidation.md) | Agenetes-owned stateless Agentlet Gateway and ACP placement.                                           |
+| [agenetes-thread-rehydration-and-forking.md](./proposals/agenetes-thread-rehydration-and-forking.md) | Durable-thread recovery and driver-owned rehydration.                                                  |
+| [agent-request-render-resolution.md](./proposals/agent-request-render-resolution.md)                 | Generic agent submission and input boundary.                                                           |
+| [canvas-pointer-router.md](./proposals/canvas-pointer-router.md)                                     | Unified pointer routing and recognizer takeover priority.                                              |
+| [layered-architecture.md](./proposals/layered-architecture.md)                                       | Interaction-, protocol-, and task-driven architecture layers.                                          |
+| [node-write-unification-plan.md](./proposals/node-write-unification-plan.md)                         | Unified authored-content persistence and revision handling.                                            |
+| [space-preview-and-world-redesign.md](./proposals/space-preview-and-world-redesign.md)               | View-only Space previews and preview-based World; World later retired (#536), Space Shortcuts remain.  |
+| [pi-harness-driver-refactor-plan.md](./proposals/pi-harness-driver-refactor-plan.md)                 | Agenetes harness driver boundary.                                                                      |
+| [question-node-zoom-lod-avatar.md](./proposals/question-node-zoom-lod-avatar.md)                     | Continuous zoom takeover: question node's agent mark stands in at deep zoom.                           |
+| [unified-external-agent-settings.md](./proposals/unified-external-agent-settings.md)                 | Unified command-backed and manifest-backed Agent Profiles.                                             |
+| [unified-node-order.md](./proposals/unified-node-order.md)                                           | Implemented, not merged: paint order, Column/Row reading order and Grid cells as each node's own keys. |
+| [unified-preview-workspace.md](./proposals/unified-preview-workspace.md)                             | Default tabbed and split workspace for node previews and unbound chats.                                |
 
 ### Retired records retained at stable paths
 
-| Doc                                                          | Status               | Replacement                                                                                                                            |
-| ------------------------------------------------------------ | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| [world-canvas.md](./proposals/world-canvas.md)               | Retired / Superseded | [Space Preview and World](./architecture/space-preview.md); the original Portal/Pin and source-conversation design is historical only. |
-| [managed-acp-harness.md](./proposals/managed-acp-harness.md) | Superseded           | [Generic Agent Profiles](./architecture/agent-profiles.md); no Team setup dependency.                                                  |
-| [managed-agent-teams.md](./proposals/managed-agent-teams.md) | Superseded           | [Generic Agent Profiles](./architecture/agent-profiles.md); manifests retained as data.                                                |
+| Doc                                                          | Status               | Replacement                                                                                                                             |
+| ------------------------------------------------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [world-canvas.md](./proposals/world-canvas.md)               | Retired / Superseded | [Space Shortcuts and Hierarchy](./architecture/space-preview.md); World Canvas, Portal/Pin, and source-conversation design are retired. |
+| [managed-acp-harness.md](./proposals/managed-acp-harness.md) | Superseded           | [Generic Agent Profiles](./architecture/agent-profiles.md); no Team setup dependency.                                                   |
+| [managed-agent-teams.md](./proposals/managed-agent-teams.md) | Superseded           | [Generic Agent Profiles](./architecture/agent-profiles.md); manifests retained as data.                                                 |
 
 When a proposal ships, set `Status: Shipped`, record the merge PR or commit, update the corresponding architecture document, and retain the proposal's stable path.
 

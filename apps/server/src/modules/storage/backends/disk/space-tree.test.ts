@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { refreshCanvasDirIndex } from './canvas-dirs.js';
 import { resetStorageCache } from './legacy/canvas-store-cache.js';
 import { diskSpaceTree } from './space-tree.js';
-import { ensureWorldCanvasOnDisk } from './world-canvas.js';
 import { setWorkspacePath } from '../../../workspace.js';
 
 const roots: string[] = [];
@@ -20,7 +19,6 @@ function freshWorkspace(prefix: string): string {
   roots.push(root);
   setWorkspacePath(root);
   resetStorageCache();
-  ensureWorldCanvasOnDisk(root);
   refreshCanvasDirIndex();
   return path.resolve(root);
 }

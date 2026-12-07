@@ -91,8 +91,8 @@ export function buildSpacePath(
 }
 
 /**
- * Imperative resolver for newly created or imported Spaces (which are never
- * the Workspace's `World` Space) without importing `workspaceStore`.
+ * Imperative resolver for newly created or imported Spaces without importing
+ * `workspaceStore`.
  */
 export function resolveNewSpacePath(
   canvasId: string,

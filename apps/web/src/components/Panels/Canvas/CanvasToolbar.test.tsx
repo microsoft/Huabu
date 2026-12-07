@@ -59,12 +59,6 @@ vi.mock('@/store/toolStore', () => ({
     }),
 }));
 
-vi.mock('@/store/workspaceStore', () => ({
-  useWorkspaceStore: (
-    selector: (state: { worldCanvasId: string }) => unknown,
-  ) => selector({ worldCanvasId: 'world' }),
-}));
-
 vi.mock('../../../store/canvasStore.ts', () => ({
   default: (
     selector: (state: {
@@ -408,7 +402,6 @@ describe('NodeToolbar', () => {
         { canvasId: 'space-b', title: 'Folder' },
         { canvasId: 'space-c', title: 'Nested', parentSpaceId: 'space-b' },
         { canvasId: 'space-d', title: 'Own child', parentSpaceId: 'space-a' },
-        { canvasId: 'world', title: 'World' },
       ],
     });
     container = document.createElement('div');
@@ -462,7 +455,6 @@ describe('NodeToolbar', () => {
       );
     expect(button('Source')?.disabled).toBe(true);
     expect(button('Own child')?.disabled).toBe(false);
-    expect(button('World')).toBeNull();
     expect(button('Nested')).not.toBeNull();
     await act(async () =>
       button('Folder')

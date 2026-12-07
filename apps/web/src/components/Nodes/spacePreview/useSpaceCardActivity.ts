@@ -36,7 +36,7 @@ async function refresh() {
   controller = request;
   const ids = [...targets.keys()];
   try {
-    // Bound request and storage concurrency even on a large World canvas.
+    // Bound request and storage concurrency even when many Space cards mount at once.
     for (let offset = 0; offset < ids.length; offset += 50) {
       const batch = ids.slice(offset, offset + 50);
       try {

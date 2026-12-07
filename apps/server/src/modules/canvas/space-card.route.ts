@@ -16,11 +16,7 @@ import { publishCanvasUpdate } from './canvas-sync.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
 import { canReadSpace, getSpaceAccess } from '../security/space-access.js';
-import {
-  getStructuredStore,
-  isWorldCanvasId,
-  space,
-} from '../storage/index.js';
+import { getStructuredStore, space } from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
@@ -113,11 +109,7 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
       const summaries = await getStructuredStore().spaces().list();
       const activeIds = agentThreadService.activeCanvasIds();
       const sortedSummaries = summaries
-        .filter(
-          (summary) =>
-            summary.canvasId !== excludeCanvasId &&
-            !isWorldCanvasId(summary.canvasId),
-        )
+        .filter((summary) => summary.canvasId !== excludeCanvasId)
         .sort((a, b) => b.updatedAt - a.updatedAt);
       const summaryCanvasIds = new Set(
         sortedSummaries.map((summary) => summary.canvasId),
@@ -125,11 +117,7 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
 
       const candidateIds = new Set<string>();
       for (const id of activeIds) {
-        if (
-          id !== excludeCanvasId &&
-          !isWorldCanvasId(id) &&
-          summaryCanvasIds.has(id)
-        ) {
+        if (id !== excludeCanvasId && summaryCanvasIds.has(id)) {
           candidateIds.add(id);
         }
       }
@@ -312,21 +300,13 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
             .spaces()
             .rename({ canvasId, title: body.data.title });
           if (!renamed.ok)
-            return reply
-              .code(
-                renamed.reason === 'not-found'
-                  ? 404
-                  : renamed.reason === 'world-forbidden'
-                    ? 403
-                    : 409,
-              )
-              .send({
-                code:
-                  renamed.reason === 'title-conflict'
-                    ? 'CANVAS_TITLE_CONFLICT'
-                    : 'SPACE_RENAME_REJECTED',
-                message: 'Unable to rename this Space',
-              });
+            return reply.code(renamed.reason === 'not-found' ? 404 : 409).send({
+              code:
+                renamed.reason === 'title-conflict'
+                  ? 'CANVAS_TITLE_CONFLICT'
+                  : 'SPACE_RENAME_REJECTED',
+              message: 'Unable to rename this Space',
+            });
           const record = {
             ...renamed.record,
             version: current.version + 1,

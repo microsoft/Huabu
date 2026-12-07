@@ -188,7 +188,6 @@
       "sameDestination": "Choose a destination different from the source Space.",
       "hierarchyCycle": "A child Space cannot be moved into itself or its descendants.",
       "destinationCreateFailed": "The destination Space could not be created. Check your Space list before trying again.",
-      "worldNotAllowed": "Nodes cannot be moved to or from World. Choose ordinary Spaces.",
       "agentRunning": "An Agent in the selection is running. Wait for it to finish before moving.",
       "agentTaskOwned": "An Agent in the selection belongs to a task and cannot be moved.",
       "agentPendingChanges": "Review the pending Agent changes before moving the selection.",
@@ -529,10 +528,6 @@
     "showEdgeTags": "Unread hints at the canvas edge",
     "showEdgeTagsDescription": "When unread content is out of view, show a dot at the canvas edge that points to it.",
     "turnNoticesBlocked": "The browser does not allow notifications from this page. Allow them in the browser settings first.",
-    "worldCanvas": "World Canvas",
-    "worldCanvasDescription": "Use World as the workspace landing page and show Space shortcuts.",
-    "showWorldCanvas": "Show World Canvas",
-    "hideWorldCanvas": "Hide World Canvas",
     "inputMode": "Input mode",
     "inputModeDescription": "Choose the pointer that operates the canvas. Mouse mode ignores touchscreen and pen input.",
     "inputMode_mouse": "Mouse",
@@ -960,10 +955,6 @@
     "openListInNewTab": "Open Space list in new tab",
     "nodeTargetUnavailable": "This linked node is unavailable.",
     "nodeFocusedNoPreview": "Node focused. This node has no expanded preview."
-  },
-  "world": {
-    "title": "World",
-    "openWorld": "Open World"
   },
   "spacePreview": {
     "rename": "Rename Space",

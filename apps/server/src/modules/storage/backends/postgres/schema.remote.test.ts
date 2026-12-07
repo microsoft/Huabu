@@ -100,7 +100,7 @@ it('runs on PostgreSQL 18 and serializes simultaneous fresh migrations', async (
   );
 });
 it('reaches the same schema from a fresh database and from a v2 database', async () => {
-  const fresh = await openPostgresTestStore(false);
+  const fresh = await openPostgresTestStore();
   cleanup.push(fresh.cleanup);
   const h = await openPostgresTestDatabase();
   cleanup.push(h.cleanup);
@@ -232,6 +232,9 @@ it('enforces foreign keys, JSON, nonempty revisions, and unique labels in the da
   await expect(
     insert('space', 'other', '{}', 'r', 'label'),
   ).rejects.toMatchObject({ code: '23505' });
+  await db.query(
+    "INSERT INTO spaces (canvas_id, workspace_id, title, collision_key, version, state_json, created_at, updated_at, is_world) SELECT 'first-world', workspace_id, title, '.world', version, state_json, created_at, updated_at, 1 FROM spaces WHERE canvas_id = 'space'",
+  );
   await expect(
     db.query(
       "INSERT INTO spaces (canvas_id, workspace_id, title, collision_key, version, state_json, created_at, updated_at, is_world) SELECT 'second-world', workspace_id, title, 'different', version, state_json, created_at, updated_at, 1 FROM spaces WHERE is_world = 1",

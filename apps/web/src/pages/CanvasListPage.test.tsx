@@ -191,7 +191,6 @@ vi.mock('../store/workspaceStore', () => {
     workspaceId: environment.workspaceId,
     isSyncing: environment.syncing,
     isReady: true,
-    worldCanvasId: null,
     spaceTitlesStatus: environment.metadataStatus,
     spaceTitles: environment.titles,
     spaceSummaries: { 'space-1': {}, parent: {} },

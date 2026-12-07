@@ -37,7 +37,6 @@ import {
 import { createDiskSpaceSave } from './space-save.js';
 import { createDiskSpaceWrite } from './space-write.js';
 import { DiskStructuredStore } from './structured-store.js';
-import { ensureWorldCanvasOnDisk } from './world-canvas.js';
 import { setWorkspacePath } from '../../../workspace.js';
 import {
   SAVE_RESULT_PRUNE_LIMIT,
@@ -129,7 +128,6 @@ describe('Disk reliable save', () => {
     root = mkdtempSync(path.join(tmpdir(), 'huabu-disk-save-'));
     setWorkspacePath(root);
     resetStorageCache();
-    ensureWorldCanvasOnDisk(root);
     refreshCanvasDirIndex();
     store = new DiskStructuredStore();
     const created = await store

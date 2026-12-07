@@ -24,7 +24,6 @@ import { isEditableTarget } from '@/hooks/shortcuts';
 import { isOutsideCanvasInteraction } from '@/hooks/shortcuts/isEditableTarget';
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { useToolStore } from '@/store/toolStore';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { getAvailableCanvasTools } from './canvasInputPolicy.ts';
 import { NODE_ICON } from '../../../config/nodeIcons.ts';
@@ -70,7 +69,6 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
   const canUndo = useCanvasStore((s) => s.canUndo);
   const canRedo = useCanvasStore((s) => s.canRedo);
   const canvasId = useCanvasStore((s) => s.canvasId);
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const toolTitle = (label: string, shortcut: string) =>
     isNotMouse ? label : `${label} (${shortcut})`;
 
@@ -164,7 +162,7 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
         togglePendingNodeType('sketch');
         return;
       }
-      if (matchesShortcut(e, 'mode.childSpace') && canvasId !== worldCanvasId) {
+      if (matchesShortcut(e, 'mode.childSpace')) {
         e.preventDefault();
         togglePendingNodeType('childSpace');
         return;
@@ -177,14 +175,7 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    activeModal,
-    canvasId,
-    worldCanvasId,
-    onToolChange,
-    togglePendingNodeType,
-    setSketchDraft,
-  ]);
+  }, [activeModal, onToolChange, togglePendingNodeType, setSketchDraft]);
 
   const resourceOptions = useMemo<
     {
@@ -204,22 +195,18 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
         label: t('toolbar.resources.addLinks'),
         icon: <LinkIcon />,
       },
-      ...(canvasId !== worldCanvasId
-        ? [
-            {
-              value: 'spacePreview' as const,
-              label: t('spacePreview.add'),
-              icon: <NODE_ICON.spacePreview />,
-            },
-            {
-              value: 'bringSpace' as const,
-              label: t('spaceHierarchy.bring'),
-              icon: <NODE_ICON.spacePreview />,
-            },
-          ]
-        : []),
+      {
+        value: 'spacePreview' as const,
+        label: t('spacePreview.add'),
+        icon: <NODE_ICON.spacePreview />,
+      },
+      {
+        value: 'bringSpace' as const,
+        label: t('spaceHierarchy.bring'),
+        icon: <NODE_ICON.spacePreview />,
+      },
     ],
-    [canvasId, t, worldCanvasId],
+    [t],
   );
 
   const openSpacePreviewModal = () => {
@@ -446,26 +433,24 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
               </Button>
             )}
           </div>
-          {canvasId !== worldCanvasId && (
-            <Button
-              variant="ghost"
-              iconOnly
-              title={toolTitle(t('spaceHierarchy.createChild'), '5')}
-              shortcutBadge={isNotMouse ? undefined : '5'}
-              shortcutBadgeActive={pendingNodeType === 'childSpace'}
-              aria-pressed={pendingNodeType === 'childSpace'}
-              className={clsx(
-                MAIN_TOOL_BUTTON_CLASS,
-                pendingNodeType === 'childSpace' &&
-                  'text-info-fg bg-info-bg enabled:hover:bg-info-bg',
-              )}
-              onClick={() => {
-                togglePendingNodeType('childSpace');
-              }}
-            >
-              <NODE_ICON.spacePreview />
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            iconOnly
+            title={toolTitle(t('spaceHierarchy.createChild'), '5')}
+            shortcutBadge={isNotMouse ? undefined : '5'}
+            shortcutBadgeActive={pendingNodeType === 'childSpace'}
+            aria-pressed={pendingNodeType === 'childSpace'}
+            className={clsx(
+              MAIN_TOOL_BUTTON_CLASS,
+              pendingNodeType === 'childSpace' &&
+                'text-info-fg bg-info-bg enabled:hover:bg-info-bg',
+            )}
+            onClick={() => {
+              togglePendingNodeType('childSpace');
+            }}
+          >
+            <NODE_ICON.spacePreview />
+          </Button>
         </div>
 
         <div ref={resourceMenuRef} className="flex items-center gap-1.5">

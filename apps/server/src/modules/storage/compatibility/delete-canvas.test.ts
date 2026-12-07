@@ -229,7 +229,6 @@ function installBlobStore(next: BlobStore): void {
 beforeEach(() => {
   workspaceState.path = mkdtempSync(path.join(tmpdir(), 'huabu-delete-'));
   workspaceState.leaseCount = 0;
-  writeCanvas('.world', 'canvas-world', 'World');
   writeCanvas('Project A', 'canvas-a', 'Project A');
   refreshCanvasDirIndex();
   resetStorageCache();
@@ -282,57 +281,23 @@ describe('deleteSpace composition', () => {
     });
   });
 
-  it('refuses the World canvas without touching its blobs', async () => {
-    mkdirSync(path.dirname(artifactPath('canvas-world', 'art_w.png')), {
-      recursive: true,
-    });
-    writeFileSync(artifactPath('canvas-world', 'art_w.png'), 'bytes');
-
-    await expect(deleteSpace('canvas-world')).resolves.toEqual({
-      ok: false,
-      reason: 'world-forbidden',
-    });
-
-    // The refusal has to come before the sweep: with blobs deleted first, a
-    // guard that lived only in `destroy()` would already have cost the World
-    // its artifacts by the time it threw.
-    expect(blobs.recordPresentAtSweep).toEqual([]);
-    expect(existsSync(artifactPath('canvas-world', 'art_w.png'))).toBe(true);
-    expect(existsSync(canvasJsonPath('canvas-world'))).toBe(true);
-  });
-
-  it('fails closed on stale malformed World metadata before touching blobs', async () => {
-    const structured = new DiskStructuredStore();
-    await structured.spaces().worldId();
-    writeFileSync(canvasJsonPath('canvas-world'), '{ malformed', 'utf8');
-
-    await expect(deleteSpace('canvas-a')).rejects.toThrow();
-    expect(blobs.recordPresentAtSweep).toEqual([]);
-    expect(
-      existsSync(path.join(workspaceState.path, 'Project A', 'space.json')),
-    ).toBe(true);
-  });
-
-  it('still deletes an ordinary Space when the World has disappeared', async () => {
-    const structured = new DiskStructuredStore();
-    await structured.spaces().worldId();
-    rmSync(path.dirname(canvasJsonPath('canvas-world')), {
-      recursive: true,
-      force: true,
-    });
-
-    // Reporting World identity is an integrity question and still raises; the
-    // delete guard only asks whether *this* Space is the protected one, and a
-    // namespace without a World answers no. Raising here instead would make an
-    // ordinary delete fail outright because of unrelated damage elsewhere.
-    await expect(structured.spaces().worldId()).rejects.toThrow(
-      /no World canvas/,
+  it('ignores a legacy .world directory without touching its files during ordinary Space deletes', async () => {
+    writeCanvas('.world', 'canvas-world', 'World');
+    writeFileSync(
+      path.join(workspaceState.path, '.world', 'space.json'),
+      '{ malformed',
+      'utf8',
     );
+    refreshCanvasDirIndex();
+
     await expect(deleteSpace('canvas-a')).resolves.toEqual({
       ok: true,
       reason: 'deleted',
     });
     expect(existsSync(canvasJsonPath('canvas-a'))).toBe(false);
+    expect(
+      existsSync(path.join(workspaceState.path, '.world', 'space.json')),
+    ).toBe(true);
   });
 
   it('waits for an in-flight put before sweeping and destroying the Space', async () => {

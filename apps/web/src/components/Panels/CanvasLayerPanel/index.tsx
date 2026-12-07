@@ -16,7 +16,6 @@ import { pdfNoteIds } from '@huabu/shared/canvas-engine';
 
 import { resolveSpacePreviewTitle } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
 import { CanvasLayerTree } from './CanvasLayerTree';
 import { CanvasSearchInput } from './CanvasSearchInput';
@@ -177,8 +176,6 @@ export const CanvasLayerPanel = ({
     // (no extra render scheduled).
     frozenNodesRef.current = { canvasId: activeCanvasId, nodes: rawNodes };
   }
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
-  const summaries = useWorkspaceStore((state) => state.spaceSummaries);
   const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
   const getNodeDisplayName = useCallback(
     (node: DataSourceNodeLike): string => {
@@ -196,12 +193,8 @@ export const CanvasLayerPanel = ({
   const sourceNodes = isLeftCollapsed ? frozenNodesRef.current.nodes : rawNodes;
   const nodes = useMemo(() => {
     const ownedIds = pdfNoteIds(sourceNodes);
-    return sourceNodes.filter(
-      (node) =>
-        !ownedIds.has(node.id) &&
-        isVisibleWorldNode(node, activeCanvasId, worldId, summaries),
-    );
-  }, [sourceNodes, activeCanvasId, worldId, summaries]);
+    return sourceNodes.filter((node) => !ownedIds.has(node.id));
+  }, [sourceNodes]);
   const listHostRef = useRef<HTMLDivElement>(null);
   const listSessionRef = useRef({
     canvasId: activeCanvasId,

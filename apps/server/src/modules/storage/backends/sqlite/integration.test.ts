@@ -43,9 +43,11 @@ const cleanups: Array<() => Promise<void> | void> = [];
 it.each([undefined, 1, 0, -1, NaN, Infinity])(
   'validates older persisted events before applying limit %s',
   async (limit) => {
-    const { store, filename, world } = await trackedOpenStore(
+    const { store, filename } = await trackedOpenStore(
       'huabu-event-corruption-',
     );
+    const canvasId = 'corrupt-events-space';
+    await createSpace(store, canvasId, 'Corrupt Events');
     const records = [
       '{}',
       JSON.stringify({
@@ -60,10 +62,10 @@ it.each([undefined, 1, 0, -1, NaN, Infinity])(
       const insert = database.prepare(
         'INSERT INTO events (canvas_id, event_json) VALUES (?, ?)',
       );
-      for (const record of records) insert.run(world.canvasId, record);
+      for (const record of records) insert.run(canvasId, record);
     });
     await expect(
-      store.space(world.canvasId).events.read(limit),
+      store.space(canvasId).events.read(limit),
     ).rejects.toBeInstanceOf(SyntaxError);
     expect(
       withTestDatabase(filename, (database) =>
@@ -71,7 +73,7 @@ it.each([undefined, 1, 0, -1, NaN, Infinity])(
           .prepare(
             'SELECT event_json FROM events WHERE canvas_id = ? ORDER BY event_id',
           )
-          .all(world.canvasId)
+          .all(canvasId)
           .map((row) => row['event_json']),
       ),
     ).toEqual(records);
@@ -322,7 +324,23 @@ describe('SqliteStructuredStore lifecycle and schema', () => {
     withTestDatabase(file.filename, (database) => database.exec(fixtureSql));
 
     const store = await reopenWithWorkspace(file.filename);
-    await expect(store.spaces().worldId()).resolves.toBe('fixture-world');
+    // Historical `is_world = 1` rows in pre-existing databases remain intact on
+    // disk while staying invisible to all Space repository and handle APIs.
+    await expect(store.space('fixture-world').read()).resolves.toBeNull();
+    await expect(store.space('fixture-world').nodes.list()).resolves.toEqual(
+      new Map(),
+    );
+    await expect(
+      store.spaces().rename({ canvasId: 'fixture-world', title: 'Renamed' }),
+    ).resolves.toEqual({ ok: false, reason: 'not-found' });
+    const retiredDelete = await store
+      .spaces()
+      .beginDelete({ canvasId: 'fixture-world' });
+    if (!retiredDelete.ok) throw new Error('Expected session');
+    await expect(retiredDelete.session.finish()).resolves.toEqual({
+      ok: false,
+      reason: 'not-found',
+    });
     await expect(store.spaces().list()).resolves.toEqual([
       {
         canvasId: 'fixture-space',
@@ -503,9 +521,6 @@ describe('SqliteStructuredStore persistence and transactions', () => {
     harness.closeConnection();
     const reopened = await reopenWithWorkspace(harness.filename);
 
-    await expect(reopened.spaces().worldId()).resolves.toBe(
-      harness.world.canvasId,
-    );
     await expect(reopened.space(canvasId).read()).resolves.toEqual(created);
     await expect(
       reopened.space(canvasId).nodes.read(record.nodeId),

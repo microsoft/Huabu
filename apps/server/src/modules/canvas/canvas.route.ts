@@ -56,6 +56,7 @@ import {
 } from './canvas-executor.js';
 import { searchCanvas } from './canvas-search.js';
 import { publishCanvasUpdate } from './canvas-sync.js';
+import { CanvasWritePolicyError } from './canvas-write-policy.js';
 import { commitReactions, type NodeContentSave } from './commit-follow-up.js';
 import { admitExecuteRequest } from './execute-admission.js';
 import { NodeCoverError } from './import-node-src.js';
@@ -85,8 +86,6 @@ import {
   SpacePreviewSceneError,
 } from './space-preview-scene.js';
 import { currentBasis } from './space-query.js';
-import { WorldPreviewMutationError } from './world-preview-policy.js';
-import { reconcileWorldPreviews } from './world-previews.js';
 import {
   withCanvasMutex,
   withSpaceHierarchyLock,
@@ -114,7 +113,6 @@ import {
   space,
   createSpace,
   deleteSpace,
-  isWorldCanvasId,
   stageSpaceImport,
   storageServes,
   unavailableCapabilityMessage,
@@ -667,11 +665,6 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     async function (request, reply) {
       const { canvasId } = request.params;
       return withSpaceHierarchyLock(async () => {
-        if (isWorldCanvasId(canvasId)) {
-          return reply
-            .code(403)
-            .send({ message: 'World canvas cannot be deleted' });
-        }
         try {
           const preview = deletionPreview(
             await getStructuredStore().spaces().list(),
@@ -1207,9 +1200,6 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success)
       return reply.code(400).send({ message: 'Invalid canvas ID' });
     const { canvasId } = parsed.data;
-    if (isWorldCanvasId(canvasId)) {
-      await reconcileWorldPreviews();
-    }
     const handle = space(canvasId);
     // Before the record is read: a write that lands in between makes the
     // basis older than the state, which can only refuse an edit that did not
@@ -1474,7 +1464,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
             'The outcome of this request is unknown; send it again with the same operation id',
         });
       }
-      if (err instanceof WorldPreviewMutationError) {
+      if (err instanceof CanvasWritePolicyError) {
         return reply.code(409).send({ message: err.message });
       }
       if (err instanceof AgentNodeBindingError) {
@@ -1648,7 +1638,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.code(409).send({ code: err.code, message: err.message });
         }
         if (
-          err instanceof WorldPreviewMutationError ||
+          err instanceof CanvasWritePolicyError ||
           err instanceof CanvasChangeConflictError
         ) {
           return reply.code(409).send({ message: err.message });

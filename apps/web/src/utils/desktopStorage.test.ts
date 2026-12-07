@@ -146,7 +146,7 @@ it.each(['shell-first', 'home-first'])(
   'preserves legacy preferences during %s startup',
   async (order) => {
     localStorage.setItem('huabu.language', 'zh-CN');
-    localStorage.setItem('huabu:world-enabled', 'true');
+    localStorage.setItem('huabu.minimapEnabled', 'true');
     localStorage.setItem('huabu.recentConversationAgentProfile.v1', 'huabu');
     localStorage.setItem('huabu-chat', 'legacy metadata');
     async function start(role: 'shell' | 'home') {
@@ -163,13 +163,13 @@ it.each(['shell-first', 'home-first'])(
     const home = await start('home');
     expect(home.storageSnapshot).toHaveBeenCalledWith({
       'huabu.language': 'zh-CN',
-      'huabu:world-enabled': 'true',
+      'huabu.minimapEnabled': 'true',
       'huabu.recentConversationAgentProfile.v1': 'huabu',
       'huabu-chat': 'legacy metadata',
     });
     expect(authoritative['huabu.language']).toBe('zh-CN');
     expect(localStorage.getItem('huabu.language')).toBeNull();
-    expect(localStorage.getItem('huabu:world-enabled')).toBeNull();
+    expect(localStorage.getItem('huabu.minimapEnabled')).toBeNull();
     expect(
       readApplicationPreference('huabu.recentConversationAgentProfile.v1'),
     ).toBe('huabu');
@@ -201,14 +201,14 @@ it('does not restore removed preferences from a closed Space partition', async (
   localStorage.setItem('huabu-chat', 'existing metadata');
   authoritative = {
     'huabu-chat': 'older metadata',
-    'huabu:world-enabled': 'true',
+    'huabu.minimapEnabled': 'true',
   };
   vi.resetModules();
   await import('./desktopStorage');
   expect(readApplicationPreference('huabu.language')).toBeNull();
-  expect(readApplicationPreference('huabu:world-enabled')).toBe('true');
+  expect(readApplicationPreference('huabu.minimapEnabled')).toBe('true');
   expect(localStorage.getItem('huabu.language')).toBeNull();
-  expect(localStorage.getItem('huabu:world-enabled')).toBeNull();
+  expect(localStorage.getItem('huabu.minimapEnabled')).toBeNull();
   expect(localStorage.getItem('huabu-chat')).toBe('existing metadata');
 });
 

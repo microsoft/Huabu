@@ -75,7 +75,7 @@ export function useWorkspaceSwitchRoute(): void {
  *   keeps the person in the Space (a late save failed and they chose to
  *   stay), nothing changes. Only after activation does the view go on to the
  *   new Workspace's home (`/`), so that landing resolves against the new
- *   Workspace (its World, say) rather than the old one.
+ *   Workspace rather than the old one.
  * - The header shows the new name as soon as the switch lands, and a toast
  *   names it with a button back to the previous Workspace, which is itself a
  *   switch like any other.
@@ -121,8 +121,7 @@ async function switchWorkspace(change: () => Promise<void>): Promise<boolean> {
       return false;
     }
     // Leave the old Workspace's Space before it stops being reachable, for a
-    // route that does not depend on which Workspace is current: `/` would
-    // resolve against the old Workspace and could open its World.
+    // route that does not depend on which Workspace is current.
     const leaving = parseSpaceRoute(route?.pathname) ? route : null;
     if (leaving && !(await leaveSpace(leaving.navigate, '/spaces')))
       return false;

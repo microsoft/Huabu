@@ -19,7 +19,6 @@ import {
 } from '@/utils/activateNodeTarget';
 import { fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { readNodeDeepLinkIntent } from '@/utils/nodeDeepLink';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 import {
   buildSpacePath,
   isMobileViewport,
@@ -104,29 +103,10 @@ export default function CanvasPage() {
   const refreshSpaceTitles = useWorkspaceStore((s) => s.refreshSpaceTitles);
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
   useLayoutEffect(() => dismissMoveSuccessToasts, [canvasId, workspaceId]);
-  const worldId = useWorkspaceStore((s) => s.worldCanvasId);
-  const spaceSummaries = useWorkspaceStore((s) => s.spaceSummaries);
   const nodeCount = useStore((s) => s.nodes.length);
   const spaceRoute = parseSpaceRoute(location.pathname);
-  const isWorld = Boolean(canvasId && worldId && canvasId === worldId);
-  const isStudioRoute = spaceRoute?.view === 'studio' && !isWorld;
+  const isStudioRoute = spaceRoute?.view === 'studio';
   const previousStudioRouteRef = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    if (!canvasId || !isWorld || spaceRoute?.view !== 'studio') return;
-    navigate(
-      `${buildSpacePath(canvasId, 'canvas')}${location.search}${location.hash}`,
-      { replace: true, state: location.state },
-    );
-  }, [
-    canvasId,
-    isWorld,
-    location.hash,
-    location.search,
-    location.state,
-    navigate,
-    spaceRoute?.view,
-  ]);
 
   useLayoutEffect(() => {
     const previous = previousStudioRouteRef.current;
@@ -153,10 +133,10 @@ export default function CanvasPage() {
 
   const handleSwitchSpaceView = useCallback(
     (targetView: SpaceView) => {
-      if (!canvasId || isWorld) return;
+      if (!canvasId) return;
       navigate(buildSpacePath(canvasId, targetView));
     },
-    [canvasId, isWorld, navigate],
+    [canvasId, navigate],
   );
   // Subscribed so the very first render can detect a mismatch between the
   // URL canvas and whatever (stale or empty) canvas is currently in the
@@ -193,40 +173,6 @@ export default function CanvasPage() {
       useGesturePreviewStore.getState().clearSketchStrokeSelection();
     }
   }, [canvasId, isLoading, isStudioRoute, storeCanvasId]);
-  useEffect(() => {
-    if (isLoading || storeCanvasId !== worldId) return;
-    const canvas = useStore.getState();
-    if (canvas.canvasId !== storeCanvasId) return;
-    const hidden = new Set(
-      canvas.nodes
-        .filter(
-          (node) =>
-            !isVisibleWorldNode(node, storeCanvasId, worldId, spaceSummaries),
-        )
-        .map((node) => node.id),
-    );
-    if (
-      !canvas.nodes.some((node) => node.selected && hidden.has(node.id)) &&
-      !canvas.edges.some(
-        (edge) =>
-          edge.selected && (hidden.has(edge.source) || hidden.has(edge.target)),
-      )
-    )
-      return;
-    // Visibility changes must not leave invisible selection in Preview or clipboard actions.
-    canvas._setStateRaw({
-      nodes: canvas.nodes.map((node) =>
-        node.selected && hidden.has(node.id)
-          ? { ...node, selected: false }
-          : node,
-      ),
-      edges: canvas.edges.map((edge) =>
-        edge.selected && (hidden.has(edge.source) || hidden.has(edge.target))
-          ? { ...edge, selected: false }
-          : edge,
-      ),
-    });
-  }, [isLoading, spaceSummaries, storeCanvasId, worldId]);
   const rfInstance = useStore((s) => s.rfInstance);
   const previewCanvasId = usePreviewWorkspaceStore((s) => s.canvasId);
   const isPreviewFullscreen = usePanelStore((s) => s.isPreviewFullscreen);
@@ -539,8 +485,8 @@ export default function CanvasPage() {
         leftPanel={<CanvasSidebar />}
         rightPanel={<PreviewWorkspacePanel />}
         isStudio={isStudioRoute}
-        spaceView={isWorld ? undefined : isStudioRoute ? 'studio' : 'canvas'}
-        onSwitchSpaceView={isWorld ? undefined : handleSwitchSpaceView}
+        spaceView={isStudioRoute ? 'studio' : 'canvas'}
+        onSwitchSpaceView={handleSwitchSpaceView}
       >
         <CenterArea canvasShortcutsDisabled={isShortcutsOpen} />
       </MainLayout>

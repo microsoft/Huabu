@@ -188,7 +188,6 @@
       "sameDestination": "请选择与源 Space 不同的目标 Space。",
       "hierarchyCycle": "不能将子 Space 移入它自身或它的后代 Space。",
       "destinationCreateFailed": "无法创建目标 Space。请检查 Space 列表后再尝试。",
-      "worldNotAllowed": "无法将节点移入或移出 World。请选择普通 Space。",
       "agentRunning": "所选内容中的 Agent 正在运行。请等待其结束后再移动。",
       "agentTaskOwned": "所选内容中的 Agent 属于某个任务，无法移动。",
       "agentPendingChanges": "请先审阅 Agent 的待处理更改，再移动所选内容。",
@@ -529,10 +528,6 @@
     "showEdgeTags": "画布边缘的未读提示",
     "showEdgeTagsDescription": "未读内容在视野外时，在画布边缘显示圆点指向它。",
     "turnNoticesBlocked": "浏览器不允许这个页面发通知，请先在浏览器设置里允许。",
-    "worldCanvas": "World Canvas",
-    "worldCanvasDescription": "将 World 作为工作区入口，并显示 Space 快捷入口。",
-    "showWorldCanvas": "显示 World Canvas",
-    "hideWorldCanvas": "隐藏 World Canvas",
     "inputMode": "输入模式",
     "inputModeDescription": "选择操作画布的指针。鼠标模式会忽略触摸屏和手写笔输入。",
     "inputMode_mouse": "鼠标",
@@ -960,10 +955,6 @@
     "openListInNewTab": "在新标签页打开 Space 列表",
     "nodeTargetUnavailable": "链接指向的节点不可用。",
     "nodeFocusedNoPreview": "已定位到节点，但该节点没有展开预览。"
-  },
-  "world": {
-    "title": "World",
-    "openWorld": "打开 World"
   },
   "spacePreview": {
     "rename": "重命名 Space",

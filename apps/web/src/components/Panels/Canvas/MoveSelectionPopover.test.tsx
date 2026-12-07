@@ -117,7 +117,6 @@ const knownErrors = {
   MOVE_HIERARCHY_CYCLE: 'hierarchyCycle',
   MOVE_DESTINATION_CREATE_FAILED: 'destinationCreateFailed',
   MOVE_DESTINATION_CLEANUP_FAILED: 'reconcile',
-  MOVE_WORLD_NOT_ALLOWED: 'worldNotAllowed',
   MOVE_AGENT_RUNNING: 'agentRunning',
   MOVE_AGENT_TASK_OWNED: 'agentTaskOwned',
   MOVE_AGENT_PENDING_CHANGES: 'agentPendingChanges',

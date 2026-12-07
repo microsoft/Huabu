@@ -93,6 +93,11 @@ import {
   validateAgentNodeEditableData,
 } from './agent-node-edit.js';
 import { publishCanvasUpdate } from './canvas-sync.js';
+import {
+  assertChildSpaceEntriesAllowed,
+  assertCurrentCanvasCommands,
+  assertCurrentCanvasNodeTypes,
+} from './canvas-write-policy.js';
 import { commitReactions } from './commit-follow-up.js';
 import {
   outcomeOf,
@@ -115,21 +120,12 @@ import {
   resolveReadVersion,
   type ResolvedEdit,
 } from './read-version.js';
-import {
-  assertWorldPreviewMutationsAllowed,
-  assertChildSpaceEntriesAllowed,
-  assertWorldPreviewResultAllowed,
-  assertWorldPreviewTopologyAllowed,
-  assertCurrentCanvasCommands,
-  readLiveSpaceIds,
-} from './world-preview-policy.js';
 import { digestJson } from '../../utils/json.js';
 import { getLogger } from '../../utils/logger.js';
 import { agenetes } from '../agent/agenetes/drivers.js';
 import { getAgentChangeReviewConfig } from '../agent/change-review-config.js';
 import { isLabelProtected } from '../preprocessing/label-policy.js';
 import {
-  isWorldCanvasId,
   space,
   withCanvasMutex,
   type BlobScope,
@@ -154,9 +150,6 @@ import {
 } from '../workspace.js';
 
 export { DataNodeValidationError };
-
-/** Ordinary Spaces do not need World membership checks. */
-const EMPTY_CANVAS_IDS: ReadonlySet<string> = new Set<string>();
 
 const log = getLogger('canvas.executor');
 
@@ -2198,20 +2191,6 @@ async function executePreparedOnServerAlreadyLocked(
         },
   );
 
-  // Only the World's rules consult it, and only World has managed previews,
-  // so an ordinary Space never pays for the catalogue read.
-  const liveCanvasIds = isWorldCanvasId(canvasId)
-    ? await readLiveSpaceIds()
-    : EMPTY_CANVAS_IDS;
-
-  assertWorldPreviewMutationsAllowed(
-    canvasId,
-    flatCommands(edits),
-    prestateNodes,
-    originator.source,
-    liveCanvasIds,
-  );
-
   if (originator.source === 'agent') {
     // Order matters: fix explicit image resizes first (edits items in
     // place), then let the merge pass append geometry for src-swaps that
@@ -2462,11 +2441,7 @@ async function executePreparedOnServerAlreadyLocked(
     (node) => finalNodes.find((candidate) => candidate.id === node.id) ?? node,
   );
   const finalEdges = sharedOut.edges;
-  const assertResultAllowed =
-    originator.source === 'system'
-      ? assertWorldPreviewResultAllowed
-      : assertWorldPreviewTopologyAllowed;
-  assertResultAllowed(canvasId, prestateNodes, finalNodes, liveCanvasIds);
+  assertCurrentCanvasNodeTypes(finalNodes);
   if (originator.source !== 'system')
     await assertChildSpaceEntriesAllowed(canvasId, prestateNodes, finalNodes);
 
@@ -3102,11 +3077,11 @@ export async function applyDeltasOnServerAlreadyLocked(input: {
             };
           }),
         );
-    // A row may insert a node without an order key (a preview the World
-    // creates, a node moved in from another Space): it is keyed here for
-    // where it was put, as the executor's end of batch does. Before the
-    // diff, so that the rows announced, the journal and the nodes returned
-    // carry the keys that are stored.
+    // A row may insert a node without an order key (such as a node moved in
+    // from another Space): it is keyed here for where it was put, as the
+    // executor's end of batch does. Before the diff, so that the rows
+    // announced, the journal and the nodes returned carry the keys that are
+    // stored.
     const finalNodes = settlePaintOrder(
       projectedNodes as NestableNode[],
       prestateNodes as NestableNode[],
@@ -3122,14 +3097,7 @@ export async function applyDeltasOnServerAlreadyLocked(input: {
     const finalEdges = final.edges;
 
     // Reverts bypass commands, not topology policy.
-    const liveCanvasIds = isWorldCanvasId(canvasId)
-      ? await readLiveSpaceIds()
-      : EMPTY_CANVAS_IDS;
-    const assertResultAllowed =
-      originator.source === 'system'
-        ? assertWorldPreviewResultAllowed
-        : assertWorldPreviewTopologyAllowed;
-    assertResultAllowed(canvasId, prestateNodes, finalNodes, liveCanvasIds);
+    assertCurrentCanvasNodeTypes(finalNodes);
     if (originator.source !== 'system')
       await assertChildSpaceEntriesAllowed(canvasId, prestateNodes, finalNodes);
 

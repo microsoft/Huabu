@@ -22,12 +22,9 @@ export function requestCreateChildSpace(
   options?: { autoPlace?: boolean },
 ): void {
   const { canvasId } = useCanvasStore.getState();
-  const { workspaceId, worldCanvasId } = useWorkspaceStore.getState();
+  const { workspaceId } = useWorkspaceStore.getState();
   const autoPlace = options?.autoPlace ?? false;
-  if (
-    canvasId === worldCanvasId ||
-    (!position && !autoPlace && nodeIds.length === 0)
-  ) {
+  if (!position && !autoPlace && nodeIds.length === 0) {
     return;
   }
   window.dispatchEvent(

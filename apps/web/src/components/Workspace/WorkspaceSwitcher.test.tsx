@@ -46,8 +46,6 @@ const server = vi.hoisted(() => ({
   pathsAtActivation: [] as string[],
   /** The route the app shows now, as `Probe` last saw it. */
   path: '',
-  /** Each Workspace's World Space id, when the test turns World on. */
-  worlds: {} as Record<string, string>,
   /** Makes the next create request fail, as a Server error would. */
   failCreate: false,
   /** Makes activation requests switch the Workspace but lose the answer. */
@@ -121,7 +119,6 @@ vi.mock('../../api/workspace', () => {
       workspaceId: server.current,
       path: null,
       name: current?.name ?? null,
-      worldCanvasId: server.worlds[server.current] ?? null,
       capabilities: {
         canChangeWorkspace: true,
         nativePicker: false,
@@ -244,7 +241,6 @@ async function mount(
       server.workspaces.find((w) => w.workspaceId === server.current)?.name ??
       null,
     workspacePath: null,
-    worldCanvasId: server.worlds[server.current] ?? null,
     recentWorkspaces: server.workspaces.map((workspace) => ({
       ...workspace,
       active: workspace.workspaceId === server.current,
@@ -326,12 +322,10 @@ beforeEach(() => {
   server.current = 'default';
   server.calls = [];
   server.pathsAtActivation = [];
-  server.worlds = {};
   server.failCreate = false;
   server.loseActivateAnswer = false;
   server.failList = false;
   mocks.bridge = null;
-  useWorkspaceStore.setState({ worldEnabled: false });
   vi.clearAllMocks();
   useWorkspaceSwitcherUiStore.getState().close();
   container = document.createElement('div');
@@ -614,16 +608,13 @@ describe('Switch Workspace dialog', () => {
     expect(server.pathsAtActivation).toEqual(['/spaces']);
   });
 
-  it("opens the new Workspace's World, not the old one's, after leaving a Space", async () => {
-    server.worlds = { default: 'world-default', lab: 'world-lab' };
-    useWorkspaceStore.setState({ worldEnabled: true });
+  it('lands on /spaces in the new Workspace after leaving a Space', async () => {
     await mount('/canvas/space-in-default');
     await open();
     await click(document.querySelector('input[type="radio"][value="lab"]'));
     await click(buttonNamed('workspace.switchTo {"workspace":"Research lab"}'));
-    // Left for a page that names no Workspace, then landed in the new one.
     expect(server.pathsAtActivation).toEqual(['/spaces']);
-    expect(path).toBe('/canvas/world-lab');
+    expect(path).toBe('/spaces');
     expect(label()).toBe('Research lab');
   });
 

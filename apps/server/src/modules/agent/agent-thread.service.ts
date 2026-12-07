@@ -152,7 +152,6 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
     try {
       if (await hasAcceptedInCanvas('')) return true;
       const spaces = getStructuredStore().spaces();
-      if (await hasAcceptedInCanvas(await spaces.worldId())) return true;
       for (const space of await spaces.list()) {
         if (await hasAcceptedInCanvas(space.canvasId)) return true;
       }

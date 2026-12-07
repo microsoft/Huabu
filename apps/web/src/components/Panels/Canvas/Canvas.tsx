@@ -91,11 +91,9 @@ import {
 import { useSketchHoverRouting } from '@/hooks/useSketchHoverRouting';
 import { useSketchStrokeMove } from '@/hooks/useSketchStrokeMove';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { anchorViewportCentre } from '@/utils/canvasViewport';
 import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
 import { applyNodeGeometryPreviews } from './applyNodeGeometryPreview';
 import { UnseenEdgeTags } from './attention/UnseenEdgeTags.tsx';
@@ -408,25 +406,6 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const nodes = useCanvasStore((state) => state.nodes);
   const edges = useCanvasStore((state) => state.edges);
   const canvasId = useCanvasStore((state) => state.canvasId);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
-  const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
-  const spaceTitlesStatus = useWorkspaceStore(
-    (state) => state.spaceTitlesStatus,
-  );
-  const worldHiddenIds = useMemo(
-    () =>
-      new Set(
-        canvasId === worldId
-          ? nodes
-              .filter(
-                (node) =>
-                  !isVisibleWorldNode(node, canvasId, worldId, spaceSummaries),
-              )
-              .map((node) => node.id)
-          : [],
-      ),
-    [canvasId, worldId, nodes, spaceSummaries],
-  );
   const minimapEnabled = useCanvasStore((state) => state.minimapEnabled);
   const pendingNodeType = useToolStore((state) => state.pendingNodeType);
   const toolIntent = useToolStore((state) => state.toolIntent);
@@ -517,13 +496,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     defaultViewport,
     fitInitialViewport,
     isPending: isInitialViewportPending,
-  } = useInitialCanvasViewport(
-    canvasId !== worldId || spaceTitlesStatus === 'ready'
-      ? 'ready'
-      : spaceTitlesStatus === 'error'
-        ? 'error'
-        : 'pending',
-  );
+  } = useInitialCanvasViewport();
   useRevealCreatedNodes(isInitialViewportPending);
 
   const isNotMouse = useIsNotMouse();
@@ -951,26 +924,8 @@ const CanvasContent: React.FC<CanvasProps> = ({
     nodesById,
   ]);
 
-  // Routing and rendering must agree on World visibility: hidden shortcuts
-  // cannot obstruct visible edges or reserve routing lanes.
-  const visibleNodes = useMemo(
-    () =>
-      worldHiddenIds.size
-        ? displayNodes.filter((node) => !worldHiddenIds.has(node.id))
-        : displayNodes,
-    [displayNodes, worldHiddenIds],
-  );
-  const visibleEdges = useMemo(
-    () =>
-      worldHiddenIds.size
-        ? displayEdges.filter(
-            (edge) =>
-              !worldHiddenIds.has(edge.source) &&
-              !worldHiddenIds.has(edge.target),
-          )
-        : displayEdges,
-    [displayEdges, worldHiddenIds],
-  );
+  const visibleNodes = displayNodes;
+  const visibleEdges = displayEdges;
 
   // Cancel any other pending node placement (note / text / question) with Escape.
   useEffect(() => {

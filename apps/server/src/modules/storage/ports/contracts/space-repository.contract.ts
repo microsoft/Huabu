@@ -3,7 +3,7 @@
 
 /**
  * Reusable minimum contract for the backend-neutral Space collection:
- * membership, World identity, and ordinary create/delete/rename.
+ * membership and ordinary create/delete/rename.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,34 +14,14 @@ import type { SpaceRepository } from '../structured.js';
 export interface SpaceRepositoryContractHarness {
   /**
    * Repository under test, bound to one isolated backend namespace that
-   * contains World and no ordinary Spaces yet.
+   * contains no ordinary Spaces yet.
    */
   readonly repository: SpaceRepository;
   /** Read structured state without going through a compatibility facade. */
   readonly read: (canvasId: string) => Promise<CanvasFile | null>;
-  /** Stable World id in the harness namespace. */
-  readonly worldCanvasId: string;
   /** One representative portable mutation for deletion-fence checks. */
   readonly attemptMutation: (canvasId: string) => Promise<unknown>;
-  /**
-   * Bind to a namespace that has never been mounted — no World, no Spaces.
-   *
-   * This is the state every backend meets first, and the only place the
-   * creating branch of {@link SpaceRepository.ensureWorld} can be observed;
-   * the main harness namespace always has a World already. Invalidating the
-   * other harness members is allowed: a case that opens this uses nothing
-   * else afterwards.
-   */
-  readonly openEmptyNamespace: () =>
-    | Promise<EmptyNamespaceHarness>
-    | EmptyNamespaceHarness;
   readonly cleanup?: () => Promise<void> | void;
-}
-
-/** A backend namespace with nothing in it yet. */
-export interface EmptyNamespaceHarness {
-  readonly repository: SpaceRepository;
-  readonly read: (canvasId: string) => Promise<CanvasFile | null>;
 }
 
 export function describeSpaceRepositoryContract(
@@ -63,7 +43,7 @@ export function describeSpaceRepositoryContract(
       harness = null;
     });
 
-    it('lists no ordinary Space in a namespace that only contains World', async () => {
+    it('lists no Space in an empty namespace', async () => {
       const { repository } = await open();
 
       await expect(repository.list()).resolves.toEqual([]);
@@ -135,62 +115,6 @@ export function describeSpaceRepositoryContract(
         'contract-list-a',
         'contract-list-b',
       ]);
-    });
-
-    it('returns a stable World id that is excluded from ordinary listings', async () => {
-      const { repository, worldCanvasId } = await open();
-      const created = await repository.create({
-        canvasId: 'contract-world-exclusion',
-        title: 'Not World',
-      });
-      if (!created.ok) throw new Error('Expected create to succeed');
-
-      await expect(repository.worldId()).resolves.toBe(worldCanvasId);
-      await expect(repository.worldId()).resolves.toBe(worldCanvasId);
-      expect(
-        (await repository.list()).map((row) => row.canvasId),
-      ).not.toContain(worldCanvasId);
-      expect(await repository.listIds()).toEqual([created.record.canvasId]);
-    });
-
-    it('returns the established World from ensureWorld without replacing it', async () => {
-      const { repository, worldCanvasId, read } = await open();
-      const before = await read(worldCanvasId);
-
-      await expect(repository.ensureWorld()).resolves.toBe(worldCanvasId);
-      await expect(repository.ensureWorld()).resolves.toBe(worldCanvasId);
-
-      // Identity is what Portals reference, so a bootstrap that ran against an
-      // established World must be indistinguishable from not having run.
-      await expect(read(worldCanvasId)).resolves.toEqual(before);
-      expect(
-        (await repository.list()).map((row) => row.canvasId),
-      ).not.toContain(worldCanvasId);
-    });
-
-    it('bootstraps exactly one version-0 World in an empty namespace', async () => {
-      const { openEmptyNamespace } = await open();
-      const { repository, read } = await openEmptyNamespace();
-
-      const worldCanvasId = await repository.ensureWorld();
-      expect(worldCanvasId).toEqual(expect.any(String));
-      expect(worldCanvasId).not.toHaveLength(0);
-
-      const created = await read(worldCanvasId);
-      expect(created).toMatchObject({
-        canvasId: worldCanvasId,
-        version: 0,
-        state: { nodes: [], edges: [] },
-      });
-
-      // Idempotent, and the World it minted is the one `worldId()` resolves —
-      // a second bootstrap that minted a second identity would orphan every
-      // Portal written against the first.
-      await expect(repository.ensureWorld()).resolves.toBe(worldCanvasId);
-      await expect(repository.worldId()).resolves.toBe(worldCanvasId);
-      await expect(read(worldCanvasId)).resolves.toEqual(created);
-      await expect(repository.list()).resolves.toEqual([]);
-      await expect(repository.listIds()).resolves.toEqual([]);
     });
 
     it('creates and returns the authoritative empty version-0 record', async () => {
@@ -512,17 +436,6 @@ export function describeSpaceRepositoryContract(
       });
     });
 
-    it('refuses to delete World and leaves its record intact', async () => {
-      const { repository, read, worldCanvasId } = await open();
-      const before = await read(worldCanvasId);
-      expect(before).not.toBeNull();
-
-      await expect(
-        repository.beginDelete({ canvasId: worldCanvasId }),
-      ).resolves.toEqual({ ok: false, reason: 'world-forbidden' });
-      await expect(read(worldCanvasId)).resolves.toEqual(before);
-    });
-
     it('fences mutations until deletion finishes or aborts', async () => {
       const { repository, read, attemptMutation } = await open();
       const created = await repository.create({
@@ -591,21 +504,6 @@ export function describeSpaceRepositoryContract(
       const second = await secondPromise;
       if (!second.ok) throw new Error('Ordinary Space must be deletable');
       await second.session.abort();
-    });
-
-    it('refuses to rename World and leaves its record intact', async () => {
-      const { repository, read, worldCanvasId } = await open();
-      const before = await read(worldCanvasId);
-      expect(before).not.toBeNull();
-      if (before === null) throw new Error('Expected World to exist');
-
-      await expect(
-        repository.rename({ canvasId: worldCanvasId, title: 'Not World' }),
-      ).resolves.toEqual({ ok: false, reason: 'world-forbidden' });
-      await expect(
-        repository.rename({ canvasId: worldCanvasId, title: before.title }),
-      ).resolves.toEqual({ ok: false, reason: 'world-forbidden' });
-      await expect(read(worldCanvasId)).resolves.toEqual(before);
     });
   });
 }

@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { SQLITE_WORLD_COLLISION_KEY } from './database.js';
 import {
   decodeSpaceRow,
   SPACE_COLUMNS,
@@ -14,12 +13,13 @@ import type { PersistedSpace } from '../sql/codecs.js';
 import type { DatabaseSync } from 'node:sqlite';
 
 /**
- * Read one Space, scoped to the Workspace that owns it.
+ * Read one ordinary Space, scoped to the Workspace that owns it.
  *
  * The Workspace predicate is not an optimization. `canvas_id` is unique across
  * the whole database, so without it a handle resolved in one Workspace would
  * answer for a Space in another — which is exactly the confusion the Disk
- * adapters prevent by binding to a workspace path.
+ * adapters prevent by binding to a workspace path. Historical `is_world = 1`
+ * rows are excluded so retired World canvases behave as non-existent Spaces.
  */
 export function readSpaceRow(
   database: DatabaseSync,
@@ -30,13 +30,13 @@ export function readSpaceRow(
     .prepare(
       `SELECT ${SPACE_COLUMNS}
        FROM spaces
-       WHERE workspace_id = ? AND canvas_id = ?`,
+       WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
     )
     .get(workspaceId, canvasId);
   return row === undefined ? null : decodeSpaceRow(row);
 }
 
-/** Whether the named Space exists in this Workspace. */
+/** Whether the named ordinary Space exists in this Workspace. */
 export function spaceRowExists(
   database: DatabaseSync,
   workspaceId: string,
@@ -47,7 +47,7 @@ export function spaceRowExists(
       .prepare(
         `SELECT 1 AS present
          FROM spaces
-         WHERE workspace_id = ? AND canvas_id = ?`,
+         WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
       )
       .get(workspaceId, canvasId)?.['present'] === 1
   );
@@ -70,7 +70,6 @@ export function insertSpaceRow(
   workspaceId: string,
   record: CanvasFile,
   collisionKey: string,
-  isWorld = false,
 ): void {
   validateCanvasFile(record, record.canvasId);
   database
@@ -78,18 +77,17 @@ export function insertSpaceRow(
       `INSERT INTO spaces (
         canvas_id, workspace_id, title, collision_key, version, state_json,
         created_at, updated_at, is_world
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`,
     )
     .run(
       record.canvasId,
       workspaceId,
       record.title,
-      isWorld ? SQLITE_WORLD_COLLISION_KEY : collisionKey,
+      collisionKey,
       record.version,
       stringifyJson(record.state, `Space ${record.canvasId} state`),
       record.createdAt,
       record.updatedAt,
-      isWorld ? 1 : 0,
     );
 }
 
@@ -104,7 +102,7 @@ export function updateSpaceRow(
     .prepare(
       `UPDATE spaces
        SET version = ?, state_json = ?, updated_at = ?
-       WHERE workspace_id = ? AND canvas_id = ? AND version = ?`,
+       WHERE workspace_id = ? AND canvas_id = ? AND version = ? AND is_world = 0`,
     )
     .run(
       record.version,

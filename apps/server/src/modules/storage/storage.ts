@@ -32,7 +32,6 @@ import {
   assertSpaceHierarchyLocked,
   withSpaceHierarchyLock,
 } from '../canvas/write-coordinator.js';
-import { runInWorkspace } from '../workspace/context.js';
 import { runWorkspacePreparation } from '../workspace-activation.js';
 import {
   commitWorkspaceIdentity,
@@ -41,7 +40,6 @@ import {
 } from '../workspace.js';
 import { AzureBlobStore } from './backends/azure/blob-store.js';
 import { DiskBlobStore } from './backends/disk/blob-store.js';
-import { getWorldCanvasId as diskWorldCanvasId } from './backends/disk/canvas-dirs.js';
 import {
   diskSpaceBlobRoot,
   workspaceRegistryPath,
@@ -104,14 +102,8 @@ import type { Readable } from 'node:stream';
 
 /**
  * Outcome of the cross-store Space deletion this module composes.
- *
- * Derived from the two port results it is assembled out of — the structured
- * fence's refusal plus whatever the terminal `finish()` reports — rather than
- * restated by hand. It is not a port type: no repository returns it.
  */
-export type SpaceDeleteOutcome =
-  | SpaceDeleteFinishResult
-  | { readonly ok: false; readonly reason: 'world-forbidden' };
+export type SpaceDeleteOutcome = SpaceDeleteFinishResult;
 
 /**
  * The active Workspace as an identity to compare, not a location.
@@ -388,9 +380,6 @@ export function createStorage(profile: StorageProfile): Storage {
 
 let current: Storage | null = null;
 let workspaces: WorkspaceRepository | null = null;
-// World ids per Workspace for backends without folders. Several Workspaces
-// are open at once in Bubble mode, each with its own World.
-const worldCanvasIds = new Map<string, string>();
 // Keep successful preparation and coalesce first opens of the same Disk
 // folder. A failure is removed so repaired/offline folders can be retried.
 const diskWorkspacePreparations = new Map<string, Promise<void>>();
@@ -698,25 +687,17 @@ const DEFAULT_WORKSPACE_NAME = 'Default';
 export async function activateWorkspace(
   workspace: WorkspaceHandle,
 ): Promise<void> {
-  // The lease guard must accept the switch before either cached World state
-  // or the SQLite connection moves away from the current Workspace.
+  // The lease guard must accept the switch before the SQL connection moves
+  // away from the current Workspace.
   commitWorkspaceIdentity(workspace);
   for (const connection of openConnections())
     connection.useWorkspace(workspace.workspaceId);
-  worldCanvasIds.delete(workspace.workspaceId);
   if (
     workspaces instanceof SqliteWorkspaceRepository ||
     workspaces instanceof PostgresWorkspaceRepository
   ) {
     await workspaces.markOpened(workspace.workspaceId);
   }
-  // A Workspace with no World has no Portal target and no home view. On Disk
-  // the World is written by workspace preparation; here the same step belongs
-  // to activation, because activation is the whole of "open a Workspace".
-  worldCanvasIds.set(
-    workspace.workspaceId,
-    await ensure().structured.spaces().ensureWorld(),
-  );
 }
 
 /**
@@ -725,8 +706,7 @@ export async function activateWorkspace(
  *
  * The scoped counterpart to {@link activateWorkspace}, for Bubble mode, where
  * each request runs in its caller's Workspace. On Disk the folder is prepared
- * in the isolated worker on first use; elsewhere the World is ensured once
- * per Workspace.
+ * in the isolated worker on first use.
  * Idempotent and cheap after the first call.
  */
 export async function openWorkspace(
@@ -751,41 +731,7 @@ export async function openWorkspace(
     }
     await preparation;
   }
-  if (!workspacePath && !worldCanvasIds.has(workspace.workspaceId)) {
-    const world = await runInWorkspace(scope, () =>
-      ensure().structured.spaces().ensureWorld(),
-    );
-    worldCanvasIds.set(workspace.workspaceId, world);
-  }
   return scope;
-}
-
-/**
- * The hidden World Space of the active Workspace, or `null` before one is
- * opened.
- *
- * Disk answers from its directory index, which re-scans, so a Workspace edited
- * from outside the app stays correct. Elsewhere the id is remembered from
- * activation: it is minted once per Workspace and never changes, and reading
- * it is synchronous in call sites that cannot await.
- */
-export function getWorldCanvasId(): string | null {
-  if (materializesWorkspaces()) return diskWorldCanvasId();
-  const workspaceId = getWorkspaceHandle()?.workspaceId;
-  return workspaceId ? (worldCanvasIds.get(workspaceId) ?? null) : null;
-}
-
-export function requireWorldCanvasId(): string {
-  const canvasId = getWorldCanvasId();
-  if (!canvasId) {
-    throw new Error('Configured workspace has no World canvas');
-  }
-  return canvasId;
-}
-
-export function isWorldCanvasId(canvasId: string): boolean {
-  const world = getWorldCanvasId();
-  return world !== null && world === canvasId;
 }
 
 export function getStorage(): Storage {
@@ -810,7 +756,6 @@ export async function closeStorage(): Promise<void> {
   current = null;
   workspaces = null;
   forgetServerRecords();
-  worldCanvasIds.clear();
   diskWorkspacePreparations.clear();
   try {
     if (storage) {
@@ -900,7 +845,6 @@ export async function deleteSpaceFromValidatedTreeAlreadyLocked(
   assertSpaceHierarchyLocked();
   const storage = ensure();
   const started = await storage.structured.spaces().beginDelete({ canvasId });
-  if (!started.ok) return started;
   try {
     // Preserve the old retryable cleanup behavior: sweep even when the
     // structured record is already absent, so orphan blobs can be removed.

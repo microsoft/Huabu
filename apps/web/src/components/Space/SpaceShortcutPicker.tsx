@@ -21,7 +21,6 @@ export function SpaceShortcutPicker({
   const { t } = useTranslation();
   const canvasId = useCanvasStore((state) => state.canvasId);
   const workspaceId = useWorkspaceStore((state) => state.workspaceId);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const addNodes = useCanvasStore((state) => state.addNodes);
   const [source] = useState({ canvasId, workspaceId });
   const [options, setOptions] = useState<SpacePickerOption[]>([]);
@@ -44,25 +43,22 @@ export function SpaceShortcutPicker({
           canvases.map((canvas) => [canvas.canvasId, canvas]),
         );
         setOptions(
-          canvases
-            .filter((canvas) => canvas.canvasId !== worldId)
-            .map((canvas) => ({
-              value: canvas.canvasId,
-              label: canvas.title || t('spacePreview.untitledSpace'),
-              parentValue: canvas.parentSpaceId,
-              disabled: canvas.canvasId === source.canvasId,
-              disabledReason:
-                canvas.canvasId === source.canvasId
-                  ? t('moveSelection.currentSpace')
-                  : undefined,
-              description: spaceAncestorIds(canvas.canvasId, summaries)
-                .slice(0, -1)
-                .map(
-                  (id) =>
-                    summaries[id]?.title || t('spacePreview.untitledSpace'),
-                )
-                .join(' / '),
-            })),
+          canvases.map((canvas) => ({
+            value: canvas.canvasId,
+            label: canvas.title || t('spacePreview.untitledSpace'),
+            parentValue: canvas.parentSpaceId,
+            disabled: canvas.canvasId === source.canvasId,
+            disabledReason:
+              canvas.canvasId === source.canvasId
+                ? t('moveSelection.currentSpace')
+                : undefined,
+            description: spaceAncestorIds(canvas.canvasId, summaries)
+              .slice(0, -1)
+              .map(
+                (id) => summaries[id]?.title || t('spacePreview.untitledSpace'),
+              )
+              .join(' / '),
+          })),
         );
       })
       .catch(() => {
@@ -74,7 +70,7 @@ export function SpaceShortcutPicker({
     return () => {
       active = false;
     };
-  }, [source, t, worldId]);
+  }, [source, t]);
 
   return (
     <SpacePicker

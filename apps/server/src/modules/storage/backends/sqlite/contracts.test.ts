@@ -58,13 +58,9 @@ describeSpaceRepositoryContract('SQLite', async () => {
   const harness = await openSqliteTestStore(
     'huabu-sqlite-space-repository-contract-',
   );
-  const emptyStores: Array<
-    Awaited<ReturnType<typeof openEmptySqliteTestStore>>
-  > = [];
   return {
     repository: harness.store.spaces(),
     read: (canvasId: string) => harness.store.space(canvasId).read(),
-    worldCanvasId: harness.world.canvasId,
     attemptMutation: (canvasId: string) =>
       harness.store.space(canvasId).nodes.put({
         nodeId: 'contract-delete-fence-node',
@@ -74,20 +70,7 @@ describeSpaceRepositoryContract('SQLite', async () => {
           'body',
         ),
       }),
-    openEmptyNamespace: async () => {
-      const empty = await openEmptySqliteTestStore(
-        'huabu-sqlite-empty-namespace-contract-',
-      );
-      emptyStores.push(empty);
-      return {
-        repository: empty.store.spaces(),
-        read: (canvasId: string) => empty.store.space(canvasId).read(),
-      };
-    },
-    cleanup: async () => {
-      for (const empty of emptyStores.splice(0)) await empty.cleanup();
-      await harness.cleanup();
-    },
+    cleanup: harness.cleanup,
   };
 });
 

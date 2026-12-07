@@ -149,9 +149,9 @@ import {
   ExecuteRequestReusedError,
   InteractiveViewValidationError,
 } from '../canvas/canvas-executor.js';
+import { CanvasWritePolicyError } from '../canvas/canvas-write-policy.js';
 import { NodeCoverError } from '../canvas/import-node-src.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
-import { WorldPreviewMutationError } from '../canvas/world-preview-policy.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { getRequestIdentity } from '../identity/request.js';
 import {
@@ -941,7 +941,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
             .code(404)
             .send(rfsError('Canvas not found.', 'canvas_not_found'));
         }
-        if (error instanceof WorldPreviewMutationError) {
+        if (error instanceof CanvasWritePolicyError) {
           return reply.code(409).send(rfsError(error.message));
         }
         if (error instanceof ExecuteRequestReusedError) {

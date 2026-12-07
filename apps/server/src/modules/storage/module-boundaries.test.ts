@@ -375,7 +375,6 @@ describe('workspace module names no backend', () => {
     // backend stores things again, whatever the import path said.
     const DISK_LAYOUT = [
       'SPACE_JSON_FILENAME',
-      'WORLD_CANVAS_DIR_NAME',
       'canvasJsonPath',
       'nodesDir',
       'nodeFilePath',
@@ -508,7 +507,6 @@ describe('no production module outside storage names a Disk layout', () => {
   /** Members of `backends/disk/layout.ts` and the Disk directory index. */
   const DISK_LAYOUT = [
     'SPACE_JSON_FILENAME',
-    'WORLD_CANVAS_DIR_NAME',
     'canvasJsonPath',
     'nodesDir',
     'nodeFilePath',
@@ -765,9 +763,8 @@ describe('root forwarding shims', () => {
   /** Exact snapshot of the remaining deprecated-path importers. */
   const EXPECTED_IMPORTERS: Record<string, readonly string[]> = {
     'storage/canvas-dirs.js': [
-      'modules/agent/tools/world-target-read.test.ts',
+      'modules/canvas/canvas-write-policy.test.ts',
       'modules/canvas/external-watcher.test.ts',
-      'modules/canvas/world-previews.test.ts',
       'modules/workspace.ts',
     ],
     'storage/paths.js': [

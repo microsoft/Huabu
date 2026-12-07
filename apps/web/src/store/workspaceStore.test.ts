@@ -97,7 +97,6 @@ function unconfiguredInfo(): WorkspaceInfo {
     workspaceId: null,
     path: null,
     name: null,
-    worldCanvasId: null,
     capabilities: { canChangeWorkspace: true, nativePicker: false },
   };
 }
@@ -394,7 +393,6 @@ describe('workspaceStore registry persistence', () => {
       workspacePath: null,
       workspaceId: null,
       workspaceName: null,
-      worldCanvasId: null,
       recentWorkspaces: [],
       isReady: false,
       isSyncing: false,

@@ -50,7 +50,6 @@ const MOVE_ERROR_MESSAGES = {
   MOVE_DESTINATION_CREATE_FAILED:
     'moveSelection.errors.destinationCreateFailed',
   MOVE_DESTINATION_CLEANUP_FAILED: 'moveSelection.errors.reconcile',
-  MOVE_WORLD_NOT_ALLOWED: 'moveSelection.errors.worldNotAllowed',
   MOVE_AGENT_RUNNING: 'moveSelection.errors.agentRunning',
   MOVE_AGENT_TASK_OWNED: 'moveSelection.errors.agentTaskOwned',
   MOVE_AGENT_PENDING_CHANGES: 'moveSelection.errors.agentPendingChanges',

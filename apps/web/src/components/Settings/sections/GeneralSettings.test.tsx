@@ -97,14 +97,6 @@ vi.mock('@/store/toolStore', () => ({
       setSpaceViewPreference: vi.fn(),
     }),
 }));
-vi.mock('@/store/workspaceStore', () => ({
-  useWorkspaceStore: (
-    select: (state: {
-      worldEnabled: boolean;
-      setWorldEnabled: () => void;
-    }) => unknown,
-  ) => select({ worldEnabled: false, setWorldEnabled: vi.fn() }),
-}));
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }

@@ -910,7 +910,7 @@ forEachProductProfile((profile, label) => {
           code: 'MOVE_FAILED',
           message: 'Invalid move request',
         });
-        vi.spyOn(storage, 'isWorldCanvasId').mockImplementationOnce(() => {
+        vi.spyOn(storage, 'getStructuredStore').mockImplementationOnce(() => {
           throw new Error(PRIVATE_ERROR);
         });
         const failed = await app.inject({

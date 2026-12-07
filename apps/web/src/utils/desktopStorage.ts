@@ -9,7 +9,6 @@ const preferenceKeys = [
   'huabu-sketch-tools',
   'huabu-chat-preferences',
   'huabu.recentConversationAgentProfile.v1',
-  'huabu:world-enabled',
   'huabu.minimapEnabled',
   'huabu.notifyTurnDone',
   'huabu.notifyNeedsYou',
