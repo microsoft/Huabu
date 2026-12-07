@@ -19,6 +19,7 @@ export function appNavigate(
   options?: { state?: unknown },
 ): boolean {
   if (!navigate) return false;
-  navigate(to, options);
+  if (options !== undefined) navigate(to, options);
+  else navigate(to);
   return true;
 }

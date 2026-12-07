@@ -12,7 +12,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
 
 import {
   DropdownMenuItem,
@@ -89,7 +88,6 @@ export function NodeActionMenuItems({
   onSelectAction,
 }: NodeActionMenuItemsProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
   const deleteNodes = useCanvasStore((s) => s.deleteNodes);
@@ -135,7 +133,6 @@ export function NodeActionMenuItems({
                 targetCanvasId: spaceTargetId,
                 entryNodeId: node.id,
                 sourceCanvasId: canvasId,
-                navigate,
               });
             }}
           >
@@ -152,7 +149,6 @@ export function NodeActionMenuItems({
                   entryNodeId: node.id,
                   sourceCanvasId: canvasId,
                   openIn: 'current-tab',
-                  navigate,
                 });
               }}
             >

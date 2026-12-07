@@ -144,8 +144,10 @@ export function openSpaceShortcutTarget({
   if (navigate) {
     if (isChildEntry) navigate(path);
     else navigate(path, { state });
+  } else if (isChildEntry) {
+    void appNavigate(path);
   } else {
-    void appNavigate(path, isChildEntry ? undefined : { state });
+    void appNavigate(path, { state });
   }
   return true;
 }

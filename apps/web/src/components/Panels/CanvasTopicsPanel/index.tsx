@@ -199,7 +199,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   onToggle,
 }) => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const canvasId = useCanvasStore((s) => s.canvasId);
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
@@ -450,7 +449,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           entryNodeId: node.id,
           sourceCanvasId: canvasId,
           workspaceId,
-          navigate,
         });
       } else if (node.type === 'question') {
         const threadId = node.data.threadId;
@@ -481,15 +479,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         panel.setLeftCollapsed(true);
       }
     },
-    [
-      canvasId,
-      canvasWrapper,
-      navigate,
-      rfInstance,
-      selectNodes,
-      t,
-      workspaceId,
-    ],
+    [canvasId, canvasWrapper, rfInstance, selectNodes, t, workspaceId],
   );
 
   const activateRemoteAgent = useCallback((item: RemoteActiveAgentItem) => {

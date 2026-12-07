@@ -11,6 +11,7 @@ import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { registerAppNavigate } from '@/utils/appNavigation';
 
 import { CanvasTopicsPanel } from './index';
 
@@ -51,6 +52,7 @@ describe('CanvasTopicsPanel', () => {
 
   beforeEach(() => {
     mocks.navigate.mockReset();
+    registerAppNavigate(mocks.navigate);
     mocks.remoteSpaces = [];
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -73,6 +75,7 @@ describe('CanvasTopicsPanel', () => {
   });
 
   afterEach(() => {
+    registerAppNavigate(null);
     act(() => root?.unmount());
     container?.remove();
     root = null;
