@@ -158,6 +158,7 @@ it('names an image region and supplies its outlined image and crop as visuals', 
     '<region unit="fraction-of-image" x="0.25" y="0.1" width="0.5" height="0.4" />',
   );
   expect(text).toContain('mention "Quoted comment 2"');
+  expect(text).toContain('numbered in the order of this list, starting at 1');
   expect(text).toContain('<region>whole image</region>');
   expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
 

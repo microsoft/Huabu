@@ -68,7 +68,7 @@ export function renderQuotedComments(
         '<quoted_comment>',
         ...(item.source?.kind === 'image'
           ? [
-              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(index + 1)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`,
+              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(index + 1)}" show what the user pointed at; the quote below is only the node's label. Quoted comments are numbered in the order of this list, starting at 1, whatever their kind, so the badge on a region in the image is this comment's position here and need not start at 1. The node may have changed since capture.`,
               '<source>',
               '<kind>image</kind>',
               `<canvas_id>${escapeXmlText(item.source.canvasId)}</canvas_id>`,
