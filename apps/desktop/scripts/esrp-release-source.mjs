@@ -72,19 +72,20 @@ export async function prepareRelease(cwd, ref, revision, manualTag) {
   const pkg = JSON.parse(await readFile(packagePath, 'utf8'));
   pkg.version = version;
   await writeFile(packagePath, `${JSON.stringify(pkg, null, 2)}\n`);
-  console.log(`Desktop version: ${version}`);
-  console.log(`##vso[task.setvariable variable=DesktopVersion]${version}`);
-  console.log(`##vso[task.setvariable variable=ReleaseTag]${tag}`);
-  console.log(
-    `##vso[task.setvariable variable=WindowsInstallerName]Huabu-Setup-${version}.exe`,
-  );
+  return { version, tag, installerName: `Huabu-Setup-${version}.exe` };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await prepareRelease(
+  const { version, tag, installerName } = await prepareRelease(
     process.env.BUILD_SOURCESDIRECTORY,
     process.env.BUILD_SOURCEBRANCH ?? '',
     process.env.BUILD_SOURCEVERSION,
     process.env.RELEASE_TAG,
+  );
+  console.log(`Desktop version: ${version}`);
+  console.log(`##vso[task.setvariable variable=DesktopVersion]${version}`);
+  console.log(`##vso[task.setvariable variable=ReleaseTag]${tag}`);
+  console.log(
+    `##vso[task.setvariable variable=WindowsInstallerName]${installerName}`,
   );
 }

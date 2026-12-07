@@ -16,6 +16,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import YAML from 'yaml';
 import {
@@ -331,6 +332,7 @@ test('finalized Mac ZIPs get architecture-aware metadata and fresh blockmaps', a
 });
 
 test('release source rejects feature branches and tags outside main/release ancestry before rewriting the version', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
   const repo = await mkdtemp(path.join(os.tmpdir(), 'huabu-release-source-'));
   t.after(() => rm(repo, { recursive: true, force: true }));
   const git = (...args) =>
@@ -370,7 +372,19 @@ test('release source rejects feature branches and tags outside main/release ance
     /valid semver/,
   );
   assert.equal(await readFile(pkg, 'utf8'), original);
-  await prepareRelease(repo, 'refs/heads/release/1.2', feature, 'v1.2.3-rc.1');
+  assert.deepEqual(
+    await prepareRelease(
+      repo,
+      'refs/heads/release/1.2',
+      feature,
+      'v1.2.3-rc.1',
+    ),
+    {
+      version: '1.2.3-rc.1',
+      tag: 'v1.2.3-rc.1',
+      installerName: 'Huabu-Setup-1.2.3-rc.1.exe',
+    },
+  );
   assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '1.2.3-rc.1');
   git('remote', 'add', 'origin', repo);
   const beforeTag = await readFile(pkg, 'utf8');
@@ -381,6 +395,38 @@ test('release source rejects feature branches and tags outside main/release ance
   assert.equal(await readFile(pkg, 'utf8'), beforeTag);
   await prepareRelease(repo, 'refs/tags/v1.2.3', base, 'v9.9.9');
   assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '1.2.3');
+  assert.equal(
+    log.mock.callCount(),
+    0,
+    'Library calls must not emit ADO commands',
+  );
+
+  const result = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('./esrp-release-source.mjs', import.meta.url))],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BUILD_SOURCESDIRECTORY: repo,
+        BUILD_SOURCEBRANCH: 'refs/heads/release/1.2',
+        BUILD_SOURCEVERSION: feature,
+        RELEASE_TAG: 'v0.9.3-rc.4',
+      },
+    },
+  );
+  assert.match(
+    result,
+    /##vso\[task\.setvariable variable=DesktopVersion\]0\.9\.3-rc\.4/,
+  );
+  assert.match(
+    result,
+    /##vso\[task\.setvariable variable=ReleaseTag\]v0\.9\.3-rc\.4/,
+  );
+  assert.match(
+    result,
+    /##vso\[task\.setvariable variable=WindowsInstallerName\]Huabu-Setup-0\.9\.3-rc\.4\.exe/,
+  );
 });
 
 test('Mac stages copy Windows authentication and stop before finalization or release on ESRP failure', () => {
