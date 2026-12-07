@@ -29,6 +29,8 @@ import type {
 import type { FastifyInstance } from 'fastify';
 
 const MAX_RECENT_WORKSPACE_SPACES = 50;
+const RECENT_IDLE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const MAX_RECENT_IDLE_AGENTS = 20;
 
 function activeAgentPriority(
   status: SpaceAgentActivity[number]['status'],
@@ -128,37 +130,109 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
         candidateIds.add(summary.canvasId);
       }
 
+      const recentCutoff = Date.now() - RECENT_IDLE_WINDOW_MS;
+      const scannedSpaces = await Promise.all(
+        [...candidateIds].map(async (canvasId) => {
+          try {
+            if (!(await canReadSpace(request, canvasId))) {
+              return null;
+            }
+            const access = await getSpaceAccess(request, canvasId);
+            if (!access.write) {
+              return null;
+            }
+
+            const handle = space(canvasId);
+            const record = await handle.read();
+            if (!record) {
+              return null;
+            }
+
+            const namespace = canvasAcpNamespace(canvasId);
+            const allAgents = summarizeSpaceAgents(
+              record.state.nodes,
+              (threadId) => agentThreadService.isActive(threadId, canvasId),
+              (threadId) =>
+                acpSessionRegistry.hasPendingPermissions(threadId, namespace),
+            );
+            const attentionAgents = allAgents.filter(
+              (agent) => activeAgentPriority(agent.status) > 0,
+            );
+            const recentIdleAgents = allAgents.filter(
+              (agent) =>
+                agent.status === 'idle' &&
+                typeof agent.lastActivityAt === 'number' &&
+                agent.lastActivityAt >= recentCutoff,
+            );
+            if (attentionAgents.length === 0 && recentIdleAgents.length === 0) {
+              return null;
+            }
+            return {
+              canvasId,
+              handle,
+              record,
+              attentionAgents,
+              recentIdleAgents,
+            };
+          } catch (error) {
+            request.log.error(
+              { err: error, canvasId },
+              'Workspace active agent scan failed for Space',
+            );
+            return null;
+          }
+        }),
+      );
+
+      const validSpaces = scannedSpaces.filter(
+        (item): item is NonNullable<typeof item> => item !== null,
+      );
+
+      // Keep all attention-needing/running agents unbounded and cap global
+      // recent idle history to MAX_RECENT_IDLE_AGENTS so clients can switch
+      // 5 / 10 / 20 locally without extra round-trips.
+      const allowedRecentIdleKeys = new Set(
+        validSpaces
+          .flatMap((entry) =>
+            entry.recentIdleAgents.map((agent) => ({
+              key: `${entry.canvasId}:${agent.threadId}`,
+              lastActivityAt: agent.lastActivityAt ?? 0,
+              updatedAt: entry.record.updatedAt,
+            })),
+          )
+          .sort((a, b) => {
+            if (b.lastActivityAt !== a.lastActivityAt) {
+              return b.lastActivityAt - a.lastActivityAt;
+            }
+            return b.updatedAt - a.updatedAt;
+          })
+          .slice(0, MAX_RECENT_IDLE_AGENTS)
+          .map((item) => item.key),
+      );
+
       const evaluated = await Promise.all(
-        [...candidateIds].map(
+        validSpaces.map(
           async (
-            canvasId,
+            scanned,
           ): Promise<{
             entry: WorkspaceActiveAgentSpace;
             maxPriority: number;
             maxActivityAt: number;
           } | null> => {
             try {
-              if (!(await canReadSpace(request, canvasId))) return null;
-              const access = await getSpaceAccess(request, canvasId);
-              if (!access.write) return null;
+              const notable = [
+                ...scanned.attentionAgents,
+                ...scanned.recentIdleAgents.filter((agent) =>
+                  allowedRecentIdleKeys.has(
+                    `${scanned.canvasId}:${agent.threadId}`,
+                  ),
+                ),
+              ];
+              if (notable.length === 0) {
+                return null;
+              }
 
-              const handle = space(canvasId);
-              const record = await handle.read();
-              if (!record) return null;
-
-              const namespace = canvasAcpNamespace(canvasId);
-              const allAgents = summarizeSpaceAgents(
-                record.state.nodes,
-                (threadId) => agentThreadService.isActive(threadId, canvasId),
-                (threadId) =>
-                  acpSessionRegistry.hasPendingPermissions(threadId, namespace),
-              );
-              const notable = allAgents.filter(
-                (agent) => activeAgentPriority(agent.status) > 0,
-              );
-              if (notable.length === 0) return null;
-
-              const labels = await handle.nodes.readMany(
+              const labels = await scanned.handle.nodes.readMany(
                 notable.map((agent) => agent.nodeId),
               );
               for (const agent of notable) {
@@ -167,7 +241,9 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
               notable.sort((a, b) => {
                 const prioDiff =
                   activeAgentPriority(b.status) - activeAgentPriority(a.status);
-                if (prioDiff !== 0) return prioDiff;
+                if (prioDiff !== 0) {
+                  return prioDiff;
+                }
                 return (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0);
               });
 
@@ -178,9 +254,9 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
               );
               return {
                 entry: {
-                  canvasId,
-                  title: record.title,
-                  updatedAt: record.updatedAt,
+                  canvasId: scanned.canvasId,
+                  title: scanned.record.title,
+                  updatedAt: scanned.record.updatedAt,
                   agents: notable,
                 },
                 maxPriority,
@@ -188,8 +264,8 @@ export function registerSpaceCardRoutes(app: FastifyInstance): void {
               };
             } catch (error) {
               request.log.error(
-                { err: error, canvasId },
-                'Workspace active agent scan failed for Space',
+                { err: error, canvasId: scanned.canvasId },
+                'Workspace active agent label read failed for Space',
               );
               return null;
             }

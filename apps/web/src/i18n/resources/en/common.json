@@ -1038,6 +1038,8 @@
     "empty": "No items in this Space yet",
     "otherSpaces": "Other Spaces",
     "openSpace": "Open Space {{space}}",
+    "recentIdleLimitLabel": "Recent items shown",
+    "recentIdleLimitOption": "{{count}} items",
     "standaloneAgents": "Agents",
     "unclustered": "Other items",
     "untitled": "Untitled"

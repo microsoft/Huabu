@@ -327,6 +327,60 @@ describe('Space card activity', () => {
       ]);
     });
 
+    it('includes recent idle Agents within 24h capped globally at 20 while keeping older idle history excluded', async () => {
+      const now = Date.now();
+      const recentAgents = Array.from({ length: 22 }, (_, i) => ({
+        id: `node-idle-${i + 1}`,
+        label: `Recent Idle ${i + 1}`,
+        threadId: `t-idle-${i + 1}`,
+        status: 'done',
+        viewed: true,
+        lastActivityAt: now - (i + 1) * 1_000,
+      }));
+      await seedSpace('space-recent', 'Recent History Space', [
+        ...recentAgents,
+        {
+          id: 'node-idle-stale',
+          label: 'Older Than 24h',
+          threadId: 't-idle-stale',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: now - 25 * 60 * 60 * 1_000,
+        },
+        {
+          id: 'node-unread-older',
+          label: 'Unread Older Than 24h',
+          threadId: 't-unread-older',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: now - 48 * 60 * 60 * 1_000,
+        },
+      ]);
+
+      restricted = true;
+      writableSpaces = new Set(['space-current', 'space-recent']);
+
+      const res = await app.inject({
+        method: 'GET',
+        url: '/canvas/active-agents?excludeCanvasId=space-current',
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.spaces).toHaveLength(1);
+      const returnedIds = body.spaces[0].agents.map(
+        (a: { nodeId: string }) => a.nodeId,
+      );
+      // Unread agent comes first despite older timestamp, followed by top 20 recent idle agents.
+      expect(returnedIds[0]).toBe('node-unread-older');
+      expect(returnedIds).toHaveLength(21);
+      expect(returnedIds.slice(1)).toEqual(
+        Array.from({ length: 20 }, (_, i) => `node-idle-${i + 1}`),
+      );
+      expect(returnedIds).not.toContain('node-idle-21');
+      expect(returnedIds).not.toContain('node-idle-22');
+      expect(returnedIds).not.toContain('node-idle-stale');
+    });
+
     it('rejects malformed excludeCanvasId query parameters with 400', async () => {
       const res = await app.inject({
         method: 'GET',

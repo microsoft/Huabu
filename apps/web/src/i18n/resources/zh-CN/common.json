@@ -1038,6 +1038,8 @@
     "empty": "当前 Space 暂无内容",
     "otherSpaces": "其他 Space",
     "openSpace": "打开 Space {{space}}",
+    "recentIdleLimitLabel": "最近活跃显示条数",
+    "recentIdleLimitOption": "{{count}} 条",
     "standaloneAgents": "独立 Agent",
     "unclustered": "其他内容",
     "untitled": "未命名"
