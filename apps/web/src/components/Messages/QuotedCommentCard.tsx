@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router-dom';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { Button } from '@/components/Common/Button';
 import { cn } from '@/components/Common/cn';
+import { scrollTooltipOnKey } from '@/components/Common/scrollTooltipOnKey';
 import { Tooltip } from '@/components/Common/Tooltip';
 import { useSearchSource } from '@/hooks/useSearchSource';
 import useCanvasStore from '@/store/canvasStore';
@@ -160,30 +161,7 @@ function QuoteLine({
               : 'cursor-default',
           )}
           onClick={onOpen}
-          onKeyDown={(event) => {
-            if (event.altKey || event.ctrlKey || event.metaKey) return;
-            const tooltipId =
-              event.currentTarget.getAttribute('aria-describedby');
-            const tooltip = tooltipId
-              ? event.currentTarget.ownerDocument.getElementById(tooltipId)
-              : null;
-            if (!tooltip || tooltip.scrollHeight <= tooltip.clientHeight)
-              return;
-            const page = tooltip.clientHeight;
-            const amounts: Record<string, number> = {
-              ArrowDown: 16,
-              ArrowUp: -16,
-              PageDown: page,
-              PageUp: -page,
-              Home: -tooltip.scrollHeight,
-              End: tooltip.scrollHeight,
-            };
-            const amount = amounts[event.key];
-            if (amount === undefined) return;
-            event.preventDefault();
-            event.stopPropagation();
-            tooltip.scrollBy({ top: amount });
-          }}
+          onKeyDown={scrollTooltipOnKey}
         >
           {image ? (
             <>

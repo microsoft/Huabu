@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
+import { scrollTooltipOnKey } from '@/components/Common/scrollTooltipOnKey';
 import { TextArea } from '@/components/Common/TextArea';
 import { Tooltip } from '@/components/Common/Tooltip';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
@@ -80,6 +81,7 @@ export function FragmentCommentPopover({
                 variant="ghost"
                 size="sm"
                 aria-label={`${t('messages.fragmentQuotedPassage')}: ${selection.text.trim()}`}
+                onKeyDown={scrollTooltipOnKey}
                 className="text-fg-subtle focus-visible:ring-info block w-full min-w-0 cursor-default truncate px-0 py-0 text-left text-xs font-normal focus-visible:ring-1 enabled:hover:bg-transparent"
               >
                 {selection.text.trim()}
