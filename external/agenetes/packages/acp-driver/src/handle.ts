@@ -307,6 +307,13 @@ export interface AcpTurnCtx {
   onPrepared?: (serialized: string) => void;
   /** Host-owned side-channel results, folded with the next driver event. */
   drainHostEvents?: () => readonly InStreamEvent[];
+  /**
+   * Awaited once the turn has nothing left to say and before its terminal
+   * event, ahead of the last drain. The host uses it to let side-channel
+   * results still in flight (a message steered into the turn) land in the
+   * turn's own stream, so they are logged and folded with it.
+   */
+  settleHostEvents?: () => Promise<void>;
 }
 
 /** The control set shared by ACP workloads. */
@@ -781,6 +788,7 @@ export class AcpAgentHandle<
       }
     }
 
+    await ctx.settleHostEvents?.();
     yield* ctx.drainHostEvents?.() ?? [];
     // Yield terminal event — error wins over done.
     if (promptError) {
