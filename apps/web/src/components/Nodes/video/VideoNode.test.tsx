@@ -309,6 +309,25 @@ describe('VideoNode', () => {
     expect(mocks.selectNodes).toHaveBeenCalledWith(['video']);
     expect(requireVideo().play).toHaveBeenCalledOnce();
   });
+  it('names the poster and drops the name once the player is active', () => {
+    render();
+    expect(container.querySelector('[data-video-name]')?.textContent).toBe(
+      'Movie',
+    );
+    play();
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    render({ label: ' ' });
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+    // The poster stays up while its preview is open; so does its name.
+    mocks.previewOpen = true;
+    render();
+    expect(container.querySelector('[data-video-play-overlay]')).toBeNull();
+    expect(container.querySelector('[data-video-name]')?.textContent).toBe(
+      'Movie',
+    );
+  });
   it('keeps poster input bubbling while isolating button input', () => {
     const bubbled = vi.fn();
     document.body.addEventListener('pointerdown', bubbled);

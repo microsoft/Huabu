@@ -114,6 +114,76 @@ describe('pageToSvg', () => {
     expect(svg).toContain('xmlns="http://www.w3.org/1999/xhtml"');
   });
 
+  it('settles the colour scheme instead of leaving it to the image', () => {
+    const page = `<!doctype html><html><head>
+      <meta name="color-scheme" content="light dark">
+      <style>:root{color-scheme:light dark;--page:#f9f9f7}
+      @media (prefers-color-scheme:dark){:root{--page:#0d0d0d}}
+      @media screen and (prefers-color-scheme: light){.light-only{display:block}}
+      .fixed{color-scheme:dark}</style>
+      <link rel="stylesheet" media="(prefers-color-scheme: dark)" href="x.css">
+      </head><body style="color-scheme: light dark"><p>Board</p></body></html>`;
+    const light = pageToSvg(page, 960, 720, false) ?? '';
+    // A browser may answer the query differently inside an image than in the
+    // frame showing the live page, so no query is left for it to answer.
+    expect(light).not.toContain('prefers-color-scheme');
+    expect(light).toContain('@media (max-width:0px){:root{--page:#0d0d0d}}');
+    expect(light).toContain('@media screen and (min-width:0px){');
+    expect(light).toContain(':root{color-scheme:light;');
+    expect(light).toContain('content="light"');
+    expect(light).toContain('media="(max-width:0px)"');
+    expect(light).toContain('style="color-scheme: light"');
+    // A scheme the page fixed for itself is its own choice.
+    expect(light).toContain('.fixed{color-scheme:dark}');
+
+    const dark = pageToSvg(page, 960, 720, true) ?? '';
+    expect(dark).toContain('@media (min-width:0px){:root{--page:#0d0d0d}}');
+    expect(dark).toContain('@media screen and (max-width:0px){');
+    expect(dark).toContain(':root{color-scheme:dark;');
+    expect(dark).toContain('content="dark"');
+  });
+
+  it('narrows a colour scheme without touching what surrounds the value', () => {
+    const page = `<!doctype html><html><head>
+      <meta name="color-scheme" content="only light">
+      <style>.a{color-scheme:light dark!important}.a{color-scheme:light}
+      .b{color-scheme: light dark !important;color:red}
+      @supports (color-scheme: light dark) { body { background: red; } }
+      .c{color-scheme:dark light}</style></head><body><p>Board</p></body></html>`;
+    const dark = pageToSvg(page, 960, 720, true) ?? '';
+    // Priority is the declaration's, not the value's: it stays.
+    expect(dark).toContain(
+      '.a{color-scheme:dark!important}.a{color-scheme:light}',
+    );
+    expect(dark).toContain('.b{color-scheme: dark !important;color:red}');
+    // A feature test keeps its parentheses and the rule its body.
+    expect(dark).toContain(
+      '@supports (color-scheme: dark) { body { background: red; } }',
+    );
+    expect(dark).toContain('.c{color-scheme:dark}');
+    // The page named one scheme for itself: that is its choice.
+    expect(dark).toContain('content="only light"');
+
+    const light = pageToSvg(page, 960, 720, false) ?? '';
+    expect(light).toContain('.a{color-scheme:light!important}');
+    expect(light).toContain('content="only light"');
+  });
+
+  it('narrows only a plain list of scheme keywords', () => {
+    const page = `<!doctype html><html><head><style>
+      .a{color-scheme:var(--scheme, light dark)}
+      .b::before{content:"color-scheme: light dark"}
+      .c{color-scheme:only light}
+      .d{color-scheme: Light Dark}</style></head><body><p>Board</p></body></html>`;
+    const dark = pageToSvg(page, 960, 720, true) ?? '';
+    // A value built from a function, and text inside a string, are not
+    // lists of keywords: rewriting them would break the declaration.
+    expect(dark).toContain('.a{color-scheme:var(--scheme, light dark)}');
+    expect(dark).toContain('.b::before{content:"color-scheme: light dark"}');
+    expect(dark).toContain('.c{color-scheme:only light}');
+    expect(dark).toContain('.d{color-scheme: dark}');
+  });
+
   it('lets the page background fill the image as it fills a frame', () => {
     const svg = pageToSvg(
       '<!doctype html><body style="background:#fff7e6"><p>42</p></body>',

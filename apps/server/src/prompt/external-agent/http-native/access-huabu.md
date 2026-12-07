@@ -29,7 +29,7 @@ Re-fetch the relevant capability when validation fails. Validation and transport
 
 Send one bounded query object to `POST query`. Inspect responses report `count`, `total`, and `truncated`; search responses report `count` and `truncated`—narrow predicates or raise `limit` within the advertised maximum when truncated. Every response also returns `basis` (a Space read-version token for `POST execute`):
 
-- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`).
+- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`; a node an Agent made or changed includes `agentSources`, the conversations that did, latest first).
 - `GET_SPACE_OUTLINE` — whole-Space orientation, bounding box, and clusters when no anchor is known.
 - `INSPECT_EDGES` — edge endpoints and complete visual style.
 - `SEARCH` — bounded literal search across labels, metadata, node bodies, and question threads.
@@ -136,11 +136,11 @@ For `parentId`, `style`, or `properties` fields fetch `GET capabilities/commands
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation:
 
-- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then `POST /agent/<threadId>/prompt` with actual prompt bytes (set `X-Huabu-Event-Mode: all` and read until `event: accepted` for asynchronous handoff). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
 
 ```bash
-curl -fsS -H "$AUTH" "$HUABU_RFS_URL/agent/profiles"
+curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" "$HUABU_RFS_URL/agent/profiles"
 curl -N -H "$AUTH" -H "Content-Type: application/json" \
   -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}' \

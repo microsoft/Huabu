@@ -98,6 +98,7 @@ export function PreviewRenderer({
   onNodeFocusRequestHandled: (nonce: number) => void;
   chatOpenRequest?: {
     position: 'last-user' | 'bottom';
+    turn?: string;
     nonce: number;
   };
   onChatOpenRequestHandled: (nonce: number) => void;

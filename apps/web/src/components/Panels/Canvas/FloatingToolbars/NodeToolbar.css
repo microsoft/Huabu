@@ -14,7 +14,9 @@
 :is(.node-floating-toolbar, .canvas-context-toolbar)
   button:not(.node-toolbar-font-trigger):not(.canvas-context-submit):not(
     .edge-toolbar-value
-  ):not(.ink-agent-destination-trigger):not(.selection-block-trigger) {
+  ):not(.ink-agent-destination-trigger):not(.selection-block-trigger):not(
+    .node-agent-source-count
+  ) {
   width: var(--context-control-width, 32px);
   height: var(--context-control-height, 32px);
   min-width: var(--context-control-width, 32px);
@@ -302,4 +304,36 @@
 .canvas-context-toolbar .edge-toolbar-value > svg:last-child {
   width: 12px;
   height: 12px;
+}
+
+/*
+ * The number of conversations that made or changed the node: a badge on the
+ * corner of the source avatar, and a control of its own that lists them.
+ */
+.node-floating-toolbar button.node-agent-source-count {
+  position: relative;
+  height: 14px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--bg-inverse);
+  color: var(--fg-inverse);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  /* A ring in the toolbar's colour sets the badge off from the avatar. */
+  box-shadow: 0 0 0 1.5px var(--bg-surface);
+}
+.node-floating-toolbar button.node-agent-source-count:hover,
+.node-floating-toolbar button.node-agent-source-count[aria-expanded='true'] {
+  background: var(--bg-inverse);
+}
+/*
+ * The badge is small; what takes the pointer reaches a little past it, away
+ * from the avatar only, whose own click opens the latest conversation.
+ */
+.node-floating-toolbar button.node-agent-source-count::after {
+  content: '';
+  position: absolute;
+  inset: 0 -5px -5px 0;
 }

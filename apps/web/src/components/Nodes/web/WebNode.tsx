@@ -176,7 +176,8 @@ export const WebNode = memo(
     const favicon = preview?.favicon;
     const fallbackImage = preview?.image;
     const siteName = preview?.siteName;
-    const borderInset = nodeLayoutBorderInset('web');
+    // A stored page has no layout border: the node's size is its viewport.
+    const borderInset = nodeLayoutBorderInset('web', data);
     const thumbnail = usePageThumbnail({
       enabled: isLocalPage && !missingFileKind && presentation.isVisible,
       canvasId,

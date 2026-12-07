@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { getWebPage } from '@/api/web';
 
+import { useFramePrefersDark } from './frameColorScheme';
 import { nodeBoxSize, PAGE_RETRY_DELAYS_MS } from './livePages';
 import {
   isThumbnailUnavailable,
@@ -51,22 +52,6 @@ function resolvePageUrl(
   return lookup;
 }
 
-function usePrefersDark(): boolean {
-  const [dark, setDark] = useState(
-    () =>
-      typeof matchMedia === 'function' &&
-      matchMedia('(prefers-color-scheme: dark)').matches,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return;
-    const query = matchMedia('(prefers-color-scheme: dark)');
-    const update = () => setDark(query.matches);
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  return dark;
-}
-
 /** How long a node's size must hold still before its page is drawn again. */
 const RESIZE_SETTLE_MS = 150;
 
@@ -106,7 +91,11 @@ export function usePageThumbnail({
   height,
   retryKey = '',
 }: PageThumbnailInput): PageThumbnail {
-  const dark = usePrefersDark();
+  // The scheme the live page is shown in, so the image matches it. Nothing is
+  // drawn until it is known: an image in the wrong scheme would be replaced a
+  // moment later.
+  const frameDark = useFramePrefersDark();
+  const dark = frameDark === true;
   const bitmapWidth = useStore((state) => {
     const zoom = state.transform?.[2] ?? 1;
     const nodeWidth = nodeBoxSize(state.nodeLookup.get(nodeId)).width;
@@ -114,7 +103,8 @@ export function usePageThumbnail({
   });
   // Bumped whenever something this node waits on has arrived.
   const [, setArrived] = useState(0);
-  const active = enabled && !!canvasId && width > 0 && height > 0;
+  const active =
+    enabled && !!canvasId && width > 0 && height > 0 && frameDark !== null;
   const key = `${canvasId}\0${nodeId}\0${src}`;
   // Failed tries for this page, counted afresh when the page or its
   // readiness changes.

@@ -217,9 +217,10 @@ describe('WebNode reading presentation', () => {
         canvasId: 'canvas-1',
         nodeId: 'web-1',
         src: 'art_page.html',
-        // The node's content box: its size less the layout border.
-        width: 798,
-        height: 498,
+        // The node's own size: a stored page has no layout border, so what
+        // it is drawn at is what it is shown at.
+        width: 800,
+        height: 500,
       }),
     );
 
@@ -457,6 +458,27 @@ describe('WebNode reading presentation', () => {
     expect(
       container.querySelector('[data-web-interaction-shield]'),
     ).not.toBeNull();
+  });
+
+  it('lets a gesture that began outside the page pass over it', async () => {
+    mocks.presentation.mode = 'reading';
+    mocks.presentation.isSoleSelected = true;
+    await render({ src: 'art_page.html' });
+    const iframe = element('iframe');
+    expect(iframe.className).not.toContain('pointer-events-none');
+    // A press in the application's own document, as on a resize handle.
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    expect(iframe.className).toContain('pointer-events-none');
+    expect(iframe.className).not.toContain('nodrag');
+    // The page itself is untouched: same frame, still not inert.
+    expect(element('iframe')).toBe(iframe);
+    expect(iframe.hasAttribute('inert')).toBe(false);
+    act(() => {
+      window.dispatchEvent(new Event('pointerup'));
+    });
+    expect(iframe.className).not.toContain('pointer-events-none');
   });
 
   it('shields unselected and multi-selected pages and enables only sole selection', async () => {

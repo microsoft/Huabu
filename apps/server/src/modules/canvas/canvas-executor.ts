@@ -62,6 +62,7 @@ import {
   executeCanvasEdits,
   extractCanvasChanges,
   isChangeStale,
+  keepAgentSources,
   hasValidPdfNoteOwnership,
   hidePdfNotes,
   pdfNoteId,
@@ -75,6 +76,7 @@ import {
   replayAgentNodeEditableData,
   replacedNodeType,
   slimDeltas,
+  stampAgentSources,
   toWireDeltas,
   changesAgentNodePreparation,
   MD_BACKED_NODE_TYPES,
@@ -120,6 +122,7 @@ import {
   resolveReadVersion,
   type ResolvedEdit,
 } from './read-version.js';
+import { currentSourceTurn } from './source-turn.js';
 import { digestJson } from '../../utils/json.js';
 import { getLogger } from '../../utils/logger.js';
 import { agenetes } from '../agent/agenetes/drivers.js';
@@ -1377,6 +1380,12 @@ export interface ExecuteOnServerInput {
    */
   commands?: readonly CanvasCommand[];
   originator: ExecuteOriginator;
+  /**
+   * The turn of `originator.threadId`'s conversation this write is made in,
+   * as its history names it. Set by {@link executeOnServer} itself for an
+   * Agent's write; recorded on the nodes the write makes or changes.
+   */
+  sourceTurn?: string;
   runId?: string;
   /**
    * When true, derive {@link CanvasChangeRecord}s from the batch deltas
@@ -1964,8 +1973,19 @@ async function executeUnlocked(
     );
   }
 
+  // Read outside the mutex: it is a read of the conversation's history, and
+  // a slow one must not hold up other writes to the Space.
+  const sourceTurn =
+    originator.source === 'agent' && originator.threadId
+      ? await currentSourceTurn(canvasId, originator.threadId)
+      : undefined;
+
   const output = await withCanvasMutex(canvasId, () =>
-    executeLocked(input, prepared, request),
+    executeLocked(
+      sourceTurn ? { ...input, sourceTurn } : input,
+      prepared,
+      request,
+    ),
   );
   // Cover uploads outlive a batch that threw or had a command rejected, so
   // the corrected retry can still name them.
@@ -2410,7 +2430,7 @@ async function executePreparedOnServerAlreadyLocked(
   // web's `executeCommands` runs before its set().
   const sharedOut = applySharedPostEffectsFromWriteResult(writeResult);
   const originalNodes = new Map(prestateNodes.map((node) => [node.id, node]));
-  const finalNodes = await Promise.all(
+  const settledNodes = await Promise.all(
     writeResult.nodes.map(async (node) => {
       const original = originalNodes.get(node.id);
       if (original === node) return node;
@@ -2429,6 +2449,25 @@ async function executePreparedOnServerAlreadyLocked(
         : initializeAgentNodeCreationAlreadyLocked(canvasId, node, false, true);
     }),
   );
+  // What an Agent made or changed names its conversation, on the node, so
+  // the way back to that conversation outlives the review of the change and
+  // does not depend on one being recorded.
+  // No Agent's write sets or drops them itself, whichever entry it came
+  // through and whether or not it names a conversation.
+  const guardedNodes =
+    originator.source === 'agent'
+      ? keepAgentSources(prestateNodes, settledNodes)
+      : settledNodes;
+  const finalNodes =
+    originator.source === 'agent' && originator.threadId
+      ? stampAgentSources(
+          prestateNodes,
+          guardedNodes,
+          originator.threadId,
+          Date.now(),
+          input.sourceTurn,
+        )
+      : guardedNodes;
   const threadOwners = new Set<string>();
   for (const node of finalNodes) {
     if (node.type !== 'question' || typeof node.data.threadId !== 'string')

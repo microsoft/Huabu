@@ -22,10 +22,10 @@ The bundled `proxy` harness is a deterministic ACP agent, not an AI provider. It
 
 ## Packages
 
-| Package | Responsibility |
-| --- | --- |
-| `agentlet` | Daemon CLI, ACP process lifecycle, WebSocket client, relay, logging, and generic harness discovery. |
-| `@agentlet/protocol` | Shared daemon/Gateway JSON-RPC types and method constants. |
+| Package              | Responsibility                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `agentlet`           | Daemon CLI, ACP process lifecycle, WebSocket client, relay, logging, and generic harness discovery. |
+| `@agentlet/protocol` | Shared daemon/Gateway JSON-RPC types and method constants.                                          |
 
 ## Build and test
 
@@ -61,16 +61,16 @@ agentlet daemon \
 
 Important options:
 
-| Option | Meaning |
-| --- | --- |
-| `--agentlet-id <id>` | Exact execution-node identity override; the default is the persistent UUID in `~/.agentlet/device.json`. |
-| `--max-agents <count>` | Maximum number of concurrently managed agent processes. |
-| `--buffer-limit <count>` | Buffer capacity advertised in daemon and session profiles. |
-| `--reconnect-max <seconds>` | Maximum exponential reconnect delay in positive whole seconds; defaults to 30. |
-| `--heartbeat <seconds>` | WebSocket ping interval; `0` disables heartbeats. |
-| `--log-level <level>` | `debug`, `info`, `warn`, or `error`. |
-| `--log-file <path>` | Optional JSON-lines log destination. |
-| `--env-inject <KEY=VALUE>` | Repeatable non-secret, opaque bootstrap value forwarded to every spawned agent. |
+| Option                      | Meaning                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `--agentlet-id <id>`        | Exact execution-node identity override; the default is the persistent UUID in `~/.agentlet/device.json`. |
+| `--max-agents <count>`      | Maximum number of concurrently managed agent processes.                                                  |
+| `--buffer-limit <count>`    | Buffer capacity advertised in daemon and session profiles.                                               |
+| `--reconnect-max <seconds>` | Maximum exponential reconnect delay in positive whole seconds; defaults to 30.                           |
+| `--heartbeat <seconds>`     | WebSocket ping interval; `0` disables heartbeats.                                                        |
+| `--log-level <level>`       | `debug`, `info`, `warn`, or `error`.                                                                     |
+| `--log-file <path>`         | Optional JSON-lines log destination.                                                                     |
+| `--env-inject <KEY=VALUE>`  | Repeatable non-secret, opaque bootstrap value forwarded to every spawned agent.                          |
 
 Set `AGENTLET_TOKEN` in the daemon's environment before running these examples. The generic `--token` option remains available, but environment credentials avoid putting the token in process arguments. A rejected control handshake exits nonzero; an ordinary shutdown exits zero.
 
@@ -100,10 +100,10 @@ Both prerequisites present reports `ready`; native-only reports `adapter-missing
 
 Install native Pi separately on the daemon machine, for example `npm install -g @earendil-works/pi-coding-agent@1.5.2` (Node.js >=22.19.0), then configure its providers/login. Install only one adapter: both packages own the same `pi-acp` binary. The target-platform `installHint` exposes recommendations and known issues to consuming hosts; Agentlet neither installs packages nor fixes or switches adapters.
 
-| Platform | Adapter guidance and known limitations |
-| --- | --- |
-| Unix | Prefer `npm install -g @geohar/pi-acp@0.4.0`: unlike upstream, it emits standard Bash text/tool output when the client has no terminal capability. It lacks upstream context-usage reporting and model-specific thinking-level discovery. |
-| Windows | Prefer `npm install -g pi-acp@0.0.34` for its fixed native session-path escaping (Pi >=0.81.0), but Bash output uses terminal metadata and may not display in terminal-less clients. The fork provides that output fallback but retains known native session-path quoting risks, including paths with spaces. Neither is guaranteed fully compatible. |
+| Platform | Adapter guidance and known limitations                                                                                                                                                                                                                                                                                                                |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unix     | Prefer `npm install -g @geohar/pi-acp@0.4.0`: unlike upstream, it emits standard Bash text/tool output when the client has no terminal capability. It lacks upstream context-usage reporting and model-specific thinking-level discovery.                                                                                                             |
+| Windows  | Prefer `npm install -g pi-acp@0.0.34` for its fixed native session-path escaping (Pi >=0.81.0), but Bash output uses terminal metadata and may not display in terminal-less clients. The fork provides that output fallback but retains known native session-path quoting risks, including paths with spaces. Neither is guaranteed fully compatible. |
 
 Both adapters negotiate ACP protocol 1 and persist native Pi sessions separately from host transcripts. They default to native `~/.pi/agent` (relocatable with `PI_CODING_AGENT_DIR`) and adapter mappings at `~/.pi/pi-acp/session-map.json`. The fork reads its own settings from `<agent-dir>/extensions/pi-acp.json`, with the old agent-root file as fallback; its `dataDir` setting relocates adapter data. Current fork settings do not honor the older advertised `PI_ACP_*` overrides. Authentication and configuration remain user-owned, including optional MCP and plan-producing extensions. Terminal login is an out-of-band native action, not an Agentlet setup workflow.
 
@@ -160,11 +160,11 @@ Hosts previously relying on automatic `AGENTLET_REACHBACK_DIR` must supply it ex
 
 The standard environment includes:
 
-| Variable | Purpose |
-| --- | --- |
+| Variable                 | Purpose                                                                                 |
+| ------------------------ | --------------------------------------------------------------------------------------- |
 | `AGENTLET_REACHBACK_DIR` | Optional host-defined bootstrap value, with no built-in default or path interpretation. |
-| `AGENTLET_SERVER` | Gateway URL supplied to the daemon. |
-| `AGENTLET_TOKEN` | Authentication token available to host-provided reachback tools. |
+| `AGENTLET_SERVER`        | Gateway URL supplied to the daemon.                                                     |
+| `AGENTLET_TOKEN`         | Authentication token available to host-provided reachback tools.                        |
 
 Agentlet transports opaque resources and environment values; it does not interpret the host-specific tool protocol.
 

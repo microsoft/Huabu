@@ -362,3 +362,37 @@ describe('APPLY_MEASURED_HEIGHT', () => {
     expect(fitted?.height).toBeGreaterThan(260);
   });
 });
+
+describe('a type with a fixed height', () => {
+  it('keeps that height when created or resized with another one', () => {
+    const created = run(
+      [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'audio',
+              position: { x: 0, y: 0 },
+              size: { width: 520, height: 300 },
+              data: { src: 'a.mp3' },
+            },
+          ],
+        },
+      ],
+      [],
+    ).writeResult.nodes;
+    const id = created[0].id;
+    expect(styleOf(created, id)).toEqual({ width: 520, height: 80 });
+
+    const resized = run(
+      [
+        {
+          type: 'SET_NODE_GEOMETRY',
+          items: [{ nodeId: id as never, size: { width: 640, height: 200 } }],
+        },
+      ],
+      created,
+    ).writeResult.nodes;
+    expect(styleOf(resized, id)).toEqual({ width: 640, height: 80 });
+  });
+});
