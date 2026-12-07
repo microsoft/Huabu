@@ -99,6 +99,9 @@ export const NodeAgentSources = memo(function NodeAgentSources({
           iconOnly
           data-agent-source={latest.threadId}
           title={nameOf(latest)}
+          // The tooltip is the name alone; what the button does is for
+          // assistive technology, which has no other way to learn it.
+          aria-label={t('agentSources.open', { title: nameOf(latest) })}
           onClick={() =>
             openSourceConversation(canvasId, latest.threadId, latest.turn)
           }

@@ -89,6 +89,7 @@
     "approval": "Waiting for your approval"
   },
   "agentSources": {
+    "open": "Open conversation: {{title}}",
     "all": "All {{count}} conversations"
   },
   "unseenChanges": {

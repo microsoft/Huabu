@@ -186,6 +186,11 @@ test('a product leads back to the conversations that made it', async ({
   // Hovering the avatar names the conversation and says nothing more.
   await source(page).hover();
   await expect(page.getByRole('tooltip')).toHaveText('Draft the plan');
+  // What it does is in its accessible name, not in the tooltip.
+  await expect(source(page)).toHaveAttribute(
+    'aria-label',
+    'Open conversation: Draft the plan',
+  );
   // Coming to the node is seeing it: the dot goes, the way back stays.
   await expect(dot(page, SHARED)).toHaveCount(0);
 

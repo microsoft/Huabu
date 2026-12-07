@@ -89,6 +89,7 @@
     "approval": "等你批准"
   },
   "agentSources": {
+    "open": "打开对话：{{title}}",
     "all": "全部 {{count}} 个对话"
   },
   "unseenChanges": {
