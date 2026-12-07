@@ -265,8 +265,9 @@ function openConflictThread(threadId: string, _canvasId: string): void {
   }
 }
 
-function notifySkippedAgentWrites(
+function notifySkippedRemoteWrites(
   withheldNodeIds: readonly string[],
+  source: 'ui' | 'agent' | 'system' | undefined,
   threadId: string | undefined,
   canvasId: string,
 ): void {
@@ -284,10 +285,13 @@ function notifySkippedAgentWrites(
     return typeof label === 'string' && label.trim() ? label : 'a note';
   };
   const names = skippedNodeIds.map(labelOf);
+  // Only a batch written by an agent is "the agent's"; one from another
+  // page or person, or from the server itself, is not.
+  const byAgent = source === 'agent';
   const message =
     names.length === 1
-      ? `The agent's change to “${names[0]}” was skipped because you were editing it — your version was kept.`
-      : `The agent's changes to ${names.length} nodes were skipped because you were editing them — your versions were kept.`;
+      ? `${byAgent ? "The agent's change" : 'A change made elsewhere'} to “${names[0]}” was skipped because you were editing it — your version was kept.`
+      : `${byAgent ? "The agent's changes" : 'Changes made elsewhere'} to ${names.length} nodes were skipped because you were editing them — your versions were kept.`;
   if (conflictToastId) dismissToast(conflictToastId);
   conflictToastId = toast(message, {
     tone: 'warning',
@@ -521,7 +525,12 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       // Draw the user's attention *at the moment* an agent write was
       // dropped because they were editing that node — a passive card
       // badge alone is easy to miss mid-edit.
-      notifySkippedAgentWrites(skippedNodeIds, event.data.threadId, canvasId);
+      notifySkippedRemoteWrites(
+        skippedNodeIds,
+        event.data.source,
+        event.data.threadId,
+        canvasId,
+      );
 
       // Attribute change-review records to the originating ACP
       // conversation's card. `skippedNodeIds` marks the rows whose
