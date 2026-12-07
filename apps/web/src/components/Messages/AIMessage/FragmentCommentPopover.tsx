@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
 import { TextArea } from '@/components/Common/TextArea';
+import { Tooltip } from '@/components/Common/Tooltip';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { formatShortcut } from '@/utils/platform';
 
@@ -66,13 +67,24 @@ export function FragmentCommentPopover({
           <figcaption className="sr-only">
             {t('messages.fragmentQuotedPassage')}
           </figcaption>
-          {/* One line, so the input below stays the focus; the full passage
-              is in the title. */}
-          <blockquote
-            title={selection.text.trim()}
-            className="text-fg-subtle min-w-0 truncate text-xs"
-          >
-            {selection.text.trim()}
+          {/* One line, so the input below stays the focus; focusing or
+              hovering the line shows the full passage. */}
+          <blockquote className="min-w-0">
+            <Tooltip
+              content={selection.text.trim()}
+              interactive
+              wrapperClassName="block w-full min-w-0"
+              contentClassName="max-h-[min(60dvh,24rem)] max-w-[min(90vw,24rem)] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap"
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`${t('messages.fragmentQuotedPassage')}: ${selection.text.trim()}`}
+                className="text-fg-subtle focus-visible:ring-info block w-full min-w-0 cursor-default truncate px-0 py-0 text-left text-xs font-normal focus-visible:ring-1 enabled:hover:bg-transparent"
+              >
+                {selection.text.trim()}
+              </Button>
+            </Tooltip>
           </blockquote>
         </figure>
         {/* The same box as the chat input: the destination and the send
