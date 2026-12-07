@@ -200,7 +200,7 @@ describe('AcpAgentClient lifecycle cleanup', () => {
     const blocks = [{ type: 'text' as const, text: 'change course' }];
     const steered = client.steer('session-1', blocks);
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalled());
-    const sent = vi.mocked(connection.send).mock.calls[0]![0] as {
+    const sent = vi.mocked(connection.send).mock.calls[0]?.[0] as unknown as {
       id: number;
       method: string;
       params: unknown;
@@ -211,8 +211,8 @@ describe('AcpAgentClient lifecycle cleanup', () => {
       prompt: blocks,
       _meta: { steering: { idleBehavior: 'promptRequired' } },
     });
-    const deliver = vi.mocked(connection.onMessage).mock.calls[0]![0];
-    deliver({
+    const deliver = vi.mocked(connection.onMessage).mock.calls[0]?.[0];
+    deliver?.({
       jsonrpc: '2.0',
       id: sent.id,
       result: { outcome: 'injected' },
