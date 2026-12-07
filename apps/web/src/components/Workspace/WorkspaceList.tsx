@@ -242,9 +242,12 @@ function RenamableWorkspaceRow({
               event.preventDefault();
               void save();
             }
-            // The host stops its own Escape while a rename is open
-            // (`onRenamingChange`), so this cancels the rename alone.
-            if (event.key === 'Escape') close();
+            if (event.key === 'Escape') {
+              // Closing the editor can re-enable the host's Escape listener
+              // before this same event bubbles to it.
+              event.stopPropagation();
+              close();
+            }
           }}
           disabled={saving}
           className="min-w-0 flex-1"

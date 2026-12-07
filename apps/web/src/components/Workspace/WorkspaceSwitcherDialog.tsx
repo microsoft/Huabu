@@ -177,7 +177,7 @@ function OpenWorkspaceSwitcherDialog() {
           <Toggle
             label={t('workspace.showOthers')}
             checked={showOthers}
-            disabled={busy}
+            disabled={busy || renaming}
             onChange={(next) => {
               setShowOthers(next);
               // A hidden row cannot stay marked for Switch.
@@ -192,13 +192,13 @@ function OpenWorkspaceSwitcherDialog() {
       <div
         ref={scroller}
         onScroll={measure}
-        // Leaves the rest of the dialog room, so only the list scrolls; 20rem
-        // ends part-way through a row, which shows there is more.
+        // Reserve room for the rest of the dialog. On short screens, keep
+        // enough list height to select rows and let the modal also scroll.
         // `relative` keeps the rows' visually hidden radios and notes, which
         // are absolutely positioned, inside it; otherwise those of rows
         // scrolled out of view stretch the dialog's own scroll area.
         className={cn(
-          'relative -mx-2 mt-4 max-h-[min(20rem,calc(100dvh-24rem))] overflow-y-auto px-2 py-0.5',
+          'relative -mx-2 mt-4 max-h-[clamp(8rem,calc(100dvh-24rem),20rem)] overflow-y-auto px-2 py-0.5',
           beyond.above &&
             beyond.below &&
             '[mask-image:linear-gradient(to_bottom,transparent,black_3rem,black_calc(100%-3rem),transparent)]',

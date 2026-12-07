@@ -10,7 +10,15 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import {
   OPEN_WORKSPACE_SWITCHER,
@@ -433,6 +441,34 @@ describe('quick switch popover', () => {
         document.querySelector<HTMLInputElement>('input[type="radio"]:checked')
           ?.value,
       ).toBe('default');
+    });
+
+    it('keeps the visibility switch disabled until a rename ends', async () => {
+      await mount();
+      await click(trigger());
+      await click(buttonNamed('workspace.allWorkspaces'));
+      await click(showOthers());
+      await click(
+        document.querySelector(
+          'button[aria-label^="workspace.renameLabel"][aria-label*="Dave"]',
+        ),
+      );
+      const field = document.querySelector<HTMLInputElement>(
+        'input[aria-label^="workspace.renameLabel"]',
+      );
+      assert(field);
+      await type(field, 'Unsaved name');
+      expect(showOthers()?.disabled).toBe(true);
+      expect(field.value).toBe('Unsaved name');
+
+      await key('Escape', field);
+      expect(dialog()).not.toBeNull();
+      expect(showOthers()?.disabled).toBe(false);
+      await click(showOthers());
+      expect(dave()).toBeNull();
+      await key('Escape');
+      expect(dialog()).toBeNull();
+      expect(server.calls).toEqual([]);
     });
 
     it('stays in the quick switch while it is the current one', async () => {
