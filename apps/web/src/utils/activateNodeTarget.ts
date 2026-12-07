@@ -56,7 +56,7 @@ export function activateNodeTarget(
   }
 
   canvas.selectNodes([node.id], false);
-  if (openPreview) openNodePreview(node);
+  const previewOpened = openPreview && openNodePreview(node);
   const { rfInstance, canvasWrapper } = canvas;
   const canvasMounted = !!rfInstance && !!canvasWrapper;
   if (canvasMounted) {
@@ -70,15 +70,15 @@ export function activateNodeTarget(
   // only when the Canvas cannot show the node AND no preview was just opened.
   usePanelStore
     .getState()
-    .requestLayerLocate(node.id, { open: !canvasMounted && !openPreview });
+    .requestLayerLocate(node.id, { open: !canvasMounted && !previewOpened });
   return true;
 }
 
-function openNodePreview(node: {
+export function openNodePreview(node: {
   id: string;
   type?: string;
   data: Record<string, unknown>;
-}): void {
+}): boolean {
   const isQuestion = node.type === 'question';
   const hasThread =
     typeof node.data.threadId === 'string' && node.data.threadId.length > 0;
@@ -90,9 +90,10 @@ function openNodePreview(node: {
     if (isQuestion && tabId) {
       usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
     }
-  } else {
-    toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+    return Boolean(tabId);
   }
+  toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+  return false;
 }
 
 /**

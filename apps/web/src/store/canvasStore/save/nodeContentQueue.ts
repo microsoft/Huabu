@@ -918,7 +918,7 @@ export function createNodeContentQueue(opts: {
     if (includes('provenance') && 'provenance' in data) {
       body.provenance = data['provenance'];
     }
-    if (nodeType === 'data' && includes('dataSchema') && 'dataSchema' in data) {
+    if (nodeType === 'data' && includes('dataSchema')) {
       body.dataSchema =
         (data['dataSchema'] as PutNodeContentRequest['dataSchema']) ?? null;
     }

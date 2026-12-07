@@ -227,6 +227,36 @@ describe('what a content save carries', () => {
       },
     ]);
   });
+
+  it('sends dataSchema: null when a Data Node clears its schema by deleting the local key', async () => {
+    const schema = {
+      schemaVersion: 1,
+      jsonSchema: { type: 'object', additionalProperties: true },
+    };
+    const { queue, state, sent } = makeQueue(
+      node('data', {
+        content: '{"ok":true}',
+        label: 'Config',
+        dataSchema: schema,
+      }),
+    );
+    const prev = state.nodes;
+    state.nodes = prev.map((item) => {
+      const nextData = { ...item.data };
+      delete nextData.dataSchema;
+      return { ...item, data: nextData };
+    });
+    queue.scheduleChanges('c1', prev, state.nodes);
+    await queue.flushAll();
+    expect(sent()).toEqual([
+      {
+        nodeType: 'data',
+        dataSchema: null,
+        expectRev: 'rev-0',
+        pageId: 'page-b',
+      },
+    ]);
+  });
 });
 
 describe('Keep mine after a body conflict', () => {

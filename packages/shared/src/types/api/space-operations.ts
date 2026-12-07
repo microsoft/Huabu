@@ -276,7 +276,7 @@ const mergeNodeDataPatchSchema = z
         .nullable()
         .optional()
         .describe(
-          'Update a data node schema, or pass null to clear an existing schema. Validated against the resulting JSON content.',
+          'Update a data node schema, or pass null to clear an existing schema. Requires reading the node first and is validated against the resulting JSON content.',
         ),
       interactiveView: interactiveViewDefinitionInputSchema
         .nullable()
@@ -313,7 +313,7 @@ export const mergeNodeDataCommandSchema = z
   })
   .strict()
   .describe(
-    'Merge patches into node data. patch.content is the Markdown body only, never a downloaded node sidecar or YAML frontmatter. Only a patch that rewrites content requires a fresh revision: read the node first; native callers pass the revision of that read as expectRev, the built-in agent has it injected from the read. Custom properties (patch.properties: a per-key patch, null deletes a key; patch.propertyDisplayKeys: the display order) need no read and no expectRev: they are merged into the node as it is now, different keys never conflict and the same key is last-writer-wins. An expectRev on a patch without content is ignored. A patch entry that carries both content and properties is refused as a whole when the body revision is stale, so send properties in their own patch entry.',
+    'Merge patches into node data. patch.content is the Markdown or JSON body only, never a downloaded node sidecar or YAML frontmatter. Only a patch that rewrites content or updates/clears dataSchema requires a fresh revision: read the node first; native callers pass the revision of that read as expectRev, the built-in agent has it injected from the read. Custom properties (patch.properties: a per-key patch, null deletes a key; patch.propertyDisplayKeys: the display order) need no read and no expectRev: they are merged into the node as it is now, different keys never conflict and the same key is last-writer-wins. An expectRev on a patch without content or dataSchema is ignored. A patch entry that carries properties alongside content or dataSchema is refused as a whole when the revision is stale, so send properties in their own patch entry.',
   );
 
 export const setNodeParentCommandSchema = z
@@ -538,7 +538,7 @@ export const builtInMergeNodeDataCommandSchema = z
   })
   .strict()
   .describe(
-    'Merge patches into node data. Content revisions are injected from the built-in turn read-set.',
+    'Merge patches into node data. Content and dataSchema revisions are injected from the built-in turn read-set.',
   );
 
 export const builtInAgentCanvasCommandSchema = z.discriminatedUnion('type', [

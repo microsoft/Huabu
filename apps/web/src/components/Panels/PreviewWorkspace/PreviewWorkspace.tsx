@@ -38,6 +38,8 @@ import { useShallow } from 'zustand/react/shallow';
 
 import { createId } from '@huabu/shared';
 
+import { Button } from '@/components/Common/Button';
+import { Modal } from '@/components/Common/Modal';
 import { TabPointerSensor } from '@/components/Common/TabPointerSensor';
 import { createQuestionNodeAndCompose } from '@/components/Nodes/question/questionCompose';
 import { useConversationTitles } from '@/hooks/useConversationTitles';
@@ -47,9 +49,18 @@ import useCanvasStore, {
 } from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
 import {
+  dataPreviewDraftKey,
+  isDataPreviewSessionDirty,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
+import {
   openNewChat as createWorkspaceChat,
   openPreviewNode,
 } from '@/store/previewWorkspace/actions';
+import {
+  closeTab as previewCloseTab,
+  closeTabs as previewCloseTabs,
+} from '@/store/previewWorkspace/model';
 import {
   messageListViewKey,
   nodePreviewViewKey,
@@ -288,7 +299,38 @@ export function PreviewWorkspace({
     onCollapse();
   };
 
-  const closeWorkspaceTab = (tabId: string) => {
+  const [pendingDirtyClose, setPendingDirtyClose] = useState<
+    | { kind: 'single'; tabId: string; dirtyKeys: string[] }
+    | {
+        kind: 'batch';
+        tabId: string;
+        scope: ClosePreviewTabsScope;
+        dirtyKeys: string[];
+      }
+    | null
+  >(null);
+
+  const collectRemovedDirtyDrafts = (
+    current: CanvasPreviewWorkspace,
+    next: CanvasPreviewWorkspace,
+  ): { firstTabId: string | null; dirtyKeys: string[] } => {
+    const sessions = useDataPreviewDraftStore.getState().sessions;
+    let firstTabId: string | null = null;
+    const dirtyKeys: string[] = [];
+    for (const tabId of Object.keys(current.tabs)) {
+      if (next.tabs[tabId]) continue;
+      const target = current.tabs[tabId]?.target;
+      if (target?.kind !== 'node') continue;
+      const key = dataPreviewDraftKey(target.canvasId, target.nodeId);
+      if (key && isDataPreviewSessionDirty(sessions[key])) {
+        if (!firstTabId) firstTabId = tabId;
+        dirtyKeys.push(key);
+      }
+    }
+    return { firstTabId, dirtyKeys };
+  };
+
+  const executeCloseWorkspaceTab = (tabId: string) => {
     closingFocusRef.current = document.activeElement;
     const before = usePreviewWorkspaceStore.getState().workspace;
     closeTab(tabId);
@@ -300,7 +342,11 @@ export function PreviewWorkspace({
       collapseAfterClose();
     }
   };
-  const closeWorkspaceTabs = (tabId: string, scope: ClosePreviewTabsScope) => {
+
+  const executeCloseWorkspaceTabs = (
+    tabId: string,
+    scope: ClosePreviewTabsScope,
+  ) => {
     closingFocusRef.current = document.activeElement;
     const before = usePreviewWorkspaceStore.getState().workspace;
     closeTabs(tabId, scope);
@@ -310,6 +356,48 @@ export function PreviewWorkspace({
       Object.keys(after.tabs).length === 0
     ) {
       collapseAfterClose();
+    }
+  };
+
+  const closeWorkspaceTab = (tabId: string) => {
+    const before = usePreviewWorkspaceStore.getState().workspace;
+    const simulated = previewCloseTab(before, tabId);
+    const { firstTabId, dirtyKeys } = collectRemovedDirtyDrafts(
+      before,
+      simulated,
+    );
+    if (dirtyKeys.length > 0) {
+      if (firstTabId) activateTab(firstTabId);
+      setPendingDirtyClose({ kind: 'single', tabId, dirtyKeys });
+      return;
+    }
+    executeCloseWorkspaceTab(tabId);
+  };
+
+  const closeWorkspaceTabs = (tabId: string, scope: ClosePreviewTabsScope) => {
+    const before = usePreviewWorkspaceStore.getState().workspace;
+    const simulated = previewCloseTabs(before, tabId, scope);
+    const { firstTabId, dirtyKeys } = collectRemovedDirtyDrafts(
+      before,
+      simulated,
+    );
+    if (dirtyKeys.length > 0) {
+      if (firstTabId) activateTab(firstTabId);
+      setPendingDirtyClose({ kind: 'batch', tabId, scope, dirtyKeys });
+      return;
+    }
+    executeCloseWorkspaceTabs(tabId, scope);
+  };
+
+  const confirmPendingDirtyClose = () => {
+    if (!pendingDirtyClose) return;
+    const current = pendingDirtyClose;
+    setPendingDirtyClose(null);
+    useDataPreviewDraftStore.getState().clearSessions(current.dirtyKeys);
+    if (current.kind === 'single') {
+      executeCloseWorkspaceTab(current.tabId);
+    } else {
+      executeCloseWorkspaceTabs(current.tabId, current.scope);
     }
   };
   const closeWorkspaceEmptyGroup = (groupId: string) => {
@@ -598,6 +686,33 @@ export function PreviewWorkspace({
         ))}
       </div>
       <PreviewTabDragOverlayPortal tab={activeDragTab} />
+      <Modal
+        isOpen={pendingDirtyClose !== null}
+        title={t('dataNode.discardModalTitle')}
+        description={t('dataNode.discardModalBody')}
+        onClose={() => setPendingDirtyClose(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setPendingDirtyClose(null)}
+              data-testid="preview-workspace-keep-editing"
+            >
+              {t('dataNode.keepEditing')}
+            </Button>
+            <Button
+              variant="solid"
+              tone="danger"
+              size="sm"
+              onClick={confirmPendingDirtyClose}
+              data-testid="preview-workspace-discard-changes"
+            >
+              {t('dataNode.discardChanges')}
+            </Button>
+          </div>
+        }
+      />
     </DndContext>
   );
 }

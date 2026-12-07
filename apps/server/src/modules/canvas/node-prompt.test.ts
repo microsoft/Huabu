@@ -97,6 +97,43 @@ describe('describeNode — preview level', () => {
     );
   });
 
+  it('matches persistence revision for a Data Node with stored dataSchema across preview and outline', () => {
+    const schema = {
+      type: 'object' as const,
+      properties: { count: { type: 'number' as const } },
+      additionalProperties: false as const,
+    };
+    const stored = record('data-1', {
+      type: 'data',
+      label: 'Metrics',
+      content: '{"count":1}',
+      dataSchema: schema,
+    })!;
+    const preview = describeNode(
+      { id: 'data-1', type: 'data' },
+      'preview',
+      stored,
+    );
+    const outline = describeNode(
+      {
+        id: 'data-1',
+        type: 'data',
+        position: { x: 0, y: 0 },
+        size: { width: 320, height: 240 },
+      },
+      'outline',
+      stored,
+    );
+    const expectedRev = nodeRevisionOf(stored);
+    expect(preview.rev).toBe(expectedRev);
+    expect(outline.rev).toBe(expectedRev);
+    expect(preview.rev).not.toBe(
+      nodeRevisionOf({ type: 'data', content: '{"count":1}' }),
+    );
+    expect('dataSchema' in preview).toBe(false);
+    expect('dataSchema' in outline).toBe(false);
+  });
+
   it('emits summary and preview as INDEPENDENT fields', () => {
     const node = describeNode(
       { id: 'n1', type: 'note' },

@@ -25,20 +25,22 @@ import { Button } from '@/components/Common/Button';
 import { Modal } from '@/components/Common/Modal';
 import { TextArea } from '@/components/Common/TextArea';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
-import { getElectronBridge } from '@/hooks/useElectron';
 import useCanvasStore, {
   adoptRemoteNodeContent,
   selectCanWriteCanvas,
 } from '@/store/canvasStore';
+import {
+  dataPreviewDraftKey,
+  isDataPreviewSessionDirty,
+  useDataPreviewDraftStore,
+  type DataPreviewConflictState,
+  type DataPreviewDraftSession,
+} from '@/store/dataPreviewDraftStore';
+import { findTabByTarget } from '@/store/previewWorkspace/model';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
 import type { PreviewComponentProps } from '../previews';
 import type { DataNodeSchemaV1 } from '@huabu/shared/data-node-validation';
-
-interface ConflictState {
-  latestRev: string;
-  latestContent: string;
-  latestSchema: DataNodeSchemaV1 | null;
-}
 
 function computeLocalRev(
   data: Record<string, unknown>,
@@ -85,36 +87,58 @@ export function DataPreview({
   const storedSchema =
     (data.dataSchema as DataNodeSchemaV1 | undefined) ?? null;
 
-  const [isEditing, setIsEditing] = useState(false);
-  const [draftText, setDraftText] = useState('');
-  const [baselineText, setBaselineText] = useState('');
-  const [baseRev, setBaseRev] = useState('');
-  const [activeSchema, setActiveSchema] = useState<DataNodeSchemaV1 | null>(
-    storedSchema,
+  const draftKey = dataPreviewDraftKey(canvasId, id);
+  const storedSession = useDataPreviewDraftStore((state) =>
+    draftKey ? state.sessions[draftKey] : undefined,
   );
+  const [localSession, setLocalSession] =
+    useState<DataPreviewDraftSession | null>(null);
+  const session = draftKey ? (storedSession ?? null) : localSession;
+
+  const setSession = useCallback(
+    (next: DataPreviewDraftSession | null) => {
+      if (draftKey) {
+        const store = useDataPreviewDraftStore.getState();
+        if (next === null) store.clearSession(draftKey);
+        else store.setSession(draftKey, next);
+      } else {
+        setLocalSession(next);
+      }
+    },
+    [draftKey],
+  );
+
+  const patchSession = useCallback(
+    (
+      updater: (
+        current: DataPreviewDraftSession,
+      ) => DataPreviewDraftSession | null,
+    ) => {
+      if (draftKey) {
+        useDataPreviewDraftStore.getState().patchSession(draftKey, updater);
+      } else {
+        setLocalSession((current) => (current ? updater(current) : null));
+      }
+    },
+    [draftKey],
+  );
+
+  const isEditing = session !== null;
+  const draftText = session?.draftText ?? '';
+  const baseRev = session?.baseRev ?? '';
+  const activeSchema = session?.activeSchema ?? storedSchema;
+  const saveError = session?.saveError ?? null;
+  const conflict: DataPreviewConflictState | null = session?.conflict ?? null;
+
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [schemaExpanded, setSchemaExpanded] = useState(false);
 
-  // Reset editing state when switching previewed node id.
+  // Reset transient modal state when switching previewed node id; keyed draft
+  // sessions live in `useDataPreviewDraftStore` so tab eviction preserves them.
   useEffect(() => {
-    setIsEditing(false);
-    setDraftText('');
-    setBaselineText('');
-    setSaveError(null);
-    setConflict(null);
     setConfirmDiscardOpen(false);
-    setActiveSchema(storedSchema);
-  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Keep schema in sync when not actively editing.
-  useEffect(() => {
-    if (!isEditing) {
-      setActiveSchema(storedSchema);
-    }
-  }, [isEditing, storedSchema]);
+  }, [id]);
 
   const effectiveSchema = isEditing ? activeSchema : storedSchema;
   const displayJson = useMemo(
@@ -133,23 +157,22 @@ export function DataPreview({
     [draftText, effectiveSchema, isEditing],
   );
 
-  const isDirty = isEditing && draftText !== baselineText;
+  const isDirty = isDataPreviewSessionDirty(session ?? undefined);
+  const localDirty = !draftKey && isDirty;
 
-  // Warn before closing browser tab when holding unsaved JSON draft changes.
+  // Keyed sessions attach a store-level beforeunload guard so evicted tabs
+  // remain protected; unkeyed standalone instances keep a local guard.
   useEffect(() => {
-    if (!isDirty || typeof window === 'undefined') {
+    if (!localDirty || typeof window === 'undefined') {
       return;
     }
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (getElectronBridge()) {
-        return;
-      }
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [isDirty]);
+  }, [localDirty]);
 
   // Intercept Escape in capture phase while dirty so ExpandedNodePanel does not
   // silently close and discard unsaved JSON edits.
@@ -173,15 +196,28 @@ export function DataPreview({
     if (!canEdit) {
       return;
     }
+    if (canvasId && id) {
+      const preview = usePreviewWorkspaceStore.getState();
+      const tab = findTabByTarget(preview.workspace, {
+        kind: 'node',
+        canvasId,
+        nodeId: id,
+      });
+      if (tab?.transient) {
+        preview.promoteTab(tab.id);
+      }
+    }
+
     const initialText = displayJson.formatted;
     const initialRev = computeLocalRev(data, rawContent, storedSchema);
-    setDraftText(initialText);
-    setBaselineText(initialText);
-    setBaseRev(initialRev);
-    setActiveSchema(storedSchema);
-    setSaveError(null);
-    setConflict(null);
-    setIsEditing(true);
+    setSession({
+      draftText: initialText,
+      baselineText: initialText,
+      baseRev: initialRev,
+      activeSchema: storedSchema,
+      saveError: null,
+      conflict: null,
+    });
 
     // Refresh baseline revision from authoritative server sidecar if available.
     if (canvasId && id) {
@@ -191,12 +227,16 @@ export function DataPreview({
             return;
           }
           const remoteFormatted = formatDisplayJson(res.content).formatted;
-          setBaseRev(res.rev);
-          setActiveSchema(res.dataSchema ?? null);
-          setDraftText((current) =>
-            current === initialText ? remoteFormatted : current,
-          );
-          setBaselineText(remoteFormatted);
+          patchSession((current) => ({
+            ...current,
+            baseRev: res.rev,
+            activeSchema: res.dataSchema ?? null,
+            draftText:
+              current.draftText === initialText
+                ? remoteFormatted
+                : current.draftText,
+            baselineText: remoteFormatted,
+          }));
         })
         .catch(() => undefined);
     }
@@ -206,16 +246,16 @@ export function DataPreview({
     data,
     displayJson.formatted,
     id,
+    patchSession,
     rawContent,
+    setSession,
     storedSchema,
   ]);
 
   const discardAndExitEdit = useCallback(() => {
     setConfirmDiscardOpen(false);
-    setIsEditing(false);
-    setSaveError(null);
-    setConflict(null);
-  }, []);
+    setSession(null);
+  }, [setSession]);
 
   const handleCancelClick = useCallback(() => {
     if (isDirty) {
@@ -227,9 +267,12 @@ export function DataPreview({
 
   const handleFormatDraft = useCallback(() => {
     if (draftValidation?.ok) {
-      setDraftText(draftValidation.formatted);
+      patchSession((current) => ({
+        ...current,
+        draftText: draftValidation.formatted,
+      }));
     }
-  }, [draftValidation]);
+  }, [draftValidation, patchSession]);
 
   const performSave = useCallback(
     async (expectRevision: string) => {
@@ -238,26 +281,20 @@ export function DataPreview({
       }
       if (!canvasId || !id) {
         onContentChange?.(draftValidation.formatted);
-        setIsEditing(false);
-        setSaveError(null);
-        setConflict(null);
+        setSession(null);
         return;
       }
 
       setSaving(true);
-      setSaveError(null);
+      patchSession((current) => ({ ...current, saveError: null }));
       try {
-        const res = await putNodeContent(canvasId, id, {
+        await putNodeContent(canvasId, id, {
           nodeType: 'data',
           content: draftValidation.formatted,
           expectRev: expectRevision,
         });
         await adoptRemoteNodeContent(canvasId, [id]).catch(() => undefined);
-        setBaseRev(res.rev);
-        setBaselineText(draftValidation.formatted);
-        setDraftText(draftValidation.formatted);
-        setConflict(null);
-        setIsEditing(false);
+        setSession(null);
       } catch (error) {
         const isConflict =
           (error instanceof CanvasConflictError &&
@@ -276,19 +313,23 @@ export function DataPreview({
               latestRev = latest.rev;
               latestContent = latest.content;
               latestSchema = latest.dataSchema ?? null;
-              setActiveSchema(latestSchema);
             }
           } catch {
             // Keep draft intact even if secondary fetch fails.
           }
-          setConflict({
-            latestRev,
-            latestContent,
-            latestSchema,
-          });
+          patchSession((current) => ({
+            ...current,
+            activeSchema: latestSchema,
+            conflict: {
+              latestRev,
+              latestContent,
+              latestSchema,
+            },
+          }));
           return;
         }
-        setSaveError(error instanceof Error ? error.message : String(error));
+        const message = error instanceof Error ? error.message : String(error);
+        patchSession((current) => ({ ...current, saveError: message }));
       } finally {
         setSaving(false);
       }
@@ -299,7 +340,9 @@ export function DataPreview({
       effectiveSchema,
       id,
       onContentChange,
+      patchSession,
       rawContent,
+      setSession,
     ],
   );
 
@@ -311,21 +354,24 @@ export function DataPreview({
       await adoptRemoteNodeContent(canvasId, [id]).catch(() => undefined);
     }
     const formattedLatest = formatDisplayJson(conflict.latestContent).formatted;
-    setDraftText(formattedLatest);
-    setBaselineText(formattedLatest);
-    setBaseRev(conflict.latestRev);
-    setActiveSchema(conflict.latestSchema);
-    setConflict(null);
-    setSaveError(null);
-  }, [canvasId, conflict, id]);
+    patchSession((current) => ({
+      ...current,
+      draftText: formattedLatest,
+      baselineText: formattedLatest,
+      baseRev: conflict.latestRev,
+      activeSchema: conflict.latestSchema,
+      conflict: null,
+      saveError: null,
+    }));
+  }, [canvasId, conflict, id, patchSession]);
 
   const handleOverwriteWithDraft = useCallback(() => {
     if (!conflict) {
       return;
     }
-    setBaseRev(conflict.latestRev);
+    patchSession((current) => ({ ...current, baseRev: conflict.latestRev }));
     void performSave(conflict.latestRev);
-  }, [conflict, performSave]);
+  }, [conflict, patchSession, performSave]);
 
   const headerActions = (
     <div className="flex items-center gap-1.5">
@@ -502,7 +548,12 @@ export function DataPreview({
           <TextArea
             mono
             value={draftText}
-            onChange={(event) => setDraftText(event.target.value)}
+            onChange={(event) =>
+              patchSession((current) => ({
+                ...current,
+                draftText: event.target.value,
+              }))
+            }
             spellCheck={false}
             aria-label={t('dataNode.edit')}
             className="h-full min-h-[280px] w-full resize-none leading-relaxed"

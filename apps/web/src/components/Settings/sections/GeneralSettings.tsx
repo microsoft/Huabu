@@ -69,10 +69,7 @@ export const GeneralSettings: React.FC = () => {
   );
   const effectiveInputMode = useEffectiveInputMode();
   const isMobileViewport = useIsMobileViewport();
-  const effectiveSpaceView = resolveEffectiveSpaceView(
-    spaceViewPreference,
-    isMobileViewport,
-  );
+  const autoSpaceView = resolveEffectiveSpaceView('auto', isMobileViewport);
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
   const updaterAvailable = !!getElectronBridge()?.updater;
   const managesDeployment = useManagesDeployment();
@@ -120,7 +117,7 @@ export const GeneralSettings: React.FC = () => {
             {
               value: 'auto',
               label: t('settings.automaticResolved', {
-                mode: t(`settings.spaceView_${effectiveSpaceView}`),
+                mode: t(`settings.spaceView_${autoSpaceView}`),
               }),
             },
             { value: 'canvas', label: t('settings.spaceView_canvas') },
