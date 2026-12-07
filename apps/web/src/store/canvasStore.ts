@@ -232,6 +232,8 @@ import { getNoteFixedHeight } from '../components/Nodes/note/heightMemory';
 import {
   resumeHeightCommits,
   suspendHeightCommits,
+  isHeightCommitSuspended,
+  onHeightCommitsSettled,
 } from '../components/Nodes/shared/height/commitSuspension';
 import { copyCanvasClipboard, copyToClipboard } from '../utils/io/clipboard';
 import { nodesToPlainText } from '../utils/io/nodeToPlainText';
@@ -1655,10 +1657,19 @@ let sizeCheckTimer: ReturnType<typeof setTimeout> | undefined;
  */
 export function requestMeasuredSizeCheck(nodeId: string): void {
   pendingSizeChecks.add(nodeId);
-  if (sizeCheckTimer !== undefined) return;
+  scheduleSizeCheck();
+}
+
+function scheduleSizeCheck(): void {
+  if (sizeCheckTimer !== undefined || pendingSizeChecks.size === 0) return;
   const { canvasId } = useCanvasStore.getState();
   sizeCheckTimer = setTimeout(() => {
     sizeCheckTimer = undefined;
+    // A pan, zoom, drag or resize is under way: the renderer shows a preview
+    // (a width not yet committed), which the server would ignore, and nothing
+    // would ask again once the gesture ends on the same key. The requests
+    // wait, and are made again when it settles.
+    if (isHeightCommitSuspended()) return;
     const nodeIds = [...pendingSizeChecks];
     pendingSizeChecks.clear();
     if (useCanvasStore.getState().canvasId !== canvasId) return;
@@ -1671,6 +1682,8 @@ export function requestMeasuredSizeCheck(nodeId: string): void {
       reportMeasuredSizes(observed.keys(), undefined, undefined, observed);
   }, MEASURED_SIZE_SETTLE_MS);
 }
+
+onHeightCommitsSettled(scheduleSizeCheck);
 
 function forgetMeasuredSizeChecks(): void {
   pendingSizeChecks.clear();

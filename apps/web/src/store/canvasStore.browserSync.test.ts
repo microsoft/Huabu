@@ -36,6 +36,12 @@ import {
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 
+import {
+  __resetHeightCommitSuspension,
+  resumeHeightCommits,
+  suspendHeightCommits,
+} from '@/components/Nodes/shared/height/commitSuspension';
+
 import { canvasHistoryManager } from './canvasHistoryManager';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
@@ -1956,6 +1962,7 @@ describe('renderer-measured boxes', () => {
     });
     afterEach(() => {
       mounted.remove();
+      __resetHeightCommitSuspension();
     });
 
     it('reports a box measured for another label, without any earlier measurement', async () => {
@@ -2128,6 +2135,33 @@ describe('renderer-measured boxes', () => {
       expect(own).toHaveLength(2);
       expect(commandsOf(own[1].request)).toEqual([
         { type: 'APPLY_MEASURED_SIZE', items: [item(200, 104)] },
+      ]);
+    });
+
+    it('waits for a resize to settle before it checks a card', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      // The card is renamed behind the page while the person resizes it: what
+      // the renderer shows is a preview, which the server would ignore.
+      suspendHeightCommits('node-resize');
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Released at the same width: no key changes, and nothing else asks.
+      resumeHeightCommits('node-resize');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
       ]);
     });
 
