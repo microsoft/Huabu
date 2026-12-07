@@ -111,3 +111,36 @@ if (typeof OffscreenCanvas !== 'undefined') {
 }
 
 export {};
+
+if (typeof HTMLCanvasElement !== 'undefined') {
+  const noop = () => {};
+  const ctx2d = {
+    fillRect: noop,
+    clearRect: noop,
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    putImageData: noop,
+    createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    setTransform: noop,
+    drawImage: noop,
+    save: noop,
+    fillText: noop,
+    restore: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    closePath: noop,
+    stroke: noop,
+    translate: noop,
+    scale: noop,
+    rotate: noop,
+    arc: noop,
+    fill: noop,
+    measureText: () => ({ width: 0 }),
+    transform: noop,
+    rect: noop,
+    clip: noop,
+  };
+  HTMLCanvasElement.prototype.getContext = function () {
+    return ctx2d as unknown as RenderingContext;
+  };
+}

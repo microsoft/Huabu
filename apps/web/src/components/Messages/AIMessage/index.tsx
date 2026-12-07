@@ -1,7 +1,8 @@
-import type { AgentMode } from '@huabu/shared';
-import type { ChatSession } from '@/hooks/useChatSession';
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
+
+import type { AgentMode } from '@huabu/shared';
+import type { ChatSession } from '@/hooks/useChatSession';
 
 import { Copy, Loader2 } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';

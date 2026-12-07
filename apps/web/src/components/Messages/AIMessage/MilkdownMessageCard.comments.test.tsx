@@ -20,6 +20,38 @@ import { ChatSessionProvider } from '@/hooks/useChatSession';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
 
+const ctx2dMock = {
+  fillRect: () => {},
+  clearRect: () => {},
+  getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+  putImageData: () => {},
+  createImageData: () => ({ data: new Uint8ClampedArray(4) }),
+  setTransform: () => {},
+  drawImage: () => {},
+  save: () => {},
+  fillText: () => {},
+  restore: () => {},
+  beginPath: () => {},
+  moveTo: () => {},
+  lineTo: () => {},
+  closePath: () => {},
+  stroke: () => {},
+  translate: () => {},
+  scale: () => {},
+  rotate: () => {},
+  arc: () => {},
+  fill: () => {},
+  measureText: () => ({ width: 0 }),
+  transform: () => {},
+  rect: () => {},
+  clip: () => {},
+};
+
+if (typeof HTMLCanvasElement !== 'undefined') {
+  HTMLCanvasElement.prototype.getContext = (() => ctx2dMock) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+}
+
+
 const sendQuotedCommentDirectMock = vi.hoisted(() => vi.fn());
 
 vi.mock('@/components/Messages/quotedCommentNotification', async (importOriginal) => {
@@ -534,4 +566,85 @@ it('cancels an unwritten comment without changing the draft', async () => {
     const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string }; mode?: string } | undefined;
     expect(callArg?.session).toMatchObject({ id: 'provider-fallback-session', owner: 'provider-fallback-owner' });
     expect(callArg?.mode).toBe('plan');
+  });
+
+  it('forwards chatSession and mode through AIMessage to MilkdownMessageCard', async () => {
+    sendQuotedCommentDirectMock.mockReset();
+
+    useChatStore.setState({
+      threadsById: {
+        thread: {
+          threadId: 'thread',
+          lastAction: 'ask',
+          quotedComments: [],
+          pendingQuotedComments: [],
+        },
+      },
+    } as never);
+
+    const providerSession = {
+      id: 'provider-context-session',
+      owner: 'provider-context-owner',
+      threadId: 'thread',
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      conversationView: null,
+    };
+
+    const forwardedSession = {
+      id: 'aimessage-forwarded-session',
+      owner: 'aimessage-forwarded-owner',
+      threadId: 'thread',
+      canvasId: 'space',
+      ownerCanvasId: 'space',
+      conversationView: null,
+    };
+
+    await act(async () => {
+      root.render(
+        <ChatSessionProvider value={providerSession as never}>
+          <AIMessage
+          messageId="message"
+          segments={[{ type: 'assistant', content: 'Answer' }] as never}
+          enableComments={true}
+          chatSession={forwardedSession as never}
+          mode={'operate' as never}
+        />
+        </ChatSessionProvider>
+      );
+    });
+
+    await act(async () => {
+      preview.select?.(selection);
+    });
+
+    act(() => {
+      button('Comment on selection').click();
+    });
+
+    const input = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+    if (!input) throw new Error('Missing comment editor');
+
+    act(() => {
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(input, 'AIMessage forwarding check');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+
+    expect(sendQuotedCommentDirectMock).toHaveBeenCalled();
+    const callArg = sendQuotedCommentDirectMock.mock.calls[0]?.[0] as { session?: { id?: string; owner?: string }; mode?: string } | undefined;
+    expect(callArg?.session).toMatchObject({ id: 'aimessage-forwarded-session', owner: 'aimessage-forwarded-owner' });
+    expect(callArg?.mode).toBe('operate');
   });
