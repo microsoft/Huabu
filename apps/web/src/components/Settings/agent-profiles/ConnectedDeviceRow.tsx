@@ -45,6 +45,7 @@ export function ConnectedDeviceRow({
 }: {
   device: AgentletDevice;
   isLocalDevice: boolean;
+  /** Desktop connection controls; while offline they replace Not connected. */
   connectionControls?: ReactNode;
   connectionError?: string | null;
   menuItems?: ReactNode;
@@ -183,7 +184,7 @@ export function ConnectedDeviceRow({
       >
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!editing && connectionControls}
-          {!online && !isLocalDevice && (
+          {!online && !connectionControls && (
             <span role="status" className="text-fg-muted px-2 text-xs">
               {t('settings.localAgentDisabled')}
             </span>
