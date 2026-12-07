@@ -5,6 +5,8 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { reconnectDeviceOption } from '@huabu/shared/connection-shell';
+
 import {
   createAgentletConnectionCommand,
   getExternalAgentRuntimeConfig,
@@ -362,9 +364,8 @@ export function ExternalAgentRuntimeSettings() {
 }
 
 /**
- * How to connect a device's Agents to Huabu. With `device`, the steps are for
- * reconnecting that offline device: run again on it, the daemon reuses the
- * identity saved there, so the device keeps its ID and Agent profiles.
+ * How to connect a device's Agents to Huabu. For an offline device, the
+ * commands explicitly reuse its identity and keep its Agent profiles.
  */
 export function AgentConnectionSettings({
   device,
@@ -410,6 +411,7 @@ export function AgentConnectionSettings({
     AgentletConnectionCommandResponse,
     'source' | 'warnings'
   > | null>(null);
+  const agentletId = device?.agentletId;
 
   const copyConnection = useCallback(
     async (format: ConnectionCopyFormat) => {
@@ -418,6 +420,7 @@ export function AgentConnectionSettings({
         const result = await createAgentletConnectionCommand(
           connectionShell,
           format,
+          format === 'command' ? agentletId : undefined,
         );
         await copyToClipboard(result.content);
         const warnings = result.warnings.filter(
@@ -448,7 +451,7 @@ export function AgentConnectionSettings({
         setCopying(null);
       }
     },
-    [connectionShell, t],
+    [agentletId, connectionShell, t],
   );
 
   return (
@@ -579,7 +582,7 @@ export function AgentConnectionSettings({
             </Button>
             <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
               <code translate="no">
-                {'pnpm start:daemon --env-file ./connection.env'}
+                {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
               </code>
             </pre>
             {personalDevices && (

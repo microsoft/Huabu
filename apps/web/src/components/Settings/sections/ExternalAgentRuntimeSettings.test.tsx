@@ -694,6 +694,31 @@ describe('ExternalAgentRuntimeSettings', () => {
     );
   });
 
+  it('targets the selected device for both ways to reconnect', async () => {
+    const device = { agentletId: 'custom-device', displayName: 'Workstation' };
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    await act(async () => button('settings.agentletCommandCopy').click());
+    expect(createConnectionCommand).toHaveBeenCalledWith(
+      'posix',
+      'command',
+      device.agentletId,
+    );
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    expect(container.textContent).toContain(
+      "pnpm start:daemon --env-file ./connection.env '--agentlet-id=custom-device'",
+    );
+    await act(async () => button('settings.agentletEnvFileCopy').click());
+    expect(createConnectionCommand).toHaveBeenLastCalledWith(
+      'posix',
+      'env-file',
+      undefined,
+    );
+  });
+
   it.each([
     [
       'settings.agentletCommandCopy',
@@ -715,7 +740,11 @@ describe('ExternalAgentRuntimeSettings', () => {
         );
       }
       await act(async () => button(key).click());
-      expect(createConnectionCommand).toHaveBeenCalledWith('posix', format);
+      expect(createConnectionCommand).toHaveBeenCalledWith(
+        'posix',
+        format,
+        undefined,
+      );
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
       expect(container.textContent).not.toContain('secret');
       expect(container.textContent).not.toContain('https://huabu.example');
@@ -752,6 +781,7 @@ describe('ExternalAgentRuntimeSettings', () => {
       expect(createConnectionCommand).toHaveBeenCalledWith(
         'powershell',
         format,
+        undefined,
       );
     },
   );
@@ -990,7 +1020,11 @@ describe('ExternalAgentRuntimeSettings', () => {
       });
       await act(async () => root.render(<AgentConnectionSettings />));
       await act(async () => button('settings.agentletCommandCopy').click());
-      expect(createConnectionCommand).toHaveBeenCalledWith(shell, 'command');
+      expect(createConnectionCommand).toHaveBeenCalledWith(
+        shell,
+        'command',
+        undefined,
+      );
     });
   });
 });

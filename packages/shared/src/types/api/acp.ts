@@ -543,6 +543,7 @@ export const agentletConnectionCommandRequestSchema = z
     origin: z.url().max(2048),
     shell: connectionShellSchema,
     format: connectionCopyFormatSchema,
+    agentletId: z.string().min(1).optional(),
   })
   .strict();
 export type AgentletConnectionCommandRequest = z.infer<
