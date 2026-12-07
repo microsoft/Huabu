@@ -478,13 +478,13 @@ describe('ACP steer route', () => {
     mocks.get.mockReturnValue({ control: mocks.control });
     mocks.control.mockResolvedValue({ ok: true });
     const events: unknown[] = [];
-    const stop = registerTurnHostEvents(
+    const turn = registerTurnHostEvents(
       'canvas-1',
       'thread-1',
       events as never,
     );
     const response = await steer();
-    stop();
+    turn.stop();
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ outcome: 'injected' });
     expect(mocks.control).toHaveBeenCalledWith({
@@ -504,15 +504,78 @@ describe('ACP steer route', () => {
     mocks.get.mockReturnValue({ control: mocks.control });
     mocks.control.mockResolvedValue({ ok: false, code, error: 'no' });
     const events: unknown[] = [];
-    const stop = registerTurnHostEvents(
+    const turn = registerTurnHostEvents(
       'canvas-1',
       'thread-1',
       events as never,
     );
     const response = await steer();
-    stop();
+    turn.stop();
     expect(response.json()).toEqual({ outcome });
     expect(events).toEqual([]);
+  });
+
+  it('sends nothing when no turn is running to join', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    const response = await steer();
+    expect(response.json()).toEqual({ outcome: 'not_running' });
+    expect(mocks.control).not.toHaveBeenCalled();
+  });
+
+  it('lets the turn wait for a steer being acknowledged, and records it before the turn closes', async () => {
+    let acknowledge!: (ack: { ok: true }) => void;
+    mocks.get.mockReturnValue({
+      control: mocks.control.mockReturnValue(
+        new Promise((resolve) => {
+          acknowledge = resolve;
+        }),
+      ),
+    });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      'canvas-1',
+      'thread-1',
+      events as never,
+    );
+    const responding = steer();
+    await vi.waitFor(() => expect(mocks.control).toHaveBeenCalled());
+    // The turn is about to close while the agent has not answered yet.
+    let settled = false;
+    const closing = turn.settleSteers().then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    acknowledge({ ok: true });
+    const response = await responding;
+    await closing;
+    turn.stop();
+    expect(response.json()).toEqual({ outcome: 'injected' });
+    expect(events).toEqual([
+      { type: 'user_steer', data: { content: 'Change course' } },
+    ]);
+  });
+
+  it('refuses a steer once its turn is closing, and never records one in the next turn', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    const first: unknown[] = [];
+    const turn = registerTurnHostEvents('canvas-1', 'thread-1', first as never);
+    await turn.settleSteers();
+    const closed = await steer();
+    expect(closed.json()).toEqual({ outcome: 'not_running' });
+    expect(mocks.control).not.toHaveBeenCalled();
+    turn.stop();
+    const next: unknown[] = [];
+    const replacement = registerTurnHostEvents(
+      'canvas-1',
+      'thread-1',
+      next as never,
+    );
+    mocks.control.mockResolvedValue({ ok: true });
+    await steer();
+    replacement.stop();
+    expect(first).toEqual([]);
+    expect(next).toHaveLength(1);
   });
 
   it('treats a thread without an external session as unable to steer', async () => {

@@ -13,7 +13,9 @@ const steeringThreads = new Set<string>();
 /**
  * A steered message reaches the screen from two places: the steer response and
  * the stream's `user_steer` echo, in either order. Whichever comes first shows
- * it and records that here, so the other skips it. Cleared when the turn ends.
+ * it and records that here, so the other skips it. They are kept past the end
+ * of the turn, because the response may still be on its way when the stream
+ * has finished, and cleared when the next turn starts.
  */
 const shownByResponse = new Map<string, string[]>();
 const shownByStream = new Map<string, string[]>();
@@ -70,13 +72,27 @@ export function claimSteerFromStream(
   return true;
 }
 
-/** The turn ended: nothing it showed can be echoed any more. */
+/** A new turn is starting: nothing an earlier one showed can be echoed. */
 export function clearSteerEchoes(threadId: string): void {
   shownByResponse.delete(threadId);
   shownByStream.delete(threadId);
 }
 
+/** Queued messages whose steer is being decided, so a second click is a no-op. */
+const steerAttempts = new Set<string>();
+
+/** True when this attempt may proceed; false while one is already running. */
+export function beginSteerAttempt(turnId: string): boolean {
+  if (steerAttempts.has(turnId)) return false;
+  steerAttempts.add(turnId);
+  return true;
+}
+export function endSteerAttempt(turnId: string): void {
+  steerAttempts.delete(turnId);
+}
+
 export function resetSteerStateForTests(): void {
+  steerAttempts.clear();
   steeringThreads.clear();
   shownByResponse.clear();
   shownByStream.clear();

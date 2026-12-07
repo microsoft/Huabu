@@ -296,6 +296,33 @@ describe('ChatInput', () => {
       expect(sendLabel()).toBe('chat.addToQueue');
     });
 
+    it('keeps the preview when focus moves to the send button for the click', () => {
+      const { onSubmit } = renderQuotedInput(
+        'Change course',
+        true,
+        false,
+        true,
+      );
+      const textarea = container?.querySelector('textarea');
+      const button = container?.querySelector<HTMLButtonElement>(
+        'button[type="submit"]',
+      );
+      act(() => textarea?.focus());
+      key('keydown', { key: 'Meta', metaKey: true });
+      act(() => vi.advanceTimersByTime(200));
+      expect(sendLabel()).toBe('chat.steerNow');
+      // A browser focuses the button on mouse down, before the click.
+      act(() => button?.focus());
+      expect(sendLabel()).toBe('chat.steerNow');
+      act(() => button?.click());
+      expect(onSubmit.mock.calls[0]?.[2]).toBe(true);
+      // The key coming up anywhere ends the preview.
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Meta' }));
+      });
+      expect(sendLabel()).toBe('chat.addToQueue');
+    });
+
     it('steers when the previewing button is clicked', () => {
       const { onSubmit } = renderQuotedInput(
         'Change course',

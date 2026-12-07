@@ -64,10 +64,41 @@ export function agentTurnFailed(result: AgentTurnResult): boolean {
   return !!result.error && !result.connectionLost;
 }
 
+/**
+ * The running turn is being interrupted for a steer that is still queued. The
+ * flag belongs to that queued message: once none is left (it was removed
+ * before the Stop settled) the flag is stale and is dropped, so it cannot hide
+ * a later failure.
+ */
+function steeringApplies(threadId: string): boolean {
+  if (!isSteering(threadId)) return false;
+  if (
+    selectThreadQueuedTurns(useChatStore.getState(), threadId).some(
+      (turn) => turn.steer,
+    )
+  )
+    return true;
+  endSteering(threadId);
+  return false;
+}
+
+/**
+ * Threads where the user pressed Stop. That Stop paused the queue itself, so a
+ * turn that ends as stopped must not pause it a second time: a message sent
+ * while the Stop settled may have released it on purpose.
+ */
+const explicitStops = new Set<string>();
+export function noteExplicitStop(threadId: string): void {
+  explicitStops.add(threadId);
+}
+export function forgetExplicitStop(threadId: string): void {
+  explicitStops.delete(threadId);
+}
+
 /** Keep the rest of the queue back once a turn is known to have failed. */
 export function pauseAgentTurnQueueAfterFailure(threadId: string): void {
   // The turn ended because a steer interrupted it, not because it failed.
-  if (isSteering(threadId)) return;
+  if (steeringApplies(threadId)) return;
   const chat = useChatStore.getState();
   if (selectThreadQueuedTurns(chat, threadId).length) {
     chat.setQueuePaused(threadId, true);
@@ -222,7 +253,10 @@ async function drainAgentTurnQueue(
         }
         if (result.status === 'stopped') {
           // A steer interrupted this turn on purpose; the queue carries on.
-          if (isSteering(threadId)) continue;
+          if (steeringApplies(threadId)) continue;
+          // The user's Stop paused the queue when it was pressed; whatever
+          // they did since stands, so look at the queue again as it is.
+          if (explicitStops.delete(threadId)) continue;
           useChatStore.getState().setQueuePaused(threadId, true);
           return;
         }
@@ -261,5 +295,6 @@ export function sendNotReady(session: ChatSession): boolean {
 }
 
 export function resetQueueStateForTests(): void {
+  explicitStops.clear();
   queueHolds.clear();
 }

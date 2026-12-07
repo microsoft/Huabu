@@ -77,8 +77,10 @@ import {
 } from './agentTurnInk';
 import {
   agentTurnFailed,
+  forgetExplicitStop,
   holdAgentTurnQueue,
   isThreadBusyError,
+  noteExplicitStop,
   pauseAgentTurnQueueAfterFailure,
   resetQueueStateForTests,
   sendNotReady,
@@ -108,9 +110,11 @@ import {
 } from './agentTurnRegistry';
 import {
   beginSteering,
+  beginSteerAttempt,
   claimSteerFromResponse,
   claimSteerFromStream,
   clearSteerEchoes,
+  endSteerAttempt,
   endSteering,
   isPlainSteerTurn,
   resetSteerStateForTests,
@@ -167,6 +171,7 @@ export function resetAgentTurnAcceptanceObserversForTests(): void {
   resetHiddenInkIntentCallsForTests();
   resetQueueStateForTests();
   resetSteerStateForTests();
+  toolOwners.clear();
 }
 
 /**
@@ -434,6 +439,37 @@ function applyInternalToolResult(
 }
 
 /**
+ * The assistant message each tool call started in. A steer moves the stream on
+ * to a new message, so an update for an earlier call is routed back by this
+ * rather than by the message new output goes to.
+ */
+const toolOwners = new Map<string, string>();
+
+function toolOwnerKey(threadId: string, toolCallId: string): string {
+  return `${threadId}\0${toolCallId}`;
+}
+
+function rememberToolOwner(ctx: StreamEventContext, toolCallId: string): void {
+  toolOwners.set(toolOwnerKey(ctx.threadId, toolCallId), ctx.assistantId);
+}
+
+function toolContext(
+  ctx: StreamEventContext,
+  toolCallId: string,
+): StreamEventContext {
+  const owner = toolOwners.get(toolOwnerKey(ctx.threadId, toolCallId));
+  return owner && owner !== ctx.assistantId
+    ? { ...ctx, assistantId: owner }
+    : ctx;
+}
+
+function clearToolOwners(threadId: string): void {
+  const prefix = `${threadId}\0`;
+  for (const key of toolOwners.keys())
+    if (key.startsWith(prefix)) toolOwners.delete(key);
+}
+
+/**
  * Shared SSE event handler used by both reconnect and normal streaming.
  * Processes text_delta / thinking_delta / tool_call / tool_call_update /
  * plan, by updating chat messages and executing canvas commands.
@@ -451,7 +487,7 @@ export function handleStreamEvent(
   const ownerMessages = selectThreadMessages(state, ctx.threadId);
 
   if (event.type === 'done') {
-    clearSteerEchoes(ctx.threadId);
+    clearToolOwners(ctx.threadId);
     settleTurnInkInterpretation(
       ctx,
       inkTurnOutcome(event.data.meta?.stopReason),
@@ -504,6 +540,7 @@ export function handleStreamEvent(
     }
   } else if (event.type === 'tool_call') {
     const data = event.data;
+    rememberToolOwner(ctx, data.toolCallId);
     if (data.internalToolName === 'report_ink_intent') {
       rememberHiddenInkIntentCall(ctx, data.toolCallId, data.rawInput);
       updateHiddenInkReport(ctx, data.toolCallId, data);
@@ -542,12 +579,17 @@ export function handleStreamEvent(
   } else if (event.type === 'tool_call_update') {
     const data = event.data;
     if (updateHiddenInkReport(ctx, data.toolCallId, data)) return;
-    ensureAssistantMessage(ctx);
+    // The update belongs to the message the call started in, which a steer
+    // since may have left behind.
+    const toolCtx = toolContext(ctx, data.toolCallId);
+    ensureAssistantMessage(toolCtx);
     // An internal tool's completion arrives as a `tool_call_update`
     // carrying `rawOutput` (the JSON-stringified `ToolResponse`). The
     // update event itself has no tool name — recover it from the part
     // the originating `tool_call` already created (variant fixes it).
-    const assistantMsg = ownerMessages.find((m) => m.id === ctx.assistantId);
+    const assistantMsg = ownerMessages.find(
+      (m) => m.id === toolCtx.assistantId,
+    );
     const priorPart =
       assistantMsg?.role === 'assistant'
         ? assistantMsg.segments.find(
@@ -573,11 +615,16 @@ export function handleStreamEvent(
         typeof data.rawOutput === 'string'
           ? data.rawOutput
           : JSON.stringify(data.rawOutput);
-      applyInternalToolResult(ctx, data.toolCallId, internalToolName, rawText);
+      applyInternalToolResult(
+        toolCtx,
+        data.toolCallId,
+        internalToolName,
+        rawText,
+      );
     } else {
       upsertAssistantToolPart(
-        ctx.threadId,
-        ctx.assistantId,
+        toolCtx.threadId,
+        toolCtx.assistantId,
         data.toolCallId,
         (existing) =>
           mergeToolPart(existing, data.toolCallId, {
@@ -962,6 +1009,10 @@ async function executePreparedAgentTurn(
   callbacks: AgentTurnCallbacks = {},
 ): Promise<AgentTurnResult> {
   const prepared = structuredClone(input);
+  // A new turn: what the previous one showed can no longer be echoed, and an
+  // old Stop no longer speaks for this one.
+  clearSteerEchoes(prepared.session.threadId);
+  forgetExplicitStop(prepared.session.threadId);
   const {
     session,
     content: prompt,
@@ -1525,6 +1576,8 @@ export async function steerAgentTurn(
   turnId: string,
 ): Promise<void> {
   const { threadId, ownerCanvasId, conversationView } = session;
+  // A second click while the first is being decided must not steer twice.
+  if (!beginSteerAttempt(turnId)) return;
   // Nothing may go out as an ordinary turn while the steer is being decided.
   const release = holdAgentTurnQueue(session);
   try {
@@ -1554,6 +1607,7 @@ export async function steerAgentTurn(
     useChatStore.getState().setQueuePaused(threadId, false);
     stopAgentTurn(session, { steer: true });
   } finally {
+    endSteerAttempt(turnId);
     release();
   }
 }
@@ -1566,7 +1620,10 @@ export function stopAgentTurn(
   // One Stop in flight per thread; the pending one decides the outcome.
   if (selectThreadTurnPhase(useChatStore.getState(), threadId) === 'stopping')
     return;
-  if (!options.steer) useChatStore.getState().setQueuePaused(threadId, true);
+  if (!options.steer) {
+    noteExplicitStop(threadId);
+    useChatStore.getState().setQueuePaused(threadId, true);
+  }
   const { addMessage, updateMessage, setThreadLoading } =
     useChatStore.getState();
   // Stop this session's thread. Keep the local subscription and claim alive

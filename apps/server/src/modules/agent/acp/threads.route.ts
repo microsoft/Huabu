@@ -29,7 +29,7 @@ import {
   rememberProfileConfigPreference,
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
-import { pushTurnHostEvent } from './turn-host-events.js';
+import { beginTurnSteer } from './turn-host-events.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
@@ -430,26 +430,29 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
     const handle = agenetes.get(threadId, namespace);
     if (!handle) return { outcome: 'unsupported' as const };
     const text = body.data.text;
-    const ack = await handle.control({
-      type: 'steer',
-      data: { blocks: [{ type: 'text', text }] },
-    });
-    if (!ack.ok)
-      return {
-        outcome: ack.code === 'unsupported' ? 'unsupported' : 'not_running',
-      };
-    // The turn's driver drains this into the stream ahead of its next event.
-    if (
-      !pushTurnHostEvent(canvasId, threadId, {
-        type: 'user_steer',
-        data: { content: text },
-      })
-    )
-      request.log.warn(
-        { threadId },
-        '[acp/threads] steered message was accepted after its turn settled',
-      );
-    return { outcome: 'injected' as const };
+    // Bound to the turn running now: it waits for this acknowledgement before
+    // it closes, so an accepted message is recorded in it and in no other.
+    const lease = beginTurnSteer(canvasId, threadId);
+    if (!lease) return { outcome: 'not_running' as const };
+    try {
+      const ack = await handle.control({
+        type: 'steer',
+        data: { blocks: [{ type: 'text', text }] },
+      });
+      if (!ack.ok)
+        return {
+          outcome: ack.code === 'unsupported' ? 'unsupported' : 'not_running',
+        };
+      // The turn's driver drains this into the stream ahead of its next event.
+      if (!lease.record({ type: 'user_steer', data: { content: text } }))
+        request.log.warn(
+          { threadId },
+          '[acp/threads] steered message was accepted after its turn closed',
+        );
+      return { outcome: 'injected' as const };
+    } finally {
+      lease.release();
+    }
   });
 
   // ── Session-meta set-RPCs ─────────────────────────────────────────
