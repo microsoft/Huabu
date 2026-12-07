@@ -1603,24 +1603,33 @@ function reportMeasuredSizes(
     localSizes.set(node.id, box);
     if (sameBox(reportedSizes.get(node.id), box)) continue;
     const stored = readMeasuredSizeHint(node);
+    // A report of another box is on its way: once it lands the server no
+    // longer holds the box it holds now, so a measurement that matches
+    // today's stored box is still news.
+    const inFlight = reportedSizes.get(node.id);
+    const supersedesInFlight =
+      inFlight !== undefined && !sameBox(inFlight, box);
     if (stored?.measuredFor === box.key) {
       if (sameBox({ ...stored, key: stored.measuredFor }, box)) {
-        staleBoxCorrections.delete(node.id);
-        continue;
+        if (!supersedesInFlight) {
+          staleBoxCorrections.delete(node.id);
+          continue;
+        }
+      } else {
+        // Same key, another box. This page answers only when its own
+        // rendering of the content changed, or when the stored box is off by
+        // a line: a key that ignores what a node displays (a renamed
+        // conversation card keeps its content) leaves a box no page would
+        // ever correct, and the server would lay the Frame out around it
+        // while every page lays it out around its own.
+        const measuredBefore = before?.key === box.key;
+        const ownRenderingChanged = measuredBefore && !sameBox(before, box);
+        const offByALine =
+          Math.abs(stored.height - box.height) > STALE_BOX_HEIGHT_DELTA;
+        if (!measuredBefore && offByALine) staleBoxCorrections.add(node.id);
+        if (!offByALine) staleBoxCorrections.delete(node.id);
+        if (!ownRenderingChanged && !staleBoxCorrections.has(node.id)) continue;
       }
-      // Same key, another box. This page answers only when its own
-      // rendering of the content changed, or when the stored box is off by
-      // a line: a key that ignores what a node displays (a renamed
-      // conversation card keeps its content) leaves a box no page would
-      // ever correct, and the server would lay the Frame out around it
-      // while every page lays it out around its own.
-      const measuredBefore = before?.key === box.key;
-      const ownRenderingChanged = measuredBefore && !sameBox(before, box);
-      const offByALine =
-        Math.abs(stored.height - box.height) > STALE_BOX_HEIGHT_DELTA;
-      if (!measuredBefore && offByALine) staleBoxCorrections.add(node.id);
-      if (!offByALine) staleBoxCorrections.delete(node.id);
-      if (!ownRenderingChanged && !staleBoxCorrections.has(node.id)) continue;
     }
     if (nodeContentQueue.hasUnsaved(node.id) && node.id !== savedNodeId) {
       sizesAwaitingContent.add(node.id);

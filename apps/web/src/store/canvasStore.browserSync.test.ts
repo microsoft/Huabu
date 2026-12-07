@@ -2042,6 +2042,35 @@ describe('renderer-measured boxes', () => {
     ]);
   });
 
+  it('reports a measurement that matches the stored box while a report of another box is in flight', async () => {
+    const stored = text();
+    seed({
+      ...stored,
+      data: {
+        ...stored.data,
+        measuredSize: {
+          width: 200,
+          height: 340,
+          measuredFor: measuredSizeKey(stored),
+        },
+      },
+    });
+    measure(200, 309);
+    expect(own).toHaveLength(1);
+    // The card is back to the stored size before the report is answered.
+    // The queue sends one request at a time, so the second waits.
+    measure(200, 340);
+    expect(own).toHaveLength(1);
+
+    await answer(0);
+    expect(own).toHaveLength(2);
+    expect(commandsOf(own[1].request)).toEqual([
+      { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+    ]);
+    await answer(1);
+    expect(serverNode(TEXT)?.data.measuredSize).toMatchObject({ height: 340 });
+  });
+
   it('keeps a newer stale-box correction when an earlier one is answered meanwhile', async () => {
     const stored = text();
     seed({
