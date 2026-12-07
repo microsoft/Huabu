@@ -97,6 +97,23 @@ describe('regionOverlayParts', () => {
     ]);
   });
 
+  it('says why an image that cannot be sent is missing', async () => {
+    const huge = `data:image/png;base64,${Buffer.alloc(5 * 1024 * 1024).toString('base64')}`;
+    const svg = 'data:image/svg+xml;base64,PHN2Zy8+';
+    const parts = await regionOverlayParts(
+      [region('image-1', huge, 0.1), region('image-2', svg, 0.1)],
+      'space',
+    );
+    const text = captionsOf(parts).join('\n');
+    expect(parts.some((part) => part.type === 'image')).toBe(false);
+    expect(text).toContain('name="Quoted comment 1: the commented image"');
+    expect(text).toContain('origin="image-1"');
+    expect(text).toContain('exceeds');
+    expect(text).toContain('name="Quoted comment 2: the commented image"');
+    expect(text).toContain('origin="image-2"');
+    expect(text).toContain('not accepted by vision models');
+  });
+
   it('has nothing for whole-image and text comments', async () => {
     expect(
       await regionOverlayParts(
