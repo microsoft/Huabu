@@ -439,13 +439,29 @@ export function describeSeveralPeople(
         grantedByPrincipalId: 'carol',
       });
       const adminWs = await workspaceOf('admin');
+      // Any other Workspace nobody holds a role in is the administrator's too,
+      // though others hold roles elsewhere.
+      const unclaimed = (
+        await call('carol', 'POST', '/api/workspaces', { name: 'Unclaimed' })
+      ).body.workspaceId as string;
+      const revoked = await call(
+        'admin',
+        'PUT',
+        `/api/people/carol/workspaces/${unclaimed}`,
+        { role: null },
+      );
+      expect(revoked.status).toBe(204);
       expect(await adminOnly('admin')).toEqual({
         [adminWs]: false,
         [daveWs]: true,
         [carolWs]: true,
         [team.id]: false,
         [lab.id]: true,
+        [unclaimed]: false,
       });
+      expect(
+        await call('admin', 'GET', `/api/workspaces/${unclaimed}`),
+      ).toMatchObject({ status: 200, body: { adminAccessOnly: false } });
       // Everyone else reaches only what they hold.
       expect(Object.values(await adminOnly('dave'))).toEqual([
         false,
