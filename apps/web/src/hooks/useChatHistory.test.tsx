@@ -33,6 +33,7 @@ import {
   hasAgentStreamClaim,
 } from './agentStreamCoordinator';
 import * as turnController from './agentTurnController';
+import { claimSteerFromResponse } from './agentTurnSteer';
 import { handleStreamEvent as mockedHandleStreamEvent } from './useAgentStream';
 import { useChatHistory, type ChatHistoryWindow } from './useChatHistory';
 
@@ -830,6 +831,89 @@ describe('bounded history refill and completion', () => {
 
   it('shows a message steered into the running turn once when reconnecting to it', async () => {
     seedStore(false);
+    const row = (index: number) => ({
+      id: `running:${index}`,
+      historyTurnId: 'running',
+      historyTurnActive: true,
+    });
+    // History already holds the turn, steered message included.
+    useChatStore.getState().setMessages(THREAD_ID, [
+      { ...row(0), role: 'user', content: 'Write poems' },
+      {
+        ...row(1),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem one.' }],
+      },
+      { ...row(2), role: 'user', content: 'Make them about mountains' },
+      {
+        ...row(3),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem two.' }],
+      },
+    ]);
+    apiMocks.fetchHistoryPage.mockResolvedValue({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: 'running',
+          active: true,
+          messages: [
+            { role: 'user', content: 'Write poems' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem one.' }] },
+            { role: 'user', content: 'Make them about mountains' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem two.' }] },
+          ],
+        },
+      ],
+      hasMore: false,
+    });
+    // This file stubs the stream handler; the replay needs the real one.
+    vi.mocked(mockedHandleStreamEvent).mockImplementation(
+      turnController.handleStreamEvent,
+    );
+    try {
+      // The replay brings the whole turn back, the steered message with it.
+      apiMocks.reconnectStream.mockImplementationOnce(
+        async (_threadId, _canvasId, callbacks) => {
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem one.' },
+          });
+          callbacks.onEvent({
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
+          });
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem two.' },
+          });
+          return new Promise<AgentStreamAttachResult>(() => {});
+        },
+      );
+      await renderHarness();
+      await vi.waitFor(() =>
+        expect(apiMocks.reconnectStream).toHaveBeenCalled(),
+      );
+      const shown = useChatStore
+        .getState()
+        .threadsById[
+          THREAD_ID
+        ].messages.map((message) => (message.role === 'assistant' ? `assistant:${message.segments.map((segment) => ('text' in segment ? segment.text : '')).join('')}` : `${message.role}:${'content' in message ? message.content : ''}`));
+      expect(shown).toEqual([
+        'user:Write poems',
+        'assistant:Poem one.',
+        'user:Make them about mountains',
+        'assistant:Poem two.',
+      ]);
+    } finally {
+      vi.mocked(mockedHandleStreamEvent).mockReset();
+    }
+  });
+
+  it('shows a steered message after reconnecting even when its response had displayed it before', async () => {
+    seedStore(false);
+    // The steer response had shown it; the rows are rebuilt from the replay.
+    claimSteerFromResponse(THREAD_ID, 'Make them about mountains');
     const row = (index: number) => ({
       id: `running:${index}`,
       historyTurnId: 'running',

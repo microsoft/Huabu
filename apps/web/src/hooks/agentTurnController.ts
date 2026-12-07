@@ -118,6 +118,7 @@ import {
   endSteering,
   isPlainSteerTurn,
   resetSteerStateForTests,
+  streamShowedSteer,
 } from './agentTurnSteer';
 
 import type { AssistantSegment, ChatMessage } from '../store/chatTypes';
@@ -496,6 +497,12 @@ export function handleStreamEvent(
   } else if (event.type === 'error') {
     settleTurnInkInterpretation(ctx, 'error');
   } else if (event.type === 'user_steer') {
+    // A steer whose response never came back and is still queued: it was taken.
+    const unanswered = selectThreadQueuedTurns(state, ctx.threadId).find(
+      (turn) =>
+        turn.steerAmbiguous && turn.prepared.content === event.data.content,
+    );
+    if (unanswered) state.removeQueuedTurn(ctx.threadId, unanswered.id);
     if (claimSteerFromStream(ctx.threadId, event.data.content)) {
       addMessage(ctx.threadId, {
         id: createId('message'),
@@ -1600,6 +1607,15 @@ export async function steerAgentTurn(
         // The stream's echo usually arrives first and has shown it already.
         if (claimSteerFromResponse(threadId, turn.prepared.content))
           chat.addMessage(threadId, createAgentTurnUserMessage(turn.prepared));
+        return;
+      }
+      if (outcome === 'failed') {
+        // No answer: the agent may well have taken it, so it is neither sent
+        // again nor interrupted for. The stream tells which happened.
+        const chat = useChatStore.getState();
+        if (streamShowedSteer(threadId, turn.prepared.content))
+          chat.removeQueuedTurn(threadId, turnId);
+        else chat.markQueuedTurnSteerAmbiguous(threadId, turnId);
         return;
       }
     }

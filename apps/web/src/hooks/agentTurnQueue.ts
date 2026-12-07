@@ -245,6 +245,23 @@ async function drainAgentTurnQueue(
             continue;
           }
           if (!result.completedNormally) {
+            if (result.status === 'stopped' && steeringApplies(threadId)) {
+              // A steer cancelled this message while it was being prepared:
+              // it was never sent, so it goes back to waiting behind the steer.
+              const current = useChatStore.getState();
+              current.setMessages(
+                threadId,
+                (current.threadsById[threadId]?.messages ?? []).filter(
+                  (message) =>
+                    !(
+                      message.role === 'user' &&
+                      message.queuedTurnId === next.id
+                    ),
+                ),
+              );
+              current.setQueuedTurnStatus(threadId, next.id, 'pending');
+              continue;
+            }
             reject();
             return;
           }

@@ -72,6 +72,26 @@ export function claimSteerFromStream(
   return true;
 }
 
+/**
+ * True, and forgotten, when the stream has already echoed `content`: the
+ * agent took a steer whose response never came back.
+ */
+export function streamShowedSteer(threadId: string, content: string): boolean {
+  return take(shownByStream, threadId, content);
+}
+
+/**
+ * Rows hydrated from history were removed while rebuilding the active turn, so
+ * a response that displayed them no longer has anything on screen: the replay
+ * must be allowed to show them again.
+ */
+export function forgetSteersShownByResponse(
+  threadId: string,
+  contents: readonly string[],
+): void {
+  for (const content of contents) take(shownByResponse, threadId, content);
+}
+
 /** A new turn is starting: nothing an earlier one showed can be echoed. */
 export function clearSteerEchoes(threadId: string): void {
   shownByResponse.delete(threadId);
