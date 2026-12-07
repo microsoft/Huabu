@@ -76,10 +76,10 @@ describe('regionOverlayParts', () => {
     expect(parts.filter((part) => part.type === 'image')).toHaveLength(2);
     const captions = captionsOf(parts);
     expect(captions[0]).toContain(
-      'name="Quoted comments 2, 3: the image with each commented region outlined and numbered" origin="image-1"',
+      'name="Image comments 1, 2: the image with each commented region outlined and numbered" origin="image-1"',
     );
     expect(captions[1]).toContain(
-      'name="Quoted comment 4: the image with the commented region outlined and numbered" origin="image-2"',
+      'name="Image comment 3: the image with the commented region outlined and numbered" origin="image-2"',
     );
   });
 
@@ -90,7 +90,7 @@ describe('regionOverlayParts', () => {
       {
         type: 'text',
         text: expect.stringContaining(
-          'Quoted comment 1: the image (region outlines unavailable)',
+          'Image comment 1: the image (region outlines unavailable)',
         ),
       },
       { type: 'image', data: GIF_1X1, mimeType: 'image/gif' },
@@ -106,10 +106,10 @@ describe('regionOverlayParts', () => {
     );
     const text = captionsOf(parts).join('\n');
     expect(parts.some((part) => part.type === 'image')).toBe(false);
-    expect(text).toContain('name="Quoted comment 1: the commented image"');
+    expect(text).toContain('name="Image comment 1: the commented image"');
     expect(text).toContain('origin="image-1"');
     expect(text).toContain('exceeds');
-    expect(text).toContain('name="Quoted comment 2: the commented image"');
+    expect(text).toContain('name="Image comment 2: the commented image"');
     expect(text).toContain('origin="image-2"');
     expect(text).toContain('not accepted by vision models');
   });

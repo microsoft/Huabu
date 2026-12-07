@@ -14,7 +14,7 @@ import { Resvg } from '@resvg/resvg-wasm';
 import { buildAttachmentParts } from './attachments.js';
 import { MAX_INLINE_IMAGE_BYTES, resolveImageUrl } from './image-inlining.js';
 import { escapeXmlAttr } from './node-element.js';
-import { qualifyImageUrl } from './quoted-comments.js';
+import { imageCommentNumbers, qualifyImageUrl } from './quoted-comments.js';
 import {
   ensureResvgReady,
   readImageDimensions,
@@ -28,7 +28,7 @@ const OVERLAY_MAX_EDGE = 1568;
 const OUTLINE_COLOR = '#e5484d';
 
 export interface NumberedRegion {
-  /** The comment's number, as the prompt names it ("Quoted comment N"). */
+  /** The comment's number, as the prompt names it ("Image comment N"). */
   number: number;
   region: ImageRegion;
 }
@@ -143,15 +143,15 @@ export async function renderRegionOverlay(
   }
 }
 
-/** "Quoted comment 2" or "Quoted comments 2, 3". */
+/** "Image comment 2" or "Image comments 2, 3". */
 function captionOf(regions: readonly NumberedRegion[]): string {
-  return `Quoted comment${regions.length > 1 ? 's' : ''} ${regions.map((entry) => entry.number).join(', ')}`;
+  return `Image comment${regions.length > 1 ? 's' : ''} ${regions.map((entry) => entry.number).join(', ')}`;
 }
 
 /**
  * The overlay image of each Image node the turn's region comments point at,
  * with its caption, as prompt parts. Comments are numbered by their position
- * in `comments`, matching the "Quoted comment N" the prompt names them by. An
+ * among the image comments, matching the "Image comment N" the prompt names them by. An
  * image that cannot be resolved contributes nothing; one that cannot be drawn
  * on is sent as it is, with the regions left to their coordinates and crops.
  */
@@ -167,12 +167,13 @@ export async function regionOverlayParts(
     string,
     { source: ImageSource; regions: NumberedRegion[] }
   >();
+  const numbers = imageCommentNumbers(comments);
   (comments ?? []).forEach((item, index) => {
     const source = item.source;
     if (source?.kind !== 'image' || !source.region) return;
     const key = `${source.canvasId}\n${source.nodeId}\n${source.src}`;
     const group = groups.get(key) ?? { source, regions: [] };
-    group.regions.push({ number: index + 1, region: source.region });
+    group.regions.push({ number: numbers[index] ?? 0, region: source.region });
     groups.set(key, group);
   });
 

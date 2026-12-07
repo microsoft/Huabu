@@ -157,8 +157,10 @@ it('names an image region and supplies its outlined image and crop as visuals', 
   expect(text).toContain(
     '<region unit="fraction-of-image" x="0.25" y="0.1" width="0.5" height="0.4" />',
   );
-  expect(text).toContain('mention "Quoted comment 2"');
-  expect(text).toContain('numbered in the order of this list, starting at 1');
+  // Only image comments are numbered, among themselves.
+  expect(text).toContain('mention "Image comment 1"');
+  expect(text).toContain('mention "Image comment 2"');
+  expect(text).not.toContain('Image comment 3');
   expect(text).toContain('<region>whole image</region>');
   expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
 
@@ -168,14 +170,14 @@ it('names an image region and supplies its outlined image and crop as visuals', 
       source: 'selection',
       originNodeId: 'image-1',
       url: '/api/canvas/space/artifact/artifact-crop.png',
-      label: 'Quoted comment 2: the commented region, cropped',
+      label: 'Image comment 1: the commented region, cropped',
     },
     {
       type: 'image',
       source: 'selection',
       originNodeId: 'image-2',
       url: '/api/canvas/space/artifact/artifact-whole.png',
-      label: 'Quoted comment 3: the commented image',
+      label: 'Image comment 2: the commented image',
     },
   ]);
 });
