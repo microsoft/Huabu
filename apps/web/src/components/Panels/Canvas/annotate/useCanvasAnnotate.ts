@@ -51,13 +51,17 @@ function annotatableNodeAt(event: PointerEvent): string | null {
   const pressedType = nodes.find((node) => node.id === pressed)?.type;
   if (pressed && pressedType && ANNOTATABLE.has(pressedType)) return pressed;
   if (pressed && !(pressedType && SEE_THROUGH.has(pressedType))) return null;
-  return nodeIdAtScreenPoint(event.clientX, event.clientY, {
+  // Look through only the see-through nodes; the first node left under the
+  // point is what the press refers to, and it counts only if annotatable.
+  const hit = nodeIdAtScreenPoint(event.clientX, event.clientY, {
     excludeNodeIds: new Set(
       nodes
-        .filter((node) => !node.type || !ANNOTATABLE.has(node.type))
+        .filter((node) => node.type && SEE_THROUGH.has(node.type))
         .map((node) => node.id),
     ),
   });
+  const hitType = nodes.find((node) => node.id === hit)?.type;
+  return hit && hitType && ANNOTATABLE.has(hitType) ? hit : null;
 }
 
 function captureAt(nodeId: string, area: Box): AnnotationOutcome {

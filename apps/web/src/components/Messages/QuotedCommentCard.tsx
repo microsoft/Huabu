@@ -142,7 +142,13 @@ function QuoteLine({
           ref={buttonRef}
           variant="ghost"
           size="sm"
-          aria-label={t('messages.fragmentQuotedPassage')}
+          // A line that opens its source says so and names the source; a
+          // plain one keeps its text as its name.
+          aria-label={
+            onOpen
+              ? `${t('messages.quoteSource')}: ${origin ? `${origin} - ` : ''}${quote}`
+              : t('messages.fragmentQuotedPassage')
+          }
           // Plain text at rest. A line that opens its source gets a hand
           // cursor and a slightly darker tone on hover; the rule beside it
           // turns blue with the card. It is deliberately not styled as a link.

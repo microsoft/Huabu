@@ -41,9 +41,10 @@ const stagedConversations = new Set<string>();
 
 /** Marks `threadId` openable though nothing on the Canvas shows it yet. */
 export function adoptStagedConversation(threadId: string): void {
-  stagedConversations.add(threadId);
   const current = useOpenableConversations.getState().threadIds;
+  // One that is already openable keeps being decided by its owner or tab.
   if (!current.has(threadId)) {
+    stagedConversations.add(threadId);
     useOpenableConversations.setState({
       threadIds: new Set([...current, threadId]),
     });
@@ -76,7 +77,10 @@ export function useSyncOpenableConversations(
     if (spaceThreadId) next.add(spaceThreadId);
     const { threadsById } = useChatStore.getState();
     for (const threadId of [...stagedConversations]) {
-      if (threadsById[threadId]?.pendingQuotedComments.length) {
+      if (next.has(threadId)) {
+        // It has an owner or a tab now, which decides from here on.
+        stagedConversations.delete(threadId);
+      } else if (threadsById[threadId]?.pendingQuotedComments.length) {
         next.add(threadId);
       } else {
         stagedConversations.delete(threadId);
@@ -123,10 +127,15 @@ const pointsAt = (
   source: QuotedComment['source'],
   canvasId: string | null,
   nodeId: string,
+  /** The Image's displayed source; a comment on another bitmap is not drawn. */
+  displayedSrc?: string,
 ): source is Extract<Source, { kind: 'image' | 'note' }> =>
   (source?.kind === 'image' || source?.kind === 'note') &&
   source.nodeId === nodeId &&
-  source.canvasId === canvasId;
+  source.canvasId === canvasId &&
+  (source.kind !== 'image' ||
+    displayedSrc === undefined ||
+    source.src === displayedSrc);
 
 /**
  * The marks to draw on one Image or Note: every staged comment that points
@@ -138,6 +147,7 @@ const pointsAt = (
 export function useAnnotationMarks(
   canvasId: string | null,
   nodeId: string,
+  displayedSrc?: string,
 ): AnnotationMark[] {
   // A flat list of the stored comment objects keeps the selection
   // shallow-comparable, so unrelated chat updates do not re-render every
@@ -149,7 +159,8 @@ export function useAnnotationMarks(
       for (const [threadId, thread] of Object.entries(state.threadsById)) {
         if (!openable.has(threadId)) continue;
         for (const comment of thread.pendingQuotedComments) {
-          if (pointsAt(comment.source, canvasId, nodeId)) flat.push(comment);
+          if (pointsAt(comment.source, canvasId, nodeId, displayedSrc))
+            flat.push(comment);
         }
       }
       return flat;

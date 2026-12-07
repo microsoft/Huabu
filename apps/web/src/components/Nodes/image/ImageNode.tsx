@@ -133,6 +133,7 @@ export const ImageNode = memo(
                     canvasId={canvasId}
                     nodeId={id}
                     natural={natural}
+                    src={src}
                   />
                 </>
               ) : (

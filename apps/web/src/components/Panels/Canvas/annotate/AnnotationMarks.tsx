@@ -21,13 +21,16 @@ export function ImageAnnotationMarks({
   canvasId,
   nodeId,
   natural,
+  src,
 }: {
   canvasId: string | null;
   nodeId: string;
   /** The bitmap's natural size; marks wait for it. */
   natural: { width: number; height: number } | null;
+  /** The Image's current source. */
+  src: string;
 }) {
-  const marks = useAnnotationMarks(canvasId, nodeId);
+  const marks = useAnnotationMarks(canvasId, nodeId, src);
   const highlighted = useAnnotationHighlight((state) => state.key);
   if (marks.length === 0 || !natural?.width || !natural.height) return null;
   const ratio = natural.width / natural.height;
@@ -156,7 +159,31 @@ export function NoteAnnotationMarks({
     // The document mounts and reflows after this effect; follow its size.
     const observer = new ResizeObserver(measure);
     observer.observe(host);
-    return () => observer.disconnect();
+    // Milkdown inserts and edits the document without changing the host's
+    // size, so follow its DOM too, apart from the marks drawn here.
+    const mutations = new MutationObserver((records) => {
+      if (
+        records.some(
+          (record) =>
+            !(
+              record.target instanceof Element
+                ? record.target
+                : record.target.parentElement
+            )?.closest('[data-annotation-marks]'),
+        )
+      ) {
+        measure();
+      }
+    });
+    mutations.observe(host, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    return () => {
+      observer.disconnect();
+      mutations.disconnect();
+    };
   }, [hostRef, marks, revision]);
 
   if (boxes.length === 0) return null;
