@@ -60,7 +60,6 @@ describe('CanvasTopicsPanel', () => {
     root = createRoot(container);
     useWorkspaceStore.setState({
       workspaceId: 'ws-1',
-      worldCanvasId: 'world-1',
       spaceTitles: {},
     });
     usePreviewWorkspaceStore.setState({
@@ -689,7 +688,6 @@ describe('CanvasTopicsPanel', () => {
       isReady: true,
       isSyncing: false,
       workspaceId: 'ws-1',
-      worldCanvasId: 'world-1',
       spaceTitles: { 'child-space-1': 'Subspace Alpha' },
       spaceSummaries: {
         'child-space-1': {

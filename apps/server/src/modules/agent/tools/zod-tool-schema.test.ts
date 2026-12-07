@@ -150,23 +150,23 @@ describe('shared Zod tool schemas', () => {
     ).toMatchObject({ taskId: 'task-a', runId: 'run-a' });
   });
 
-  it('accepts World targets only on non-materializing read schemas', () => {
-    expect(
+  it('rejects cross-Space targetCanvasId on canvas read and snapshot schemas', () => {
+    expect(() =>
       validateToolArguments(inspectNodesTool, {
         type: 'toolCall',
-        id: 'call-world-read',
+        id: 'call-cross-space-read',
         name: 'inspect_nodes',
         arguments: {
           targetCanvasId: 'canvas-source',
           ids: ['node-1'],
         },
       }),
-    ).toMatchObject({ targetCanvasId: 'canvas-source' });
+    ).toThrow();
 
     expect(() =>
       validateToolArguments(snapshotNodesTool, {
         type: 'toolCall',
-        id: 'call-world-snapshot',
+        id: 'call-cross-space-snapshot',
         name: 'snapshot_nodes',
         arguments: {
           targetCanvasId: 'canvas-source',

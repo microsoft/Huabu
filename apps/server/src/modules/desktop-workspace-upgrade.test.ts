@@ -49,7 +49,6 @@ import { registerLocalTestIdentity } from '../test-support/local-identity.js';
 import type { WorkspaceDescriptor, WorkspaceInfo } from '@huabu/shared';
 import type { FastifyInstance } from 'fastify';
 
-const WORLD_DIR = '.world';
 const MANIFEST = '.workspace.json';
 
 describe('desktop upgrade to the plural Workspace registry', () => {
@@ -173,7 +172,7 @@ describe('desktop upgrade to the plural Workspace registry', () => {
       // stays deleted, and neither survivor is prepared or migrated.
       expect(existsSync(deleted)).toBe(false);
       // Adoption adds the identity manifest and nothing else. Preparation
-      // would have added the world canvas and rewritten the legacy Space.
+      // would have rewritten the legacy Space.
       expect(readdirSync(active).sort()).toEqual(
         [MANIFEST, 'Active Space'].sort(),
       );
@@ -207,13 +206,11 @@ describe('desktop upgrade to the plural Workspace registry', () => {
       setWorkspacePath(target?.path as string);
 
       // The opened Workspace is migrated: legacy `canvas.json` became
-      // `space.json` and the world canvas exists.
-      expect(existsSync(path.join(active, WORLD_DIR))).toBe(true);
+      // `space.json`.
       expect(existsSync(path.join(active, 'Active Space', 'space.json'))).toBe(
         true,
       );
       // The one the user did not open is still exactly as it was found.
-      expect(existsSync(path.join(older, WORLD_DIR))).toBe(false);
       expect(existsSync(path.join(older, 'Older Space', 'canvas.json'))).toBe(
         true,
       );

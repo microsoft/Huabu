@@ -88,7 +88,6 @@ export function NodeActionMenuItems({
   onSelectAction,
 }: NodeActionMenuItemsProps) {
   const { t } = useTranslation();
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
   const deleteNodes = useCanvasStore((s) => s.deleteNodes);
   const setMoveSelectionDialogOpen = useCanvasStore(
@@ -115,7 +114,7 @@ export function NodeActionMenuItems({
       ? canRenameSpacePreviewNode(node, canWrite && !isLocked)
       : canWrite && !isLocked);
 
-  const canManageHierarchy = canWrite && canvasId !== worldCanvasId;
+  const canManageHierarchy = canWrite && Boolean(canvasId);
   const canDelete = canWrite && !isLocked;
 
   const hasManageGroup = canRename || canManageHierarchy || canDelete;
@@ -293,12 +292,11 @@ export function TopicClusterActionMenuItems({
   onSelectAction,
 }: TopicClusterActionMenuItemsProps) {
   const { t } = useTranslation();
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
 
-  if (!canWrite || canvasId === worldCanvasId || nodeIds.length === 0) {
+  if (!canWrite || !canvasId || nodeIds.length === 0) {
     return null;
   }
 

@@ -494,13 +494,10 @@ function JumpToSpaceButton({
     (e: React.MouseEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       const currentView = parseSpaceRoute(window.location.pathname)?.view;
-      const worldId = useWorkspaceStore.getState().worldCanvasId;
       const path =
-        worldId && targetCanvasId === worldId
-          ? buildSpacePath(targetCanvasId, 'canvas')
-          : currentView === 'studio'
-            ? buildSpacePath(targetCanvasId, 'studio')
-            : resolvePreferredSpacePath(targetCanvasId);
+        currentView === 'studio'
+          ? buildSpacePath(targetCanvasId, 'studio')
+          : resolvePreferredSpacePath(targetCanvasId);
       navigate(path, {
         state: currentCanvasId
           ? { returnToSpace: currentCanvasId, workspaceId }
@@ -545,7 +542,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   const canvasWrapper = useCanvasStore((s) => s.canvasWrapper);
   const isStudio = usePanelStore((s) => s.isStudio);
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
   const activePreviewNodeId = usePreviewWorkspaceStore(selectActiveNodeId);
   const activeRemoteKey = usePreviewWorkspaceStore((state) => {
@@ -1232,7 +1228,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         Boolean(cluster) &&
         canWrite &&
         Boolean(canvasId) &&
-        canvasId !== worldCanvasId &&
         clusterActionNodeIds.length > 0;
       return (
         <div
@@ -1292,7 +1287,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       nodeById,
       renderNodeRow,
       toggleSection,
-      worldCanvasId,
     ],
   );
 

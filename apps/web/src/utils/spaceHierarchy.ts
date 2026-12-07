@@ -22,19 +22,6 @@ export function changedSpaceEntries<T extends LinkNode & { id: string }>(
   });
 }
 
-export function isVisibleWorldNode(
-  node: LinkNode,
-  canvasId: string,
-  worldId: string | null,
-  summaries: Record<string, ParentSummary | undefined>,
-): boolean {
-  if (canvasId !== worldId || node.type !== 'spacePreview') return true;
-  const target = node.data.targetCanvasId;
-  if (typeof target !== 'string') return true;
-  const summary = summaries[target];
-  return summary !== undefined && !summary.parentSpaceId;
-}
-
 export const REQUEST_DELETE_SPACE = 'huabu:request-delete-space';
 export const REQUEST_REPARENT_SPACE = 'huabu:request-reparent-space';
 

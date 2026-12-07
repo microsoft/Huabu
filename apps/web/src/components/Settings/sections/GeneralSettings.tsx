@@ -22,7 +22,6 @@ import {
   type InputModePreference,
   type SpaceViewPreference,
 } from '@/store/toolStore';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { writeApplicationPreference } from '@/utils/desktopStorage';
 import {
   resolveEffectiveSpaceView,
@@ -53,8 +52,6 @@ export const GeneralSettings: React.FC = () => {
   const { t, i18n } = useTranslation();
   const minimapEnabled = useCanvasStore((s) => s.minimapEnabled);
   const toggleMinimap = useCanvasStore((s) => s.toggleMinimap);
-  const worldEnabled = useWorkspaceStore((s) => s.worldEnabled);
-  const setWorldEnabled = useWorkspaceStore((s) => s.setWorldEnabled);
   const inputModePreference = useToolStore(
     (state) => state.inputModePreference,
   );
@@ -140,20 +137,6 @@ export const GeneralSettings: React.FC = () => {
             minimapEnabled
               ? t('settings.hideMiniMap')
               : t('settings.showMiniMap')
-          }
-        />
-      </SettingRow>
-      <SettingRow
-        title={t('settings.worldCanvas')}
-        description={t('settings.worldCanvasDescription')}
-      >
-        <Toggle
-          checked={worldEnabled}
-          onChange={setWorldEnabled}
-          label={
-            worldEnabled
-              ? t('settings.hideWorldCanvas')
-              : t('settings.showWorldCanvas')
           }
         />
       </SettingRow>

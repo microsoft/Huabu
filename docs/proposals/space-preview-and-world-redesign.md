@@ -2,11 +2,11 @@
 
 > Add a bounded, view-only projection of one Space inside another and rebuild World as the managed collection of those projections.
 >
-> Status: **Shipped** · Last updated: 2026-09-14 · Tracks: [#109](https://github.com/microsoft/Huabu/issues/109)
+> Status: **Shipped** · Last updated: 2026-12-07 · Tracks: [#109](https://github.com/microsoft/Huabu/issues/109)
 
-> **Nested preview UI superseded.** The original projection UI below is historical. Production now uses compact Space Shortcuts; the web SVG viewport, scene cache/client, local viewport persistence, and cover experiment have been retired. The server preview-scene API, shared wire contract, persisted `spacePreview` identity, and managed World membership remain. See [Space Shortcut and World](../architecture/space-preview.md) for the current contract.
+> **Nested preview UI and World Canvas retired.** The original projection UI and the Workspace-level `.world` World Canvas below are historical: production uses compact Space Shortcuts (`spacePreview`) and ordinary parent/child Space hierarchy, while the web SVG viewport, scene cache/client, local viewport persistence, cover experiment, and managed `.world` canvas have been retired (#536). The server preview-scene API, shared wire contract, and persisted `spacePreview` identity remain. See [Space Shortcuts and Hierarchy](../architecture/space-preview.md) for the current contract.
 
-> **Compatibility clauses superseded.** This proposal preserves the shipped redesign's history, but its legacy readability, nested `canvasRef` projection, ID/geometry donation, and migration-test assumptions in §§2, 7, 9, and 11 no longer apply. Portal/Pin code, commands, references API, and World `nodeRef` conversations are retired. Current behavior is defined by [Space Preview and World](../architecture/space-preview.md): ignore legacy topology on load without disk cleanup or migration, preserve ordinary children, and create missing previews with fresh identity and placement. Normal later saves may omit ignored data. Gesture-driven zoom-through remains deferred.
+> **Compatibility clauses superseded.** This proposal preserves the shipped redesign's history, but its legacy readability, nested `canvasRef` projection, ID/geometry donation, World reconciliation, and migration-test assumptions in §§2, 7, 9, and 11 no longer apply. Portal/Pin code, commands, references API, World `nodeRef` conversations, and `.world` reconciliation are retired. Current behavior is defined by [Space Shortcuts and Hierarchy](../architecture/space-preview.md): ignore legacy Portal/Pin topology on load without disk cleanup or migration, preserve ordinary children, and manage parent/child Space entries explicitly through the Space hierarchy API. Normal later saves may omit ignored data. Gesture-driven zoom-through remains deferred.
 
 ---
 

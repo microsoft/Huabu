@@ -57,7 +57,6 @@ it('counts each local SQL Workspace’s Spaces and gives no role', async () => {
       path: null,
       active: true,
       canManage: true,
-      // The hidden World is not one of them.
       spaceCount: 2,
     });
     expect(byId[second.workspaceId]).toEqual({

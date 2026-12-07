@@ -54,17 +54,17 @@ it('filters corrupt collision keys and reports the affected row count for CAS', 
     0,
   );
 });
-it('reserves the world collision key and validates records before SQL', async () => {
+it('inserts ordinary Space rows with is_world = 0 and validates records before SQL', async () => {
   const h = unitContext();
-  await insertSpaceRow(h.database, 'workspace', spaceRecord(), 'ignored', true);
+  await insertSpaceRow(h.database, 'workspace', spaceRecord(), 'title');
+  expect(h.execute.mock.calls[0][0]).toContain(', 0)');
   expect(h.execute.mock.calls[0].slice(1)).toEqual([
     'space',
     'workspace',
     'Title',
-    '.world',
+    'title',
     0,
     JSON.stringify(spaceRecord().state),
-    1,
     1,
     1,
   ]);

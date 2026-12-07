@@ -66,7 +66,6 @@ import {
   createSpace,
   deleteSpace,
   getStructuredStore,
-  isWorldCanvasId,
   space,
 } from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
@@ -110,7 +109,6 @@ const MOVE_MESSAGES: Record<MoveSelectionErrorCode, string> = {
   MOVE_DESTINATION_CREATE_FAILED: 'The destination Space could not be created',
   MOVE_DESTINATION_CLEANUP_FAILED:
     'Destination cleanup failed. Reload both Spaces before retrying',
-  MOVE_WORLD_NOT_ALLOWED: 'World cannot participate in a move',
   MOVE_AGENT_RUNNING: 'An Agent in the selection is running or busy',
   MOVE_AGENT_TASK_OWNED: 'The selection contains an Agent owned by a Task Run',
   MOVE_AGENT_PENDING_CHANGES: 'An Agent in the selection has pending changes',
@@ -494,9 +492,6 @@ async function moveCanvasSelectionUnlocked(
       : createId('canvas');
   if (sourceCanvasId === destinationCanvasId) {
     throw new SpaceMoveError('MOVE_DESTINATION_SAME_AS_SOURCE');
-  }
-  if (isWorldCanvasId(sourceCanvasId) || isWorldCanvasId(destinationCanvasId)) {
-    throw new SpaceMoveError('MOVE_WORLD_NOT_ALLOWED', 403);
   }
 
   const workspaceLease = acquireWorkspaceOperationLease();
@@ -1234,10 +1229,7 @@ async function moveCanvasSelectionUnlocked(
     );
     if (createdDestination && failure.code !== 'MOVE_OUTCOME_UNKNOWN') {
       try {
-        const deleted = await deleteSpace(destinationCanvasId);
-        if (!deleted.ok && deleted.reason !== 'not-found') {
-          throw new Error(`cleanup rejected: ${deleted.reason}`);
-        }
+        await deleteSpace(destinationCanvasId);
       } catch (cleanupError) {
         log.error(
           {

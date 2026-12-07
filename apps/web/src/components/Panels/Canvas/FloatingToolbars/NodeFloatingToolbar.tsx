@@ -60,7 +60,6 @@ import {
   selectIsNodeOpen,
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { resolveGeometryEdit } from '@/utils/node/geometry';
 import {
@@ -234,7 +233,6 @@ export const NodeFloatingToolbar = memo(
     const mark = useNodeCollapseStore((s) => s.marks[id]);
     const updateNodeData = useCanvasStore((s) => s.updateNodeData);
     const canvasId = useCanvasStore((s) => s.canvasId);
-    const worldId = useWorkspaceStore((s) => s.worldCanvasId);
     const convertNodeType = useCanvasStore((s) => s.convertNodeType);
     const deleteNodes = useCanvasStore((s) => s.deleteNodes);
     const setMoveSelectionDialogOpen = useCanvasStore(
@@ -607,25 +605,21 @@ export const NodeFloatingToolbar = memo(
               </DropdownMenuItem>
             )}
             {overflow}
-            {canvasId !== worldId && (
-              <DropdownMenuItem
-                icon={<NODE_ICON.spacePreview />}
-                shortcut={formatShortcutById('layer.collectSpace')}
-                onClick={() => requestCreateChildSpace()}
-              >
-                {t('spaceHierarchy.collectAction')}
-              </DropdownMenuItem>
-            )}
-            {canvasId !== worldId && (
-              <DropdownMenuItem
-                icon={<SquareArrowRightEnter />}
-                onClick={() =>
-                  setMoveSelectionDialogOpen(true, moreButtonRef.current)
-                }
-              >
-                {t('moveSelection.action')}
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem
+              icon={<NODE_ICON.spacePreview />}
+              shortcut={formatShortcutById('layer.collectSpace')}
+              onClick={() => requestCreateChildSpace()}
+            >
+              {t('spaceHierarchy.collectAction')}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              icon={<SquareArrowRightEnter />}
+              onClick={() =>
+                setMoveSelectionDialogOpen(true, moreButtonRef.current)
+              }
+            >
+              {t('moveSelection.action')}
+            </DropdownMenuItem>
 
             <DropdownMenuItem
               icon={<Link />}

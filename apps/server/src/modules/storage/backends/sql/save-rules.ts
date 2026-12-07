@@ -47,7 +47,7 @@ export const SELECT_SAVE_RESULT = `
          r.response_json AS response_json
   FROM space_save_results r
   JOIN spaces s ON s.canvas_id = r.canvas_id
-  WHERE s.workspace_id = ? AND r.canvas_id = ?
+  WHERE s.workspace_id = ? AND r.canvas_id = ? AND s.is_world = 0
     AND r.principal_id = ? AND r.operation_id = ?`;
 
 export const INSERT_SAVE_RESULT = `
@@ -83,7 +83,7 @@ export const SELECT_SPACE_SAVE_STATE = `
          h.stamps_json AS stamps_json
   FROM spaces s
   LEFT JOIN space_save_heads h ON h.canvas_id = s.canvas_id
-  WHERE s.workspace_id = ? AND s.canvas_id = ?`;
+  WHERE s.workspace_id = ? AND s.canvas_id = ? AND s.is_world = 0`;
 
 export const INSERT_SAVE_HEAD = `
   INSERT INTO space_save_heads (canvas_id, lineage, floor, stamps_json)

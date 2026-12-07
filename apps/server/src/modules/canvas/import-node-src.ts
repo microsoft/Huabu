@@ -38,7 +38,7 @@ import {
   type CanvasNodeCreateInput,
 } from '@huabu/shared';
 
-import { assertCurrentCanvasNodeTypes } from './world-preview-policy.js';
+import { assertCurrentCanvasNodeTypes } from './canvas-write-policy.js';
 import { getLogger } from '../../utils/logger.js';
 import {
   safeResolve,

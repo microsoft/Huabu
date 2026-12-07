@@ -120,33 +120,28 @@ function MoveSelectionContent() {
             )
             .map((canvas) => canvas.canvasId),
         );
-        const next = canvases
-          .filter(
-            (canvas) =>
-              canvas.canvasId !== useWorkspaceStore.getState().worldCanvasId,
-          )
-          .map((canvas) => {
-            const ancestors = spaceAncestorIds(canvas.canvasId, titles);
-            const disabledReason =
-              canvas.canvasId === canvasId
-                ? t('moveSelection.currentSpace')
-                : ancestors.some((id) => movedChildren.has(id))
-                  ? t('moveSelection.errors.hierarchyCycle')
-                  : undefined;
-            return {
-              value: canvas.canvasId,
-              parentValue: canvas.parentSpaceId,
-              label: canvas.title || t('moveSelection.untitledSpace'),
-              disabled: !!disabledReason,
-              disabledReason,
-              description: ancestors
-                .slice(0, -1)
-                .map(
-                  (id) => titles[id]?.title || t('moveSelection.untitledSpace'),
-                )
-                .join(' / '),
-            };
-          });
+        const next = canvases.map((canvas) => {
+          const ancestors = spaceAncestorIds(canvas.canvasId, titles);
+          const disabledReason =
+            canvas.canvasId === canvasId
+              ? t('moveSelection.currentSpace')
+              : ancestors.some((id) => movedChildren.has(id))
+                ? t('moveSelection.errors.hierarchyCycle')
+                : undefined;
+          return {
+            value: canvas.canvasId,
+            parentValue: canvas.parentSpaceId,
+            label: canvas.title || t('moveSelection.untitledSpace'),
+            disabled: !!disabledReason,
+            disabledReason,
+            description: ancestors
+              .slice(0, -1)
+              .map(
+                (id) => titles[id]?.title || t('moveSelection.untitledSpace'),
+              )
+              .join(' / '),
+          };
+        });
         setOptions(next);
       })
       .catch(() => {

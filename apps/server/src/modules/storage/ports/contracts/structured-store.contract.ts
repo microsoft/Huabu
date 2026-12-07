@@ -66,8 +66,7 @@ export function describeStructuredStoreContract(
       expect(second).not.toBe(first);
       for (const method of [
         'list',
-        'worldId',
-        'ensureWorld',
+        'listIds',
         'create',
         'beginDelete',
         'rename',

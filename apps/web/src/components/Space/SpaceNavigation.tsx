@@ -37,18 +37,15 @@ export function SpaceNavigation({
   const preferredSpacePath = usePreferredSpacePath();
   const canvasId = useCanvasStore((state) => state.canvasId);
   const canvasTitle = useCanvasStore((state) => state.canvasTitle);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const titles = useWorkspaceStore((state) => state.spaceTitles);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
   const error = useWorkspaceStore((state) => state.spaceTitlesError);
   const refresh = useWorkspaceStore((state) => state.refreshSpaceTitles);
   const activeSpaceView = parseSpaceRoute(location.pathname)?.view;
   const spacePathFor = (id: string) =>
-    worldId && id === worldId
-      ? buildSpacePath(id, 'canvas')
-      : activeSpaceView === 'studio'
-        ? buildSpacePath(id, 'studio')
-        : preferredSpacePath(id);
+    activeSpaceView === 'studio'
+      ? buildSpacePath(id, 'studio')
+      : preferredSpacePath(id);
   const [ancestorsOpen, setAncestorsOpen] = useState(false);
   const [hiddenCount, setHiddenCount] = useState(0);
   const navRef = useRef<HTMLElement>(null);
@@ -198,7 +195,6 @@ export function SpaceReturnButton() {
   const location = useLocation();
   const canvasId = useCanvasStore((state) => state.canvasId);
   const workspaceId = useWorkspaceStore((state) => state.workspaceId);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const titles = useWorkspaceStore((state) => state.spaceTitles);
   const navigationState: unknown = location.state;
   const returnTo =
@@ -220,10 +216,7 @@ export function SpaceReturnButton() {
       className="text-fg-subtle enabled:hover:text-fg-default"
       tooltipWrapperClassName="inline-flex shrink-0"
       title={t('spaceHierarchy.backTo', {
-        name:
-          returnTo === worldId
-            ? t('world.title')
-            : titles[returnTo] || t('canvasList.untitled'),
+        name: titles[returnTo] || t('canvasList.untitled'),
       })}
       onClick={() => navigate(-1)}
     >

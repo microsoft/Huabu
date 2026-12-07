@@ -56,8 +56,6 @@ export const workspaceInfoSchema = z.object({
   path: z.string().nullable(),
   /** Persisted display label (defaults to the active path basename), or null. */
   name: z.string().nullable(),
-  /** Stable hidden World canvas identity, or null before configuration. */
-  worldCanvasId: z.string().min(1).nullable(),
   capabilities: workspaceCapabilitiesSchema,
 });
 export type WorkspaceInfo = z.infer<typeof workspaceInfoSchema>;
@@ -91,8 +89,7 @@ export const workspaceDescriptorSchema = z.object({
   role: workspaceRoleSchema.nullable().optional(),
   /**
    * How many Spaces the caller may open in this Workspace: every Space,
-   * nested ones included and the hidden World excluded, that
-   * `GET /api/canvas` would list there.
+   * nested ones included, that `GET /api/canvas` would list there.
    *
    * Sent by the list and get routes where Workspaces are SQL rows (local
    * SQLite or Postgres structured storage). Absent where Workspaces are Disk

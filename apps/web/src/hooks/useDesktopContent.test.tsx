@@ -65,8 +65,6 @@ const mocks = vi.hoisted(() => ({
   prepared: vi.fn<(listener: () => void) => () => void>(),
   navigate: vi.fn(),
   toast: vi.fn<typeof toast>(),
-  setWorldEnabled: vi.fn(),
-  setWorkspaceState: vi.fn(),
   setCanvasState: vi.fn(),
 }));
 
@@ -129,9 +127,7 @@ vi.mock('@/store/workspaceStore', () => ({
     {
       getState: () => ({
         workspaceName: 'Workspace',
-        setWorldEnabled: mocks.setWorldEnabled,
       }),
-      setState: mocks.setWorkspaceState,
       subscribe: () => () => {},
     },
   ),
@@ -495,60 +491,53 @@ describe('desktop save presentation', () => {
     }
   });
 
-  it('hydrates queued World preference notifications without echoing writes to main', async () => {
+  it('hydrates queued MiniMap preference notifications without echoing writes to main', async () => {
     await render();
-    mocks.setWorkspaceState.mockClear();
+    mocks.setCanvasState.mockClear();
     for (const value of ['true', 'false']) {
-      localStorage.setItem('huabu:world-enabled', value);
+      localStorage.setItem('huabu.minimapEnabled', value);
       window.dispatchEvent(
         new StorageEvent('storage', {
-          key: 'huabu:world-enabled',
+          key: 'huabu.minimapEnabled',
           newValue: value,
         }),
       );
     }
-    expect(mocks.setWorldEnabled).not.toHaveBeenCalled();
-    expect(mocks.setWorkspaceState.mock.calls).toEqual([
-      [{ worldEnabled: true }],
-      [{ worldEnabled: false }],
+    expect(mocks.setCanvasState.mock.calls).toEqual([
+      [{ minimapEnabled: true }],
+      [{ minimapEnabled: false }],
     ]);
   });
 
   it.each(['true', 'false'])(
-    'uses current World and MiniMap preferences instead of stale native event values (%s)',
+    'uses current MiniMap preference instead of stale native event values (%s)',
     async (current) => {
       mocks.context.role = 'home';
       await render();
-      mocks.setWorkspaceState.mockClear();
       mocks.setCanvasState.mockClear();
       const stale = current === 'true' ? 'false' : 'true';
-      for (const key of ['huabu:world-enabled', 'huabu.minimapEnabled']) {
-        localStorage.setItem(key, current);
-        window.dispatchEvent(
-          new StorageEvent('storage', { key, newValue: stale }),
-        );
-      }
-      expect(mocks.setWorkspaceState).toHaveBeenCalledExactlyOnceWith({
-        worldEnabled: current === 'true',
-      });
+      localStorage.setItem('huabu.minimapEnabled', current);
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'huabu.minimapEnabled',
+          newValue: stale,
+        }),
+      );
       expect(mocks.setCanvasState).toHaveBeenCalledExactlyOnceWith({
         minimapEnabled: current === 'true',
       });
-      expect(mocks.setWorldEnabled).not.toHaveBeenCalled();
     },
   );
 
   it('applies removed preferences as disabled despite a queued enabled event', async () => {
     await render();
-    mocks.setWorkspaceState.mockClear();
     mocks.setCanvasState.mockClear();
-    for (const key of ['huabu:world-enabled', 'huabu.minimapEnabled'])
-      window.dispatchEvent(
-        new StorageEvent('storage', { key, newValue: 'true' }),
-      );
-    expect(mocks.setWorkspaceState).toHaveBeenCalledExactlyOnceWith({
-      worldEnabled: false,
-    });
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'huabu.minimapEnabled',
+        newValue: 'true',
+      }),
+    );
     expect(mocks.setCanvasState).toHaveBeenCalledExactlyOnceWith({
       minimapEnabled: false,
     });

@@ -73,7 +73,6 @@ import {
   usePreviewWorkspaceStore,
   type PreviewWorkspaceState,
 } from '@/store/previewWorkspace/store';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import {
   clearPointerChatDropHover,
   dropNodesOnChatAtPoint,
@@ -207,7 +206,6 @@ export function PreviewWorkspace({
   );
   useConversationTitles(workspace);
   const canvasId = usePreviewWorkspaceStore((s) => s.canvasId);
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const nodeFocusRequest = usePreviewWorkspaceStore((s) => s.nodeFocusRequest);
   const chatOpenRequest = usePreviewWorkspaceStore((s) => s.chatOpenRequest);
@@ -452,15 +450,11 @@ export function PreviewWorkspace({
   };
   const openNewChildSpace = useCallback(() => {
     const canvas = useCanvasStore.getState();
-    if (
-      !canvasId ||
-      canvasId === worldCanvasId ||
-      !selectCanWriteCanvas(canvas)
-    ) {
+    if (!canvasId || !selectCanWriteCanvas(canvas)) {
       return;
     }
     requestCreateChildSpace(undefined, [], { autoPlace: true });
-  }, [canvasId, worldCanvasId]);
+  }, [canvasId]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorDragCleanupRef = useRef<(() => void) | null>(null);
@@ -719,10 +713,7 @@ export function PreviewWorkspace({
                 onNewAgent={canWrite ? () => openNewAgent(group.id) : undefined}
                 onNewNote={canWrite ? () => openNewNote(group.id) : undefined}
                 onNewChildSpace={
-                  isStudio &&
-                  canWrite &&
-                  Boolean(canvasId) &&
-                  canvasId !== worldCanvasId
+                  isStudio && canWrite && Boolean(canvasId)
                     ? openNewChildSpace
                     : undefined
                 }

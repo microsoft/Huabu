@@ -1,8 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { randomUUID } from 'node:crypto';
-
 import { withImmediateTransaction } from './database.js';
 import { insertSpaceRow, occupiedCollisionKeys, readSpaceRow } from './rows.js';
 import { sanitizeId } from '../../../../utils/fs.js';
@@ -133,71 +131,6 @@ export class SqliteSpaceRepository implements SpaceRepository {
       .map((row) => (row as { canvas_id: string }).canvas_id);
   }
 
-  async worldId(): Promise<string> {
-    const workspaceId = this.#workspace();
-    const database = this.#context.database();
-    const rows = database
-      .prepare(
-        `SELECT ${SPACE_COLUMNS}
-         FROM spaces
-         WHERE workspace_id = ? AND is_world = 1`,
-      )
-      .all(workspaceId);
-    if (rows.length !== 1) {
-      throw new Error(
-        rows.length === 0
-          ? 'SQLite namespace has no World Space'
-          : 'SQLite namespace has multiple World Spaces',
-      );
-    }
-    const world = decodeSpaceRow(rows[0]);
-    if (!world.isWorld) throw new Error('SQLite World Space is malformed');
-    return sanitizeId(world.record.canvasId, 'world canvasId');
-  }
-
-  async ensureWorld(): Promise<string> {
-    const workspaceId = this.#workspace();
-    const database = this.#context.database();
-    return withImmediateTransaction(database, () => {
-      const existing = database
-        .prepare(
-          `SELECT ${SPACE_COLUMNS}
-           FROM spaces
-           WHERE workspace_id = ? AND is_world = 1`,
-        )
-        .all(workspaceId);
-      if (existing.length > 1) {
-        throw new Error('SQLite namespace has multiple World Spaces');
-      }
-      if (existing.length === 1) {
-        const world = decodeSpaceRow(existing[0]);
-        if (!world.isWorld) throw new Error('SQLite World Space is malformed');
-        return sanitizeId(world.record.canvasId, 'world canvasId');
-      }
-
-      const canvasId = randomUUID();
-      const timestamp = this.#context.now();
-      if (!Number.isFinite(timestamp)) {
-        throw new TypeError('SQLite Space clock returned a non-finite value');
-      }
-      insertSpaceRow(
-        database,
-        workspaceId,
-        {
-          canvasId,
-          title: 'World',
-          version: 0,
-          state: { nodes: [], edges: [] },
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        },
-        '',
-        true,
-      );
-      return canvasId;
-    });
-  }
-
   async create(input: SpaceCreateInput): Promise<SpaceCreateResult> {
     const canvasId = sanitizeId(input.canvasId, 'canvasId');
     validateTitle(input.title);
@@ -237,27 +170,11 @@ export class SqliteSpaceRepository implements SpaceRepository {
   async beginDelete(input: SpaceDeleteInput): Promise<SpaceBeginDeleteResult> {
     const canvasId = sanitizeId(input.canvasId, 'canvasId');
     const workspaceId = this.#workspace();
-    const beforeAdmission = readSpaceRow(
-      this.#context.database(),
-      workspaceId,
-      canvasId,
-    );
-    if (beforeAdmission?.isWorld) {
-      return { ok: false, reason: 'world-forbidden' };
-    }
-
     const release = await this.#context.acquireDelete(canvasId);
     let sessionOwnsGate = false;
     try {
-      const afterAdmission = readSpaceRow(
-        this.#context.database(),
-        workspaceId,
-        canvasId,
-      );
-      if (afterAdmission?.isWorld) {
-        return { ok: false, reason: 'world-forbidden' };
-      }
-
+      this.#context.assertOpen();
+      readSpaceRow(this.#context.database(), workspaceId, canvasId);
       let state: 'open' | 'finishing' | 'closed' = 'open';
       const close = (): void => {
         if (state === 'closed') return;
@@ -275,9 +192,6 @@ export class SqliteSpaceRepository implements SpaceRepository {
             const database = this.#context.database();
             const result = withImmediateTransaction(database, () => {
               const current = readSpaceRow(database, workspaceId, canvasId);
-              if (current?.isWorld) {
-                throw new Error(`Refusing to delete World Space ${canvasId}`);
-              }
               if (current === null) {
                 return {
                   deleted: false,
@@ -286,7 +200,7 @@ export class SqliteSpaceRepository implements SpaceRepository {
               const deleted = Number(
                 database
                   .prepare(
-                    'DELETE FROM spaces WHERE workspace_id = ? AND canvas_id = ?',
+                    'DELETE FROM spaces WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0',
                   )
                   .run(workspaceId, canvasId).changes,
               );
@@ -330,9 +244,6 @@ export class SqliteSpaceRepository implements SpaceRepository {
     return withImmediateTransaction(database, () => {
       const current = readSpaceRow(database, workspaceId, canvasId);
       if (current === null) return { ok: false, reason: 'not-found' } as const;
-      if (current.isWorld) {
-        return { ok: false, reason: 'world-forbidden' } as const;
-      }
       if (current.record.title === input.title) {
         return { ok: true, record: current.record } as const;
       }
@@ -359,7 +270,7 @@ export class SqliteSpaceRepository implements SpaceRepository {
         .prepare(
           `UPDATE spaces
            SET title = ?, collision_key = ?
-           WHERE workspace_id = ? AND canvas_id = ?`,
+           WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
         )
         .run(input.title, collisionKey, workspaceId, canvasId);
       if (Number(result.changes) !== 1) {

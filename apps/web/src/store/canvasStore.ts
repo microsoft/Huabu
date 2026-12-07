@@ -121,7 +121,6 @@ import {
 import { pageLifecycle } from '@/utils/pageLifecycle';
 import {
   changedSpaceEntries,
-  isVisibleWorldNode,
   REQUEST_DELETE_SPACE,
 } from '@/utils/spaceHierarchy';
 
@@ -6305,23 +6304,6 @@ const useCanvasStore = create<RFState>()(
     },
 
     selectNodes: (ids, multiSelect = false) => {
-      const state = get();
-      const workspace = useWorkspaceStore.getState();
-      if (state.canvasId === workspace.worldCanvasId) {
-        const visible = new Set(
-          state.nodes
-            .filter((node) =>
-              isVisibleWorldNode(
-                node,
-                state.canvasId,
-                workspace.worldCanvasId,
-                workspace.spaceSummaries,
-              ),
-            )
-            .map((node) => node.id),
-        );
-        ids = ids.filter((id) => visible.has(id));
-      }
       get().dispatchUiIntent({
         type: 'SELECT_NODES',
         nodeIds: ids,

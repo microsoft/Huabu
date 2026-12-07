@@ -131,8 +131,5 @@ export function createCanvas(
  */
 export async function deleteCanvas(canvasId: string): Promise<boolean> {
   const result = await deleteSpace(canvasId);
-  if (!result.ok && result.reason === 'world-forbidden') {
-    throw new Error('World canvas cannot be deleted');
-  }
   return result.ok;
 }

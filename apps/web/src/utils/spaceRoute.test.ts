@@ -4,7 +4,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import {
   buildSpacePath,
@@ -39,11 +38,7 @@ describe('spaceRoute', () => {
     expect(resolveEffectiveSpaceView('canvas', true)).toBe('canvas');
   });
 
-  it('keeps World pinned to /canvas/:worldId regardless of preference or viewport', () => {
-    useWorkspaceStore.setState({ worldCanvasId: 'world-space' });
-    expect(resolvePreferredSpacePath('world-space', 'studio', true)).toBe(
-      '/canvas/world-space',
-    );
+  it('resolves preferred Space paths by preference and viewport', () => {
     expect(resolvePreferredSpacePath('space-1', 'studio', false)).toBe(
       '/studio/space-1',
     );

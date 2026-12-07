@@ -5,11 +5,10 @@
  * Product-level storage harness.
  *
  * Opens a **real** profile against a temporary Workspace through the
- * production lifecycle — prepared Workspace, opened connections,
- * `ensureWorld()` — rather than swapping in a stub. That distinction is the
- * whole point: a suite written against a stub proves that the application
- * talks to an interface, while this one proves that a *backend* serves the
- * product (proposal §12.8).
+ * production lifecycle — prepared Workspace and opened connections — rather
+ * than swapping in a stub. That distinction is the whole point: a suite
+ * written against a stub proves that the application talks to an interface,
+ * while this one proves that a *backend* serves the product (proposal §12.8).
  *
  * It exists so a product test is written once and run against every profile.
  * Phase 5 adds one entry to {@link PRODUCT_STORAGE_PROFILES} and the same
@@ -125,10 +124,10 @@ export interface MountedTestStorage {
  * Open `profile` against a fresh temporary Workspace.
  *
  * Goes through `setWorkspacePath` and {@link initStorage} rather than
- * reaching for the adapters, so a test exercises the same preparation,
- * connection, and World bootstrap a running Server does. A backend whose
- * startup is broken fails here, in the harness, instead of surfacing as a
- * confusing product failure later.
+ * reaching for the adapters, so a test exercises the same preparation and
+ * connection lifecycle a running Server does. A backend whose startup is
+ * broken fails here, in the harness, instead of surfacing as a confusing
+ * product failure later.
  */
 export async function mountTestWorkspace(
   profile: StorageProfile,
@@ -186,7 +185,6 @@ export async function mountTestWorkspace(
         ? await prepareAzureTestEnvironment()
         : null;
     storage = await initStorage(profile);
-    await storage.structured.spaces().ensureWorld();
   } catch (error) {
     await cleanup();
     throw error;
@@ -199,9 +197,7 @@ export async function mountTestWorkspace(
     async reopen(): Promise<Storage> {
       await closeStorage();
       if (profile.structured.kind === 'disk') setWorkspacePath(workspacePath);
-      const reopened = await initStorage(profile);
-      await reopened.structured.spaces().ensureWorld();
-      return reopened;
+      return await initStorage(profile);
     },
     close: cleanup,
   };

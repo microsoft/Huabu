@@ -1145,14 +1145,14 @@ describe('desktop Space Tab lifecycle', () => {
     );
     tabs.storageSnapshot(home.webContents as never, {
       'huabu.language': 'zh-CN',
-      'huabu:world-enabled': 'true',
+      'huabu.minimapEnabled': 'true',
     });
     expect(
       JSON.parse(readFileSync(join(directory, 'desktop-tabs.json'), 'utf8'))
         .preferences,
     ).toEqual({
       'huabu.language': 'zh-CN',
-      'huabu:world-enabled': 'true',
+      'huabu.minimapEnabled': 'true',
     });
     expect(shell.webContents.send).toHaveBeenCalledWith('tabs:preference', {
       key: 'huabu.language',
@@ -1165,6 +1165,41 @@ describe('desktop Space Tab lifecycle', () => {
         'huabu.language'
       ],
     ).toBeUndefined();
+  });
+
+  it('ignores retired World preference keys in persisted desktop-tabs.json and legacy storage', () => {
+    tabs.dispose();
+    writeFileSync(
+      join(directory, 'desktop-tabs.json'),
+      JSON.stringify({
+        preferences: {
+          'huabu.language': 'zh-CN',
+          'huabu:world-enabled': 'true',
+        },
+      }),
+    );
+    mocks.showErrorBox.mockClear();
+    tabs = makeTabs();
+    expect(mocks.showErrorBox).not.toHaveBeenCalled();
+    expect(tabs.getPreference('huabu.language')).toBe('zh-CN');
+    expect(tabs.getPreference('huabu:world-enabled' as never)).toBeNull();
+
+    const home = mocks.views.at(-1)!;
+    const snapshot = tabs.storageSnapshot(home.webContents as never, {
+      'huabu:world-enabled': 'true',
+      'huabu.minimapEnabled': 'false',
+    });
+    expect(snapshot).toEqual({
+      'huabu.language': 'zh-CN',
+      'huabu.minimapEnabled': 'false',
+    });
+    expect(
+      JSON.parse(readFileSync(join(directory, 'desktop-tabs.json'), 'utf8'))
+        .preferences,
+    ).toEqual({
+      'huabu.language': 'zh-CN',
+      'huabu.minimapEnabled': 'false',
+    });
   });
 
   it('migrates and restores the recent conversational Agent preference', () => {
@@ -1224,8 +1259,10 @@ describe('desktop Space Tab lifecycle', () => {
       'huabu-sketch-tools': '{}',
       'huabu-chat-preferences': '{}',
       'huabu.recentConversationAgentProfile.v1': 'huabu',
-      'huabu:world-enabled': 'true',
       'huabu.minimapEnabled': 'false',
+      'huabu.notifyTurnDone': 'true',
+      'huabu.notifyNeedsYou': 'true',
+      'huabu.showEdgeTags': 'true',
     };
     const home = mocks.views[0].webContents;
     tabs.storageSnapshot(home as never, preferences);

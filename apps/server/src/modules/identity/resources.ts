@@ -26,9 +26,9 @@ async function scopeOf(workspaceId: string): Promise<WorkspaceScope | null> {
 
 /**
  * Huabu storage as the identity provider sees it. A Space is found in the
- * Workspace its grant names, World included, whichever Workspace the caller is
- * in. A child Space sits under its parent Space, so whoever may use a Space
- * may use the Spaces inside it.
+ * Workspace its grant names, whichever Workspace the caller is in. A child
+ * Space sits under its parent Space, so whoever may use a Space may use the
+ * Spaces inside it.
  */
 export const storageResourceDirectory: ResourceDirectory = {
   async workspaceExists(workspaceId) {

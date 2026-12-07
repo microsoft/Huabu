@@ -23,7 +23,6 @@ vi.mock('../../../workspace.js', () => ({
 }));
 
 import { refreshCanvasDirIndex } from './canvas-dirs.js';
-import { WORLD_CANVAS_DIR_NAME } from './layout.js';
 import { resetStorageCache } from './legacy/canvas-store-cache.js';
 import { DiskSpaceRepository } from './space-repository.js';
 import { DiskStructuredStore } from './structured-store.js';
@@ -33,16 +32,8 @@ import { describeSpaceRepositoryContract } from '../../ports/contracts/space-rep
 
 import type { CanvasFile } from '../../../canvas/persistence-types.js';
 
-const WORLD_ID = 'world-id';
 const roots: string[] = [];
 
-/**
- * Activate an empty Workspace.
- *
- * Deliberately does not go through `setWorkspacePath`, which prepares a World
- * on disk: several cases below assert behavior for a namespace whose World is
- * missing or malformed, so World creation has to stay explicit.
- */
 function makeWorkspace(prefix: string): string {
   const root = mkdtempSync(path.join(tmpdir(), prefix));
   roots.push(root);
@@ -74,11 +65,6 @@ function record(
   };
 }
 
-function seedWorld(root: string, canvasId = WORLD_ID): void {
-  writeRecord(root, WORLD_CANVAS_DIR_NAME, record(canvasId, 'World'));
-  refreshCanvasDirIndex();
-}
-
 function seedSpace(
   root: string,
   canvasId: string,
@@ -100,8 +86,7 @@ afterEach(() => {
 });
 
 describeSpaceRepositoryContract('Disk', () => {
-  const root = makeWorkspace('huabu-space-repository-contract-');
-  seedWorld(root);
+  makeWorkspace('huabu-space-repository-contract-');
   const store = new DiskStructuredStore();
   return {
     repository: store.spaces(),
@@ -116,24 +101,11 @@ describeSpaceRepositoryContract('Disk', () => {
           content: 'body',
         },
       }),
-    worldCanvasId: WORLD_ID,
-    // A Disk namespace is a Workspace directory, so an unmounted one is a
-    // fresh temp root with no `.world`. Activating it invalidates the store
-    // above, which is exactly the licence the harness member documents.
-    openEmptyNamespace: () => {
-      makeWorkspace('huabu-space-repository-contract-empty-');
-      const empty = new DiskStructuredStore();
-      return {
-        repository: empty.spaces(),
-        read: (canvasId: string) => empty.space(canvasId).read(),
-      };
-    },
   };
 });
 
 describeSpaceExtensionContract('Disk', () => {
-  const root = makeWorkspace('huabu-space-extension-contract-');
-  seedWorld(root);
+  makeWorkspace('huabu-space-extension-contract-');
   const store = new DiskStructuredStore();
   return {
     repository: store.spaces(),
@@ -156,7 +128,6 @@ describeSpaceExtensionContract('Disk', () => {
 describe('DiskSpaceRepository membership', () => {
   it('refreshes external additions, deletions, and directory renames', async () => {
     const root = makeWorkspace('huabu-space-membership-refresh-');
-    seedWorld(root);
     seedSpace(root, 'canvas-a', 'Alpha');
     const spaces = new DiskSpaceRepository();
 
@@ -181,7 +152,6 @@ describe('DiskSpaceRepository membership', () => {
 
   it('coerces malformed summary fields without mutating the record', async () => {
     const root = makeWorkspace('huabu-space-membership-coercion-');
-    seedWorld(root);
     const malformed = {
       canvasId: 'canvas-a',
       title: 42,
@@ -209,7 +179,6 @@ describe('DiskSpaceRepository membership', () => {
 
   it('uses a Finder-renamed directory as display title without write-back', async () => {
     const root = makeWorkspace('huabu-space-membership-finder-');
-    seedWorld(root);
     seedSpace(root, 'canvas-a', 'Alpha');
     renameSync(path.join(root, 'Alpha'), path.join(root, 'Renamed'));
     const file = path.join(root, 'Renamed', 'space.json');
@@ -225,7 +194,6 @@ describe('DiskSpaceRepository membership', () => {
 
   it('skips directories without a Space record and rejects malformed records', async () => {
     const root = makeWorkspace('huabu-space-membership-malformed-');
-    seedWorld(root);
     mkdirSync(path.join(root, 'unrelated'));
     const spaces = new DiskSpaceRepository();
     await expect(spaces.list()).resolves.toEqual([]);
@@ -243,7 +211,6 @@ describe('DiskSpaceRepository membership', () => {
     ['a record without canvasId', '{}'],
   ])('rejects %s', async (_label, contents) => {
     const root = makeWorkspace('huabu-space-membership-invalid-');
-    seedWorld(root);
     const target = path.join(root, 'invalid');
     mkdirSync(target);
     writeFileSync(path.join(target, 'space.json'), contents, 'utf8');
@@ -253,40 +220,52 @@ describe('DiskSpaceRepository membership', () => {
     );
   });
 
-  it('rejects a missing or malformed World', async () => {
-    const root = makeWorkspace('huabu-space-membership-world-');
-    const spaces = new DiskSpaceRepository();
-    await expect(spaces.list()).resolves.toEqual([]);
-    await expect(spaces.worldId()).rejects.toThrow(/no World canvas/i);
+  it('ignores legacy .world directories without reading or deleting them', async () => {
+    const root = makeWorkspace('huabu-space-membership-legacy-world-');
+    const store = new DiskStructuredStore();
+    const spaces = store.spaces();
+    writeRecord(root, '.world', record('legacy-world-id', 'World'));
+    refreshCanvasDirIndex();
 
-    mkdirSync(path.join(root, WORLD_CANVAS_DIR_NAME));
-    writeFileSync(
-      path.join(root, WORLD_CANVAS_DIR_NAME, 'space.json'),
-      '{broken',
-      'utf8',
-    );
-    await expect(spaces.list()).rejects.toBeInstanceOf(SyntaxError);
-    await expect(spaces.worldId()).rejects.toBeInstanceOf(SyntaxError);
+    await expect(spaces.list()).resolves.toEqual([]);
+    await expect(spaces.listIds()).resolves.toEqual([]);
+    await expect(store.space('legacy-world-id').read()).resolves.toBeNull();
+    await expect(
+      spaces.rename({ canvasId: 'legacy-world-id', title: 'Renamed' }),
+    ).resolves.toEqual({ ok: false, reason: 'not-found' });
+    const del = await spaces.beginDelete({ canvasId: 'legacy-world-id' });
+    if (!del.ok) throw new Error('Expected session');
+    await expect(del.session.finish()).resolves.toEqual({
+      ok: false,
+      reason: 'not-found',
+    });
+    expect(existsSync(path.join(root, '.world', 'space.json'))).toBe(true);
+
+    // Even a corrupt legacy `.world/space.json` is skipped as a hidden dot-folder.
+    writeFileSync(path.join(root, '.world', 'space.json'), '{broken', 'utf8');
+    refreshCanvasDirIndex();
+    await expect(spaces.list()).resolves.toEqual([]);
   });
 
   it('rejects a retained handle after the active Workspace changes', async () => {
     const firstRoot = makeWorkspace('huabu-space-membership-stale-a-');
-    seedWorld(firstRoot, 'world-a');
+    seedSpace(firstRoot, 'space-a', 'Space A');
     const held = new DiskSpaceRepository();
-    await expect(held.worldId()).resolves.toBe('world-a');
+    await expect(held.listIds()).resolves.toEqual(['space-a']);
 
     const secondRoot = makeWorkspace('huabu-space-membership-stale-b-');
-    seedWorld(secondRoot, 'world-b');
+    seedSpace(secondRoot, 'space-b', 'Space B');
     await expect(held.list()).rejects.toThrow(/inactive workspace/i);
-    await expect(held.worldId()).rejects.toThrow(/inactive workspace/i);
-    await expect(new DiskSpaceRepository().worldId()).resolves.toBe('world-b');
+    await expect(held.listIds()).rejects.toThrow(/inactive workspace/i);
+    await expect(new DiskSpaceRepository().listIds()).resolves.toEqual([
+      'space-b',
+    ]);
   });
 });
 
 describe('DiskSpaceRepository lifecycle', () => {
   it('persists the de-duplicated title and reports explicit delete outcomes', async () => {
-    const root = makeWorkspace('huabu-space-lifecycle-titles-');
-    seedWorld(root);
+    makeWorkspace('huabu-space-lifecycle-titles-');
     const spaces = new DiskSpaceRepository(() => 1);
     const first = await spaces.create({
       canvasId: 'canvas-a',
@@ -321,7 +300,6 @@ describe('DiskSpaceRepository lifecycle', () => {
 
   it('refreshes membership before allocating around an externally imported Space', async () => {
     const root = makeWorkspace('huabu-space-lifecycle-imported-');
-    seedWorld(root);
     const spaces = new DiskSpaceRepository(() => 1);
     await spaces.create({ canvasId: 'warm-index', title: 'Warm index' });
     const importedRoot = path.join(root, 'Taken');
@@ -355,8 +333,7 @@ describe('DiskSpaceRepository lifecycle', () => {
   });
 
   it('keeps an allocated null title consistent in the record and the listing', async () => {
-    const root = makeWorkspace('huabu-space-lifecycle-null-title-');
-    seedWorld(root);
+    makeWorkspace('huabu-space-lifecycle-null-title-');
     const spaces = new DiskSpaceRepository(() => 1);
     await spaces.create({
       canvasId: 'physical-name-owner',

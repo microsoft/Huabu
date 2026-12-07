@@ -654,7 +654,6 @@ describe('GET /api/canvas', () => {
     const list = vi.fn().mockResolvedValue(source);
     const spaces = vi.fn(() => ({
       list,
-      worldId: vi.fn(),
     }));
     vi.mocked(getStructuredStore).mockImplementationOnce(
       () => ({ spaces }) as unknown as ReturnType<typeof getStructuredStore>,

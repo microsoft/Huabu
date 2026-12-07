@@ -25,10 +25,6 @@ import {
   requireDesktopTabSuccess,
 } from '../hooks/useElectron';
 import { i18n } from '../i18n';
-import {
-  readApplicationPreference,
-  writeApplicationPreference,
-} from '../utils/desktopStorage';
 
 import type { CanvasSummary } from '@huabu/shared';
 
@@ -38,8 +34,6 @@ type SpaceSummary = Partial<
     'nodeCount' | 'updatedAt' | 'parentSpaceId' | 'parentEntryNodeId'
   >
 >;
-
-const WORLD_ENABLED_KEY = 'huabu:world-enabled';
 
 let workspaceInitInFlight: Promise<boolean> | null = null;
 let spaceTitlesInFlight: {
@@ -70,10 +64,6 @@ interface WorkspaceState {
   workspaceId: string | null;
   /** Display label (basename of the active workspace), or null. */
   workspaceName: string | null;
-  /** Stable hidden World canvas identity, or null before configuration. */
-  worldCanvasId: string | null;
-  /** Whether World is exposed as the workspace landing page. */
-  worldEnabled: boolean;
   /** Derived ordinary Space titles used by Space Shortcut rendering. */
   spaceTitles: Record<string, string | null>;
   spaceSummaries: Record<string, SpaceSummary | undefined>;
@@ -140,7 +130,6 @@ interface WorkspaceState {
    * the next list fetch lands).
    */
   setCanvasCount: (count: number | null) => void;
-  setWorldEnabled: (enabled: boolean) => void;
   refreshSpaceTitles: (changedCanvasIds?: readonly string[]) => Promise<void>;
   setSpaceTitle: (canvasId: string, title: string | null) => void;
 }
@@ -153,7 +142,6 @@ function fromInfo(info: WorkspaceInfo): Partial<WorkspaceState> {
     workspaceId: info.workspaceId,
     workspacePath: info.path,
     workspaceName: info.name,
-    worldCanvasId: info.worldCanvasId,
     ...resetSpaceTitles(),
     isReady: info.configured,
   };
@@ -255,7 +243,6 @@ async function changeWorkspace(
     workspaceId: null,
     workspacePath: null,
     workspaceName: null,
-    worldCanvasId: null,
     isReady: false,
     isSyncing: true,
     error: null,
@@ -315,8 +302,6 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   workspacePath: null,
   workspaceId: null,
   workspaceName: null,
-  worldCanvasId: null,
-  worldEnabled: readApplicationPreference(WORLD_ENABLED_KEY) === 'true',
   spaceTitles: {},
   spaceSummaries: {},
   spaceTitlesStatus: 'idle',
@@ -327,10 +312,6 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   error: null,
   canvasCount: null,
 
-  setWorldEnabled: (worldEnabled) => {
-    writeApplicationPreference(WORLD_ENABLED_KEY, String(worldEnabled));
-    set({ worldEnabled });
-  },
   refreshSpaceTitles: (changedCanvasIds = []) => {
     const { workspaceId, workspacePath, isReady, isSyncing } = get();
     if (!isReady || isSyncing) return Promise.resolve();

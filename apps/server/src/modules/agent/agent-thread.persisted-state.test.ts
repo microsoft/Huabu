@@ -40,7 +40,7 @@ import { agenetes } from './agenetes/drivers.js';
 import { createChatSubmission } from './agenetes/handle.js';
 import { buildHuabuPiWorkloadSpec } from './agenetes/pi-driver.js';
 import { AgentThreadService } from './agent-thread.service.js';
-import { createSpace, getStructuredStore, space } from '../storage/index.js';
+import { createSpace, space } from '../storage/index.js';
 import {
   mountTestWorkspace,
   type MountedTestStorage,
@@ -247,34 +247,29 @@ describe('AgentThreadService persisted binding recovery', () => {
     },
   );
 
-  it.each(['world', 'unnamed'] as const)(
-    'includes the %s namespace in wildcard acceptance reconciliation',
-    async (kind) => {
-      const target = await open();
-      try {
-        const canvasId =
-          kind === 'world' ? await getStructuredStore().spaces().worldId() : '';
-        await conversationEventLogStore.appendTurnStart(
-          canvasAcpNamespace(canvasId),
+  it('includes the unnamed namespace in wildcard acceptance reconciliation', async () => {
+    const target = await open();
+    try {
+      await conversationEventLogStore.appendTurnStart(
+        canvasAcpNamespace(''),
+        target.threadId,
+        createChatSubmission({ ...ENVELOPE, requestId: 'request-accepted' }),
+      );
+      const service = new AgentThreadService();
+      await expect(
+        service.stopAndWait(
           target.threadId,
-          createChatSubmission({ ...ENVELOPE, requestId: 'request-accepted' }),
-        );
-        const service = new AgentThreadService();
-        await expect(
-          service.stopAndWait(
-            target.threadId,
-            target.canvasId,
-            'request-accepted',
-          ),
-        ).resolves.toMatchObject({ request: { accepted: false } });
-        await expect(
-          service.stopAndWait(target.threadId, undefined, 'request-accepted'),
-        ).resolves.toMatchObject({ request: { accepted: true } });
-      } finally {
-        await close();
-      }
-    },
-  );
+          target.canvasId,
+          'request-accepted',
+        ),
+      ).resolves.toMatchObject({ request: { accepted: false } });
+      await expect(
+        service.stopAndWait(target.threadId, undefined, 'request-accepted'),
+      ).resolves.toMatchObject({ request: { accepted: true } });
+    } finally {
+      await close();
+    }
+  });
 
   it('rejects wildcard reconciliation when scoped history cannot be read', async () => {
     const target = await open();

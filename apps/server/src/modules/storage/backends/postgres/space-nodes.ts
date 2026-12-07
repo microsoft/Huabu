@@ -70,7 +70,7 @@ export async function putPostgresNodeInTransaction(
   // position that a write still to commit falls behind.
   const present = await database.get(
     `SELECT 1 AS present FROM spaces
-       WHERE workspace_id = ? AND canvas_id = ?
+       WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0
        FOR UPDATE`,
     workspaceId,
     canvasId,
@@ -127,7 +127,7 @@ export async function putPostgresNodeInTransaction(
   const revision = randomUUID();
   const counter = await database.get(
     `UPDATE spaces SET node_change_seq = node_change_seq + 1
-       WHERE workspace_id = ? AND canvas_id = ?
+       WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0
        RETURNING node_change_seq`,
     workspaceId,
     canvasId,
@@ -307,7 +307,7 @@ export class PostgresSpaceNodes implements SpaceNodes {
     const row = await this.#context.database().get(
       `SELECT node_change_seq, created_at
          FROM spaces
-         WHERE workspace_id = ? AND canvas_id = ?`,
+         WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
       workspaceId,
       this.canvasId,
     );

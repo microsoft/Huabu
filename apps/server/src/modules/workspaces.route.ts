@@ -303,8 +303,7 @@ async function spaceCountIn(
   if (materializesWorkspaces()) return undefined;
   try {
     // A row-backed Workspace has no folder, so its scope is only its identity.
-    // Not `openWorkspace`, which may write its World on first use: listing
-    // must not change anything.
+    // Listing must remain read-only and never mutate workspace state.
     return await runInWorkspace({ handle: workspace, path: null }, async () => {
       // Ids only: counting must not read every Space's contents.
       const ids = await getStructuredStore().spaces().listIds();

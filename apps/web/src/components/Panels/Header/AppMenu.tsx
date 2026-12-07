@@ -3,7 +3,7 @@
 
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 
 import { signOut } from '../../../api/identity';
 import { openUserHandbook } from '../../../config/handbook';
@@ -78,7 +78,6 @@ export const AppMenu: React.FC<AppMenuProps> = ({
 }) => {
   const { t } = useTranslation();
   const location = useLocation();
-  const navigate = useNavigate();
   const [isOpen, setIsOpen] = useState(false);
   const showCanvasListLink = location.pathname !== '/spaces';
 
@@ -90,10 +89,6 @@ export const AppMenu: React.FC<AppMenuProps> = ({
     (s) => s.capabilities?.namedWorkspaces === true,
   );
   const identity = useIdentityStore((s) => s.identity);
-  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
-  const worldEnabled = useWorkspaceStore((s) => s.worldEnabled);
-  const onWorld =
-    worldCanvasId !== null && location.pathname === `/canvas/${worldCanvasId}`;
   const { create, openImportDialog, fileInputRef, onFileChange } =
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
@@ -184,13 +179,6 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </Button>
         }
       >
-        {worldEnabled && worldCanvasId && !onWorld && (
-          <DropdownMenuItem
-            onClick={runAndClose(() => navigate(`/canvas/${worldCanvasId}`))}
-          >
-            {t('world.openWorld')}
-          </DropdownMenuItem>
-        )}
         {showCanvasListLink && (
           <>
             <DropdownMenuLink to="/spaces" onClick={() => setIsOpen(false)}>

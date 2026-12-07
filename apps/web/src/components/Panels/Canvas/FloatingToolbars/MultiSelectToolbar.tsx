@@ -27,7 +27,6 @@ import { CollectIntoSpaceButton } from '@/components/Space/CollectIntoSpaceButto
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { translateColorOptions } from '@/i18n/colors';
 import useCanvasStore from '@/store/canvasStore';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { resolveGeometryEdit } from '@/utils/node/geometry';
 import { TEXT_NODE_DEFAULT_FONT_SIZE } from '@/utils/node/nodeFontConfig';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
@@ -56,8 +55,6 @@ interface GeometryToolbarItem {
  * multi-selection bounding box when two or more nodes are selected.
  */
 export const MultiSelectToolbar = () => {
-  const canvasId = useCanvasStore((state) => state.canvasId);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const { t } = useTranslation();
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
@@ -354,7 +351,7 @@ export const MultiSelectToolbar = () => {
         />
       )}
 
-      {selectedNodes.length > 1 && canvasId !== worldId && (
+      {selectedNodes.length > 1 && (
         <>
           <FloatingToolbar.Divider />
           <CollectIntoSpaceButton />

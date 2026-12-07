@@ -125,16 +125,12 @@ forEachProductProfile((profile: StorageProfile, label: string) => {
       mounted = null;
     });
 
-    it('bootstraps a World that ordinary listings exclude', async () => {
+    it('lists no Spaces in a freshly mounted Workspace', async () => {
       const m = await open();
       const spaces = m.storage.structured.spaces();
 
-      // The mount already ensured it — a Workspace with no World has no
-      // Portal target, so this is not something the product does later.
-      const worldId = await spaces.worldId();
-      expect(worldId).toEqual(expect.any(String));
       await expect(spaces.list()).resolves.toEqual([]);
-      await expect(spaces.ensureWorld()).resolves.toBe(worldId);
+      await expect(spaces.listIds()).resolves.toEqual([]);
     });
 
     it('creates a Space and reads back the record it was promised', async () => {
@@ -454,15 +450,11 @@ forEachProductProfile((profile: StorageProfile, label: string) => {
       ]);
       const record = await before.read();
       const nodes = await before.nodes.list();
-      const worldId = await m.storage.structured.spaces().worldId();
 
       // The restart is the point. Everything above is in whatever the backend
       // calls durable; nothing about this case says which.
       const storage = await m.reopen();
 
-      await expect(storage.structured.spaces().worldId()).resolves.toBe(
-        worldId,
-      );
       const after = storage.space(canvasId);
       await expect(after.read()).resolves.toEqual(record);
       // Revisions are opaque tokens, so the records are compared rather than
@@ -479,18 +471,6 @@ forEachProductProfile((profile: StorageProfile, label: string) => {
       await expect(after.events.read()).resolves.toEqual([
         { payload: { action: 'node_created', nodes: [] }, ts: 7 },
       ]);
-    });
-
-    it('refuses to delete the World', async () => {
-      const m = await open();
-      const spaces = m.storage.structured.spaces();
-      const worldId = await spaces.worldId();
-
-      await expect(deleteSpace(worldId)).resolves.toEqual({
-        ok: false,
-        reason: 'world-forbidden',
-      });
-      await expect(spaces.worldId()).resolves.toBe(worldId);
     });
   });
 });

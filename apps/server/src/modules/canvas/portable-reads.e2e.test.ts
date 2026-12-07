@@ -252,7 +252,6 @@ function ndjson(payload: string): Record<string, unknown>[] {
 
 beforeEach(async () => {
   workspacePath = freshWorkspace();
-  await getStructuredStore().spaces().ensureWorld();
   app = await buildApp();
 });
 
@@ -549,20 +548,13 @@ describe('GET /canvas/:canvasId/preview-scene', () => {
     expect(response.json().message).toContain('malformed');
   });
 
-  it('answers 404 for an absent Space and for the World Space', async () => {
-    const worldId = await getStructuredStore().spaces().worldId();
-
+  it('answers 404 for an absent Space', async () => {
     const absent = await app.inject({
       method: 'GET',
       url: '/canvas/canvas-absent/preview-scene',
     });
-    const world = await app.inject({
-      method: 'GET',
-      url: `/canvas/${worldId}/preview-scene`,
-    });
 
     expect(absent.statusCode).toBe(404);
-    expect(world.statusCode).toBe(404);
   });
 });
 
@@ -613,10 +605,9 @@ describe('two directories claiming one Space', () => {
 // ─── 5. Retired references route ──────────────────────────────────────────
 
 describe('retired GET /canvas/:canvasId/references', () => {
-  it('is absent for World and ordinary Spaces', async () => {
+  it('is absent for ordinary Spaces', async () => {
     await seedSpace('canvas-ordinary', 'Ordinary', []);
-    const worldId = await getStructuredStore().spaces().worldId();
-    for (const canvasId of [worldId, 'canvas-ordinary']) {
+    for (const canvasId of ['canvas-absent', 'canvas-ordinary']) {
       const response = await app.inject({
         method: 'GET',
         url: `/canvas/${canvasId}/references`,
@@ -1226,7 +1217,6 @@ describe('a handle bound to one Workspace', () => {
     try {
       setWorkspacePath(second);
       resetStorageCache();
-      await getStructuredStore().spaces().ensureWorld();
 
       expect(await space('canvas-bound-2').read()).toBeNull();
       expect(await getStructuredStore().spaces().list()).toEqual([]);

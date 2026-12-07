@@ -71,7 +71,6 @@ export function canRenameSpacePreviewNode(
     !workspace.isReady ||
     workspace.isSyncing ||
     !Object.hasOwn(workspace.spaceTitles, targetId) ||
-    targetId === workspace.worldCanvasId ||
     Boolean(node.data.locked)
   ) {
     return false;

@@ -126,7 +126,6 @@ describe('Space card activity', () => {
       tmp = mkdtempSync(join(tmpdir(), 'huabu-active-agents-'));
       setWorkspacePath(tmp);
       resetStorageCache();
-      await getStructuredStore().spaces().ensureWorld();
       restricted = false;
       writableSpaces = new Set();
 

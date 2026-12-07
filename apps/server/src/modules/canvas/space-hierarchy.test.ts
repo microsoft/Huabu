@@ -14,6 +14,7 @@ import { invertDelta } from '@huabu/shared/canvas-engine';
 import { applyDeltasOnServer, executeOnServer } from './canvas-executor.js';
 import * as canvasExecutor from './canvas-executor.js';
 import * as canvasSync from './canvas-sync.js';
+import { assertChildSpaceEntriesAllowed } from './canvas-write-policy.js';
 import canvasRoutes from './canvas.route.js';
 import {
   createChildSpace,
@@ -23,7 +24,6 @@ import {
 } from './space-hierarchy.js';
 import { registerSpaceHierarchyRoutes } from './space-hierarchy.route.js';
 import { moveCanvasSelection } from './space-move.service.js';
-import { assertChildSpaceEntriesAllowed } from './world-preview-policy.js';
 import { acquireAgentTurn } from '../agent/turn-lease.js';
 import { setRequestIdentity } from '../identity/request.js';
 import * as storage from '../storage/index.js';
@@ -802,10 +802,11 @@ describe('Space ownership', () => {
         expectedParentSpaceId: 'other',
       }),
     ).rejects.toMatchObject({ code: 'SPACE_PARENT_MISSING' });
-    const world = await storage.getStructuredStore().spaces().worldId();
-    await expect(createChildSpace(world, 'Forbidden')).rejects.toMatchObject({
-      code: 'SPACE_PARENT_MISSING',
-    });
+    await expect(createChildSpace('absent', 'Forbidden')).rejects.toMatchObject(
+      {
+        code: 'SPACE_PARENT_MISSING',
+      },
+    );
   });
 
   it('protects formal entries but allows deleting a copied shortcut', async () => {
@@ -948,7 +949,7 @@ describe('Space ownership', () => {
       .spyOn(storage, 'deleteSpaceFromValidatedTreeAlreadyLocked')
       .mockResolvedValue({
         ok: false,
-        reason: 'world-forbidden',
+        reason: 'not-found',
       });
     await expect(
       deleteSpaceTree('root', deletionPreview(await list(), 'root').token),
