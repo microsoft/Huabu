@@ -156,10 +156,10 @@ describe('ThreadChatInput', () => {
     ).toBe('2');
     expect(container.textContent).not.toContain('chat.queueMemoryOnly');
     const row = container.querySelector('li');
-    const status = container.querySelector('section > [role="status"]');
-    expect(status?.textContent).toBe('chat.queuePending');
-    expect(status?.nextElementSibling?.tagName).toBe('OL');
-    expect(row?.querySelector('[role="status"]')).toBeNull();
+    // Each queued message carries its own status line above it.
+    expect(row?.querySelector('[role="status"]')?.textContent).toBe(
+      'chat.queuePending',
+    );
     expect(container.textContent).not.toContain('chat.queueCount');
     const queue = container.querySelector('section');
     const changes = container.querySelector('[data-change-review]');
@@ -169,9 +169,10 @@ describe('ThreadChatInput', () => {
     expect(
       useChatStore.getState().threadsById[session.threadId].messages,
     ).toEqual([]);
-    const remove = container.querySelector<HTMLButtonElement>(
-      '[aria-label="chat.removeFromQueue"]',
-    );
+    const removeButton = () =>
+      container?.querySelector<HTMLButtonElement>(
+        '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      );
     for (const [turnStatus, label] of [
       ['sending', 'chat.queueSending'],
       ['pending', 'chat.queuePending'],
@@ -180,15 +181,10 @@ describe('ThreadChatInput', () => {
         chat.setQueuedTurnStatus(session.threadId, 'queued-1', turnStatus),
       );
       const itemStatus = row?.querySelector('[role="status"]');
-      if (turnStatus === 'pending') {
-        expect(itemStatus).toBeNull();
-      } else {
-        expect(itemStatus?.textContent).toBe(label);
-        expect(itemStatus?.nextElementSibling?.contains(message ?? null)).toBe(
-          true,
-        );
-      }
-      expect(remove?.disabled).toBe(turnStatus !== 'pending');
+      expect(itemStatus?.textContent).toBe(label);
+      // The status line sits above the message; actions only while it waits.
+      expect(itemStatus?.closest('li')?.contains(message ?? null)).toBe(true);
+      expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
     // Once the turn being sent is in the conversation it is not listed twice.
     act(() => {

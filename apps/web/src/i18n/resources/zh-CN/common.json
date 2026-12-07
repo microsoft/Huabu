@@ -1426,6 +1426,7 @@
     "attachmentContent": "内容：",
     "stopGenerating": "停止生成",
     "stop": "停止",
+    "stopFailed": "没能停止，这一轮仍在运行。",
     "sendMessage": "发送消息",
     "addToQueue": "加入队列",
     "addToQueueHint": "加入队列（Enter）· 立即插入（⌘/Ctrl+Enter）",
