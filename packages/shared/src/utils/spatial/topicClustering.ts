@@ -70,14 +70,16 @@ export interface TopicClusteringResult {
   /** Working and instruction topic clusters containing related nodes. */
   clusters: TopicCluster[];
   /**
-   * Top-level working items ordered by activity priority -> `lastActivityAt` -> z-order:
-   * all non-instruction working clusters mixed with promoted standalone Agents
-   * (standalone `question` nodes that are active, unviewed, or sort-latched).
+   * Top-level working items ordered as a 3-tier notification / MRU queue
+   * (sort priority -> sort recency -> z-order):
+   * - Tier 1: items needing attention or actively running (`approval > error > unread > running`)
+   * - Tier 2: viewed/completed clusters and standalone Agents with activity/view recency (`sortActivityAt > 0`)
+   * - Tier 3: static working clusters without Agent activity (`sortActivityAt === 0`)
    */
   workingItems: TopicWorkingItem[];
   /** Static Prompt and Skill instruction Frame clusters (`isInstruction: true`). */
   instructionClusters: TopicCluster[];
-  /** Idle/viewed standalone Question/Agent nodes remaining in the fallback group. */
+  /** Static standalone Question nodes with neither attention status nor activity/view history. */
   idleStandaloneAgentIds: string[];
   /** All isolated Question/Agent nodes not connected to any other node or Frame. */
   standaloneAgentIds: string[];
@@ -99,6 +101,14 @@ export interface ComputeTopicClustersOptions {
   sortStatusOverrides?:
     | ReadonlyMap<string, TopicAttentionStatus>
     | Readonly<Record<string, TopicAttentionStatus>>;
+  /**
+   * Optional per-node sort-recency overrides (epoch ms) used to order recently
+   * viewed items in the MRU tier or latch pre-open sort recency while a tab is
+   * active, without mutating canonical `lastActivityAt` turn timestamps.
+   */
+  sortActivityOverrides?:
+    | ReadonlyMap<string, number>
+    | Readonly<Record<string, number>>;
 }
 
 function normalizedLabel(label: unknown): string {
@@ -129,9 +139,29 @@ function lookupStatusOverride(
   overrides: ComputeTopicClustersOptions['sortStatusOverrides'],
   nodeId: string,
 ): TopicAttentionStatus | undefined {
-  if (!overrides) return undefined;
-  if (overrides instanceof Map) return overrides.get(nodeId);
+  if (!overrides) {
+    return undefined;
+  }
+  if (overrides instanceof Map) {
+    return overrides.get(nodeId);
+  }
   return (overrides as Readonly<Record<string, TopicAttentionStatus>>)[nodeId];
+}
+
+function lookupActivityOverride(
+  overrides: ComputeTopicClustersOptions['sortActivityOverrides'],
+  nodeId: string,
+): number | undefined {
+  if (!overrides) {
+    return undefined;
+  }
+  const raw =
+    overrides instanceof Map
+      ? overrides.get(nodeId)
+      : (overrides as Readonly<Record<string, number>>)[nodeId];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0
+    ? raw
+    : undefined;
 }
 
 /**
@@ -326,6 +356,7 @@ export function computeTopicClusters(
   const liveAttentionById = new Map<string, TopicAttentionStatus>();
   const sortPriorityById = new Map<string, number>();
   const activityAtById = new Map<string, number>();
+  const sortActivityAtById = new Map<string, number>();
 
   for (const node of candidateNodes) {
     const liveStatus: TopicAttentionStatus =
@@ -342,7 +373,13 @@ export function computeTopicClusters(
       override ? TOPIC_ATTENTION_PRIORITY[override] : 0,
     );
     sortPriorityById.set(node.id, effectivePriority);
-    activityAtById.set(node.id, getNodeLastActivityAt(node.data));
+    const rawActivityAt = getNodeLastActivityAt(node.data);
+    activityAtById.set(node.id, rawActivityAt);
+    const activityOverride = lookupActivityOverride(
+      options?.sortActivityOverrides,
+      node.id,
+    );
+    sortActivityAtById.set(node.id, activityOverride ?? rawActivityAt);
   }
 
   const byAgentActivityDesc = (
@@ -351,10 +388,14 @@ export function computeTopicClusters(
   ): number => {
     const prioDiff =
       (sortPriorityById.get(b.id) ?? 0) - (sortPriorityById.get(a.id) ?? 0);
-    if (prioDiff !== 0) return prioDiff;
+    if (prioDiff !== 0) {
+      return prioDiff;
+    }
     const actDiff =
-      (activityAtById.get(b.id) ?? 0) - (activityAtById.get(a.id) ?? 0);
-    if (actDiff !== 0) return actDiff;
+      (sortActivityAtById.get(b.id) ?? 0) - (sortActivityAtById.get(a.id) ?? 0);
+    if (actDiff !== 0) {
+      return actDiff;
+    }
     return byDegreeThenZOrder(a, b);
   };
 
@@ -364,16 +405,21 @@ export function computeTopicClusters(
   ): number => {
     const prioDiff =
       (sortPriorityById.get(b.id) ?? 0) - (sortPriorityById.get(a.id) ?? 0);
-    if (prioDiff !== 0) return prioDiff;
+    if (prioDiff !== 0) {
+      return prioDiff;
+    }
     const actDiff =
-      (activityAtById.get(b.id) ?? 0) - (activityAtById.get(a.id) ?? 0);
-    if (actDiff !== 0) return actDiff;
+      (sortActivityAtById.get(b.id) ?? 0) - (sortActivityAtById.get(a.id) ?? 0);
+    if (actDiff !== 0) {
+      return actDiff;
+    }
     return byZOrderDesc(a, b);
   };
 
   const workingClusters: Array<{
     cluster: TopicCluster;
     sortPriority: number;
+    sortActivityAt: number;
     maxOrder: number;
   }> = [];
   const instructionClusters: Array<{
@@ -453,6 +499,7 @@ export function computeTopicClusters(
     let attentionStatus: TopicAttentionStatus = 'idle';
     let sortPriority = 0;
     let lastActivityAt = 0;
+    let sortActivityAt = 0;
     for (const member of members) {
       const memberLive = liveAttentionById.get(member.id) ?? 'idle';
       if (
@@ -469,6 +516,10 @@ export function computeTopicClusters(
         lastActivityAt,
         activityAtById.get(member.id) ?? 0,
       );
+      sortActivityAt = Math.max(
+        sortActivityAt,
+        sortActivityAtById.get(member.id) ?? 0,
+      );
     }
 
     const cluster: TopicCluster = {
@@ -484,7 +535,12 @@ export function computeTopicClusters(
     if (isInstruction) {
       instructionClusters.push({ cluster, maxOrder });
     } else {
-      workingClusters.push({ cluster, sortPriority, maxOrder });
+      workingClusters.push({
+        cluster,
+        sortPriority,
+        sortActivityAt,
+        maxOrder,
+      });
     }
   }
 
@@ -492,8 +548,8 @@ export function computeTopicClusters(
     if (b.sortPriority !== a.sortPriority) {
       return b.sortPriority - a.sortPriority;
     }
-    if (b.cluster.lastActivityAt !== a.cluster.lastActivityAt) {
-      return b.cluster.lastActivityAt - a.cluster.lastActivityAt;
+    if (b.sortActivityAt !== a.sortActivityAt) {
+      return b.sortActivityAt - a.sortActivityAt;
     }
     return b.maxOrder - a.maxOrder;
   });
@@ -504,12 +560,12 @@ export function computeTopicClusters(
   const workingEntries: Array<{
     item: TopicWorkingItem;
     sortPriority: number;
-    lastActivityAt: number;
+    sortActivityAt: number;
     maxOrder: number;
   }> = workingClusters.map((entry) => ({
     item: { kind: 'cluster', cluster: entry.cluster },
     sortPriority: entry.sortPriority,
-    lastActivityAt: entry.cluster.lastActivityAt,
+    sortActivityAt: entry.sortActivityAt,
     maxOrder: entry.maxOrder,
   }));
 
@@ -524,7 +580,8 @@ export function computeTopicClusters(
       standaloneAgentsAttentionStatus = live;
     }
     const effectivePriority = sortPriorityById.get(agent.id) ?? 0;
-    if (effectivePriority > 0) {
+    const sortActivityAt = sortActivityAtById.get(agent.id) ?? 0;
+    if (effectivePriority > 0 || sortActivityAt > 0) {
       const lastActivityAt = activityAtById.get(agent.id) ?? 0;
       workingEntries.push({
         item: {
@@ -534,7 +591,7 @@ export function computeTopicClusters(
           lastActivityAt,
         },
         sortPriority: effectivePriority,
-        lastActivityAt,
+        sortActivityAt,
         maxOrder: orderIndexById.get(agent.id) ?? 0,
       });
     } else {
@@ -546,8 +603,8 @@ export function computeTopicClusters(
     if (b.sortPriority !== a.sortPriority) {
       return b.sortPriority - a.sortPriority;
     }
-    if (b.lastActivityAt !== a.lastActivityAt) {
-      return b.lastActivityAt - a.lastActivityAt;
+    if (b.sortActivityAt !== a.sortActivityAt) {
+      return b.sortActivityAt - a.sortActivityAt;
     }
     return b.maxOrder - a.maxOrder;
   });
