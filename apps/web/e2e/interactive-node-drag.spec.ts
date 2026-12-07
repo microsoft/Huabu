@@ -1394,7 +1394,7 @@ test('context toolbars share chrome while edge controls expose readable values',
   await expect(page.locator('.react-flow__node.selected')).toHaveCount(2);
   const multi = page.locator('.canvas-context-toolbar');
   await expect(multi).toBeVisible();
-  await expect(multi).toHaveCSS('height', '46px');
+  await expect(multi).toHaveCSS('height', '44px');
   await expect(multi).toHaveCSS('border-radius', '12px');
   await multi.getByRole('button', { name: 'Size', exact: true }).click();
   const width = page
@@ -1503,7 +1503,7 @@ test('stroke selection toolbar preserves emphasized submit and anchored style co
   const agent = page.locator('.canvas-context-toolbar.ink-agent-group');
   for (const toolbar of [edit, agent]) {
     await expect(toolbar).toBeVisible();
-    await expect(toolbar).toHaveCSS('height', '46px');
+    await expect(toolbar).toHaveCSS('height', '44px');
     await expect(toolbar).toHaveCSS('border-radius', '12px');
   }
   const submit = agent.locator('.canvas-context-submit');

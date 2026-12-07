@@ -4,8 +4,8 @@
  */
 
 :is(.node-floating-toolbar, .canvas-context-toolbar) {
-  height: var(--context-toolbar-height, 46px);
-  padding: var(--context-toolbar-padding, 5px 8px);
+  height: var(--context-toolbar-height, 44px);
+  padding: var(--context-toolbar-padding, 4px 8px);
   gap: 2px;
   border-radius: var(--context-toolbar-radius, 12px);
   border: 1px solid var(--edge-default);
@@ -287,7 +287,7 @@
 .canvas-context-toolbar.edge-context-toolbar {
   width: max-content;
   height: auto;
-  min-height: 46px;
+  min-height: 44px;
   padding-inline: 6px;
   max-width: calc(100vw - 16px);
   flex-wrap: wrap;
