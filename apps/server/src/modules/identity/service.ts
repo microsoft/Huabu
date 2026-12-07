@@ -68,10 +68,10 @@ export interface ResourceAccess {
    * For each of `workspaceIds`, whether it is another person's Workspace that
    * the caller reaches only as the deployment's administrator: someone else
    * holds a role in it, and the caller holds no role there and no Space
-   * shared with them in it. A Workspace nobody holds a role in, such as the
-   * Server's own, is the administrator's. Always false for a caller who is
-   * not an administrator, since they reach only what they hold. Results have
-   * the same length and order as `workspaceIds`.
+   * shared with them in it. False for the Server's default Workspace even
+   * when it has been shared, for Workspaces nobody holds a role in, and
+   * for callers without administrator authority. Results have the same
+   * length and order as `workspaceIds`.
    *
    * Optional: providers without per-person grants omit it, and every
    * Workspace then counts as the caller's own.

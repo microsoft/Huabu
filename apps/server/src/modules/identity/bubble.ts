@@ -22,7 +22,7 @@ import {
 
 import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 import { getLogger } from '../../utils/logger.js';
-import { getWorkspaceHandle } from '../workspace.js';
+import { getProcessWorkspaceHandle, getWorkspaceHandle } from '../workspace.js';
 import {
   blockAdmission,
   clearAdmissionBlock,
@@ -640,10 +640,14 @@ export async function openBubbleIdentity(options: {
             !(await policy.can(ADMIN, principalId, { type: 'system' }))
           )
             return workspaceIds.map(() => false);
+          // Administrators can always return to the Server's own Workspace,
+          // even when only recipients of a share hold explicit grants there.
+          const defaultId = getProcessWorkspaceHandle()?.workspaceId;
           const held = await heldWorkspaces();
           return Promise.all(
             workspaceIds.map(
               async (id) =>
+                id !== defaultId &&
                 !held.has(id) &&
                 // The caller holds nothing here, so any role is someone else's.
                 (await store.grants.list({ type: TARGET.workspace, id }))

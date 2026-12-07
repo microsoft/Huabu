@@ -92,10 +92,10 @@ export const workspaceDescriptorSchema = z.object({
   /**
    * True when this is another person's Workspace that the caller reaches only
    * as the deployment's administrator: someone else holds a role in it, and
-   * the caller holds no role there and no Space shared with them in it. Its
-   * `role` is still `owner`, since an administrator may manage it. Clients keep
-   * such Workspaces out of the quick switch, which lists only the caller's own
-   * and those shared with them.
+   * the caller holds no role there and no Space shared with them in it. The
+   * Server's default Workspace stays unmarked even when shared. A marked
+   * Workspace's `role` is still `owner`, since an administrator may manage
+   * it. The quick switch hides marked Workspaces unless one is current.
    *
    * Sent by the list and get routes in Bubble mode. Absent for a local caller
    * and from older servers; read it as false then.

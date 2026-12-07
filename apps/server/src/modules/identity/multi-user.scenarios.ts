@@ -459,6 +459,45 @@ export function describeSeveralPeople(
       ).toMatchObject({ role: null, ...(folders ? {} : { spaceCount: 1 }) });
     });
 
+    it("keeps the Server's default Workspace in the administrator's list after sharing it and switching away", async () => {
+      const { call, workspaceOf } = await host();
+      const defaultId = await workspaceOf('admin');
+      const otherId = await workspaceOf('carol');
+      expect(otherId).not.toBe(defaultId);
+      expect(
+        await call('admin', 'PUT', `/api/people/dave/workspaces/${defaultId}`, {
+          role: 'viewer',
+        }),
+      ).toMatchObject({ status: 204 });
+      expect(await workspaceOf('dave')).toBe(defaultId);
+
+      expect(
+        await call('admin', 'POST', `/api/workspaces/${otherId}/activate`),
+      ).toMatchObject({ status: 200 });
+      const listed = await call('admin', 'GET', '/api/workspaces');
+      expect(listed.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            workspaceId: defaultId,
+            active: false,
+            adminAccessOnly: false,
+          }),
+          expect.objectContaining({
+            workspaceId: otherId,
+            active: true,
+            adminAccessOnly: true,
+          }),
+        ]),
+      );
+      expect(
+        await call('admin', 'GET', `/api/workspaces/${defaultId}`),
+      ).toMatchObject({ status: 200, body: { adminAccessOnly: false } });
+      expect(
+        await call('admin', 'POST', `/api/workspaces/${defaultId}/activate`),
+      ).toMatchObject({ status: 200 });
+      expect(await workspaceOf('admin')).toBe(defaultId);
+    });
+
     it.runIf(folders)(
       'keeps a folder Workspace with the person who opened it',
       async () => {
