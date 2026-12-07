@@ -165,7 +165,8 @@ export function readUnit(node: UnitNode, unit: string): UnitValue {
   return { present: false };
 }
 
-function unitValuesEqual(a: UnitValue, b: UnitValue): boolean {
+/** Whether two reads of a unit hold the same value. */
+export function unitValuesEqual(a: UnitValue, b: UnitValue): boolean {
   if (a.present !== b.present) return false;
   return !a.present || deepEqual(a.value, b.value);
 }

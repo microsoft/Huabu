@@ -175,6 +175,7 @@ import {
   deriveHeldKeys,
   EXISTENCE_UNIT,
   nodeUnitKey,
+  type WithheldUnit,
 } from './canvasStore/sync/inFlight';
 import {
   commandsForLocalDiff,
@@ -186,6 +187,8 @@ import {
   changedUnits,
   PARENT_UNIT,
   PLACEMENT_UNITS,
+  readUnit,
+  unitValuesEqual,
   writeUnit,
   type UnitNode,
 } from './canvasStore/sync/propertyUnits';
@@ -4103,7 +4106,24 @@ const useCanvasStore = create<RFState>()(
       // about, and what the conversation's change card marks. A custom
       // property kept back is not among them: the later writer of a
       // property wins without a notice, here as everywhere.
-      const skippedNodeIds = [...withheld]
+      // A value kept back that equals what this page shows loses nothing
+      // (the echo of a type change carries the body it already shows), so
+      // it is no reason to tell anyone.
+      const localById = new Map(view.nodes.map((n) => [n.id, n]));
+      const losesNothing = (unit: WithheldUnit): boolean => {
+        const local = localById.get(unit.nodeId);
+        return (
+          unit.unit !== EXISTENCE_UNIT &&
+          local !== undefined &&
+          unitValuesEqual(readUnit(local, unit.unit), unit.value)
+        );
+      };
+      // The echo of this page's own batch is nobody's change to skip: what
+      // the person typed since is kept, and nobody else wrote it.
+      const toldAbout = remote.own
+        ? []
+        : remote.withheld.filter((u) => !losesNothing(u));
+      const skippedNodeIds = [...withheldByNode(toldAbout)]
         .filter(
           ([nodeId, units]) =>
             deletedElsewhere.has(nodeId) ||
