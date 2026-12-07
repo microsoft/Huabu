@@ -34,13 +34,12 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { dismissToast, toast } from '@/components/Common/Toast';
-import { i18n } from '@/i18n';
-
 import {
   __resetHeightCommitSuspension,
   resumeHeightCommits,
   suspendHeightCommits,
 } from '@/components/Nodes/shared/height/commitSuspension';
+import { i18n } from '@/i18n';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
