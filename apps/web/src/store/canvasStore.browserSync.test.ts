@@ -2007,6 +2007,76 @@ describe('renderer-measured boxes', () => {
     expect(own).toHaveLength(1);
   });
 
+  it('keeps a stale-box correction waiting for the save of a rename, then sends it', async () => {
+    const stored = text();
+    seed({
+      ...stored,
+      data: {
+        ...stored.data,
+        measuredSize: {
+          width: 200,
+          height: 340,
+          measuredFor: measuredSizeKey(stored),
+        },
+      },
+    });
+    let saved!: () => void;
+    api.putNodeContent.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          saved = () => resolve({ nodeId: TEXT, label: null, rev: 'rev-2' });
+        }),
+    );
+    // The label changes, its key does not, and the label is still unsaved
+    // when the page measures the shorter card.
+    state().updateNodeData(TEXT, { label: 'A shorter title' });
+    measure(200, 309);
+    expect(own).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(3_000);
+    saved();
+    await flush();
+    expect(own).toHaveLength(1);
+    expect(commandsOf(own[0].request)).toEqual([
+      { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+    ]);
+  });
+
+  it('sends a stale-box correction again once its delivery has been given up on', async () => {
+    const stored = text();
+    seed({
+      ...stored,
+      data: {
+        ...stored.data,
+        measuredSize: {
+          width: 200,
+          height: 340,
+          measuredFor: measuredSizeKey(stored),
+        },
+      },
+    });
+    measure(200, 309);
+    expect(own).toHaveLength(1);
+    // Every attempt fails until the queue stops trying.
+    for (let attempt = 0; attempt < DEFAULT_SEND_RETRY.maxAttempts; attempt++) {
+      own.at(-1)?.reject(new TypeError('Failed to fetch'));
+      await flush();
+      await vi.advanceTimersByTimeAsync(DEFAULT_SEND_RETRY.maxDelayMs);
+    }
+    const attempts = own.length;
+
+    // Measured again a pixel apart: the same rendering, and the server still
+    // holds the stale box.
+    measure(200, 310);
+    const sent = own
+      .slice(attempts)
+      .flatMap((entry) => commandsOf(entry.request));
+    expect(sent).toContainEqual({
+      type: 'APPLY_MEASURED_SIZE',
+      items: [item(200, 310)],
+    });
+  });
+
   it.each([324, 356])(
     'leaves a stored box alone while %ipx is within what two renderers disagree on',
     async (height) => {

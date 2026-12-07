@@ -1530,6 +1530,14 @@ interface MeasuredBox {
 const reportedSizes = new Map<string, MeasuredBox>();
 /** The box this page's renderer last measured for each node. */
 const localSizes = new Map<string, MeasuredBox>();
+/**
+ * Nodes whose stored box this page found a line off on first measuring them
+ * and has not yet corrected on the server. The first measurement is the only
+ * one that can tell a stale box from another page's report, and it may come
+ * while the content save is pending or be lost in delivery, so the verdict
+ * outlives it until the server answers.
+ */
+const staleBoxCorrections = new Set<string>();
 /** Nodes whose measured box waits for their content save to be reported. */
 const sizesAwaitingContent = new Set<string>();
 
@@ -1596,7 +1604,10 @@ function reportMeasuredSizes(
     if (sameBox(reportedSizes.get(node.id), box)) continue;
     const stored = readMeasuredSizeHint(node);
     if (stored?.measuredFor === box.key) {
-      if (sameBox({ ...stored, key: stored.measuredFor }, box)) continue;
+      if (sameBox({ ...stored, key: stored.measuredFor }, box)) {
+        staleBoxCorrections.delete(node.id);
+        continue;
+      }
       // Same key, another box. This page answers only when its own
       // rendering of the content changed, or when the stored box is off by
       // a line: a key that ignores what a node displays (a renamed
@@ -1605,10 +1616,11 @@ function reportMeasuredSizes(
       // while every page lays it out around its own.
       const measuredBefore = before?.key === box.key;
       const ownRenderingChanged = measuredBefore && !sameBox(before, box);
-      const storedIsStale =
-        !measuredBefore &&
+      const offByALine =
         Math.abs(stored.height - box.height) > STALE_BOX_HEIGHT_DELTA;
-      if (!ownRenderingChanged && !storedIsStale) continue;
+      if (!measuredBefore && offByALine) staleBoxCorrections.add(node.id);
+      if (!offByALine) staleBoxCorrections.delete(node.id);
+      if (!ownRenderingChanged && !staleBoxCorrections.has(node.id)) continue;
     }
     if (nodeContentQueue.hasUnsaved(node.id) && node.id !== savedNodeId) {
       sizesAwaitingContent.add(node.id);
@@ -1638,7 +1650,11 @@ function reportMeasuredSizes(
     // still shows what it measured.
     derived: true,
     onSettled: (outcome) => {
-      if (outcome.kind === 'response') return;
+      if (outcome.kind === 'response') {
+        // Answered, even if the server kept its box: nothing left to retry.
+        for (const item of items) staleBoxCorrections.delete(item.nodeId);
+        return;
+      }
       // Never delivered: the next measurement reports it again.
       for (const item of items) {
         if (reportedSizes.get(item.nodeId)?.key === item.measuredFor)
@@ -2690,6 +2706,7 @@ export function resetCanvasSyncForTests(): void {
   sizesAwaitingContent.clear();
   reportedSizes.clear();
   localSizes.clear();
+  staleBoxCorrections.clear();
   failedRestores.clear();
   dismissSyncNotice();
   releaseHeldReload();
@@ -4665,6 +4682,7 @@ const useCanvasStore = create<RFState>()(
         sizesAwaitingContent.clear();
         reportedSizes.clear();
         localSizes.clear();
+        staleBoxCorrections.clear();
         failedRestores.clear();
         for (const node of loadedNodes) {
           const { hint } = readAutoHeightHint(node);
