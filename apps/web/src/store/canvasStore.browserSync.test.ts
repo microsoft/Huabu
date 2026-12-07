@@ -2936,3 +2936,73 @@ describe('a command batch marks no node as being processed on the page', () => {
     expect(state().ingestionByNodeId).toEqual({});
   });
 });
+
+describe("a value kept back for this page's own text", () => {
+  const MARKDOWN = '**bold** body';
+  const contentPatch = (id: string, content: string): CanvasCommand => ({
+    type: 'MERGE_NODE_DATA',
+    patches: [{ nodeId: id as `node-${string}`, patch: { content } }],
+  });
+  /** What `applyServerDeltas` says it skipped for the update. */
+  function skippedBy(
+    update: PostCanvasExecuteResponse,
+    source: 'ui' | 'agent',
+  ): string[] {
+    const current = state();
+    return current.applyServerDeltas(
+      update.deltas as Delta[],
+      update.toVersion,
+      update.pendingEffects as Parameters<typeof current.applyServerDeltas>[2],
+      false,
+      {
+        ...(update.operationId ? { operationId: update.operationId } : {}),
+        source,
+      },
+    );
+  }
+  /** X holds Markdown on the server and on this page. */
+  function seedMarkdown() {
+    const withBody = (n: Node): Node =>
+      n.id === X ? { ...n, data: { ...n.data, content: MARKDOWN } } : n;
+    server.reset(server.state.nodes.map(withBody), [], 1);
+    state()._setStateRaw({ nodes: state().nodes.map(withBody) });
+  }
+  const toText = (): CanvasCommand => ({
+    type: 'CHANGE_NODE_TYPE',
+    nodeId: X as `node-${string}`,
+    to: 'text',
+  });
+
+  it('is not reported for the echo of its own type change, which arrives while the rewritten body is unsaved', async () => {
+    seedMarkdown();
+    state().executeCommands([toText()]);
+    const update = commit(0);
+    own[0].resolve(update);
+    await flush();
+    expect(skippedBy(update, 'ui')).toEqual([]);
+  });
+
+  it('is not reported for its own echo when the person typed on meanwhile, and what was typed stays', async () => {
+    seedMarkdown();
+    state().executeCommands([toText()]);
+    state().updateNodeData(X, { content: 'bold body, and more' });
+    const update = commit(0);
+    own[0].resolve(update);
+    await flush();
+    expect(skippedBy(update, 'ui')).toEqual([]);
+    expect(node(X).data.content).toBe('bold body, and more');
+  });
+
+  it("is not reported when another writer's body is the one this page shows", async () => {
+    state().updateNodeData(Y, { content: 'Same text' });
+    const update = remote([contentPatch(Y, 'Same text')]);
+    expect(skippedBy(update, 'agent')).toEqual([]);
+  });
+
+  it("is still reported when another writer's body differs from the unsaved one", async () => {
+    state().updateNodeData(Y, { content: 'Typed here' });
+    const update = remote([contentPatch(Y, 'Written by the agent')]);
+    expect(skippedBy(update, 'agent')).toEqual([Y]);
+    expect(node(Y).data.content).toBe('Typed here');
+  });
+});
