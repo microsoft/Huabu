@@ -102,6 +102,9 @@
   /* Agent actions: a soft two-colour tint, left to right */
   --agent-tint-from: rgb(110 170 255 / 0.13);
   --agent-tint-to: rgb(255 150 200 / 0.13);
+  /* The same tint for a control that is always on screen */
+  --agent-tint-quiet-from: rgb(110 170 255 / 0.09);
+  --agent-tint-quiet-to: rgb(255 150 200 / 0.09);
 
   /* Status: success */
   --success: #42a863;
@@ -240,6 +243,8 @@
 
   --agent-tint-from: rgb(106 170 244 / 0.14);
   --agent-tint-to: rgb(240 140 190 / 0.12);
+  --agent-tint-quiet-from: rgb(106 170 244 / 0.09);
+  --agent-tint-quiet-to: rgb(240 140 190 / 0.08);
 
   /* Status: danger */
   --danger: #f08476;
@@ -361,6 +366,15 @@
     100deg,
     var(--agent-tint-from),
     var(--agent-tint-to)
+  );
+}
+
+/* Quieter, for the Agent button that stays on the bottom toolbar. */
+.bg-agent-tint-quiet {
+  background-image: linear-gradient(
+    100deg,
+    var(--agent-tint-quiet-from),
+    var(--agent-tint-quiet-to)
   );
 }
 

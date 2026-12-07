@@ -561,7 +561,7 @@ export const NodeToolbar = ({ activeTool, onToolChange }: NodeToolbarProps) => {
               !isNotMouse && 'pr-4',
               pendingNodeType === 'question'
                 ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
-                : 'bg-agent-tint',
+                : 'bg-agent-tint-quiet',
             )}
             onClick={() => togglePendingNodeType('question')}
           >
