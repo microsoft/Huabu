@@ -107,17 +107,21 @@ describe('runAcpAgent durable acceptance', () => {
     expect(isActiveInkIntentTurn('canvas-1', 'thread-1')).toBe(false);
   });
 
-  it('records a steer still being acknowledged before the turn ends', async () => {
+  it('hands the driver a way to settle a steer still being acknowledged before the turn ends', async () => {
+    let lease: ReturnType<typeof beginTurnSteer> = null;
     const handle = {
-      run: vi.fn(() =>
+      run: vi.fn((_submission: HuabuSubmission, ctx: AcpTurnCtx) =>
         (async function* () {
           yield { type: 'text_delta', data: { content: 'Before' } };
           // The agent has not answered yet when the driver is done.
-          const lease = beginTurnSteer('canvas-1', 'thread-1');
+          lease = beginTurnSteer('canvas-1', 'thread-1');
           setTimeout(() => {
             lease?.record({ type: 'user_steer', data: { content: 'Change' } });
             lease?.release();
           }, 20);
+          // What the driver does before its terminal event.
+          await ctx.settleHostEvents?.();
+          yield* ctx.drainHostEvents?.() ?? [];
           yield { type: 'done', data: { message: 'Done' } };
         })(),
       ),

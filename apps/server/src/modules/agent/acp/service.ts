@@ -373,6 +373,9 @@ export async function* runAcpAgent(
       logger,
       onPrepared,
       drainHostEvents: () => reportEvents.splice(0),
+      // Inside the driver's own stream, so a steer still being acknowledged
+      // is logged and folded with the turn rather than after its terminal.
+      settleHostEvents: () => hostEvents.settleSteers(),
     });
     opts.onTurnStarted?.({
       threadId: opts.threadId,
@@ -380,14 +383,7 @@ export async function* runAcpAgent(
         await agenetes.logMetadata(canvasAcpNamespace(canvasId), opts.threadId)
       ).eventCount,
     });
-    for await (const event of iterator) {
-      if (event.type === 'done' || event.type === 'error') {
-        // A steer still being acknowledged joins this turn before it closes.
-        await hostEvents.settleSteers();
-        yield* reportEvents.splice(0);
-      }
-      yield event;
-    }
+    yield* iterator;
   } finally {
     signal?.removeEventListener('abort', finishInk);
     finishInk();
