@@ -234,6 +234,10 @@ All visible ports use one screen-space painter (`ConnectionPortOverlay`) portall
 
 ## 4. Multi-touch navigation
 
+### Trackpad pinch ownership
+
+`useCanvasGestures` owns canvas trackpad pinch (`ctrlKey + wheel`) in the capture phase, reusing `wheelDeltaToZoomFactor`, the shared zoom bounds, and `zoomAroundPoint` to keep the cursor anchor stationary. Once the canvas instance is available, pinch events remain prevented and stopped even when the zoom is already at its 1%–500% limits or the delta is zero; an unchanged zoom skips only the viewport write, never hands the gesture to React Flow's native wheel handler. Ordinary wheel scrolling and Video control ownership are unchanged.
+
 ### Selected Note wheel ownership
 
 A sole-selected, visible, fixed-height Note with available content accepts native vertical wheel/trackpad scrolling whenever its document body is shown, in both overview and reading. Unlike PDF and Web, Notes already show the document in overview, so the PDF and Web reading thresholds must not gate scrolling. Plain wheel is stopped before React Flow's bubbling handler only when the document overflows; it stays contained at either end rather than panning the canvas. Ctrl/Meta/Alt/Shift-wheel is not intercepted, and the canvas's earlier capture-phase trackpad pinch handler retains zoom ownership. Unselected, multi-selected, auto-height, minimal, offscreen, and missing-content Notes leave wheel input to the canvas. Mouse-only Notes reset their document offset when no longer eligible; Notes used through touch reading retain their mounted local offset on deselection. The read-only document does not enable editing, links, or text selection. No body-wide `nodrag`/`nopan` override is added, so mouse dragging and selection remain unchanged. The toolbar Expand action provides the full reading/editing surface.
