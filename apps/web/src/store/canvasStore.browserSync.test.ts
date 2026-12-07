@@ -1917,6 +1917,76 @@ describe('renderer-measured boxes', () => {
     server.reset(nodes, [], 1);
   }
 
+  describe('a Question card, whose box depends on its label', () => {
+    const question = (
+      label: string,
+      data: Record<string, unknown> = {},
+    ): Node => ({
+      id: TEXT,
+      type: 'question',
+      parentId: FRAME,
+      position: { x: 20, y: 60 },
+      style: { width: 200 },
+      data: { type: 'question', label, content: 'The question asked', ...data },
+    });
+
+    it('reports a box measured for another label, without any earlier measurement', async () => {
+      const oldKey = measuredSizeKey(question('A long first title that wraps'));
+      seed(
+        question('Short', {
+          measuredSize: { width: 200, height: 340, measuredFor: oldKey },
+        }),
+      );
+      measure(200, 309);
+      expect(own).toHaveLength(1);
+      expect(commandsOf(own[0].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
+    });
+
+    it('reports again when a rename made the server ignore the first box of a new card', async () => {
+      seed(question('', { content: 'The question asked' }));
+      measure(200, 104);
+      expect(own).toHaveLength(1);
+      // The title arrives from another page while the box is on its way, so
+      // the server finds the box measured for a label the card no longer has.
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'A short title' } }],
+        },
+      ]);
+      await answer(0);
+      expect(serverNode(TEXT)?.data.measuredSize).toBeUndefined();
+      deliver(update, 'agent');
+      await vi.advanceTimersByTimeAsync(1_000);
+      // The card is as high as before, so nothing was measured again, and the
+      // page asks for the box to be filed under the new key.
+      expect(own.length).toBeGreaterThan(1);
+      await answer(own.length - 1);
+      expect(serverNode(TEXT)?.data.measuredSize).toMatchObject({
+        height: 104,
+        measuredFor: measuredSizeKey(serverNode(TEXT) as Node),
+      });
+    });
+
+    it('reports the box again when another page renames the card and the box is unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Another title' } }],
+        },
+      ]);
+      expect(deliver(update, 'agent')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+    });
+  });
+
   it('reports the box once and the server lays the Frame out around it, without a whole-Space save', async () => {
     seed();
     measure(200, 340);

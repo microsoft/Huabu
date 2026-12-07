@@ -4173,6 +4173,10 @@ const useCanvasStore = create<RFState>()(
         edges: applied.edges as Edge[],
       });
       adoptVersion(toVersion);
+      // A rename changes what a Question card's box is measured against. The
+      // card's size may not move, so no measurement event would follow, yet
+      // the stored box is now filed under the old key.
+      scheduleMeasuredSizeCheck(prevNodes, orderedNodes as Node[]);
 
       // 6. Baselines and revisions of the nodes whose content it changed.
       settleContentBaselines(incoming, remote, serverRevisions, unsavedBefore);
