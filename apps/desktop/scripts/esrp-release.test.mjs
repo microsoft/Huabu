@@ -2,8 +2,9 @@
 // Licensed under the MIT license.
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import {
   appendFile,
   mkdir,
@@ -19,8 +20,13 @@ import { gunzipSync } from 'node:zlib';
 import YAML from 'yaml';
 import {
   assertExpectedPublisher,
+  createMacMetadata,
   refreshInstallerMetadata,
 } from './esrp-release.mjs';
+import {
+  assertTrustedTagCommit,
+  prepareRelease,
+} from './esrp-release-source.mjs';
 
 const pipeline = YAML.parse(
   await readFile(
@@ -28,7 +34,9 @@ const pipeline = YAML.parse(
     'utf8',
   ),
 );
-const windows = pipeline.jobs.find((job) => job.job === 'Windows');
+const windows = pipeline.stages
+  .find(({ stage }) => stage === 'BuildMac')
+  .jobs.find((job) => job.job === 'Windows');
 
 test('macOS remains enabled by default and can be skipped for Windows signing validation', () => {
   assert.deepEqual(
@@ -41,7 +49,7 @@ test('macOS remains enabled by default and can be skipped for Windows signing va
     },
   );
   assert.equal(
-    pipeline.jobs.find(({ job }) => job === 'macOS').condition,
+    pipeline.stages[0].jobs.find(({ job }) => job === 'BuildMac').condition,
     'and(succeeded(), ${{ parameters.buildMacOS }})',
   );
   assert.equal(windows.condition, undefined);
@@ -259,9 +267,7 @@ test('pipeline signs only the exact final installer using the six original varia
   assert.match(operations[0].parameters.TimeStamp, /\/tr .*\/td sha256/);
   assert.ok(
     windows.steps.some((step) =>
-      step.pwsh?.includes(
-        'variable=WindowsInstallerName]Huabu-Setup-${version}.exe',
-      ),
+      step.pwsh?.includes('esrp-release-source.mjs'),
     ),
   );
   assert.doesNotMatch(
@@ -269,6 +275,323 @@ test('pipeline signs only the exact final installer using the six original varia
     /esrp-client|esrp-sign|esrp-build|electron-builder\.esrp|SYSTEM_ACCESSTOKEN|HUABU_ESRP_STATE|Start-Process/,
   );
 });
+
+test('finalized Mac ZIPs get architecture-aware metadata and fresh blockmaps', async (t) => {
+  const output = await mkdtemp(path.join(os.tmpdir(), 'huabu-mac-metadata-'));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const version = '1.2.3';
+  const names = ['x64', 'arm64'].map(
+    (arch) => `Huabu-${version}-${arch}-mac.zip`,
+  );
+  for (const name of names)
+    await writeFile(path.join(output, name), randomBytes(128 * 1024));
+  await createMacMetadata(output, version);
+  const oldMap = await readFile(path.join(output, `${names[1]}.blockmap`));
+  await appendFile(
+    path.join(output, names[1]),
+    'simulated notarization ticket',
+  );
+  await createMacMetadata(output, version);
+  const metadata = YAML.parse(
+    await readFile(path.join(output, 'latest-mac.yml'), 'utf8'),
+  );
+  assert.equal(metadata.version, version);
+  assert.deepEqual(
+    metadata.files.map(({ url }) => url),
+    names,
+  );
+  assert.equal(metadata.path, names[0]);
+  assert.equal(metadata.sha512, metadata.files[0].sha512);
+  for (const file of metadata.files) {
+    const bytes = await readFile(path.join(output, file.url));
+    assert.equal(
+      file.sha512,
+      createHash('sha512').update(bytes).digest('base64'),
+    );
+    assert.equal(file.size, bytes.length);
+    const blockmap = JSON.parse(
+      gunzipSync(await readFile(path.join(output, `${file.url}.blockmap`))),
+    );
+    assert.equal(
+      blockmap.files[0].sizes.reduce((sum, size) => sum + size, 0),
+      bytes.length,
+    );
+  }
+  assert.notDeepEqual(
+    await readFile(path.join(output, `${names[1]}.blockmap`)),
+    oldMap,
+  );
+  const original = await readFile(path.join(output, 'latest-mac.yml'), 'utf8');
+  await rm(path.join(output, names[1]));
+  await assert.rejects(createMacMetadata(output, version));
+  assert.equal(
+    await readFile(path.join(output, 'latest-mac.yml'), 'utf8'),
+    original,
+  );
+});
+
+test('release source rejects feature branches and tags outside main/release ancestry before rewriting the version', async (t) => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'huabu-release-source-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', args, {
+      cwd: repo,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  git('init', '--initial-branch=main');
+  git('config', 'user.name', 'Release Test');
+  git('config', 'user.email', 'test@example.invalid');
+  await mkdir(path.join(repo, 'apps', 'desktop'), { recursive: true });
+  const pkg = path.join(repo, 'apps', 'desktop', 'package.json');
+  const original = '{"version":"0.0.0"}\n';
+  await writeFile(pkg, original);
+  git('add', '.');
+  git('commit', '-m', 'Initial release');
+  const base = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', base);
+  assertTrustedTagCommit(repo, base);
+  git('checkout', '-b', 'feature');
+  await writeFile(path.join(repo, 'feature.txt'), 'feature');
+  git('add', '.');
+  git('commit', '-m', 'Feature only');
+  const feature = git('rev-parse', 'HEAD');
+  assert.throws(() => assertTrustedTagCommit(repo, feature), /not reachable/);
+  git('update-ref', 'refs/remotes/origin/release-candidate', feature);
+  assert.throws(() => assertTrustedTagCommit(repo, feature), /not reachable/);
+  git('update-ref', 'refs/remotes/origin/release/1.2', feature);
+  assertTrustedTagCommit(repo, feature);
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/feature', feature, 'v1.2.3'),
+    /Signing is forbidden/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', base, 'v1.2.3-01'),
+    /valid semver/,
+  );
+  assert.equal(await readFile(pkg, 'utf8'), original);
+  await prepareRelease(repo, 'refs/heads/release/1.2', feature, 'v1.2.3-rc.1');
+  assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '1.2.3-rc.1');
+  git('remote', 'add', 'origin', repo);
+  const beforeTag = await readFile(pkg, 'utf8');
+  await assert.rejects(
+    prepareRelease(repo, 'refs/tags/v9.9.9', feature, 'v1.0.0'),
+    /not reachable/,
+  );
+  assert.equal(await readFile(pkg, 'utf8'), beforeTag);
+  await prepareRelease(repo, 'refs/tags/v1.2.3', base, 'v9.9.9');
+  assert.equal(JSON.parse(await readFile(pkg, 'utf8')).version, '1.2.3');
+});
+
+test('Mac stages copy Windows authentication and stop before finalization or release on ESRP failure', () => {
+  const [build, sign, finalize, release] = pipeline.stages;
+  assert.deepEqual(
+    pipeline.stages.map(({ stage }) => stage),
+    ['BuildMac', 'SignMac', 'FinalizeMac', 'Release'],
+  );
+  assert.equal(sign.dependsOn, build.stage);
+  assert.equal(finalize.dependsOn, sign.stage);
+  assert.deepEqual(release.dependsOn, [build.stage, finalize.stage]);
+  assert.match(build.condition, /refs\/heads\/main/);
+  for (const stage of [sign, finalize])
+    assert.match(stage.condition, /^and\(succeeded\(\),/);
+  assert.match(release.condition, /not\(failed\(\)\)/);
+  assert.match(
+    release.condition,
+    /dependencies\.BuildMac\.result, 'Succeeded'/,
+  );
+  assert.equal(pipeline.variables['system.debug'], true);
+  const signJob = sign.jobs[0];
+  assert.deepEqual(signJob.pool, windows.pool);
+  const windowsInputs = windows.steps.find(
+    ({ task }) => task === 'EsrpCodeSigning@6',
+  ).inputs;
+  const tasks = signJob.steps.filter(
+    ({ task }) => task === 'EsrpCodeSigning@6',
+  );
+  assert.equal(tasks.length, 2);
+  const macOperations = [];
+  for (const task of tasks) {
+    const { FolderPath, Pattern, inlineOperation, ...auth } = task.inputs;
+    const windowsAuth = Object.fromEntries(
+      Object.entries(windowsInputs).filter(
+        ([key]) => !['FolderPath', 'Pattern', 'inlineOperation'].includes(key),
+      ),
+    );
+    assert.deepEqual(auth, windowsAuth);
+    assert.equal(FolderPath, '$(Pipeline.Workspace)/mac-signing');
+    assert.equal(Pattern, '*.zip');
+    macOperations.push(...JSON.parse(inlineOperation));
+    assert.equal(task.continueOnError, undefined);
+    assert.equal(task.retryCountOnTaskFailure, undefined);
+  }
+  assert.deepEqual(macOperations, [
+    {
+      KeyCode: 'CP-401337-Apple',
+      OperationCode: 'MacAppDeveloperSign',
+      Parameters: { Hardening: '--options=runtime' },
+      ToolName: 'sign',
+      ToolVersion: '1.0',
+    },
+    {
+      KeyCode: 'CP-401337-Apple',
+      OperationCode: 'MacAppNotarize',
+      Parameters: { BundleId: 'com.huabu.app' },
+      ToolName: 'sign',
+      ToolVersion: '1.0',
+    },
+  ]);
+  const buildJob = build.jobs.find(({ job }) => job === 'BuildMac');
+  const archive = buildJob.steps.find(({ bash }) => bash?.includes('ditto -c'));
+  assert.match(
+    archive.bash,
+    /--dir --arm64 --x64 -c\.mac\.identity=- -c\.mac\.notarize=false/,
+  );
+  assert.match(archive.bash, /ditto -c -k --keepParent/);
+  const finalScript = finalize.jobs[0].steps.find(({ bash }) =>
+    bash?.includes('stapler staple'),
+  ).bash;
+  assert.match(finalScript, /set -euo pipefail/);
+  for (const command of [
+    'codesign -dv --verbose=4',
+    'codesign --verify --deep --strict -vvv',
+    'spctl -a -vvv -t exec',
+    'xcrun stapler validate',
+    'com.apple.security.cs.allow-jit',
+    'Developer ID Application: Microsoft Corporation',
+    'runtime',
+  ])
+    assert.ok(finalScript.includes(command));
+  assert.ok(
+    finalScript.indexOf('stapler validate') < finalScript.indexOf('ditto -c'),
+  );
+  assert.ok(
+    finalScript.indexOf('ditto -c') < finalScript.indexOf('esrp-release.mjs'),
+  );
+  const upload = release.jobs[0].steps.find(
+    ({ task }) => task === 'GitHubRelease@1',
+  );
+  assert.equal(
+    upload.inputs.gitHubConnection,
+    '$(GitHubReleaseServiceConnection)',
+  );
+  assert.equal(upload.inputs.isDraft, true);
+  assert.equal(upload.inputs.assetUploadMode, 'replace');
+  assert.doesNotMatch(
+    JSON.stringify(pipeline),
+    /EsrpAppleCodeSigning|CSC_LINK|APPLE_ID/,
+  );
+});
+
+const bash =
+  process.platform === 'win32'
+    ? 'C:\\Program Files\\Git\\bin\\bash.exe'
+    : '/bin/bash';
+
+test(
+  'Mac finalization failures prevent packaging and metadata publication',
+  { skip: !existsSync(bash) },
+  async (t) => {
+    const finalize = pipeline.stages.find(
+      ({ stage }) => stage === 'FinalizeMac',
+    );
+    const script = finalize.jobs[0].steps
+      .find(({ bash }) => bash?.includes('stapler staple'))
+      .bash.replace(/\$\((?:Build|Agent|Pipeline)\.[^)]+\)/g, '${root}');
+    for (const scenario of [
+      'valid',
+      'wrong-issuer',
+      'no-runtime',
+      'invalid-signature',
+      'gatekeeper-rejected',
+      'staple-failed',
+      'invalid-ticket',
+      'missing-jit',
+      'helper-discovery-failed',
+    ]) {
+      await t.test(scenario, () => {
+        const mocks = `
+        set -euo pipefail
+        root=$(mktemp -d)
+        trap 'rm -rf -- "$root"' EXIT
+        function /usr/libexec/PlistBuddy() {
+          case "$2" in
+            "Print :CFBundleIdentifier") echo com.huabu.app ;;
+            "Print :CFBundleShortVersionString") echo "$DESKTOP_VERSION" ;;
+            "Print :CFBundleExecutable") echo Huabu ;;
+            *) if [[ "$TEST_SCENARIO" == missing-jit ]]; then echo false; else echo true; fi ;;
+          esac
+        }
+        function ditto() {
+          if [[ "$1" == -x ]]; then
+            mkdir -p "$4/Huabu.app/Contents/Frameworks/Huabu Helper.app"
+          else
+            echo FINAL_ARCHIVE
+            printf zip > "$5"
+          fi
+        }
+        function codesign() {
+          if [[ "$1" == -dv ]]; then
+            if [[ "$TEST_SCENARIO" == wrong-issuer ]]; then
+              echo "Authority=Developer ID Application: Other Publisher (TESTTEAM)"
+            else
+              echo "Authority=Developer ID Application: Microsoft Corporation (TESTTEAM)"
+            fi
+            if [[ "$TEST_SCENARIO" == no-runtime ]]; then
+              echo "CodeDirectory v=20500 size=42 flags=0x0(none)"
+            else
+              echo "CodeDirectory v=20500 size=42 flags=0x10000(runtime)"
+            fi
+          elif [[ "$1" == --verify && "$TEST_SCENARIO" == invalid-signature ]]; then
+            return 7
+          else
+            echo entitlements
+          fi
+        }
+        function xcrun() {
+          if [[ "$2" == staple && "$TEST_SCENARIO" == staple-failed ]]; then return 7; fi
+          if [[ "$2" == validate && "$TEST_SCENARIO" == invalid-ticket ]]; then return 7; fi
+        }
+        function spctl() { [[ "$TEST_SCENARIO" != gatekeeper-rejected ]]; }
+        function lipo() { echo "$arch"; }
+        function find() {
+          if [[ "$TEST_SCENARIO" == helper-discovery-failed ]]; then return 7; fi
+          printf '%s\\0' "$1/Huabu Helper.app"
+        }
+        function node() {
+          echo METADATA_GENERATED
+          for arch in arm64 x64; do printf blockmap > "$2/Huabu-$DESKTOP_VERSION-$arch-mac.zip.blockmap"; done
+          printf metadata > "$2/latest-mac.yml"
+        }
+      `;
+        const result = spawnSync(
+          bash,
+          ['--noprofile', '--norc', '-c', `${mocks}\n${script}`],
+          {
+            encoding: 'utf8',
+            timeout: 30000,
+            env: {
+              ...process.env,
+              TEST_SCENARIO: scenario,
+              DESKTOP_VERSION: '1.2.3',
+            },
+          },
+        );
+        assert.ifError(result.error);
+        if (scenario === 'valid') {
+          assert.equal(result.status, 0, result.stderr);
+          assert.match(result.stdout, /FINAL_ARCHIVE[\s\S]*METADATA_GENERATED/);
+        } else {
+          assert.notEqual(result.status, 0, result.stderr);
+          assert.doesNotMatch(
+            result.stdout,
+            /FINAL_ARCHIVE|METADATA_GENERATED/,
+          );
+        }
+      });
+    }
+  },
+);
 
 test('Windows generates the SBOM in the complete release output before publishing', () => {
   const validateIndex = windows.steps.findIndex(

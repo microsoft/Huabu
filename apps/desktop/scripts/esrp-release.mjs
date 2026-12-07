@@ -98,6 +98,37 @@ export async function refreshInstallerMetadata(output, version) {
   console.log(`Updated installer hashes and blockmap: ${installerName}`);
 }
 
+export async function createMacMetadata(output, version) {
+  assert.match(
+    version,
+    /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
+  );
+  const files = [];
+  for (const arch of ['x64', 'arm64']) {
+    const url = `Huabu-${version}-${arch}-mac.zip`;
+    const { size, sha512 } = await createBlockmap(
+      path.join(output, url),
+      null,
+      { info: { emitArtifactBuildCompleted: async () => {} } },
+    );
+    assert.ok(
+      size > 0 && typeof sha512 === 'string',
+      'Invalid macOS archive metadata',
+    );
+    files.push({ url, sha512, size });
+  }
+  await writeFile(
+    path.join(output, 'latest-mac.yml'),
+    YAML.stringify({
+      version,
+      files,
+      path: files[0].url,
+      sha512: files[0].sha512,
+      releaseDate: new Date().toISOString(),
+    }),
+  );
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!process.argv[2] || !process.argv[3])
     throw new Error(
@@ -106,6 +137,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const { version } = JSON.parse(
     await readFile(new URL('../package.json', import.meta.url), 'utf8'),
   );
-  await assertExpectedPublisher(path.resolve(process.argv[2]), process.argv[3]);
-  await refreshInstallerMetadata(path.resolve(process.argv[2]), version);
+  if (process.argv[3] === 'mac') {
+    await createMacMetadata(path.resolve(process.argv[2]), version);
+  } else {
+    await assertExpectedPublisher(
+      path.resolve(process.argv[2]),
+      process.argv[3],
+    );
+    await refreshInstallerMetadata(path.resolve(process.argv[2]), version);
+  }
 }
