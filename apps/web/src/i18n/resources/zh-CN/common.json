@@ -1587,6 +1587,8 @@
     "copyPlan": "复制计划",
     "copyPlanMarkdown": "复制为 Markdown 清单",
     "planInProgress": "进行中…",
+    "planCompletedItems_one": "已完成 {{count}} 项",
+    "planCompletedItems_other": "已完成 {{count}} 项",
     "permissionRequested": "请求权限",
     "permissionRequestAria": "Agent 权限请求",
     "cancelled": "已取消",

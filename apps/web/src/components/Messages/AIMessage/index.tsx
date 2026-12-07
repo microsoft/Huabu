@@ -214,6 +214,7 @@ export const AIMessage = memo(function AIMessage({
     endStatus ??
     (lastSegment?.kind === 'status' ? lastSegment.status : undefined);
   const lastGroup = groups.at(-1);
+  const isPlanTurnActive = Boolean(isStreaming) && !terminalStatus;
   const showStreamingIndicator =
     isStreaming &&
     !terminalStatus &&
@@ -225,6 +226,7 @@ export const AIMessage = memo(function AIMessage({
     !isAwaitingPermission &&
     !hideActions &&
     plainText.trim().length > 0;
+  let planOrdinal = 0;
 
   return (
     <div className="flex min-w-0 justify-start">
@@ -287,7 +289,14 @@ export const AIMessage = memo(function AIMessage({
           const seg = group.segment;
 
           if (seg.kind === 'plan') {
-            return <PlanCard key={idx} entries={seg.entries} />;
+            const planKey = `plan-${planOrdinal++}`;
+            return (
+              <PlanCard
+                key={planKey}
+                entries={seg.entries}
+                isActive={isPlanTurnActive}
+              />
+            );
           }
 
           if (seg.kind === 'permission') {

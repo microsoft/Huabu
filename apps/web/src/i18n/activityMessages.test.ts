@@ -40,6 +40,12 @@ describe('activity message counts', () => {
       'Changed {{count}} files',
       '已更改 {{count}} 个文件',
     ],
+    [
+      'planCompletedItems',
+      '{{count}} completed item',
+      '{{count}} completed items',
+      '已完成 {{count}} 项',
+    ],
   ] as const)(
     'localizes %s without falling back to another language',
     async (key, one, other, chinese) => {
