@@ -88,6 +88,10 @@
     "error": "Failed",
     "approval": "Waiting for your approval"
   },
+  "agentSources": {
+    "open": "Open conversation: {{title}}",
+    "all": "All {{count}} conversations"
+  },
   "unseenChanges": {
     "create": "{{conversation}} · created",
     "update": "{{conversation}} · changed",
@@ -471,6 +475,9 @@
     "workingDirectory": "Working directory",
     "workingDirectoryHint": "The Agent's working folder on the selected device.",
     "displayName": "Display name",
+    "agentDescription": "Description",
+    "agentDescriptionHint": "Other Agents see this when they choose an Agent to work with.",
+    "agentDescriptionPlaceholder": "For example: Huabu repository, good for code changes",
     "detectingClis": "Detecting agents…",
     "pickFolder": "Pick a folder",
     "folderPickerTargetChanged": "The target device changed. Select the folder again.",
@@ -1220,6 +1227,7 @@
     "strokeColor": "Stroke color",
     "strokeThickness": "Stroke thickness",
     "untitledOfficeDocument": "Untitled Office document",
+    "untitledAudio": "Audio",
     "downloadOriginalFile": "Download original file",
     "noExtractedContentYet": "No extracted content yet. The text will appear here once preprocessing finishes.",
     "openLargeView": "Open Large View",

@@ -90,6 +90,25 @@ export type NodeOrigin =
    */
   | { type: 'sketch-recognized' };
 
+/**
+ * One conversation whose Agent made or changed a node. Kept on the node
+ * (`data.agentSources`), written by the server with the Agent's write.
+ */
+export interface NodeAgentSource {
+  /** The conversation (ACP thread) the Agent wrote from. */
+  threadId: string;
+  /** `create` when that Agent made the node, `update` when it changed it. */
+  kind: 'create' | 'update';
+  /** When it last touched the node, in epoch milliseconds. */
+  at: number;
+  /**
+   * The turn of the conversation that touch was made in: the opaque id the
+   * conversation's history gives that turn. Absent when the server could not
+   * tell, and on sources written before turns were recorded.
+   */
+  turn?: string;
+}
+
 /** All possible values of `NodeOrigin['type']`. */
 export type NodeOriginType = NodeOrigin['type'];
 
@@ -322,6 +341,11 @@ export interface BaseNodeData {
   noteNodeId?: string;
   /** Node origin/source */
   origin?: NodeOrigin;
+  /**
+   * The conversations whose Agents made or changed this node, the latest
+   * first. Server-written; see `canvas-engine/agentSources.ts`.
+   */
+  agentSources?: NodeAgentSource[];
   /** Display label */
   label?: string;
   /**

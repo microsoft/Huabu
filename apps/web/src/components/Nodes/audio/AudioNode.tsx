@@ -16,6 +16,8 @@ import {
 } from '@/utils/io/nodeDownload';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
+import { NODE_CONTENT_SPACING } from '../design/nodeSpacing';
+import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { getMissingFileKind, MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
 
@@ -60,7 +62,7 @@ function formatSeconds(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-const BAR_COUNT = 22;
+const BAR_COUNT = 48;
 
 /** Keyboard arrow-key seek step for the scrubber. */
 const SEEK_STEP_SEC = 5;
@@ -84,6 +86,17 @@ function makeWaveform(seed: string): number[] {
   }
   return heights;
 }
+
+/** The smallest step of the shared node type scale, as other cards use. */
+const METADATA_TEXT = {
+  fontSize: NODE_TYPOGRAPHY.metadata.size,
+  lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
+} as const;
+
+const NAME_TEXT = {
+  fontSize: NODE_TYPOGRAPHY.body.size,
+  lineHeight: NODE_TYPOGRAPHY.body.lineHeight,
+} as const;
 
 const LIVE_BARS = Array.from({ length: BAR_COUNT }, (_, i) => i);
 
@@ -347,7 +360,7 @@ export const AudioNode = memo(
       [data?.src, id],
     );
 
-    const stopRf = (e: React.SyntheticEvent) => e.stopPropagation();
+    const name = data?.label?.trim() || t('node.untitledAudio');
     const hasAudio = typeof data?.src === 'string' && data.src.length > 0;
     const missingFileKind = getMissingFileKind(data);
     const progressRatio =
@@ -356,7 +369,10 @@ export const AudioNode = memo(
     let body: React.ReactNode;
     if (recState === 'uploading') {
       body = (
-        <span className="text-fg-muted w-full text-center text-xs">
+        <span
+          className="text-fg-muted w-full text-center"
+          style={METADATA_TEXT}
+        >
           {t('node.saving')}
         </span>
       );
@@ -379,41 +395,54 @@ export const AudioNode = memo(
               <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
             )}
           </button>
-          <div
-            className="nodrag flex h-8 flex-1 cursor-pointer items-center gap-[2px]"
-            onClick={(e) => {
-              e.stopPropagation();
-              seekTo(e);
-            }}
-            role="slider"
-            aria-label={t('node.seek')}
-            aria-valuemin={0}
-            aria-valuemax={durationSec || 0}
-            aria-valuenow={currentSec}
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-              e.preventDefault();
-              e.stopPropagation();
-              seekBy(e.key === 'ArrowLeft' ? -SEEK_STEP_SEC : SEEK_STEP_SEC);
-            }}
-          >
-            {waveform.map((h, i) => {
-              const played = i / BAR_COUNT <= progressRatio;
-              return (
-                <span
-                  key={i}
-                  aria-hidden
-                  className={cn(
-                    'inline-block w-[2px] rounded-full transition-colors',
-                    played ? 'bg-fg-default' : 'bg-fg-subtle/50',
-                  )}
-                  style={{ height: `${Math.round(h * 100)}%` }}
-                />
-              );
-            })}
+          <div className="flex min-w-0 flex-1 flex-col justify-center">
+            <span
+              className="text-fg-default truncate font-medium"
+              style={NAME_TEXT}
+              title={name}
+            >
+              {name}
+            </span>
+            {/* No `nodrag`: a press that moves drags the node, a press that
+                stays put seeks, so the card is not mostly a dead zone. The
+                padding is the 8px gap under the name and 8px below the bars,
+                so the 12px waveform has a 28px target. */}
+            <div
+              className="-mb-2 flex h-7 cursor-pointer items-center justify-between overflow-hidden py-2"
+              onClick={seekTo}
+              role="slider"
+              aria-label={t('node.seek')}
+              aria-valuemin={0}
+              aria-valuemax={durationSec || 0}
+              aria-valuenow={currentSec}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault();
+                e.stopPropagation();
+                seekBy(e.key === 'ArrowLeft' ? -SEEK_STEP_SEC : SEEK_STEP_SEC);
+              }}
+            >
+              {waveform.map((h, i) => {
+                const played = i / BAR_COUNT <= progressRatio;
+                return (
+                  <span
+                    key={i}
+                    aria-hidden
+                    className={cn(
+                      'inline-block w-[2px] min-w-0 rounded-full transition-colors',
+                      played ? 'bg-fg-default' : 'bg-fg-subtle/50',
+                    )}
+                    style={{ height: `${Math.round(h * 100)}%` }}
+                  />
+                );
+              })}
+            </div>
           </div>
-          <span className="text-fg-muted shrink-0 text-[11px] tabular-nums">
+          <span
+            className="text-fg-muted shrink-0 tabular-nums"
+            style={METADATA_TEXT}
+          >
             {formatSeconds(isPlaying ? currentSec : durationSec)}
           </span>
           <audio
@@ -454,7 +483,10 @@ export const AudioNode = memo(
               />
             ))}
           </div>
-          <span className="text-danger-fg shrink-0 text-[11px] font-medium tabular-nums">
+          <span
+            className="text-danger-fg shrink-0 font-medium tabular-nums"
+            style={METADATA_TEXT}
+          >
             {formatSeconds(elapsedMs / 1000)}
           </span>
         </>
@@ -474,10 +506,16 @@ export const AudioNode = memo(
           >
             <span className="bg-danger block h-4 w-4 rounded-full" />
           </button>
-          <span className="text-fg-muted flex-1 text-center text-[12px]">
+          <span
+            className="text-fg-muted flex-1 text-center"
+            style={METADATA_TEXT}
+          >
             {t('node.tapToRecord')}
           </span>
-          <span className="text-fg-subtle shrink-0 text-[11px] tabular-nums">
+          <span
+            className="text-fg-subtle shrink-0 tabular-nums"
+            style={METADATA_TEXT}
+          >
             0:00
           </span>
         </>
@@ -511,17 +549,17 @@ export const AudioNode = memo(
             </DropdownMenuItem>
           ) : undefined
         }
-        minHeight={56}
         className={missingFileKind ? undefined : 'bg-surface'}
       >
         {missingFileKind ? (
           <MissingFileBanner nodeId={id} />
         ) : (
           <div
-            role="presentation"
-            className="flex h-full w-full items-center gap-2.5 px-3"
-            onPointerDown={stopRf}
-            onMouseDown={stopRf}
+            className="flex h-full w-full items-center"
+            style={{
+              gap: NODE_CONTENT_SPACING.imageTextGap,
+              paddingInline: NODE_CONTENT_SPACING.padding,
+            }}
           >
             {body}
             {recState === 'error' && errMsg && (

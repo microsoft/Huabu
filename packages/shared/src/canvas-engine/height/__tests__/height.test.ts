@@ -14,6 +14,7 @@ import {
   autoHeightKey,
   autoHeightContentWidth,
   contentScaleFor,
+  getFixedHeight,
   getHeightPolicy,
   getHeightRefWidth,
   intrinsicToLayoutHeight,
@@ -93,7 +94,7 @@ describe('height policy table', () => {
     }
   });
 
-  it('pins new Notes but keeps content-owned types auto-sized', () => {
+  it('pins new Notes, keeps content-owned types auto-sized and fixed types at their height', () => {
     for (const type of ALL_NODE_TYPES) {
       expect(isAlwaysAutoHeightNodeType(type)).toBe(
         LEGACY_ALWAYS_AUTO.has(type) || type === 'spacePreview',
@@ -101,7 +102,7 @@ describe('height policy table', () => {
       expect(getNodeCreationStyle(type, { width: 400, height: 300 })).toEqual(
         LEGACY_ALWAYS_AUTO.has(type) || type === 'spacePreview'
           ? { width: 400 }
-          : { width: 400, height: 300 },
+          : { width: 400, height: getFixedHeight(type) ?? 300 },
       );
       expect(
         getNodeCreationStyle(
@@ -112,7 +113,7 @@ describe('height policy table', () => {
       ).toEqual(
         LEGACY_ALWAYS_AUTO.has(type) || type === 'spacePreview'
           ? { width: 400 }
-          : { width: 400, height: 300 },
+          : { width: 400, height: getFixedHeight(type) ?? 300 },
       );
     }
   });

@@ -16,6 +16,7 @@ import { Button } from '@/components/Common/Button';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
 import { PAGE_RETRY_DELAYS_MS } from './livePages';
+import { useParentPointerPressed } from './parentPointer';
 import { ReaderFrame } from './ReaderFrame';
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
 
@@ -64,6 +65,10 @@ export function WebReadingView({
   retryKey = '',
 }: WebReadingViewProps) {
   const { t } = useTranslation();
+  // The page takes the pointer only when it is the selected node, and never
+  // while a gesture that began outside it is under way: a resize or a drag
+  // would stall as soon as the pointer crossed the frame.
+  const takesPointer = useParentPointerPressed() ? false : interactive;
   const remoteHref = normalizeSafeLinkHref(src);
   const [page, setPage] = useState<{
     src: string;
@@ -178,7 +183,7 @@ export function WebReadingView({
       <div className="relative min-h-0 flex-1">
         {remoteHref && reader ? (
           <div
-            className={`bg-surface h-full overflow-x-hidden overflow-y-auto ${interactive ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
+            className={`bg-surface h-full overflow-x-hidden overflow-y-auto ${takesPointer ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
             inert={!interactive}
             data-web-reader
           >
@@ -224,7 +229,7 @@ export function WebReadingView({
               onReady?.();
             }}
             onErrorCapture={() => setFailure('page')}
-            className={`bg-surface block h-full w-full border-0 ${interactive ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
+            className={`bg-surface block h-full w-full border-0 ${takesPointer ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
             style={snapshot ? { colorScheme: 'light' } : undefined}
           />
         ) : (

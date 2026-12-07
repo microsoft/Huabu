@@ -19,10 +19,12 @@ export {
   type HeightMode,
   type HeightPolicy,
   NODE_SHELL_INSET,
+  getFixedHeight,
   getHeightPolicy,
   getHeightRefWidth,
   isAlwaysAutoHeightType,
   isAutoHeightByDefaultType,
+  isWidthOnlyNodeType,
   resolveHeightMode,
 } from './policy.js';
 

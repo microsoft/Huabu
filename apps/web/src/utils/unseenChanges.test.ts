@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { markTouches, seenKey, unseenMarks } from './unseenChanges';
+import {
+  markTouches,
+  recordedSources,
+  seenKey,
+  unseenMarks,
+} from './unseenChanges';
 
 import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
 
@@ -93,5 +98,26 @@ describe('unseenMarks', () => {
         seen,
       ).size,
     ).toBe(1);
+  });
+});
+
+describe('recordedSources', () => {
+  it('names the conversations whose pending records made or changed a node', () => {
+    const byThread = {
+      t1: [
+        record({ id: 'c1', kind: 'update' }),
+        record({ id: 'c2', kind: 'create' }),
+      ],
+      t2: [record({ id: 'c3', kind: 'update', fingerprintKeys: [] })],
+      t3: [record({ id: 'c4', kind: 'update', nodeId: 'other' })],
+      t4: [record({ id: 'c5', kind: 'update' })],
+    };
+
+    // A maker stays a maker; a move, and another node's record, name no one.
+    expect(recordedSources(byThread, 'n1')).toEqual([
+      { threadId: 't1', kind: 'create' },
+      { threadId: 't4', kind: 'update' },
+    ]);
+    expect(recordedSources(byThread, 'none')).toEqual([]);
   });
 });

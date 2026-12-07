@@ -18,6 +18,7 @@
  * web (renderer / reverter).
  */
 
+import { withoutAgentSources } from './agentSources.js';
 import {
   invertDelta,
   isWholeNode,
@@ -160,6 +161,17 @@ function canonicalizeNestedObject(value: unknown): unknown {
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([k, v]) => [k, canonicalizeNestedObject(v)]),
   );
+}
+
+/**
+ * A node row without its Agent sources. Which conversations touched a node
+ * is a fact about the write, not part of what it changed: a revert must not
+ * take it back, and a later Agent's write must not make this one stale.
+ */
+function reviewedFields(node: NodeFields): NodeFields {
+  if (!node.data) return node;
+  const data = withoutAgentSources(node.data);
+  return data === node.data ? node : { ...node, data };
 }
 
 /** djb2 hash over a canonical (sorted-key) projection of `data`. */
@@ -436,7 +448,10 @@ export function extractCanvasChanges(
         // The revert row holds only those fields, so reverting puts back
         // what this edit changed and leaves later edits of other fields
         // alone. A whole-node row (old format) is reduced first.
-        const changes = nodeFieldChanges(d.prev, d.next);
+        const changes = nodeFieldChanges(
+          reviewedFields(d.prev),
+          reviewedFields(d.next),
+        );
         if (!changes) break;
         const keys = changedKeys(
           nodeData(changes.prev),

@@ -8,6 +8,7 @@ export * from './utils/id.js';
 export * from './utils/basis.js';
 export * from './utils/chat-input.js';
 export * from './utils/text-search.js';
+export * from './utils/agent-description.js';
 export * from './utils/agent-icon.js';
 export * from './utils/agent-node-transition.js';
 export * from './utils/node-label.js';

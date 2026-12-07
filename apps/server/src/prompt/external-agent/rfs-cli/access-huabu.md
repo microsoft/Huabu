@@ -25,7 +25,7 @@ Re-run `--help <TYPE>` whenever validation fails. CLI error messages point back 
 
 Send one bounded query object (`huabu-rfs query` with `--json` or `--json-file`). Inspect responses report `count`, `total`, and `truncated`; search responses report `count` and `truncated`—narrow predicates or raise `limit` within the advertised maximum when truncated. Every response also returns `basis` (a Space read-version token for `execute --basis`):
 
-- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`).
+- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`; a node an Agent made or changed includes `agentSources`, the conversations that did, latest first).
 - `GET_SPACE_OUTLINE` — whole-Space orientation, bounding box, and clusters when no anchor is known.
 - `INSPECT_EDGES` — edge endpoints and complete visual style.
 - `SEARCH` — bounded literal search across labels, metadata, node bodies, and question threads.
@@ -115,7 +115,7 @@ For `parentId`, `style`, or `properties` fields run `huabu-rfs execute --help CR
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation (`huabu-rfs agent`):
 
-- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then send actual prompt text via `huabu-rfs agent prompt --text-file ./follow-up.txt <threadId>` (add `--until-accepted` for asynchronous handoff once durably accepted). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
 
 ```bash

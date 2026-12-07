@@ -29,7 +29,7 @@ afterEach(() => {
 
 describe('StatusMessage', () => {
   it.each([
-    ['interrupted', 'messages.generationInterrupted', 'text-fg-default'],
+    ['interrupted', 'messages.generationInterrupted', 'text-info-fg'],
     ['error', 'messages.somethingWentWrong', 'text-danger-fg'],
   ] as const)(
     'preserves the %s fallback with readable text',
@@ -37,14 +37,14 @@ describe('StatusMessage', () => {
       act(() => root.render(<StatusMessage status={status} />));
       const text = container.querySelector('span');
       expect(text?.textContent).toBe(label);
-      expect(text?.classList.contains(color)).toBe(true);
+      expect(text?.parentElement?.classList.contains(color)).toBe(true);
       expect(text?.parentElement?.classList.contains('text-xs')).toBe(true);
       expect(container.querySelector('button')).toBeNull();
     },
   );
 
   it.each(['interrupted', 'error'] as const)(
-    'wraps long %s details without shrinking the icon or retry action',
+    'wraps long %s details without shrinking the retry action',
     (status) => {
       const onRetry = vi.fn();
       const detail = `Unable to read /workspace/${'nested-directory/'.repeat(30)}file.ts`;
@@ -54,12 +54,10 @@ describe('StatusMessage', () => {
         ),
       );
       const text = container.querySelector('span');
-      const icon = container.querySelector('svg');
       const retry = container.querySelector('button');
       expect(text?.textContent).toBe(detail);
       expect(text?.classList.contains('wrap-anywhere')).toBe(true);
-      expect(icon?.classList.contains('shrink-0')).toBe(true);
-      expect(icon?.parentElement?.classList.contains('items-start')).toBe(true);
+      expect(text?.parentElement?.classList.contains('items-start')).toBe(true);
       expect(retry?.classList.contains('shrink-0')).toBe(true);
       expect(retry?.getAttribute('aria-label')).toBe('messages.retry');
       if (!retry) throw new Error('Missing retry action');

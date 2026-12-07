@@ -252,7 +252,8 @@ describe('manageDownloads', () => {
     await settle();
 
     expect(readFileSync(final, 'utf8')).toBe('all of it');
-    expect(readdirSync(dir)).toEqual(['chosen.mp4']);
+    // Removing the part is the last step and can trail the final name.
+    await vi.waitFor(() => expect(readdirSync(dir)).toEqual(['chosen.mp4']));
     expect(finished).toEqual([final]);
   });
 

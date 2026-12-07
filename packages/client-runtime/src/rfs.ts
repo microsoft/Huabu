@@ -288,6 +288,31 @@ export interface ExecuteRetryPolicy {
   backoffMs: readonly number[];
 }
 
+/**
+ * How `agent prompt` waits for a busy Agent. The Server refuses a prompt while
+ * the Agent's current turn runs and starts nothing, so sending the same prompt
+ * again later is safe.
+ */
+export interface BusyRetryPolicy {
+  /** Time allowed for all attempts and the waits between them. */
+  budgetMs: number;
+  /** Wait before attempt 2, 3, …; the last entry repeats. */
+  backoffMs: readonly number[];
+}
+
+const BUSY_RETRY: BusyRetryPolicy = {
+  // A turn commonly runs for minutes; give up after ten.
+  budgetMs: 600_000,
+  backoffMs: [2000, 5000, 10_000, 20_000, 30_000],
+};
+
+/** Whether an error body is the Server refusing a prompt to a busy Agent. */
+function threadBusy(status: number, body: string): boolean {
+  return (
+    status === 409 && declaredField(Buffer.from(body), 'code') === 'thread_busy'
+  );
+}
+
 const EXECUTE_RETRY: ExecuteRetryPolicy = {
   attempts: 4,
   // An execute may import remote media before it writes; allow a slow one.
@@ -324,6 +349,8 @@ export interface RfsIO {
   helpTimeoutMs?: number;
   /** Overrides for the `execute` retry policy. */
   executeRetry?: Partial<ExecuteRetryPolicy>;
+  /** Overrides for how `agent prompt` waits for a busy Agent. */
+  busyRetry?: Partial<BusyRetryPolicy>;
 }
 
 export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
@@ -357,6 +384,8 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
     usage?: string;
     service?: { id: string; folder: string };
     acceptedThread?: string;
+    /** Send again while the Server answers that the target Agent is busy. */
+    retryBusy?: boolean;
   }
   async function send(request: Request) {
     if (request.download && !request.download.output)
@@ -379,17 +408,36 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
     }
     mutation = request.mutation === true;
     sent = true;
-    const init: RequestInit & { duplex?: 'half' } = {
-      method: request.method ?? 'GET',
-      headers,
-      body: request.body,
-      duplex: request.duplex,
-      redirect: 'manual',
-      signal: request.acceptedThread
-        ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
-        : signal,
+    const attempt = () => {
+      const init: RequestInit & { duplex?: 'half' } = {
+        method: request.method ?? 'GET',
+        headers,
+        body: request.body,
+        duplex: request.duplex,
+        redirect: 'manual',
+        signal: request.acceptedThread
+          ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
+          : signal,
+      };
+      return fetch(`${config.base}${request.path}`, init);
     };
-    const response = await fetch(`${config.base}${request.path}`, init);
+    let response = await attempt();
+    if (request.retryBusy) {
+      const policy = { ...BUSY_RETRY, ...io.busyRetry };
+      const started = Date.now();
+      for (let waits = 0; response.status === 409; waits += 1) {
+        const refused = await response.clone().text();
+        if (!threadBusy(response.status, refused)) break;
+        const wait =
+          policy.backoffMs[Math.min(waits, policy.backoffMs.length - 1)] ?? 0;
+        if (Date.now() - started + wait >= policy.budgetMs) break;
+        diagnostic(
+          `The Agent is busy with another turn; sending again in ${Math.ceil(wait / 1000)}s.`,
+        );
+        await delay(wait, undefined, { signal });
+        response = await attempt();
+      }
+    }
     const download = request.download;
     if (download && response.status === 304) {
       event({
@@ -484,6 +532,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
     jsonOnly: boolean,
     correlate = false,
     acceptedThread?: string,
+    retryBusy = false,
   ) {
     const source = await input(
       options,
@@ -503,6 +552,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
       mutation: path !== '/query',
       correlate,
       acceptedThread,
+      retryBusy,
     });
   }
   const rerunAdvice = (operationId: string) => {
@@ -879,7 +929,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         stdout.write(`${JSON.stringify({ basis: parsed.basis, snapshots })}\n`);
         code = 0;
       },
-      profiles: () => send({ path: '/agent/profiles' }),
+      profiles: () => send({ path: '/agent/profiles', correlate: true }),
       create: (options) => post('/agent', options, false, true),
       prompt: (thread, options) =>
         post(
@@ -888,6 +938,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           false,
           false,
           options.untilAccepted ? thread : undefined,
+          true,
         ),
       title: async (nextTitle?: string) => {
         const currentThreadId = env.HUABU_THREAD_ID?.trim();

@@ -116,6 +116,8 @@ interface ChatPanelProps {
   /** One-shot initial scroll request from Preview Workspace. */
   openPositionRequest?: {
     position: 'last-user' | 'bottom';
+    /** A turn to open on instead, by its history id. */
+    turn?: string;
     nonce: number;
   };
   onOpenPositionHandled?: (nonce: number) => void;
@@ -1177,6 +1179,7 @@ export const ChatPanel = ({
                 ? 'bottom'
                 : (openPositionRequest?.position ?? 'bottom')
             }
+            openTurn={pendingPermission ? undefined : openPositionRequest?.turn}
             openPositionRequestNonce={openPositionRequest?.nonce}
             onOpenPositionHandled={onOpenPositionHandled}
             onRetry={handleRetry}

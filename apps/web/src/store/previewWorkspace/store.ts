@@ -179,6 +179,11 @@ export type PreviewWorkspaceState = {
   chatOpenRequest: {
     tabId: string;
     position: 'last-user' | 'bottom';
+    /**
+     * A turn of the conversation to open on instead, by its history id.
+     * `position` is where the list goes when the turn cannot be found.
+     */
+    turn?: string;
     nonce: number;
   } | null;
   /** Runtime-only sequence that keeps Chat open requests monotonic. */
@@ -222,7 +227,11 @@ export type PreviewWorkspaceState = {
   setSplitRatio: (ratio: number) => void;
   requestNodeFocus: (tabId: string) => void;
   consumeNodeFocusRequest: (tabId: string, nonce: number) => void;
-  requestChatOpen: (tabId: string, position: 'last-user' | 'bottom') => void;
+  requestChatOpen: (
+    tabId: string,
+    position: 'last-user' | 'bottom',
+    turn?: string,
+  ) => void;
   consumeChatOpenRequest: (tabId: string, nonce: number) => void;
   /** Drops tabs whose node no longer exists and repairs dangling ids. */
   validate: (liveNodeIds: ReadonlySet<string>) => void;
@@ -384,11 +393,16 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
           : {},
       ),
 
-    requestChatOpen: (tabId, position) =>
+    requestChatOpen: (tabId, position, turn) =>
       set((state) => {
         const nonce = state.chatOpenRequestSeq + 1;
         return {
-          chatOpenRequest: { tabId, position, nonce },
+          chatOpenRequest: {
+            tabId,
+            position,
+            ...(turn ? { turn } : {}),
+            nonce,
+          },
           chatOpenRequestSeq: nonce,
         };
       }),

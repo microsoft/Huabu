@@ -34,7 +34,7 @@ const QUERY_DETAILS: Record<
   INSPECT_NODES: {
     constraints: [`At most ${SPACE_QUERY_MAX_LIMIT} results.`],
     result:
-      'Bounded node matches with geometry and derived spatial fields. Structured Frames include layout: Column/Row tracks are ordered child-ID lists; Grid cells carry nodeId/column/row. Indices are zero-based. Question Nodes with an existing conversation association also include threadId.',
+      'Bounded node matches with geometry and derived spatial fields. Structured Frames include layout: Column/Row tracks are ordered child-ID lists; Grid cells carry nodeId/column/row. Indices are zero-based. Question Nodes with an existing conversation association also include threadId. A node an Agent made or changed includes agentSources: the conversations that did, latest first, each with kind (create or update), at (epoch ms), threadId and the agentNodeId of the Agent Node that owns it.',
     examples: [{ type: 'INSPECT_NODES', ids: ['node-123'] }],
   },
   INSPECT_EDGES: {

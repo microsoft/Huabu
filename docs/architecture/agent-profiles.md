@@ -104,6 +104,8 @@ The client records revision-fenced execution facts immediately after a successfu
 
 Runtime-relevant edits invalidate the Profile schema cache. Cache warm-starts and metadata writes are fenced against the frozen execution revision, so an old thread cannot repopulate or consume the new template's cache. Successful model/thought-level choices may update known-harness Profile preferences only from a matching execution revision; Custom keeps such choices session-local. Existing thread metadata remains authoritative for its live controls regardless of Profile edits.
 
+A Profile's owner may say what it is for in one line. Huabu keeps it as `customData.description` (whitespace collapsed, at most 200 characters; an empty value removes the key) through the shared `readAgentDescription` / `withAgentDescription` helpers, beside the avatar in the same bag. The Profile form has an optional Description field under Display name for creation and editing; it is a display-only edit that needs no connected device and advances only `revision`. Its one reader is the list an Agent chooses a peer from (see [Agent control plane](./agent-reachback.md#agent-control-plane)); selectors and device rows do not show it.
+
 Huabu stores the reserved automatic-source marker in `customData.discoveredAgent`:
 
 ```json

@@ -88,6 +88,10 @@
     "error": "出错了",
     "approval": "等你批准"
   },
+  "agentSources": {
+    "open": "打开对话：{{title}}",
+    "all": "全部 {{count}} 个对话"
+  },
   "unseenChanges": {
     "create": "{{conversation}} · 新建",
     "update": "{{conversation}} · 改过",
@@ -471,6 +475,9 @@
     "workingDirectory": "工作目录",
     "workingDirectoryHint": "Agent 的工作文件夹，位于所选设备上。",
     "displayName": "显示名称",
+    "agentDescription": "说明",
+    "agentDescriptionHint": "其他 Agent 找同伴时会看到，用来判断该找谁。",
+    "agentDescriptionPlaceholder": "例如：Huabu 仓库，适合改代码",
     "detectingClis": "正在检测 Agent…",
     "pickFolder": "选择文件夹",
     "folderPickerTargetChanged": "目标设备已变更，请重新选择文件夹。",
@@ -1220,6 +1227,7 @@
     "strokeColor": "笔画颜色",
     "strokeThickness": "笔画粗细",
     "untitledOfficeDocument": "未命名 Office 文档",
+    "untitledAudio": "音频",
     "downloadOriginalFile": "下载原始文件",
     "noExtractedContentYet": "暂无提取内容。预处理完成后，文本会显示在这里。",
     "openLargeView": "打开大视图",

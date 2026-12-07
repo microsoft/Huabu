@@ -104,18 +104,36 @@ afterEach(async () => {
 });
 
 describe('useTrackUnseenChanges', () => {
-  it('counts a node as seen when the person leaves it, not when they arrive', async () => {
+  it('counts a node as seen as soon as the person comes to it', async () => {
     await act(async () => root.render(<Tracker />));
     await select('n1');
-    await settle();
-    expect([...readUnseenMarks().keys()]).toEqual(['n1', 'n2']);
-    await select();
     await settle();
     expect([...readUnseenMarks().keys()]).toEqual(['n2']);
     // Recorded on the server, so the person's other devices follow.
     expect(mocks.mark).toHaveBeenCalledExactlyOnceWith('c1', [
       { threadId: 't1', nodeId: 'n1', key: 'c1@f1' },
     ]);
+    await select();
+    await settle();
+    expect(mocks.mark).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a mark that arrives while the person is on the node until they leave', async () => {
+    await act(async () => root.render(<Tracker />));
+    await select('n1');
+    await settle();
+    await act(async () =>
+      useAcpThreadChangesStore.setState({
+        byThread: {
+          t1: [{ ...record('c1', 'n1'), appliedFingerprint: 'f2' }],
+        },
+      }),
+    );
+    await settle();
+    expect([...readUnseenMarks().keys()]).toEqual(['n1']);
+    await select();
+    await settle();
+    expect(readUnseenMarks().size).toBe(0);
   });
 
   it('does not count a node that was one of several selected', async () => {

@@ -177,6 +177,10 @@ export default function ExternalAgents() {
             'A label that identifies this Profile in Settings and Agent selectors.',
           ],
           [
+            <strong>Description</strong>,
+            'Optional. One line on what this Profile is for, such as the repository it works in. Other Agents see it, together with the device and working directory, when they choose an Agent to hand work to.',
+          ],
+          [
             <strong>Icon</strong>,
             'Choose one of four Profile icon shapes and four colors to identify this External Agent in Agent menus and on Agent Nodes. Huabu assigns a Profile icon automatically, and you can change it later.',
           ],

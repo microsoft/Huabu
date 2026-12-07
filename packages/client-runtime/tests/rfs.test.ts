@@ -167,6 +167,91 @@ describe('optional raw RFS client', () => {
     expect(submissions).toBe(1);
   });
 
+  it('sends a prompt again while the target Agent is busy', async () => {
+    let submissions = 0;
+    const env = await server(async (request, response) => {
+      submissions++;
+      expect((await bytes(request)).toString()).toBe('done: see the note');
+      if (submissions < 3) {
+        response.writeHead(409, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({ message: 'Another turn', code: 'thread_busy' }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(
+        'event: accepted\ndata: {"threadId":"thread-existing","turnStartSeq":2}\n\n',
+      );
+    });
+    const result = await call(
+      [
+        'agent',
+        'prompt',
+        'thread-existing',
+        '--until-accepted',
+        '--text',
+        'done: see the note',
+      ],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [1] } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout.toString())).toEqual({
+      threadId: 'thread-existing',
+      turnStartSeq: 2,
+    });
+    expect(result.stderr).toContain('busy with another turn');
+    expect(submissions).toBe(3);
+  });
+
+  it('gives up on a busy Agent with the refusal once its time is spent', async () => {
+    let submissions = 0;
+    const env = await server((_request, response) => {
+      submissions++;
+      response.writeHead(409, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({ message: 'Another turn', code: 'thread_busy' }),
+      );
+    });
+    const result = await call(
+      ['agent', 'prompt', 'thread-existing', '--text', 'done'],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [20], budgetMs: 50 } },
+    );
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout.toString()).code).toBe('thread_busy');
+    expect(submissions).toBeGreaterThan(1);
+    expect(submissions).toBeLessThan(5);
+  });
+
+  it('does not send a refused prompt again for any other conflict', async () => {
+    let submissions = 0;
+    const env = await server((_request, response) => {
+      submissions++;
+      response.writeHead(409, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: 'No', code: 'invalid_target' }));
+    });
+    const result = await call(
+      ['agent', 'prompt', 'thread-existing', '--text', 'done'],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [1] } },
+    );
+    expect(result.code).toBe(1);
+    expect(submissions).toBe(1);
+  });
+
+  it('names the calling conversation when listing Profiles', async () => {
+    const env = await server((request, response) => {
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      response.end('{"profiles":[]}');
+    });
+    expect((await call(['agent', 'profiles'], env)).code).toBe(0);
+  });
+
   it.each([
     ': threadId thread-existing\n\n',
     'event: done\ndata: {"message":"not an acceptance"}\n\n',

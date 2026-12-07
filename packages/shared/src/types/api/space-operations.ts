@@ -76,7 +76,7 @@ const nodeSizeSchema = z
   })
   .strict()
   .describe(
-    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, and `text` / `question` are always content-driven, so leave `height` unset for those.',
+    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, and `text` / `question` are always content-driven, so leave `height` unset for those. `audio` is always 80 high: a different height is replaced, not rejected.',
   );
 
 const accentTokenSchema = z
@@ -931,6 +931,19 @@ const inspectNodesResultSchema = z
     nodes: z.array(
       spaceNodeResultSchema.extend({
         threadId: z.string().min(1).optional(),
+        agentSources: z
+          .array(
+            z
+              .object({
+                threadId: z.string().min(1),
+                kind: z.enum(['create', 'update']),
+                at: z.number(),
+                turn: z.string().min(1).optional(),
+                agentNodeId: z.string().min(1),
+              })
+              .strict(),
+          )
+          .optional(),
         distance: z.number().optional(),
         centerDistance: z.number().optional(),
         direction: z.enum(['left', 'right', 'above', 'below']).optional(),
