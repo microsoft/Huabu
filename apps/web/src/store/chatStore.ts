@@ -87,6 +87,11 @@ export interface ChatThreadState {
   isStreaming: boolean;
   /** Local send preparation before transport dispatch; absent means idle. */
   isPreparing?: boolean;
+  /**
+   * A Stop was sent and the server has not confirmed the outcome yet. Mirrors
+   * the server's Stopping phase so the UI can answer the click at once.
+   */
+  isStopping?: boolean;
   /** Last genuine stream done event, not a transport close or permission wait. */
   completedTurnId?: string;
   /** Last compose mode selected for this thread. */
@@ -292,6 +297,7 @@ export interface ChatState {
 
   /** Mark / unmark a thread as having an active streaming run. */
   setThreadLoading: (threadId: string, loading: boolean) => void;
+  setThreadStopping: (threadId: string, stopping: boolean) => void;
   setThreadPreparing: (threadId: string, preparing: boolean) => void;
   enqueueTurn: (
     threadId: string,
@@ -906,6 +912,13 @@ export const useChatStore = create<ChatState>()(
           });
         }),
 
+      setThreadStopping: (threadId, stopping) =>
+        set((state) =>
+          !!threadOf(state, threadId).isStopping === stopping
+            ? state
+            : patchThread(state, threadId, { isStopping: stopping }),
+        ),
+
       setThreadPreparing: (threadId, preparing) =>
         set((state) =>
           !!threadOf(state, threadId).isPreparing === preparing
@@ -1118,6 +1131,30 @@ export const selectThreadIsLoading = (
   state: ChatState,
   threadId: string,
 ): boolean => threadOf(state, threadId).isStreaming;
+
+/**
+ * Where a thread's local turn is. `stopping` wins over everything: a Stop is
+ * in flight and the turn is only still running until the server confirms.
+ * Module-level send state (stream claims, unreconciled requests) is not part
+ * of this; callers that need it check it alongside.
+ */
+export type ThreadTurnPhase = 'idle' | 'preparing' | 'running' | 'stopping';
+
+/** A Stop was sent for this thread and the server has not confirmed it. */
+export const selectThreadIsStopping = (
+  state: ChatState,
+  threadId: string,
+): boolean => threadOf(state, threadId).isStopping ?? false;
+
+export const selectThreadTurnPhase = (
+  state: ChatState,
+  threadId: string,
+): ThreadTurnPhase => {
+  const thread = threadOf(state, threadId);
+  if (thread.isStopping) return 'stopping';
+  if (thread.isPreparing) return 'preparing';
+  return thread.isStreaming ? 'running' : 'idle';
+};
 
 /** The agent a thread is bound to. */
 export const selectThreadBinding = (

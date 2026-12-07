@@ -14,6 +14,7 @@ import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadExcludeCanvasSelection,
   selectThreadMessages,
+  selectThreadTurnPhase,
   useChatStore,
 } from '@/store/chatStore';
 import { resolveConversationPreparation } from '@/store/conversationPreparation';
@@ -42,6 +43,8 @@ import {
   resetAgentTurnAcceptanceObserversForTests,
   resumeAgentTurnQueue,
   settleAgentTurnQueue,
+  isTurnInFlight,
+  mustQueueNewSend,
   stopAgentTurn,
 } from './agentTurnController';
 import { useAgentStream, type UseAgentStreamReturn } from './useAgentStream';
@@ -267,6 +270,31 @@ describe('steering a running turn', () => {
       'user:Change course',
       'assistant:After',
     ]);
+  });
+
+  it('shows a steered message once when the stream echo arrives before the response', async () => {
+    let finishSteer!: () => void;
+    mocks.steerAcp.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSteer = () => resolve({ outcome: 'injected' });
+      }),
+    );
+    queueSteer();
+    const steering = steerAgentTurn(session, 'steer-1');
+    const ctx = { threadId: session.threadId, assistantId: 'assistant-before' };
+    handleStreamEvent(
+      { type: 'user_steer', data: { content: 'Change course' } },
+      ctx,
+    );
+    finishSteer();
+    await steering;
+    expect(
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].messages.filter((message) => message.role === 'user' && message.content === 'Change course'),
+    ).toHaveLength(1);
   });
 
   it.each([
@@ -1415,6 +1443,108 @@ describe('queued composer turns', () => {
     });
     expect(mocks.history).not.toHaveBeenCalled();
     expect(historyError).toBeUndefined();
+  });
+
+  it('answers "in flight" and "must queue" in one place', () => {
+    expect(isTurnInFlight(session)).toBe(false);
+    expect(mustQueueNewSend(session)).toBe(false);
+
+    act(() => useChatStore.getState().setThreadLoading(session.threadId, true));
+    expect(isTurnInFlight(session)).toBe(true);
+    expect(mustQueueNewSend(session)).toBe(true);
+
+    act(() => {
+      const chat = useChatStore.getState();
+      chat.setThreadLoading(session.threadId, false);
+      chat.enqueueTurn(session.threadId, {
+        id: 'queued',
+        prepared: request(),
+        status: 'pending',
+      });
+    });
+    // Queued messages make a new send wait, but nothing is in flight.
+    expect(isTurnInFlight(session)).toBe(false);
+    expect(mustQueueNewSend(session)).toBe(true);
+  });
+
+  it('queues a send behind a pending Stop and sends it once the Stop settles', async () => {
+    act(() => useChatStore.getState().setHistoryLoaded(session.threadId, true));
+    function MountedChat() {
+      hook = useAgentStream(session);
+      return null;
+    }
+    await act(async () => root?.render(createElement(MountedChat)));
+    const started = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (
+        _content,
+        _thread,
+        _mode,
+        callbacks,
+        options: { signal: AbortSignal },
+      ) => {
+        started.resolve();
+        await new Promise<void>((resolve) =>
+          options.signal.addEventListener('abort', () => resolve(), {
+            once: true,
+          }),
+        );
+        callbacks.onComplete();
+      },
+    );
+    let settleStop!: () => void;
+    mocks.stop.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settleStop = () =>
+            resolve({
+              stopped: true,
+              acceptance: null,
+              request: { id: 'unused', accepted: true },
+            });
+        }),
+    );
+    await act(async () => {
+      void hook.startStream('First', 'operate');
+      await started.promise;
+    });
+    await act(async () => stopAgentTurn(session));
+    expect(
+      selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+    ).toBe('stopping');
+
+    // A second Stop while one is in flight does not send another request.
+    await act(async () => stopAgentTurn(session));
+    expect(mocks.stop).toHaveBeenCalledTimes(1);
+
+    // The send waits for the Stop but is not held back by the paused queue.
+    await act(async () => {
+      void hook.startStream('Next', 'operate');
+    });
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread?.queuedTurns).toHaveLength(1);
+    expect(thread?.queuePaused).toBe(false);
+
+    await act(async () => {
+      settleStop();
+    });
+    expect(
+      selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+    ).not.toBe('stopping');
+  });
+
+  it('returns to running when a Stop cannot be confirmed', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    act(() => useChatStore.getState().setHistoryLoaded(session.threadId, true));
+    act(() => useChatStore.getState().setThreadLoading(session.threadId, true));
+    mocks.stop.mockRejectedValueOnce(new Error('network'));
+    await act(async () => stopAgentTurn(session));
+    expect(
+      selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+    ).toBe('running');
+    consoleError.mockRestore();
   });
 
   it('settles an unknown send through the attachment without waiting for Stop', async () => {

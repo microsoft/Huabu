@@ -48,6 +48,11 @@ interface MessageListProps {
   activationId?: number;
   threadId?: string;
   isLoading: boolean;
+  /**
+   * A Stop was sent and is not confirmed yet. Display only: the run reads as
+   * stopped (no streaming indicator) while the loading logic is unchanged.
+   */
+  stopping?: boolean;
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
   hideAIActions?: boolean;
@@ -157,6 +162,7 @@ function VirtualMessageList({
   activationId,
   threadId,
   isLoading,
+  stopping = false,
   isHistoryLoading,
   isHistoryReady = true,
   hideAIActions,
@@ -1095,7 +1101,7 @@ function VirtualMessageList({
   }, [markedIsShown, markedMessage]);
 
   const streamingAssistantId = (() => {
-    if (!isLoading) return undefined;
+    if (!isLoading || stopping) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (message?.role === 'user') return undefined;
@@ -1329,7 +1335,7 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading && !streamingAssistantId ? (
+        {isLoading && !stopping && !streamingAssistantId ? (
           <div className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2">
               <ThinkingIndicator />

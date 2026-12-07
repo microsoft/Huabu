@@ -35,6 +35,7 @@ import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadBinding,
+  selectThreadIsStopping,
   selectThreadHistoryLoaded,
   selectThreadHistoryPageState,
   selectThreadLastAction,
@@ -270,6 +271,9 @@ export const ChatPanel = ({
   // Agent stream hook — manages streaming and loading state
   const { isLoading, setIsLoading, startStream, retryStream, stopStream } =
     useAgentStream(session, previewTabId);
+  const stopping = useChatStore((state) =>
+    selectThreadIsStopping(state, threadId),
+  );
 
   // Chat history hook — loads history and handles reconnection
   const historyWindow = useChatHistory(
@@ -1170,6 +1174,7 @@ export const ChatPanel = ({
             activationId={activationId}
             threadId={threadId}
             isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+            stopping={stopping}
             isHistoryLoading={
               !ownerUnavailable && !isHistoryLoaded && !historyError
             }

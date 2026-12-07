@@ -30,6 +30,7 @@ import {
   selectThreadLastAction,
   selectThreadMessages,
   selectThreadIsLoading,
+  selectThreadTurnPhase,
   useChatStore,
 } from '@/store/chatStore';
 import {
@@ -50,15 +51,17 @@ import {
   subscribeAgentStreamRelease,
 } from './agentStreamCoordinator';
 import {
-  clearInkInterpretationStream,
   hasUnreconciledAgentTurn,
-  inkTurnOutcome,
   observeAgentTurnAcceptance,
   reconcileAgentTurnAfterReconnect,
-  settleTurnInkInterpretation,
   pauseAgentTurnQueueAfterFailure,
   settleAgentTurnQueue,
 } from './agentTurnController';
+import {
+  clearInkInterpretationStream,
+  inkTurnOutcome,
+  settleTurnInkInterpretation,
+} from './agentTurnInk';
 import { handleStreamEvent } from './useAgentStream';
 
 import type { ChatSession } from './useChatSession';
@@ -517,8 +520,7 @@ export function useChatHistory(
   const retriedAt = useRef(0);
   const reloadHistory = useCallback(() => {
     const state = useChatStore.getState();
-    const thread = state.threadsById[threadId];
-    if (thread?.isStreaming || thread?.isPreparing) {
+    if (selectThreadTurnPhase(state, threadId) !== 'idle') {
       setRefreshError(i18n.t('chat.historyReloadBusy'));
       return;
     }
@@ -860,8 +862,7 @@ export function useChatHistory(
       return (
         !controller.signal.aborted &&
         current?.historyLoaded &&
-        !current.isStreaming &&
-        !current.isPreparing &&
+        selectThreadTurnPhase(useChatStore.getState(), threadId) === 'idle' &&
         current.completedTurnId === completedTurnId &&
         current.messages.at(-1) === original.at(-1)
       );
