@@ -1544,6 +1544,15 @@ function sameBox(a: MeasuredBox | undefined, b: MeasuredBox): boolean {
 }
 
 /**
+ * How far this page's height may sit from the stored box of the same key
+ * before the stored box counts as stale rather than another renderer's
+ * rounding. Renderers differ by a few pixels, a stale box by at least one
+ * line of text (a conversation card is 31px a line, the smallest text a
+ * little over 20), so any value between the two tells them apart.
+ */
+const STALE_BOX_HEIGHT_DELTA = 16;
+
+/**
  * Report renderer-measured boxes to the server. A node qualifies when the
  * server does not already hold a box for the same content and width:
  *
@@ -1588,7 +1597,18 @@ function reportMeasuredSizes(
     const stored = readMeasuredSizeHint(node);
     if (stored?.measuredFor === box.key) {
       if (sameBox({ ...stored, key: stored.measuredFor }, box)) continue;
-      if (before?.key !== box.key || sameBox(before, box)) continue;
+      // Same key, another box. This page answers only when its own
+      // rendering of the content changed, or when the stored box is off by
+      // a line: a key that ignores what a node displays (a renamed
+      // conversation card keeps its content) leaves a box no page would
+      // ever correct, and the server would lay the Frame out around it
+      // while every page lays it out around its own.
+      const measuredBefore = before?.key === box.key;
+      const ownRenderingChanged = measuredBefore && !sameBox(before, box);
+      const storedIsStale =
+        !measuredBefore &&
+        Math.abs(stored.height - box.height) > STALE_BOX_HEIGHT_DELTA;
+      if (!ownRenderingChanged && !storedIsStale) continue;
     }
     if (nodeContentQueue.hasUnsaved(node.id) && node.id !== savedNodeId) {
       sizesAwaitingContent.add(node.id);

@@ -1981,6 +1981,52 @@ describe('renderer-measured boxes', () => {
     expect(node(TEXT).measured).toMatchObject({ width: 200, height: 352 });
   });
 
+  it('corrects a stored box that is a line off, though the key still matches', async () => {
+    const stored = text();
+    seed({
+      ...stored,
+      data: {
+        ...stored.data,
+        measuredSize: {
+          width: 200,
+          height: 340,
+          measuredFor: measuredSizeKey(stored),
+        },
+      },
+    });
+    // A node whose displayed text changed without its content (a renamed
+    // conversation card) keeps its key. This page, opened afterwards, sees
+    // the box one line shorter than the one on the server.
+    measure(200, 309);
+    expect(own).toHaveLength(1);
+    expect(commandsOf(own[0].request)).toEqual([
+      { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+    ]);
+    // Measuring the same box again says nothing new.
+    measure(200, 309);
+    expect(own).toHaveLength(1);
+  });
+
+  it.each([324, 356])(
+    'leaves a stored box alone while %ipx is within what two renderers disagree on',
+    async (height) => {
+      const stored = text();
+      seed({
+        ...stored,
+        data: {
+          ...stored.data,
+          measuredSize: {
+            width: 200,
+            height: 340,
+            measuredFor: measuredSizeKey(stored),
+          },
+        },
+      });
+      measure(200, height);
+      expect(own).toHaveLength(0);
+    },
+  );
+
   it('reports again when its own rendering of the same content changes', async () => {
     seed();
     measure(200, 340);
