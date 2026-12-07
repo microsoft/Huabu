@@ -1716,21 +1716,24 @@ function nodesWithNewKey(
   before: readonly Node[],
   after: readonly Node[],
 ): string[] {
-  // Nodes usually keep their place in the array, and most changes leave a
-  // node's data and width alone, which is cheaper to see than its key.
+  // Most nodes of an update are the very objects they were, and most changes
+  // leave a node's data and width alone, which is cheaper to see than its key.
   let previous: Map<string, Node> | undefined;
   const nodeIds: string[] = [];
-  after.forEach((node, index) => {
-    if (getHeightPolicy(node.type).kind !== 'content') return;
-    const sameSlot = before[index]?.id === node.id;
-    const start = sameSlot
-      ? before[index]
-      : (previous ??= new Map(before.map((n) => [n.id, n]))).get(node.id);
-    if (!start || start === node) return;
+  for (let index = 0; index < after.length; index++) {
+    const node = after[index];
+    const inPlace = before[index];
+    if (inPlace === node) continue;
+    const start =
+      inPlace?.id === node.id
+        ? inPlace
+        : (previous ??= new Map(before.map((n) => [n.id, n]))).get(node.id);
+    if (!start || start === node) continue;
+    if (getHeightPolicy(node.type).kind !== 'content') continue;
     if (start.data === node.data && start.style?.width === node.style?.width)
-      return;
+      continue;
     if (measuredSizeKey(start) !== measuredSizeKey(node)) nodeIds.push(node.id);
-  });
+  }
   return nodeIds;
 }
 
