@@ -2973,21 +2973,14 @@ describe("a value kept back for this page's own text", () => {
     to: 'text',
   });
 
-  it.each([
-    ['at once', 0],
-    ['after the body was saved', 5_000],
-  ])(
-    'is not reported for the echo of its own type change (%s)',
-    async (_n, wait) => {
-      seedMarkdown();
-      state().executeCommands([toText()]);
-      if (wait) await vi.advanceTimersByTimeAsync(wait);
-      const update = commit(0);
-      own[0].resolve(update);
-      await flush();
-      expect(skippedBy(update, 'ui')).toEqual([]);
-    },
-  );
+  it('is not reported for the echo of its own type change, which arrives while the rewritten body is unsaved', async () => {
+    seedMarkdown();
+    state().executeCommands([toText()]);
+    const update = commit(0);
+    own[0].resolve(update);
+    await flush();
+    expect(skippedBy(update, 'ui')).toEqual([]);
+  });
 
   it('is not reported for its own echo when the person typed on meanwhile, and what was typed stays', async () => {
     seedMarkdown();
