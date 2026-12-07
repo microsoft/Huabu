@@ -183,6 +183,9 @@ test('a product leads back to the conversations that made it', async ({
   await node(page, SHARED).click();
   await expect(source(page)).toHaveAttribute('data-agent-source', THREAD_A);
   await expect(count(page)).toHaveCount(0);
+  // Hovering the avatar names the conversation and says nothing more.
+  await source(page).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Draft the plan');
   // Coming to the node is seeing it: the dot goes, the way back stays.
   await expect(dot(page, SHARED)).toHaveCount(0);
 

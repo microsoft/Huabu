@@ -86,10 +86,8 @@ export const NodeAgentSources = memo(function NodeAgentSources({
   const [latest] = sources;
   if (!canvasId || !latest) return null;
 
-  const describe = (source: NodeAgentSourceView) =>
-    t(`unseenChanges.${source.kind}`, {
-      conversation: source.conversation.title || t('chat.newConversation'),
-    });
+  const nameOf = (source: NodeAgentSourceView) =>
+    source.conversation.title || t('chat.newConversation');
 
   return (
     <>
@@ -100,7 +98,7 @@ export const NodeAgentSources = memo(function NodeAgentSources({
           variant="ghost"
           iconOnly
           data-agent-source={latest.threadId}
-          title={`${describe(latest)}\n${t('unseenChanges.open')}`}
+          title={nameOf(latest)}
           onClick={() =>
             openSourceConversation(canvasId, latest.threadId, latest.turn)
           }
@@ -142,7 +140,7 @@ export const NodeAgentSources = memo(function NodeAgentSources({
                   openSourceConversation(canvasId, source.threadId, source.turn)
                 }
               >
-                {source.conversation.title || t('chat.newConversation')}
+                {nameOf(source)}
               </DropdownMenuItem>
             ))}
           </DropdownMenu>
