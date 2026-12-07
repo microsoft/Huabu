@@ -1932,16 +1932,26 @@ describe('renderer-measured boxes', () => {
       style: { width: 200 },
       data: { type: 'question', label, content: 'The question asked', ...data },
     });
+    /** What the card's renderer measures; the stored box may say otherwise. */
+    const rendered = { width: 200, height: 340 };
     /** The card is on screen: React Flow has mounted a renderer for it. */
     const mount = () => {
       const element = document.createElement('div');
       element.className = 'react-flow__node';
       element.dataset.id = TEXT;
+      Object.defineProperty(element, 'offsetWidth', {
+        get: () => rendered.width,
+      });
+      Object.defineProperty(element, 'offsetHeight', {
+        get: () => rendered.height,
+      });
       document.body.append(element);
       return element;
     };
     let mounted: HTMLElement;
     beforeEach(() => {
+      rendered.width = 200;
+      rendered.height = 340;
       mounted = mount();
     });
     afterEach(() => {
@@ -1963,6 +1973,7 @@ describe('renderer-measured boxes', () => {
     });
 
     it('reports again when a rename made the server ignore the first box of a new card', async () => {
+      rendered.height = 104;
       seed(question('', { content: 'The question asked' }));
       measure(200, 104);
       expect(own).toHaveLength(1);
@@ -2081,6 +2092,42 @@ describe('renderer-measured boxes', () => {
       expect(own).toHaveLength(2);
       expect(commandsOf(own[1].request)).toEqual([
         { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('reports what its renderer measures, not the box a load took from the server', async () => {
+      const first = question('A long first title that wraps');
+      seed({
+        ...question('Short', {
+          measuredSize: {
+            width: 200,
+            height: 135,
+            measuredFor: measuredSizeKey(first),
+          },
+        }),
+        // The server mirrors a stored box to `measured`.
+        measured: { width: 200, height: 135 },
+      });
+      // The renderer shows one line, though the server holds two lines for
+      // the old title, and the load below hands that box to the node.
+      rendered.height = 104;
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      const loading = state().loadCanvas(SPACE, { inPlace: true });
+      // A load of a Space whose Frame header is stored in the old way first
+      // sends the migration, and loads again once it is answered.
+      await flush();
+      await answer(0);
+      await loading;
+      expect(node(TEXT).measured).toMatchObject({ height: 135 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 104)] },
       ]);
     });
 

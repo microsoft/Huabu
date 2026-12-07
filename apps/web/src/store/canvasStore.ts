@@ -1557,12 +1557,18 @@ function sameBox(a: MeasuredBox | undefined, b: MeasuredBox): boolean {
  *
  * A box measured against a body the server has not received would be
  * refused there, so it waits for the content save.
+ *
+ * What the renderer measured is what `observed` says (a measurement event,
+ * or a read of the mounted element), else this page's last measurement of
+ * the node. The store's `node.measured` is not consulted: it also carries the
+ * box a server update stored for the node, which is not this page's.
  */
 function reportMeasuredSizes(
   nodeIds: Iterable<string>,
   held?: { prev: SyncState; next: SyncState },
   /** A node whose content save was just acknowledged. */
   savedNodeId?: string,
+  observed?: ReadonlyMap<string, { width: number; height: number }>,
 ): void {
   const state = useCanvasStore.getState();
   if (!spaceAcceptsEdits(state.canvasId) || !selectCanWriteCanvas(state))
@@ -1573,16 +1579,18 @@ function reportMeasuredSizes(
   for (const node of state.nodes) {
     if (!wanted.has(node.id)) continue;
     if (getHeightPolicy(node.type).kind !== 'content') continue;
-    const { width, height } = node.measured ?? {};
+    const before = localSizes.get(node.id);
+    const seen = observed?.get(node.id);
     if (
-      typeof width !== 'number' ||
-      typeof height !== 'number' ||
-      !(width > 0) ||
-      !(height > 0)
+      seen &&
+      !(Number.isFinite(seen.width) && seen.width > 0 && seen.height > 0)
     )
       continue;
-    const box: MeasuredBox = { key: measuredSizeKey(node), width, height };
-    const before = localSizes.get(node.id);
+    const box: MeasuredBox | undefined = seen
+      ? { key: measuredSizeKey(node), width: seen.width, height: seen.height }
+      : before;
+    if (!box) continue;
+    const { width, height } = box;
     localSizes.set(node.id, box);
     if (sameBox(reportedSizes.get(node.id), box)) continue;
     const stored = readMeasuredSizeHint(node);
@@ -1628,80 +1636,89 @@ function reportMeasuredSizes(
   });
 }
 
-/** How long the renderer gets to reflow before a changed node is checked. */
+/** How long the renderer gets to reflow before a node is checked. */
 const MEASURED_SIZE_SETTLE_MS = 120;
 
-/**
- * After a batch changed what a renderer-sized node's box is measured
- * against (its content, its authored width), look at the box again once the
- * renderer has reflowed. A resize that ends on the size its last live tick
- * left produces no further measurement event, yet the stored box describes
- * the old width.
- */
-function scheduleMeasuredSizeCheck(
-  before: readonly Node[],
-  after: readonly Node[],
-): void {
-  if (before === after) return;
-  const previous = new Map(before.map((node) => [node.id, node]));
-  const nodeIds = after.flatMap((node) => {
-    const start = previous.get(node.id);
-    return start &&
-      start !== node &&
-      getHeightPolicy(node.type).kind === 'content' &&
-      measuredSizeKey(start) !== measuredSizeKey(node)
-      ? [node.id]
-      : [];
-  });
-  if (nodeIds.length === 0) return;
-  reportRenderedSizesAfterReflow(nodeIds);
-}
+const pendingSizeChecks = new Set<string>();
+let sizeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * Report the box of each of `nodeIds` that has a renderer, once the renderer
- * has reflowed. A node scrolled out of view has none: the box the store keeps
- * for it is the one measured before whatever changed, and filing that under
- * the new key would make it look fresh. {@link requestMeasuredSizeCheck}
- * brings it back when it is mounted again.
+ * Ask for a node's stored box to be checked against what its renderer
+ * measures now, once the renderer has reflowed. Requests made in the same
+ * window are checked together.
+ *
+ * This is the one way a node is checked without a measurement event, which
+ * React Flow does not emit when the card is as large as the store holds: a
+ * node whose key changed (see {@link nodesWithNewKey}) and a node whose
+ * renderer has just mounted both ask. A node with no mounted renderer is
+ * skipped; its mount asks.
  */
-function reportRenderedSizesAfterReflow(nodeIds: readonly string[]): void {
+export function requestMeasuredSizeCheck(nodeId: string): void {
+  pendingSizeChecks.add(nodeId);
+  if (sizeCheckTimer !== undefined) return;
   const { canvasId } = useCanvasStore.getState();
-  setTimeout(() => {
+  sizeCheckTimer = setTimeout(() => {
+    sizeCheckTimer = undefined;
+    const nodeIds = [...pendingSizeChecks];
+    pendingSizeChecks.clear();
     if (useCanvasStore.getState().canvasId !== canvasId) return;
-    const rendered = nodeIds.filter(isNodeRendered);
-    if (rendered.length > 0) reportMeasuredSizes(rendered);
+    const observed = new Map<string, { width: number; height: number }>();
+    for (const id of nodeIds) {
+      const box = renderedBoxOf(id);
+      if (box) observed.set(id, box);
+    }
+    if (observed.size > 0)
+      reportMeasuredSizes(observed.keys(), undefined, undefined, observed);
   }, MEASURED_SIZE_SETTLE_MS);
 }
 
-const mountedNodeChecks = new Set<string>();
-
-/**
- * A node's renderer has been mounted (it came into view, or the Space was
- * opened): check what is stored for it against what the renderer measured.
- * React Flow emits no measurement when a remounted node measures what the
- * store already holds, so a node renamed while offscreen, whose card is the
- * same size, would otherwise keep its box under the old key. Nodes mounted in
- * the same moment are checked together.
- */
-export function requestMeasuredSizeCheck(nodeId: string): void {
-  const first = mountedNodeChecks.size === 0;
-  mountedNodeChecks.add(nodeId);
-  if (!first) return;
-  queueMicrotask(() => {
-    const nodeIds = [...mountedNodeChecks];
-    mountedNodeChecks.clear();
-    reportRenderedSizesAfterReflow(nodeIds);
-  });
+function forgetMeasuredSizeChecks(): void {
+  pendingSizeChecks.clear();
+  if (sizeCheckTimer !== undefined) clearTimeout(sizeCheckTimer);
+  sizeCheckTimer = undefined;
 }
 
-/** Whether a renderer is mounted for the node (offscreen nodes are not). */
-function isNodeRendered(nodeId: string): boolean {
-  return (
-    typeof document !== 'undefined' &&
-    document.querySelector(
-      `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
-    ) !== null
+/**
+ * The box a node's mounted renderer has, as React Flow measures it, or
+ * `undefined` for a node with no renderer (scrolled out of view).
+ */
+function renderedBoxOf(
+  nodeId: string,
+): { width: number; height: number } | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const element = document.querySelector<HTMLElement>(
+    `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
   );
+  if (!element) return undefined;
+  const { offsetWidth: width, offsetHeight: height } = element;
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+/**
+ * The renderer-sized nodes of `after` whose key differs from the one they
+ * had in `before`: what their box was measured against changed, so the box
+ * stored for them is filed under the old key.
+ */
+function nodesWithNewKey(
+  before: readonly Node[],
+  after: readonly Node[],
+): string[] {
+  // Nodes usually keep their place in the array, and most changes leave a
+  // node's data and width alone, which is cheaper to see than its key.
+  let previous: Map<string, Node> | undefined;
+  const nodeIds: string[] = [];
+  after.forEach((node, index) => {
+    if (getHeightPolicy(node.type).kind !== 'content') return;
+    const sameSlot = before[index]?.id === node.id;
+    const start = sameSlot
+      ? before[index]
+      : (previous ??= new Map(before.map((n) => [n.id, n]))).get(node.id);
+    if (!start || start === node) return;
+    if (start.data === node.data && start.style?.width === node.style?.width)
+      return;
+    if (measuredSizeKey(start) !== measuredSizeKey(node)) nodeIds.push(node.id);
+  });
+  return nodeIds;
 }
 
 /**
@@ -1862,7 +1879,6 @@ const browserSync = createBrowserSync({
     // A paint key put back to the server's, or a parent, changes where a
     // node stands; the store orders the array by the keys on the way in.
     state._setStateRaw({ nodes });
-    scheduleMeasuredSizeCheck(state.nodes, nodes);
   },
   onRejected: ({ canvasId, outcome }) => {
     if (useCanvasStore.getState().canvasId !== canvasId) return;
@@ -1974,11 +1990,10 @@ function applyFetchedNodeContent(
   const row = remote.deltas[0];
   const next =
     row?.type === 'REPLACE_NODE' ? (row.next as unknown as Node) : local;
-  if (next !== local) {
-    const nodes = state.nodes.map((node) => (node.id === nodeId ? next : node));
-    state._setStateRaw({ nodes });
-    scheduleMeasuredSizeCheck(state.nodes, nodes);
-  }
+  if (next !== local)
+    state._setStateRaw({
+      nodes: state.nodes.map((node) => (node.id === nodeId ? next : node)),
+    });
   remote.finish();
   return remoteContentOutcome(local, next, patch, remote.withheld);
 }
@@ -2715,6 +2730,7 @@ export function resetCanvasSyncForTests(): void {
   sizesAwaitingContent.clear();
   reportedSizes.clear();
   localSizes.clear();
+  forgetMeasuredSizeChecks();
   failedRestores.clear();
   dismissSyncNotice();
   releaseHeldReload();
@@ -3960,8 +3976,6 @@ const useCanvasStore = create<RFState>()(
         );
       }
 
-      if (closesGesture) scheduleMeasuredSizeCheck(state.nodes, get().nodes);
-
       // A routed batch that sends nothing (a selection change) leaves the
       // gesture open for the batch that will.
       if (viaQueue || !routed) gestureTicksSent();
@@ -4218,10 +4232,6 @@ const useCanvasStore = create<RFState>()(
         edges: applied.edges as Edge[],
       });
       adoptVersion(toVersion);
-      // A rename changes what a Question card's box is measured against. The
-      // card's size may not move, so no measurement event would follow, yet
-      // the stored box is now filed under the old key.
-      scheduleMeasuredSizeCheck(prevNodes, orderedNodes as Node[]);
 
       // 6. Baselines and revisions of the nodes whose content it changed.
       settleContentBaselines(incoming, remote, serverRevisions, unsavedBefore);
@@ -4694,13 +4704,13 @@ const useCanvasStore = create<RFState>()(
         sizesAwaitingContent.clear();
         reportedSizes.clear();
         localSizes.clear();
+        forgetMeasuredSizeChecks();
         failedRestores.clear();
         for (const node of loadedNodes) {
           const { hint } = readAutoHeightHint(node);
           if (hint && !hint.provisional)
             reportedHeightKeys.set(node.id, hint.measuredFor);
         }
-        const shownNodes = get().nodes;
         // Do not autosave the loaded baseline again. The no-autosave setter
         // also skips history availability sync, so restore those flags here.
         get()._setStateRaw({
@@ -4721,9 +4731,6 @@ const useCanvasStore = create<RFState>()(
         usePreviewWorkspaceStore
           .getState()
           .validate(new Set(warmedNodes.map((node) => node.id)));
-        // A refresh keeps the renderers mounted: a card renamed meanwhile is
-        // not measured again, though its box is stored under the old key.
-        if (inPlace) scheduleMeasuredSizeCheck(shownNodes, warmedNodes);
 
         // Persist Note warmup hints unless the header write already included them.
         if (
@@ -6014,20 +6021,26 @@ const useCanvasStore = create<RFState>()(
       if (frameGeometryChanged) set({ nodes: nextNodes });
       else get()._setStateRaw({ nodes: nextNodes });
       if (!resizeCtx && !isSnapSessionActive()) {
-        const measuredIds = sanitized.flatMap((change) =>
-          change.type === 'dimensions' && !change.resizing && change.dimensions
-            ? [change.id]
-            : [],
-        );
-        if (measuredIds.length > 0) {
+        const observed = new Map<string, { width: number; height: number }>();
+        for (const change of sanitized) {
+          if (
+            change.type === 'dimensions' &&
+            !change.resizing &&
+            change.dimensions
+          )
+            observed.set(change.id, change.dimensions);
+        }
+        if (observed.size > 0) {
           reportMeasuredSizes(
-            measuredIds,
+            observed.keys(),
             frameGeometryChanged
               ? {
                   prev: beforeMeasure,
                   next: { nodes: get().nodes, edges: get().edges },
                 }
               : undefined,
+            undefined,
+            observed,
           );
         }
       }
@@ -6933,6 +6946,18 @@ usePanelStore.subscribe((next, previous) => {
       usePreviewWorkspaceStore.getState().workspace,
     );
   }
+});
+
+// A renderer-sized node whose key changed — a Question renamed, a Text
+// edited, a card resized in width — keeps a stored box filed under the old
+// key, however the change reached the store: an update, fetched content, a
+// released hold, a load in place or this page's own edit. One subscription
+// sees them all, so a path that replaces nodes cannot forget to ask.
+useCanvasStore.subscribe((next, previous) => {
+  if (next.nodes === previous.nodes || next.canvasId !== previous.canvasId)
+    return;
+  for (const nodeId of nodesWithNewKey(previous.nodes, next.nodes))
+    requestMeasuredSizeCheck(nodeId);
 });
 
 export default useCanvasStore;
