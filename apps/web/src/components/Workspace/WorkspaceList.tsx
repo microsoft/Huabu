@@ -275,7 +275,7 @@ function RenamableWorkspaceRow({
   }
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="group/workspace-row flex items-center gap-1">
       {children}
       {workspace.canManage && (
         <Button
@@ -284,7 +284,10 @@ function RenamableWorkspaceRow({
           iconOnly
           size="sm"
           // A finger-sized target where rows are (dialog, phone sheet).
-          className={density === 'comfortable' ? 'size-10' : 'size-8'}
+          className={cn(
+            density === 'comfortable' ? 'size-10' : 'size-8',
+            'opacity-0 transition-opacity group-focus-within/workspace-row:opacity-100 group-hover/workspace-row:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           onClick={() => setDraft(workspace.name)}
           disabled={disabled}
           title={t('workspace.rename')}

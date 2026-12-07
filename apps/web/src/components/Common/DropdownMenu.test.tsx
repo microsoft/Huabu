@@ -59,6 +59,7 @@ async function nextFrame() {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root?.unmount());
   container?.remove();
   root = undefined;
@@ -386,6 +387,7 @@ describe('DropdownMenu keyboard contract', () => {
   );
 
   it('preserves hover focus and supports entering the open submenu with ArrowRight', async () => {
+    vi.useFakeTimers();
     await mount(
       <DropdownMenu trigger={<Button data-testid="trigger">Actions</Button>}>
         <DropdownMenuItem data-testid="first">First</DropdownMenuItem>
@@ -399,11 +401,14 @@ describe('DropdownMenu keyboard contract', () => {
     const submenuTrigger = getElement(
       '[role="menuitem"][aria-haspopup="menu"]',
     );
-    await act(async () =>
-      submenuTrigger.dispatchEvent(
-        new PointerEvent('pointerover', { bubbles: true }),
-      ),
-    );
+    const submenuWrapper = submenuTrigger.parentElement?.parentElement;
+    expect(submenuWrapper).toBeTruthy();
+    await act(async () => {
+      submenuWrapper?.dispatchEvent(
+        new MouseEvent('mouseenter', { bubbles: false }),
+      );
+      vi.advanceTimersByTime(110);
+    });
     expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
     expect(document.activeElement).toBe(first);
     await press(first, 'ArrowDown');
@@ -412,7 +417,139 @@ describe('DropdownMenu keyboard contract', () => {
     expect(document.activeElement).toBe(getElement('[data-testid="child"]'));
   });
 
+  it('does not flash-open a submenu when cursor sweeps across the trigger within the open delay', async () => {
+    vi.useFakeTimers();
+    await mount(
+      <DropdownMenu trigger={<Button data-testid="trigger">Actions</Button>}>
+        <DropdownMenuItem data-testid="first">First</DropdownMenuItem>
+        <DropdownMenuSubmenu label="More">
+          <DropdownMenuItem data-testid="child">Child</DropdownMenuItem>
+        </DropdownMenuSubmenu>
+        <DropdownMenuItem data-testid="last">Last</DropdownMenuItem>
+      </DropdownMenu>,
+    );
+    await click(getElement('[data-testid="trigger"]'));
+    const submenuTrigger = getElement(
+      '[role="menuitem"][aria-haspopup="menu"]',
+    );
+    const submenuWrapper = submenuTrigger.parentElement?.parentElement;
+    expect(submenuWrapper).toBeTruthy();
+
+    await act(async () => {
+      submenuWrapper?.dispatchEvent(
+        new MouseEvent('mouseenter', { bubbles: false }),
+      );
+      vi.advanceTimersByTime(45);
+      submenuWrapper?.dispatchEvent(
+        new MouseEvent('mouseleave', { bubbles: false }),
+      );
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
+  });
+
+  it('keeps an open submenu alive along a diagonal safe-polygon trajectory toward the floating panel', async () => {
+    vi.useFakeTimers();
+    await mount(
+      <DropdownMenu trigger={<Button data-testid="trigger">Actions</Button>}>
+        <DropdownMenuSubmenu label="More">
+          <DropdownMenuItem data-testid="child">Child</DropdownMenuItem>
+        </DropdownMenuSubmenu>
+        <DropdownMenuItem data-testid="sibling">Sibling</DropdownMenuItem>
+      </DropdownMenu>,
+    );
+    await click(getElement('[data-testid="trigger"]'));
+    const submenuTrigger = getElement(
+      '[role="menuitem"][aria-haspopup="menu"]',
+    );
+    const submenuWrapper =
+      submenuTrigger.parentElement?.parentElement ?? submenuTrigger;
+    vi.spyOn(submenuWrapper, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(100, 100, 140, 32),
+    );
+
+    await act(async () => {
+      submenuWrapper.dispatchEvent(
+        new MouseEvent('mouseenter', {
+          bubbles: false,
+          clientX: 160,
+          clientY: 116,
+        }),
+      );
+      vi.advanceTimersByTime(110);
+    });
+
+    const menus = document.querySelectorAll<HTMLElement>('[role="menu"]');
+    expect(menus).toHaveLength(2);
+    vi.spyOn(menus[1], 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(248, 100, 140, 160),
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(20);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Leave the submenu trigger diagonally across a sibling row toward the right-hand submenu panel
+    await act(async () => {
+      submenuWrapper.dispatchEvent(
+        new MouseEvent('mouseleave', {
+          bubbles: false,
+          clientX: 220,
+          clientY: 132,
+          relatedTarget: getElement('[data-testid="sibling"]'),
+        }),
+      );
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(25);
+      document.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: 235,
+          clientY: 145,
+        }),
+      );
+    });
+    // Mid-trajectory: past the 120ms old close timer if we add another step inside the safe polygon
+    await act(async () => {
+      vi.advanceTimersByTime(25);
+      document.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: 244,
+          clientY: 154,
+        }),
+      );
+    });
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
+
+    // Land inside the submenu panel and advance well past the 120ms close delay
+    await act(async () => {
+      vi.advanceTimersByTime(25);
+      menus[1].dispatchEvent(
+        new MouseEvent('mouseenter', {
+          bubbles: false,
+          clientX: 250,
+          clientY: 158,
+        }),
+      );
+      menus[1].querySelector('[data-testid="child"]')?.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: 265,
+          clientY: 160,
+        }),
+      );
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
+  });
+
   it('enters a hovered submenu on click instead of toggling it closed', async () => {
+    vi.useFakeTimers();
     await mount(
       <DropdownMenu trigger={<Button>Actions</Button>}>
         <DropdownMenuSubmenu label="More">
@@ -423,11 +560,13 @@ describe('DropdownMenu keyboard contract', () => {
     );
     await click(getElement('button'));
     const submenuTrigger = getElement('[role="menuitem"][aria-haspopup]');
-    await act(async () =>
-      submenuTrigger.dispatchEvent(
-        new PointerEvent('pointerover', { bubbles: true }),
-      ),
-    );
+    const submenuWrapper = submenuTrigger.parentElement?.parentElement;
+    await act(async () => {
+      submenuWrapper?.dispatchEvent(
+        new MouseEvent('mouseenter', { bubbles: false }),
+      );
+      vi.advanceTimersByTime(110);
+    });
     await click(submenuTrigger);
     expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
     expect(document.activeElement).toBe(getElement('[data-testid="child"]'));

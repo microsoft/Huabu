@@ -2,11 +2,21 @@
 
 ## Overview
 
-Huabu is an infinite-canvas workspace. Interaction feedback should be clear without competing with authored content. This document governs system-blue and status-color usage in `apps/web`; it is not a complete typography or layout specification.
+Huabu is an infinite-canvas workspace. Interaction feedback and workbench chrome should be clear and quiet without competing with authored content. This document governs layout hierarchy, spacing and sizing discipline, semantic color and gradient usage, interaction affordances, and rendered verification in `apps/web`.
 
 [src/index.css](src/index.css) is the sole source of color values, theme overrides, and shared overlay recipes. This document defines how to use them, without duplicating their values. [Web architecture](../../docs/architecture/web-architecture.md#system-blue) documents implementation details and exceptions.
 
+## Layout, Spacing, and Icons
+
+- **Hierarchy without nested boxes**: Do not put bordered cards inside bordered cards or stack redundant dividers inside panels, modals, and popovers. Group related controls with alignment, spacing, and foreground contrast (`fg-default` vs `fg-muted`) rather than extra frames.
+- **No filler explanatory copy**: Omit slogans, decorative subtitles, and secondary descriptions that merely restate a clear heading or control label. Keep workbench chrome concise so authored canvas content stays primary.
+- **4px spacing and sizing grid**: Default component padding, margins, gaps, and control dimensions to whole multiples of `4px` (integer Tailwind spacing steps such as `4`, `8`, `12`, `16`, `20`, `24`, `28`, `32px`). Never invent arbitrary pixel values such as `w-[19px]`, `p-[13px]`, or `gap-[7px]`. Keep floating toolbars, menus, and sidebars compact rather than inflating chrome to landing-page proportions.
+- **Confirm before introducing non-4px values**: Standard `1px` borders and dividers, `2px` focus rings, and established `Common` primitive contracts (such as `6px` `rounded-md` corners on `28px`–`32px` controls or `13px` compact menu copy) remain valid. Introducing any new non-`4px` spacing or size outside existing shared contracts requires explicit user confirmation before implementation.
+- **Icons**: Use `lucide-react` with the shared `--icon-stroke-width: 2` token (`1.65px` is reserved for node and selection context toolbars in `NodeToolbar.css`). Render icons inside consistent square bounds per surface (such as `14px` in compact menus and Layer trees, and `16px` in headers and toolbars) instead of mixing ad hoc glyph sizes or icon libraries.
+
 ## Colors
+
+Keep roughly 90% of workbench chrome in neutral theme tokens (`bg-default`, `bg-surface`, `bg-sidebar`, `fg-default`, `fg-muted`, `edge-default`), reserving semantic accent and status tokens for active states, primary actions, and status signals. Ordinary panels, cards, and popovers must not use gradients, saturated or neon fills, or complex multi-layer shadows; subtle dual-tone pastel gradients are reserved strictly for explicit AI / Agent entry-point affordances and must preserve readable foreground contrast across states and themes.
 
 Use semantic tokens instead of literal colors, Tailwind palette colors, or component-local status mixtures. The four system-blue roles are:
 
@@ -61,8 +71,14 @@ Reuse [Common components](src/components/Common) and their current contracts. Us
 | Connection control       | Borderless `info-light` idle dot; larger `info` dot when targeted; preserve hit geometry                             |
 | Resize grip              | Surface fill with the existing `info` inset outline; do not copy the connection dot treatment                        |
 
+## Interaction and Menus
+
+- **Show secondary controls by intent**: Hide secondary row, list, or node action buttons at rest and reveal them on hover, `focus-within`, selection, or active surface engagement. Mark portalled toolbars and anchored popovers with `FLOATING_CHROME_PROPS` so moving the pointer into floating chrome does not drop surface attention.
+- **Steady cascading menus**: Any hover-triggered submenu or floating card must pair open/close delays with pointer safe-zone geometry (`safePolygon()` from `@floating-ui/react`) so diagonal pointer movement from a parent item toward an open submenu does not switch items prematurely. Hover-opened submenus must not steal keyboard focus.
+
 ## Do's and Don'ts
 
+- Treat the real browser render — not computed CSS values in source code — as the acceptance standard. After writing UI code, inspect the live page in both light and dark themes to check edge alignment, CJK/English text wrapping and overflow, whitespace, and floating-layer overlap.
 - Keep color changes separate from geometry and interaction changes. A request for a lighter color does not authorize removing a ring, changing border thickness, or replacing hover behavior.
 - Reuse or adjust an existing role before proposing another color. Review all consumers of a shared token, not only the screenshot that prompted the change.
 - Keep normal text contrast at least 4.5:1 and necessary graphical indicators at least 3:1 against their actual adjacent surfaces. Check both themes and default, hover, and selected states; white-background contrast alone is not enough.

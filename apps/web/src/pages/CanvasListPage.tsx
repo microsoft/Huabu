@@ -624,7 +624,11 @@ export default function CanvasListPage() {
                       if (open && !canMove(canvas.canvasId))
                         void useWorkspaceStore.getState().refreshSpaceTitles();
                     }}
-                    triggerWrapperClassName="absolute top-3 right-3"
+                    triggerWrapperClassName={
+                      menuSpaceId === canvas.canvasId
+                        ? 'absolute top-3 right-3 opacity-100'
+                        : 'absolute top-3 right-3 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
+                    }
                     align="bottom-right"
                     trigger={
                       <Button

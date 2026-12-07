@@ -1,6 +1,16 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import {
+  autoUpdate,
+  flip,
+  offset as floatingOffset,
+  safePolygon,
+  shift,
+  useFloating,
+  useHover,
+  useInteractions,
+} from '@floating-ui/react';
 import { ChevronRight } from 'lucide-react';
 import {
   cloneElement,
@@ -11,6 +21,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -206,6 +217,8 @@ type DropdownMenuProps = {
   open?: boolean;
   /** Called when the open state changes (controlled mode). */
   onOpenChange?: (open: boolean) => void;
+  /** Optional ref forwarded to the rendered menu panel element. */
+  contentRef?: Ref<HTMLDivElement>;
 };
 
 /**
@@ -236,6 +249,7 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
   align = 'bottom-left',
   open: controlledOpen,
   onOpenChange,
+  contentRef: externalContentRef,
 }) => {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
@@ -376,7 +390,12 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
           aria-labelledby={
             contentRole === 'presentation' || label ? undefined : triggerId
           }
-          contentRef={menuRef}
+          contentRef={(node) => {
+            menuRef.current = node;
+            if (typeof externalContentRef === 'function')
+              externalContentRef(node);
+            else if (externalContentRef) externalContentRef.current = node;
+          }}
           onOpenAutoFocus={() => {
             if (onOpenAutoFocus) onOpenAutoFocus();
             else if (contentRole === 'menu')
@@ -492,42 +511,47 @@ export const DropdownMenuSubmenu: React.FC<DropdownMenuSubmenuProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const keyboardOpenRef = useRef(false);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const cancelClose = useCallback(() => {
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
-    closeTimerRef.current = null;
-  }, []);
+  const { refs, context } = useFloating({
+    open,
+    placement: 'right-start',
+    strategy: 'fixed',
+    middleware: [
+      floatingOffset(8),
+      flip({ padding: 12 }),
+      shift({ padding: 12 }),
+    ],
+    whileElementsMounted: autoUpdate,
+    onOpenChange: (nextOpen, _event, reason) => {
+      if (nextOpen && reason === 'hover') {
+        keyboardOpenRef.current = false;
+      }
+      if (
+        !nextOpen &&
+        (reason === 'hover' || reason === 'safe-polygon') &&
+        refs.floating.current?.contains(document.activeElement)
+      ) {
+        return;
+      }
+      setOpen(nextOpen);
+    },
+  });
 
-  const scheduleClose = useCallback(() => {
-    cancelClose();
-    closeTimerRef.current = setTimeout(() => {
-      if (!contentRef.current?.contains(document.activeElement)) setOpen(false);
-    }, 120);
-  }, [cancelClose]);
-
-  const openSubmenu = useCallback(() => {
-    cancelClose();
-    setOpen(true);
-  }, [cancelClose]);
-
-  useEffect(() => cancelClose, [cancelClose]);
+  const hover = useHover(context, {
+    delay: { open: 100, close: 120 },
+    handleClose: safePolygon(),
+  });
+  const { getReferenceProps } = useInteractions([hover]);
 
   return (
-    <div
-      onPointerEnter={() => {
-        keyboardOpenRef.current = false;
-        openSubmenu();
-      }}
-      onPointerLeave={scheduleClose}
-    >
+    <div ref={refs.setReference} {...getReferenceProps()}>
       <DropdownMenu
         floating
         placement="right-start"
         open={open}
         onOpenChange={setOpen}
         align="right-top"
+        contentRef={refs.setFloating}
         onOpenAutoFocus={keyboardOpenRef.current ? undefined : () => undefined}
         className={className}
         trigger={
@@ -547,13 +571,9 @@ export const DropdownMenuSubmenu: React.FC<DropdownMenuSubmenuProps> = ({
             onClick={(event) => {
               event.preventDefault();
               keyboardOpenRef.current = true;
-              openSubmenu();
+              setOpen(true);
               if (open) {
-                focusMenuEdge(
-                  contentRef.current?.closest<HTMLElement>('[role="menu"]') ??
-                    null,
-                  'first',
-                );
+                focusMenuEdge(refs.floating.current, 'first');
               }
             }}
           >
@@ -561,13 +581,7 @@ export const DropdownMenuSubmenu: React.FC<DropdownMenuSubmenuProps> = ({
           </DropdownMenuItem>
         }
       >
-        <div
-          ref={contentRef}
-          onPointerEnter={cancelClose}
-          onPointerLeave={scheduleClose}
-        >
-          {children}
-        </div>
+        {children}
       </DropdownMenu>
     </div>
   );
