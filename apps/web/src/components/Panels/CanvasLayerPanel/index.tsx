@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 
 import { pdfNoteIds } from '@huabu/shared/canvas-engine';
 
+import { resolveSpacePreviewTitle } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
@@ -56,10 +57,6 @@ interface CanvasLayerPanelProps {
 const renderNodeIcon = (node: DataSourceNodeLike) => (
   <LayerNodeIcon node={node} />
 );
-
-const getNodeDisplayName = (node: DataSourceNodeLike): string => {
-  return node.data.label;
-};
 
 export const EXTERNAL_ROW_ID_PREFIX = 'external::';
 
@@ -141,6 +138,12 @@ const isSameTreeItem = (
     if (an.data.viewed !== bn.data.viewed) return false;
     if (an.data.errorMessage !== bn.data.errorMessage) return false;
   }
+  if (
+    an.type === 'spacePreview' &&
+    an.data.targetCanvasId !== bn.data.targetCanvasId
+  ) {
+    return false;
+  }
   return true;
 };
 
@@ -176,6 +179,20 @@ export const CanvasLayerPanel = ({
   }
   const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
+  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
+  const getNodeDisplayName = useCallback(
+    (node: DataSourceNodeLike): string => {
+      if (node.type === 'spacePreview') {
+        return resolveSpacePreviewTitle(
+          node,
+          spaceTitles,
+          t('spacePreview.untitledSpace'),
+        );
+      }
+      return node.data.label;
+    },
+    [spaceTitles, t],
+  );
   const sourceNodes = isLeftCollapsed ? frozenNodesRef.current.nodes : rawNodes;
   const nodes = useMemo(() => {
     const ownedIds = pdfNoteIds(sourceNodes);

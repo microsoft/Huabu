@@ -12,7 +12,7 @@ import type { CreateChildSpaceBody } from '@huabu/shared';
 
 export async function placeChildSpace(
   canvasId: string,
-  position: NonNullable<CreateChildSpaceBody['position']>,
+  position?: CreateChildSpaceBody['position'],
 ): Promise<string | undefined> {
   const workspaceId = useWorkspaceStore.getState().workspaceId;
   try {
@@ -26,7 +26,7 @@ export async function placeChildSpace(
       }
       const result = await createChildSpace(canvasId, {
         title: i18n.t('canvasList.untitled'),
-        position,
+        ...(position ? { position } : {}),
       });
       if (useWorkspaceStore.getState().workspaceId !== workspaceId) return;
       await useWorkspaceStore

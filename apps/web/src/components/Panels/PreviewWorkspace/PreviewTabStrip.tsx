@@ -62,6 +62,7 @@ type PreviewTabStripProps = {
   onNewChat: () => void;
   onNewAgent?: () => void;
   onNewNote?: () => void;
+  onNewChildSpace?: () => void;
   tabDropIndicator: TabDropIndicator | null;
   isFullscreen: boolean;
   onToggleFullscreen?: () => void;
@@ -92,6 +93,7 @@ export function PreviewTabStrip({
   onNewChat,
   onNewAgent,
   onNewNote,
+  onNewChildSpace,
   tabDropIndicator,
   isFullscreen,
   onToggleFullscreen,
@@ -298,6 +300,16 @@ export function PreviewTabStrip({
                   }}
                 >
                   {t('studio.newNote')}
+                </DropdownMenuItem>
+              )}
+              {onNewChildSpace && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setCreationMenuOpen(false);
+                    onNewChildSpace();
+                  }}
+                >
+                  {t('spaceHierarchy.createChild')}
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem

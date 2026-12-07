@@ -24,8 +24,14 @@ import { useTranslation } from 'react-i18next';
 
 import { getMissingFileKind } from '@/components/Nodes/missingFile';
 import { hasNodePreview } from '@/components/Nodes/previews';
+import {
+  canRenameSpacePreviewNode,
+  getSpacePreviewTargetId,
+  openSpaceShortcutTarget,
+  renameSpaceShortcutTarget,
+} from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { canMoveNodesToParent } from '@/handler/canvasCommand/uiIntent';
-import useCanvasStore from '@/store/canvasStore.ts';
+import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore.ts';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { useExternalImportsStore } from '@/store/externalImportsStore';
 import { usePanelStore } from '@/store/panelStore';
@@ -33,6 +39,12 @@ import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
+import {
+  clearPointerChatDropHover,
+  dropNodesOnChatAtPoint,
+  extractDndPointerCoordinates,
+  updatePointerChatDropHover,
+} from '@/utils/io/chatNodeDrop';
 
 import {
   computeCollision as computeCollisionPure,
@@ -43,6 +55,7 @@ import {
 import { TreeRowItem } from './TreeRowItem';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
+import { NodeActionMenuItems } from '../NodeActionMenuItems';
 
 import type { DataSourceNodeLike, DataSourceTreeItem } from './types';
 import type {
@@ -51,6 +64,7 @@ import type {
   DragMoveEvent,
   DragStartEvent,
 } from '@dnd-kit/core';
+import type { Node } from '@xyflow/react';
 
 /**
  * See {@link DropIntent} in `./dropResolver` for the full intent model.
@@ -98,12 +112,16 @@ interface LayerDragSession {
 
 interface SortableRowProps {
   item: DataSourceTreeItem;
+  liveNode?: Node;
+  canvasId: string;
+  canWrite: boolean;
   isDirectlySelected: boolean;
   isHighlighted: boolean;
   tabIndex: 0 | -1;
   isCollapsible: boolean;
   isCollapsed: boolean;
   isLocked: boolean;
+  canRename: boolean;
   isDraggingDisabled: boolean;
   isDragging: boolean;
   isDragActive: boolean;
@@ -123,12 +141,16 @@ interface SortableRowProps {
 const SortableRow = React.memo(
   ({
     item,
+    liveNode,
+    canvasId,
+    canWrite,
     isDirectlySelected,
     isHighlighted,
     tabIndex,
     isCollapsible,
     isCollapsed,
     isLocked,
+    canRename,
     isDraggingDisabled,
     isDragging,
     isDragActive,
@@ -193,10 +215,25 @@ const SortableRow = React.memo(
         aria-expanded={isCollapsible ? !isCollapsed : undefined}
         tabIndex={tabIndex}
         data-layer-id={item.id}
-        editable={true}
+        editable={canRename}
         onRename={(newName) => onRename(item.id, newName)}
         onToggleCollapse={() => onToggleCollapse(item.id)}
         onToggleLock={() => onToggleLock(item.id)}
+        renderMenuItems={
+          liveNode && canvasId
+            ? ({ closeMenu, anchorElement, startRename }) => (
+                <NodeActionMenuItems
+                  node={liveNode}
+                  canvasId={canvasId}
+                  canWrite={canWrite}
+                  surface="sidebar"
+                  anchorElement={anchorElement}
+                  onRequestRename={canRename ? startRename : undefined}
+                  onSelectAction={closeMenu}
+                />
+              )
+            : undefined
+        }
         // DnD plumbing - disabled if dragging is disabled
         forwardedRef={setNodeRef}
         style={style}
@@ -261,8 +298,11 @@ export const CanvasLayerTree = ({
   );
   const collapsedFrameIds = useCanvasStore((state) => state.collapsedFrameIds);
   const toggleNodeLock = useCanvasStore((state) => state.toggleNodeLock);
+  const canvasId = useCanvasStore((state) => state.canvasId);
+  const canWrite = useCanvasStore(selectCanWriteCanvas);
   const previewWorkspace = usePreviewWorkspaceStore((state) => state.workspace);
   const isRightCollapsed = usePanelStore((state) => state.isRightCollapsed);
+  const isStudio = usePanelStore((state) => state.isStudio);
 
   const isFrameCollapsed = (frameId: string) => collapsedFrameIds.has(frameId);
 
@@ -362,15 +402,9 @@ export const CanvasLayerTree = ({
     return result;
   }, [items, collapsedFrameIds, isFilterActive]);
 
-  const selectedIdSet = useMemo(() => {
-    const set = new Set<string>();
-    for (const n of nodes) if (n.selected) set.add(n.id);
-    return set;
-  }, [nodes]);
-
   const previewVisibleIdSet = useMemo(() => {
     const visible = new Set<string>();
-    if (isRightCollapsed) return visible;
+    if (!isStudio && isRightCollapsed) return visible;
     for (const group of previewWorkspace.groups) {
       const tab = group.activeTabId
         ? previewWorkspace.tabs[group.activeTabId]
@@ -378,7 +412,14 @@ export const CanvasLayerTree = ({
       if (tab?.target.kind === 'node') visible.add(tab.target.nodeId);
     }
     return visible;
-  }, [isRightCollapsed, previewWorkspace]);
+  }, [isRightCollapsed, isStudio, previewWorkspace]);
+
+  const selectedIdSet = useMemo(() => {
+    if (isStudio) return previewVisibleIdSet;
+    const set = new Set<string>();
+    for (const n of nodes) if (n.selected) set.add(n.id);
+    return set;
+  }, [isStudio, nodes, previewVisibleIdSet]);
 
   const highlightedIdSet = useMemo(() => {
     const highlighted = new Set<string>(selectedIdSet);
@@ -771,9 +812,11 @@ export const CanvasLayerTree = ({
         toast(t('layers.nodeUnavailable'), { tone: 'warning' });
         return;
       }
-      const moving = active.selected
-        ? liveNodes.filter((node) => node.selected)
-        : [active];
+      const inStudio = usePanelStore.getState().isStudio;
+      const moving =
+        !inStudio && active.selected
+          ? liveNodes.filter((node) => node.selected)
+          : [active];
       const parentId = active.parentId ?? null;
       const blocked = moving.some(
         (node) => (node.parentId ?? null) !== parentId,
@@ -784,7 +827,7 @@ export const CanvasLayerTree = ({
         toast(t('layers.multiDragSameParentOnly'), { tone: 'info' });
         return;
       }
-      if (!active.selected) selectNodes([activeId], false);
+      if (!inStudio && !active.selected) selectNodes([activeId], false);
       setDraggingIds(ids);
     },
     [selectNodes, t],
@@ -792,6 +835,15 @@ export const CanvasLayerTree = ({
 
   const handleDragMove = useCallback(
     (event: DragMoveEvent) => {
+      const hoveringChat = updatePointerChatDropHover(
+        extractDndPointerCoordinates(event),
+        canvasId,
+      );
+      if (hoveringChat) {
+        setDropTarget(null);
+        lastResolvedRef.current = null;
+        return;
+      }
       const activeId = event.active.id as string;
       const overId = event.over?.id as string | undefined;
       const rawIntent = (
@@ -825,10 +877,11 @@ export const CanvasLayerTree = ({
             },
       );
     },
-    [resolveDrop],
+    [canvasId, resolveDrop],
   );
 
   const handleDragCancel = useCallback(() => {
+    clearPointerChatDropHover();
     dragSessionRef.current = null;
     setDraggingIds(new Set());
     setDropTarget(null);
@@ -843,12 +896,23 @@ export const CanvasLayerTree = ({
       setDropTarget(null);
 
       const { active, over } = event;
+      const activeId = active.id as string;
+      const chatDropIds = session?.ids ?? new Set([activeId]);
+      if (
+        dropNodesOnChatAtPoint(
+          extractDndPointerCoordinates(event),
+          canvasId,
+          Array.from(chatDropIds),
+        )
+      ) {
+        lastResolvedRef.current = null;
+        return;
+      }
       if (!over || session?.blocked) {
         lastResolvedRef.current = null;
         return;
       }
 
-      const activeId = active.id as string;
       const rawOverId = over.id as string;
       if (activeId === rawOverId) {
         lastResolvedRef.current = null;
@@ -973,7 +1037,14 @@ export const CanvasLayerTree = ({
         position,
       });
     },
-    [moveNodeIntoFrame, moveNodeOutOfFrame, reorderNodes, resolveDrop, t],
+    [
+      canvasId,
+      moveNodeIntoFrame,
+      moveNodeOutOfFrame,
+      reorderNodes,
+      resolveDrop,
+      t,
+    ],
   );
 
   // Stable handlers — these read fresh state from the store inside the
@@ -990,19 +1061,37 @@ export const CanvasLayerTree = ({
         return;
       }
 
+      const inStudio = usePanelStore.getState().isStudio;
       const structural = isStructuralNode(node.type);
       if (structural) {
         expandItemAndAncestors(item, false);
         if (snapshot.collapsedFrameIds.has(id)) {
           setFrameCollapsed(id, false);
-        } else if (node.selected) {
+        } else if (inStudio || node.selected) {
           setFrameCollapsed(id, true);
         }
       } else {
         expandItemAndAncestors(item, false);
       }
-      snapshot.selectNodes([id], false);
+      if (!inStudio) {
+        snapshot.selectNodes([id], false);
+      }
       selectionAnchorRef.current = id;
+
+      if (inStudio && node.type === 'spacePreview') {
+        const targetCanvasId = getSpacePreviewTargetId(node);
+        if (
+          !targetCanvasId ||
+          !openSpaceShortcutTarget({
+            targetCanvasId,
+            entryNodeId: node.id,
+            sourceCanvasId: snapshot.canvasId,
+          })
+        ) {
+          toast(t('layers.nodeUnavailable'), { tone: 'warning' });
+        }
+        return;
+      }
 
       if (structural) {
         if ((childrenByParent.get(id)?.length ?? 0) === 0) {
@@ -1078,6 +1167,10 @@ export const CanvasLayerTree = ({
   const handleSelect = useCallback(
     (id: string, event: React.MouseEvent) => {
       event.stopPropagation();
+      if (usePanelStore.getState().isStudio) {
+        activatePrimary(id);
+        return;
+      }
       const isShift = event.shiftKey;
       const isMulti = event.metaKey || event.ctrlKey;
       if (!isShift && !isMulti) {
@@ -1227,6 +1320,14 @@ export const CanvasLayerTree = ({
 
   const handleRename = useCallback(
     (id: string, newName: string) => {
+      const liveNode = useCanvasStore
+        .getState()
+        .nodes.find((candidate) => candidate.id === id);
+      if (liveNode?.type === 'spacePreview') {
+        const targetCanvasId = getSpacePreviewTargetId(liveNode);
+        if (!targetCanvasId) return Promise.resolve(false);
+        return renameSpaceShortcutTarget(targetCanvasId, newName);
+      }
       return tryRename('node', id, newName);
     },
     [tryRename],
@@ -1330,16 +1431,26 @@ export const CanvasLayerTree = ({
               const isIntoFrameHighlight =
                 dropTarget?.highlightFrameId === item.id;
 
+              const liveNode = hierarchyNodeById.get(item.id);
+              const canRename =
+                item.node.type === 'spacePreview'
+                  ? canRenameSpacePreviewNode(liveNode, canWrite && !isLocked)
+                  : canWrite && !isLocked;
+
               return (
                 <SortableRow
                   key={item.id}
                   item={item}
+                  liveNode={liveNode}
+                  canvasId={canvasId}
+                  canWrite={canWrite}
                   isDirectlySelected={selectedIdSet.has(item.id)}
                   isHighlighted={highlightedIdSet.has(item.id)}
                   tabIndex={focusedId === item.id ? 0 : -1}
                   isCollapsible={isCollapsible}
                   isCollapsed={isCollapsed}
                   isLocked={isLocked}
+                  canRename={canRename}
                   isDraggingDisabled={isDraggingDisabled}
                   isDragging={draggingIds.has(item.id)}
                   isDragActive={draggingIds.size > 0}

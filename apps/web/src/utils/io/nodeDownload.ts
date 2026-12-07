@@ -424,3 +424,149 @@ export function triggerNoteDownload(params: {
     notifyDownloadError(error);
   }
 }
+
+const REMOTE_HTTP_URL_RE = /^https?:\/\//i;
+
+export interface DownloadableNodeLike {
+  type?: string;
+  data: Record<string, unknown>;
+}
+
+function isNodeMissingContentOrFile(data: Record<string, unknown>): boolean {
+  return Boolean(data.contentMissing || data.fileMissing);
+}
+
+/** Remote http(s) URL for `web` nodes (empty for local HTML artifacts or non-web nodes). */
+export function getNodeExternalWebHref(node: DownloadableNodeLike): string {
+  if (node.type !== 'web' || isNodeMissingContentOrFile(node.data)) return '';
+  const src = typeof node.data.src === 'string' ? node.data.src.trim() : '';
+  return REMOTE_HTTP_URL_RE.test(src) ? src : '';
+}
+
+/** Whether `node` exposes a downloadable file/content export in non-Canvas menus. */
+export function canDownloadCanvasNode(node: DownloadableNodeLike): boolean {
+  const missing = isNodeMissingContentOrFile(node.data);
+  if (missing) return false;
+  switch (node.type) {
+    case 'note':
+    case 'data':
+      return typeof node.data.content === 'string';
+    case 'pdf':
+    case 'image':
+    case 'office':
+    case 'video':
+    case 'audio':
+      return canDownloadMediaSource(
+        typeof node.data.src === 'string' ? node.data.src : undefined,
+        false,
+      );
+    case 'web':
+      return canDownloadWebSource({
+        src: typeof node.data.src === 'string' ? node.data.src : undefined,
+        missing: false,
+      });
+    default:
+      return false;
+  }
+}
+
+/** Trigger the canonical download for any downloadable Canvas node. */
+export function triggerCanvasNodeDownload(
+  node: DownloadableNodeLike,
+  canvasId: string | null | undefined,
+): void {
+  const missing = isNodeMissingContentOrFile(node.data);
+  const label =
+    typeof node.data.label === 'string' ? node.data.label : undefined;
+  const src = typeof node.data.src === 'string' ? node.data.src : undefined;
+
+  switch (node.type) {
+    case 'note':
+      triggerNoteDownload({
+        content: typeof node.data.content === 'string' ? node.data.content : '',
+        label,
+        missing,
+      });
+      return;
+    case 'data': {
+      if (missing) {
+        toast(defaultDownloadFailedMessage(), { tone: 'danger' });
+        return;
+      }
+      try {
+        const filename = resolveDownloadFilename(label, '.json', 'data');
+        const blob = new Blob(
+          [typeof node.data.content === 'string' ? node.data.content : '{}'],
+          { type: 'application/json;charset=utf-8' },
+        );
+        triggerBlobDownload(blob, filename);
+      } catch (error) {
+        notifyDownloadError(error);
+      }
+      return;
+    }
+    case 'pdf':
+      triggerMediaDownload({
+        src,
+        canvasId,
+        label,
+        defaultExt: '.pdf',
+        fallbackStem: 'document',
+        missing,
+      });
+      return;
+    case 'image':
+      triggerMediaDownload({
+        src,
+        canvasId,
+        label,
+        defaultExt: '.png',
+        fallbackStem: 'image',
+        missing,
+      });
+      return;
+    case 'office': {
+      const format =
+        typeof node.data.format === 'string' ? node.data.format : undefined;
+      triggerMediaDownload({
+        src,
+        canvasId,
+        label,
+        defaultExt: officeDefaultExtension(format),
+        fallbackStem: officeFallbackStem(format),
+        missing,
+      });
+      return;
+    }
+    case 'video':
+      triggerMediaDownload({
+        src,
+        canvasId,
+        label,
+        defaultExt: '.mp4',
+        fallbackStem: 'video',
+        missing,
+      });
+      return;
+    case 'audio':
+      triggerMediaDownload({
+        src,
+        canvasId,
+        label,
+        defaultExt: '.webm',
+        fallbackStem: 'audio',
+        missing,
+      });
+      return;
+    case 'web':
+      triggerWebDownload({
+        src,
+        canvasId,
+        label,
+        missing,
+      });
+      return;
+    default:
+      toast(defaultDownloadFailedMessage(), { tone: 'danger' });
+  }
+}

@@ -35,6 +35,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
+import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
@@ -264,7 +265,9 @@ export const CanvasSearchResults = (): React.JSX.Element => {
           (node) => node.type === 'pdf' && node.data.noteNodeId === nodeId,
         );
       const visibleId = owner?.id ?? nodeId;
-      selectNodes([visibleId], false);
+      if (!usePanelStore.getState().isStudio) {
+        selectNodes([visibleId], false);
+      }
       if (rfInstance && canvasWrapper) {
         revealNodesOnCanvas(rfInstance, canvasWrapper, [visibleId], 400);
       }

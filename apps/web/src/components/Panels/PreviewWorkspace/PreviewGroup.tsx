@@ -65,6 +65,7 @@ type PreviewGroupProps = {
   onNewChat: () => void;
   onNewAgent?: () => void;
   onNewNote?: () => void;
+  onNewChildSpace?: () => void;
   onOpenTopics?: () => void;
   tabDropIndicator: TabDropIndicator | null;
   isFullscreen: boolean;
@@ -94,6 +95,7 @@ export function PreviewGroup({
   onNewChat,
   onNewAgent,
   onNewNote,
+  onNewChildSpace,
   onOpenTopics,
   tabDropIndicator,
   isFullscreen,
@@ -266,6 +268,7 @@ export function PreviewGroup({
         onNewChat={onNewChat}
         onNewAgent={onNewAgent}
         onNewNote={isStudio ? onNewNote : undefined}
+        onNewChildSpace={isStudio ? onNewChildSpace : undefined}
         tabDropIndicator={tabDropIndicator}
         isFullscreen={isFullscreen}
         onToggleFullscreen={onToggleFullscreen}

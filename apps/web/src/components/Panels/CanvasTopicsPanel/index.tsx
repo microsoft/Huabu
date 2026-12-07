@@ -23,9 +23,16 @@ import {
 } from '@huabu/shared';
 
 import { hasNodePreview } from '@/components/Nodes/previews';
+import {
+  canRenameSpacePreviewNode,
+  getSpacePreviewTargetId,
+  openSpaceShortcutTarget,
+  renameSpaceShortcutTarget,
+  resolveSpacePreviewTitle,
+} from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
-import useCanvasStore from '@/store/canvasStore';
+import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import {
   openPreviewNode,
@@ -39,6 +46,7 @@ import {
 import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
+import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
 import {
   buildSpacePath,
   isMobileViewport,
@@ -54,6 +62,10 @@ import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import {
+  NodeActionMenuItems,
+  TopicClusterActionMenuItems,
+} from '../NodeActionMenuItems';
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
 
@@ -187,13 +199,18 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   onToggle,
 }) => {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const canvasId = useCanvasStore((s) => s.canvasId);
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
+  const tryRename = useCanvasStore((s) => s.tryRename);
+  const canWrite = useCanvasStore(selectCanWriteCanvas);
   const rfInstance = useCanvasStore((s) => s.rfInstance);
   const canvasWrapper = useCanvasStore((s) => s.canvasWrapper);
+  const isStudio = usePanelStore((s) => s.isStudio);
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
+  const worldCanvasId = useWorkspaceStore((s) => s.worldCanvasId);
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
   const activePreviewNodeId = usePreviewWorkspaceStore(selectActiveNodeId);
   const activeRemoteKey = usePreviewWorkspaceStore((state) => {
@@ -383,11 +400,30 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const getNodeLabel = useCallback(
     (node: Node): string => {
+      if (node.type === 'spacePreview') {
+        return resolveSpacePreviewTitle(
+          node,
+          spaceTitles,
+          t('spacePreview.untitledSpace'),
+        );
+      }
       const raw =
         typeof node.data.label === 'string' ? node.data.label.trim() : '';
       return raw || t('topics.untitled');
     },
-    [t],
+    [spaceTitles, t],
+  );
+
+  const handleRenameNode = useCallback(
+    (node: Node, nextName: string): boolean | Promise<boolean> => {
+      if (node.type === 'spacePreview') {
+        const targetId = getSpacePreviewTargetId(node);
+        if (!targetId) return false;
+        return renameSpaceShortcutTarget(targetId, nextName);
+      }
+      return tryRename('node', node.id, nextName);
+    },
+    [tryRename],
   );
 
   const activateNode = useCallback(
@@ -399,12 +435,24 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         }
       }
 
-      selectNodes([node.id], false);
-      if (rfInstance && canvasWrapper) {
-        revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
+      const studioActive = usePanelStore.getState().isStudio;
+      if (!studioActive) {
+        selectNodes([node.id], false);
+        if (rfInstance && canvasWrapper) {
+          revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
+        }
       }
 
-      if (node.type === 'question') {
+      if (node.type === 'spacePreview') {
+        const targetCanvasId = getSpacePreviewTargetId(node);
+        openSpaceShortcutTarget({
+          targetCanvasId,
+          entryNodeId: node.id,
+          sourceCanvasId: canvasId,
+          workspaceId,
+          navigate,
+        });
+      } else if (node.type === 'question') {
         const threadId = node.data.threadId;
         if (typeof threadId === 'string' && threadId) {
           const tabId = openPreviewNode(node.id, {
@@ -424,7 +472,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           transient: !permanent,
           userInitiated: true,
         });
-      } else if (rfInstance) {
+      } else if (rfInstance || studioActive) {
         toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
       }
 
@@ -433,7 +481,15 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         panel.setLeftCollapsed(true);
       }
     },
-    [canvasWrapper, rfInstance, selectNodes, t],
+    [
+      canvasId,
+      canvasWrapper,
+      navigate,
+      rfInstance,
+      selectNodes,
+      t,
+      workspaceId,
+    ],
   );
 
   const activateRemoteAgent = useCallback((item: RemoteActiveAgentItem) => {
@@ -457,9 +513,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     (nodeId: string, depth: number) => {
       const node = nodeById.get(nodeId);
       if (!node) return null;
-      const isSelected = Boolean(
-        node.selected || activePreviewNodeId === node.id,
-      );
+      const isSelected = isStudio
+        ? activePreviewNodeId === node.id
+        : Boolean(node.selected || activePreviewNodeId === node.id);
+      const canRename =
+        node.type === 'spacePreview'
+          ? canRenameSpacePreviewNode(node)
+          : canWrite && !node.data.locked;
       return (
         <TreeRowItem
           key={node.id}
@@ -470,12 +530,43 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           icon={<LayerNodeIcon node={node} />}
           label={getNodeLabel(node)}
           isSelected={isSelected}
+          draggable={Boolean(canvasId)}
+          onDragStart={(event) => {
+            if (!canvasId) return;
+            writeChatNodesDragData(event.dataTransfer, {
+              canvasId,
+              nodeIds: [node.id],
+            });
+          }}
+          editable={canRename}
+          renameOnDoubleClick={false}
+          onRename={(nextName) => handleRenameNode(node, nextName)}
           onClick={() => activateNode(node, false)}
           onDoubleClick={() => activateNode(node, true)}
+          renderMenuItems={({ closeMenu, anchorElement, startRename }) => (
+            <NodeActionMenuItems
+              node={node}
+              canvasId={canvasId}
+              canWrite={canWrite}
+              surface="sidebar"
+              anchorElement={anchorElement}
+              onRequestRename={canRename ? startRename : undefined}
+              onSelectAction={closeMenu}
+            />
+          )}
         />
       );
     },
-    [activateNode, activePreviewNodeId, getNodeLabel, nodeById],
+    [
+      activateNode,
+      activePreviewNodeId,
+      canWrite,
+      canvasId,
+      getNodeLabel,
+      handleRenameNode,
+      isStudio,
+      nodeById,
+    ],
   );
 
   const renderOtherSpacesSection = useCallback(() => {
@@ -572,9 +663,21 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       title: string,
       nodeIds: string[],
       attentionStatus: TopicAttentionStatus = 'idle',
+      cluster?: TopicCluster,
     ) => {
       if (nodeIds.length === 0) return null;
       const isSectionCollapsed = collapsedSectionIds.has(sectionId);
+      const clusterActionNodeIds = cluster
+        ? nodeById.has(cluster.anchorNodeId)
+          ? Array.from(new Set([cluster.anchorNodeId, ...cluster.nodeIds]))
+          : cluster.nodeIds
+        : [];
+      const showClusterMenu =
+        Boolean(cluster) &&
+        canWrite &&
+        Boolean(canvasId) &&
+        canvasId !== worldCanvasId &&
+        clusterActionNodeIds.length > 0;
       return (
         <div
           key={sectionId}
@@ -594,15 +697,47 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             label={`${title} (${nodeIds.length})`}
             isCollapsible
             isCollapsed={isSectionCollapsed}
+            draggable={Boolean(cluster && canvasId && nodeIds.length > 0)}
+            onDragStart={
+              cluster && canvasId
+                ? (event) => {
+                    writeChatNodesDragData(event.dataTransfer, {
+                      canvasId,
+                      nodeIds,
+                    });
+                  }
+                : undefined
+            }
             onToggleCollapse={() => toggleSection(sectionId)}
             onClick={() => toggleSection(sectionId)}
+            renderMenuItems={
+              showClusterMenu
+                ? ({ closeMenu, anchorElement }) => (
+                    <TopicClusterActionMenuItems
+                      nodeIds={clusterActionNodeIds}
+                      canvasId={canvasId}
+                      canWrite={canWrite}
+                      anchorElement={anchorElement}
+                      onSelectAction={closeMenu}
+                    />
+                  )
+                : undefined
+            }
           />
           {!isSectionCollapsed &&
             nodeIds.map((nodeId) => renderNodeRow(nodeId, 1))}
         </div>
       );
     },
-    [collapsedSectionIds, renderNodeRow, toggleSection],
+    [
+      canWrite,
+      canvasId,
+      collapsedSectionIds,
+      nodeById,
+      renderNodeRow,
+      toggleSection,
+      worldCanvasId,
+    ],
   );
 
   const hasAnyItems =
@@ -648,6 +783,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                     item.cluster.title || t('topics.untitled'),
                     item.cluster.nodeIds,
                     item.cluster.attentionStatus,
+                    item.cluster,
                   )
                 ) : (
                   <div
@@ -671,6 +807,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                   cluster.title || t('topics.untitled'),
                   cluster.nodeIds,
                   cluster.attentionStatus,
+                  cluster,
                 ),
               )}
               {renderSection(

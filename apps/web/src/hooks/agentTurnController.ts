@@ -56,6 +56,7 @@ import {
   refreshConversationTitleAfterStream,
 } from '@/store/conversationTitleStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { usePanelStore } from '@/store/panelStore';
 import { isPageUnloading, pageLifecycle } from '@/utils/pageLifecycle';
 
 import { readDisplayedInitialPreferences } from './acpSessionMetaCache';
@@ -946,12 +947,18 @@ export function captureAgentTurnSources(
   if (canvas.canvasId !== scope.canvasId) {
     throw new ConversationIntegrityError('Source Canvas is no longer active');
   }
-  const captured = selection ?? {
-    nodeIds: canvas.nodes
-      .filter((node) => node.selected)
-      .map((node) => node.id),
-    strokeSelection: useGesturePreviewStore.getState().sketchStrokeSelection,
-  };
+  const isStudio = usePanelStore.getState().isStudio;
+  const captured =
+    selection ??
+    (isStudio
+      ? { nodeIds: [], strokeSelection: {} }
+      : {
+          nodeIds: canvas.nodes
+            .filter((node) => node.selected)
+            .map((node) => node.id),
+          strokeSelection:
+            useGesturePreviewStore.getState().sketchStrokeSelection,
+        });
   return {
     canvasId: scope.canvasId,
     canvasContext: canvas.getAgentChatContext({

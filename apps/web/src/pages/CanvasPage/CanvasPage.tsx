@@ -29,6 +29,7 @@ import {
 
 import { Loading } from '../../components/Common/Loading';
 import { toast } from '../../components/Common/Toast';
+import { MoveSelectionPopover } from '../../components/Panels/Canvas/MoveSelectionPopover';
 import { CanvasSidebar } from '../../components/Panels/CanvasSidebar';
 import { CanvasHeader } from '../../components/Panels/Header/CanvasHeader.tsx';
 import { PreviewWorkspacePanel } from '../../components/Panels/PreviewWorkspace/PreviewWorkspacePanel';
@@ -37,6 +38,7 @@ import { useTurnNotices } from '../../hooks/useTurnNotices';
 import { useTrackCanvasAttention } from '../../store/canvasAttentionStore';
 import useStore from '../../store/canvasStore';
 import { useCanvasSyncStore } from '../../store/canvasSyncStore';
+import { useGesturePreviewStore } from '../../store/gesturePreviewStore';
 import { openPreviewNode } from '../../store/previewWorkspace/actions';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
 import { useToolStore } from '../../store/toolStore';
@@ -162,6 +164,35 @@ export default function CanvasPage() {
   // for one synchronous frame before the mount effect below kicks
   // `loadCanvas` and flips `isLoading` on.
   const storeCanvasId = useStore((s) => s.canvasId);
+  useLayoutEffect(() => {
+    if (!isStudioRoute || isLoading || storeCanvasId !== canvasId) return;
+    const canvas = useStore.getState();
+    const hasSelectedNodes = canvas.nodes.some((node) => node.selected);
+    const hasSelectedEdges = canvas.edges.some((edge) => edge.selected);
+    if (hasSelectedNodes || hasSelectedEdges) {
+      canvas._setStateRaw({
+        ...(hasSelectedNodes
+          ? {
+              nodes: canvas.nodes.map((node) =>
+                node.selected ? { ...node, selected: false } : node,
+              ),
+            }
+          : {}),
+        ...(hasSelectedEdges
+          ? {
+              edges: canvas.edges.map((edge) =>
+                edge.selected ? { ...edge, selected: false } : edge,
+              ),
+            }
+          : {}),
+      });
+    }
+    const strokeSelection =
+      useGesturePreviewStore.getState().sketchStrokeSelection;
+    if (Object.keys(strokeSelection).length > 0) {
+      useGesturePreviewStore.getState().clearSketchStrokeSelection();
+    }
+  }, [canvasId, isLoading, isStudioRoute, storeCanvasId]);
   useEffect(() => {
     if (isLoading || storeCanvasId !== worldId) return;
     const canvas = useStore.getState();
@@ -281,7 +312,6 @@ export default function CanvasPage() {
       const nodesById = new Map(canvas.nodes.map((node) => [node.id, node]));
       const targets = ids.filter((id) => nodesById.has(id));
       if (targets.length > 0) {
-        canvas.selectNodes(targets, false);
         useStore.setState({ pendingRevealNodeIds: targets });
         let anyPreviewOpened = false;
         for (const targetId of targets) {
@@ -503,6 +533,7 @@ export default function CanvasPage() {
   return (
     <>
       <SpaceActions />
+      <MoveSelectionPopover />
       <MainLayout
         header={<CanvasHeader />}
         leftPanel={<CanvasSidebar />}

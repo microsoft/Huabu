@@ -16,14 +16,14 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Globe, MessageCircle, X } from 'lucide-react';
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { CANVAS_NODE_TYPES, OFFICE_FORMATS } from '@huabu/shared';
 
 import { getNodeIcon } from '@/config/nodeIcons';
 import { useConversationAttention } from '@/hooks/useConversationAttention';
-import useCanvasStore from '@/store/canvasStore';
+import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import {
   getConversationTitle,
   useConversationTitleStore,
@@ -45,8 +45,10 @@ import {
   useAcpConnectionDescription,
   type AcpConnectionInfo,
 } from '../ChatPanel/AcpConnectionBadge';
+import { NodeActionMenuItems } from '../NodeActionMenuItems';
 
 import type { PreviewTab as PreviewTabModel } from '@/store/previewWorkspace/model';
+import type { Node } from '@xyflow/react';
 
 type PreviewTabProps = {
   chatConnection?: AcpConnectionInfo;
@@ -72,6 +74,7 @@ type PreviewTabProps = {
 };
 
 type PreviewTabPresentation = {
+  node: Node | undefined;
   title: string;
   accessibleName: string;
   tabDescription: string;
@@ -146,6 +149,7 @@ function usePreviewTabPresentation(
             : t('preview.nodeUnavailable');
 
   return {
+    node,
     title,
     accessibleName,
     tabDescription:
@@ -207,6 +211,8 @@ export function PreviewTab({
         : {},
   );
   const [menuOpen, setMenuOpen] = useState(false);
+  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const tabTriggerRef = useRef<HTMLDivElement | null>(null);
   const renameLabel = t(
     tab.target.kind === 'chat' ? 'chat.renameTitle' : 'node.rename',
   );
@@ -221,8 +227,22 @@ export function PreviewTab({
     id: tab.id,
     data: { type: 'preview-tab', groupId, tabId: tab.id },
   });
-  const { title, accessibleName, tabDescription, typeLabel, Icon, canRename } =
-    usePreviewTabPresentation(tab);
+  const setTabElementRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      tabTriggerRef.current = element;
+      setNodeRef(element);
+    },
+    [setNodeRef],
+  );
+  const {
+    node,
+    title,
+    accessibleName,
+    tabDescription,
+    typeLabel,
+    Icon,
+    canRename,
+  } = usePreviewTabPresentation(tab);
   const canRequestRename = !!onRename && canRename;
 
   return (
@@ -277,7 +297,7 @@ export function PreviewTab({
           triggerWrapperClassName="flex min-w-0 flex-1"
           trigger={
             <div
-              ref={setNodeRef}
+              ref={setTabElementRef}
               {...attributes}
               {...listeners}
               role="tab"
@@ -440,6 +460,19 @@ export function PreviewTab({
             )}
             {(canRequestRename || tab.transient) && (
               <div role="separator" className={MENU_SEPARATOR_CLASS} />
+            )}
+            {tab.target.kind === 'node' && node && (
+              <>
+                <NodeActionMenuItems
+                  node={node}
+                  canvasId={tab.target.canvasId}
+                  canWrite={canWrite}
+                  surface="tab"
+                  anchorElement={tabTriggerRef.current}
+                  onSelectAction={() => setMenuOpen(false)}
+                />
+                <div role="separator" className={MENU_SEPARATOR_CLASS} />
+              </>
             )}
             <DropdownMenuItem
               onClick={() => {

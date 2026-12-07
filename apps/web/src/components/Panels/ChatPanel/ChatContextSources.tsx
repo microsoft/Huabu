@@ -17,6 +17,7 @@ import {
   useChatStore,
 } from '@/store/chatStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { usePanelStore } from '@/store/panelStore';
 
 import type { ChatAttachment, WireSelectionNode } from '@huabu/shared';
 
@@ -167,9 +168,10 @@ export const ChatContextSources = memo(function ChatContextSources({
     (s) => s.removePendingAttachment,
   );
   const setSelectionAttachment = useChatStore((s) => s.setSelectionAttachment);
+  const isStudio = usePanelStore((s) => s.isStudio);
   const anchorNodeId = conversationView?.conversationOwner.nodeId;
   const selectedNodes = useMemo(() => {
-    if (activeCanvasId !== canvasId) return [];
+    if (isStudio || activeCanvasId !== canvasId) return [];
     const context = getAgentChatContext({
       nodeIds: nodes.filter((node) => node.selected).map((node) => node.id),
       strokeSelection,

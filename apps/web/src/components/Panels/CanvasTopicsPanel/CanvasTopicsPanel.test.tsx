@@ -520,4 +520,96 @@ describe('CanvasTopicsPanel', () => {
       }),
     );
   });
+
+  it('resolves spacePreview titles, navigates directly on click without selecting on Canvas, and wires node & Topic cluster action menus', () => {
+    useWorkspaceStore.setState({
+      isReady: true,
+      isSyncing: false,
+      workspaceId: 'ws-1',
+      worldCanvasId: 'world-1',
+      spaceTitles: { 'child-space-1': 'Subspace Alpha' },
+      spaceSummaries: {
+        'child-space-1': {
+          canvasId: 'child-space-1',
+          title: 'Subspace Alpha',
+          parentSpaceId: 'space-1',
+          parentEntryNodeId: 'node-space-preview',
+        } as never,
+      },
+    });
+    usePanelStore.setState({ isStudio: true });
+    const selectNodesSpy = vi.spyOn(useCanvasStore.getState(), 'selectNodes');
+
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      canvasAccess: { canvasId: 'space-1', write: true, manage: true },
+      nodes: [
+        {
+          id: 'frame-topic',
+          type: 'frame',
+          position: { x: 0, y: 0 },
+          data: { label: 'Feature Cluster' },
+        },
+        {
+          id: 'node-doc',
+          type: 'note',
+          parentId: 'frame-topic',
+          position: { x: 20, y: 20 },
+          data: { label: 'Spec Note', content: '# Spec' },
+        },
+        {
+          id: 'node-space-preview',
+          type: 'spacePreview',
+          position: { x: 400, y: 0 },
+          data: { label: '', targetCanvasId: 'child-space-1' },
+        },
+      ],
+      edges: [],
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const shortcutRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-node-space-preview"]',
+    );
+    expect(shortcutRow?.textContent).toContain('Subspace Alpha');
+
+    act(() => {
+      shortcutRow?.click();
+    });
+
+    expect(selectNodesSpy).not.toHaveBeenCalled();
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/(canvas|studio)\/child-space-1$/),
+    );
+
+    // Cluster header menu -> Move to Space… targets both the Frame anchor and its child!
+    const clusterSection = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-section-topic:frame-topic"]',
+    );
+    const clusterHeader =
+      clusterSection?.querySelector<HTMLElement>('[role="treeitem"]');
+    act(() => {
+      clusterHeader?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    const moveMenuItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes('Move to another Space'));
+    expect(moveMenuItem).toBeDefined();
+    act(() => {
+      moveMenuItem?.click();
+    });
+
+    expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(true);
+    expect(useCanvasStore.getState().moveSelectionTargetIds).toEqual([
+      'frame-topic',
+      'node-doc',
+    ]);
+    useCanvasStore.getState().setMoveSelectionDialogOpen(false);
+    selectNodesSpy.mockRestore();
+  });
 });
