@@ -18,6 +18,7 @@ import {
   resolveHeightMode,
   withDistinctTrackKeys,
 } from '@huabu/shared/canvas-engine';
+import { remapInteractiveViewIds } from '@huabu/shared/interactive-view-actions';
 
 import { canvasSizeFromStyle, resolveFrameAtPoint } from '../utils';
 
@@ -47,10 +48,20 @@ export default function resolvePasteClipboard(
     return { commands: [], trace: [] };
   }
 
-  // Build id remapping for all clipboard nodes.
+  // Build id remapping for all clipboard nodes (and fresh threadIds for copied question nodes).
   const idMap = new Map<string, CanvasNodeId>();
+  const threadIdMap = new Map<string, string>();
   for (const node of clipboard) {
     idMap.set(node.id, createId('node'));
+    if (
+      node.type === 'question' &&
+      !(node.data as { __forkConversation?: unknown } | undefined)
+        ?.__forkConversation &&
+      typeof node.data?.threadId === 'string' &&
+      node.data.threadId
+    ) {
+      threadIdMap.set(node.data.threadId, createId('thread'));
+    }
   }
 
   // Compute the uniform offset for root nodes.
@@ -118,6 +129,30 @@ export default function resolvePasteClipboard(
       clonedData.noteNodeId = mapped;
     }
     if (nodeType === 'note') clonedData.heightMode = resolveHeightMode(node);
+    if (nodeType === 'web') {
+      if (
+        typeof clonedData.viewKey === 'string' &&
+        nodes.some(
+          (existing) =>
+            (existing.data as { viewKey?: unknown } | undefined)?.viewKey ===
+            clonedData.viewKey,
+        )
+      ) {
+        delete clonedData.viewKey;
+      }
+      if (
+        clonedData.interactiveView &&
+        typeof clonedData.interactiveView === 'object'
+      ) {
+        clonedData.interactiveView = remapInteractiveViewIds(
+          clonedData.interactiveView,
+          {
+            mapNodeId: (id) => idMap.get(id) ?? id,
+            mapThreadId: (id) => threadIdMap.get(id) ?? id,
+          },
+        );
+      }
+    }
     clonedData.label = label;
     clonedData.origin = { type: 'user-pasted' };
     // Stroke ids identify individual ink entries across selection, move,
@@ -151,7 +186,10 @@ export default function resolvePasteClipboard(
       } else {
         delete clonedData.status;
         delete clonedData.runAt;
-        clonedData.threadId = createId('thread');
+        clonedData.threadId =
+          (typeof node.data?.threadId === 'string'
+            ? threadIdMap.get(node.data.threadId)
+            : undefined) ?? createId('thread');
         delete clonedData.errorMessage;
         delete clonedData.responseSummary;
       }

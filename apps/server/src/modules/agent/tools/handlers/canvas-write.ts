@@ -55,7 +55,7 @@ function buildConflictHint(conflicts: readonly ExecuteConflict[]): string {
   const parts: string[] = [];
   if (conflicts.some((c) => c.reason === 'not-read')) {
     parts.push(
-      'Read before write: `read` the conflicted node(s) first, then re-issue. Retrying as-is fails again. (Only a `content` rewrite needs this; a patch of `properties` / `propertyDisplayKeys` alone is never refused for it — send those in their own patch entry.)',
+      'Read before write: `read` the conflicted node(s) first, then re-issue. Retrying as-is fails again. (Only a `content` or `dataSchema` update needs this; a patch of `properties` / `propertyDisplayKeys` alone is never refused for it — send those in their own patch entry.)',
     );
   }
   if (conflicts.some((c) => c.reason === 'stale')) {

@@ -33,6 +33,14 @@
     "./agent-working-directory": {
       "types": "./src/utils/agent-working-directory.ts",
       "import": "./src/utils/agent-working-directory.ts"
+    },
+    "./data-node-validation": {
+      "types": "./src/utils/data-node-validation.ts",
+      "import": "./src/utils/data-node-validation.ts"
+    },
+    "./interactive-view-actions": {
+      "types": "./src/utils/interactive-view-actions.ts",
+      "import": "./src/utils/interactive-view-actions.ts"
     }
   },
   "files": [

@@ -21,6 +21,10 @@ import {
   frameLayoutDescriptionSchema,
 } from './frame-layout.js';
 import {
+  dataNodeSchemaInputSchema,
+  interactiveViewDefinitionInputSchema,
+} from './interactive-view.js';
+import {
   ACCENT_PALETTE,
   AGENT_CANVAS_COMMAND_TYPES,
   AGENT_CREATABLE_NODE_TYPES,
@@ -139,7 +143,12 @@ const agentNodeDataSchema = z
       .string()
       .optional()
       .describe(
-        'Markdown content for note nodes or plain text for text/question nodes.',
+        'Markdown content for note nodes, serialized JSON string for data nodes, or plain text for text/question nodes.',
+      ),
+    dataSchema: dataNodeSchemaInputSchema
+      .optional()
+      .describe(
+        'Optional bounded JSON schema for data nodes (data-node only; validated against content and prohibited secret field names).',
       ),
     src: z
       .string()
@@ -147,6 +156,19 @@ const agentNodeDataSchema = z
       .optional()
       .describe(
         'Source pointer for media nodes: an artifact key or an HTTPS URL.',
+      ),
+    interactiveView: interactiveViewDefinitionInputSchema
+      .optional()
+      .describe(
+        'Web-only host capability bridge definition for a stored HTML artifact (`bindings`, `actions`, optional `state` and `ownerThreadId`).',
+      ),
+    viewKey: z
+      .string()
+      .min(1)
+      .max(128)
+      .optional()
+      .describe(
+        'Optional web-only discovery key for an interactive HTML page within this Space.',
       ),
     coverUrl: z
       .string()
@@ -160,7 +182,7 @@ const agentNodeDataSchema = z
   })
   .strict()
   .describe(
-    'Node data. Fields depend on nodeType: note/text/question use content; web/image/pdf/office/video/audio use src; frame uses label.',
+    'Node data. Fields depend on nodeType: note/text/question use content; data uses JSON content and optional dataSchema; web/image/pdf/office/video/audio use src; frame uses label.',
   );
 
 const agentNodeCreateInputSchema = z
@@ -250,6 +272,25 @@ const mergeNodeDataPatchSchema = z
   .object({
     nodeId: z.string().min(1),
     patch: agentNodeDataSchema.extend({
+      dataSchema: dataNodeSchemaInputSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Update a data node schema, or pass null to clear an existing schema. Requires reading the node first and is validated against the resulting JSON content.',
+        ),
+      interactiveView: interactiveViewDefinitionInputSchema
+        .nullable()
+        .optional()
+        .describe(
+          'Update a web node interactiveView definition, or pass null to clear it and revert to a static HTML page.',
+        ),
+      viewKey: z
+        .string()
+        .min(1)
+        .max(128)
+        .nullable()
+        .optional()
+        .describe('Update or pass null to clear a web node viewKey.'),
       properties: nodePropertiesPatchSchema
         .optional()
         .describe(
@@ -272,7 +313,7 @@ export const mergeNodeDataCommandSchema = z
   })
   .strict()
   .describe(
-    'Merge patches into node data. patch.content is the Markdown body only, never a downloaded node sidecar or YAML frontmatter. Only a patch that rewrites content requires a fresh revision: read the node first; native callers pass the revision of that read as expectRev, the built-in agent has it injected from the read. Custom properties (patch.properties: a per-key patch, null deletes a key; patch.propertyDisplayKeys: the display order) need no read and no expectRev: they are merged into the node as it is now, different keys never conflict and the same key is last-writer-wins. An expectRev on a patch without content is ignored. A patch entry that carries both content and properties is refused as a whole when the body revision is stale, so send properties in their own patch entry.',
+    'Merge patches into node data. patch.content is the Markdown or JSON body only, never a downloaded node sidecar or YAML frontmatter. Only a patch that rewrites content or updates/clears dataSchema requires a fresh revision: read the node first; native callers pass the revision of that read as expectRev, the built-in agent has it injected from the read. Custom properties (patch.properties: a per-key patch, null deletes a key; patch.propertyDisplayKeys: the display order) need no read and no expectRev: they are merged into the node as it is now, different keys never conflict and the same key is last-writer-wins. An expectRev on a patch without content or dataSchema is ignored. A patch entry that carries properties alongside content or dataSchema is refused as a whole when the revision is stale, so send properties in their own patch entry.',
   );
 
 export const setNodeParentCommandSchema = z
@@ -497,7 +538,7 @@ export const builtInMergeNodeDataCommandSchema = z
   })
   .strict()
   .describe(
-    'Merge patches into node data. Content revisions are injected from the built-in turn read-set.',
+    'Merge patches into node data. Content and dataSchema revisions are injected from the built-in turn read-set.',
   );
 
 export const builtInAgentCanvasCommandSchema = z.discriminatedUnion('type', [

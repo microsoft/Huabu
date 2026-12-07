@@ -90,16 +90,25 @@ for (const interactive of [false, true]) {
       }
       return route.fulfill({ json: { resource: resource(), data: {} } });
     });
-    await page.route('**/api/interactive-views/*/*/state', async (route) => {
-      expect(route.request().method()).toBe('PUT');
+    await page.route('**/api/interactive-views/*/*/invoke', async (route) => {
+      expect(route.request().method()).toBe('POST');
       expect(route.request().postDataJSON()).toEqual({
-        revision,
-        value: { day: 'Saturday' },
+        actionId: 'save',
+        input: {
+          revision,
+          value: { day: 'Saturday' },
+        },
       });
       saves += 1;
       definition.state.value.day = 'Saturday';
       revision = `view-${saves + 1}`;
-      await route.fulfill({ json: resource() });
+      await route.fulfill({
+        json: {
+          kind: 'state.replace',
+          result: { revision, state: definition.state.value },
+          resource: resource(),
+        },
+      });
     });
     const html = `<!doctype html><html><body>
       <h1>Full weekend itinerary</h1>

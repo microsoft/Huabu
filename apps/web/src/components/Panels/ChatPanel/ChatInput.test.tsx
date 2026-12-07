@@ -698,4 +698,11 @@ describe('ChatInput', () => {
 
     expect(getComputedStyle).not.toHaveBeenCalled();
   });
+
+  it('uses 16px mobile typography class to prevent iOS Safari focus auto-zoom while preserving desktop text-sm', () => {
+    renderQuotedInput();
+    const textarea = container?.querySelector('textarea');
+    expect(textarea?.classList.contains('text-sm')).toBe(true);
+    expect(textarea?.classList.contains('max-md:text-base')).toBe(true);
+  });
 });

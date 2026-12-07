@@ -1129,7 +1129,7 @@ export const ChatPanel = ({
         }
       >
         <div
-          className={`flex h-full flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
+          className={`flex h-full min-w-0 flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
         >
           {acpConnectionStatus === 'failed' && (
             <PanelAlert
@@ -1182,7 +1182,7 @@ export const ChatPanel = ({
             onRetry={handleRetry}
           />
 
-          <div className="px-3 pb-2">
+          <div className="min-w-0 px-3 pb-2">
             {pendingPermission ? (
               <div className="mb-2" inert={ownerUnavailable}>
                 <PermissionTray

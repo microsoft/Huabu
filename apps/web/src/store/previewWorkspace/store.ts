@@ -17,6 +17,10 @@
 
 import { create } from 'zustand';
 
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '../dataPreviewDraftStore';
 import { usePanelStore } from '../panelStore';
 import { usePreviewSearchStore } from '../previewSearchStore';
 import { findObservedConversation } from '../remoteConversationOwner';
@@ -108,6 +112,12 @@ function collapseIfWorkspaceEmptied(
     return;
   }
   const panel = usePanelStore.getState();
+  if (panel.isStudio) {
+    if (canvasId && readWorkspace(canvasId) !== null) {
+      flush();
+    }
+    return;
+  }
   const wasCollapsed = panel.isRightCollapsed;
   panel.setRightCollapsed(true);
   if (wasCollapsed && canvasId && readWorkspace(canvasId) !== null) {
@@ -123,7 +133,18 @@ function commitWorkspace(
   const removedTabIds = Object.keys(state.workspace.tabs).filter(
     (tabId) => !workspace.tabs[tabId],
   );
-  for (const tabId of removedTabIds) beforeTabRemoved?.(tabId);
+  const removedDraftKeys: string[] = [];
+  for (const tabId of removedTabIds) {
+    beforeTabRemoved?.(tabId);
+    const target = state.workspace.tabs[tabId]?.target;
+    if (target?.kind === 'node') {
+      const key = dataPreviewDraftKey(target.canvasId, target.nodeId);
+      if (key) removedDraftKeys.push(key);
+    }
+  }
+  if (removedDraftKeys.length > 0) {
+    useDataPreviewDraftStore.getState().clearSessions(removedDraftKeys);
+  }
 
   return {
     workspace,
@@ -266,10 +287,13 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       // recorded a choice starts closed when it has nothing to show (every
       // new Canvas) and otherwise keeps the panel as the user has it.
       const panel = usePanelStore.getState();
-      panel.setRightCollapsed(
-        readWorkspaceCollapsed(canvasId) ??
-          (Object.keys(workspace.tabs).length === 0 || panel.isRightCollapsed),
-      );
+      if (!panel.isStudio) {
+        panel.setRightCollapsed(
+          readWorkspaceCollapsed(canvasId) ??
+            (Object.keys(workspace.tabs).length === 0 ||
+              panel.isRightCollapsed),
+        );
+      }
     },
 
     flush: () => {

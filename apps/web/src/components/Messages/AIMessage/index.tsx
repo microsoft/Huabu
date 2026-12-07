@@ -214,6 +214,7 @@ export const AIMessage = memo(function AIMessage({
     endStatus ??
     (lastSegment?.kind === 'status' ? lastSegment.status : undefined);
   const lastGroup = groups.at(-1);
+  const isPlanTurnActive = Boolean(isStreaming) && !terminalStatus;
   const showStreamingIndicator =
     isStreaming &&
     !terminalStatus &&
@@ -225,10 +226,11 @@ export const AIMessage = memo(function AIMessage({
     !isAwaitingPermission &&
     !hideActions &&
     plainText.trim().length > 0;
+  let planOrdinal = 0;
 
   return (
-    <div className="flex justify-start">
-      <div className="flex w-full flex-col gap-1">
+    <div className="flex min-w-0 justify-start">
+      <div className="flex w-full min-w-0 flex-col gap-1">
         {groups.map((entry, groupIndex) => {
           if (entry.kind === 'activity') {
             const showChildIcons = entry.summary.visibleGroupCount > 1;
@@ -287,7 +289,14 @@ export const AIMessage = memo(function AIMessage({
           const seg = group.segment;
 
           if (seg.kind === 'plan') {
-            return <PlanCard key={idx} entries={seg.entries} />;
+            const planKey = `plan-${planOrdinal++}`;
+            return (
+              <PlanCard
+                key={planKey}
+                entries={seg.entries}
+                isActive={isPlanTurnActive}
+              />
+            );
           }
 
           if (seg.kind === 'permission') {
@@ -309,9 +318,9 @@ export const AIMessage = memo(function AIMessage({
           return (
             <div
               key={idx}
-              className="text-fg-default bg-surface ml-1 rounded-2xl border border-none px-4 text-sm"
+              className="text-fg-default bg-surface ml-1 max-w-full min-w-0 rounded-2xl border border-none px-4 text-sm"
             >
-              <div className="leading-relaxed">
+              <div className="min-w-0 leading-relaxed">
                 <MilkdownMessageCard
                   content={seg.text}
                   threadId={threadId}

@@ -10,6 +10,7 @@ import {
   queryConversationTitles,
   setConversationTitle,
 } from '@/api/conversationTitles';
+import { DataDraftResolutionModal } from '@/components/Nodes/data/DataDraftResolutionModal';
 import useCanvasStore from '@/store/canvasStore';
 import { createNodeContentQueue } from '@/store/canvasStore/save/nodeContentQueue';
 import {
@@ -18,6 +19,10 @@ import {
   refreshConversationTitles,
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
 import { useDesktopTabStore } from '@/store/desktopTabStore';
 import {
   installDesktopInputGuard,
@@ -107,6 +112,7 @@ vi.mock('@/store/canvasStore', () => ({
     setState: mocks.setCanvasState,
     subscribe: () => () => {},
   },
+  adoptRemoteNodeContent: vi.fn().mockResolvedValue(undefined),
   saveCanvasForSubmission: mocks.save,
   flushCanvasViewState: mocks.flush,
 }));
@@ -141,9 +147,14 @@ vi.mock('@/store/toolStore', () => ({
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-function Harness() {
+function Harness({ withDraftModal = false }: { withDraftModal?: boolean }) {
   const { saving, preparingClose } = useDesktopContent();
-  return <div data-saving={saving} data-frozen={preparingClose} />;
+  return (
+    <>
+      <div data-saving={saving} data-frozen={preparingClose} />
+      {withDraftModal && <DataDraftResolutionModal />}
+    </>
+  );
 }
 
 describe('desktop save presentation', () => {
@@ -196,11 +207,14 @@ describe('desktop save presentation', () => {
     container.remove();
     removeInputGuard();
     removeCanvasPreparation();
+    useDataPreviewDraftStore.getState().reset();
     vi.useRealTimers();
   });
 
-  async function render() {
-    await act(async () => root.render(<Harness />));
+  async function render(withDraftModal = false) {
+    await act(async () =>
+      root.render(<Harness withDraftModal={withDraftModal} />),
+    );
   }
 
   async function prepare() {
@@ -927,6 +941,133 @@ describe('desktop save presentation', () => {
       expect(isDesktopInputFrozen()).toBe(false);
       await prepare();
       expect(mocks.finish).toHaveBeenLastCalledWith('save-request', {
+        ok: true,
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('requires Save / Discard / Cancel for dirty Data Node JSON drafts on active tab close or reload', async () => {
+    const key = dataPreviewDraftKey('space-a', 'node-data-1')!;
+    useDesktopTabStore.setState({ isActive: true });
+    vi.mocked(putNodeContent).mockResolvedValue({ rev: 'rev-2' } as never);
+
+    const seedDirtyDraft = () => {
+      useDataPreviewDraftStore.getState().setSession(key, {
+        draftText: '{"count": 2}',
+        baselineText: '{\n  "count": 1\n}',
+        baseRev: 'rev-1',
+        activeSchema: null,
+        conflict: null,
+        saveError: null,
+      });
+    };
+
+    await render(true);
+    useDesktopTabStore.setState({ isActive: true });
+
+    // 1. Cancel aborts close/reload without freezing input or discarding the draft.
+    seedDirtyDraft();
+    await act(async () => mocks.prepare.mock.calls[0][0]('close-cancel'));
+    expect(isDesktopInputFrozen()).toBe(false);
+    expect(mocks.finish).not.toHaveBeenCalled();
+
+    const cancelBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="data-draft-resolution-cancel"]',
+    );
+    expect(cancelBtn).not.toBeNull();
+    await act(async () => cancelBtn?.click());
+
+    expect(mocks.finish).toHaveBeenCalledExactlyOnceWith('close-cancel', {
+      ok: false,
+      error: expect.any(String),
+      cancelled: true,
+    });
+    expect(putNodeContent).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(useDataPreviewDraftStore.getState().sessions[key]?.draftText).toBe(
+      '{"count": 2}',
+    );
+    expect(mocks.toast).not.toHaveBeenCalled();
+
+    // 2. Save persists normalized JSON via CAS before acknowledging close/reload.
+    mocks.finish.mockClear();
+    await act(async () => mocks.prepare.mock.calls[0][0]('close-save'));
+    const saveBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="data-draft-resolution-save"]',
+    );
+    expect(saveBtn).not.toBeNull();
+    await act(async () => saveBtn?.click());
+
+    expect(putNodeContent).toHaveBeenCalledExactlyOnceWith(
+      'space-a',
+      'node-data-1',
+      {
+        nodeType: 'data',
+        content: '{\n  "count": 2\n}',
+        expectRev: 'rev-1',
+      },
+    );
+    expect(useDataPreviewDraftStore.getState().sessions[key]).toBeUndefined();
+    expect(mocks.save).toHaveBeenCalledWith('space-a');
+    expect(mocks.finish).toHaveBeenCalledExactlyOnceWith('close-save', {
+      ok: true,
+    });
+    await resume();
+
+    // 3. Discard clears the dirty draft without saving JSON and acknowledges close/reload.
+    vi.mocked(putNodeContent).mockClear();
+    mocks.save.mockClear();
+    mocks.finish.mockClear();
+    seedDirtyDraft();
+    await act(async () => mocks.prepare.mock.calls[0][0]('close-discard'));
+    const discardBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="data-draft-resolution-discard"]',
+    );
+    expect(discardBtn).not.toBeNull();
+    await act(async () => discardBtn?.click());
+
+    expect(putNodeContent).not.toHaveBeenCalled();
+    expect(useDataPreviewDraftStore.getState().sessions[key]).toBeUndefined();
+    expect(mocks.save).toHaveBeenCalledWith('space-a');
+    expect(mocks.finish).toHaveBeenCalledExactlyOnceWith('close-discard', {
+      ok: true,
+    });
+  });
+
+  it('blocks background tab close when Data drafts are dirty, while letting space-deletion bypass drafts', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const key = dataPreviewDraftKey('space-a', 'node-data-bg')!;
+      useDesktopTabStore.setState({ isActive: false });
+      useDataPreviewDraftStore.getState().setSession(key, {
+        draftText: '{"dirty": true}',
+        baselineText: '{\n  "dirty": false\n}',
+        baseRev: 'rev-1',
+        activeSchema: null,
+        conflict: null,
+        saveError: null,
+      });
+
+      await render(true);
+      await act(async () => mocks.prepare.mock.calls[0][0]('bg-close'));
+      expect(mocks.finish).toHaveBeenCalledExactlyOnceWith('bg-close', {
+        ok: false,
+        error:
+          'Save or discard unsaved Data Node JSON changes before continuing.',
+      });
+      expect(useDataPreviewDraftStore.getState().sessions[key]).toBeDefined();
+
+      await resume();
+      mocks.finish.mockClear();
+      await act(async () =>
+        mocks.prepare.mock.calls[0][0]({
+          requestId: 'delete-space',
+          reason: 'space-deletion',
+        }),
+      );
+      expect(mocks.finish).toHaveBeenCalledExactlyOnceWith('delete-space', {
         ok: true,
       });
     } finally {

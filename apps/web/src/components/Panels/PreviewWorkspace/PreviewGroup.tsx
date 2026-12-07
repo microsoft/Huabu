@@ -9,10 +9,12 @@
  * component state. Older and resource-heavy tabs are unmounted (§4).
  */
 
+import { FileText, FolderTree, Sparkles } from 'lucide-react';
 import { Activity, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Button } from '@/components/Common/Button';
 import { RetainedPreviewTabScope } from '@/components/Nodes/pdf/browserPdfViewer';
 import useCanvasStore from '@/store/canvasStore';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
@@ -58,13 +60,17 @@ type PreviewGroupProps = {
     nonce: number;
   } | null;
   onChatOpenRequestHandled: (tabId: string, nonce: number) => void;
-  onSplit: () => void;
-  onCloseEmptyGroup: () => void;
+  onSplit?: () => void;
+  onCloseEmptyGroup?: () => void;
   onNewChat: () => void;
   onNewAgent?: () => void;
+  onNewNote?: () => void;
+  onOpenTopics?: () => void;
   tabDropIndicator: TabDropIndicator | null;
   isFullscreen: boolean;
+  isStudio?: boolean;
   onToggleFullscreen?: () => void;
+  onSwitchToCanvas?: () => void;
   /** Collapses the whole surface; only the last group offers it. */
   onCollapse?: () => void;
 };
@@ -87,9 +93,13 @@ export function PreviewGroup({
   onCloseEmptyGroup,
   onNewChat,
   onNewAgent,
+  onNewNote,
+  onOpenTopics,
   tabDropIndicator,
   isFullscreen,
+  isStudio = false,
   onToggleFullscreen,
+  onSwitchToCanvas,
   onCollapse,
 }: PreviewGroupProps) {
   const { t } = useTranslation();
@@ -247,17 +257,19 @@ export function PreviewGroup({
             ? chatConnection.connection
             : undefined
         }
-        onSplit={workspace.groups.length === 1 ? onSplit : undefined}
+        onSplit={workspace.groups.length === 1 && onSplit ? onSplit : undefined}
         onCloseEmptyGroup={
-          workspace.groups.length > 1 && tabs.length === 0
+          workspace.groups.length > 1 && tabs.length === 0 && onCloseEmptyGroup
             ? onCloseEmptyGroup
             : undefined
         }
         onNewChat={onNewChat}
         onNewAgent={onNewAgent}
+        onNewNote={isStudio ? onNewNote : undefined}
         tabDropIndicator={tabDropIndicator}
         isFullscreen={isFullscreen}
         onToggleFullscreen={onToggleFullscreen}
+        onSwitchToCanvas={onSwitchToCanvas}
         onCollapse={onCollapse}
       />
       <div
@@ -280,7 +292,7 @@ export function PreviewGroup({
         aria-labelledby={
           activeTab ? tabElementId(group.id, activeTab.id) : undefined
         }
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 min-w-0 flex-1 overflow-auto"
       >
         {activeTab ? (
           retainedTabs.map((tab) => {
@@ -348,6 +360,55 @@ export function PreviewGroup({
               </RetainedPreviewTabScope>
             );
           })
+        ) : isStudio && Object.keys(workspace.tabs).length === 0 ? (
+          <div
+            className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center"
+            data-testid="studio-empty-state"
+          >
+            <div className="max-w-sm space-y-1.5">
+              <h3 className="text-fg-default text-base font-semibold">
+                {t('studio.emptyTitle')}
+              </h3>
+              <p className="text-fg-muted text-sm">
+                {t('studio.emptyDescription')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onNewNote && (
+                <Button
+                  variant="solid"
+                  size="md"
+                  data-testid="studio-empty-new-note"
+                  onClick={onNewNote}
+                >
+                  <FileText className="h-4 w-4" aria-hidden />
+                  {t('studio.newNote')}
+                </Button>
+              )}
+              {onNewAgent && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  data-testid="studio-empty-new-agent"
+                  onClick={onNewAgent}
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  {t('chat.newQuestion')}
+                </Button>
+              )}
+              {onOpenTopics && (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  data-testid="studio-empty-browse-topics"
+                  onClick={onOpenTopics}
+                >
+                  <FolderTree className="h-4 w-4" aria-hidden />
+                  {t('studio.browseTopics')}
+                </Button>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="text-fg-subtle flex h-full items-center justify-center p-6 text-center text-sm">
             {t('preview.emptyGroup')}

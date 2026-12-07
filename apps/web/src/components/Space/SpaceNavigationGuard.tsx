@@ -17,7 +17,14 @@ import useCanvasStore, {
   discardPendingSaves,
   drainPendingSaves,
 } from '@/store/canvasStore';
+import {
+  hasDirtyDataPreviewSessions,
+  isDataDraftResolutionHostMounted,
+  requestDataDraftResolution,
+  UnsavedDataDraftError,
+} from '@/store/dataPreviewDraftStore';
 import { desktopNavigation } from '@/utils/desktopNavigation';
+import { parseSpaceRoute } from '@/utils/spaceRoute';
 
 import { settleDepartures } from './spaceDeparture';
 
@@ -39,15 +46,22 @@ export function SpaceNavigationGuard() {
     dialog?.showModal();
     return () => dialog?.close();
   }, [isDraining]);
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      desktopNavigation(tabs?.context, nextLocation) !== null ||
-      (currentLocation.pathname.startsWith('/canvas/') &&
-        currentLocation.pathname !== nextLocation.pathname),
-  );
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    if (desktopNavigation(tabs?.context, nextLocation) !== null) return true;
+    const currentSpace = parseSpaceRoute(currentLocation.pathname);
+    if (!currentSpace) return false;
+    const nextSpace = parseSpaceRoute(nextLocation.pathname);
+    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space;
+    // any other pathname change (leaving the Space or query-only updates inside
+    // `/canvas/:id` handled as before when pathname differs) drains saves.
+    return (
+      currentLocation.pathname !== nextLocation.pathname &&
+      currentSpace.canvasId !== nextSpace?.canvasId
+    );
+  });
   // Off a Space: whoever asked to leave it may go on.
   useEffect(() => {
-    if (!pathname.startsWith('/canvas/')) settleDepartures(true);
+    if (!parseSpaceRoute(pathname)) settleDepartures(true);
   }, [pathname]);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
@@ -70,16 +84,38 @@ export function SpaceNavigationGuard() {
       return;
     }
     let cancelled = false;
+    const abortController = new AbortController();
     const canvasId = useCanvasStore.getState().canvasId;
     setIsDraining(false);
     setFailedCanvasId(null);
     setDiscardError(false);
-    const timer = window.setTimeout(() => {
-      if (!cancelled) setIsDraining(true);
-    }, 150);
+    let timer: number | undefined;
     void (async () => {
+      if (
+        canvasId &&
+        hasDirtyDataPreviewSessions(canvasId) &&
+        isDataDraftResolutionHostMounted()
+      ) {
+        const outcome = await requestDataDraftResolution({
+          reason: 'close',
+          canvasId,
+          signal: abortController.signal,
+        });
+        if (cancelled) return;
+        if (outcome === 'cancelled') {
+          blocker.reset?.();
+          settleDepartures(false);
+          return;
+        }
+      }
+      timer = window.setTimeout(() => {
+        if (!cancelled) setIsDraining(true);
+      }, 150);
       let saved = false;
       try {
+        if (canvasId && hasDirtyDataPreviewSessions(canvasId)) {
+          throw new UnsavedDataDraftError(canvasId);
+        }
         await drainPendingSaves(canvasId);
         saved = true;
       } catch (error) {
@@ -93,6 +129,7 @@ export function SpaceNavigationGuard() {
     })();
     return () => {
       cancelled = true;
+      abortController.abort();
       window.clearTimeout(timer);
     };
   }, [blocker, tabs]);

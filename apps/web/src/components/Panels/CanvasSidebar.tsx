@@ -7,6 +7,7 @@ import { TabGroup } from '@/components/Common/TabGroup';
 import { usePanelStore } from '@/store/panelStore';
 
 import { CanvasLayerPanel } from './CanvasLayerPanel';
+import { CanvasTopicsPanel } from './CanvasTopicsPanel';
 import { FilesPanel } from './FilesPanel';
 
 export function CanvasSidebar({
@@ -33,6 +34,7 @@ export function CanvasSidebar({
           className="shrink-0 px-2 pb-1.5"
           options={[
             { value: 'layers', label: t('layers.title') },
+            { value: 'topics', label: t('topics.title') },
             { value: 'files', label: t('files.title') },
           ]}
           value={mode}
@@ -43,6 +45,13 @@ export function CanvasSidebar({
         <CanvasLayerPanel
           isCollapsed={isCollapsed}
           isContentMounted={isContentMounted && mode === 'layers'}
+          onToggle={onToggle}
+        />
+      </div>
+      <div className={mode === 'topics' ? 'min-h-0 flex-1' : 'hidden'}>
+        <CanvasTopicsPanel
+          isCollapsed={isCollapsed}
+          isContentMounted={isContentMounted && mode === 'topics'}
           onToggle={onToggle}
         />
       </div>

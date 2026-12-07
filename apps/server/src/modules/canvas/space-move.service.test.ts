@@ -714,4 +714,232 @@ describe('moveCanvasSelection', () => {
     ]);
     expect((await space('destination').read())?.state.nodes).toHaveLength(2);
   });
+
+  it('ignores unrelated source version bumps when expectedMovedNodeIds still matches closure', async () => {
+    const seeded = await seedSource();
+    // Unrelated background write bumps source version without touching node-frame's closure
+    await executeOnServer({
+      canvasId: 'source',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-unrelated',
+              nodeType: 'note',
+              position: { x: 800, y: 0 },
+              data: { label: 'Background Note', content: 'unrelated' },
+            },
+          ],
+        },
+      ],
+    });
+
+    const moved = await moveCanvasSelection('source', {
+      selectedNodeIds: ['node-frame'],
+      destination: { kind: 'existing', canvasId: 'destination' },
+      createSourcePreview: false,
+      expectedSourceVersion: seeded.toVersion,
+      expectedMovedNodeIds: ['node-frame', 'node-child'],
+    });
+    expect(moved.movedNodeCount).toBe(2);
+
+    // Conversely, if a child was added inside a selected Frame after expectedSourceVersion,
+    // expectedMovedNodeIds no longer matches and MOVE_SOURCE_STALE is raised.
+    createCanvas('source-2', 'Source 2');
+    const seeded2 = await executeOnServer({
+      canvasId: 'source-2',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-frame-2',
+              nodeType: 'frame',
+              position: { x: 0, y: 0 },
+              size: { width: 400, height: 300 },
+              data: { label: 'Frame 2' },
+            },
+          ],
+        },
+      ],
+    });
+    await executeOnServer({
+      canvasId: 'source-2',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-new-frame-child',
+              nodeType: 'note',
+              parentId: 'node-frame-2',
+              position: { x: 20, y: 40 },
+              data: { label: 'Sneaky Child', content: 'added' },
+            },
+          ],
+        },
+      ],
+    });
+    await expect(
+      moveCanvasSelection('source-2', {
+        selectedNodeIds: ['node-frame-2'],
+        destination: { kind: 'existing', canvasId: 'destination' },
+        createSourcePreview: false,
+        expectedSourceVersion: seeded2.toVersion,
+        expectedMovedNodeIds: ['node-frame-2'],
+      }),
+    ).rejects.toMatchObject({ code: 'MOVE_SOURCE_STALE' });
+  });
+
+  it('aggregates linked PDF owner and missing artifact warnings before createSpace and resolves both on confirm', async () => {
+    createCanvas('source', 'Source');
+    const seeded = await executeOnServer({
+      canvasId: 'source',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-pdf',
+              nodeType: 'pdf',
+              position: { x: 100, y: 120 },
+              size: { width: 320, height: 420 },
+              data: {
+                label: 'Missing Paper',
+                src: 'artifact-missing.pdf',
+                noteNodeId: 'node-notes',
+              },
+            },
+            {
+              id: 'node-notes',
+              nodeType: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Reading Notes', content: 'Summary' },
+            },
+          ],
+        },
+      ],
+    });
+
+    await expect(
+      moveCanvasSelection('source', {
+        selectedNodeIds: ['node-notes'],
+        destination: { kind: 'new', title: 'Should Not Leak', asChild: true },
+        createSourcePreview: true,
+        expectedSourceVersion: seeded.toVersion,
+        expectedMovedNodeIds: ['node-notes'],
+      }),
+    ).rejects.toMatchObject({
+      code: 'MOVE_NODE_NOT_MOVABLE',
+      details: {
+        kind: 'resolution_required',
+        linkedPdfNotes: [
+          {
+            noteNode: {
+              nodeId: 'node-notes',
+              label: 'Reading Notes',
+              nodeType: 'note',
+            },
+            pdfNode: {
+              nodeId: 'node-pdf',
+              label: 'Missing Paper',
+              nodeType: 'pdf',
+            },
+          },
+        ],
+        missingArtifacts: {
+          affectedNodes: [
+            {
+              nodeId: 'node-pdf',
+              label: 'Missing Paper',
+              nodeType: 'pdf',
+            },
+          ],
+        },
+      },
+    });
+    expect(
+      (await getStructuredStore().spaces().list()).some(
+        (item) => item.title === 'Should Not Leak',
+      ),
+    ).toBe(false);
+
+    const moved = await moveCanvasSelection('source', {
+      selectedNodeIds: ['node-notes'],
+      destination: { kind: 'new', title: 'Confirmed Subspace', asChild: true },
+      createSourcePreview: true,
+      expectedSourceVersion: seeded.toVersion,
+      expectedMovedNodeIds: ['node-notes', 'node-pdf'],
+      includeLinkedPdfOwners: true,
+      allowMissingArtifacts: true,
+    });
+    expect(moved.movedNodeCount).toBe(2);
+    expect(moved.roots).toEqual([
+      expect.objectContaining({
+        sourceNodeId: 'node-pdf',
+        label: 'Missing Paper',
+      }),
+    ]);
+    const movedPdfRecord = (
+      await space(moved.destination.canvasId).nodes.read(
+        moved.roots[0]!.destinationNodeId,
+      )
+    )?.record;
+    expect(movedPdfRecord?.src).toMatch(/^artifact-.+\.pdf$/);
+    expect(movedPdfRecord?.src).not.toBe('artifact-missing.pdf');
+  });
+
+  it('includes blocking spacePreview node details on MOVE_HIERARCHY_CYCLE', async () => {
+    createCanvas('parent-space', 'Parent Space');
+    createCanvas('child-space', 'Child Space Title');
+    const seeded = await executeOnServer({
+      canvasId: 'parent-space',
+      originator: { source: 'ui' },
+      commands: [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-child-entry',
+              nodeType: 'spacePreview',
+              position: { x: 0, y: 0 },
+              size: { width: 400, height: 120 },
+              data: { targetCanvasId: 'child-space' },
+            },
+          ],
+        },
+      ],
+    });
+    await getStructuredStore().spaces().setParent({
+      canvasId: 'child-space',
+      parentSpaceId: 'parent-space',
+      parentEntryNodeId: 'node-child-entry',
+    });
+
+    await expect(
+      moveCanvasSelection('parent-space', {
+        selectedNodeIds: ['node-child-entry'],
+        destination: { kind: 'existing', canvasId: 'child-space' },
+        createSourcePreview: false,
+        expectedSourceVersion: seeded.toVersion,
+      }),
+    ).rejects.toMatchObject({
+      code: 'MOVE_HIERARCHY_CYCLE',
+      details: {
+        kind: 'blocked',
+        blockingNodes: [
+          {
+            nodeId: 'node-child-entry',
+            label: 'Child Space Title',
+            nodeType: 'spacePreview',
+          },
+        ],
+      },
+    });
+  });
 });

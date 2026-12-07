@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -135,6 +135,7 @@ async function renderAt(
   canvasNode: Node | null,
   rfInstance: object | null = {},
   state: unknown = null,
+  strict = false,
 ) {
   const selectNodes = vi.fn();
   const loadCanvas = vi.fn(async () => 'loaded' as const);
@@ -159,6 +160,7 @@ async function renderAt(
   const router = createMemoryRouter(
     [
       { path: '/canvas/:canvasId', element: <CanvasPage /> },
+      { path: '/studio/:canvasId', element: <CanvasPage /> },
       { path: '/spaces', element: <div>Home</div> },
     ],
     {
@@ -171,7 +173,10 @@ async function renderAt(
       ],
     },
   );
-  await act(async () => root.render(<RouterProvider router={router} />));
+  const tree = <RouterProvider router={router} />;
+  await act(async () =>
+    root.render(strict ? <StrictMode>{tree}</StrictMode> : tree),
+  );
   return { router, selectNodes };
 }
 
@@ -182,6 +187,7 @@ beforeEach(() => {
   mocks.revealNodesOnCanvas.mockClear();
   mocks.fitNodesOnCanvas.mockClear();
   mocks.openPreviewNode.mockReset();
+  mocks.openPreviewNode.mockReturnValue('tab-1');
   mocks.toast.mockClear();
   mocks.setPendingNodeType.mockClear();
   mocks.requestChatOpen.mockClear();
@@ -190,7 +196,12 @@ beforeEach(() => {
   mocks.spaceSummaries = {};
   mocks.workspaceId = undefined;
   mocks.dismissMoveSuccessToasts.mockClear();
-  usePanelStore.setState({ isPreviewFullscreen: false });
+  usePanelStore.setState({
+    isStudio: false,
+    isPreviewFullscreen: false,
+    isLeftCollapsed: true,
+    layerLocateRequest: null,
+  });
 });
 
 afterEach(() => {
@@ -546,4 +557,49 @@ describe('CanvasPage node deep-link navigation', () => {
       );
     },
   );
+
+  it('keeps Studio active under React StrictMode initial mount', async () => {
+    await renderAt(`/studio/${CANVAS_ID}`, node('note'), null, null, true);
+
+    expect(usePanelStore.getState().isStudio).toBe(true);
+    expect(usePanelStore.getState().isPreviewFullscreen).toBe(true);
+  });
+
+  it('opens target conversation preview when focusNodeIds arrives on a Studio route', async () => {
+    mocks.workspaceId = 'ws-1';
+    const { router, selectNodes } = await renderAt(
+      `/studio/${CANVAS_ID}`,
+      node('question', { threadId: 'thread-agent' }),
+      null,
+      {
+        focusNodeIds: ['node-1'],
+        workspaceId: 'ws-1',
+      },
+    );
+
+    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(mocks.openPreviewNode).toHaveBeenCalledWith('node-1', {
+      transient: false,
+      markReadIntent: false,
+    });
+    expect(mocks.requestChatOpen).toHaveBeenCalledWith('tab-1', 'bottom');
+    expect(router.state.location.state).toEqual({ workspaceId: 'ws-1' });
+  });
+
+  it('opens the Layers sidebar fallback in Studio when a deep-linked node has no preview', async () => {
+    const { router, selectNodes } = await renderAt(
+      `/studio/${CANVAS_ID}`,
+      node('frame'),
+      null,
+    );
+    usePanelStore.setState({ isLeftCollapsed: true, layerLocateRequest: null });
+    await act(async () => {
+      await router.navigate(`/studio/${CANVAS_ID}?node=node-1`);
+    });
+
+    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
+    expect(usePanelStore.getState().isLeftCollapsed).toBe(false);
+    expect(usePanelStore.getState().layerLocateRequest?.nodeId).toBe('node-1');
+  });
 });

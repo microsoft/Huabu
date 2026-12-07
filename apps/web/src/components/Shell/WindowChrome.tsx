@@ -4,9 +4,10 @@
 import { BookOpen, House } from 'lucide-react';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation, useMatch } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 import { SettingsPopover } from '@/components/Settings/SettingsPopover';
+import { parseSpaceRoute } from '@/utils/spaceRoute';
 
 import { UpdateButton } from './UpdateButton';
 import { APP_NAME } from '../../config/app';
@@ -55,8 +56,8 @@ export function WindowChrome() {
   const { t } = useTranslation();
   const bridge = getElectronBridge();
   const location = useLocation();
-  const canvasMatch = useMatch('/canvas/:canvasId');
-  const routeCanvasId = canvasMatch?.params.canvasId;
+  const spaceRoute = parseSpaceRoute(location.pathname);
+  const routeCanvasId = spaceRoute?.canvasId;
   const canvasTitle = useCanvasStore((s) => s.canvasTitle);
   const storeCanvasId = useCanvasStore((s) => s.canvasId);
   const isCanvasLoading = useCanvasStore((s) => s.isLoading);
@@ -77,7 +78,7 @@ export function WindowChrome() {
   const canvasCount = useWorkspaceStore((s) => s.canvasCount);
 
   const [isFullScreen, setIsFullScreen] = useState(false);
-  const onCanvasRoute = location.pathname.startsWith('/canvas/');
+  const onCanvasRoute = spaceRoute !== null;
   const titleBarHeight =
     bridge && !bridge.tabs && !(isFullScreen && onCanvasRoute)
       ? bridge.titleBarHeight

@@ -13,20 +13,30 @@ import { useTranslation } from 'react-i18next';
 import { Loading } from '@/components/Common/Loading';
 import { usePanelStore } from '@/store/panelStore';
 import { openNewChat } from '@/store/previewWorkspace/actions';
+import { useIsMobileViewport, type SpaceView } from '@/utils/spaceRoute';
 
 interface MainLayoutProps {
   header: React.ReactNode;
   leftPanel: React.ReactNode;
   rightPanel: React.ReactNode;
   children: React.ReactNode;
+  isStudio?: boolean;
+  spaceView?: SpaceView;
+  onSwitchSpaceView?: (view: SpaceView) => void;
 }
 
 interface LayoutInjectedProps {
   isCollapsed?: boolean;
   isContentMounted?: boolean;
   isFullscreen?: boolean;
+  isStudio?: boolean;
   compact?: boolean;
   vertical?: boolean;
+  mobileBar?: boolean;
+  spaceView?: SpaceView;
+  onSwitchSpaceView?: (view: SpaceView) => void;
+  onSwitchToCanvas?: () => void;
+  onOpenTopics?: () => void;
   onToggle?: () => void;
   onToggleFullscreen?: () => void;
   isRightPanelCollapsed?: boolean;
@@ -39,8 +49,12 @@ export const MainLayout = ({
   leftPanel,
   rightPanel,
   children,
+  isStudio = false,
+  spaceView,
+  onSwitchSpaceView,
 }: MainLayoutProps) => {
   const { t } = useTranslation();
+  const isMobileViewport = useIsMobileViewport();
   // Both side-panel collapse states live in `panelStore`. Left was
   // moved there earlier so the layer panel subtree could freeze its
   // `nodes` ref while collapsed (skipping the O(N) tree rebuild); right
@@ -49,6 +63,8 @@ export const MainLayout = ({
   // user left the chat panel open on a question replay.
   const isLeftCollapsed = usePanelStore((s) => s.isLeftCollapsed);
   const toggleLeftPanel = usePanelStore((s) => s.toggleLeftPanel);
+  const setLeftCollapsed = usePanelStore((s) => s.setLeftCollapsed);
+  const setLeftMode = usePanelStore((s) => s.setLeftMode);
   const isRightCollapsed = usePanelStore((s) => s.isRightCollapsed);
   const toggleRightPanel = usePanelStore((s) => s.toggleRightPanel);
   const setRightCollapsed = usePanelStore((s) => s.setRightCollapsed);
@@ -56,6 +72,27 @@ export const MainLayout = ({
     () => setRightCollapsed(true),
     [setRightCollapsed],
   );
+  const openTopicsSidebar = useCallback(() => {
+    setLeftMode('topics');
+    setLeftCollapsed(false);
+  }, [setLeftCollapsed, setLeftMode]);
+  const toggleMobileDrawer = useCallback(() => {
+    const state = usePanelStore.getState();
+    if (state.isLeftCollapsed) {
+      if (
+        (isStudio && state.leftMode !== 'files') ||
+        (!isStudio && state.leftMode === 'layers')
+      ) {
+        state.setLeftMode('topics');
+      }
+      state.setLeftCollapsed(false);
+    } else {
+      state.setLeftCollapsed(true);
+    }
+  }, [isStudio]);
+  const switchToCanvas = useCallback(() => {
+    onSwitchSpaceView?.('canvas');
+  }, [onSwitchSpaceView]);
   const isPreviewFullscreen = usePanelStore((s) => s.isPreviewFullscreen);
   const togglePreviewFullscreen = usePanelStore(
     (s) => s.togglePreviewFullscreen,
@@ -183,7 +220,13 @@ export const MainLayout = ({
     return () => observer.disconnect();
   }, []);
 
-  const displayedPreviewFullscreen = isPreviewFullscreen && !isRestoringCanvas;
+  const displayedPreviewFullscreen =
+    (isStudio || isPreviewFullscreen) && !isRestoringCanvas;
+  const mobileDrawer = isMobileViewport;
+  const mobilePreviewActive =
+    isMobileViewport && (displayedPreviewFullscreen || !isRightCollapsed);
+  const mobileStudio =
+    displayedPreviewFullscreen && isStudio && isMobileViewport;
   const [toolbarWidth, setToolbarWidth] = useState(0);
   useLayoutEffect(() => {
     const layout = contentRef.current;
@@ -240,13 +283,17 @@ export const MainLayout = ({
     };
   }, [isPreviewFullscreen]);
 
-  const visibleLeftWidth =
-    layoutWidth === null
+  const visibleLeftWidth = mobileDrawer
+    ? layoutWidth === null
+      ? 300
+      : Math.min(320, Math.round(layoutWidth * 0.86))
+    : layoutWidth === null
       ? leftWidthPx
       : Math.min(leftWidthPx, layoutWidth * LEFT_MAX_RATIO);
-  const effectiveLeftWidthPx = isLeftCollapsed
-    ? COLLAPSED_LEFT_WIDTH_PX
-    : visibleLeftWidth;
+  const effectiveLeftWidthPx =
+    isLeftCollapsed || mobileDrawer
+      ? COLLAPSED_LEFT_WIDTH_PX
+      : visibleLeftWidth;
   const visibleRightWidth =
     layoutWidth === null
       ? rightWidthPx
@@ -256,17 +303,21 @@ export const MainLayout = ({
         );
   const effectiveRightWidthPx = isRightCollapsed
     ? COLLAPSED_RIGHT_WIDTH_PX
-    : visibleRightWidth;
+    : isMobileViewport
+      ? (layoutWidth ?? rightWidthPx)
+      : visibleRightWidth;
   const toolbarCenter =
     ((layoutWidth ?? 0) + effectiveLeftWidthPx - effectiveRightWidthPx) / 2;
   const toolbarLeft = toolbarCenter - toolbarWidth / 2;
   const toolbarRight = toolbarCenter + toolbarWidth / 2;
   const toolbarHidden =
-    toolbarWidth > 0 &&
-    layoutWidth !== null &&
-    ((focusedPanel === 'left' && effectiveLeftWidthPx > toolbarLeft) ||
-      (focusedPanel === 'right' &&
-        layoutWidth - effectiveRightWidthPx < toolbarRight));
+    mobilePreviewActive ||
+    (mobileDrawer && !isLeftCollapsed) ||
+    (toolbarWidth > 0 &&
+      layoutWidth !== null &&
+      ((focusedPanel === 'left' && effectiveLeftWidthPx > toolbarLeft) ||
+        (focusedPanel === 'right' &&
+          layoutWidth - effectiveRightWidthPx < toolbarRight)));
 
   const clamp = (value: number, min: number, max: number) =>
     Math.min(Math.max(value, min), max);
@@ -274,9 +325,12 @@ export const MainLayout = ({
   const resizeHandleClassName =
     'absolute inset-y-0 z-10 touch-none bg-transparent outline-none';
 
-  const leftHandleDisabled = isLeftCollapsed;
+  const leftHandleDisabled = isLeftCollapsed || mobileDrawer;
   const rightHandleDisabled =
-    isRightCollapsed || displayedPreviewFullscreen || isRestoringCanvas;
+    isRightCollapsed ||
+    displayedPreviewFullscreen ||
+    isRestoringCanvas ||
+    isMobileViewport;
 
   const leftHandleClassName = `${resizeHandleClassName} hover:bg-info/30 active:bg-info/50 data-[resizing=true]:bg-info/50 border-edge-default right-0 w-1 border-r ${
     leftHandleDisabled ? 'hidden' : 'cursor-col-resize'
@@ -378,10 +432,40 @@ export const MainLayout = ({
         } as React.CSSProperties
       }
       data-preview-fullscreen={displayedPreviewFullscreen ? 'true' : undefined}
+      data-studio-layout={isStudio ? 'true' : undefined}
+      data-studio-mobile={mobileStudio ? 'true' : undefined}
       data-canvas-restoring={isRestoringCanvas ? 'true' : undefined}
     >
+      {mobilePreviewActive && React.isValidElement(header) && (
+        <div
+          className="absolute inset-x-0 top-0 z-30 h-11"
+          data-testid="mobile-studio-topbar"
+        >
+          {React.cloneElement(
+            header as React.ReactElement<LayoutInjectedProps>,
+            {
+              isCollapsed: isLeftCollapsed,
+              onToggle: toggleMobileDrawer,
+              compact: true,
+              mobileBar: true,
+              spaceView,
+              onSwitchSpaceView,
+            },
+          )}
+        </div>
+      )}
+      {mobileDrawer && !isLeftCollapsed && (
+        <div
+          aria-hidden
+          data-testid="mobile-studio-scrim"
+          onClick={() => setLeftCollapsed(true)}
+          className="bg-bg-default/75 fixed inset-0 z-40 backdrop-blur-[1px]"
+        />
+      )}
       <div
-        className="bg-surface absolute inset-y-0 left-0 z-40 overflow-hidden outline-none"
+        className={`bg-surface absolute inset-y-0 left-0 overflow-hidden outline-none ${
+          mobileDrawer ? 'z-50 shadow-lg' : 'z-40'
+        }`}
         data-canvas-panel="left"
         data-collapsed={isLeftCollapsed ? 'true' : undefined}
         tabIndex={-1}
@@ -412,6 +496,8 @@ export const MainLayout = ({
                     isCollapsed: false,
                     onToggle: toggleLeftPanel,
                     compact: true,
+                    spaceView,
+                    onSwitchSpaceView,
                   },
                 )
               : header}
@@ -469,22 +555,27 @@ export const MainLayout = ({
           ) : (
             children
           )}
-          {isLeftCollapsed && React.isValidElement(header) && (
-            <div className="pointer-events-auto absolute top-3 left-2 z-30">
-              {React.cloneElement(
-                header as React.ReactElement<LayoutInjectedProps>,
-                {
-                  isCollapsed: true,
-                  onToggle: toggleLeftPanel,
-                  compact: true,
-                },
-              )}
-            </div>
-          )}
+          {isLeftCollapsed &&
+            !mobilePreviewActive &&
+            React.isValidElement(header) && (
+              <div className="pointer-events-auto absolute top-3 left-2 z-30">
+                {React.cloneElement(
+                  header as React.ReactElement<LayoutInjectedProps>,
+                  {
+                    isCollapsed: true,
+                    onToggle: toggleLeftPanel,
+                    compact: true,
+                    spaceView,
+                    onSwitchSpaceView,
+                  },
+                )}
+              </div>
+            )}
         </div>
       )}
 
       {displayedPreviewFullscreen &&
+        !mobilePreviewActive &&
         isLeftCollapsed &&
         React.isValidElement(header) && (
           <div
@@ -499,13 +590,17 @@ export const MainLayout = ({
                 onToggle: toggleLeftPanel,
                 compact: true,
                 vertical: true,
+                spaceView,
+                onSwitchSpaceView,
               },
             )}
           </div>
         )}
 
       <div
-        className="bg-surface absolute inset-y-0 right-0 z-40 outline-none"
+        className={`bg-surface absolute right-0 bottom-0 outline-none ${
+          mobilePreviewActive ? 'top-11 z-20' : 'top-0 z-40'
+        }`}
         data-right-panel-slot
         data-canvas-panel="right"
         data-collapsed={
@@ -514,9 +609,11 @@ export const MainLayout = ({
         tabIndex={-1}
         onPointerDownCapture={focusPanel}
         style={{
-          width: displayedPreviewFullscreen
-            ? `calc(100% - ${isLeftCollapsed ? 48 : effectiveLeftWidthPx}px)`
-            : `${visibleRightWidth}px`,
+          width: isMobileViewport
+            ? '100%'
+            : displayedPreviewFullscreen
+              ? `calc(100% - ${isLeftCollapsed ? 48 : effectiveLeftWidthPx}px)`
+              : `${visibleRightWidth}px`,
         }}
       >
         {/* Clip content without clipping the resize target across the boundary. */}
@@ -533,9 +630,18 @@ export const MainLayout = ({
                 rightPanel as React.ReactElement<LayoutInjectedProps>,
                 {
                   isCollapsed: false,
-                  onToggle: collapseRightPanel,
+                  onToggle: isStudio ? undefined : collapseRightPanel,
                   isFullscreen: displayedPreviewFullscreen,
-                  onToggleFullscreen: handleTogglePreviewFullscreen,
+                  isStudio,
+                  onToggleFullscreen: isStudio
+                    ? undefined
+                    : handleTogglePreviewFullscreen,
+                  onSwitchToCanvas:
+                    isStudio && onSwitchSpaceView ? switchToCanvas : undefined,
+                  onOpenTopics:
+                    isStudio || isMobileViewport
+                      ? openTopicsSidebar
+                      : undefined,
                 },
               )
             : rightPanel}

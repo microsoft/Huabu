@@ -52,6 +52,7 @@ export type SketchColorPresets = [string, string, string];
 
 export type InputModePreference = 'auto' | 'mouse' | 'pen' | 'finger';
 export type EffectiveInputMode = Exclude<InputModePreference, 'auto'>;
+export type SpaceViewPreference = 'auto' | 'canvas' | 'studio';
 export type CanvasTool = 'select' | 'pan' | 'lasso';
 
 export function resolveInputMode(
@@ -80,10 +81,12 @@ type ToolState = {
   activeStrokeSizePreset: number;
   activeEraserSizePreset: number;
   inputModePreference: InputModePreference;
+  spaceViewPreference: SpaceViewPreference;
   penObserved: boolean;
   setPendingNodeType: (type: PendingNodeType) => void;
   setSketchDraft: (patch: Partial<SketchDraft>) => void;
   setInputModePreference: (preference: InputModePreference) => void;
+  setSpaceViewPreference: (preference: SpaceViewPreference) => void;
   observePen: () => void;
   selectSketchColorPreset: (index: number) => void;
   updateSketchColorPreset: (index: number, color: string) => void;
@@ -127,6 +130,7 @@ const DEFAULT_TOOL_PREFERENCES = {
   activeStrokeSizePreset: 1,
   activeEraserSizePreset: 0,
   inputModePreference: 'auto',
+  spaceViewPreference: 'auto',
   penObserved: false,
   mouseToolPreference: 'select',
 } satisfies Partial<ToolState>;
@@ -136,6 +140,14 @@ function readMouseToolPreference(value: unknown): CanvasTool {
   if (value === 'select' || value === 'pan' || value === 'lasso') return value;
   console.error('[preferences] Invalid mouse Canvas tool:', value);
   return 'select';
+}
+
+function readSpaceViewPreference(value: unknown): SpaceViewPreference {
+  if (value === undefined) return 'auto';
+  if (value === 'auto' || value === 'canvas' || value === 'studio')
+    return value;
+  console.error('[preferences] Invalid Space view preference:', value);
+  return 'auto';
 }
 
 /**
@@ -180,6 +192,8 @@ export const useToolStore = create<ToolState>()(
         set((state) => ({ sketchDraft: { ...state.sketchDraft, ...patch } })),
       setInputModePreference: (inputModePreference) =>
         set({ inputModePreference }),
+      setSpaceViewPreference: (spaceViewPreference) =>
+        set({ spaceViewPreference }),
       observePen: () => {
         if (!get().penObserved) set({ penObserved: true });
       },
@@ -257,6 +271,9 @@ export const useToolStore = create<ToolState>()(
         mouseToolPreference: readMouseToolPreference(
           (persisted as Partial<ToolState> | undefined)?.mouseToolPreference,
         ),
+        spaceViewPreference: readSpaceViewPreference(
+          (persisted as Partial<ToolState> | undefined)?.spaceViewPreference,
+        ),
       }),
       migrate: (persistedState, version) => {
         if (!persistedState) return persistedState as ToolState;
@@ -282,6 +299,9 @@ export const useToolStore = create<ToolState>()(
           mouseToolPreference: readMouseToolPreference(
             state.mouseToolPreference,
           ),
+          spaceViewPreference: readSpaceViewPreference(
+            state.spaceViewPreference,
+          ),
         } as ToolState;
       },
       partialize: (state) => ({
@@ -293,6 +313,7 @@ export const useToolStore = create<ToolState>()(
         activeStrokeSizePreset: state.activeStrokeSizePreset,
         activeEraserSizePreset: state.activeEraserSizePreset,
         inputModePreference: state.inputModePreference,
+        spaceViewPreference: state.spaceViewPreference,
         penObserved: state.penObserved,
         mouseToolPreference: state.mouseToolPreference,
       }),

@@ -199,6 +199,25 @@
       "destinationConflict": "The destination Space has conflicting content. Reload it and resolve the conflict or choose another Space.",
       "reconcile": "The move may be incomplete. Reload and check both the source and destination Spaces, and reconcile their contents before trying again."
     },
+    "errorsNamed": {
+      "nodeNotMovable": "Cannot move {{nodes}}. Change the selection.",
+      "hierarchyCycle": "Cannot move {{nodes}} into itself or one of its descendant Spaces.",
+      "agentRunning": "{{nodes}} is currently running. Wait for it to finish before moving.",
+      "agentTaskOwned": "{{nodes}} belongs to an active task run and cannot be moved yet."
+    },
+    "confirmDialog": {
+      "title": "Confirm move adjustments",
+      "description": "Review the following items before moving to \"{{destination}}\":",
+      "pendingChangesTitle": "{{count}} unreviewed Agent change(s) on this Space",
+      "pendingChangesDescription": "Confirming will accept these pending changes on the source Space and move the Agent conversation:",
+      "linkedPdfTitle": "Linked PDF companion notes selected",
+      "linkedPdfDescription": "PDF companion notes stay paired with their PDF. Confirming will also move:",
+      "linkedPdfItem": "{{note}} → {{pdf}}",
+      "missingArtifactsTitle": "Missing attachments",
+      "missingArtifactsDescription": "Some original files are unavailable and will be moved as placeholders:",
+      "cancel": "Cancel",
+      "confirm": "Confirm & move"
+    },
     "loadingTargets": "Loading destination Spaces…",
     "targetsUnavailable": "Destination Spaces could not be loaded.",
     "noTargets": "No existing destination Spaces",
@@ -302,6 +321,11 @@
     "title": "Settings",
     "open": "Open settings",
     "general": "General",
+    "defaultSpaceView": "Default Space view",
+    "defaultSpaceViewDescription": "Choose which view opens when entering a Space.",
+    "spaceView_auto": "Auto ({{resolved}})",
+    "spaceView_canvas": "Canvas",
+    "spaceView_studio": "Studio",
     "people": "People",
     "agent": "Agent",
     "capabilities": "Capabilities",
@@ -1005,6 +1029,24 @@
     "emptyWorkspace": "Double-click a node on the Space to preview it here",
     "nodeUnavailable": "This node is no longer available"
   },
+  "studio": {
+    "title": "Studio",
+    "switchToStudio": "Switch to Studio",
+    "switchToCanvas": "Switch to Canvas",
+    "emptyTitle": "Welcome to Studio",
+    "emptyDescription": "Open a topic or item from the sidebar, or start a new Note or Agent conversation.",
+    "newNote": "New Note",
+    "browseTopics": "Browse Topics"
+  },
+  "topics": {
+    "title": "Topics",
+    "empty": "No items in this Space yet",
+    "otherSpaces": "Other Spaces",
+    "openSpace": "Open Space {{space}}",
+    "standaloneAgents": "Agents",
+    "unclustered": "Other items",
+    "untitled": "Untitled"
+  },
   "node": {
     "properties": "Properties",
     "expandProperties": "Expand properties",
@@ -1247,6 +1289,7 @@
     "invalidReorderSelection": "These layers cannot be reordered together. Select unlocked layers in the same container.",
     "filterLabels": {
       "fileReference": "File Reference",
+      "data": "Data",
       "note": "Note",
       "text": "Text",
       "image": "Image",
@@ -1548,6 +1591,8 @@
     "copyPlan": "Copy plan",
     "copyPlanMarkdown": "Copy plan as markdown checklist",
     "planInProgress": "In progress…",
+    "planCompletedItems_one": "{{count}} completed item",
+    "planCompletedItems_other": "{{count}} completed items",
     "permissionRequested": "Permission requested",
     "permissionRequestAria": "Agent permission request",
     "cancelled": "Cancelled",
@@ -1919,5 +1964,36 @@
       "editor": "Editor",
       "viewer": "Viewer"
     }
+  },
+  "dataNode": {
+    "defaultLabel": "Data",
+    "schemaBadge": "Schema",
+    "readOnlyBadge": "Read-only",
+    "invalidJson": "Invalid JSON",
+    "edit": "Edit JSON",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saving": "Saving…",
+    "format": "Format",
+    "schemaTitle": "Validation schema",
+    "showSchema": "Show schema",
+    "hideSchema": "Hide schema",
+    "validationError": "Validation error: {{message}}",
+    "saveError": "Could not save Data Node: {{message}}",
+    "conflictTitle": "This Data Node was updated elsewhere while you were editing.",
+    "conflictHint": "Your draft is preserved below. Reload the latest server value or overwrite with your draft.",
+    "reloadLatest": "Reload latest",
+    "overwriteWithDraft": "Overwrite with my draft",
+    "discardModalTitle": "Discard unsaved JSON changes?",
+    "discardModalBody": "Your draft changes to this Data Node have not been saved yet.",
+    "unsavedCloseModalTitle": "Save JSON changes before closing?",
+    "unsavedCloseModalBody": "You have unsaved JSON draft changes in Data Nodes. Save them, discard them, or cancel to keep editing.",
+    "unsavedMoveModalTitle": "Save JSON changes before moving?",
+    "unsavedMoveModalBody": "Moving transfers saved Data Node content to \"{{destination}}\". Save your JSON draft first, discard it, or cancel.",
+    "unsavedDraftCancelled": "Closing was cancelled.",
+    "unsavedDraftBlocked": "Save or discard unsaved Data Node JSON changes before continuing.",
+    "keepEditing": "Keep editing",
+    "discardChanges": "Discard changes",
+    "emptyValue": "Empty JSON"
   }
 }

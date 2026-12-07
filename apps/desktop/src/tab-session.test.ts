@@ -50,6 +50,13 @@ describe('desktop Tab session contract', () => {
     expect(tabUrl('http://localhost:5173', target)).toBe(
       'http://localhost:5173/canvas/space%20a?node=n1#section',
     );
+    const studioTarget = { ...target, spaceView: 'studio' as const };
+    expect(parseTabNavigation(studioTarget)).toEqual(
+      expect.objectContaining(studioTarget),
+    );
+    expect(tabUrl('http://localhost:5173', studioTarget)).toBe(
+      'http://localhost:5173/studio/space%20a?node=n1#section',
+    );
   });
 
   it.each([
@@ -58,6 +65,7 @@ describe('desktop Tab session contract', () => {
     { canvasId: 'a', search: 'https://evil.example' },
     { canvasId: null, homePath: '/api/workspace' },
     { canvasId: 'a', openIn: 'window' },
+    { canvasId: 'a', spaceView: 'world' },
     { canvasId: 'a', openIn: true },
     { canvasId: 'a', openIn: null },
     { canvasId: 'a', state: 'x'.repeat(65_536) },

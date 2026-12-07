@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/_client';
 import { dismissToast, toast, ToastContainer } from '@/components/Common/Toast';
+import { DataDraftResolutionModal } from '@/components/Nodes/data/DataDraftResolutionModal';
+import { MoveConfirmationModal } from '@/components/Space/MoveConfirmationModal';
 import {
   dismissMoveSuccessToasts,
   moveNodesToSpace,
@@ -14,11 +16,17 @@ import {
 import en from '@/i18n/resources/en/common.json';
 import zhCN from '@/i18n/resources/zh-CN/common.json';
 import useCanvasStore from '@/store/canvasStore';
+import { useCanvasSyncStore } from '@/store/canvasSyncStore';
+import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useRemoteConversationOwnerStore } from '@/store/remoteConversationOwner';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { MoveSelectionPopover } from './MoveSelectionPopover';
 
@@ -30,16 +38,24 @@ import type { Node } from '@xyflow/react';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const {
+  adoptRemoteNodeContent,
   drainPendingSaves,
+  requestCanvasResync,
   listCanvases,
   moveCanvasSelection,
+  putNodeContent,
   translate,
   navigate,
 } = vi.hoisted(() => ({
+  adoptRemoteNodeContent: vi.fn().mockResolvedValue(undefined),
   drainPendingSaves: vi.fn().mockResolvedValue(undefined),
+  requestCanvasResync: vi.fn(),
   listCanvases: vi.fn(),
   moveCanvasSelection: vi.fn(),
-  translate: vi.fn((key: string) => key),
+  putNodeContent: vi.fn(),
+  translate: vi.fn((key: string, options?: Record<string, unknown>) =>
+    options?.nodes ? `${key}:${String(options.nodes)}` : key,
+  ),
   navigate: vi.fn(),
 }));
 
@@ -74,11 +90,14 @@ vi.mock('@/api/canvas', async (importOriginal) => ({
   ...(await importOriginal()),
   listCanvases,
   moveCanvasSelection,
+  putNodeContent,
 }));
 
 vi.mock('@/store/canvasStore', async (importOriginal) => ({
   ...(await importOriginal()),
+  adoptRemoteNodeContent,
   drainPendingSaves,
+  requestCanvasResync,
 }));
 
 vi.mock('@/components/Common/Toast', async (importOriginal) => {
@@ -162,10 +181,15 @@ afterEach(() => {
     isPreviewFullscreen: false,
   });
   useRemoteConversationOwnerStore.setState({ entries: {} });
+  useDataPreviewDraftStore.getState().reset();
   localStorage.clear();
   listCanvases.mockReset();
   moveCanvasSelection.mockReset();
+  putNodeContent.mockReset();
+  adoptRemoteNodeContent.mockReset().mockResolvedValue(undefined);
   drainPendingSaves.mockReset().mockResolvedValue(undefined);
+  requestCanvasResync.mockReset();
+  useCanvasSyncStore.setState({ canvasId: null });
 });
 
 async function submitFailure(error: unknown, duringSave = false) {
@@ -324,6 +348,7 @@ describe('MoveSelectionPopover', () => {
       destination: { kind: 'new', title: 'Untitled', asChild: true },
       createSourcePreview: true,
       expectedSourceVersion: 3,
+      expectedMovedNodeIds: ['node-selected'],
     });
     finish?.(moveResult);
     expect(await first).toBe(true);
@@ -888,6 +913,7 @@ describe('MoveSelectionPopover', () => {
         destination: { kind: 'existing', canvasId: 'destination' },
         createSourcePreview: false,
         expectedSourceVersion: 3,
+        expectedMovedNodeIds: ['node-selected'],
       });
       expect(useWorkspaceStore.getState().spaceTitles).toEqual(
         switchWorkspace ? {} : { destination: 'Server destination title' },
@@ -938,6 +964,7 @@ describe('MoveSelectionPopover', () => {
         destination: { kind: 'existing', canvasId: 'destination' },
         createSourcePreview: false,
         expectedSourceVersion: 3,
+        expectedMovedNodeIds: ['node-selected'],
       });
       expect(navigate).not.toHaveBeenCalled();
       const action = vi.mocked(toast).mock.calls.at(-1)?.[1]?.action;
@@ -1211,6 +1238,435 @@ describe('MoveSelectionPopover', () => {
         Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
       ).toEqual([tabId]);
       expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+    });
+  });
+
+  describe('3-tier warning confirmation and named blockers', () => {
+    it('prompts with aggregated Tier 2 resolutions and retries with confirmation flags + expanded PDF closure', async () => {
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 7,
+        nodes: [
+          {
+            id: 'node-pdf',
+            type: 'pdf',
+            position: { x: 100, y: 100 },
+            data: { label: 'Paper PDF', noteNodeId: 'node-notes' },
+          },
+          {
+            id: 'node-notes',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Paper Notes' },
+            selected: true,
+          },
+          {
+            id: 'node-agent',
+            type: 'question',
+            position: { x: 300, y: 100 },
+            data: { label: 'Review Agent', threadId: 't-1' },
+            selected: true,
+          },
+        ],
+      });
+      const preview = usePreviewWorkspaceStore.getState();
+      preview.loadForCanvas('source');
+      preview.openPreviewTarget({
+        kind: 'node',
+        canvasId: 'source',
+        nodeId: 'node-pdf',
+      });
+
+      moveCanvasSelection
+        .mockRejectedValueOnce(
+          new ApiError(
+            409,
+            {
+              code: 'MOVE_AGENT_PENDING_CHANGES',
+              message: 'Pending changes',
+              details: {
+                kind: 'resolution_required',
+                pendingChanges: {
+                  changeCount: 2,
+                  affectedNodes: [
+                    {
+                      nodeId: 'node-agent',
+                      label: 'Review Agent',
+                      nodeType: 'question',
+                    },
+                  ],
+                },
+                linkedPdfNotes: [
+                  {
+                    noteNode: {
+                      nodeId: 'node-notes',
+                      label: 'Paper Notes',
+                      nodeType: 'note',
+                    },
+                    pdfNode: {
+                      nodeId: 'node-pdf',
+                      label: 'Paper PDF',
+                      nodeType: 'pdf',
+                    },
+                  },
+                ],
+                missingArtifacts: {
+                  affectedNodes: [
+                    {
+                      nodeId: 'node-pdf',
+                      label: 'Paper PDF',
+                      nodeType: 'pdf',
+                    },
+                  ],
+                },
+              },
+            },
+            'Pending changes',
+          ),
+        )
+        .mockResolvedValueOnce({
+          ...moveResult,
+          movedNodeCount: 3,
+          movedConversationCount: 1,
+        });
+
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<MoveConfirmationModal />));
+
+      const lifecycleRunSpy = vi.spyOn(pageLifecycle, 'run');
+      let pendingPromise: Promise<boolean> | undefined;
+      await act(async () => {
+        pendingPromise = moveNodesToSpace(
+          'source',
+          ['node-notes', 'node-agent'],
+          { kind: 'new', title: 'Child Space', asChild: true },
+          navigate,
+        );
+      });
+
+      expect(moveCanvasSelection).toHaveBeenCalledTimes(1);
+      // First lifecycle.run('updating') must already be settled while modal awaits user confirmation
+      expect(lifecycleRunSpy).toHaveBeenCalledTimes(1);
+      await expect(
+        lifecycleRunSpy.mock.results[0]?.value,
+      ).resolves.toMatchObject({ kind: 'confirm_required' });
+      expect(document.body.textContent).toContain('Review Agent');
+      expect(document.body.textContent).toContain(
+        'moveSelection.confirmDialog.confirm',
+      );
+
+      const confirmButton = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('button'),
+      ).find(
+        (btn) => btn.textContent === 'moveSelection.confirmDialog.confirm',
+      );
+      expect(confirmButton).toBeDefined();
+      await act(async () => confirmButton?.click());
+
+      expect(await pendingPromise).toBe(true);
+      expect(moveCanvasSelection).toHaveBeenCalledTimes(2);
+      expect(moveCanvasSelection).toHaveBeenNthCalledWith(2, 'source', {
+        selectedNodeIds: ['node-notes', 'node-agent'],
+        destination: { kind: 'new', title: 'Child Space', asChild: true },
+        createSourcePreview: true,
+        expectedSourceVersion: 7,
+        expectedMovedNodeIds: ['node-notes', 'node-agent', 'node-pdf'],
+        acceptPendingChanges: true,
+        includeLinkedPdfOwners: true,
+        allowMissingArtifacts: true,
+      });
+      // Co-moved PDF tab in Preview Workspace is also closed!
+      expect(usePreviewWorkspaceStore.getState().workspace.tabs).toEqual({});
+    });
+
+    it('aborts cleanly without a second request or error toast when confirmation is cancelled', async () => {
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 2,
+        nodes: [
+          {
+            id: 'node-agent',
+            type: 'question',
+            position: { x: 0, y: 0 },
+            data: { label: 'Agent', threadId: 't-1' },
+            selected: true,
+          },
+        ],
+      });
+      moveCanvasSelection.mockRejectedValueOnce(
+        new ApiError(
+          409,
+          {
+            code: 'MOVE_AGENT_PENDING_CHANGES',
+            message: 'Pending changes',
+            details: {
+              kind: 'resolution_required',
+              pendingChanges: {
+                changeCount: 1,
+                affectedNodes: [
+                  {
+                    nodeId: 'node-agent',
+                    label: 'Agent',
+                    nodeType: 'question',
+                  },
+                ],
+              },
+            },
+          },
+          'Pending changes',
+        ),
+      );
+
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<MoveConfirmationModal />));
+
+      let pendingPromise: Promise<boolean> | undefined;
+      await act(async () => {
+        pendingPromise = moveNodesToSpace(
+          'source',
+          ['node-agent'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+
+      const cancelButton = Array.from(
+        document.querySelectorAll<HTMLButtonElement>('button'),
+      ).find((btn) => btn.textContent === 'moveSelection.confirmDialog.cancel');
+      expect(cancelButton).toBeDefined();
+      await act(async () => cancelButton?.click());
+
+      expect(await pendingPromise).toBe(false);
+      expect(moveCanvasSelection).toHaveBeenCalledTimes(1);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('names offending nodes on Tier 3 hard blocks and auto-resyncs connected canvas on MOVE_SOURCE_STALE', async () => {
+      useCanvasStore.setState({
+        canvasId: 'source',
+        version: 5,
+        nodes: [
+          {
+            id: 'node-agent',
+            type: 'question',
+            position: { x: 0, y: 0 },
+            data: { label: 'Busy Research Agent', threadId: 't-1' },
+            selected: true,
+          },
+        ],
+      });
+
+      moveCanvasSelection.mockRejectedValueOnce(
+        new ApiError(
+          409,
+          {
+            code: 'MOVE_AGENT_RUNNING',
+            message: sensitiveMessage,
+            details: {
+              kind: 'blocked',
+              blockingNodes: [
+                {
+                  nodeId: 'node-agent',
+                  label: 'Busy Research Agent',
+                  nodeType: 'question',
+                },
+              ],
+            },
+          },
+          'busy',
+        ),
+      );
+
+      const ok = await moveNodesToSpace(
+        'source',
+        ['node-agent'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      );
+      expect(ok).toBe(false);
+      expect(toast).toHaveBeenLastCalledWith(
+        'moveSelection.errorsNamed.agentRunning:“Busy Research Agent”',
+        { tone: 'danger', duration: 0 },
+      );
+
+      // Connected SSE sync store triggers automatic resync on genuine MOVE_SOURCE_STALE
+      useCanvasSyncStore.setState({ canvasId: 'source' });
+      moveCanvasSelection.mockRejectedValueOnce(
+        new ApiError(
+          409,
+          { code: 'MOVE_SOURCE_STALE', message: sensitiveMessage },
+          'stale',
+        ),
+      );
+      await moveNodesToSpace(
+        'source',
+        ['node-agent'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      );
+      expect(requestCanvasResync).toHaveBeenCalledExactlyOnceWith('source');
+    });
+
+    it('requires Save / Discard / Cancel before moving a Data Node (including Frame descendants) with an unsaved preview draft', async () => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<DataDraftResolutionModal />));
+
+      const draftKey = dataPreviewDraftKey('source', 'node-data-child')!;
+      const setupFrameWithDirtyDataChild = () => {
+        act(() => {
+          useCanvasStore.setState({
+            canvasId: 'source',
+            version: 7,
+            nodes: [
+              {
+                id: 'frame-1',
+                type: 'frame',
+                position: { x: 0, y: 0 },
+                data: { label: 'Config Frame' },
+                selected: true,
+              },
+              {
+                id: 'node-data-child',
+                type: 'data',
+                parentId: 'frame-1',
+                position: { x: 24, y: 40 },
+                data: { label: 'Config JSON', rev: 'rev-4' },
+              },
+            ],
+          });
+          const preview = usePreviewWorkspaceStore.getState();
+          preview.loadForCanvas('source');
+          preview.openPreviewTarget(
+            { kind: 'node', canvasId: 'source', nodeId: 'node-data-child' },
+            { transient: false },
+          );
+          useDataPreviewDraftStore.getState().setSession(draftKey, {
+            draftText: '{"env": "staging"}',
+            baselineText: '{\n  "env": "dev"\n}',
+            baseRev: 'rev-4',
+            activeSchema: null,
+            conflict: null,
+            saveError: null,
+          });
+        });
+      };
+
+      // 1. Cancel aborts before issuing moveCanvasSelection and preserves the draft + preview tab.
+      setupFrameWithDirtyDataChild();
+      let cancelMove!: Promise<boolean>;
+      await act(async () => {
+        cancelMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const cancelBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-cancel"]',
+      );
+      expect(cancelBtn).not.toBeNull();
+      await act(async () => cancelBtn?.click());
+
+      expect(await cancelMove).toBe(false);
+      expect(putNodeContent).not.toHaveBeenCalled();
+      expect(moveCanvasSelection).not.toHaveBeenCalled();
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey]?.draftText,
+      ).toBe('{"env": "staging"}');
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toHaveLength(1);
+
+      // 2. Save persists normalized JSON before issuing moveCanvasSelection.
+      const callOrder: string[] = [];
+      putNodeContent.mockImplementation(async () => {
+        callOrder.push('putNodeContent');
+        useCanvasStore.setState({ version: 8 });
+        return { rev: 'rev-5' };
+      });
+      moveCanvasSelection.mockImplementation(async () => {
+        callOrder.push('moveCanvasSelection');
+        return {
+          ...moveResult,
+          roots: [
+            {
+              sourceNodeId: 'frame-1',
+              destinationNodeId: 'moved-frame-1',
+              label: 'Config Frame',
+            },
+          ],
+        };
+      });
+
+      let saveMove!: Promise<boolean>;
+      await act(async () => {
+        saveMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const saveBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-save"]',
+      );
+      expect(saveBtn).not.toBeNull();
+      await act(async () => saveBtn?.click());
+
+      expect(await saveMove).toBe(true);
+      expect(callOrder).toEqual(['putNodeContent', 'moveCanvasSelection']);
+      expect(putNodeContent).toHaveBeenCalledExactlyOnceWith(
+        'source',
+        'node-data-child',
+        {
+          nodeType: 'data',
+          content: '{\n  "env": "staging"\n}',
+          expectRev: 'rev-4',
+        },
+      );
+      expect(moveCanvasSelection).toHaveBeenCalledWith(
+        'source',
+        expect.objectContaining({
+          expectedSourceVersion: 8,
+          expectedMovedNodeIds: ['frame-1', 'node-data-child'],
+        }),
+      );
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey],
+      ).toBeUndefined();
+
+      // 3. Discard clears the dirty draft without saving and proceeds with moveCanvasSelection.
+      putNodeContent.mockClear();
+      moveCanvasSelection.mockClear();
+      setupFrameWithDirtyDataChild();
+      let discardMove!: Promise<boolean>;
+      await act(async () => {
+        discardMove = moveNodesToSpace(
+          'source',
+          ['frame-1'],
+          { kind: 'existing', canvasId: 'destination' },
+          navigate,
+        );
+      });
+      const discardBtn = document.querySelector<HTMLButtonElement>(
+        '[data-testid="data-draft-resolution-discard"]',
+      );
+      expect(discardBtn).not.toBeNull();
+      await act(async () => discardBtn?.click());
+
+      expect(await discardMove).toBe(true);
+      expect(putNodeContent).not.toHaveBeenCalled();
+      expect(moveCanvasSelection).toHaveBeenCalledTimes(1);
+      expect(
+        useDataPreviewDraftStore.getState().sessions[draftKey],
+      ).toBeUndefined();
     });
   });
 });

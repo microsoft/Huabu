@@ -20,6 +20,7 @@ import {
 import {
   ChevronDown,
   Columns2,
+  LayoutGrid,
   Maximize,
   Minimize,
   PanelRightClose,
@@ -60,9 +61,11 @@ type PreviewTabStripProps = {
   /** Creates a fresh Chat tab in this group. */
   onNewChat: () => void;
   onNewAgent?: () => void;
+  onNewNote?: () => void;
   tabDropIndicator: TabDropIndicator | null;
   isFullscreen: boolean;
   onToggleFullscreen?: () => void;
+  onSwitchToCanvas?: () => void;
   /** Collapses the whole surface; only the last group offers it. */
   onCollapse?: () => void;
 };
@@ -88,9 +91,11 @@ export function PreviewTabStrip({
   onCloseEmptyGroup,
   onNewChat,
   onNewAgent,
+  onNewNote,
   tabDropIndicator,
   isFullscreen,
   onToggleFullscreen,
+  onSwitchToCanvas,
   onCollapse,
 }: PreviewTabStripProps) {
   const { t } = useTranslation();
@@ -285,6 +290,16 @@ export function PreviewTabStrip({
               >
                 {t('chat.newQuestion')}
               </DropdownMenuItem>
+              {onNewNote && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setCreationMenuOpen(false);
+                    onNewNote();
+                  }}
+                >
+                  {t('studio.newNote')}
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 onClick={() => {
                   setCreationMenuOpen(false);
@@ -296,11 +311,25 @@ export function PreviewTabStrip({
             </DropdownMenu>
           )}
         </div>
-        {onToggleFullscreen && (
+        {(onToggleFullscreen || onSwitchToCanvas) && (
           <div
             aria-hidden
             className="bg-edge-default mr-1.5 h-4 w-px shrink-0"
           />
+        )}
+        {onSwitchToCanvas && (
+          <Button
+            variant="ghost"
+            iconOnly
+            size="md"
+            className="text-fg-subtle enabled:hover:text-fg-default"
+            data-testid="studio-switch-to-canvas"
+            title={t('studio.switchToCanvas')}
+            tooltipPlacement="bottom"
+            onClick={onSwitchToCanvas}
+          >
+            <LayoutGrid aria-hidden />
+          </Button>
         )}
         {onToggleFullscreen && (
           <Button

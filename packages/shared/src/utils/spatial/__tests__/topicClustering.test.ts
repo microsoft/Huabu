@@ -1,0 +1,426 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { describe, expect, it } from 'vitest';
+
+import { computeTopicClusters } from '../topicClustering.js';
+
+describe('computeTopicClusters', () => {
+  it('groups edge-connected nodes around their Agent anchor and separates standalone Agents and unclustered content', () => {
+    const result = computeTopicClusters(
+      [
+        { id: 'node-note-1', type: 'note', data: { label: 'Draft Spec' } },
+        { id: 'node-pdf-1', type: 'pdf', data: { label: 'Paper.pdf' } },
+        {
+          id: 'node-agent-1',
+          type: 'question',
+          data: { label: 'Literature Synthesis', threadId: 't-1' },
+        },
+        {
+          id: 'node-agent-solo',
+          type: 'question',
+          data: { label: 'Quick Question', threadId: 't-2' },
+        },
+        { id: 'node-loose', type: 'note', data: { label: 'Scratchpad' } },
+        { id: 'node-sketch', type: 'sketch', data: { label: 'Ink' } },
+      ],
+      [
+        { source: 'node-note-1', target: 'node-agent-1' },
+        { source: 'node-pdf-1', target: 'node-agent-1' },
+      ],
+    );
+
+    expect(result.clusters).toEqual([
+      {
+        id: 'topic:node-agent-1',
+        anchorNodeId: 'node-agent-1',
+        title: 'Literature Synthesis',
+        nodeIds: ['node-agent-1', 'node-pdf-1', 'node-note-1'],
+        isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
+      },
+    ]);
+    expect(result.standaloneAgentIds).toEqual(['node-agent-solo']);
+    expect(result.standaloneAgentsAttentionStatus).toBe('idle');
+    expect(result.unclusteredNodeIds).toEqual(['node-loose']);
+  });
+
+  it('ignores Prompt and Skill Frame scoping edges so independent Agents do not merge', () => {
+    const result = computeTopicClusters(
+      [
+        {
+          id: 'frame-prompt',
+          type: 'frame',
+          data: { label: 'prompt: coordinator', labelSource: 'user' },
+        },
+        {
+          id: 'note-prompt',
+          type: 'note',
+          parentId: 'frame-prompt',
+          data: { label: 'Coordinator Instructions' },
+        },
+        {
+          id: 'frame-issues',
+          type: 'frame',
+          data: { label: 'Issues', labelSource: 'user' },
+        },
+        {
+          id: 'agent-531',
+          type: 'question',
+          parentId: 'frame-issues',
+          data: { label: '#531 Studio view' },
+        },
+        {
+          id: 'agent-526',
+          type: 'question',
+          parentId: 'frame-issues',
+          data: { label: '#526 Space move' },
+        },
+        {
+          id: 'agent-coord-1',
+          type: 'question',
+          data: { label: 'Coordinator 1' },
+        },
+        {
+          id: 'agent-coord-2',
+          type: 'question',
+          data: { label: 'Coordinator 2' },
+        },
+      ],
+      [
+        { source: 'frame-prompt', target: 'agent-coord-1' },
+        { source: 'frame-prompt', target: 'agent-coord-2' },
+        { source: 'note-prompt', target: 'agent-coord-1' },
+      ],
+    );
+
+    expect(result.clusters).toEqual([
+      {
+        id: 'topic:frame-issues',
+        anchorNodeId: 'frame-issues',
+        title: 'Issues',
+        nodeIds: ['agent-526', 'agent-531'],
+        isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
+      },
+      {
+        id: 'topic:frame-prompt',
+        anchorNodeId: 'frame-prompt',
+        title: 'prompt: coordinator',
+        nodeIds: ['note-prompt'],
+        isInstruction: true,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
+      },
+    ]);
+    expect(result.standaloneAgentIds).toEqual([
+      'agent-coord-2',
+      'agent-coord-1',
+    ]);
+    expect(result.unclusteredNodeIds).toEqual([]);
+  });
+
+  it('bridges edges targeting a PDF companion note back to the owning PDF and hides the owned note row', () => {
+    const result = computeTopicClusters(
+      [
+        {
+          id: 'pdf-1',
+          type: 'pdf',
+          data: { label: 'Attention.pdf', noteNodeId: 'pdf-note-1' },
+        },
+        {
+          id: 'pdf-note-1',
+          type: 'note',
+          data: { label: 'Owned PDF Notes' },
+        },
+        {
+          id: 'note-summary',
+          type: 'note',
+          data: { label: 'Key Takeaways' },
+        },
+      ],
+      [{ source: 'pdf-note-1', target: 'note-summary' }],
+    );
+
+    expect(result.clusters).toEqual([
+      {
+        id: 'topic:note-summary',
+        anchorNodeId: 'note-summary',
+        title: 'Key Takeaways',
+        nodeIds: ['note-summary', 'pdf-1'],
+        isInstruction: false,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
+      },
+    ]);
+    expect(result.unclusteredNodeIds).toEqual([]);
+  });
+
+  it('orders working clusters and standalone Agents by attention priority then recency while keeping anchor identity stable', () => {
+    const nodes = [
+      // Cluster 1 (oldest z-order): awaiting approval -> highest priority
+      { id: 'f-approval', type: 'frame', data: { label: 'Release Gate' } },
+      {
+        id: 'q-approval',
+        type: 'question',
+        parentId: 'f-approval',
+        data: {
+          label: 'Deploy Agent',
+          status: 'running',
+          awaitingApproval: true,
+          lastActivityAt: 100,
+        },
+      },
+      // Cluster 2: running -> priority below unread/error
+      { id: 'f-running', type: 'frame', data: { label: 'Benchmark' } },
+      {
+        id: 'q-running',
+        type: 'question',
+        parentId: 'f-running',
+        data: {
+          label: 'Runner',
+          status: 'running',
+          lastActivityAt: 900,
+        },
+      },
+      // Cluster 3: unread done -> priority above running, below error/approval
+      { id: 'f-unread', type: 'frame', data: { label: 'Paper Review' } },
+      {
+        id: 'q-unread',
+        type: 'question',
+        parentId: 'f-unread',
+        data: {
+          label: 'Reviewer',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 300,
+        },
+      },
+      // Cluster 4: unviewed error -> priority below approval, above unread
+      { id: 'f-error', type: 'frame', data: { label: 'Migration' } },
+      {
+        id: 'q-error',
+        type: 'question',
+        parentId: 'f-error',
+        data: {
+          label: 'Migrator',
+          status: 'error',
+          viewed: false,
+          lastActivityAt: 200,
+        },
+      },
+      // Cluster 5 (highest z-order): viewed done -> idle, ordered after active clusters
+      {
+        id: 'q-hub',
+        type: 'question',
+        data: {
+          label: 'Architecture Hub',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 500,
+        },
+      },
+      {
+        id: 'q-secondary',
+        type: 'question',
+        data: {
+          label: 'Follow-up Agent',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 800,
+        },
+      },
+      { id: 'n-spec', type: 'note', data: { label: 'Spec' } },
+      // Standalone Agents
+      {
+        id: 'solo-idle',
+        type: 'question',
+        data: {
+          label: 'Idle Solo',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 999,
+        },
+      },
+      {
+        id: 'solo-unread',
+        type: 'question',
+        data: {
+          label: 'Unread Solo',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 100,
+        },
+      },
+    ];
+    const edges = [
+      { source: 'q-hub', target: 'n-spec' },
+      { source: 'q-hub', target: 'q-secondary' },
+    ];
+
+    const result = computeTopicClusters(nodes, edges);
+
+    expect(result.clusters.map((c) => [c.title, c.attentionStatus])).toEqual([
+      ['Release Gate', 'approval'],
+      ['Migration', 'error'],
+      ['Paper Review', 'unread'],
+      ['Benchmark', 'running'],
+      ['Architecture Hub', 'idle'],
+    ]);
+    // Inside 'Architecture Hub', q-hub has degree 2 so it remains the topological
+    // anchor, while q-secondary has newer lastActivityAt (800 > 500) so it sorts first!
+    const hubCluster = result.clusters[4];
+    expect(hubCluster.id).toBe('topic:q-hub');
+    expect(hubCluster.nodeIds).toEqual(['q-secondary', 'q-hub', 'n-spec']);
+
+    expect(result.standaloneAgentIds).toEqual(['solo-unread', 'solo-idle']);
+    expect(result.standaloneAgentsAttentionStatus).toBe('unread');
+    expect(result.idleStandaloneAgentIds).toEqual(['solo-idle']);
+    expect(
+      result.workingItems.map((item) =>
+        item.kind === 'cluster'
+          ? ['cluster', item.cluster.title, item.cluster.attentionStatus]
+          : ['standaloneAgent', item.nodeId, item.attentionStatus],
+      ),
+    ).toEqual([
+      ['cluster', 'Release Gate', 'approval'],
+      ['cluster', 'Migration', 'error'],
+      ['cluster', 'Paper Review', 'unread'],
+      ['standaloneAgent', 'solo-unread', 'unread'],
+      ['cluster', 'Benchmark', 'running'],
+      ['cluster', 'Architecture Hub', 'idle'],
+    ]);
+
+    // Anti-jump sortStatusOverrides: when q-unread or solo-unread is marked
+    // viewed:true while open in Preview, its live attentionStatus clears to 'idle'
+    // while its working-pool slot stays latched until the user switches tabs.
+    const viewedNodes = nodes.map((n) =>
+      n.id === 'q-unread' || n.id === 'solo-unread'
+        ? { ...n, data: { ...n.data, viewed: true } }
+        : n,
+    );
+    const latched = computeTopicClusters(viewedNodes, edges, {
+      sortStatusOverrides: {
+        'q-unread': 'unread',
+        'solo-unread': 'unread',
+      },
+    });
+    expect(latched.clusters.map((c) => [c.title, c.attentionStatus])).toEqual([
+      ['Release Gate', 'approval'],
+      ['Migration', 'error'],
+      ['Paper Review', 'idle'],
+      ['Benchmark', 'running'],
+      ['Architecture Hub', 'idle'],
+    ]);
+    expect(latched.idleStandaloneAgentIds).toEqual(['solo-idle']);
+    expect(
+      latched.workingItems.map((item) =>
+        item.kind === 'cluster'
+          ? ['cluster', item.cluster.title, item.cluster.attentionStatus]
+          : ['standaloneAgent', item.nodeId, item.attentionStatus],
+      ),
+    ).toEqual([
+      ['cluster', 'Release Gate', 'approval'],
+      ['cluster', 'Migration', 'error'],
+      ['cluster', 'Paper Review', 'idle'],
+      ['standaloneAgent', 'solo-unread', 'idle'],
+      ['cluster', 'Benchmark', 'running'],
+      ['cluster', 'Architecture Hub', 'idle'],
+    ]);
+  });
+
+  it('promotes only active Coordinator-like standalone Agents connected to prompt Frames above idle clusters and instruction Frames', () => {
+    const result = computeTopicClusters(
+      [
+        {
+          id: 'frame-prompt',
+          type: 'frame',
+          data: {
+            label: 'prompt: issue tracking coordinator',
+            labelSource: 'user',
+          },
+        },
+        {
+          id: 'note-prompt',
+          type: 'note',
+          parentId: 'frame-prompt',
+          data: { label: 'Coordinator prompt' },
+        },
+        {
+          id: 'frame-issues',
+          type: 'frame',
+          data: { label: 'Issues' },
+        },
+        {
+          id: 'agent-done-viewed',
+          type: 'question',
+          parentId: 'frame-issues',
+          data: {
+            label: '#531 Studio view',
+            status: 'done',
+            viewed: true,
+            lastActivityAt: 900,
+          },
+        },
+        {
+          id: 'coord-idle',
+          type: 'question',
+          data: {
+            label: 'Issue Tracker Coordinator',
+            status: 'done',
+            viewed: true,
+            lastActivityAt: 800,
+          },
+        },
+        {
+          id: 'coord-running',
+          type: 'question',
+          data: {
+            label: 'Issue Tracker Coordinator (2)',
+            status: 'running',
+            lastActivityAt: 1000,
+          },
+        },
+      ],
+      [
+        { source: 'frame-prompt', target: 'coord-idle' },
+        { source: 'frame-prompt', target: 'coord-running' },
+      ],
+    );
+
+    expect(result.workingItems).toEqual([
+      {
+        kind: 'standaloneAgent',
+        nodeId: 'coord-running',
+        attentionStatus: 'running',
+        lastActivityAt: 1000,
+      },
+      {
+        kind: 'cluster',
+        cluster: {
+          id: 'topic:frame-issues',
+          anchorNodeId: 'frame-issues',
+          title: 'Issues',
+          nodeIds: ['agent-done-viewed'],
+          isInstruction: false,
+          attentionStatus: 'idle',
+          lastActivityAt: 900,
+        },
+      },
+    ]);
+    expect(result.idleStandaloneAgentIds).toEqual(['coord-idle']);
+    expect(result.instructionClusters).toEqual([
+      {
+        id: 'topic:frame-prompt',
+        anchorNodeId: 'frame-prompt',
+        title: 'prompt: issue tracking coordinator',
+        nodeIds: ['note-prompt'],
+        isInstruction: true,
+        attentionStatus: 'idle',
+        lastActivityAt: 0,
+      },
+    ]);
+  });
+});

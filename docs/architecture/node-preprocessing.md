@@ -11,7 +11,7 @@
 
 ## 1. Two concepts kept separate
 
-- **`CanvasNodeType`** ([shared](../../packages/shared/src/types/canvas/node.ts)) — the 11 node kinds (`note` / `text` / `web` / `pdf` / `office` / `image` / `video` / `audio` / `frame` / `sketch` / `question`).
+- **`CanvasNodeType`** ([shared](../../packages/shared/src/types/canvas/node.ts)) — the 14 node kinds (`note` / `text` / `web` / `pdf` / `office` / `image` / `video` / `audio` / `frame` / `spacePreview` / `sketch` / `question` / `fileReference` / `data`).
 - **`Capability`** — what a node participates in; each node's profile lists its capabilities and the dispatcher runs capabilities, not routes.
 
 A node is processed by asking "which capabilities are dirty for this change", not "is this an ingest or a label request".
@@ -132,7 +132,7 @@ Both live in [commit-trigger.ts](../../apps/server/src/modules/preprocessing/com
 - A `note` / `text` body in a content save. A page saves it as it is typed and says when the editor is left (below); deriving a title from every intermediate body renamed the file again and again. A body a command batch rewrites is selected: pages send no bodies in batches, so it is a finished write (an Agent's).
 - A title that ends up automatic (`labelSource: 'auto'`) in a content save: that is what preprocessing produced, saved back, not a new input. A Question's prompt saved the same way is an input: it starts the Question's naming.
 - A node an undo restored (`RESTORE_NODES`) or a delta replay put back (a reverted deletion), except `pdf` and `video`: their extracted text and cover exist only in the record the deletion removed, so they are derived again. Every other node comes back complete, and deriving anything for it could only replace what the undo restored.
-- Types whose pipeline does nothing (`sketch`, `spacePreview`, `fileReference`, `audio`).
+- Types whose pipeline does nothing (`sketch`, `data`, `spacePreview`, `fileReference`, `audio`).
 
 The write paths do not depend on preprocessing: they call whatever [commit-follow-up.ts](../../apps/server/src/modules/canvas/commit-follow-up.ts) has installed, after the write is announced. `app.ts` installs `preprocessAfterWrites`; a server assembled without it (most unit tests) commits writes and starts nothing.
 

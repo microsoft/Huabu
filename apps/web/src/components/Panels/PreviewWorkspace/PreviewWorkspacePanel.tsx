@@ -18,16 +18,22 @@ import { PreviewWorkspace } from './PreviewWorkspace';
 type PreviewWorkspacePanelProps = {
   onToggle?: () => void;
   isFullscreen?: boolean;
+  isStudio?: boolean;
   onToggleFullscreen?: () => void;
+  onSwitchToCanvas?: () => void;
+  onOpenTopics?: () => void;
 };
 
 export function PreviewWorkspacePanel({
   onToggle,
   isFullscreen = false,
+  isStudio = false,
   onToggleFullscreen,
+  onSwitchToCanvas,
+  onOpenTopics,
 }: PreviewWorkspacePanelProps) {
   useEffect(() => {
-    if (!isFullscreen || !onToggleFullscreen) return;
+    if (isStudio || !isFullscreen || !onToggleFullscreen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       const target = event.target;
@@ -45,14 +51,17 @@ export function PreviewWorkspacePanel({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isFullscreen, onToggleFullscreen]);
+  }, [isFullscreen, isStudio, onToggleFullscreen]);
 
   return (
     <div className="bg-surface h-full shadow-[-1px_0_0_var(--edge-default)]">
       <PreviewWorkspace
         onCollapse={onToggle}
         isFullscreen={isFullscreen}
+        isStudio={isStudio}
         onToggleFullscreen={onToggleFullscreen}
+        onSwitchToCanvas={onSwitchToCanvas}
+        onOpenTopics={onOpenTopics}
       />
     </div>
   );

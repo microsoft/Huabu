@@ -24,6 +24,7 @@ import {
   getElectronBridge,
   requireDesktopTabSuccess,
 } from '@/hooks/useElectron';
+import { resolvePreferredSpaceView } from '@/hooks/usePreferredSpacePath';
 import { useTextAutoSize } from '@/hooks/useTextAutoSize';
 import useCanvasStore from '@/store/canvasStore';
 import { useIdentityStore } from '@/store/identityStore';
@@ -33,6 +34,7 @@ import {
   FONT_FAMILY_CSS,
   getQuestionFontOpts,
 } from '@/utils/node/nodeFontConfig';
+import { buildSpacePath } from '@/utils/spaceRoute';
 
 import { SpaceAgentActivity } from './SpaceAgentActivity';
 import {
@@ -180,9 +182,15 @@ export const SpacePreviewNode = memo(
         const state = isChildEntry
           ? undefined
           : { returnToSpace: canvasId, workspaceId };
+        const preferredView = resolvePreferredSpaceView(data.targetCanvasId);
         if (openIn === 'current-tab' && tabs) {
           void tabs
-            .open({ canvasId: data.targetCanvasId, openIn, state })
+            .open({
+              canvasId: data.targetCanvasId,
+              ...(preferredView === 'studio' ? { spaceView: 'studio' } : {}),
+              openIn,
+              state,
+            })
             .then((result) => {
               if (!result.ok && result.cancelled) return;
               requireDesktopTabSuccess(result);
@@ -195,7 +203,7 @@ export const SpacePreviewNode = memo(
             });
           return;
         }
-        const path = `/canvas/${encodeURIComponent(data.targetCanvasId)}`;
+        const path = buildSpacePath(data.targetCanvasId, preferredView);
         if (isChildEntry) navigate(path);
         else navigate(path, { state });
       },

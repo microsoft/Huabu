@@ -4,7 +4,7 @@
 import { questionConversationTitle } from '@huabu/shared/conversation-title';
 
 import {
-  dedupeName,
+  dedupeDisplayLabel,
   normalizeForCompare,
   toSafeFilename,
 } from '../../utils/naming.js';
@@ -125,10 +125,7 @@ export const conversationTitleNodeStore = {
               : null;
           return toSafeFilename(label, id);
         });
-        const safeTitle = toSafeFilename(next.title, node.id);
-        const allocated = dedupeName(safeTitle, taken);
-        // Allocate by filename, but preserve the original display title.
-        next.title = `${next.title}${allocated.slice(safeTitle.length)}`;
+        next.title = dedupeDisplayLabel(next.title, node.id, taken);
       }
       const labelSource = next.source === 'user' ? 'user' : 'auto';
       if (

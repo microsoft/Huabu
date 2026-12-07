@@ -3,7 +3,10 @@
 
 import { Spline } from 'lucide-react';
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 
 import { QuestionStatusDot } from './QuestionStatusDot';
 import { getNodeIcon } from '../../../config/nodeIcons';
@@ -40,6 +43,7 @@ export function LayerNodeIcon({
           <QuestionStatusDot
             status={status}
             viewed={node.data.viewed as boolean | undefined}
+            awaitingApproval={questionNodeAwaitsApproval(node.data)}
             errorMessage={node.data.errorMessage as string | undefined}
           />
         </span>

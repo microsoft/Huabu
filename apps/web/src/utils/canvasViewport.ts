@@ -19,14 +19,12 @@ type NodeBounds = {
 type ViewportSize = { width: number; height: number };
 type VisibleArea = ViewportSize & { x: number; y: number };
 
-export function getCanvasViewportCenter({
+export function getMountedCanvasViewportCenter({
   rfInstance,
   canvasWrapper,
-  viewport,
 }: {
   rfInstance: ReactFlowInstance | null;
   canvasWrapper: HTMLElement | null;
-  viewport: Viewport | null;
 }): { x: number; y: number } | undefined {
   if (rfInstance && canvasWrapper) {
     const rect = canvasWrapper.getBoundingClientRect();
@@ -37,6 +35,20 @@ export function getCanvasViewportCenter({
         y: rect.top + area.y + area.height / 2,
       });
   }
+  return undefined;
+}
+
+export function getCanvasViewportCenter({
+  rfInstance,
+  canvasWrapper,
+  viewport,
+}: {
+  rfInstance: ReactFlowInstance | null;
+  canvasWrapper: HTMLElement | null;
+  viewport: Viewport | null;
+}): { x: number; y: number } | undefined {
+  const mounted = getMountedCanvasViewportCenter({ rfInstance, canvasWrapper });
+  if (mounted) return mounted;
   if (viewport && viewport.zoom > 0)
     return {
       x: (window.innerWidth / 2 - viewport.x) / viewport.zoom,

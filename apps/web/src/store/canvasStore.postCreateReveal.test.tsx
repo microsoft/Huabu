@@ -286,6 +286,36 @@ describe('automatic node placement and reveal', () => {
     expect(state().pendingRevealNodeIds).toEqual(['node-fullscreen']);
   });
 
+  it('does not overlap repeated Studio creations when Canvas is unmounted with a retained viewport', () => {
+    state()._setStateRaw({
+      rfInstance: null,
+      canvasWrapper: null,
+      nodes: [
+        {
+          id: 'node-existing-studio',
+          type: 'note',
+          position: { x: 100, y: 200 },
+          style: { width: 300, height: 150 },
+          data: {},
+        },
+      ],
+    });
+    state().addNode({
+      id: 'node-studio-first',
+      nodeType: 'note',
+      size: { width: 240, height: 120 },
+    });
+    state().addNode({
+      id: 'node-studio-second',
+      nodeType: 'note',
+      size: { width: 240, height: 120 },
+    });
+    const first = state().nodes.find((n) => n.id === 'node-studio-first');
+    const second = state().nodes.find((n) => n.id === 'node-studio-second');
+    expect(first?.position).toEqual({ x: 100 + 300 + 64, y: 200 });
+    expect(second?.position).toEqual({ x: 464 + 240 + 64, y: 200 });
+  });
+
   it('does not reveal existing nodes or failed creates', () => {
     state()._setStateRaw({
       nodes: [
