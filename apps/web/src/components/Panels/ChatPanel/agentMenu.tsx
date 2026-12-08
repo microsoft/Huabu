@@ -217,8 +217,13 @@ export function AgentMenuOptions({
                 label={profile.alias}
                 current={isCurrent}
                 disabled={busy}
-                // A long alias is cut to the row, so the row carries it whole.
-                title={isCurrent ? currentRowTitle : profile.alias}
+                // A long alias is cut to the row, so the row carries it whole,
+                // after the current-row note when it has one.
+                title={
+                  isCurrent && currentRowTitle
+                    ? `${profile.alias} — ${currentRowTitle}`
+                    : profile.alias
+                }
                 onClick={() => onSelect({ mode: currentMode, binding })}
               />
             );
