@@ -30,7 +30,8 @@ export function serveDeviceCredential(
   store: () => DeviceCredentialSlotStore,
   slot: string,
   requireEncryption: () => void,
-): void {
+): { retire(): void } {
+  let retired = false;
   worker.on('message', (message) => {
     if (!message || typeof message !== 'object') return;
     const request = message as {
@@ -46,6 +47,12 @@ export function serveDeviceCredential(
       return;
     let reply: { value?: string | null; error?: string };
     try {
+      // A retired worker can no longer reach the slot, so a write still in
+      // flight cannot restore a record that was just removed.
+      if (retired)
+        throw new Error(
+          'This worker no longer has access to the device credential.',
+        );
       requireEncryption();
       if (request.type === 'agentlet:credential-read') {
         reply = { value: store().get(slot) };
@@ -68,4 +75,9 @@ export function serveDeviceCredential(
       ...reply,
     });
   });
+  return {
+    retire() {
+      retired = true;
+    },
+  };
 }

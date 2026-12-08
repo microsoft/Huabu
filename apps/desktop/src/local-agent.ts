@@ -50,8 +50,21 @@ interface LocalAgentOptions {
     version: string;
   }>;
   readCredential(): LocalAgentCredential | null;
+  /** Save or clear what restarts the worker when Huabu starts. Clearing it
+   * stops automatic reconnection; it never removes the device's enrollment
+   * record, which still holds an interrupted renewal's key and operation. */
   saveCredential(credential: LocalAgentCredential | null): void;
-  requestCredential(): Promise<LocalAgentCredential>;
+  /**
+   * Credential for the next start. Unless `reenroll` is set, a device whose
+   * enrollment record survives starts from it, so an interrupted renewal can
+   * still be recovered; `reenroll` asks the Server for a new code.
+   */
+  requestCredential(options: {
+    reenroll: boolean;
+  }): Promise<LocalAgentCredential>;
+  /** Remove this device's enrollment record. Called only after the worker
+   * is verified stopped, and must stop answering its record requests first. */
+  forgetDevice(): void;
   start(credential: LocalAgentCredential): Promise<LocalAgentChild>;
   forceTerminate(child: LocalAgentChild): void;
   onState(state: LocalAgentState): void;
@@ -71,6 +84,8 @@ export class LocalAgentManager {
   private stopPromise: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private connectionRejected = false;
+  /** The Server refused the saved enrollment; the next connection enrolls. */
+  private reenroll = false;
 
   constructor(private readonly options: LocalAgentOptions) {}
 
@@ -118,6 +133,10 @@ export class LocalAgentManager {
         } finally {
           await this.stop();
         }
+        // Only once the worker is verified gone, so no late write can put
+        // the record back.
+        this.options.forgetDevice();
+        this.reenroll = false;
         this.publish({
           status: 'disabled',
           error: null,
@@ -132,8 +151,12 @@ export class LocalAgentManager {
           agentletId: undefined,
         });
         this.connectionRejected = false;
-        const credential = await this.options.requestCredential();
+        const credential = await this.options.requestCredential({
+          reenroll: this.reenroll,
+        });
         if (this.quitting) return this.getState();
+        if (credential.kind !== 'device' || credential.enrollmentCode)
+          this.reenroll = false;
         this.options.saveCredential(savedLocalAgentCredential(credential));
         this.credential = credential;
         this.publish({ enabled: true });
@@ -217,6 +240,7 @@ export class LocalAgentManager {
         this.publish({ status: 'reconnecting', error: null });
       } else if (event === 'agentlet:authorization-required') {
         this.connectionRejected = true;
+        this.reenroll = true;
         this.publish({
           status: 'authorization-required',
           error:

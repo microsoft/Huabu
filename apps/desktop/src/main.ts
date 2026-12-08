@@ -411,6 +411,8 @@ function registerLocalAgent(origin: string): void {
   };
   // The worker's key-bound enrollment record for this Server origin.
   const deviceSlot = `device:${key}`;
+  // Stops the current worker's access to that record.
+  let retireDevicePort: (() => void) | null = null;
   const manager = new LocalAgentManager({
     forceTerminate: (child) => {
       const pid = child.pid;
@@ -458,12 +460,15 @@ function registerLocalAgent(origin: string): void {
     },
     saveCredential: (credential) => {
       if (credential) requireEncryption();
+      // Only what restarts the worker; the enrollment record is separate.
       getSecrets().set(key, credential ? JSON.stringify(credential) : null);
-      // Disconnecting forgets this device's enrollment record too; the next
-      // connection enrolls again with the same device ID.
-      if (!credential) getSecrets().set(deviceSlot, null);
     },
-    requestCredential: async () => {
+    forgetDevice: () => {
+      retireDevicePort?.();
+      retireDevicePort = null;
+      getSecrets().set(deviceSlot, null);
+    },
+    requestCredential: async ({ reenroll }) => {
       requireEncryption();
       const runtime = await loadRuntime();
       const signedInFetch: typeof fetch = (input, init) =>
@@ -471,6 +476,17 @@ function registerLocalAgent(origin: string): void {
           input instanceof Request ? input.url : input.toString(),
           init,
         );
+      // A surviving record (for example after an interrupted renewal or a
+      // worker that stopped unexpectedly) resumes without a new code; the
+      // worker recovers its saved operation itself.
+      if (!reenroll && getSecrets().get(deviceSlot))
+        return {
+          kind: 'device',
+          maxAgents: await runtime.fetchDesktopAgentLimit(
+            origin,
+            signedInFetch,
+          ),
+        };
       // A Server that enrolls devices gets a key-bound credential for this
       // device's own ID; any other keeps the reusable credential.
       const enrollment = await runtime.fetchDesktopEnrollment(
@@ -542,8 +558,16 @@ function registerLocalAgent(origin: string): void {
           serviceName: 'Huabu Local Agents',
         },
       );
-      if (device)
-        serveDeviceCredential(child, getSecrets, deviceSlot, requireEncryption);
+      if (device) {
+        const port = serveDeviceCredential(
+          child,
+          getSecrets,
+          deviceSlot,
+          requireEncryption,
+        );
+        retireDevicePort = port.retire;
+        child.once('exit', () => port.retire());
+      }
       child.stdout?.resume();
       child.stderr?.resume();
       return child;

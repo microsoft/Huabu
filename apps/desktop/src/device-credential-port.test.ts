@@ -116,4 +116,31 @@ describe('desktop device credential slot', () => {
       worker.request({ type: 'agentlet:credential-write', id: 'w', value: 7 }),
     ).toMatchObject({ error: 'Invalid device credential record.' });
   });
+
+  it('refuses a write that arrives after the port was retired', () => {
+    const store = new DesktopSecureSecretStore(dir, codec);
+    const worker = new Worker();
+    const port = serveDeviceCredential(
+      worker,
+      () => store,
+      'device:abc',
+      () => {},
+    );
+    worker.request({
+      type: 'agentlet:credential-write',
+      id: 'w1',
+      value: 'record',
+    });
+    // Disconnect: retire first, then remove the record.
+    port.retire();
+    store.set('device:abc', null);
+    expect(
+      worker.request({
+        type: 'agentlet:credential-write',
+        id: 'w2',
+        value: 'late',
+      }),
+    ).toMatchObject({ id: 'w2', error: expect.stringContaining('no longer') });
+    expect(store.get('device:abc')).toBeNull();
+  });
 });

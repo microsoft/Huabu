@@ -31,7 +31,11 @@ function setup(saved: LocalAgentCredential | null = null) {
     })),
     readCredential: vi.fn(() => saved),
     saveCredential: vi.fn(),
-    requestCredential: vi.fn(async () => credential),
+    forgetDevice: vi.fn(),
+    requestCredential: vi.fn(
+      async (_options: { reenroll: boolean }) =>
+        credential as LocalAgentCredential,
+    ),
     start: vi.fn(async () => {
       const child = new Child();
       children.push(child);
@@ -301,6 +305,8 @@ describe('desktop local Agent lifecycle', () => {
     expect(manager.getState().error).toContain(
       'cleanup could not be confirmed',
     );
+    // The worker may have stopped mid-renewal: keep its record to recover.
+    expect(options.forgetDevice).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -394,6 +400,44 @@ describe('desktop local Agent lifecycle', () => {
     expect(options.start).toHaveBeenCalledWith({
       kind: 'device',
       maxAgents: 2,
+    });
+  });
+
+  it('keeps the enrollment record when the worker exits unexpectedly', async () => {
+    const { manager, options, children } = setup();
+    options.requestCredential.mockResolvedValueOnce({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    });
+    await manager.setEnabled(true);
+    children[0].emit('exit', 137);
+    expect(options.saveCredential).toHaveBeenLastCalledWith(null);
+    expect(options.forgetDevice).not.toHaveBeenCalled();
+  });
+
+  it('forgets the enrollment record only after Disconnect verified the worker stopped', async () => {
+    const { manager, options, children } = setup();
+    await manager.setEnabled(true);
+    const order: string[] = [];
+    children[0].once('exit', () => order.push('worker-exit'));
+    options.forgetDevice.mockImplementation(() => order.push('forget'));
+    await manager.setEnabled(false);
+    expect(order).toEqual(['worker-exit', 'forget']);
+  });
+
+  it('enrolls again only after the Server refused the saved enrollment', async () => {
+    const { manager, options, children } = setup();
+    await manager.setEnabled(true);
+    expect(options.requestCredential).toHaveBeenLastCalledWith({
+      reenroll: false,
+    });
+    children[0].emit('message', {
+      type: 'agentlet:authorization-required',
+    });
+    await manager.setEnabled(true);
+    expect(options.requestCredential).toHaveBeenLastCalledWith({
+      reenroll: true,
     });
   });
 });
