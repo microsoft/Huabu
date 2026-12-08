@@ -906,6 +906,13 @@ describe('ExternalAgentRuntimeSettings', () => {
       expect.stringContaining('settings.agentletPrepareDevice'),
       expect.stringContaining('settings.agentletCheckConnection'),
     ]);
+    // Nor does the intro advise restarting or copying a command.
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceNoCommandDescription',
+    );
+    expect(container.textContent).not.toContain(
+      'settings.reenrollDeviceDescription',
+    );
   });
 
   it('does not guess the command kind before the Server answers', async () => {

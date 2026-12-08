@@ -514,9 +514,11 @@ export function AgentConnectionSettings({
           ? t(
               desktopTarget
                 ? 'settings.reenrollDeviceDesktopDescription'
-                : enrollment
-                  ? 'settings.reenrollDeviceDescription'
-                  : 'settings.reconnectDeviceDescription',
+                : noCommand
+                  ? 'settings.reenrollDeviceNoCommandDescription'
+                  : enrollment
+                    ? 'settings.reenrollDeviceDescription'
+                    : 'settings.reconnectDeviceDescription',
               { device: device.displayName },
             )
           : t('settings.agentletHowToConnectDescription')}
