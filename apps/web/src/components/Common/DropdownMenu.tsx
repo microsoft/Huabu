@@ -541,7 +541,7 @@ export const DropdownMenuSubmenu: React.FC<DropdownMenuSubmenuProps> = ({
   });
 
   const hover = useHover(context, {
-    delay: { open: 100, close: 120 },
+    delay: { open: 100 },
     handleClose: safePolygon(),
   });
   const { getReferenceProps } = useInteractions([hover]);

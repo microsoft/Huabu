@@ -593,6 +593,13 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
     .locator(':scope > span')
     .first()
     .boundingBox();
+  const activityIconSvgBox = await activityBtn
+    .locator(':scope > span > svg')
+    .first()
+    .boundingBox();
+  const activityChevronSvgBox = await activityBtn
+    .locator('svg[data-disclosure-chevron]')
+    .boundingBox();
   const spaceCmdRow = fixture(page).getByText('Space commands', {
     exact: true,
   });
@@ -601,6 +608,10 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
     .locator('..')
     .locator(':scope > span')
     .first()
+    .boundingBox();
+  const spaceCmdSvgBox = await spaceCmdRow
+    .locator('..')
+    .locator('svg')
     .boundingBox();
   await expect(spaceCmdRow.locator('..').locator('svg')).toHaveCount(1);
 
@@ -632,8 +643,11 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
     !planBox ||
     !planHeaderTextBox ||
     !activityIconBox ||
+    !activityIconSvgBox ||
+    !activityChevronSvgBox ||
     !spaceCmdBox ||
     !spaceCmdIconBox ||
+    !spaceCmdSvgBox ||
     !activityTitleBox ||
     !mergedRowPillBox ||
     !thinkingTextBox ||
@@ -642,6 +656,13 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
   ) {
     throw new Error('Expected all chat activity geometry boxes to resolve');
   }
+
+  expect(Math.round(activityIconSvgBox.width)).toBe(12);
+  expect(Math.round(activityIconSvgBox.height)).toBe(12);
+  expect(Math.round(spaceCmdSvgBox.width)).toBe(12);
+  expect(Math.round(spaceCmdSvgBox.height)).toBe(12);
+  expect(Math.round(activityChevronSvgBox.width)).toBe(10);
+  expect(Math.round(activityChevronSvgBox.height)).toBe(10);
 
   // Outer 4px rail: PlanCard border, activity checkmark, and Space commands icon.
   expect(Math.abs(planBox.x - activityIconBox.x)).toBeLessThanOrEqual(1);

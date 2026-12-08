@@ -451,6 +451,12 @@ describe('DropdownMenu keyboard contract', () => {
 
   it('keeps an open submenu alive along a diagonal safe-polygon trajectory toward the floating panel', async () => {
     vi.useFakeTimers();
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(
+      1024,
+    );
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(
+      768,
+    );
     await mount(
       <DropdownMenu trigger={<Button data-testid="trigger">Actions</Button>}>
         <DropdownMenuSubmenu label="More">
@@ -491,61 +497,82 @@ describe('DropdownMenu keyboard contract', () => {
       await Promise.resolve();
     });
 
-    // Leave the submenu trigger diagonally across a sibling row toward the right-hand submenu panel
+    // Leave the submenu trigger diagonally across a sibling row toward the right-hand submenu panel,
+    // stepping across 150ms (>120ms legacy close delay) before entering the panel so polygon
+    // tracking — not a fixed timer — is what keeps the submenu open.
     await act(async () => {
       submenuWrapper.dispatchEvent(
         new MouseEvent('mouseleave', {
           bubbles: false,
-          clientX: 220,
+          clientX: 180,
           clientY: 132,
           relatedTarget: getElement('[data-testid="sibling"]'),
         }),
       );
     });
-    await act(async () => {
-      vi.advanceTimersByTime(25);
-      document.dispatchEvent(
-        new MouseEvent('mousemove', {
-          bubbles: true,
-          clientX: 235,
-          clientY: 145,
-        }),
-      );
-    });
-    // Mid-trajectory: past the 120ms old close timer if we add another step inside the safe polygon
-    await act(async () => {
-      vi.advanceTimersByTime(25);
-      document.dispatchEvent(
-        new MouseEvent('mousemove', {
-          bubbles: true,
-          clientX: 244,
-          clientY: 154,
-        }),
-      );
-    });
+    const diagonalSteps: Array<[number, number]> = [
+      [191, 144],
+      [202, 156],
+      [213, 168],
+      [224, 180],
+      [235, 192],
+      [245, 204],
+    ];
+    for (const [clientX, clientY] of diagonalSteps) {
+      await act(async () => {
+        vi.advanceTimersByTime(25);
+        document.dispatchEvent(
+          new MouseEvent('mousemove', {
+            bubbles: true,
+            clientX,
+            clientY,
+          }),
+        );
+      });
+    }
     expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
 
-    // Land inside the submenu panel and advance well past the 120ms close delay
+    // Land inside the submenu panel after 150ms of diagonal crossing and stay open
     await act(async () => {
       vi.advanceTimersByTime(25);
       menus[1].dispatchEvent(
         new MouseEvent('mouseenter', {
           bubbles: false,
-          clientX: 250,
-          clientY: 158,
+          clientX: 252,
+          clientY: 210,
         }),
       );
       menus[1].querySelector('[data-testid="child"]')?.dispatchEvent(
         new MouseEvent('mousemove', {
           bubbles: true,
           clientX: 265,
-          clientY: 160,
+          clientY: 212,
         }),
       );
       vi.advanceTimersByTime(200);
     });
 
     expect(document.querySelectorAll('[role="menu"]')).toHaveLength(2);
+
+    // Leaving away from the polygon closes promptly without waiting for a stale close timer
+    await act(async () => {
+      menus[1].dispatchEvent(
+        new MouseEvent('mouseleave', {
+          bubbles: false,
+          clientX: 252,
+          clientY: 96,
+        }),
+      );
+      document.dispatchEvent(
+        new MouseEvent('mousemove', {
+          bubbles: true,
+          clientX: 160,
+          clientY: 60,
+        }),
+      );
+    });
+
+    expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
   });
 
   it('enters a hovered submenu on click instead of toggling it closed', async () => {
