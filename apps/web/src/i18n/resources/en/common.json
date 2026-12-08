@@ -1577,6 +1577,7 @@
     "fragmentCopyFailed": "Could not copy the selected text. Please try again.",
     "fragmentCommentPlaceholder": "Add a comment…",
     "fragmentQuotedPassage": "Quoted passage",
+    "quotedImage": "Image",
     "quotedComments": "Quoted comments",
     "removeQuotedComment": "Remove quoted comment",
     "editQuotedComment": "Edit comment",

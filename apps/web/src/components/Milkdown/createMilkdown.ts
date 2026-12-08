@@ -288,6 +288,24 @@ export interface MilkdownTextRange {
   to: number;
 }
 
+/**
+ * The Markdown reference of an image node, `![caption](src)`, or null for any
+ * other node. A quoted passage carries its images this way so the Agent gets
+ * the artifact path where the image sits in the text.
+ */
+function imageReference(node: ProseNode): string | null {
+  if (node.type.name !== 'image' && node.type.name !== 'image-block') {
+    return null;
+  }
+  const src = String(node.attrs.src ?? '');
+  if (!src) return null;
+  const caption = String(node.attrs.alt ?? node.attrs.caption ?? '').replace(
+    /[[\]\n]/g,
+    ' ',
+  );
+  return `![${caption}](${src})`;
+}
+
 export interface MilkdownTextSelection {
   range: MilkdownTextRange;
   text: string;
@@ -2790,9 +2808,16 @@ export async function createMilkdown(
       let result: MilkdownTextSelection | null = null;
       crepe.editor.action((ctx) => {
         const { selection, doc } = ctx.get(editorViewCtx).state;
-        if (selection.empty || selection instanceof NodeSelection) return;
+        // A picked image is a quotable passage of its own; any other node
+        // selection (a table, a code block) is not.
+        if (
+          selection.empty ||
+          (selection instanceof NodeSelection &&
+            !imageReference(selection.node))
+        )
+          return;
         const leafText = (node: ProseNode) =>
-          node.type.name === 'hardbreak' ? '\n' : '';
+          node.type.name === 'hardbreak' ? '\n' : (imageReference(node) ?? '');
         const text = doc.textBetween(
           selection.from,
           selection.to,
