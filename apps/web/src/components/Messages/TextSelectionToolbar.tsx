@@ -88,6 +88,7 @@ export function TextSelectionToolbar({
               canvasId={canvasId}
               threadId={threadId}
               capture={() => quote}
+              highlightRoot={boundary}
               onDismiss={onDismiss}
               onEditingChange={(editing) => {
                 setEditingComment(editing);

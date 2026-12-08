@@ -22,18 +22,14 @@ const preview = vi.hoisted(() => ({
   select: undefined as
     | ((selection: MilkdownPreviewSelection | null) => void)
     | undefined,
-  deferUpdates: false as boolean | undefined,
 }));
 vi.mock('@/components/Milkdown', () => ({
   MilkdownPreview: ({
     onTextSelection,
-    deferUpdates,
   }: {
     onTextSelection?: typeof preview.select;
-    deferUpdates?: boolean;
   }) => {
     preview.select = onTextSelection;
-    preview.deferUpdates = deferUpdates;
     return <div>Answer</div>;
   },
 }));
@@ -263,17 +259,4 @@ it('cancels an unwritten comment without changing the draft', async () => {
   expect(
     selectThreadQuotedComments(useChatStore.getState(), 'thread')[0]?.quote,
   ).toBe('another passage');
-});
-
-it('holds streamed updates back while a comment is written, then releases them', async () => {
-  await render();
-  expect(preview.deferUpdates).toBe(false);
-  const comment = button('Comment on selection');
-  act(() => {
-    comment.dispatchEvent(new Event('pointerdown', { bubbles: true }));
-    comment.click();
-  });
-  expect(preview.deferUpdates).toBe(true);
-  confirmComment();
-  expect(preview.deferUpdates).toBe(false);
 });

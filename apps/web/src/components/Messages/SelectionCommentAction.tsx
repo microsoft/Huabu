@@ -44,12 +44,15 @@ export function SelectionCommentAction({
   canvasId,
   threadId,
   capture,
+  highlightRoot,
   onDismiss,
   onEditingChange,
 }: {
   canvasId: string;
   threadId?: string;
   capture: () => Omit<QuotedComment, 'comment'> | null;
+  /** The part of the page the passage lives in; found from the selection if absent. */
+  highlightRoot?: Element | null;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
@@ -60,6 +63,7 @@ export function SelectionCommentAction({
     position: { x: number; y: number };
     /** The selected passage, so it stays marked while the form is open. */
     range?: Range;
+    root?: Element | null;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -75,6 +79,7 @@ export function SelectionCommentAction({
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
         domRange: snapshot.range,
+        highlightRoot: snapshot.root,
       },
       onDismiss: dismiss,
     };
@@ -127,6 +132,7 @@ export function SelectionCommentAction({
         quote={snapshot.quote}
         position={snapshot.position}
         range={snapshot.range}
+        rangeRoot={snapshot.root}
         onDismiss={dismiss}
       />
     );
@@ -148,13 +154,21 @@ export function SelectionCommentAction({
         staged.current = false;
         // Taken now: focus moving into the form clears the page's selection.
         const selection = event.currentTarget.ownerDocument.getSelection();
+        const range =
+          selection && selection.rangeCount === 1 && !selection.isCollapsed
+            ? selection.getRangeAt(0).cloneRange()
+            : undefined;
+        const origin = range?.commonAncestorContainer;
         setSnapshot({
           quote,
           position: { x: rect.left, y: rect.bottom },
-          range:
-            selection && selection.rangeCount === 1 && !selection.isCollapsed
-              ? selection.getRangeAt(0).cloneRange()
-              : undefined,
+          range,
+          root:
+            highlightRoot ??
+            (origin instanceof Element
+              ? origin
+              : origin?.parentElement
+            )?.closest('.ProseMirror'),
         });
         onEditingChange(true);
       }}
@@ -177,12 +191,14 @@ export function DocumentCommentEditor({
   onDismiss,
   prepareQuote,
   range,
+  rangeRoot,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
   /** The selected passage, kept marked while the form is open. */
   range?: Range;
+  rangeRoot?: Element | null;
   onDismiss: () => void;
   /**
    * Finishes evidence that is costly to produce, such as uploaded visuals,
@@ -416,6 +432,7 @@ export function DocumentCommentEditor({
         contextAfter: quote.contextAfter,
         position,
         domRange: range,
+        highlightRoot: rangeRoot,
       }}
       onDismiss={onDismiss}
       onAdd={stage}

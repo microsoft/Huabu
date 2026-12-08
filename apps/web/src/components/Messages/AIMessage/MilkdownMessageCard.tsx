@@ -111,9 +111,6 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
     null,
   );
   const editingRef = useRef(false);
-  // While a comment is being written the passage's mark lives in a range
-  // over the rendered text, so streamed updates must not replace it.
-  const [commenting, setCommenting] = useState(false);
   const handleTextSelection = useCallback(
     (next: MilkdownPreviewSelection | null) => {
       if (!editingRef.current) setSelection(next);
@@ -122,7 +119,6 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
   );
   const dismissComment = useCallback(() => {
     editingRef.current = false;
-    setCommenting(false);
     setSelection(null);
   }, []);
   useEffect(() => {
@@ -145,7 +141,6 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
           enableComments && messageId ? handleTextSelection : undefined
         }
         enableBlockDrag={!canvasActionsDisabled}
-        deferUpdates={commenting}
         getTouchDragPayload={(markdown) => {
           const built =
             buildImageDragPayload(markdown, threadId, canvasId) ??
@@ -190,7 +185,6 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
           onDismiss={dismissComment}
           onBegin={() => {
             editingRef.current = true;
-            setCommenting(true);
           }}
         />
       ) : null}

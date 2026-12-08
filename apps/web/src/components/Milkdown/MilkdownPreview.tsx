@@ -71,13 +71,6 @@ export interface MilkdownPreviewProps {
   getTouchDragPayload?: GetTouchDragPayload;
   /** Reports only native text selections wholly inside this preview. */
   onTextSelection?: (selection: MilkdownPreviewSelection | null) => void;
-  /**
-   * Hold back document replacements while true, for example while a comment
-   * on a selected passage is being written. Replacing the document would
-   * detach the passage's range even after the native selection is gone. The
-   * latest markdown is applied once this turns false.
-   */
-  deferUpdates?: boolean;
 }
 
 export interface MilkdownPreviewSelection extends MilkdownTextSelection {
@@ -140,7 +133,6 @@ export function MilkdownPreview(
     linkActivation = 'plain',
     onLinkClick,
     onTextSelection,
-    deferUpdates = false,
   } = props;
   const resolvedAriaLabel = ariaLabel ?? t('editor.readOnlyContent');
   const touchMode = useEffectiveInputMode() !== 'mouse';
@@ -178,13 +170,10 @@ export function MilkdownPreview(
   onTextSelectionRef.current = onTextSelection;
   const reportsTextSelection = !!onTextSelection;
 
-  const deferUpdatesRef = useRef(deferUpdates);
-  deferUpdatesRef.current = deferUpdates;
-
   const syncPendingMarkdown = useCallback(() => {
     const instance = instanceRef.current;
     const pending = pendingMarkdownRef.current;
-    if (!instance || pending === null || deferUpdatesRef.current) return;
+    if (!instance || pending === null) return;
     pendingMarkdownRef.current = null;
     if (pending === lastSyncedRef.current) return;
     lastSyncedRef.current = pending;
@@ -417,10 +406,6 @@ export function MilkdownPreview(
     }
     syncPendingMarkdown();
   }, [markdown, reportsTextSelection, syncPendingMarkdown]);
-
-  useEffect(() => {
-    if (!deferUpdates) syncPendingMarkdown();
-  }, [deferUpdates, syncPendingMarkdown]);
 
   // The editor mounts asynchronously, so the mount path above applies the
   // initial name. Keep the live textbox in sync when the caller overrides
