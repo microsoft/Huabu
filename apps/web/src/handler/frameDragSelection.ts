@@ -25,7 +25,6 @@ export function getFrameDragRoots(nodes: Node[], draggedNodes: Node[]): Node[] {
       if (
         node?.type !== 'frame' ||
         node.draggable === false ||
-        node.data.locked ||
         !childIds?.length ||
         visiting.has(id)
       )

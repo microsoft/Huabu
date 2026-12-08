@@ -49,32 +49,26 @@ describe('Layers row presentation', () => {
     },
   );
 
-  it.each([false, true])(
-    'reveals row actions for keyboard focus (external: %s)',
-    (isExternal) => {
-      act(() =>
-        root.render(
-          <TreeRowItem
-            depth={0}
-            icon={<span />}
-            label="Note"
-            isExternal={isExternal}
-            onImport={vi.fn()}
-            onToggleLock={vi.fn()}
-          />,
-        ),
-      );
-      const action = container.querySelector('button');
-      expect(
-        action?.classList.contains(
-          'group-focus-within/sidebar-row:opacity-100',
-        ),
-      ).toBe(true);
-      expect(
-        action?.classList.contains('group-hover/sidebar-row:opacity-100'),
-      ).toBe(true);
-    },
-  );
+  it('reveals the add-to-canvas action of an external row for keyboard focus', () => {
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          isExternal
+          onImport={vi.fn()}
+        />,
+      ),
+    );
+    const action = container.querySelector('button');
+    expect(
+      action?.classList.contains('group-focus-within/sidebar-row:opacity-100'),
+    ).toBe(true);
+    expect(
+      action?.classList.contains('group-hover/sidebar-row:opacity-100'),
+    ).toBe(true);
+  });
 
   it.each([false, true])(
     'outlines only a collapsed Frame drop target (collapsed: %s)',
@@ -295,7 +289,6 @@ describe('Layers row presentation', () => {
             label="Frame"
             isCollapsible
             onToggleCollapse={vi.fn()}
-            onToggleLock={vi.fn()}
             dndListeners={{ onMouseDown: startDrag, onTouchStart: startDrag }}
           />,
         ),

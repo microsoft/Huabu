@@ -116,7 +116,6 @@ export const SpacePreviewNode = memo(
       targetStatus,
       snapshot,
       bubble,
-      locked: data.locked,
       targetCanvasId: data.targetCanvasId,
       worldId,
     });

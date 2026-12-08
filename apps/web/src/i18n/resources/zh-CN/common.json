@@ -161,9 +161,7 @@
     "apply": "应用",
     "clear": "清除",
     "expand": "展开",
-    "collapse": "折叠",
-    "lock": "锁定",
-    "unlock": "解锁"
+    "collapse": "折叠"
   },
   "moveSelection": {
     "spaces": "Space",
@@ -1925,8 +1923,6 @@
     "notesAndMore": "{{notes}}等另外 {{count}} 条"
   },
   "canvasGesture": {
-    "lockedGroup": "选中的节点里有锁定的，无法组合到框架中。",
-    "locked": "此处已锁定或位于锁定的框架内，未做任何更改。请解锁后重试。",
     "refused": "此操作无法在这里完成，未做任何更改。"
   },
   "canvasPresence": {

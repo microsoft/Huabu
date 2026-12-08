@@ -149,7 +149,6 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
             id="node"
             type="video"
             data={{ type: 'video', src: 'video.webm' }}
-            dragEnabled
             onDragActiveChange={mocks.active}
             {...props}
           />
@@ -515,39 +514,6 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     expect(handle().style.height).toBe('32px');
   });
 
-  it('uses the translated Agent Node label when dragging is disabled', async () => {
-    vi.useFakeTimers();
-    try {
-      render({
-        type: 'question',
-        data: { type: 'question', content: '' },
-        dragEnabled: false,
-      });
-      const indicator = container.querySelector('.text-fg-subtle svg')
-        ?.parentElement?.parentElement;
-      if (!indicator) throw new Error('Missing Agent Node type indicator');
-      await act(async () => {
-        indicator.dispatchEvent(new MouseEvent('mouseenter'));
-        await vi.advanceTimersByTimeAsync(200);
-      });
-      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-        'layers.filterLabels.question',
-      );
-      expect(container.querySelector('[data-node-drag-handle]')).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it.each(['video', 'pdf', 'web', 'image'] as const)(
-    'retains the plain %s indicator when dragging is not enabled',
-    (type) => {
-      render({ type, dragEnabled: false });
-      expect(container.querySelector('[data-node-drag-handle]')).toBeNull();
-      expect(container.querySelector('.text-fg-subtle svg')).not.toBeNull();
-    },
-  );
-
   it.each(['text', 'note'] as const)(
     'converts %s only through the overflow command',
     (type) => {
@@ -639,7 +605,7 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     },
   );
 
-  it.each(['pointercancel', 'lostpointercapture', 'Escape', 'blur', 'disable'])(
+  it.each(['pointercancel', 'lostpointercapture', 'Escape', 'blur'])(
     'suppresses conversion after %s in pending and locked gestures',
     (reason) => {
       for (const locked of [false, true]) {
@@ -655,8 +621,6 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
           );
         else if (reason === 'blur')
           act(() => window.dispatchEvent(new Event('blur')));
-        else if (reason === 'disable')
-          render({ type: 'text', dragEnabled: false });
         else pointer(button, reason);
         const click = new MouseEvent('click', {
           bubbles: true,
@@ -672,10 +636,9 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     },
   );
 
-  it.each(['locked', 'draggable', 'selection', 'interactivity'])(
+  it.each(['draggable', 'selection', 'interactivity'])(
     'respects the shared hook %s eligibility gate',
     (gate) => {
-      if (gate === 'locked') mocks.canvas.nodes[0].data.locked = true;
       if (gate === 'draggable') mocks.canvas.nodes[0].draggable = false;
       if (gate === 'selection')
         mocks.canvas.nodes.push({
@@ -784,17 +747,5 @@ describe('NodeFloatingToolbar type-icon drag surface', () => {
     expect(
       container.querySelector('[aria-label="toolbar.more"]'),
     ).not.toBeNull();
-  });
-
-  it('cancels an in-flight drag when the existing gate disables the control', () => {
-    render();
-    const button = handle();
-    pointer(button, 'pointerdown');
-    pointer(button, 'pointermove', 20);
-    render({ dragEnabled: false });
-    expect(container.querySelector('[data-node-drag-handle]')).toBeNull();
-    expect(mocks.canvas.cancelActiveNodeDrag).toHaveBeenCalledOnce();
-    expect(mocks.active).toHaveBeenLastCalledWith(false);
-    expect(button.releasePointerCapture).toHaveBeenCalledWith(1);
   });
 });

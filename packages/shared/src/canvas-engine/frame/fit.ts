@@ -26,7 +26,7 @@ export function computeFrameFit(
   options: FitFrameOptions = {},
 ): FrameFitResult | null {
   const frame = nodes.find((node) => node.id === frameId);
-  if (frame?.type !== 'frame' || frame.data?.locked) return null;
+  if (frame?.type !== 'frame') return null;
 
   const fit = computeContainerFit(nodes, frameId, options);
   if (!fit) return null;
@@ -40,7 +40,7 @@ export function fitFrameToChildren(
   options: FitFrameOptions = {},
 ): NestableNode[] {
   const frame = nodes.find((node) => node.id === frameId);
-  if (frame?.type !== 'frame' || frame.data?.locked) return nodes;
+  if (frame?.type !== 'frame') return nodes;
 
   const layoutMode = (frame.data as { layoutMode?: FrameLayoutMode })
     ?.layoutMode;

@@ -126,7 +126,6 @@ export {
   type SiblingReorderAdmission,
   type SiblingReorderTarget,
   admitSiblingReorder,
-  hasUnlockedAncestry,
 } from './siblingOrder.js';
 export {
   diffCanvasState,

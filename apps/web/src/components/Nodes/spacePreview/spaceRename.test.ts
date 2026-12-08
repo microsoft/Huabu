@@ -271,17 +271,15 @@ describe('resolveSpaceRenameAccess', () => {
     targetStatus: 'ready' as const,
     snapshot: undefined,
     bubble: false,
-    locked: false,
     targetCanvasId: 'a',
     worldId: 'world',
   };
 
-  it('needs a ready target that is neither locked nor the World', () => {
+  it('needs a ready target that is not the World', () => {
     expect(resolveSpaceRenameAccess(base)).toBe(true);
     expect(resolveSpaceRenameAccess({ ...base, targetStatus: 'loading' })).toBe(
       false,
     );
-    expect(resolveSpaceRenameAccess({ ...base, locked: true })).toBe(false);
     expect(resolveSpaceRenameAccess({ ...base, targetCanvasId: 'world' })).toBe(
       false,
     );

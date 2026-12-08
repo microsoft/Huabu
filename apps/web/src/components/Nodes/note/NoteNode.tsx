@@ -404,7 +404,7 @@ export const NoteNode = memo(
     // Another page editing this note also opts it out: a block appended
     // here would be saved against a body that page is about to replace.
     const editedElsewhere = useEditLockHolder(id) !== null;
-    const isLocked = !!data.locked || !canWrite || editedElsewhere;
+    const isReadOnly = !canWrite || editedElsewhere;
     // We use a small counter to track dragenter / dragleave events so
     // hovering between child elements doesn't flicker the highlight.
     const dragCounterRef = useRef(0);
@@ -421,16 +421,16 @@ export const NoteNode = memo(
 
     const handleNoteDragEnter = useCallback(
       (e: React.DragEvent) => {
-        if (isLocked) return;
+        if (isReadOnly) return;
         if (!canReadHuabuPayload(e.dataTransfer)) return;
         dragCounterRef.current += 1;
         if (dragCounterRef.current === 1) setIsDropTarget(true);
       },
-      [isLocked],
+      [isReadOnly],
     );
     const handleNoteDragOver = useCallback(
       (e: React.DragEvent) => {
-        if (isLocked) return;
+        if (isReadOnly) return;
         if (!canReadHuabuPayload(e.dataTransfer)) return;
         e.preventDefault();
         // Prevent the canvas-level `onDragOver` from also marking this
@@ -448,16 +448,16 @@ export const NoteNode = memo(
         e.dataTransfer.dropEffect =
           canMove && !isCopyModifier ? 'move' : 'copy';
       },
-      [isLocked],
+      [isReadOnly],
     );
     const handleNoteDragLeave = useCallback(
       (e: React.DragEvent) => {
-        if (isLocked) return;
+        if (isReadOnly) return;
         if (!canReadHuabuPayload(e.dataTransfer)) return;
         dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
         if (dragCounterRef.current === 0) setIsDropTarget(false);
       },
-      [isLocked],
+      [isReadOnly],
     );
     const resetDragState = useCallback(() => {
       dragCounterRef.current = 0;
@@ -465,7 +465,7 @@ export const NoteNode = memo(
     }, []);
     const handleNoteDrop = useCallback(
       (e: React.DragEvent) => {
-        if (isLocked || !selectCanWriteCanvas(useCanvasStore.getState()))
+        if (isReadOnly || !selectCanWriteCanvas(useCanvasStore.getState()))
           return;
         if (!canReadHuabuPayload(e.dataTransfer)) return;
         const payload = getHuabuPayload(e.dataTransfer);
@@ -531,7 +531,7 @@ export const NoteNode = memo(
         canvasId,
         data.content,
         id,
-        isLocked,
+        isReadOnly,
         moveNoteBlockIntoNote,
         resetDragState,
         updateNodeData,

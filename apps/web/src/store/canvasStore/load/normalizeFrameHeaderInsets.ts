@@ -12,8 +12,7 @@ import type { Node } from '@xyflow/react';
 /**
  * Expands legacy Hug Frame shells upward when their persisted geometry lacks
  * the responsive title region. Child absolute positions and the Frame's
- * bottom edge remain unchanged; Manual and locked Frames retain authored
- * geometry.
+ * bottom edge remain unchanged; Manual Frames retain authored geometry.
  */
 export function normalizeFrameHeaderInsets(nodes: Node[]): Node[] {
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -34,12 +33,7 @@ export function normalizeFrameHeaderInsets(nodes: Node[]): Node[] {
   };
 
   const frameIds = nodes
-    .filter(
-      (node) =>
-        node.type === 'frame' &&
-        !node.data?.locked &&
-        getFrameSizing(node) === 'hug',
-    )
+    .filter((node) => node.type === 'frame' && getFrameSizing(node) === 'hug')
     .sort((left, right) => depthOf(right) - depthOf(left))
     .map((node) => node.id);
 

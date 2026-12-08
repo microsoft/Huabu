@@ -153,14 +153,6 @@ const restoreNodes: CommandDefinition<Cmd> = {
           return noop(state, 'invalid-parent');
         if (seen.has(parentId)) return noop(state, 'cycle');
         seen.add(parentId);
-        // A node comes back under a lock only as the non-draggable member
-        // it was when it left.
-        if (
-          parent.data?.locked === true &&
-          !existing.has(node.id) &&
-          node.draggable !== false
-        )
-          return noop(state, 'invalid-parent');
         parentId = parent.parentId;
       }
     }

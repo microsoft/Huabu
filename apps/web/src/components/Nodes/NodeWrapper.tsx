@@ -668,7 +668,6 @@ export const NodeWrapper = memo(
     const showResizer =
       selected &&
       resizable &&
-      !data.locked &&
       selectedCount === 1 &&
       !isCollapsedToMark &&
       !isDragging &&
@@ -728,7 +727,6 @@ export const NodeWrapper = memo(
       (state) => state.structuredDropPreview?.nodeId === id,
     );
     const [toolbarGestureActive, setToolbarGestureActive] = useState(false);
-    const toolbarDragEnabled = !data.locked;
 
     return (
       <>
@@ -760,7 +758,6 @@ export const NodeWrapper = memo(
               toolbar={toolbar}
               actions={actions}
               overflow={overflow}
-              dragEnabled={toolbarDragEnabled}
               dragActive={toolbarGestureActive}
               onDragActiveChange={setToolbarGestureActive}
             />

@@ -145,6 +145,7 @@ import { measureMissingAutoHeights } from './canvasStore/height/measureMissingAu
 import { normalizeFrameHeaderInsets } from './canvasStore/load/normalizeFrameHeaderInsets';
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
+import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
 import { warmupNodeHeights } from './canvasStore/load/warmupNodeHeights';
 import { paintOrderMiddleware } from './canvasStore/paintOrderFunnel';
 import {
@@ -876,7 +877,6 @@ type RFState = {
     height: number;
   }) => void;
   unframe: (frameId: string) => void;
-  toggleNodeLock: (nodeId: string) => void;
   /** Convert a `text` node to a `note` node or vice-versa (preserves content; undoable). */
   convertNodeType: (nodeId: string, to: 'text' | 'note') => void;
 
@@ -3896,7 +3896,7 @@ const useCanvasStore = create<RFState>()(
           ? editResults.find((edit) => !edit.applied)
           : undefined;
         if (refusedEdit) {
-          const hint = refusedGestureHint(commands, refusedEdit, state.nodes);
+          const hint = refusedGestureHint(refusedEdit);
           if (hint) showRefusedGestureHint(hint);
           // What a drag moved tick by tick belongs to the refused gesture:
           // the nodes go back to where the drag began and no move is sent.
@@ -4624,10 +4624,14 @@ const useCanvasStore = create<RFState>()(
           state.nodes ?? [],
           state.edges ?? [],
         );
+        // The node lock is retired: forget what it left on a Space saved
+        // before, in memory only, like the retired topology above.
         const loadedNodes = normalizeNodeHeights(
-          normalizeTreeOrder(
-            reconcileQuestionStatus(topology.nodes) as NestableNode[],
-          ) as Node[],
+          stripLegacyNodeLocks(
+            normalizeTreeOrder(
+              reconcileQuestionStatus(topology.nodes) as NestableNode[],
+            ) as Node[],
+          ),
         );
         const loadedEdges = topology.edges;
         // Prefer this client's persistent UI state; fall back to whatever the
@@ -6456,10 +6460,6 @@ const useCanvasStore = create<RFState>()(
 
     unframe: (frameId) => {
       get().dispatchUiIntent({ type: 'DISSOLVE_FRAME', frameId });
-    },
-
-    toggleNodeLock: (nodeId) => {
-      get().dispatchUiIntent({ type: 'TOGGLE_NODE_LOCK', nodeId });
     },
 
     convertNodeType: (nodeId, to) => {

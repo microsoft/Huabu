@@ -143,10 +143,6 @@ const COMMAND_SHAPES = {
     type: z.literal('SET_NODE_SELECTION'),
     nodeIds: ids,
   }),
-  SET_NODE_LOCKED: z.looseObject({
-    type: z.literal('SET_NODE_LOCKED'),
-    items: z.array(z.looseObject({ nodeId: id, locked: z.boolean() })),
-  }),
   APPLY_MEASURED_HEIGHT: z.looseObject({
     type: z.literal('APPLY_MEASURED_HEIGHT'),
     items: z.array(

@@ -164,14 +164,12 @@ export function resolveSpaceRenameAccess({
   targetStatus,
   snapshot,
   bubble,
-  locked,
   targetCanvasId,
   worldId,
 }: {
   targetStatus: 'loading' | 'ready' | 'missing' | 'error';
   snapshot: SpaceCardSnapshot | undefined;
   bubble: boolean;
-  locked: boolean | undefined;
   targetCanvasId: string;
   worldId: string | null;
 }): boolean {
@@ -179,18 +177,12 @@ export function resolveSpaceRenameAccess({
     snapshot?.status === 'ready'
       ? (snapshot.access?.manage ?? !bubble)
       : !bubble;
-  return (
-    targetStatus === 'ready' &&
-    canManage &&
-    !locked &&
-    targetCanvasId !== worldId
-  );
+  return targetStatus === 'ready' && canManage && targetCanvasId !== worldId;
 }
 
 /** Rename permission for list rows that do not render the Space card. */
 export function useSpaceRenameAccess(
   targetCanvasId: string,
-  locked: boolean | undefined,
   enabled: boolean,
 ): boolean {
   const target = useSpaceShortcutTarget(enabled ? targetCanvasId : '');
@@ -207,7 +199,6 @@ export function useSpaceRenameAccess(
     targetStatus: snapshot?.status === 'missing' ? 'missing' : target.status,
     snapshot,
     bubble,
-    locked,
     targetCanvasId,
     worldId,
   });

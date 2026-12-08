@@ -82,8 +82,10 @@ vi.mock('@/components/Common/Loading', () => ({ Loading: () => null }));
 vi.mock(
   '@/components/Panels/Canvas/FloatingToolbars/NodeFloatingToolbar.tsx',
   () => ({
-    NodeFloatingToolbar: ({ dragEnabled }: { dragEnabled: boolean }) => (
-      <div data-toolbar>{dragEnabled && <div data-node-drag-handle />}</div>
+    NodeFloatingToolbar: () => (
+      <div data-toolbar>
+        <div data-node-drag-handle />
+      </div>
     ),
   }),
 );
@@ -256,7 +258,7 @@ describe('NodeWrapper radius contract', () => {
   );
 
   it.each(['video', 'pdf', 'web'] as const)(
-    'retains %s toolbar mount gates and rejects locked dragging',
+    'retains %s toolbar mount gates',
     (type) => {
       const props = { type, selected: true };
       const absent = (
@@ -267,8 +269,6 @@ describe('NodeWrapper radius contract', () => {
       };
       mocks.canvas.nodes = [{ id: 'node', selected: true }];
       absent({ selected: false });
-      absent({ data: { type, src: 'source', locked: true } });
-      expect(container.querySelector('[data-toolbar]')).not.toBeNull();
       mocks.suppressed = true;
       absent();
       mocks.suppressed = false;

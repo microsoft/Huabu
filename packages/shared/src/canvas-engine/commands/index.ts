@@ -26,7 +26,6 @@ import restoreNodes from './restoreNodes.js';
 import setEdgeStyle from './setEdgeStyle.js';
 import setFrameLayout from './setFrameLayout.js';
 import setNodeGeometry from './setNodeGeometry.js';
-import setNodeLocked from './setNodeLocked.js';
 import setNodeParent from './setNodeParent.js';
 import setNodeSelection from './setNodeSelection.js';
 
@@ -58,7 +57,6 @@ export const HANDLERS: HandlerMap = {
   APPLY_MEASURED_HEIGHT: applyMeasuredHeight.handler,
   APPLY_MEASURED_SIZE: applyMeasuredSize.handler,
   REORDER_NODES: reorderNodes.handler,
-  SET_NODE_LOCKED: setNodeLocked.handler,
   CONNECT_NODES: connectNodes.handler,
   DISCONNECT_EDGES: disconnectEdges.handler,
   SET_EDGE_STYLE: setEdgeStyle.handler,
@@ -85,7 +83,6 @@ export const COMMAND_META: Record<CanvasCommandType, CommandMeta> = {
   APPLY_MEASURED_HEIGHT: applyMeasuredHeight.meta,
   APPLY_MEASURED_SIZE: applyMeasuredSize.meta,
   REORDER_NODES: reorderNodes.meta,
-  SET_NODE_LOCKED: setNodeLocked.meta,
   CONNECT_NODES: connectNodes.meta,
   DISCONNECT_EDGES: disconnectEdges.meta,
   SET_EDGE_STYLE: setEdgeStyle.meta,

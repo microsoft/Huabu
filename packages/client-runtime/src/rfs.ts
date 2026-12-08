@@ -222,7 +222,6 @@ function downloadMetadata(response: Response) {
   const type = response.headers.get(RFS_HEADERS.nodeType);
   const label = response.headers.get(RFS_HEADERS.nodeLabel);
   const src = response.headers.get(RFS_HEADERS.src);
-  const locked = response.headers.get(RFS_HEADERS.locked);
   const edges = response.headers.get(RFS_HEADERS.edges);
   const basis = response.headers.get(RFS_HEADERS.basis);
   const node =
@@ -232,7 +231,6 @@ function downloadMetadata(response: Response) {
           type,
           ...(label === null ? {} : { label: decodeURIComponent(label) }),
           ...(src === null ? {} : { src }),
-          ...(locked === null ? {} : { locked: locked === 'true' }),
           ...(edges === null ? {} : { edges: JSON.parse(edges) as unknown }),
         }
       : undefined;

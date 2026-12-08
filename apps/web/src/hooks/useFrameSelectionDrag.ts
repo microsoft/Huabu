@@ -61,7 +61,6 @@ export function useFrameSelectionDrag({
           const selected = nodes.filter(
             (node) =>
               node.selected &&
-              !node.data.locked &&
               node.draggable !== false &&
               (event.pointerType !== 'touch' || node.type !== 'sketch'),
           );

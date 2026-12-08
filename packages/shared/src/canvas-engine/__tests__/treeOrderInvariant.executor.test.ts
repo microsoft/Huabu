@@ -168,29 +168,6 @@ describe('executeCanvasCommands: tree-order invariant', () => {
       expect(output.writeResult.snapshotNeeded).toBe(false);
     });
 
-    it('rechecks locks on source ancestors and destination ancestors', () => {
-      const nodes = [
-        frame('outer'),
-        frame('inner', 'outer'),
-        child('a', 'inner'),
-        child('b', 'inner'),
-        node('root'),
-      ];
-      nodes[0] = { ...nodes[0], data: { ...nodes[0].data, locked: true } };
-      for (const command of [
-        { type: 'REORDER_NODES', nodeIds: ['a'], to: 'top' },
-        { type: 'SET_NODE_PARENT', nodeIds: ['a'], parentId: null },
-        { type: 'SET_NODE_PARENT', nodeIds: ['root'], parentId: 'inner' },
-      ]) {
-        const result = executeCanvasCommands(
-          { commands: [command as CanvasCommand] },
-          { nodes, edges: [], canvasId: 'c1' },
-        );
-        expect(result.commandResults[0].applied).toBe(false);
-        expect(result.writeResult.nodes).toBe(nodes);
-      }
-    });
-
     it('does not record an unchanged reorder', () => {
       const nodes = [node('node-a'), node('node-b')];
       const output = executeCanvasCommands(
