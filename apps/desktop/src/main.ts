@@ -63,6 +63,7 @@ import {
   DesktopTabs,
   registerDesktopTabsIpc,
 } from './desktop-tabs.js';
+import { serveDeviceCredential } from './device-credential-port.js';
 import { manageDownloads, type DownloadHost } from './downloads.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
 import { applyApplicationMenu, registerMenuIpc } from './mac-menu.js';
@@ -395,6 +396,21 @@ function registerLocalAgent(origin: string): void {
       );
     }
   };
+  const readDevice = async () => {
+    const runtime = await loadRuntime();
+    const artifacts = runtime.resolveRuntimeArtifacts({
+      repoRoot: IS_DEV ? join(__dirname, '../../..') : undefined,
+      bundleDir,
+    });
+    if (!artifacts.daemonEntry) {
+      throw new Error(
+        'The bundled Agent runtime is missing. Rebuild or reinstall Huabu.',
+      );
+    }
+    return runtime.readDesktopDeviceInfo(artifacts.daemonEntry);
+  };
+  // The worker's key-bound enrollment record for this Server origin.
+  const deviceSlot = `device:${key}`;
   const manager = new LocalAgentManager({
     forceTerminate: (child) => {
       const pid = child.pid;
@@ -404,23 +420,24 @@ function registerLocalAgent(origin: string): void {
         );
       process.kill(pid, 'SIGKILL');
     },
-    readDevice: async () => {
-      const runtime = await loadRuntime();
-      const artifacts = runtime.resolveRuntimeArtifacts({
-        repoRoot: IS_DEV ? join(__dirname, '../../..') : undefined,
-        bundleDir,
-      });
-      if (!artifacts.daemonEntry) {
-        throw new Error(
-          'The bundled Agent runtime is missing. Rebuild or reinstall Huabu.',
-        );
-      }
-      return runtime.readDesktopDeviceInfo(artifacts.daemonEntry);
-    },
+    readDevice,
     readCredential: () => {
       const stored = getSecrets().get(key);
       if (!stored) return null;
       const value: unknown = JSON.parse(stored);
+      if (
+        value &&
+        typeof value === 'object' &&
+        'kind' in value &&
+        value.kind === 'device' &&
+        'maxAgents' in value &&
+        typeof value.maxAgents === 'number' &&
+        Number.isSafeInteger(value.maxAgents) &&
+        value.maxAgents >= 1
+      ) {
+        requireEncryption();
+        return { kind: 'device', maxAgents: value.maxAgents };
+      }
       if (
         !value ||
         typeof value !== 'object' ||
@@ -442,17 +459,34 @@ function registerLocalAgent(origin: string): void {
     saveCredential: (credential) => {
       if (credential) requireEncryption();
       getSecrets().set(key, credential ? JSON.stringify(credential) : null);
+      // Disconnecting forgets this device's enrollment record too; the next
+      // connection enrolls again with the same device ID.
+      if (!credential) getSecrets().set(deviceSlot, null);
     },
     requestCredential: async () => {
       requireEncryption();
       const runtime = await loadRuntime();
+      const signedInFetch: typeof fetch = (input, init) =>
+        session.defaultSession.fetch(
+          input instanceof Request ? input.url : input.toString(),
+          init,
+        );
+      // A Server that enrolls devices gets a key-bound credential for this
+      // device's own ID; any other keeps the reusable credential.
+      const enrollment = await runtime.fetchDesktopEnrollment(
+        origin,
+        (await readDevice()).agentletId,
+        signedInFetch,
+      );
+      if (enrollment)
+        return {
+          kind: 'device',
+          maxAgents: enrollment.maxAgents,
+          enrollmentCode: enrollment.code,
+        };
       const [token, maxAgents] = await runtime.fetchDesktopAgentCredential(
         origin,
-        (input, init) =>
-          session.defaultSession.fetch(
-            input instanceof Request ? input.url : input.toString(),
-            init,
-          ),
+        signedInFetch,
       );
       return { token, maxAgents };
     },
@@ -475,6 +509,7 @@ function registerLocalAgent(origin: string): void {
       const url = new URL('/api/acp/agent', origin);
       const insecure = url.protocol === 'http:';
       url.protocol = insecure ? 'ws:' : 'wss:';
+      const device = credential.kind === 'device';
       const child = utilityProcess.fork(
         artifacts.daemonEntry,
         [
@@ -483,17 +518,32 @@ function registerLocalAgent(origin: string): void {
           url.href,
           '--max-agents',
           String(credential.maxAgents),
+          ...(device
+            ? [
+                '--enrollment-url',
+                new URL('/api/agentlet', origin).href,
+                '--credential-store',
+                'parent-process',
+              ]
+            : []),
           ...(insecure ? ['--allow-insecure'] : []),
           ...Object.entries(runtime.buildHuabuBootstrapEnv(artifacts)).flatMap(
             ([name, value]) => ['--env-inject', `${name}=${value}`],
           ),
         ],
         {
-          env: runtime.buildDaemonChildEnv(process.env, credential.token),
+          env: device
+            ? runtime.buildEnrolledDaemonChildEnv(
+                process.env,
+                credential.enrollmentCode,
+              )
+            : runtime.buildDaemonChildEnv(process.env, credential.token),
           stdio: 'pipe',
           serviceName: 'Huabu Local Agents',
         },
       );
+      if (device)
+        serveDeviceCredential(child, getSecrets, deviceSlot, requireEncryption);
       child.stdout?.resume();
       child.stderr?.resume();
       return child;

@@ -359,4 +359,41 @@ describe('desktop local Agent lifecycle', () => {
     expect(options.start).toHaveBeenCalledTimes(2);
     await manager.shutdown();
   });
+
+  it('saves an enrolled device without its one-time code and restarts without it', async () => {
+    const { manager, options, children } = setup();
+    options.requestCredential.mockResolvedValueOnce({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    } as never);
+    await manager.setEnabled(true);
+    expect(options.saveCredential).toHaveBeenCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+    });
+    expect(options.start).toHaveBeenLastCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    });
+    children[0].emit('message', {
+      type: 'agentlet:credential-store-unavailable',
+      message: 'Operating-system credential encryption is required.',
+    });
+    expect(manager.getState()).toMatchObject({
+      status: 'error',
+      error: 'Operating-system credential encryption is required.',
+    });
+  });
+
+  it('restores an enrolled device from its saved record', async () => {
+    const { manager, options } = setup({ kind: 'device', maxAgents: 2 });
+    await manager.restore();
+    expect(options.requestCredential).not.toHaveBeenCalled();
+    expect(options.start).toHaveBeenCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+    });
+  });
 });

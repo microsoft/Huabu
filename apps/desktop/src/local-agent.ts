@@ -16,9 +16,24 @@ export interface LocalAgentState {
   error: string | null;
 }
 
-export interface LocalAgentCredential {
-  token: string;
-  maxAgents: number;
+/**
+ * How the local Agent worker authenticates.
+ * - `token`: the reusable credential from the Server, kept in `safeStorage`.
+ * - `device`: this device's key-bound enrollment, whose record the worker
+ *   keeps in its own `safeStorage` slot. `enrollmentCode` is present only
+ *   right after the Server issued it and is never saved.
+ */
+export type LocalAgentCredential =
+  | { kind?: 'token'; token: string; maxAgents: number }
+  | { kind: 'device'; maxAgents: number; enrollmentCode?: string };
+
+/** The part of a credential that may be saved for automatic reconnection. */
+export function savedLocalAgentCredential(
+  credential: LocalAgentCredential,
+): LocalAgentCredential {
+  return credential.kind === 'device'
+    ? { kind: 'device', maxAgents: credential.maxAgents }
+    : credential;
 }
 
 export interface LocalAgentChild {
@@ -119,7 +134,7 @@ export class LocalAgentManager {
         this.connectionRejected = false;
         const credential = await this.options.requestCredential();
         if (this.quitting) return this.getState();
-        this.options.saveCredential(credential);
+        this.options.saveCredential(savedLocalAgentCredential(credential));
         this.credential = credential;
         this.publish({ enabled: true });
         await this.run();
@@ -155,6 +170,10 @@ export class LocalAgentManager {
       return;
     this.publish({ status: 'connecting', error: null });
     const child = await this.options.start(this.credential);
+    // A one-time code is consumed by this start; a later start uses the
+    // device's saved enrollment.
+    if (this.credential.kind === 'device')
+      this.credential = savedLocalAgentCredential(this.credential);
     this.child = child;
     let cleanupConfirmed = false;
     child.on('message', (message) => {
@@ -202,6 +221,15 @@ export class LocalAgentManager {
           status: 'authorization-required',
           error:
             'Device authorization was rejected. Reconnect to authorize this device again.',
+        });
+      } else if (event === 'agentlet:credential-store-unavailable') {
+        this.connectionRejected = true;
+        this.publish({
+          status: 'error',
+          error:
+            'message' in message && typeof message.message === 'string'
+              ? message.message
+              : 'The device credential store is unavailable.',
         });
       } else if (event === 'agentlet:rejected') {
         this.connectionRejected = true;
