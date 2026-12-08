@@ -4,7 +4,7 @@ import {
   generateKeyPairSync,
   verify,
 } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -484,21 +484,46 @@ describe('session credential preparation', () => {
 });
 
 describe('pre-dial session credential', () => {
-  /** A small ACP agent: answers initialize and session/new, optionally
-   * exiting right after it has a session. */
-  function fakeAgent(exitAfterSession = false): string {
+  /** A small ACP agent: answers initialize and session/new. After it has a
+   * session it can emit command-list updates at the given delays, start an
+   * ordinary helper in its own process group (writing the helper's PID to
+   * `helperPidFile`), and exit after `exitAfterSessionMs`. */
+  function fakeAgent(
+    behaviour: {
+      commandsAtMs?: number[];
+      helperPidFile?: string;
+      exitAfterSessionMs?: number;
+    } = {},
+  ): string {
     const script = join(home, `agent-${Math.random().toString(36).slice(2)}.cjs`);
     writeFileSync(
       script,
-      `const rl = require('node:readline').createInterface({ input: process.stdin });
+      `const behaviour = ${JSON.stringify(behaviour)};
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n');
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.id === undefined) return;
   const result = msg.method === 'initialize'
     ? { protocolVersion: 1, agentCapabilities: {} }
     : msg.method === 'session/new' ? { sessionId: 'acp-session' } : {};
-  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n');
-  if (msg.method === 'session/new' && ${exitAfterSession}) setTimeout(() => process.exit(0), 500);
+  send({ jsonrpc: '2.0', id: msg.id, result });
+  if (msg.method !== 'session/new') return;
+  (behaviour.commandsAtMs ?? []).forEach((ms, i) =>
+    setTimeout(() => send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'acp-session',
+        update: { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'cmd-' + i }] },
+      },
+    }), ms));
+  if (behaviour.helperPidFile) {
+    const helper = require('node:child_process').spawn('sleep', ['30'], { stdio: 'ignore' });
+    require('node:fs').writeFileSync(behaviour.helperPidFile, String(helper.pid));
+  }
+  if (behaviour.exitAfterSessionMs !== undefined)
+    setTimeout(() => process.exit(0), behaviour.exitAfterSessionMs);
 });
 rl.on('close', () => process.exit(0));
 setTimeout(() => process.exit(0), 10000);
@@ -551,7 +576,11 @@ setTimeout(() => process.exit(0), 10000);
       timeout: 5000,
     });
     expect(start).toHaveBeenCalledOnce();
-    const agent = start.mock.contexts[0] as unknown as { running: boolean };
+    const agent = start.mock.contexts[0] as unknown as {
+      running: boolean;
+      write(message: unknown): boolean;
+      listenerCount(event: string): number;
+    };
     const sessionSockets = () =>
       sockets.filter((s) => new URL(s.url).searchParams.get('role') === 'session');
     expect(sessionSockets()).toHaveLength(0);
@@ -594,11 +623,14 @@ setTimeout(() => process.exit(0), 10000);
     expect(
       sockets.flatMap((s) => s.sent).some((m) => JSON.parse(m).id === 7),
     ).toBe(false);
+    // The temporary output buffer and exit observer are detached.
+    await vi.waitFor(() => expect(agent.listenerCount('message')).toBe(0));
+    expect(agent.listenerCount('exit')).toBe(0);
   });
 
   it('answers on the same control when the agent exits while renewing before the dial', async () => {
     const { agent, release, sessionSockets } = await spawnWithHeldRenewal(
-      fakeAgent(true),
+      fakeAgent({ exitAfterSessionMs: 500 }),
     );
     await vi.waitFor(() => expect(agent.running).toBe(false), { timeout: 5000 });
     release(access('renewed', 900_000));
@@ -609,6 +641,65 @@ setTimeout(() => process.exit(0), 10000);
       ).toBe('The agent exited before its session connected.'),
     );
     expect(sessionSockets()).toHaveLength(0);
+  });
+
+  it('keeps the agent output from the renewal wait and replays it once, in order', { timeout: 15_000 }, async () => {
+    // cmd-0 arrives while the renewal before dialing is held (after the
+    // bootstrap's own 300 ms collection window); cmd-1 after the session's
+    // relay is live.
+    const { release, sessionSockets } = await spawnWithHeldRenewal(
+      fakeAgent({ commandsAtMs: [800, 3500] }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    release(access('renewed', 900_000));
+    await vi.waitFor(() => expect(sessionSockets()).toHaveLength(1));
+    const session = sessionSockets()[0]!;
+    session.readyState = 1;
+    session.emit('open');
+    const deliver = (message: unknown) =>
+      session.emit('message', Buffer.from(JSON.stringify(message)), false);
+    deliver({ jsonrpc: '2.0', method: 'agentlet/challenge', params: { nonce: 'n' } });
+    await vi.waitFor(() =>
+      expect(session.sent.some((m) => JSON.parse(m).method === 'agent/hello')).toBe(true),
+    );
+    deliver({ jsonrpc: '2.0', id: 1, result: {} });
+    const commands = () =>
+      session.sent
+        .map((m) => JSON.parse(m))
+        .filter((m) => m.method === 'session/update')
+        .map((m) => m.params.update.availableCommands[0].name);
+    await vi.waitFor(() => expect(commands()).toEqual(['cmd-0', 'cmd-1']), {
+      timeout: 5000,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(commands()).toEqual(['cmd-0', 'cmd-1']);
+  });
+
+  it('does not promote an agent whose own process exited while a helper keeps its group alive', { timeout: 15_000 }, async () => {
+    const helperPidFile = join(home, 'helper.pid');
+    const { agent, release, sessionSockets } = await spawnWithHeldRenewal(
+      fakeAgent({ helperPidFile, exitAfterSessionMs: 700 }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    const helperPid = Number(readFileSync(helperPidFile, 'utf8'));
+    // The boundary: the direct agent is gone, its process group is not.
+    expect(agent.write({ jsonrpc: '2.0', method: 'ping' })).toBe(false);
+    expect(agent.running).toBe(true);
+    expect(() => process.kill(helperPid, 0)).not.toThrow();
+    release(access('renewed', 900_000));
+    await vi.waitFor(() =>
+      expect(
+        sockets[0]!.sent.map((m) => JSON.parse(m)).find((m) => m.id === 7)?.error
+          ?.message,
+      ).toBe('The agent exited before its session connected.'),
+    );
+    expect(sockets[0]!.sent.map((m) => JSON.parse(m)).some((m) => m.id === 7 && m.result)).toBe(false);
+    expect(sessionSockets()).toHaveLength(0);
+    // The whole group is cleaned and the temporary observers are detached.
+    await vi.waitFor(() => expect(agent.running).toBe(false), { timeout: 8000 });
+    expect(() => process.kill(helperPid, 0)).toThrow();
+    expect(agent.listenerCount('message')).toBe(0);
+    expect(agent.listenerCount('exit')).toBe(0);
   });
 });
 

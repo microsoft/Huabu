@@ -873,6 +873,9 @@ export class Agentlet {
       inheritEnv: false,
     });
     this.startingAgents.add(agent);
+    // Detaches what watches the agent between bootstrap and its session;
+    // set only while the agent is still a reservation.
+    let releasePreSession: (() => void) | undefined;
     try {
       agent.on('error', (err) => {
         this.logger.error('agent_error', { command, message: err.message });
@@ -910,55 +913,10 @@ export class Agentlet {
           });
         return;
       }
-      if (
-        this.controlWs !== spawnSocket ||
-        this.shutdownInProgress ||
-        this.serverRestartInProgress
-      ) {
-        this.logger.warn('spawn_cancelled', {
-          message: 'Server disconnected during agent bootstrap.',
-        });
-        return;
-      }
-
-      // Bootstrap may have used up the access prepared before it. Renew, if
-      // needed, now: the session socket's hello clock has not started yet.
-      // The agent is still a reservation, so any failure below frees it.
-      if (this.credentials) {
-        try {
-          sessionAccess = await this.credentials.access();
-        } catch (error) {
-          if (this.controlWs === spawnSocket)
-            this.sendDaemonResponse(requestId, undefined, {
-              code: -32000,
-              message: `Device credential unavailable: ${error instanceof Error ? error.message : String(error)}`,
-            });
-          return;
-        }
-        if (
-          this.controlWs !== spawnSocket ||
-          this.shutdownInProgress ||
-          this.serverRestartInProgress
-        ) {
-          this.logger.warn('spawn_cancelled', {
-            message:
-              'Server disconnected while renewing the device credential.',
-          });
-          return;
-        }
-        if (!agent.running) {
-          this.sendDaemonResponse(requestId, undefined, {
-            code: -32000,
-            message: 'The agent exited before its session connected.',
-          });
-          return;
-        }
-      }
-
-      const sessionId = bootstrap.sessionId;
 
       // Buffer agent messages emitted between bootstrap completing and the
-      // relay attaching. Agents (e.g. Copilot) push `available_commands_update`
+      // relay attaching, including while the session's device credential is
+      // prepared below. Agents (e.g. Copilot) push `available_commands_update`
       // as a `session/update` notification immediately after `session/new`
       // returns; without this buffer that notification lands in a window with
       // no 'message' listener and is silently dropped, so the host never learns
@@ -999,6 +957,68 @@ export class Agentlet {
         agent.removeListener('message', bufferEarlyMessage);
       };
       agent.on('message', bufferEarlyMessage);
+      // The agent's own process may exit while the session is prepared
+      // below; `running` covers its whole process group (for cleanup), so the
+      // direct exit is observed here. If the agent is never handed to a
+      // session, `releasePreSession` detaches both listeners and the
+      // reservation's cleanup stops the whole group.
+      let exitedBeforeSession = false;
+      const noteExitBeforeSession = () => {
+        exitedBeforeSession = true;
+      };
+      agent.once('exit', noteExitBeforeSession);
+      releasePreSession = () => {
+        detachEarlyBuffer();
+        agent.removeListener('exit', noteExitBeforeSession);
+      };
+
+      if (
+        this.controlWs !== spawnSocket ||
+        this.shutdownInProgress ||
+        this.serverRestartInProgress
+      ) {
+        this.logger.warn('spawn_cancelled', {
+          message: 'Server disconnected during agent bootstrap.',
+        });
+        return;
+      }
+
+      // Bootstrap may have used up the access prepared before it. Renew, if
+      // needed, now: the session socket's hello clock has not started yet.
+      // The agent is still a reservation, so any failure below frees it.
+      if (this.credentials) {
+        try {
+          sessionAccess = await this.credentials.access();
+        } catch (error) {
+          if (this.controlWs === spawnSocket)
+            this.sendDaemonResponse(requestId, undefined, {
+              code: -32000,
+              message: `Device credential unavailable: ${error instanceof Error ? error.message : String(error)}`,
+            });
+          return;
+        }
+        if (
+          this.controlWs !== spawnSocket ||
+          this.shutdownInProgress ||
+          this.serverRestartInProgress
+        ) {
+          this.logger.warn('spawn_cancelled', {
+            message:
+              'Server disconnected while renewing the device credential.',
+          });
+          return;
+        }
+      }
+      if (exitedBeforeSession) {
+        this.sendDaemonResponse(requestId, undefined, {
+          code: -32000,
+          message: 'The agent exited before its session connected.',
+        });
+        return;
+      }
+
+      const sessionId = bootstrap.sessionId;
+
 
       const managed: ManagedAgent = {
         sessionId,
@@ -1016,6 +1036,10 @@ export class Agentlet {
         transportLost: false,
       };
 
+      // The managed session's exit handling takes over; its buffered output
+      // is flushed by the relay.
+      agent.removeListener('exit', noteExitBeforeSession);
+      releasePreSession = undefined;
       agent.on('exit', async (code, signal) => {
         this.logger.info('agent_exited', { sessionId, code, signal });
         const wasStopping = managed.status === 'stopping';
@@ -1211,6 +1235,7 @@ export class Agentlet {
         });
     } finally {
       if (this.startingAgents.has(agent)) {
+        releasePreSession?.();
         try {
           await this.stopStartingAgent(agent);
         } catch (error) {
