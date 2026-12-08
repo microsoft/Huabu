@@ -41,6 +41,7 @@ import {
   quotedCommentVisuals,
   renderQuotedComments,
 } from './quoted-comments.js';
+import { quotedImageParts } from './quoted-images.js';
 import { regionOverlayParts } from './region-overlay.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { renderSelectedNodesSection } from './selected-nodes.js';
@@ -362,6 +363,7 @@ export async function renderTurn(
     // names them.
     parts.push(
       ...(await regionOverlayParts(env.user.quotedComments, canvasId)),
+      ...(await quotedImageParts(env.user.quotedComments, canvasId)),
       ...(await buildAttachmentParts(
         quotedCommentVisuals(env.user.quotedComments),
         canvasId,

@@ -19,7 +19,7 @@
  * Consumers stay declarative: pass `icon`, `title`, optional `trailing`
  * (extra controls rendered after the chevron), and `children` for the
  * expanded body. Body styling is configurable via `bodyClassName` so
- * the few cards that want a left rule / different indent can opt in
+ * cards that need custom indentation or scroll containers can opt in
  * without forking the shell.
  */
 
@@ -31,8 +31,8 @@ import { Button } from '../Common/Button';
 export const ASSISTANT_ROW_CLASS_NAME =
   'text-fg-muted relative py-0.5 pr-4 pl-5 text-xs';
 
-export const ASSISTANT_DISCLOSURE_BUTTON_CLASS_NAME =
-  'focus-visible:outline-info min-w-0 flex-1 justify-start rounded-sm p-0 text-left font-normal enabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-6';
+const ASSISTANT_DISCLOSURE_BUTTON_CLASS_NAME =
+  'focus-visible:outline-info min-w-0 flex-1 justify-start rounded-sm p-0 text-left font-normal enabled:hover:bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 pointer-coarse:min-h-6 [&_svg]:h-3 [&_svg]:w-3 [&_svg[data-disclosure-chevron]]:h-2.5 [&_svg[data-disclosure-chevron]]:w-2.5';
 
 interface AssistantDisclosureProps {
   /**
@@ -75,7 +75,7 @@ interface AssistantDisclosureProps {
    * should fold once the tool completes.
    */
   collapseSignal?: boolean;
-  /** Extra classes for the body wrapper (e.g. left rule, indent). */
+  /** Extra classes for the body wrapper (e.g. indentation or scroll limits). */
   bodyClassName?: string;
 }
 
@@ -122,6 +122,7 @@ export function AssistantDisclosure({
   const chevron = expandable ? (
     <ChevronRight
       size={10}
+      data-disclosure-chevron=""
       className={`text-fg-muted shrink-0 transition-transform ${
         !isCollapsed ? 'rotate-90' : ''
       }`}

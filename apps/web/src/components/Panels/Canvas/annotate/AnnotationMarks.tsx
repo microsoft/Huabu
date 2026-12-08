@@ -3,10 +3,16 @@
 
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
+import {
+  parseArtifactRef,
+  splitMarkdownArtifactImages,
+  type ImageRegion,
+} from '@huabu/shared';
+
 import { cn } from '@/components/Common/cn';
 
 import { noteBlockElements, noteBlockText } from './annotationCapture';
-import { findQuotedBlocks } from './annotationGeometry';
+import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
 import {
   useAnnotationHighlight,
   useAnnotationMarks,
@@ -94,9 +100,14 @@ export function ImageAnnotationMarks({
 }
 
 interface NoteMarkBox {
+  /** Unique among the boxes: one mark can cover several pictures and text. */
+  id: string;
   mark: AnnotationMark;
   top: number;
   height: number;
+  /** Set on a mark over a picture; a text mark spans the document's width. */
+  left?: number;
+  width?: number;
 }
 
 /**
@@ -136,17 +147,76 @@ export function NoteAnnotationMarks({
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
       const texts = blocks.map(noteBlockText);
+      const pictures = [
+        ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
+      ];
+      // A picture in the document, found by its artifact key, with the part of
+      // it a mark covers, in the host's own pixels.
+      const pictureBox = (
+        src: string,
+        region: ImageRegion = { x: 0, y: 0, width: 1, height: 1 },
+      ) => {
+        const keyOf = (value: string | null) =>
+          (value === null ? null : parseArtifactRef(value)?.key) ?? value;
+        const picture = pictures.find(
+          (image) => keyOf(image.getAttribute('src')) === keyOf(src),
+        );
+        if (!picture) return null;
+        const rect = picture.getBoundingClientRect();
+        const painted = containedImageBox(
+          {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+          },
+          { width: picture.naturalWidth, height: picture.naturalHeight },
+        );
+        if (!painted) return null;
+        const width = painted.right - painted.left;
+        const height = painted.bottom - painted.top;
+        return {
+          left: (painted.left + region.x * width - hostRect.left) / zoom,
+          top: (painted.top + region.y * height - hostRect.top) / zoom,
+          width: (region.width * width) / zoom,
+          height: (region.height * height) / zoom,
+        };
+      };
+      const withoutPictures = (markdown: string) =>
+        splitMarkdownArtifactImages(markdown)
+          .map((segment) => ('image' in segment ? '' : segment.text))
+          .join('');
       setBoxes(
         marks.flatMap((mark) => {
-          const run = findQuotedBlocks(texts, mark.quote, {
-            before: mark.contextBefore,
-            after: mark.contextAfter,
+          if (mark.src !== undefined) {
+            // A comment on a picture in the document: its region of the
+            // painted bitmap, or the whole picture.
+            const box = pictureBox(mark.src, mark.region);
+            return box ? [{ id: mark.key, mark, ...box }] : [];
+          }
+          // A quotation can carry pictures in place of, or among, its text:
+          // the pictures are marked whole and the text is matched to blocks.
+          const pictureRefs = splitMarkdownArtifactImages(mark.quote).flatMap(
+            (segment) => ('image' in segment ? [segment.image] : []),
+          );
+          const found = pictureRefs.flatMap((src, index) => {
+            const box = pictureBox(src);
+            return box ? [{ id: `${mark.key}:${index}`, mark, ...box }] : [];
           });
-          if (!run) return [];
+          const quote =
+            pictureRefs.length > 0 ? withoutPictures(mark.quote) : mark.quote;
+          if (pictureRefs.length > 0 && !quote.trim()) return found;
+          const run = findQuotedBlocks(texts, quote, {
+            before: withoutPictures(mark.contextBefore),
+            after: withoutPictures(mark.contextAfter),
+          });
+          if (!run) return found;
           const top = blocks[run.start].getBoundingClientRect().top;
           const bottom = blocks[run.end].getBoundingClientRect().bottom;
           return [
+            ...found,
             {
+              id: mark.key,
               mark,
               top: (top - hostRect.top) / zoom,
               height: (bottom - top) / zoom,
@@ -193,18 +263,35 @@ export function NoteAnnotationMarks({
       data-canvas-grounding-exclude=""
       className="pointer-events-none absolute inset-0"
     >
-      {boxes.map(({ mark, top, height }) => (
-        <div
-          key={mark.key}
-          data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
-          data-annotation-highlighted={mark.key === highlighted || undefined}
-          className={cn(
-            'absolute right-1 left-1 rounded-xs transition-colors',
-            mark.key === highlighted ? 'bg-info/30' : 'bg-canvas-overlay-drop',
-          )}
-          style={{ top, height }}
-        />
-      ))}
+      {boxes.map(({ id, mark, top, height, left, width }) =>
+        left === undefined ? (
+          <div
+            key={id}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            className={cn(
+              'absolute right-1 left-1 rounded-xs transition-colors',
+              mark.key === highlighted
+                ? 'bg-info/30'
+                : 'bg-canvas-overlay-drop',
+            )}
+            style={{ top, height }}
+          />
+        ) : (
+          <div
+            key={id}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            className={cn(
+              'border-info absolute rounded-xs border-2 transition-colors',
+              mark.key === highlighted
+                ? 'bg-info/30'
+                : 'bg-canvas-overlay-subtle',
+            )}
+            style={{ top, height, left, width }}
+          />
+        ),
+      )}
     </div>
   );
 }

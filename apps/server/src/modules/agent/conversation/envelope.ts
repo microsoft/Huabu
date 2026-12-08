@@ -26,6 +26,7 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { isInkOcrConfigured, recognizeInk } from './ink-ocr.js';
+import { quotedImages } from './prompt/quoted-images.js';
 import { InkVisualPreparationError } from './prompt/required-ink-visuals.js';
 import { getSkill } from '../../../prompt/index.js';
 import { getNodeNeighbourhood } from '../../canvas/node-neighbourhood.js';
@@ -69,6 +70,7 @@ export function envelopeHasImage(envelope: ChatEnvelope): boolean {
     (envelope.user.quotedComments ?? []).some(
       (comment) => comment.source?.kind === 'image',
     ) ||
+    quotedImages(envelope.user.quotedComments).images.length > 0 ||
     envelope.focus.groundingVisual !== undefined ||
     envelope.focus.selection.imageAttachments.length > 0 ||
     envelope.focus.selection.snapshotAttachments.length > 0

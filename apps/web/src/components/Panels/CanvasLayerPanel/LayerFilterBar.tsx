@@ -153,13 +153,13 @@ export const LayerFilterBar = ({
                     : t('layers.filterBy', { label })
                 }
                 className={clsx(
-                  'h-6 w-6 shrink-0 p-1!',
+                  'h-6 w-6 shrink-0 p-1! [&_svg]:h-3.5 [&_svg]:w-3.5',
                   isSelected ? 'bg-info-bg!' : 'text-fg-subtle',
                 )}
                 aria-pressed={isSelected}
                 data-layer-filter-key={key}
               >
-                <Icon size={14} className="h-3.5! w-3.5!" />
+                <Icon size={14} />
               </Button>
             );
           })}
@@ -174,7 +174,7 @@ export const LayerFilterBar = ({
                 size="sm"
                 tooltipWrapperClassName="flex"
                 className={clsx(
-                  'h-6 w-6 shrink-0 p-1!',
+                  'h-6 w-6 shrink-0 p-1! [&_svg]:h-3.5 [&_svg]:w-3.5',
                   activeOverflowCount > 0 ? 'bg-info-bg!' : 'text-fg-subtle',
                 )}
                 title={
@@ -185,7 +185,7 @@ export const LayerFilterBar = ({
                     : t('layers.moreFilters')
                 }
               >
-                <MoreHorizontal size={14} className="h-3.5! w-3.5!" />
+                <MoreHorizontal size={14} />
               </Button>
             }
           >
@@ -201,10 +201,7 @@ export const LayerFilterBar = ({
                   icon={
                     <Icon
                       size={14}
-                      className={clsx(
-                        'h-3.5! w-3.5!',
-                        isSelected ? 'text-info-fg' : 'text-fg-subtle',
-                      )}
+                      className={isSelected ? 'text-info-fg' : 'text-fg-subtle'}
                     />
                   }
                   trailing={
@@ -234,9 +231,9 @@ export const LayerFilterBar = ({
             size="sm"
             onClick={onToggleAllFrames}
             title={collapseAllTitle}
-            className="text-fg-subtle p-1!"
+            className="text-fg-subtle p-1! [&_svg]:h-3.5 [&_svg]:w-3.5"
           >
-            <CollapseAllIcon size={14} className="h-3.5! w-3.5!" />
+            <CollapseAllIcon size={14} />
           </Button>
         </div>
       )}

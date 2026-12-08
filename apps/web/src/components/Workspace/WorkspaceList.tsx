@@ -275,7 +275,7 @@ function RenamableWorkspaceRow({
   }
 
   return (
-    <div className="flex items-center gap-1">
+    <div className="group/workspace-row flex items-center gap-1">
       {children}
       {workspace.canManage && (
         <Button
@@ -284,7 +284,10 @@ function RenamableWorkspaceRow({
           iconOnly
           size="sm"
           // A finger-sized target where rows are (dialog, phone sheet).
-          className={density === 'comfortable' ? 'size-10' : 'size-8'}
+          className={cn(
+            density === 'comfortable' ? 'size-10' : 'size-8',
+            'opacity-0 transition-opacity group-focus-within/workspace-row:opacity-100 group-hover/workspace-row:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
           onClick={() => setDraft(workspace.name)}
           disabled={disabled}
           title={t('workspace.rename')}
@@ -387,7 +390,7 @@ export const WorkspaceList = forwardRef<HTMLDivElement, WorkspaceListProps>(
                     height,
                     'has-[input:focus-visible]:ring-info border has-[input:focus-visible]:ring-2',
                     workspace.workspaceId === selectedId
-                      ? 'border-info bg-info-bg/60'
+                      ? 'border-info bg-info-bg'
                       : 'hover:bg-hover border-transparent',
                     disabled && 'cursor-not-allowed opacity-50',
                   )}
@@ -413,7 +416,7 @@ export const WorkspaceList = forwardRef<HTMLDivElement, WorkspaceListProps>(
                     ROW_CLASS,
                     height,
                     'focus-visible:ring-info enabled:hover:bg-hover focus-visible:ring-2 focus-visible:outline-none',
-                    workspace.active && 'bg-hover/60',
+                    workspace.active && 'bg-hover',
                   )}
                 >
                   <WorkspaceRowFace workspace={workspace} density={density} />

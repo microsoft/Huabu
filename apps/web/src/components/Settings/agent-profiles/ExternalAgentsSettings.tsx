@@ -302,7 +302,7 @@ export function ExternalAgentsSettings({
               : t('settings.agentUnavailable')
           }
         >
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 opacity-0 transition-opacity group-focus-within/profile:opacity-100 group-hover/profile:opacity-100 [@media(hover:none)]:opacity-100">
             <Button
               variant="ghost"
               size="field"
