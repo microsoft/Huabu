@@ -343,6 +343,65 @@ it('recovers one code and refresh operation across lost responses and a fresh se
   }
 });
 
+it('recovers the exact rotation response after months offline and renews with the recovered successor', async () => {
+  const d = await enroll('offline-retry');
+  const op = randomUUID();
+  const firstRotation = await refreshRequest(d, op);
+  // Give only this first rotation a historical timestamp before the server
+  // signs the access token, so the exact original pair can be checked later.
+  await sql.query(`
+    CREATE FUNCTION huabu_identity.date_test_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW.issued_at := NEW.issued_at - interval '90 days'; RETURN NEW; END $$;
+    CREATE TRIGGER date_test_rotation BEFORE UPDATE OF issued_at ON huabu_identity.agentlet_enrollments
+    FOR EACH ROW WHEN (OLD.agentlet_id='offline-retry' AND OLD.operation_id IS NULL)
+    EXECUTE FUNCTION huabu_identity.date_test_rotation();
+  `);
+  const original = await store
+    .refresh(firstRotation)
+    .finally(() =>
+      sql.query('DROP FUNCTION huabu_identity.date_test_rotation() CASCADE'),
+    );
+  expect(Date.parse(original.expiresAt)).toBeLessThan(Date.now());
+  const stale = await refreshRequest(d, op);
+  await sql.query(
+    "UPDATE huabu_identity.agentlet_refresh_challenges SET expires_at=now()-interval '1 second' WHERE nonce=$1",
+    [stale.nonce],
+  );
+  await store.pruneExpired();
+  await expect(store.refresh(stale)).rejects.toThrow();
+  const recovered = await store.refresh(await refreshRequest(d, op));
+  expect(recovered).toEqual(original);
+  await expect(
+    connect({ ...d, tokens: recovered }, 'agentlet'),
+  ).rejects.toThrow();
+  const renewed = await store.refresh(
+    await refreshRequest(d, randomUUID(), recovered.refreshToken),
+  );
+  expect(renewed.refreshToken).not.toBe(recovered.refreshToken);
+  const socket = await connect({ ...d, tokens: renewed }, 'agentlet');
+  // A subsequent rotation has now superseded even this exact operation.
+  await expect(store.refresh(await refreshRequest(d, op))).rejects.toThrow();
+  await vi.waitFor(() => expect(socket.readyState).toBe(3));
+});
+
+it('prunes the initial code receipt after sixty seconds', async () => {
+  const id = 'expired-receipt';
+  const { code } = await store.issueCode('alice', id);
+  const body = redemption(id, code, keyPair());
+  const initial = await store.redeem(body);
+  await sql.query(
+    "UPDATE huabu_identity.agentlet_enrollments SET issued_at=now()-interval '61 seconds' WHERE id=$1",
+    [initial.enrollmentId],
+  );
+  await store.pruneExpired();
+  const { rows } = await sql.query(
+    'SELECT sealed_successor FROM huabu_identity.agentlet_enrollments WHERE id=$1',
+    [initial.enrollmentId],
+  );
+  expect(rows).toEqual([{ sealed_successor: null }]);
+  await expect(store.redeem(body)).rejects.toThrow();
+});
+
 it('requires a challenge for the correct enrollment and a matching predecessor operation', async () => {
   const d = await enroll('op-bound'),
     sibling = await enroll('op-sibling');
@@ -369,6 +428,14 @@ it('requires a challenge for the correct enrollment and a matching predecessor o
       ),
     }),
   ).rejects.toThrow();
+  expect(await store.active(d.tokens.enrollmentId)).toBeDefined();
+  // A database previously pruned by the time-limited implementation can
+  // still identify an exact operation even if it cannot recover its response.
+  await sql.query(
+    'UPDATE huabu_identity.agentlet_enrollments SET sealed_successor=NULL WHERE id=$1',
+    [d.tokens.enrollmentId],
+  );
+  await expect(store.refresh(await refreshRequest(d, op))).rejects.toThrow();
   expect(await store.active(d.tokens.enrollmentId)).toBeDefined();
   await expect(
     store.refresh(await refreshRequest(d, wrongOp)),
@@ -534,7 +601,7 @@ it.each(['agentlet', 'session'] as const)(
   },
 );
 
-it('closes both roles for replacement and proven out-of-grace reuse while preserving sibling sockets', async () => {
+it('closes both roles for replacement and proven reuse while preserving sibling sockets', async () => {
   const first = await enroll('replace-me'),
     sibling = await enroll('stay-connected');
   const old = await Promise.all([
@@ -578,13 +645,10 @@ it('closes both roles for replacement and proven out-of-grace reuse while preser
     time.mockRestore();
   }
   expect(live.map((s) => s.readyState)).toEqual([1, 1]);
-  const op = randomUUID();
-  await store.refresh(await refreshRequest(next, op));
-  await sql.query(
-    "UPDATE huabu_identity.agentlet_enrollments SET issued_at=now()-interval '61 seconds' WHERE id=$1",
-    [next.tokens.enrollmentId],
-  );
-  await expect(store.refresh(await refreshRequest(next, op))).rejects.toThrow();
+  await store.refresh(await refreshRequest(next, randomUUID()));
+  await expect(
+    store.refresh(await refreshRequest(next, randomUUID())),
+  ).rejects.toThrow();
   await vi.waitFor(() => expect(live.map((s) => s.readyState)).toEqual([3, 3]));
   await expect(store.challenge(next.tokens.enrollmentId)).rejects.toThrow();
   await expect(verifyHello(next.id, v1)).rejects.toThrow();

@@ -115,7 +115,7 @@ export class DeviceEnrollments {
         previous_hash text NOT NULL,
         operation_id uuid,
         sealed_successor bytea,
-        -- The last issuance anchors both the retry window and the signed access expiry.
+        -- Anchors signed access expiry and the initial code receipt's retry window.
         issued_at timestamptz NOT NULL DEFAULT clock_timestamp()
       );
       CREATE UNIQUE INDEX IF NOT EXISTS agentlet_active_generation ON ${enrollments}(agentlet_id) WHERE revoked_at IS NULL;
@@ -128,12 +128,12 @@ export class DeviceEnrollments {
       `);
   }
 
-  /** Remove expired codes, challenges and sealed retry credentials even when the device stays offline.
-   * Authorization always checks database time independently of this cleanup. */
+  /** Codes, challenges and initial code receipts expire by time. A rotation
+   * receipt survives cleanup until another rotation replaces it or revocation clears it. */
   async pruneExpired() {
     await this.pool.query(`
       DELETE FROM ${codes} WHERE expires_at<=now() AND (consumed_at IS NULL OR consumed_at+interval '60 seconds'<=now());
-      UPDATE ${enrollments} SET sealed_successor=NULL WHERE sealed_successor IS NOT NULL AND issued_at+interval '60 seconds'<=now();
+      UPDATE ${enrollments} SET sealed_successor=NULL WHERE operation_id IS NULL AND sealed_successor IS NOT NULL AND issued_at+interval '60 seconds'<=now();
       DELETE FROM ${challenges} WHERE expires_at<=now();
     `);
   }
@@ -322,7 +322,8 @@ export class DeviceEnrollments {
     const hash = digest(refreshToken);
     // PostgreSQL compares UUIDs case-insensitively. Bind the receipt to that
     // same identity while the signature covers the operation ID as sent.
-    const context = hash + '.' + operationId.toLowerCase();
+    const normalizedOperationId = operationId.toLowerCase();
+    const context = hash + '.' + normalizedOperationId;
     const { row, token, issuedAt } = await this.transaction(async (client) => {
       const row = (
         await client.query<Enrollment>(
@@ -359,17 +360,18 @@ export class DeviceEnrollments {
         if (!rotated.rowCount) throw credentialRefused();
         return { row, token, issuedAt: rotated.rows[0].issued_at };
       }
-      const retry = await client.query<{ sealed_successor: Buffer }>(
-        `SELECT sealed_successor FROM ${enrollments}
-        WHERE id=$1 AND previous_hash=$2 AND operation_id=$3 AND issued_at+interval '60 seconds'>clock_timestamp()`,
-        [id, hash, operationId],
-      );
-      if (retry.rows[0]?.sealed_successor)
+      if (
+        row.previous_hash === hash &&
+        row.operation_id === normalizedOperationId
+      ) {
+        // An unavailable exact receipt cannot establish reuse.
+        if (!row.sealed_successor) throw credentialRefused();
         return {
           row,
           issuedAt: row.issued_at,
-          token: openRetry(retry.rows[0].sealed_successor, context),
+          token: openRetry(row.sealed_successor, context),
         };
+      }
       await client.query(
         `UPDATE ${enrollments} SET revoked_at=clock_timestamp(),revoke_reason='refresh reuse',sealed_successor=NULL WHERE id=$1`,
         [id],
