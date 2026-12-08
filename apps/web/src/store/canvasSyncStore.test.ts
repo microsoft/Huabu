@@ -3,6 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { toast } from '@/components/Common/Toast';
+
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
 import { useCanvasSyncStore } from './canvasSyncStore';
 
@@ -678,6 +680,59 @@ describe('canvasSyncStore stream recovery', () => {
       expect(mocks.adoptRemoteNodeContent.mock.calls).toEqual([
         ['canvas-1', ['n1']],
       ]);
+    });
+  });
+
+  describe('the notice for a change kept back while the person was editing', () => {
+    const connectWithUpdate = async (source: 'agent' | 'ui') => {
+      const update = {
+        fromVersion: 1,
+        toVersion: 2,
+        deltas: [],
+        pendingEffects: {
+          mutatedNodeIds: [],
+          deletedNodeIds: [],
+          contentEditedNodeIds: [],
+          deferredFitFrameIds: [],
+        },
+        source,
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `event: snapshot\ndata: {"version":1}\n\nevent: update\ndata: ${JSON.stringify(update)}\n\n`,
+            ),
+          );
+        },
+      });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
+      mocks.canvasState.applyServerDeltas.mockReturnValueOnce([
+        'n1',
+      ] as never[]);
+      useCanvasSyncStore.getState().connect('canvas-1');
+      await vi.advanceTimersByTimeAsync(100);
+    };
+
+    beforeEach(() => {
+      mocks.canvasState.isLoading = false;
+      vi.mocked(toast).mockClear();
+    });
+
+    it("calls the change the agent's only when an agent wrote it", async () => {
+      await connectWithUpdate('agent');
+      expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatch(
+        /^The agent's change to .* was skipped because you were editing it/,
+      );
+    });
+
+    it("does not blame the agent for another page's change", async () => {
+      await connectWithUpdate('ui');
+      const message = String(vi.mocked(toast).mock.calls[0]?.[0]);
+      expect(message).toMatch(
+        /^A change made elsewhere to .* was skipped because you were editing it/,
+      );
+      expect(message).not.toMatch(/agent/i);
     });
   });
 });
