@@ -459,7 +459,7 @@ export function DocumentCommentEditor({
         // plus the border) and 12px above its bottom edge, and the menu keeps
         // 8px from the panel.
         menuAlign="bottom-left"
-        menuOffset={{ x: -5, y: 20 }}
+        menuOffset={{ x: -13, y: 21 }}
         menuClassName="w-80 max-w-[calc(100vw-24px)]"
         unavailableReason={
           issue || unavailable || error
