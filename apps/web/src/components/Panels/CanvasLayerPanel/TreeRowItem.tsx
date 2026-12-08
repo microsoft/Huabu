@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import { isKeyboardInteractiveTarget } from '../../../hooks/shortcuts/isKeyboardInteractiveTarget';
 import { Button } from '../../Common/Button';
 import { DropdownMenu } from '../../Common/DropdownMenu';
+import { dismissPopoversWithin } from '../../Common/Popover';
 import { TextInput } from '../../Common/TextInput';
 import { Tooltip } from '../../Common/Tooltip';
 import {
@@ -116,6 +117,8 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
     anchorElement: HTMLElement | null;
     startRename: () => void;
   }) => ReactNode;
+  /** Optional hook notified when the row overflow/context menu opens or closes. */
+  onMenuOpenChange?: (open: boolean) => void;
 
   // DnD refs and props
   forwardedRef?: React.Ref<HTMLDivElement>;
@@ -148,6 +151,7 @@ export const TreeRowItem = React.memo(
     renameOnDoubleClick = true,
     onRename,
     renderMenuItems,
+    onMenuOpenChange,
     dropIntent = null,
     dropIntentDepth,
     isIntoFrameHighlight = false,
@@ -179,18 +183,40 @@ export const TreeRowItem = React.memo(
       [forwardedRef],
     );
 
+    const updateMenuOpen = useCallback(
+      (nextOpen: boolean) => {
+        setMenuOpen(nextOpen);
+        onMenuOpenChange?.(nextOpen);
+      },
+      [onMenuOpenChange],
+    );
+
+    const openRowContextMenu = useCallback(() => {
+      if (typeof document !== 'undefined') {
+        dismissPopoversWithin(document.body);
+      }
+      updateMenuOpen(true);
+    }, [updateMenuOpen]);
+
     const startRename = useCallback(() => {
       if (!editable || isExternal) return;
-      setMenuOpen(false);
+      updateMenuOpen(false);
       setEditValue(label);
       setIsEditing(true);
-    }, [editable, isExternal, label]);
+    }, [editable, isExternal, label, updateMenuOpen]);
 
     useEffect(() => {
       setEditValue(label);
     }, [label]);
 
     const handleDoubleClick = (e: React.MouseEvent) => {
+      if (
+        rowRef.current &&
+        e.target instanceof Node &&
+        !rowRef.current.contains(e.target)
+      ) {
+        return;
+      }
       if (isExternal) {
         e.stopPropagation();
         onImport?.();
@@ -282,9 +308,25 @@ export const TreeRowItem = React.memo(
             dndListeners?.onTouchStart?.(event);
           }
         }}
-        onClick={onClick}
+        onClick={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
+          onClick?.(event);
+        }}
         onDoubleClick={handleDoubleClick}
         onContextMenu={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
           onContextMenu?.(event);
           if (
             event.defaultPrevented ||
@@ -296,9 +338,16 @@ export const TreeRowItem = React.memo(
           }
           event.preventDefault();
           event.stopPropagation();
-          setMenuOpen(true);
+          openRowContextMenu();
         }}
         onKeyDown={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
           if (event.target === event.currentTarget && !isEditing) {
             if (editable && event.key === 'F2') {
               event.preventDefault();
@@ -313,7 +362,7 @@ export const TreeRowItem = React.memo(
             ) {
               event.preventDefault();
               event.stopPropagation();
-              setMenuOpen(true);
+              openRowContextMenu();
               return;
             }
           }
@@ -473,7 +522,7 @@ export const TreeRowItem = React.memo(
                 floating
                 placement="bottom-end"
                 open={menuOpen}
-                onOpenChange={setMenuOpen}
+                onOpenChange={updateMenuOpen}
                 aria-label={label}
                 trigger={
                   <Button
@@ -496,7 +545,7 @@ export const TreeRowItem = React.memo(
                 }
               >
                 {renderMenuItems({
-                  closeMenu: () => setMenuOpen(false),
+                  closeMenu: () => updateMenuOpen(false),
                   anchorElement: moreButtonRef.current ?? rowRef.current,
                   startRename,
                 })}

@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TreeRowItem } from './TreeRowItem';
+import { DropdownMenuItem } from '../../Common/DropdownMenu';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -425,5 +426,53 @@ describe('Layers row presentation', () => {
     expect(
       container.querySelector<HTMLSpanElement>('span.right-2')?.style.left,
     ).toBe('76px');
+  });
+
+  it('notifies onMenuOpenChange and keeps portaled menu item clicks isolated from row onClick', () => {
+    const onClick = vi.fn();
+    const onMenuOpenChange = vi.fn();
+    const onMenuAction = vi.fn();
+
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Action row"
+          onClick={onClick}
+          onMenuOpenChange={onMenuOpenChange}
+          renderMenuItems={({ closeMenu }) => (
+            <DropdownMenuItem
+              onClick={() => {
+                onMenuAction();
+                closeMenu();
+              }}
+            >
+              Batch move
+            </DropdownMenuItem>
+          )}
+        />,
+      ),
+    );
+
+    const row = container.firstElementChild as HTMLElement | null;
+    if (!row) throw new Error('Missing row');
+
+    act(() => {
+      row.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+
+    const item = document.querySelector<HTMLElement>('[role="menuitem"]');
+    if (!item) throw new Error('Missing portaled menu item');
+    act(() => {
+      item.click();
+    });
+
+    expect(onMenuAction).toHaveBeenCalledOnce();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(onMenuOpenChange).toHaveBeenLastCalledWith(false);
   });
 });

@@ -44,6 +44,8 @@ import {
 } from '@/utils/io/nodeDownload';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
+import { filterDeletableSidebarNodeIds } from './sidebarMultiSelection';
+
 import type { Node } from '@xyflow/react';
 
 export function canNodeOpenInPreview(
@@ -320,6 +322,55 @@ export function TopicClusterActionMenuItems({
         }}
       >
         {t('moveSelection.action')}
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+export interface BatchNodeActionMenuItemsProps extends TopicClusterActionMenuItemsProps {
+  onAfterDelete?: () => void;
+}
+
+export function BatchNodeActionMenuItems({
+  nodeIds,
+  canvasId,
+  canWrite,
+  anchorElement,
+  onSelectAction,
+  onAfterDelete,
+}: BatchNodeActionMenuItemsProps) {
+  const { t } = useTranslation();
+  const nodes = useCanvasStore((s) => s.nodes);
+  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+
+  if (!canWrite || !canvasId || nodeIds.length === 0) {
+    return null;
+  }
+
+  const deletableIds = filterDeletableSidebarNodeIds(nodes, nodeIds);
+
+  return (
+    <>
+      <TopicClusterActionMenuItems
+        nodeIds={nodeIds}
+        canvasId={canvasId}
+        canWrite={canWrite}
+        anchorElement={anchorElement}
+        onSelectAction={onSelectAction}
+      />
+      <div role="separator" className={MENU_SEPARATOR_CLASS} />
+      <DropdownMenuItem
+        icon={<Trash2 />}
+        className="text-danger-fg"
+        disabled={deletableIds.length === 0}
+        onClick={() => {
+          if (deletableIds.length === 0) return;
+          onSelectAction?.();
+          deleteNodes(deletableIds);
+          onAfterDelete?.();
+        }}
+      >
+        {t('actions.delete')}
       </DropdownMenuItem>
     </>
   );

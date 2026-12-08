@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import en from '@/i18n/resources/en/common.json';
 import zh from '@/i18n/resources/zh-CN/common.json';
@@ -565,5 +566,26 @@ describe('ChatContextSources', () => {
     expect(container.querySelector('[data-context-selection]')).toBeNull();
     expect(container.textContent).toContain('Pinned Note');
     expect(button('Add Adjacent Note')).toBeDefined();
+  });
+
+  it('reactively updates implicit selection sources on Studio transitions and ignores transient Studio sidebar multi-selection', () => {
+    setNodes([node('Note A', { selected: true }), node('Note B')]);
+    render();
+    expect(container.textContent).toContain('1 selected node');
+
+    act(() => {
+      usePanelStore.setState({ isStudio: true });
+      useSidebarSelectionStore
+        .getState()
+        .setSelection(session.canvasId, ['Note A', 'Note B'], 'Note B');
+    });
+    expect(container.querySelector('[data-context-selection]')).toBeNull();
+    expect(container.textContent).not.toContain('selected node');
+
+    act(() => {
+      useSidebarSelectionStore.getState().clearSelection();
+      usePanelStore.setState({ isStudio: false });
+    });
+    expect(container.textContent).toContain('1 selected node');
   });
 });

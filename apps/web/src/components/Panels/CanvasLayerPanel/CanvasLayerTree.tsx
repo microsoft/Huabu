@@ -55,7 +55,17 @@ import {
 import { TreeRowItem } from './TreeRowItem';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
-import { NodeActionMenuItems } from '../NodeActionMenuItems';
+import {
+  BatchNodeActionMenuItems,
+  NodeActionMenuItems,
+} from '../NodeActionMenuItems';
+import {
+  filterDeletableSidebarNodeIds,
+  resolveOrderedSidebarBatchIds,
+  resolveSidebarMultiSelection,
+  useSidebarSelectionStore,
+  useStudioSidebarEscapeClear,
+} from '../sidebarMultiSelection';
 
 import type { DataSourceNodeLike, DataSourceTreeItem } from './types';
 import type {
@@ -116,6 +126,7 @@ interface SortableRowProps {
   canvasId: string;
   canWrite: boolean;
   isDirectlySelected: boolean;
+  isBatchSelected: boolean;
   isHighlighted: boolean;
   tabIndex: 0 | -1;
   isCollapsible: boolean;
@@ -130,6 +141,9 @@ interface SortableRowProps {
   isIntoFrameHighlight: boolean;
   getIcon: (node: DataSourceNodeLike) => React.ReactNode;
   getDisplayName: (node: DataSourceNodeLike) => string;
+  getBatchMenuNodeIds: () => string[];
+  onClearBatchSelection: () => void;
+  onMenuOpenChange: (id: string, open: boolean) => void;
   onSelect: (id: string, event: React.MouseEvent) => void;
   onFocus: (id: string) => void;
   onKeyDown: (id: string, event: React.KeyboardEvent) => void;
@@ -145,6 +159,7 @@ const SortableRow = React.memo(
     canvasId,
     canWrite,
     isDirectlySelected,
+    isBatchSelected,
     isHighlighted,
     tabIndex,
     isCollapsible,
@@ -159,6 +174,9 @@ const SortableRow = React.memo(
     isIntoFrameHighlight,
     getIcon,
     getDisplayName,
+    getBatchMenuNodeIds,
+    onClearBatchSelection,
+    onMenuOpenChange,
     onSelect,
     onFocus,
     onKeyDown,
@@ -219,20 +237,34 @@ const SortableRow = React.memo(
         onRename={(newName) => onRename(item.id, newName)}
         onToggleCollapse={() => onToggleCollapse(item.id)}
         onToggleLock={() => onToggleLock(item.id)}
+        onMenuOpenChange={(open) => onMenuOpenChange(item.id, open)}
         renderMenuItems={
-          liveNode && canvasId
-            ? ({ closeMenu, anchorElement, startRename }) => (
-                <NodeActionMenuItems
-                  node={liveNode}
-                  canvasId={canvasId}
-                  canWrite={canWrite}
-                  surface="sidebar"
-                  anchorElement={anchorElement}
-                  onRequestRename={canRename ? startRename : undefined}
-                  onSelectAction={closeMenu}
-                />
-              )
-            : undefined
+          isBatchSelected
+            ? canWrite && canvasId
+              ? ({ closeMenu, anchorElement }) => (
+                  <BatchNodeActionMenuItems
+                    nodeIds={getBatchMenuNodeIds()}
+                    canvasId={canvasId}
+                    canWrite={canWrite}
+                    anchorElement={anchorElement}
+                    onSelectAction={closeMenu}
+                    onAfterDelete={onClearBatchSelection}
+                  />
+                )
+              : undefined
+            : liveNode && canvasId
+              ? ({ closeMenu, anchorElement, startRename }) => (
+                  <NodeActionMenuItems
+                    node={liveNode}
+                    canvasId={canvasId}
+                    canWrite={canWrite}
+                    surface="sidebar"
+                    anchorElement={anchorElement}
+                    onRequestRename={canRename ? startRename : undefined}
+                    onSelectAction={closeMenu}
+                  />
+                )
+              : undefined
         }
         // DnD plumbing - disabled if dragging is disabled
         forwardedRef={setNodeRef}
@@ -303,6 +335,10 @@ export const CanvasLayerTree = ({
   const previewWorkspace = usePreviewWorkspaceStore((state) => state.workspace);
   const isRightCollapsed = usePanelStore((state) => state.isRightCollapsed);
   const isStudio = usePanelStore((state) => state.isStudio);
+  const studioSelectedIds = useSidebarSelectionStore((state) =>
+    isStudio && state.canvasId === canvasId ? state.selectedIds : null,
+  );
+  useStudioSidebarEscapeClear(isStudio && studioSelectedIds !== null);
 
   const isFrameCollapsed = (frameId: string) => collapsedFrameIds.has(frameId);
 
@@ -409,17 +445,58 @@ export const CanvasLayerTree = ({
       const tab = group.activeTabId
         ? previewWorkspace.tabs[group.activeTabId]
         : undefined;
-      if (tab?.target.kind === 'node') visible.add(tab.target.nodeId);
+      if (
+        tab?.target.kind === 'node' &&
+        (!canvasId || !tab.target.canvasId || tab.target.canvasId === canvasId)
+      ) {
+        visible.add(tab.target.nodeId);
+      }
     }
     return visible;
-  }, [isRightCollapsed, isStudio, previewWorkspace]);
+  }, [canvasId, isRightCollapsed, isStudio, previewWorkspace]);
+
+  const hierarchyNodeById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node])),
+    [nodes],
+  );
+
+  useEffect(() => {
+    if (!isStudio || !canvasId) return;
+    useSidebarSelectionStore
+      .getState()
+      .pruneToNodeIds(canvasId, new Set(hierarchyNodeById.keys()));
+  }, [canvasId, hierarchyNodeById, isStudio]);
 
   const selectedIdSet = useMemo(() => {
-    if (isStudio) return previewVisibleIdSet;
+    if (isStudio) {
+      if (studioSelectedIds !== null) {
+        const set = new Set<string>();
+        for (const id of studioSelectedIds) {
+          if (hierarchyNodeById.has(id)) set.add(id);
+        }
+        return set;
+      }
+      return previewVisibleIdSet;
+    }
     const set = new Set<string>();
     for (const n of nodes) if (n.selected) set.add(n.id);
     return set;
-  }, [isStudio, nodes, previewVisibleIdSet]);
+  }, [
+    hierarchyNodeById,
+    isStudio,
+    nodes,
+    previewVisibleIdSet,
+    studioSelectedIds,
+  ]);
+
+  const hasExplicitBatchSelection = isStudio
+    ? studioSelectedIds !== null && selectedIdSet.size > 1
+    : selectedIdSet.size > 1;
+
+  const orderedVisibleIds = useMemo(
+    () => visibleItems.map((item) => item.id),
+    [visibleItems],
+  );
 
   const highlightedIdSet = useMemo(() => {
     const highlighted = new Set<string>(selectedIdSet);
@@ -463,10 +540,6 @@ export const CanvasLayerTree = ({
   const visibleItemMap = useMemo(
     () => new Map(visibleItems.map((item) => [item.id, item])),
     [visibleItems],
-  );
-  const hierarchyNodeById = useMemo(
-    () => new Map(nodes.map((node) => [node.id, node])),
-    [nodes],
   );
   const childrenByParent = useMemo(() => {
     const children = new Map<string, string[]>();
@@ -813,8 +886,18 @@ export const CanvasLayerTree = ({
         return;
       }
       const inStudio = usePanelStore.getState().isStudio;
-      const moving =
-        !inStudio && active.selected
+      const studioState = useSidebarSelectionStore.getState();
+      const studioExplicitIds =
+        inStudio &&
+        studioState.canvasId === canvasId &&
+        studioState.selectedIds !== null
+          ? new Set(studioState.selectedIds)
+          : null;
+      const moving = inStudio
+        ? studioExplicitIds?.has(activeId)
+          ? liveNodes.filter((node) => studioExplicitIds.has(node.id))
+          : [active]
+        : active.selected
           ? liveNodes.filter((node) => node.selected)
           : [active];
       const parentId = active.parentId ?? null;
@@ -830,7 +913,7 @@ export const CanvasLayerTree = ({
       if (!inStudio && !active.selected) selectNodes([activeId], false);
       setDraggingIds(ids);
     },
-    [selectNodes, t],
+    [canvasId, selectNodes, t],
   );
 
   const handleDragMove = useCallback(
@@ -897,12 +980,16 @@ export const CanvasLayerTree = ({
 
       const { active, over } = event;
       const activeId = active.id as string;
-      const chatDropIds = session?.ids ?? new Set([activeId]);
+      const chatDropSet = session?.ids ?? new Set([activeId]);
+      const orderedChatDropIds = resolveOrderedSidebarBatchIds(
+        orderedVisibleIds,
+        chatDropSet,
+      );
       if (
         dropNodesOnChatAtPoint(
           extractDndPointerCoordinates(event),
           canvasId,
-          Array.from(chatDropIds),
+          orderedChatDropIds,
         )
       ) {
         lastResolvedRef.current = null;
@@ -1041,6 +1128,7 @@ export const CanvasLayerTree = ({
       canvasId,
       moveNodeIntoFrame,
       moveNodeOutOfFrame,
+      orderedVisibleIds,
       reorderNodes,
       resolveDrop,
       t,
@@ -1075,6 +1163,10 @@ export const CanvasLayerTree = ({
       }
       if (!inStudio) {
         snapshot.selectNodes([id], false);
+      } else {
+        useSidebarSelectionStore
+          .getState()
+          .setSelection(snapshot.canvasId, null, id);
       }
       selectionAnchorRef.current = id;
 
@@ -1167,10 +1259,6 @@ export const CanvasLayerTree = ({
   const handleSelect = useCallback(
     (id: string, event: React.MouseEvent) => {
       event.stopPropagation();
-      if (usePanelStore.getState().isStudio) {
-        activatePrimary(id);
-        return;
-      }
       const isShift = event.shiftKey;
       const isMulti = event.metaKey || event.ctrlKey;
       if (!isShift && !isMulti) {
@@ -1179,74 +1267,126 @@ export const CanvasLayerTree = ({
       }
 
       // Snapshot the selection BEFORE dispatching so toggle / range math
-      // operates on the pre-update set (matches the original semantics).
+      // operates on the pre-update set.
       const snapshot = useCanvasStore.getState();
-      const currentSelected: string[] = [];
-      for (const n of snapshot.nodes)
-        if (n.selected) currentSelected.push(n.id);
-
-      let targetIds: string[];
-      let nextAnchor: string;
-
-      if (isShift && selectionAnchorRef.current) {
-        // Shift+click: extend a contiguous range from the anchor to the
-        // just-clicked row in VISIBLE order (so collapsed-frame
-        // descendants are skipped — matches Finder / VS Code). The
-        // anchor itself is preserved so the user can re-extend the
-        // range from the same starting point.
-        const anchor = selectionAnchorRef.current;
-        const anchorIdx = visibleItems.findIndex((v) => v.id === anchor);
-        const clickIdx = visibleItems.findIndex((v) => v.id === id);
-        if (anchorIdx === -1 || clickIdx === -1) {
-          // Anchor went off-screen (collapsed away / filtered) — fall
-          // back to a plain single-select and reset the anchor.
-          targetIds = [id];
-          nextAnchor = id;
-        } else {
-          const [lo, hi] =
-            anchorIdx <= clickIdx
-              ? [anchorIdx, clickIdx]
-              : [clickIdx, anchorIdx];
-          const rangeIds = visibleItems.slice(lo, hi + 1).map((v) => v.id);
-          if (isMulti) {
-            // Shift+Cmd/Ctrl: add the range to the existing selection
-            // (additive extend, doesn't clear previously selected rows
-            // outside the range).
-            const merged = new Set(currentSelected);
-            for (const rid of rangeIds) merged.add(rid);
-            targetIds = Array.from(merged);
-          } else {
-            // Plain Shift: replace selection with the range.
-            targetIds = rangeIds;
-          }
-          nextAnchor = anchor;
-        }
-      } else if (isMulti) {
-        // Cmd/Ctrl+click: toggle this row in/out of the selection.
-        if (currentSelected.includes(id)) {
-          targetIds = currentSelected.filter((sid) => sid !== id);
-        } else {
-          targetIds = [...currentSelected, id];
-        }
-        nextAnchor = id;
-      } else {
-        // Plain click: select just this row.
-        targetIds = [id];
-        nextAnchor = id;
+      if (usePanelStore.getState().isStudio) {
+        const studioState = useSidebarSelectionStore.getState();
+        const hasExplicitSession =
+          studioState.canvasId === snapshot.canvasId &&
+          studioState.selectedIds !== null;
+        const seedIds = Array.from(previewVisibleIdSet).filter((pid) =>
+          hierarchyNodeById.has(pid),
+        );
+        const currentSelectedIds = hasExplicitSession
+          ? (studioState.selectedIds ?? [])
+          : seedIds;
+        const currentAnchor =
+          (studioState.canvasId === snapshot.canvasId
+            ? studioState.anchorId
+            : null) ??
+          selectionAnchorRef.current ??
+          (seedIds.length > 0 ? seedIds[0] : null);
+        const next = resolveSidebarMultiSelection({
+          orderedVisibleIds,
+          currentSelectedIds,
+          anchorId: currentAnchor,
+          clickedId: id,
+          shiftKey: isShift,
+          modKey: isMulti,
+        });
+        studioState.setSelection(
+          snapshot.canvasId,
+          next.selectedIds,
+          next.anchorId,
+        );
+        selectionAnchorRef.current = next.anchorId;
+        return;
       }
 
-      // Dispatch with the explicit final selection (replace mode), so
-      // the resolver doesn't re-apply toggle semantics on top of our
-      // already-computed set.
-      selectNodes(targetIds, false);
-      selectionAnchorRef.current = nextAnchor;
+      const currentSelected: string[] = [];
+      for (const n of snapshot.nodes) {
+        if (n.selected) currentSelected.push(n.id);
+      }
+      const currentAnchor =
+        selectionAnchorRef.current ??
+        (currentSelected.length === 1 ? currentSelected[0] : null);
+      const next = resolveSidebarMultiSelection({
+        orderedVisibleIds,
+        currentSelectedIds: currentSelected,
+        anchorId: currentAnchor,
+        clickedId: id,
+        shiftKey: isShift,
+        modKey: isMulti,
+      });
 
-      if (rfInstance && canvasWrapper && targetIds.length > 0) {
-        revealNodesOnCanvas(rfInstance, canvasWrapper, targetIds, 400);
+      selectNodes(next.selectedIds, false);
+      selectionAnchorRef.current = next.anchorId;
+
+      if (rfInstance && canvasWrapper && next.selectedIds.length > 0) {
+        revealNodesOnCanvas(rfInstance, canvasWrapper, next.selectedIds, 400);
       }
     },
-    [activatePrimary, canvasWrapper, rfInstance, selectNodes, visibleItems],
+    [
+      activatePrimary,
+      canvasWrapper,
+      hierarchyNodeById,
+      orderedVisibleIds,
+      previewVisibleIdSet,
+      rfInstance,
+      selectNodes,
+    ],
   );
+
+  const getBatchMenuNodeIds = useCallback(() => {
+    const snapshot = useCanvasStore.getState();
+    const liveIds = new Set(snapshot.nodes.map((node) => node.id));
+    if (usePanelStore.getState().isStudio) {
+      const studioState = useSidebarSelectionStore.getState();
+      const explicitIds =
+        studioState.canvasId === snapshot.canvasId &&
+        studioState.selectedIds !== null
+          ? studioState.selectedIds.filter((id) => liveIds.has(id))
+          : [];
+      return resolveOrderedSidebarBatchIds(
+        orderedVisibleIds,
+        new Set(explicitIds),
+      );
+    }
+    const selectedSet = new Set(
+      snapshot.nodes.filter((node) => node.selected).map((node) => node.id),
+    );
+    return resolveOrderedSidebarBatchIds(orderedVisibleIds, selectedSet);
+  }, [orderedVisibleIds]);
+
+  const handleClearBatchSelection = useCallback(() => {
+    if (usePanelStore.getState().isStudio) {
+      useSidebarSelectionStore.getState().clearSelection();
+    }
+  }, []);
+
+  const handleRowMenuOpenChange = useCallback((id: string, open: boolean) => {
+    if (!open) return;
+    const snapshot = useCanvasStore.getState();
+    if (usePanelStore.getState().isStudio) {
+      const studioState = useSidebarSelectionStore.getState();
+      if (
+        studioState.canvasId === snapshot.canvasId &&
+        studioState.selectedIds !== null &&
+        !studioState.selectedIds.includes(id)
+      ) {
+        studioState.setSelection(snapshot.canvasId, [id], id);
+        selectionAnchorRef.current = id;
+      }
+      return;
+    }
+    const currentSelected = snapshot.nodes
+      .filter((node) => node.selected)
+      .map((node) => node.id);
+    if (currentSelected.length > 0 && !currentSelected.includes(id)) {
+      snapshot.selectNodes([id], false);
+      selectionAnchorRef.current = id;
+    }
+  }, []);
 
   const handleRowKeyDown = useCallback(
     (id: string, event: React.KeyboardEvent) => {
@@ -1259,6 +1399,72 @@ export const CanvasLayerTree = ({
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
         activatePrimary(id);
+        return;
+      }
+      if (
+        event.key === 'Escape' &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        if (usePanelStore.getState().isStudio) {
+          const studioState = useSidebarSelectionStore.getState();
+          if (studioState.selectedIds !== null) {
+            event.preventDefault();
+            studioState.clearSelection();
+          }
+        } else {
+          const snapshot = useCanvasStore.getState();
+          if (snapshot.nodes.some((node) => node.selected)) {
+            event.preventDefault();
+            snapshot.selectNodes([], false);
+          }
+        }
+        return;
+      }
+      if (
+        (event.key === 'Delete' || event.key === 'Backspace') &&
+        !event.nativeEvent.isComposing &&
+        !event.altKey &&
+        !event.ctrlKey
+      ) {
+        const snapshot = useCanvasStore.getState();
+        if (!selectCanWriteCanvas(snapshot)) {
+          return;
+        }
+        if (usePanelStore.getState().isStudio) {
+          const studioState = useSidebarSelectionStore.getState();
+          if (
+            studioState.canvasId === snapshot.canvasId &&
+            studioState.selectedIds !== null &&
+            studioState.selectedIds.length > 0
+          ) {
+            event.preventDefault();
+            const deletable = filterDeletableSidebarNodeIds(
+              snapshot.nodes,
+              studioState.selectedIds,
+            );
+            if (deletable.length > 0) {
+              snapshot.deleteNodes(deletable);
+              studioState.clearSelection();
+            }
+          }
+          return;
+        }
+        const selected = snapshot.nodes
+          .filter((node) => node.selected)
+          .map((node) => node.id);
+        if (selected.length > 0) {
+          event.preventDefault();
+          const deletable = filterDeletableSidebarNodeIds(
+            snapshot.nodes,
+            selected,
+          );
+          if (deletable.length > 0) {
+            snapshot.deleteNodes(deletable);
+          }
+        }
         return;
       }
       if (event.key === 'ArrowDown') {
@@ -1445,6 +1651,9 @@ export const CanvasLayerTree = ({
                   canvasId={canvasId}
                   canWrite={canWrite}
                   isDirectlySelected={selectedIdSet.has(item.id)}
+                  isBatchSelected={
+                    hasExplicitBatchSelection && selectedIdSet.has(item.id)
+                  }
                   isHighlighted={highlightedIdSet.has(item.id)}
                   tabIndex={focusedId === item.id ? 0 : -1}
                   isCollapsible={isCollapsible}
@@ -1459,6 +1668,9 @@ export const CanvasLayerTree = ({
                   isIntoFrameHighlight={isIntoFrameHighlight}
                   getIcon={getIcon}
                   getDisplayName={getDisplayName}
+                  getBatchMenuNodeIds={getBatchMenuNodeIds}
+                  onClearBatchSelection={handleClearBatchSelection}
+                  onMenuOpenChange={handleRowMenuOpenChange}
                   onSelect={handleSelect}
                   onFocus={setFocusedId}
                   onKeyDown={handleRowKeyDown}

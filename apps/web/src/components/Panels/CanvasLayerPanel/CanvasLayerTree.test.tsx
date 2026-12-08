@@ -12,6 +12,7 @@ import { usePanelStore } from '../../../store/panelStore';
 import { usePreviewSearchStore } from '../../../store/previewSearchStore';
 import { createEmptyWorkspace } from '../../../store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '../../../store/previewWorkspace/store';
+import { useSidebarSelectionStore } from '../sidebarMultiSelection';
 
 import type { DataSourceTreeItem } from './types';
 import type * as CanvasFocus from '@/utils/canvasViewport';
@@ -176,9 +177,11 @@ async function renderTree(
     moveNodeOutOfFrame: mocks.moveNodeOutOfFrame,
   });
   usePanelStore.setState({
+    isStudio: false,
     isRightCollapsed: false,
     isPreviewFullscreen: false,
   });
+  useSidebarSelectionStore.getState().clearSelection();
   usePreviewWorkspaceStore.setState({
     canvasId: CANVAS_ID,
     workspace: createEmptyWorkspace('group-1'),
@@ -1010,5 +1013,105 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
     expect(mocks.toast).toHaveBeenCalledWith('layers.nodeUnavailable', {
       tone: 'warning',
     });
+  });
+
+  it('supports Studio explicit multi-selection, grouped reorder, OQ3 menu normalization, and Escape without calling selectNodes', async () => {
+    const { selectNodes } = await renderTree([
+      item('a', 'note'),
+      item('b', 'note'),
+      item('c', 'note'),
+      item('target', 'note'),
+    ]);
+    act(() => {
+      usePanelStore.setState({
+        isStudio: true,
+        isPreviewFullscreen: true,
+        isRightCollapsed: false,
+      });
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'a',
+      });
+    });
+
+    // Passive Studio preview highlight marks 'a' selected without Canvas selection.
+    expect(row('a').getAttribute('aria-selected')).toBe('true');
+    expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
+
+    // Ctrl+Click 'c' seeds from active Preview 'a' -> ['a', 'c'] without switching Preview or mutating Canvas selection.
+    act(() => {
+      row('c').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(selectNodes).not.toHaveBeenCalled();
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual(['a', 'c']);
+    expect(row('a').getAttribute('aria-selected')).toBe('true');
+    expect(row('c').getAttribute('aria-selected')).toBe('true');
+
+    // Shift+Click 'b' from anchor 'c' replaces explicit selection with ['b', 'c'].
+    act(() => {
+      row('b').dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual(['b', 'c']);
+    expect(row('a').getAttribute('aria-selected')).toBe('false');
+    expect(row('b').getAttribute('aria-selected')).toBe('true');
+    expect(row('c').getAttribute('aria-selected')).toBe('true');
+
+    // Dragging 'b' in Studio reorders both ['b', 'c'] together without calling selectNodes.
+    const event = dragEvent('b', 'target', 'after');
+    act(() => mocks.dnd.onDragStart?.(event));
+    expect(selectNodes).not.toHaveBeenCalled();
+    expect(row('b').getAttribute('data-layer-dragging')).toBe('true');
+    expect(row('c').getAttribute('data-layer-dragging')).toBe('true');
+    act(() => mocks.dnd.onDragMove?.(event));
+    act(() => mocks.dnd.onDragEnd?.(event));
+    expect(mocks.reorderNodes).toHaveBeenCalledExactlyOnceWith(
+      ['b', 'c'],
+      'target',
+      'before',
+    );
+
+    // Right-clicking selected 'b' opens batch actions (Collect, Move, Delete).
+    act(() => {
+      row('b').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    const batchLabels = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).map((el) => el.textContent ?? '');
+    expect(batchLabels).toContain('spaceHierarchy.collectAction');
+    expect(batchLabels).toContain('moveSelection.action');
+    expect(batchLabels).toContain('actions.delete');
+
+    // OQ3: Right-clicking unselected 'target' normalizes Studio selection to ['target'].
+    act(() => {
+      row('target').dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual(['target']);
+    expect(row('b').getAttribute('aria-selected')).toBe('false');
+    expect(row('target').getAttribute('aria-selected')).toBe('true');
+
+    // First Escape closes the open context menu while keeping ['target'];
+    // second Escape clears Studio selection back to passive Preview ('a').
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual(['target']);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
+    expect(row('a').getAttribute('aria-selected')).toBe('true');
+    expect(row('target').getAttribute('aria-selected')).toBe('false');
   });
 });
