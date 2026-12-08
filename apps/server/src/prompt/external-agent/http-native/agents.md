@@ -90,7 +90,7 @@ When you are asked to report back, send that one message after your products are
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 
-## 5. Read or update your own conversation title
+## 6. Read or update your own conversation title
 
 An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
 
