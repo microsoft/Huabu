@@ -145,6 +145,7 @@ import { measureMissingAutoHeights } from './canvasStore/height/measureMissingAu
 import { normalizeFrameHeaderInsets } from './canvasStore/load/normalizeFrameHeaderInsets';
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
+import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
 import { warmupNodeHeights } from './canvasStore/load/warmupNodeHeights';
 import { paintOrderMiddleware } from './canvasStore/paintOrderFunnel';
 import {
@@ -876,7 +877,6 @@ type RFState = {
     height: number;
   }) => void;
   unframe: (frameId: string) => void;
-  toggleNodeLock: (nodeId: string) => void;
   /** Convert a `text` node to a `note` node or vice-versa (preserves content; undoable). */
   convertNodeType: (nodeId: string, to: 'text' | 'note') => void;
 
@@ -3896,7 +3896,7 @@ const useCanvasStore = create<RFState>()(
           ? editResults.find((edit) => !edit.applied)
           : undefined;
         if (refusedEdit) {
-          const hint = refusedGestureHint(commands, refusedEdit, state.nodes);
+          const hint = refusedGestureHint(refusedEdit);
           if (hint) showRefusedGestureHint(hint);
           // What a drag moved tick by tick belongs to the refused gesture:
           // the nodes go back to where the drag began and no move is sent.
@@ -4263,8 +4263,11 @@ const useCanvasStore = create<RFState>()(
       // found". Re-establish parent-before-child here.
       const orderedNodes = normalizeTreeOrder(applied.nodes as NestableNode[]);
 
+      // A node a retired lock once pinned can still arrive here (a reverted
+      // Agent deletion restores it as stored), so forget the lock as the load
+      // does.
       get()._setStateRaw({
-        nodes: orderedNodes as Node[],
+        nodes: stripLegacyNodeLocks(orderedNodes as Node[]),
         edges: applied.edges as Edge[],
       });
       adoptVersion(toVersion);
@@ -4749,8 +4752,13 @@ const useCanvasStore = create<RFState>()(
         }
         // Do not autosave the loaded baseline again. The no-autosave setter
         // also skips history availability sync, so restore those flags here.
+        // The node lock is retired: forget what it left on a Space saved
+        // before, in memory only, like the retired topology above. This is
+        // the last step on purpose: the header-inset migration above still
+        // sees a Frame the lock pinned and leaves it as stored, as it did
+        // while the lock existed, instead of writing new geometry for it.
         get()._setStateRaw({
-          nodes: warmedNodes,
+          nodes: stripLegacyNodeLocks(warmedNodes),
           edges: warmedEdges,
           // A refresh leaves the view where the user has it.
           ...(inPlace ? {} : { viewport: loadedViewport }),
@@ -6456,10 +6464,6 @@ const useCanvasStore = create<RFState>()(
 
     unframe: (frameId) => {
       get().dispatchUiIntent({ type: 'DISSOLVE_FRAME', frameId });
-    },
-
-    toggleNodeLock: (nodeId) => {
-      get().dispatchUiIntent({ type: 'TOGGLE_NODE_LOCK', nodeId });
     },
 
     convertNodeType: (nodeId, to) => {

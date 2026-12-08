@@ -442,7 +442,7 @@ export const QuestionNode = memo(
             placeholder={QUESTION_NODE_PLACEHOLDER}
             selected={selected}
             titleEditor={
-              !data.locked && !isForkPending
+              !isForkPending
                 ? {
                     active: editingTitle,
                     draft: titleDraft,

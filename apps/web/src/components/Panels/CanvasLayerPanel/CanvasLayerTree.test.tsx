@@ -99,11 +99,6 @@ vi.mock('../../Common/EmptyState', () => ({
 }));
 
 const CANVAS_ID = 'canvas-1';
-const {
-  reorderNodes: reorderLiveNodes,
-  moveNodeIntoFrame: moveLiveNodesIntoFrame,
-  moveNodeOutOfFrame: moveLiveNodesOutOfFrame,
-} = useCanvasStore.getState();
 let container: HTMLDivElement;
 let root: Root;
 
@@ -773,20 +768,6 @@ describe('CanvasLayerTree row drag restrictions', () => {
       expect(mocks.startPointerDrag).not.toHaveBeenCalled();
     },
   );
-
-  it.each(['mousedown', 'touchstart'])(
-    'does not start %s dragging a descendant of a locked Frame',
-    async (eventType) => {
-      await renderTree([
-        item('frame-1', 'frame', undefined, { locked: true }),
-        item('note-1', 'note', 'frame-1'),
-      ]);
-      act(() =>
-        row('note-1').dispatchEvent(new Event(eventType, { bubbles: true })),
-      );
-      expect(mocks.startPointerDrag).not.toHaveBeenCalled();
-    },
-  );
 });
 
 describe('CanvasLayerTree drag selection and same-parent groups', () => {
@@ -888,68 +869,6 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
       expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
       expect(mocks.reorderNodes).not.toHaveBeenCalled();
       expect(mocks.toast).not.toHaveBeenCalled();
-    },
-  );
-
-  it('revalidates source ancestor locks when releasing a grouped root exit', async () => {
-    await renderTree([
-      item('frame', 'frame'),
-      item('a', 'note', 'frame'),
-      item('b', 'note', 'frame'),
-      item('target', 'note'),
-    ]);
-    select(['a', 'b']);
-    const event = dragEvent('a', 'target', 'before');
-    act(() => mocks.dnd.onDragStart?.(event));
-    act(() => mocks.dnd.onDragMove?.(event));
-    act(() =>
-      useCanvasStore.setState((state) => ({
-        moveNodeOutOfFrame: moveLiveNodesOutOfFrame,
-        nodes: state.nodes.map((node) =>
-          node.id === 'frame'
-            ? { ...node, data: { ...node.data, locked: true } }
-            : node,
-        ),
-      })),
-    );
-    const before = useCanvasStore.getState().nodes;
-    act(() => mocks.dnd.onDragEnd?.(event));
-    expect(useCanvasStore.getState().nodes).toBe(before);
-    expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-      tone: 'warning',
-    });
-  });
-
-  it.each([1, 2])(
-    'revalidates same-parent sorting after an ancestor locks for %s source(s)',
-    async (count) => {
-      await renderTree([
-        item('frame', 'frame'),
-        item('a', 'note', 'frame'),
-        item('b', 'note', 'frame'),
-        item('target', 'note', 'frame'),
-      ]);
-      select(count === 1 ? ['a'] : ['a', 'b']);
-      const event = dragEvent('a', 'target', 'before');
-      act(() => mocks.dnd.onDragStart?.(event));
-      act(() => mocks.dnd.onDragMove?.(event));
-      expect(row('target').querySelector('span.right-2')).not.toBeNull();
-      act(() =>
-        useCanvasStore.setState((state) => ({
-          reorderNodes: reorderLiveNodes,
-          nodes: state.nodes.map((node) =>
-            node.id === 'frame'
-              ? { ...node, data: { ...node.data, locked: true } }
-              : node,
-          ),
-        })),
-      );
-      const before = useCanvasStore.getState().nodes;
-      act(() => mocks.dnd.onDragEnd?.(event));
-      expect(useCanvasStore.getState().nodes).toBe(before);
-      expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-        tone: 'warning',
-      });
     },
   );
 
@@ -1065,46 +984,27 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
     expect(surface()?.classList.contains('hover:bg-hover')).toBe(true);
   });
 
-  it.each(['locked', 'locked-ancestor', 'cycle', 'stale-lock'] as const)(
-    'rejects an invalid grouped destination (%s) without a partial move',
-    async (reason) => {
-      await renderTree([
-        item('source', 'frame'),
-        item('a', 'frame', 'source'),
-        item('b', 'note', 'source'),
-        item('outer', 'frame', undefined, {
-          locked: reason === 'locked-ancestor',
-        }),
-        item('target', 'frame', reason === 'cycle' ? 'a' : 'outer', {
-          locked: reason === 'locked',
-        }),
-      ]);
-      select(['a', 'b']);
-      const event = dragEvent('a', 'target', 'into');
-      act(() => mocks.dnd.onDragStart?.(event));
-      act(() => mocks.dnd.onDragMove?.(event));
-      if (reason === 'stale-lock') {
-        act(() =>
-          useCanvasStore.setState((state) => ({
-            moveNodeIntoFrame: moveLiveNodesIntoFrame,
-            nodes: state.nodes.map((node) =>
-              node.id === 'target'
-                ? { ...node, data: { ...node.data, locked: true } }
-                : node,
-            ),
-          })),
-        );
-      }
-      const before = useCanvasStore.getState().nodes;
-      act(() => mocks.dnd.onDragEnd?.(event));
-      expect(useCanvasStore.getState().nodes).toBe(before);
-      expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
-      expect(mocks.reorderNodes).not.toHaveBeenCalled();
-      expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-        tone: 'warning',
-      });
-    },
-  );
+  it('rejects a grouped destination that would create a cycle without a partial move', async () => {
+    await renderTree([
+      item('source', 'frame'),
+      item('a', 'frame', 'source'),
+      item('b', 'note', 'source'),
+      item('outer', 'frame'),
+      item('target', 'frame', 'a'),
+    ]);
+    select(['a', 'b']);
+    const event = dragEvent('a', 'target', 'into');
+    act(() => mocks.dnd.onDragStart?.(event));
+    act(() => mocks.dnd.onDragMove?.(event));
+    const before = useCanvasStore.getState().nodes;
+    act(() => mocks.dnd.onDragEnd?.(event));
+    expect(useCanvasStore.getState().nodes).toBe(before);
+    expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
+    expect(mocks.reorderNodes).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
+      tone: 'warning',
+    });
+  });
 
   it('announces unsupported mixed-parent selections without partially moving them', async () => {
     await renderTree([

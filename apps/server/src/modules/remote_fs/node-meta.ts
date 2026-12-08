@@ -158,7 +158,6 @@ function buildResolvedNode(
 ): RfsResolvedNode {
   const data = (match.data ?? {}) as {
     label?: string;
-    locked?: boolean;
     src?: string;
   };
   const type = (match.type ?? 'note') as CanvasNodeType;
@@ -180,7 +179,6 @@ function buildResolvedNode(
         ? data.src
         : undefined;
   if (src) meta.src = src;
-  if (typeof data.locked === 'boolean') meta.locked = data.locked;
   const content =
     typeof sidecar?.content === 'string' ? sidecar.content : undefined;
   meta.rev = nodeRevisionOf({ ...sidecar, type, content, src });
@@ -279,9 +277,6 @@ export function rfsMetaHeaders(lookup: RfsNodeLookup): Record<string, string> {
     headers[RFS_HEADERS.nodeLabel] = encodeURIComponent(meta.label);
   }
   if (meta.src !== undefined) headers[RFS_HEADERS.src] = meta.src;
-  if (meta.locked !== undefined) {
-    headers[RFS_HEADERS.locked] = String(meta.locked);
-  }
   return headers;
 }
 

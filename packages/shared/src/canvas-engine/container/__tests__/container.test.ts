@@ -40,16 +40,6 @@ describe('Container policy and reparenting', () => {
     expect(canParentNode(frame, undefined)).toBe(false);
   });
 
-  it('preserves locked Frame membership', () => {
-    const nodes = [
-      node('frame', { type: 'frame', data: { locked: true } }),
-      node('child', { parentId: 'frame' }),
-      node('outside'),
-    ];
-    expect(moveNodeIntoContainer(nodes, 'outside', 'frame')).toBe(nodes);
-    expect(moveNodeOutOfContainer(nodes, 'child')).toBe(nodes);
-  });
-
   it('preserves absolute position when entering and leaving a Container', () => {
     const nodes = [
       node('child', { position: { x: 120, y: 80 } }),

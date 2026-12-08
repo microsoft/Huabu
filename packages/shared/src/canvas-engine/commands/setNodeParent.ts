@@ -11,7 +11,7 @@ import {
 } from '../container/index.js';
 import { indexById } from '../container/tree.js';
 import { pdfNoteIds } from '../pdfNotes.js';
-import { hasUnlockedAncestry } from '../siblingOrder.js';
+import { hasValidAncestry } from '../siblingOrder.js';
 
 import type { CanvasCommand } from '../../index.js';
 import type { Node } from '@xyflow/react';
@@ -53,13 +53,12 @@ const setNodeParent: CommandDefinition<Cmd> = {
       if (!byId.has(nodeId)) {
         return noop(state, 'invalid-target');
       }
-      if (!hasUnlockedAncestry(byId, nodeId))
-        return noop(state, 'invalid-parent');
+      if (!hasValidAncestry(byId, nodeId)) return noop(state, 'invalid-parent');
     }
     if (parentId) {
       const parent = result.find((node) => node.id === parentId);
       if (!parent) return noop(state, 'invalid-parent');
-      if (!hasUnlockedAncestry(byId, parentId))
+      if (!hasValidAncestry(byId, parentId))
         return noop(state, 'invalid-parent');
       for (const nodeId of cmd.nodeIds) {
         const child = result.find((node) => node.id === (nodeId as string));
@@ -72,14 +71,6 @@ const setNodeParent: CommandDefinition<Cmd> = {
         ) {
           return noop(state, 'invalid-parent');
         }
-      }
-    } else {
-      for (const nodeId of cmd.nodeIds) {
-        const child = result.find((node) => node.id === (nodeId as string));
-        const parent = child?.parentId
-          ? result.find((node) => node.id === child.parentId)
-          : undefined;
-        if (parent?.data?.locked) return noop(state, 'invalid-parent');
       }
     }
 

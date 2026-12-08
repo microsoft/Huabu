@@ -114,10 +114,8 @@ function execute(
 
 const body = () => getCanvasStore('c1').readNode('node-a')?.content;
 const version = () => getCanvasStore('c1').read()?.version;
-const lock = {
-  type: 'SET_NODE_LOCKED',
-  items: [{ nodeId: 'node-a', locked: true }],
-};
+// A page-only command: a session may send it, an agent credential may not.
+const pageOnly = { type: 'SET_NODE_SELECTION', nodeIds: ['node-a'] };
 
 describe('the source of an execute request', () => {
   it('is the credential: a session is ui, an agent credential is an agent', async () => {
@@ -126,7 +124,7 @@ describe('the source of an execute request', () => {
       // A page-only command is out of scope for an agent credential.
       const asAgent = await execute(
         app,
-        { edits: editsPerCommand([lock]) },
+        { edits: editsPerCommand([pageOnly]) },
         'agent',
       );
       expect(asAgent.statusCode).toBe(200);
@@ -136,7 +134,9 @@ describe('the source of an execute request', () => {
       expect(version()).toBe(1);
 
       // A person's session is ui.
-      const session = await execute(app, { edits: editsPerCommand([lock]) });
+      const session = await execute(app, {
+        edits: editsPerCommand([pageOnly]),
+      });
       expect(session.statusCode).toBe(200);
       expect(resultsOf(session.json())[0].applied).toBe(true);
     } finally {
@@ -151,7 +151,7 @@ describe('the source of an execute request', () => {
         for (const source of ['ui', 'agent', 'system']) {
           const response = await execute(
             app,
-            { originator: { source }, edits: editsPerCommand([lock]) },
+            { originator: { source }, edits: editsPerCommand([pageOnly]) },
             credential,
           );
           expect(response.statusCode, `${credential} ${source}`).toBe(400);
@@ -164,7 +164,6 @@ describe('the source of an execute request', () => {
   });
 
   it.each([
-    'SET_NODE_LOCKED',
     'SET_NODE_SELECTION',
     'CHANGE_NODE_TYPE',
     'APPLY_MEASURED_HEIGHT',
@@ -172,7 +171,6 @@ describe('the source of an execute request', () => {
     'RESTORE_NODES',
   ])('reports %s from an agent as out of scope', async (type) => {
     const commands: Record<string, Record<string, unknown>> = {
-      SET_NODE_LOCKED: lock,
       SET_NODE_SELECTION: { type, nodeIds: ['node-a'] },
       CHANGE_NODE_TYPE: { type, nodeId: 'node-a', to: 'text' },
       APPLY_MEASURED_HEIGHT: {
@@ -437,7 +435,7 @@ describe('malformed commands', () => {
       for (const credential of ['session', 'agent'] as const) {
         const response = await execute(
           app,
-          { edits: editsPerCommand([lock, command]) },
+          { edits: editsPerCommand([pageOnly, command]) },
           credential,
         );
         expect(response.statusCode, response.body).toBe(400);
@@ -459,13 +457,13 @@ describe('malformed commands', () => {
       for (const tabId of ['a b', '', 'p'.repeat(65), 'a/b']) {
         const response = await execute(app, {
           originator: { tabId },
-          edits: editsPerCommand([lock]),
+          edits: editsPerCommand([pageOnly]),
         });
         expect(response.statusCode, tabId).toBe(400);
       }
       const accepted = await execute(app, {
         originator: { tabId: 'page_A-1' },
-        edits: editsPerCommand([lock]),
+        edits: editsPerCommand([pageOnly]),
       });
       expect(accepted.statusCode).toBe(200);
     } finally {

@@ -118,7 +118,6 @@ interface SortableRowProps {
   tabIndex: 0 | -1;
   isCollapsible: boolean;
   isCollapsed: boolean;
-  isLocked: boolean;
   isDraggingDisabled: boolean;
   isDragging: boolean;
   isDragActive: boolean;
@@ -132,7 +131,6 @@ interface SortableRowProps {
   onKeyDown: (id: string, event: React.KeyboardEvent) => void;
   onRename: (id: string, newName: string) => Promise<boolean>;
   onToggleCollapse: (id: string) => void;
-  onToggleLock: (id: string) => void;
 }
 
 const SortableRow = React.memo(
@@ -143,7 +141,6 @@ const SortableRow = React.memo(
     tabIndex,
     isCollapsible,
     isCollapsed,
-    isLocked,
     isDraggingDisabled,
     isDragging,
     isDragActive,
@@ -157,7 +154,6 @@ const SortableRow = React.memo(
     onKeyDown,
     onRename,
     onToggleCollapse,
-    onToggleLock,
   }: SortableRowProps) => {
     const { t } = useTranslation();
     const { listeners, setNodeRef } = useSortable({
@@ -170,7 +166,6 @@ const SortableRow = React.memo(
         : '';
     const canRenameSpace = useSpaceRenameAccess(
       spaceTarget,
-      item.node.data.locked === true,
       isSpaceRow && spaceTarget !== '',
     );
     const handleRowRename = async (newName: string): Promise<boolean> => {
@@ -222,7 +217,6 @@ const SortableRow = React.memo(
         missingFileLabel={missingFileLabel}
         isCollapsible={isCollapsible}
         isCollapsed={isCollapsed}
-        isLocked={isLocked}
         dropIntent={dropIntent}
         dropIntentDepth={dropIntentDepth}
         isIntoFrameHighlight={isIntoFrameHighlight}
@@ -240,7 +234,6 @@ const SortableRow = React.memo(
         editable={isSpaceRow ? canRenameSpace : true}
         onRename={handleRowRename}
         onToggleCollapse={() => onToggleCollapse(item.id)}
-        onToggleLock={() => onToggleLock(item.id)}
         // DnD plumbing - disabled if dragging is disabled
         forwardedRef={setNodeRef}
         style={style}
@@ -304,7 +297,6 @@ export const CanvasLayerTree = ({
     (state) => state.toggleFrameCollapse,
   );
   const collapsedFrameIds = useCanvasStore((state) => state.collapsedFrameIds);
-  const toggleNodeLock = useCanvasStore((state) => state.toggleNodeLock);
   const previewWorkspace = usePreviewWorkspaceStore((state) => state.workspace);
   const isRightCollapsed = usePanelStore((state) => state.isRightCollapsed);
 
@@ -1283,13 +1275,6 @@ export const CanvasLayerTree = ({
     [toggleFrameCollapse],
   );
 
-  const handleToggleLock = useCallback(
-    (id: string) => {
-      toggleNodeLock(id);
-    },
-    [toggleNodeLock],
-  );
-
   const { externalItems, sortableItems } = useMemo(() => {
     const ext: DataSourceTreeItem[] = [];
     const sort: DataSourceTreeItem[] = [];
@@ -1350,22 +1335,7 @@ export const CanvasLayerTree = ({
                 !isFilterActive &&
                 (item.node.type === 'frame' || item.node.type === 'group');
               const isCollapsed = isFrameCollapsed(item.id);
-              const isSelfLocked = Boolean(item.node.data?.locked);
-
-              // Check if this node is inside a locked frame
-              let isParentLocked = false;
-              let parentId = item.node.parentId;
-              while (parentId) {
-                const parent = visibleItemMap.get(parentId);
-                if (parent && Boolean(parent.node.data?.locked)) {
-                  isParentLocked = true;
-                  break;
-                }
-                parentId = parent?.node.parentId;
-              }
-
-              const isLocked = isSelfLocked || isParentLocked;
-              const isDraggingDisabled = isParentLocked || isFilterActive;
+              const isDraggingDisabled = isFilterActive;
               const isDropAnchor = dropTarget?.id === item.id;
               const rowDropIntent = isDropAnchor ? dropTarget.intent : null;
               const rowDropIntentDepth = isDropAnchor
@@ -1383,7 +1353,6 @@ export const CanvasLayerTree = ({
                   tabIndex={focusedId === item.id ? 0 : -1}
                   isCollapsible={isCollapsible}
                   isCollapsed={isCollapsed}
-                  isLocked={isLocked}
                   isDraggingDisabled={isDraggingDisabled}
                   isDragging={draggingIds.has(item.id)}
                   isDragActive={draggingIds.size > 0}
@@ -1397,7 +1366,6 @@ export const CanvasLayerTree = ({
                   onKeyDown={handleRowKeyDown}
                   onRename={handleRename}
                   onToggleCollapse={handleToggleCollapse}
-                  onToggleLock={handleToggleLock}
                 />
               );
             })}

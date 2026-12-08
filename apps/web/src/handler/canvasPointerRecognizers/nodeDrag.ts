@@ -121,7 +121,6 @@ export function createNodeDragRecognizer(options?: {
           .nodes.find(
             (node) =>
               node.selected &&
-              !node.data.locked &&
               node.draggable !== false &&
               !sketchNodeIds.has(node.id),
           )?.id ?? null
@@ -183,7 +182,6 @@ export function createNodeDragRecognizer(options?: {
         nodes.filter(
           (n) =>
             n.selected &&
-            !n.data.locked &&
             n.draggable !== false &&
             (event.pointerType !== 'touch' || n.type !== 'sketch'),
         ),
@@ -201,7 +199,6 @@ export function createNodeDragRecognizer(options?: {
       movementAllowed = Boolean(
         primaryNode &&
         pressedNode &&
-        !pressedNode.data.locked &&
         pressedNode.draggable !== false &&
         (options?.canDrag?.(primaryNode) ?? true),
       );

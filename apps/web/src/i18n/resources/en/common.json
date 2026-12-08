@@ -161,9 +161,7 @@
     "apply": "Apply",
     "clear": "Clear",
     "expand": "Expand",
-    "collapse": "Collapse",
-    "lock": "Lock",
-    "unlock": "Unlock"
+    "collapse": "Collapse"
   },
   "moveSelection": {
     "spaces": "Spaces",
@@ -1928,8 +1926,6 @@
     "notesAndMore": "{{notes}} and {{count}} more"
   },
   "canvasGesture": {
-    "lockedGroup": "The selection contains a locked node, so it cannot be grouped into a frame.",
-    "locked": "This is locked or inside a locked frame, so nothing was changed. Unlock it and try again.",
     "refused": "This action could not be applied here. Nothing was changed."
   },
   "canvasPresence": {

@@ -235,10 +235,6 @@ interface ChildSlot {
   height: number;
 }
 
-function isLocked(node: Node): boolean {
-  return Boolean((node.data as Record<string, unknown> | undefined)?.locked);
-}
-
 function collectChildren(nodes: Node[], frameId: string): ChildSlot[] {
   const out: ChildSlot[] = [];
   for (const n of nodes) {
@@ -563,8 +559,8 @@ function compactEmptyTracks(
  * `data.frameRow` for `row`). Callers translate this into commands
  * (`SET_NODE_GEOMETRY`, `MERGE_NODE_DATA`).
  *
- * `null` is returned by the wrapper functions when the frame is missing,
- * locked, or has no children.
+ * `null` is returned by the wrapper functions when the frame is missing
+ * or has no children.
  */
 export interface FrameGridLayoutResult {
   layoutOrder?: FrameLayoutOrder;
@@ -767,7 +763,7 @@ export function applyColumnLayout(
   responsiveMetricsOverride?: FrameResponsiveMetrics,
 ): FrameGridLayoutResult | null {
   const frame = nodes.find((n) => n.id === frameId);
-  if (!frame || frame.type !== 'frame' || isLocked(frame)) return null;
+  if (!frame || frame.type !== 'frame') return null;
 
   const orderRanks = masonryOrderRanks(nodes, frameId, 'column', options);
   const children = orderTrack(
@@ -912,7 +908,7 @@ export function applyRowLayout(
   responsiveMetricsOverride?: FrameResponsiveMetrics,
 ): FrameGridLayoutResult | null {
   const frame = nodes.find((n) => n.id === frameId);
-  if (!frame || frame.type !== 'frame' || isLocked(frame)) return null;
+  if (!frame || frame.type !== 'frame') return null;
 
   const orderRanks = masonryOrderRanks(nodes, frameId, 'row', options);
   const children = orderTrack(
@@ -1152,7 +1148,7 @@ export function applyGridLayout(
   responsiveMetricsOverride?: FrameResponsiveMetrics,
 ): FrameGridLayoutResult | null {
   const frame = nodes.find((n) => n.id === frameId);
-  if (!frame || frame.type !== 'frame' || isLocked(frame)) return null;
+  if (!frame || frame.type !== 'frame') return null;
 
   const children = collectChildren(nodes, frameId);
   if (children.length === 0) return null;
@@ -2879,15 +2875,7 @@ export function describeFrameLayout(
         cells: cells.sort((a, b) => a.row - b.row || a.column - b.column),
       };
   }
-  // Locks prevent mutations, not inspection of the current logical layout.
-  const readable = frame?.data.locked
-    ? nodes.map((node) =>
-        node.id === frameId
-          ? { ...node, data: { ...node.data, locked: false } }
-          : node,
-      )
-    : nodes;
-  const result = solveStructuredFrameLayout(readable, frameId);
+  const result = solveStructuredFrameLayout(nodes, frameId);
   if (mode !== 'grid') return { mode, tracks: result?.layoutOrder ?? [] };
   return {
     mode,

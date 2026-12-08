@@ -511,6 +511,31 @@ it.each([
   },
 );
 
+it('still imports a retired SET_NODE_LOCKED command recorded in history', async () => {
+  // An Agent's refused attempt is recorded too, so an exported Space can hold
+  // a command that no longer exists. It is mapped on import only.
+  const command = {
+    type: 'SET_NODE_LOCKED',
+    items: [{ nodeId: 'node-note', locked: true }],
+  };
+  expect(agentCanvasCommandSchema.safeParse(command).success).toBe(false);
+  const { turn } = await importTurn('sqlite', {
+    request: null,
+    transcript: [
+      {
+        type: 'tool_call',
+        data: {
+          toolCallId: 'call',
+          title: 'space_commands',
+          rawInput: { commands: [command] },
+          rawOutput: JSON.stringify({ commands: [command] }),
+        },
+      },
+    ],
+  });
+  expect(JSON.stringify(turn.transcript)).not.toContain('node-note');
+});
+
 it.each([
   {
     action: 'node_connected',

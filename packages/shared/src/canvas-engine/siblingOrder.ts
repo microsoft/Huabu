@@ -23,14 +23,14 @@ export type SiblingReorderAdmission =
   | { valid: true; parentId: string | null; before: string[]; after: string[] }
   | { valid: false; reason: 'invalid-target' | 'invalid-parent' };
 
-export function hasUnlockedAncestry(
+export function hasValidAncestry(
   byId: ReadonlyMap<string, CanvasNode>,
   nodeId: string,
 ): boolean {
   let node = byId.get(nodeId);
   const visited = new Set<string>();
   while (node) {
-    if (visited.has(node.id) || node.data.locked) return false;
+    if (visited.has(node.id)) return false;
     visited.add(node.id);
     if (node.parentId === undefined || node.parentId === null) return true;
     node = byId.get(node.parentId);
@@ -63,7 +63,7 @@ export function admitSiblingReorder(
       return (
         !node ||
         (node.parentId ?? null) !== parentId ||
-        !hasUnlockedAncestry(byId, id)
+        !hasValidAncestry(byId, id)
       );
     })
   ) {

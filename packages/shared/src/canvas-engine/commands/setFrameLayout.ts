@@ -13,7 +13,7 @@ import {
   solveStructuredFrameLayout,
 } from '../autoLayout/gridLayout.js';
 import { movedInOrder, trackKeyChanges } from '../autoLayout/layoutOrder.js';
-import { hasUnlockedAncestry } from '../siblingOrder.js';
+import { hasValidAncestry } from '../siblingOrder.js';
 
 import type { CanvasCommand } from '../../index.js';
 
@@ -45,8 +45,7 @@ const setFrameLayout: CommandDefinition<Cmd> = {
       return noop(state, 'invalid-target');
     }
     const byId = new Map(state.nodes.map((node) => [node.id, node]));
-    if (!hasUnlockedAncestry(byId, frame.id))
-      return noop(state, 'invalid-target');
+    if (!hasValidAncestry(byId, frame.id)) return noop(state, 'invalid-target');
 
     if (cmd.placements) {
       if (
@@ -85,12 +84,12 @@ const setFrameLayout: CommandDefinition<Cmd> = {
         if (
           !node ||
           node.parentId !== frame.id ||
-          !hasUnlockedAncestry(byId, node.id) ||
+          !hasValidAncestry(byId, node.id) ||
           (anchorId !== undefined &&
             (!anchor ||
               anchor.parentId !== frame.id ||
               anchor.id === node.id ||
-              !hasUnlockedAncestry(byId, anchor.id)))
+              !hasValidAncestry(byId, anchor.id)))
         ) {
           return noop(state, 'invalid-target');
         }

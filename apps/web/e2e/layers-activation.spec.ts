@@ -62,14 +62,6 @@ test('mounts Layers on demand and restores filtered scrolling and focus', async 
   await expect(tree.getByRole('treeitem')).toHaveCount(49);
   const focusedRow = tree.getByRole('treeitem').nth(12);
   await focusedRow.focus();
-  const lockAction = focusedRow.getByRole('button', {
-    name: 'Lock',
-    exact: true,
-  });
-  await expect(lockAction).toHaveCSS('opacity', '1');
-  await lockAction.focus();
-  await expect(lockAction).toHaveCSS('opacity', '1');
-  await focusedRow.focus();
   const focusedId = await focusedRow.getAttribute('data-layer-id');
   const scrollHost = tree.locator(
     'xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]',

@@ -2,14 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import {
-  ChevronDown,
-  ChevronRight,
-  FileWarning,
-  Lock,
-  Plus,
-  Unlock,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, FileWarning, Plus } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -49,10 +42,6 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   isCollapsible?: boolean;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
-
-  // Lock state
-  isLocked?: boolean;
-  onToggleLock?: () => void;
 
   // External (not-yet-imported) markdown file: greys out the row,
   // disables rename, and shows a hover "add to canvas" button.
@@ -125,8 +114,6 @@ export const TreeRowItem = React.memo(
     isCollapsible = false,
     isCollapsed = false,
     onToggleCollapse,
-    isLocked = false,
-    onToggleLock,
     isExternal = false,
     onImport,
     onClick,
@@ -195,11 +182,6 @@ export const TreeRowItem = React.memo(
     const handleToggleCollapse = (e: React.MouseEvent) => {
       e.stopPropagation();
       onToggleCollapse?.();
-    };
-
-    const handleToggleLock = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      onToggleLock?.();
     };
 
     const handleImport = (e: React.MouseEvent) => {
@@ -369,24 +351,6 @@ export const TreeRowItem = React.memo(
                 aria-label={t('layers.addToCanvas')}
               >
                 <Plus />
-              </Button>
-            )}
-            {/* Lock button - always visible if locked, hover visible if unlocked */}
-            {!isExternal && onToggleLock && (
-              <Button
-                variant="ghost"
-                iconOnly
-                size="sm"
-                onClick={handleToggleLock}
-                className={clsx(
-                  'transition-opacity',
-                  isLocked
-                    ? 'text-fg-default opacity-100'
-                    : SIDEBAR_ROW_ACTION_CLASS,
-                )}
-                aria-label={isLocked ? t('actions.unlock') : t('actions.lock')}
-              >
-                {isLocked ? <Lock /> : <Unlock />}
               </Button>
             )}
           </div>

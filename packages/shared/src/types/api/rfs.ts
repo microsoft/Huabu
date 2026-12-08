@@ -74,7 +74,7 @@ export type RfsInkIntentResponse = z.infer<typeof rfsInkIntentResponseSchema>;
  * The metadata subset exposed to external agents on a node download.
  *
  * Every field is carried in an ASCII-safe `X-Huabu-*` response header (see
- * {@link RFS_HEADERS}). `id`, `type`, `src`, `locked` are ASCII in practice;
+ * {@link RFS_HEADERS}). `id`, `type`, `src` are ASCII in practice;
  * `label` may contain arbitrary Unicode, so it is **percent-encoded** (UTF-8,
  * like `encodeURIComponent`) before going on the wire and must be URL-decoded
  * by the caller.
@@ -95,8 +95,6 @@ export const rfsNodeMetaSchema = z.object({
    * key or URL as persisted in `data.src`. ASCII in practice; header-safe.
    */
   src: z.string().optional(),
-  /** Whether the node is locked against move/resize/auto-layout. */
-  locked: z.boolean().optional(),
   /**
    * Revision token over the node's authored content (`content` / `src`); the
    * same value carried as the download's `ETag`. Lets an agent skip re-reading
@@ -141,8 +139,6 @@ export const RFS_HEADERS = {
   nodeLabel: 'X-Huabu-Node-Label',
   /** `X-Huabu-Src` — artifact/URL ref for media nodes, when present. */
   src: 'X-Huabu-Src',
-  /** `X-Huabu-Locked` — `'true'`/`'false'` when the node is locked. */
-  locked: 'X-Huabu-Locked',
   /** `X-Huabu-Node-Edges` — `{"parents":[…],"children":[…]}` JSON string. */
   edges: 'X-Huabu-Node-Edges',
   /**

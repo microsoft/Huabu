@@ -222,8 +222,8 @@ describe('Note content pointer ownership', () => {
     expect(useGesturePreviewStore.getState().noteReadingNodeId).toBeNull();
   });
 
-  it('does not move a locked Note or turn its drag into a tap', () => {
-    nodes[0].data.locked = true;
+  it('does not move an immovable Note or turn its drag into a tap', () => {
+    nodes[0].draggable = false;
     const recognizer = createNoteContentRecognizer();
     recognizer.onDown(pointer('pointerdown'), ctx);
     recognizer.onMove?.(pointer('pointermove', 80), ctx);

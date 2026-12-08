@@ -21,7 +21,6 @@ export const isSameTreeItem = (
   if (an.data.label !== bn.data.label) return false;
   // A Space shortcut's row text comes from its target Space.
   if (an.data.targetCanvasId !== bn.data.targetCanvasId) return false;
-  if (an.data.locked !== bn.data.locked) return false;
   if (an.data.contentMissing !== bn.data.contentMissing) return false;
   if (an.data.artifactMissing !== bn.data.artifactMissing) return false;
   // SketchIcon depends on these references; reuse cached item when they
