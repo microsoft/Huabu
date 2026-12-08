@@ -432,13 +432,16 @@ export class DeviceEnrollments {
   }
 
   async list(owner: string): Promise<EnrollmentList> {
+    // A reset invalidates generations through the version record alone.
+    const version = await credentialVersion(owner);
     const result = await this.pool.query<{
       id: string;
       agentlet_id: string;
       created_at: Date;
       revoked_at: Date | null;
+      credential_version: number;
     }>(
-      `SELECT id,agentlet_id,created_at,revoked_at FROM ${enrollments} WHERE principal_id=$1 ORDER BY created_at,id`,
+      `SELECT id,agentlet_id,created_at,revoked_at,credential_version FROM ${enrollments} WHERE principal_id=$1 ORDER BY created_at,id`,
       [owner],
     );
     return result.rows.map((row) => ({
@@ -446,6 +449,7 @@ export class DeviceEnrollments {
       agentletId: row.agentlet_id,
       createdAt: row.created_at.toISOString(),
       revokedAt: row.revoked_at?.toISOString() ?? null,
+      active: !row.revoked_at && row.credential_version === version,
     }));
   }
 

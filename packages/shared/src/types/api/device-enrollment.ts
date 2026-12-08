@@ -50,7 +50,12 @@ export const enrollmentListSchema = z.array(
     enrollmentId: z.uuid(),
     agentletId,
     createdAt: z.iso.datetime(),
+    /** Set by owner revocation, replacement or proven refresh reuse. */
     revokedAt: z.iso.datetime().nullable(),
+    /** Whether this generation can still renew and open tunnels: unrevoked
+     * and issued under its owner's current credential version. A user-wide
+     * credential reset leaves `revokedAt` null but makes this false. */
+    active: z.boolean(),
   }),
 );
 export const enrollmentIdParams = z.strictObject({ id: z.uuid() });

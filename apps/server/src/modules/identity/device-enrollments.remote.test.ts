@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, inject, it, vi } from 'vitest';
 
 import {
   enrollmentKeySchema,
+  enrollmentListSchema,
   enrollmentProofInput,
   enrollmentTokensSchema,
 } from '@huabu/shared';
@@ -660,6 +661,14 @@ it('closes both roles for replacement and proven reuse while preserving sibling 
   });
   expect(revoked.statusCode).toBe(204);
   await vi.waitFor(() => expect(keep.map((s) => s.readyState)).toEqual([3, 3]));
+  const generations = new Map(
+    (await store.list('alice')).map((e) => [e.enrollmentId, e]),
+  );
+  for (const d of [first, next, sibling])
+    expect(generations.get(d.tokens.enrollmentId)).toMatchObject({
+      revokedAt: expect.any(String),
+      active: false,
+    });
 });
 
 it.each(['agentlet', 'session'] as const)(
@@ -793,8 +802,21 @@ it('checks current membership and reset versions before renewing or admitting', 
   } finally {
     members.add('alice');
   }
+  const listed = async () => {
+    const response = await app.inject({
+      url: '/api/agentlet/enrollments',
+      headers: alice,
+    });
+    expect(response.statusCode).toBe(200);
+    return enrollmentListSchema
+      .parse(response.json())
+      .find((e) => e.enrollmentId === d.tokens.enrollmentId);
+  };
+  expect(await listed()).toMatchObject({ revokedAt: null, active: true });
   const candidate = await store.issueCode('alice');
   await resetAgentCredentials('alice');
+  // The reset leaves the row unrevoked; the listing still reports it unusable.
+  expect(await listed()).toMatchObject({ revokedAt: null, active: false });
   await expect(store.refresh(request)).rejects.toThrow();
   await expect(
     store.redeem(redemption('stale-code', candidate.code, d.key)),

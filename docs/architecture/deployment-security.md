@@ -109,7 +109,7 @@ On `/api/acp/agent?auth=v2`, the gateway sends an `agentlet/challenge` notificat
 
 The [wire contracts](../../packages/shared/src/types/api/device-enrollment.ts) define the signed UTF-8 JSON arrays, including their purpose, origin, token or code digest and role-specific fields. Only public P-256 JWKs with canonical unpadded base64url coordinates are accepted. Signatures use SHA-256 and 64-byte IEEE-P1363 encoding. Token and code digests are unpadded base64url SHA-256 over the UTF-8 wire string.
 
-Members list their generations with `GET /enrollments` and revoke their own with `DELETE /enrollments/:id`. On the [single active writer](web-container.md), a committed revocation fences pending admissions for that generation and disconnects its live control and session sockets. The periodic identity check also reconciles live sockets with durable enrollment status. User-wide reset uses the existing version record.
+Members list their generations with `GET /enrollments` and revoke their own with `DELETE /enrollments/:id`. Each entry reports `revokedAt` and an effective `active` flag; a user-wide reset leaves `revokedAt` empty but clears `active`. On the [single active writer](web-container.md), a committed revocation fences pending admissions for that generation and disconnects its live control and session sockets. The periodic identity check also reconciles live sockets with durable enrollment status. User-wide reset uses the existing version record.
 
 ### Workspace and Space access
 
