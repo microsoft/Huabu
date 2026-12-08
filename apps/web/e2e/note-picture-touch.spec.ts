@@ -67,7 +67,7 @@ test('tapping a picture in a read-only Note offers Comment, as selecting its tex
       previewPath
     )) as typeof PreviewActions;
     const { useToolStore } = (await import(toolPath)) as typeof ToolModule;
-    useToolStore.getState().setInputModePreference('touch');
+    useToolStore.getState().setInputModePreference('finger');
     openPreviewNode(nodeId, { transient: false, focusEditor: false });
   }, NODE_ID);
   const editor = page.locator('.milkdown-note-preview .ProseMirror');
