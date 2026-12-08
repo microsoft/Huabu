@@ -119,6 +119,8 @@ export interface AnnotationMark {
   contextAfter: string;
   /** Present on an Image mark that refers to part of the image. */
   region?: ImageRegion;
+  /** The bitmap an Image comment points at; on a Note, a picture in its document. */
+  src?: string;
 }
 
 type Source = NonNullable<QuotedComment['source']>;
@@ -178,8 +180,11 @@ export function useAnnotationMarks(
       quote: comment.quote,
       contextBefore: comment.contextBefore,
       contextAfter: comment.contextAfter,
-      ...(comment.source?.kind === 'image' && comment.source.region
-        ? { region: comment.source.region }
+      ...(comment.source?.kind === 'image'
+        ? {
+            src: comment.source.src,
+            ...(comment.source.region ? { region: comment.source.region } : {}),
+          }
         : {}),
     });
     const marks = staged.map((comment) => toMark(comment, comment.draftId));

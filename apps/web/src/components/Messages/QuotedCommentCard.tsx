@@ -18,6 +18,8 @@ import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
+import { quoteAsText, splitQuoteImages } from './quoteImages';
+
 import type { QuotedComment } from '@huabu/shared';
 import type { ReactNode, RefObject } from 'react';
 
@@ -122,6 +124,22 @@ function QuoteLine({
     source?.kind === 'image' && source.region
       ? { src: source.src, canvasId: source.canvasId, region: source.region }
       : null;
+  // A passage from a Note can hold images; they show as images, not as the
+  // Markdown that refers to them.
+  const imageCanvasId = useCanvasStore((state) => state.canvasId);
+  const segments = splitQuoteImages(quote);
+  const hasImages = segments.some((segment) => 'image' in segment);
+  const plainQuote = hasImages
+    ? quoteAsText(quote, t('messages.quotedImage'))
+    : quote;
+  const quoteContent = hasImages ? (
+    <QuoteSegments
+      segments={segments}
+      canvasId={source?.canvasId ?? imageCanvasId ?? ''}
+    />
+  ) : (
+    quote
+  );
   return (
     <blockquote className={cn('min-w-0', reserveAction && 'pr-7')}>
       <Tooltip
@@ -129,10 +147,10 @@ function QuoteLine({
           origin ? (
             <>
               <span className="mb-1 block">{origin}</span>
-              {image ? null : quote}
+              {image ? null : plainQuote}
             </>
           ) : (
-            quote
+            plainQuote
           )
         }
         interactive
@@ -147,7 +165,7 @@ function QuoteLine({
           // plain one keeps its text as its name.
           aria-label={
             onOpen
-              ? `${t('messages.quoteSource')}: ${origin ? `${origin} - ` : ''}${quote}`
+              ? `${t('messages.quoteSource')}: ${origin ? `${origin} - ` : ''}${plainQuote}`
               : t('messages.fragmentQuotedPassage')
           }
           // Plain text at rest. A line that opens its source gets a hand
@@ -170,11 +188,38 @@ function QuoteLine({
               <span className="sr-only">{quote}</span>
             </>
           ) : (
-            quote
+            quoteContent
           )}
         </Button>
       </Tooltip>
     </blockquote>
+  );
+}
+
+/** A quotation's text with its images shown inline at the line's height. */
+function QuoteSegments({
+  segments,
+  canvasId,
+}: {
+  segments: ReturnType<typeof splitQuoteImages>;
+  canvasId: string;
+}) {
+  return (
+    <>
+      {segments.map((segment, index) =>
+        'image' in segment ? (
+          <img
+            key={index}
+            src={resolveArtifactUrl(segment.image, canvasId)}
+            alt=""
+            data-quoted-image
+            className="border-edge-default mx-0.5 inline-block h-5 max-w-24 rounded-sm border object-cover align-text-bottom"
+          />
+        ) : (
+          <span key={index}>{segment.text}</span>
+        ),
+      )}
+    </>
   );
 }
 

@@ -248,7 +248,9 @@ export function MilkdownFloatingToolbar({
   const mathSelectionRef = useRef<MilkdownTextRange | null>(null);
   const blockListOpen = openPopover === 'block-list';
   const mathOpen = openPopover === 'inline-math';
-  const hasTextSelection = !!instance?.getSelectionText()?.trim();
+  // A picked image counts: it can be commented on like selected text.
+  const hasTextSelection =
+    !!instance?.getSelectionText()?.trim() || !!instance?.getTextSelection?.();
   const toolbarOpen =
     selectionRect !== null &&
     engaged &&

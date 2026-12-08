@@ -337,3 +337,38 @@ it('reopens a node-free file-reference PDF source via openPreviewFile from its c
     vi.unstubAllGlobals();
   }
 });
+
+it('shows the images a quotation carries as images, not as their Markdown', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  await i18n.changeLanguage('en');
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QuotedCommentCard
+          comment={{
+            quote:
+              'See ![](artifact-910692e1-810c-4bdf-ac77-53b2f6893cb1.png) here',
+            contextBefore: '',
+            contextAfter: '',
+            comment: 'Which one?',
+            source: {
+              kind: 'chat',
+              canvasId: 'space',
+              threadId: 'thread',
+              messageId: 'message',
+            },
+          }}
+        />,
+      ),
+    );
+    const line = host.querySelector('blockquote button');
+    expect(line?.querySelectorAll('img[data-quoted-image]')).toHaveLength(1);
+    expect(line?.textContent).toBe('See  here');
+    expect(line?.getAttribute('aria-label')).toBe('Quoted passage');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

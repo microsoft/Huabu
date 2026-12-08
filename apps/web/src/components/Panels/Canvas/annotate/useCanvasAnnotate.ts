@@ -64,7 +64,11 @@ function annotatableNodeAt(event: PointerEvent): string | null {
   return hit && hitType && ANNOTATABLE.has(hitType) ? hit : null;
 }
 
-function captureAt(nodeId: string, area: Box): AnnotationOutcome {
+function captureAt(
+  nodeId: string,
+  area: Box,
+  start: { x: number; y: number },
+): AnnotationOutcome {
   const { nodes, canvasId } = useCanvasStore.getState();
   const node = nodes.find((entry) => entry.id === nodeId);
   const nodeElement = document.querySelector(
@@ -77,8 +81,10 @@ function captureAt(nodeId: string, area: Box): AnnotationOutcome {
       canvasId,
       nodeId,
       nodeElement,
+      label: data.label,
       content: data.content ?? '',
       area,
+      start,
     });
   }
   if (node.type === 'image' && data.src) {
@@ -145,7 +151,7 @@ export function useCanvasAnnotate({
         canvas.selectNodes([session.nodeId]);
         return;
       }
-      const outcome = captureAt(session.nodeId, area);
+      const outcome = captureAt(session.nodeId, area, session.start);
       if (outcome.kind === 'captured') setCapture(outcome.capture);
       else {
         toast(

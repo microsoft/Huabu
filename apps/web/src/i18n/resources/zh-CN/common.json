@@ -1577,6 +1577,7 @@
     "fragmentCopyFailed": "无法复制所选文字，请重试。",
     "fragmentCommentPlaceholder": "添加评论…",
     "fragmentQuotedPassage": "引用内容",
+    "quotedImage": "图片",
     "quotedComments": "引用评论",
     "removeQuotedComment": "移除引用评论",
     "editQuotedComment": "编辑评论",
