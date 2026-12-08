@@ -109,11 +109,12 @@ function isAutoHeightHint(value: unknown): value is AutoHeightHint {
 
 /**
  * Identity of the thing a renderer-owned node box was measured against:
- * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``.
+ * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``, followed by `:${labelRevision}` for a `question` that has a label.
  *
  * Used for the types whose size only a renderer knows (`content` height
  * policy). It proves a reported box still describes the node's content and
- * authored width; like {@link AutoHeightKey} it requires hydrated content.
+ * authored width, and for a `question` the label its card shows; like
+ * {@link AutoHeightKey} it requires hydrated content.
  */
 export type MeasuredSizeKey = string;
 
@@ -125,9 +126,15 @@ export function measuredSizeKey(node: Node): MeasuredSizeKey {
     src: typeof data?.src === 'string' ? data.src : undefined,
   });
   const width = (node.style as { width?: unknown } | undefined)?.width;
+  // A Question card shows its label, not its content.
+  const label = (node.data as { label?: unknown } | undefined)?.label;
+  const shown =
+    node.type === 'question' && typeof label === 'string' && label.trim()
+      ? `:${nodeRevisionOf({ content: label.trim() })}`
+      : '';
   return `${HEIGHT_LAYOUT_VERSION}:${revision}:${
     typeof width === 'number' && Number.isFinite(width) ? width : 'auto'
-  }`;
+  }${shown}`;
 }
 
 /**

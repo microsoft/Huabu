@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   postCanvasExecute: vi.fn(),
   getCanvas: vi.fn(),
   putNodeContent: vi.fn(),
+  getNodeContent: vi.fn(),
   postCanvasEvents: vi.fn(),
 }));
 vi.mock('../api', async (actual) => ({
@@ -33,14 +34,21 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { dismissToast, toast } from '@/components/Common/Toast';
+import {
+  __resetHeightCommitSuspension,
+  resumeHeightCommits,
+  suspendHeightCommits,
+} from '@/components/Nodes/shared/height/commitSuspension';
 import { i18n } from '@/i18n';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
+  adoptRemoteNodeContent,
   drainPendingSaves,
   hasUnsavedCanvasEdits,
   requestCanvasResync,
+  requestMeasuredSizeCheck,
   resetCanvasSyncForTests,
   setCanvasSyncLineageForTests,
 } from './canvasStore';
@@ -1916,6 +1924,271 @@ describe('renderer-measured boxes', () => {
     state()._setStateRaw({ nodes });
     server.reset(nodes, [], 1);
   }
+
+  describe('a Question card, whose box depends on its label', () => {
+    const question = (
+      label: string,
+      data: Record<string, unknown> = {},
+    ): Node => ({
+      id: TEXT,
+      type: 'question',
+      parentId: FRAME,
+      position: { x: 20, y: 60 },
+      style: { width: 200 },
+      data: { type: 'question', label, content: 'The question asked', ...data },
+    });
+    /** What the card's renderer measures; the stored box may say otherwise. */
+    const rendered = { width: 200, height: 340 };
+    /** The card is on screen: React Flow has mounted a renderer for it. */
+    const mount = () => {
+      const element = document.createElement('div');
+      element.className = 'react-flow__node';
+      element.dataset.id = TEXT;
+      Object.defineProperty(element, 'offsetWidth', {
+        get: () => rendered.width,
+      });
+      Object.defineProperty(element, 'offsetHeight', {
+        get: () => rendered.height,
+      });
+      document.body.append(element);
+      return element;
+    };
+    let mounted: HTMLElement;
+    beforeEach(() => {
+      rendered.width = 200;
+      rendered.height = 340;
+      mounted = mount();
+    });
+    afterEach(() => {
+      mounted.remove();
+      __resetHeightCommitSuspension();
+    });
+
+    it('reports a box measured for another label, without any earlier measurement', async () => {
+      const oldKey = measuredSizeKey(question('A long first title that wraps'));
+      seed(
+        question('Short', {
+          measuredSize: { width: 200, height: 340, measuredFor: oldKey },
+        }),
+      );
+      measure(200, 309);
+      expect(own).toHaveLength(1);
+      expect(commandsOf(own[0].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
+    });
+
+    it('reports again when a rename made the server ignore the first box of a new card', async () => {
+      rendered.height = 104;
+      seed(question('', { content: 'The question asked' }));
+      measure(200, 104);
+      expect(own).toHaveLength(1);
+      // The title arrives from another page while the box is on its way, so
+      // the server finds the box measured for a label the card no longer has.
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'A short title' } }],
+        },
+      ]);
+      await answer(0);
+      expect(serverNode(TEXT)?.data.measuredSize).toBeUndefined();
+      deliver(update, 'agent');
+      await vi.advanceTimersByTimeAsync(1_000);
+      // The card is as high as before, so nothing was measured again, and the
+      // page asks for the box to be filed under the new key.
+      expect(own.length).toBeGreaterThan(1);
+      await answer(own.length - 1);
+      expect(serverNode(TEXT)?.data.measuredSize).toMatchObject({
+        height: 104,
+        measuredFor: measuredSizeKey(serverNode(TEXT) as Node),
+      });
+    });
+
+    it('reports the box again when a rename arrives as fetched content, the card unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      // Another page or preprocessing renamed it: the page is told to fetch.
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      expect(node(TEXT).data.label).toBe('A title from preprocessing');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('leaves a card that is off screen to report when it comes back', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // What the store keeps for it is the box of the old title.
+      expect(own).toHaveLength(1);
+      // Back on screen, its renderer measures the card afresh.
+      mounted = mount();
+      measure(200, 309);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
+    });
+
+    it('checks a card that is mounted again at the size the store holds', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Back on screen at the same size: React Flow measures what the store
+      // holds, so it emits nothing, and the mount asks for the check.
+      mounted = mount();
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('checks a card renamed behind the page when the Space is loaded in place', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      // The renderers stay mounted through a refresh, so nothing is measured.
+      await state().loadCanvas(SPACE, { inPlace: true });
+      expect(node(TEXT).data.label).toBe('Renamed meanwhile');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('reports what its renderer measures, not the box a load took from the server', async () => {
+      const first = question('A long first title that wraps');
+      seed({
+        ...question('Short', {
+          measuredSize: {
+            width: 200,
+            height: 135,
+            measuredFor: measuredSizeKey(first),
+          },
+        }),
+        // The server mirrors a stored box to `measured`.
+        measured: { width: 200, height: 135 },
+      });
+      // The renderer shows one line, though the server holds two lines for
+      // the old title, and the load below hands that box to the node.
+      rendered.height = 104;
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      const loading = state().loadCanvas(SPACE, { inPlace: true });
+      // A load of a Space whose Frame header is stored in the old way first
+      // sends the migration, and loads again once it is answered.
+      await flush();
+      await answer(0);
+      await loading;
+      expect(node(TEXT).measured).toMatchObject({ height: 135 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 104)] },
+      ]);
+    });
+
+    it('waits for a resize to settle before it checks a card', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      // The card is renamed behind the page while the person resizes it: what
+      // the renderer shows is a preview, which the server would ignore.
+      suspendHeightCommits('node-resize');
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Released at the same width: no key changes, and nothing else asks.
+      resumeHeightCommits('node-resize');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('says nothing when a card mounts and the store already holds its box', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+    });
+
+    it('reports the box again when another page renames the card and the box is unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Another title' } }],
+        },
+      ]);
+      expect(deliver(update, 'agent')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+    });
+  });
 
   it('reports the box once and the server lays the Frame out around it, without a whole-Space save', async () => {
     seed();

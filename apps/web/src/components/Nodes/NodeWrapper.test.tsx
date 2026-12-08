@@ -18,6 +18,7 @@ import { NodeWrapper } from './NodeWrapper';
 
 const mocks = vi.hoisted(() => ({
   takeover: vi.fn(() => null),
+  measuredSizeCheck: vi.fn(),
   flow: {
     transform: [0, 0, 1],
     nodeLookup: new Map<string, { style: { width: number; height: number } }>(),
@@ -44,6 +45,7 @@ vi.mock('@/store/canvasStore.ts', () => ({
   default: (select: (state: typeof mocks.canvas) => unknown) =>
     select(mocks.canvas),
   clearNodeDuplicateGuard: vi.fn(),
+  requestMeasuredSizeCheck: mocks.measuredSizeCheck,
 }));
 vi.mock('@/hooks/useNodePresentation', () => ({
   useNodePresentation: () => ({ mode: mocks.mode, zoom: 1 }),
@@ -101,6 +103,7 @@ describe('NodeWrapper radius contract', () => {
   let root: Root;
   beforeEach(() => {
     mocks.takeover.mockClear();
+    mocks.measuredSizeCheck.mockClear();
     mocks.mode = 'overview';
     mocks.suppressed = false;
     mocks.canvas.nodes = [];
@@ -137,6 +140,23 @@ describe('NodeWrapper radius contract', () => {
     if (!shell || !content) throw new Error('Missing node shell');
     return { shell, content };
   }
+
+  it.each(['question', 'text', 'spacePreview'] as const)(
+    'asks for the stored box of a %s to be checked when it mounts',
+    (type) => {
+      render({ type });
+      expect(mocks.measuredSizeCheck).toHaveBeenCalledTimes(1);
+      expect(mocks.measuredSizeCheck).toHaveBeenCalledWith('node');
+    },
+  );
+
+  it.each(['image', 'note', 'frame'] as const)(
+    'does not check the stored box of a %s, which a renderer does not size',
+    (type) => {
+      render({ type });
+      expect(mocks.measuredSizeCheck).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([false, true])(
     'connects the mounted Question shell to takeover with Frame suppression %s',
