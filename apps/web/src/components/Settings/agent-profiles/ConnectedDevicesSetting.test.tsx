@@ -995,6 +995,85 @@ describe('enrolled devices', () => {
     ).toBe('settings.revokeDeviceAccessCheckFailed');
   });
 
+  it('treats a missing list before revoking as unavailable and sends nothing', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(null);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    ).toBe('settings.revokeDeviceAccessCheckFailed');
+  });
+
+  it('does not report success when the list is missing after revoking', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(null);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith(
+      'settings.revokeDeviceAccessUnverified',
+      { tone: 'warning' },
+    );
+    expect(toast).not.toHaveBeenCalledWith(
+      'settings.revokeDeviceAccessDone',
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    [
+      'confirms a revocation whose acknowledgement was lost',
+      [entry('lab', ids.current, revoked)],
+      'settings.revokeDeviceAccessDone',
+      'success',
+    ],
+    [
+      'reports an unconfirmed result when the recheck after a lost acknowledgement is unavailable',
+      null,
+      'settings.revokeDeviceAccessUnverified',
+      'warning',
+    ],
+  ] as const)('%s', async (_name, recheck, message, tone) => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(recheck as EnrollmentList | null);
+    enrollmentApi.revokeDeviceEnrollment.mockRejectedValueOnce(
+      new TypeError('Failed to fetch'),
+    );
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).toHaveBeenCalledOnce();
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(3);
+    expect(toast).toHaveBeenCalledWith(message, { tone });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('keeps the confirmation open when a failed revocation left the device active', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)]);
+    enrollmentApi.revokeDeviceEnrollment.mockRejectedValueOnce(
+      new Error('Service unavailable'),
+    );
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(toast).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    ).toBe('settings.revokeDeviceAccessUnchanged');
+  });
+
   it('shows a failed list load with a retry, then the enrolled devices', async () => {
     enrollmentApi.listDeviceEnrollments
       .mockRejectedValueOnce(new Error('Service unavailable'))

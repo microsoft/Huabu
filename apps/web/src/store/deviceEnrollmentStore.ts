@@ -29,13 +29,17 @@ export interface DeviceEnrollment {
  * - `replaced`: another generation is active now (the device enrolled
  *   again); its ID is the one to revoke if the owner confirms.
  * - `inactive`: the device had no active generation to revoke.
- * - `unverified`: the request was sent but the result could not be read.
+ * - `unverified`: the request may have been delivered but no authoritative
+ *   list could be read afterwards.
+ * - `unchanged`: a list read afterwards still shows the same generation
+ *   active, so the request did not take effect; `reason` is its error.
  */
 export type RevocationOutcome =
   | { outcome: 'revoked' }
   | { outcome: 'replaced'; enrollmentId: string }
   | { outcome: 'inactive' }
-  | { outcome: 'unverified' };
+  | { outcome: 'unverified' }
+  | { outcome: 'unchanged'; reason?: string };
 
 interface DeviceEnrollmentState {
   /** Whether the Server enrolls devices; undefined until the first load. */
@@ -111,19 +115,30 @@ export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
       return loading;
     },
     revoke: async (agentletId, enrollmentId) => {
+      // Only a successful list read is authoritative; a missing list (404)
+      // says nothing about this device.
       const read = async () => {
-        const devices = summarizeEnrollments(
-          (await listDeviceEnrollments()) ?? [],
-        );
+        const list = await listDeviceEnrollments();
+        if (list === null)
+          throw new Error('The list of enrolled devices is unavailable');
+        const devices = summarizeEnrollments(list);
         set({ devices, error: null, available: true });
         return devices.get(agentletId)?.activeEnrollmentId;
       };
       // The cached list may be stale: the device may have enrolled again.
+      // A failure here rejects before anything was sent.
       const current = await read();
       if (!current) return { outcome: 'inactive' };
       if (current !== enrollmentId)
         return { outcome: 'replaced', enrollmentId: current };
-      await revokeDeviceEnrollment(current);
+      // A failed response may still have been delivered and committed, so
+      // the result is always read back.
+      let delivery: unknown;
+      try {
+        await revokeDeviceEnrollment(current);
+      } catch (error) {
+        delivery = error;
+      }
       let after: string | undefined;
       try {
         after = await read();
@@ -136,6 +151,11 @@ export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
         });
         return { outcome: 'unverified' };
       }
+      if (after === current)
+        return {
+          outcome: 'unchanged',
+          ...(delivery instanceof Error ? { reason: delivery.message } : {}),
+        };
       return after
         ? { outcome: 'replaced', enrollmentId: after }
         : { outcome: 'revoked' };

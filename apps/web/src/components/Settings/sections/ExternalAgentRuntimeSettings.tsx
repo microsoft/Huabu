@@ -442,6 +442,8 @@ export function AgentConnectionSettings({
   >('');
   // A reusable command can still connect a device that was never enrolled;
   // the Server refuses it for an ID with enrollment history.
+  // Huabu Desktop needs no source checkout, command or terminal.
+  const desktopTarget = enrollment === true && target === 'desktop';
   const legacyAllowed = useDeviceEnrollmentStore(
     (state) => !agentletIdHasEnrollment(state.devices, device?.agentletId),
   );
@@ -513,7 +515,7 @@ export function AgentConnectionSettings({
           : t('settings.agentletHowToConnectDescription')}
       </p>
       <ol className="list-decimal space-y-5 pl-5 marker:font-medium">
-        <li className="pl-1">
+        <li className="pl-1" hidden={desktopTarget}>
           <h4 className="font-medium">{t('settings.agentletPrepareDevice')}</h4>
           <p className="text-fg-muted mt-1">
             {t('settings.agentletRequirements')}
@@ -539,7 +541,13 @@ export function AgentConnectionSettings({
           </pre>
         </li>
         <li className="pl-1">
-          <h4 className="font-medium">{t('settings.agentletRunConnection')}</h4>
+          <h4 className="font-medium">
+            {t(
+              enrollment
+                ? 'settings.agentletChooseConnection'
+                : 'settings.agentletRunConnection',
+            )}
+          </h4>
           <p className="text-fg-muted mt-1">
             {t(
               enrollment
@@ -602,13 +610,27 @@ export function AgentConnectionSettings({
                   <p className="text-fg-muted mt-2">
                     {t('settings.agentletEnrollmentSecurityInfo')}
                   </p>
+                  {device && (
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.enrollmentSameIdHint')}
+                    </p>
+                  )}
                 </>
               ) : target === 'desktop' ? (
-                <p className="text-fg-muted mt-2">
-                  {t('settings.enrollmentTargetDesktopHelp', {
-                    origin: window.location.origin,
-                  })}
-                </p>
+                <>
+                  <p className="text-fg-muted mt-2">
+                    {t('settings.enrollmentTargetDesktopHelp', {
+                      origin: window.location.origin,
+                    })}
+                  </p>
+                  {device && (
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.enrollmentDesktopSameIdHint', {
+                        device: device.displayName,
+                      })}
+                    </p>
+                  )}
+                </>
               ) : target === 'other' ? (
                 legacyAllowed ? (
                   <>
@@ -723,7 +745,7 @@ export function AgentConnectionSettings({
               </div>
             )}
         </li>
-        <li className="pl-1">
+        <li className="pl-1" hidden={desktopTarget}>
           <h4 className="font-medium">
             {t('settings.agentletCheckConnection')}
           </h4>
@@ -751,23 +773,29 @@ export function AgentConnectionSettings({
         </Button>
         {detailsExpanded && (
           <div id={detailsId} className="text-fg-muted mt-3 space-y-3">
-            <p>{t('settings.agentletEnvFileInstructions')}</p>
-            <Button
-              variant="outline"
-              tone="neutral"
-              size="field"
-              onClick={() => void copyConnection('env-file')}
-              disabled={copying !== null}
-            >
-              {copying === 'env-file'
-                ? t('settings.agentletCommandCopying')
-                : t('settings.agentletEnvFileCopy')}
-            </Button>
-            <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
-              <code translate="no">
-                {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
-              </code>
-            </pre>
+            {/* The reusable file cannot reconnect an ID with enrollment
+                history, and Desktop needs no file. */}
+            {legacyAllowed && !desktopTarget ? (
+              <>
+                <p>{t('settings.agentletEnvFileInstructions')}</p>
+                <Button
+                  variant="outline"
+                  tone="neutral"
+                  size="field"
+                  onClick={() => void copyConnection('env-file')}
+                  disabled={copying !== null}
+                >
+                  {copying === 'env-file'
+                    ? t('settings.agentletCommandCopying')
+                    : t('settings.agentletEnvFileCopy')}
+                </Button>
+                <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
+                  <code translate="no">
+                    {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
+                  </code>
+                </pre>
+              </>
+            ) : null}
             {personalDevices && (
               <div className="space-y-2 pt-1">
                 <p>{t('settings.resetDeviceCredentialsDescription')}</p>

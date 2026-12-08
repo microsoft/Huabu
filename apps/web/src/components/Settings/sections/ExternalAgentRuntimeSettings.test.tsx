@@ -791,13 +791,32 @@ describe('ExternalAgentRuntimeSettings', () => {
       'settings.agentletEnrollmentCodeExpires',
     );
     await chooseTarget('settings.enrollmentTargetLinux');
-    // A kept env file still carries the reusable credential, never a code.
+    // Reconnecting keeps the ID: the hint says to reuse the same CLI identity.
+    expect(container.textContent).toContain('settings.enrollmentSameIdHint');
+    // An enrolled ID cannot reconnect with a reusable file: none is offered,
+    // while the personal credential reset stays available.
+    useIdentityStore.setState({
+      identity: { provider: 'bubble' } as never,
+    } as never);
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    expect(maybeButton('settings.agentletEnvFileCopy')).toBeUndefined();
+    expect(container.textContent).not.toContain('--env-file');
+    expect(container.textContent).toContain(
+      'settings.resetDeviceCredentialsDescription',
+    );
+  });
+
+  it('offers the reusable file for a new device in enrollment mode', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
     await act(async () =>
       button('settings.agentletOtherConnectionOptions').click(),
     );
     await act(async () => button('settings.agentletEnvFileCopy').click());
     expect(createConnectionCommand).toHaveBeenLastCalledWith(
-      'posix',
+      isWindows() ? 'powershell' : 'posix',
       'env-file',
       undefined,
     );
@@ -810,6 +829,18 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).toContain(
       'settings.enrollmentTargetDesktopHelp',
     );
+    // No checkout, terminal step or reusable file for an installed app.
+    const hiddenSteps = [...container.querySelectorAll('ol > li')].filter(
+      (item) => (item as HTMLElement).hidden,
+    );
+    expect(hiddenSteps.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('settings.agentletPrepareDevice'),
+      expect.stringContaining('settings.agentletCheckConnection'),
+    ]);
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    expect(maybeButton('settings.agentletEnvFileCopy')).toBeUndefined();
     expect(
       maybeButton('settings.agentletEnrollmentCommandCopy'),
     ).toBeUndefined();

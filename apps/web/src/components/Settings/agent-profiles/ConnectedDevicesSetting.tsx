@@ -106,6 +106,17 @@ export function ConnectedDevicesSetting({
     setRevoking(true);
     try {
       const result = await revokeEnrollment(device.agentletId, enrollmentId);
+      if (result.outcome === 'unchanged') {
+        setPendingRevoke({
+          device,
+          enrollmentId,
+          replaced: pendingRevoke.replaced,
+          error: t('settings.revokeDeviceAccessUnchanged', {
+            reason: result.reason ?? t('settings.revokeDeviceAccessFailed'),
+          }),
+        });
+        return;
+      }
       if (result.outcome === 'replaced') {
         // A newer generation is active: the owner confirms that one too.
         setPendingRevoke({
