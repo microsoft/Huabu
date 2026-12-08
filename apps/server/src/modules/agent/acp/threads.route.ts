@@ -439,10 +439,28 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         type: 'steer',
         data: { blocks: [{ type: 'text', text }] },
       });
-      if (!ack.ok)
-        return {
-          outcome: ack.code === 'unsupported' ? 'unsupported' : 'not_running',
-        };
+      if (!ack.ok) {
+        if (ack.code === 'unsupported')
+          return { outcome: 'unsupported' as const };
+        // These mean the message was never handed to the agent. Any other
+        // failure (a transport error or timeout) may have come after the
+        // agent took it, so it is not reported as "nothing to join": the web
+        // would interrupt and send the message again.
+        if (
+          ack.code === 'not_running' ||
+          ack.code === 'not_found' ||
+          ack.code === 'session_suspended'
+        )
+          return { outcome: 'not_running' as const };
+        request.log.warn(
+          { threadId, err: ack.error },
+          '[acp/threads] steer outcome unknown',
+        );
+        return reply.status(502).send({
+          message: 'The agent did not confirm the steered message',
+          code: 'steer_unconfirmed',
+        });
+      }
       // The turn's driver drains this into the stream ahead of its next event.
       if (!lease.record({ type: 'user_steer', data: { content: text } }))
         request.log.warn(
