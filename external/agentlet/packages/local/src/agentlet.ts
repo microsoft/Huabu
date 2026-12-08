@@ -802,6 +802,34 @@ export class Agentlet {
       return;
     }
 
+    // The host times each socket's hello from the moment it opens, so a
+    // challenged session obtains its access before any agent starts. A
+    // control change while waiting cancels the spawn before it begins.
+    let sessionAccess: DeviceAccess | undefined;
+    if (this.credentials) {
+      const requestSocket = this.controlWs;
+      try {
+        sessionAccess = await this.credentials.access();
+      } catch (error) {
+        if (this.controlWs === requestSocket)
+          this.sendDaemonResponse(requestId, undefined, {
+            code: -32000,
+            message: `Device credential unavailable: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        return;
+      }
+      if (
+        this.controlWs !== requestSocket ||
+        this.shutdownInProgress ||
+        this.serverRestartInProgress
+      ) {
+        this.logger.warn('spawn_cancelled', {
+          message: 'Server disconnected while preparing the device credential.',
+        });
+        return;
+      }
+    }
+
     if (
       this.options.maxAgents &&
       this.agents.size + this.startingAgents.size >= this.options.maxAgents
@@ -1029,14 +1057,6 @@ export class Agentlet {
         }
       });
 
-      // The host times each socket's hello from the moment it opens, so a
-      // challenged session renews before dialing, not after the challenge.
-      if (this.credentials) {
-        await this.credentials.access();
-        if (this.shutdownInProgress || this.serverRestartInProgress)
-          throw new Error('Agentlet is stopping or preparing to reconnect');
-      }
-
       this.agents.set(sessionId, managed);
       this.startingAgents.delete(agent);
 
@@ -1044,7 +1064,9 @@ export class Agentlet {
       const agentWs = new WsClient({
         serverUrl: this.options.server,
         token: this.options.token,
-        ...(this.credentials ? { credentials: this.credentials } : {}),
+        ...(this.credentials
+          ? { credentials: this.credentials, access: sessionAccess }
+          : {}),
         sessionId,
         role: 'session',
         agentletId: this.daemonId,

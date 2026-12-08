@@ -29,6 +29,9 @@ export interface WsClientOptions {
   /** Answer the host's socket challenge with this device credential instead
    * of sending `token`. */
   credentials?: DeviceCredentials;
+  /** Access prepared before dialing, used for the first hello while it is
+   * comfortably valid so the hello clock never covers a renewal. */
+  access?: DeviceAccess;
   sessionId: string;
   /** Connection role — agentlet control channel or per-session relay */
   role: 'agentlet' | 'session';
@@ -60,6 +63,9 @@ export interface WsClientEvents {
   handshake_ok: [result: AgentHelloResult];
   handshake_error: [error: { code: number; message: string }];
 }
+
+/** A prepared access token must outlive the hello by at least this long. */
+const PREPARED_ACCESS_MIN_MS = 5_000;
 
 export class WsClient extends EventEmitter<WsClientEvents> {
   private ws: WebSocket | null = null;
@@ -179,7 +185,12 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     const ws = this.ws;
     this.helloSent = true;
     try {
-      const access = await credentials.access();
+      const prepared = this.options.access;
+      this.options.access = undefined;
+      const access =
+        prepared && prepared.expiresAt - Date.now() > PREPARED_ACCESS_MIN_MS
+          ? prepared
+          : await credentials.access();
       if (this.ws !== ws || !ws) return;
       this.access = access;
       this.sendHello(

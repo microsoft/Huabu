@@ -430,6 +430,106 @@ describe('device hello failures', () => {
   });
 });
 
+describe('session credential preparation', () => {
+  it.each(['lost', 'replaced'] as const)(
+    'starts nothing when control is %s while the session credential is prepared',
+    async (change) => {
+      const { DeviceCredentials } = await import('../src/device-credentials.js');
+      const { AgentProcess } = await import('../src/agent-process.js');
+      const { send } = await connectedDaemon([]);
+      send({ jsonrpc: '2.0', id: 1, result: { sessionId: 'control' } });
+      const control = sockets[0]!;
+      let release!: (value: unknown) => void;
+      const prepared = {
+        accessToken: 'synthetic-access',
+        expiresAt: Date.now() + 600_000,
+        enrollmentId: 'e',
+        refreshToken: 'r',
+        key: null,
+      };
+      // Only the spawn's preparation is held; a reconnect gets access at once.
+      const access = vi
+        .spyOn(DeviceCredentials.prototype, 'access')
+        .mockImplementationOnce(
+          () => new Promise((resolve) => (release = resolve)) as never,
+        )
+        .mockResolvedValue(prepared as never);
+      const start = vi.spyOn(AgentProcess.prototype, 'start');
+      send({
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'server/spawn',
+        params: { sessionSpec: { command: 'node -e 0', cwd: home } },
+      });
+      await vi.waitFor(() => expect(access).toHaveBeenCalled());
+      control.close();
+      if (change === 'replaced')
+        await vi.waitFor(() => expect(sockets).toHaveLength(2), {
+          timeout: 3000,
+        });
+      release(prepared);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(start).not.toHaveBeenCalled();
+      // No session socket was dialed and no spawn result reached any control.
+      expect(sockets.some((s) => new URL(s.url).searchParams.get('role') === 'session')).toBe(false);
+      expect(
+        sockets.flatMap((s) => s.sent).some((m) => JSON.parse(m).id === 7),
+      ).toBe(false);
+    },
+  );
+});
+
+describe('first session hello', () => {
+  it('signs with the access prepared before dialing instead of renewing in the hello clock', async () => {
+    const { WsClient } = await import('../src/ws-client.js');
+    const prepared = {
+      accessToken: 'prepared-access',
+      expiresAt: Date.now() + 120_000,
+      enrollmentId: 'e',
+      refreshToken: 'r',
+      key: null,
+    };
+    const credentials = {
+      access: vi.fn(async () => {
+        throw new Error('must not renew inside the hello clock');
+      }),
+      helloAuth: vi.fn((access: { accessToken: string }) => ({
+        scheme: 'es256-p256-v1',
+        accessToken: access.accessToken,
+        signature: 'sig',
+      })),
+      refused: vi.fn(),
+    };
+    const client = new WsClient({
+      serverUrl: 'ws://127.0.0.1:3001/api/acp/agent',
+      token: '',
+      credentials: credentials as never,
+      access: prepared as never,
+      sessionId: 'session-1',
+      role: 'session',
+      agentletId: AGENTLET_ID,
+      agent: { command: 'x', pid: 1, cwd: '/' },
+      capabilities: { autoRestart: false, bufferLimit: 1 },
+      heartbeatInterval: 0,
+      allowInsecure: true,
+    });
+    client.connect();
+    const socket = sockets.at(-1)!;
+    socket.readyState = 1;
+    socket.emit('open');
+    socket.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ jsonrpc: '2.0', method: 'agentlet/challenge', params: { nonce: 'n' } }),
+      ),
+      false,
+    );
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(1));
+    expect(JSON.parse(socket.sent[0]!).params.auth.accessToken).toBe('prepared-access');
+    expect(credentials.access).not.toHaveBeenCalled();
+  });
+});
+
 describe('device credential isolation', () => {
   it('reads the enrollment code once and removes it from the environment', () => {
     process.env[ENROLLMENT_CODE_ENV] = 'one-time-code';
