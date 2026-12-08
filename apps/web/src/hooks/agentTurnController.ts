@@ -1606,10 +1606,6 @@ async function executePreparedAgentTurn(
               conversationView.conversationOwner.threadId,
             );
         }
-      } catch (error) {
-        console.error('Failed to refresh Agent turn presentation', error);
-        result.error ??=
-          error instanceof Error ? error : new Error(String(error));
       } finally {
         preparingTurnCancellations.delete(acceptanceKey);
         useChatStore.getState().setThreadPreparing(threadId, false);
