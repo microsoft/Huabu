@@ -80,6 +80,21 @@ test('tapping a picture in a read-only Note offers Comment, as selecting its tex
     exact: true,
   });
   await expect(comment).toBeVisible();
+  // Pressing the panel around the Note, outside its content, stands the toolbar
+  // down and the focus that follows on the panel does not bring it back.
+  const strip = page.getByRole('tablist').first();
+  const stripBox = await strip.boundingBox();
+  if (!stripBox) throw new Error('Missing tab strip');
+  await page.touchscreen.tap(
+    stripBox.x + stripBox.width - 3,
+    stripBox.y + stripBox.height / 2,
+  );
+  await expect(comment).toBeHidden();
+  await page.waitForTimeout(500);
+  await expect(comment).toBeHidden();
+  // Coming back to the Note's content brings it back.
+  await image.tap();
+  await expect(comment).toBeVisible();
   await comment.tap();
   await expect(
     page.getByRole('textbox', { name: 'Comment', exact: true }),
