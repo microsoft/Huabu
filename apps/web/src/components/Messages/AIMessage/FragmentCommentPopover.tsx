@@ -49,8 +49,12 @@ export function FragmentCommentPopover({
 
   return (
     <Popover
+      // Every entry point opens the form 8px below the selection, flush with
+      // its left edge; without a measured selection the point stands in.
       position={selection.position}
-      offset={{ x: 4, y: 8 }}
+      referenceRect={selection.selectionRect}
+      placement="bottom-start"
+      offset={{ x: 0, y: 8 }}
       onDismiss={onDismiss}
       className="focus-within:border-info focus-within:ring-info-bg w-80 rounded-2xl p-3 transition-colors focus-within:ring-2"
       onOpenAutoFocus={() => inputRef.current?.focus({ preventScroll: true })}

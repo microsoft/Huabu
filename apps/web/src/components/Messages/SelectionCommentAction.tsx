@@ -40,16 +40,27 @@ import type { AgentMode, QuotedComment } from '@huabu/shared';
 
 import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
 
+/** Bounds of the live text selection, or undefined when nothing is selected. */
+function liveSelectionRect(): DOMRect | undefined {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return undefined;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0 ? rect : undefined;
+}
+
 export function SelectionCommentAction({
   canvasId,
   threadId,
   capture,
+  selectionRect,
   onDismiss,
   onEditingChange,
 }: {
   canvasId: string;
   threadId?: string;
   capture: () => Omit<QuotedComment, 'comment'> | null;
+  /** Bounds of the selected passage; defaults to the live DOM selection. */
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
@@ -58,6 +69,7 @@ export function SelectionCommentAction({
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
+    rect?: DOMRect;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -72,6 +84,7 @@ export function SelectionCommentAction({
         contextBefore: snapshot.quote.contextBefore,
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
+        selectionRect: snapshot.rect,
       },
       onDismiss: dismiss,
     };
@@ -123,6 +136,7 @@ export function SelectionCommentAction({
         canvasId={canvasId}
         quote={snapshot.quote}
         position={snapshot.position}
+        selectionRect={snapshot.rect}
         onDismiss={dismiss}
       />
     );
@@ -140,9 +154,14 @@ export function SelectionCommentAction({
           toast(t('messages.commentSelectionUnavailable'), { tone: 'warning' });
           return;
         }
-        const rect = event.currentTarget.getBoundingClientRect();
+        const passage = selectionRect ?? liveSelectionRect();
+        const rect = passage ?? event.currentTarget.getBoundingClientRect();
         staged.current = false;
-        setSnapshot({ quote, position: { x: rect.left, y: rect.bottom } });
+        setSnapshot({
+          quote,
+          position: { x: rect.left, y: rect.bottom },
+          rect: passage,
+        });
         onEditingChange(true);
       }}
     >
@@ -161,12 +180,14 @@ export function DocumentCommentEditor({
   canvasId,
   quote,
   position,
+  selectionRect,
   onDismiss,
   prepareQuote,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   /**
    * Finishes evidence that is costly to produce, such as uploaded visuals,
@@ -399,6 +420,7 @@ export function DocumentCommentEditor({
         contextBefore: quote.contextBefore,
         contextAfter: quote.contextAfter,
         position,
+        selectionRect,
       }}
       onDismiss={onDismiss}
       onAdd={stage}
