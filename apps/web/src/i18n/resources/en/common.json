@@ -1049,7 +1049,11 @@
     "openSpace": "Open Space {{space}}",
     "standaloneAgents": "Agents",
     "unclustered": "Other items",
-    "untitled": "Untitled"
+    "untitled": "Untitled",
+    "noMatches": "No matching items",
+    "noMissingMatches": "No missing nodes match the current filters",
+    "collapseAll": "Collapse all topics",
+    "expandAll": "Expand all topics"
   },
   "node": {
     "properties": "Properties",

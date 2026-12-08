@@ -1049,7 +1049,11 @@
     "openSpace": "打开 Space {{space}}",
     "standaloneAgents": "独立 Agent",
     "unclustered": "其他内容",
-    "untitled": "未命名"
+    "untitled": "未命名",
+    "noMatches": "没有匹配的内容",
+    "noMissingMatches": "没有符合当前筛选条件的缺失节点",
+    "collapseAll": "折叠全部主题",
+    "expandAll": "展开全部主题"
   },
   "node": {
     "properties": "属性",

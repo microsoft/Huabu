@@ -53,9 +53,13 @@ import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
 import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
+import { LayerFilterBar } from '../CanvasLayerPanel/LayerFilterBar';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
+import { nodeMatchesLayerFilters } from '../CanvasLayerPanel/missingNodeFilter';
+import { MissingNodesSummary } from '../CanvasLayerPanel/MissingNodesSummary';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import { useLayerFilterModel } from '../CanvasLayerPanel/useLayerFilterModel';
 import {
   useTreeKeyboardNav,
   type TreeNavRow,
@@ -63,6 +67,7 @@ import {
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
 
+import type { DataSourceNodeLike } from '../CanvasLayerPanel/types';
 import type { Node } from '@xyflow/react';
 
 const SpaceSectionIcon = getNodeIcon('spacePreview');
@@ -298,7 +303,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     return { [latchedNode.nodeId]: latchedNode.status };
   }, [activePreviewNodeId, latchedNode]);
 
-  const snapshot = useMemo(() => {
+  const unfilteredSnapshot = useMemo(() => {
     if (!isContentMounted) {
       return {
         clusters: [] as TopicCluster[],
@@ -313,6 +318,63 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     return computeTopicClusters(nodes, edges, { sortStatusOverrides });
   }, [edges, isContentMounted, nodes, sortStatusOverrides]);
 
+  // The chips and missing-file switch shared with Layers narrow the rows, not
+  // the grouping: topics are computed over every node, then rows that do not
+  // match drop out and so do the sections left empty.
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey,
+    setShowMissingOnly,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(nodes);
+  const snapshot = useMemo(() => {
+    if (!isFilterActive) return unfilteredSnapshot;
+    const keep = (nodeId: string) => {
+      const node = nodeById.get(nodeId);
+      return Boolean(
+        node &&
+        nodeMatchesLayerFilters(
+          node as unknown as DataSourceNodeLike,
+          selectedKeys,
+          showMissingOnly,
+        ),
+      );
+    };
+    const narrow = (cluster: TopicCluster): TopicCluster => ({
+      ...cluster,
+      nodeIds: cluster.nodeIds.filter(keep),
+    });
+    const narrowed = (clusters: TopicCluster[]) =>
+      clusters.map(narrow).filter((cluster) => cluster.nodeIds.length > 0);
+    return {
+      ...unfilteredSnapshot,
+      clusters: narrowed(unfilteredSnapshot.clusters),
+      instructionClusters: narrowed(unfilteredSnapshot.instructionClusters),
+      workingItems: unfilteredSnapshot.workingItems.flatMap(
+        (item): TopicWorkingItem[] => {
+          if (item.kind === 'cluster') {
+            const cluster = narrow(item.cluster);
+            return cluster.nodeIds.length > 0 ? [{ ...item, cluster }] : [];
+          }
+          return keep(item.nodeId) ? [item] : [];
+        },
+      ),
+      idleStandaloneAgentIds:
+        unfilteredSnapshot.idleStandaloneAgentIds.filter(keep),
+      standaloneAgentIds: unfilteredSnapshot.standaloneAgentIds.filter(keep),
+      unclusteredNodeIds: unfilteredSnapshot.unclusteredNodeIds.filter(keep),
+    };
+  }, [
+    isFilterActive,
+    nodeById,
+    selectedKeys,
+    showMissingOnly,
+    unfilteredSnapshot,
+  ]);
+
   const remoteSpaces = useWorkspaceActiveAgents(
     canvasId || undefined,
     Boolean(isContentMounted && !isCollapsed && canvasId),
@@ -320,6 +382,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const { otherSpaceItems, otherSpacesAttentionStatus } = useMemo(() => {
     const items: RemoteActiveAgentItem[] = [];
+    // Agents of other Spaces are not nodes here, so a node filter hides them.
+    if (isFilterActive) {
+      return {
+        otherSpaceItems: items,
+        otherSpacesAttentionStatus: 'idle' as TopicAttentionStatus,
+      };
+    }
     const seenKeys = new Set<string>();
     for (const space of remoteSpaces) {
       if (space.canvasId === canvasId) continue;
@@ -387,7 +456,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
     }
     return { otherSpaceItems: items, otherSpacesAttentionStatus: highest };
-  }, [activeRemoteKey, canvasId, latchedRemoteItem, remoteSpaces]);
+  }, [
+    activeRemoteKey,
+    canvasId,
+    isFilterActive,
+    latchedRemoteItem,
+    remoteSpaces,
+  ]);
 
   const toggleSection = useCallback((sectionId: string) => {
     setCollapsedSectionIds((prev) => {
@@ -543,6 +618,20 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     snapshot,
     toggleSection,
   ]);
+  const sectionRows = keyboardModel.rows.filter((row) => row.collapsible);
+  const hasAnyExpandedSection = sectionRows.some((row) => !row.collapsed);
+  const toggleAllSections = useCallback(() => {
+    setCollapsedSectionIds(
+      hasAnyExpandedSection
+        ? new Set(
+            sectionRows
+              .map((row) => topicSectionIdOf(row.id))
+              .filter((id): id is string => id !== null),
+          )
+        : new Set(),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAnyExpandedSection, keyboardModel]);
   const treeRef = useRef<HTMLDivElement>(null);
   const navigationState = useRef({ focusedId: null as string | null }).current;
   const activateRow = useCallback(
@@ -779,11 +868,41 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           <div className="shrink-0 px-2 pb-1.5">
             <CanvasSearchInput closeOnUnmount={false} />
           </div>
+          <LayerFilterBar
+            availableKeys={availableKeys}
+            selectedKeys={selectedKeys}
+            onToggleKey={toggleKey}
+            hasAnyFrame={sectionRows.length > 0}
+            hasAnyExpandedFrame={hasAnyExpandedSection}
+            onToggleAllFrames={toggleAllSections}
+            isSearchActive={isSearchActive}
+            collapseAllTitles={{
+              collapse: t('topics.collapseAll'),
+              expand: t('topics.expandAll'),
+            }}
+          />
+          {missingNodeCount > 0 && (
+            <MissingNodesSummary
+              count={missingNodeCount}
+              isActive={showMissingOnly}
+              isDisabled={isSearchActive}
+              onToggle={() => setShowMissingOnly(!showMissingOnly)}
+              onClear={() => setShowMissingOnly(false)}
+            />
+          )}
           {isSearchActive ? (
             <CanvasSearchResults />
           ) : !hasAnyItems ? (
             <div className="flex flex-1 items-center justify-center px-4">
-              <EmptyState message={t('topics.empty')} />
+              <EmptyState
+                message={
+                  showMissingOnly
+                    ? t('topics.noMissingMatches')
+                    : isFilterActive
+                      ? t('topics.noMatches')
+                      : t('topics.empty')
+                }
+              />
             </div>
           ) : (
             <div

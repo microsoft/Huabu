@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
+import { useLayerFilterStore } from '@/store/layerFilterStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { CanvasTopicsPanel } from './index';
@@ -705,6 +707,55 @@ describe('CanvasTopicsPanel', () => {
           }),
         ]),
       );
+    });
+  });
+
+  describe('the filter shared with Layers', () => {
+    afterEach(() => {
+      act(() => useLayerFilterStore.getState().resetFilters());
+    });
+
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'n1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'A note', content: '' },
+          },
+          {
+            id: 'q1',
+            type: 'question',
+            position: { x: 0, y: 300 },
+            data: { label: 'An agent', content: 'ask' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    it('narrows the rows by type and also narrows the search request', () => {
+      expect(container?.textContent).toContain('A note');
+      expect(container?.textContent).toContain('An agent');
+
+      act(() => useLayerFilterStore.getState().toggleKey('note'));
+      expect(container?.textContent).toContain('A note');
+      expect(container?.textContent).not.toContain('An agent');
+      expect(useSearchStore.getState().nodeTypes).toEqual(['note']);
+
+      act(() => useLayerFilterStore.getState().resetFilters());
+      expect(container?.textContent).toContain('An agent');
+      expect(useSearchStore.getState().nodeTypes).toEqual([]);
+    });
+
+    it('says so when no row matches', () => {
+      act(() => useLayerFilterStore.getState().toggleKey('image'));
+      expect(container?.textContent).toContain('No matching items');
     });
   });
 });
