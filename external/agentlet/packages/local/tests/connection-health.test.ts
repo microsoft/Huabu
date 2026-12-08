@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { Socket } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { monitorConnection } from '../src/connection-health.js';
@@ -6,9 +7,13 @@ import { monitorConnection } from '../src/connection-health.js';
 afterEach(() => vi.useRealTimers());
 
 describe('connection health watchdog', () => {
-  async function connect(autoPong: boolean) {
+  async function connect(
+    autoPong: boolean,
+    onPeer?: (peer: WebSocket) => void,
+  ) {
     const server = createServer();
     const gateway = new WebSocketServer({ server, autoPong });
+    if (onPeer) gateway.on('connection', onPeer);
     await new Promise<void>((resolve) =>
       server.listen(0, '127.0.0.1', resolve),
     );
@@ -16,6 +21,9 @@ describe('connection health watchdog', () => {
     if (!address || typeof address === 'string')
       throw new Error('Missing server address');
     const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+    const upgraded = new Promise<Socket>((resolve) =>
+      client.once('upgrade', (response) => resolve(response.socket)),
+    );
     const health = monitorConnection(client, 0.02);
     const closed = new Promise<void>((resolve) =>
       client.once('close', () => resolve()),
@@ -24,6 +32,7 @@ describe('connection health watchdog', () => {
     health.handshakeComplete();
     return {
       client,
+      tcp: await upgraded,
       closed,
       health,
       cleanup: async () => {
@@ -69,6 +78,46 @@ describe('connection health watchdog', () => {
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
+      await connection.cleanup();
+    }
+  });
+
+  // The peer queues its pong behind a large frame, so on a slow link the pong
+  // arrives only after the whole frame has. Reading one chunk per turn stands
+  // in for that slow link.
+  function readSlowly(tcp: Socket) {
+    tcp.pause();
+    tcp.on('data', () => tcp.pause());
+    const pump = setInterval(() => tcp.resume(), 5);
+    return () => clearInterval(pump);
+  }
+
+  it('keeps a connection that is still receiving a large frame from a slow peer', async () => {
+    const frame = Buffer.alloc(4 * 1024 * 1024, 1).toString('base64');
+    const connection = await connect(true, (peer) => peer.send(frame));
+    const stopReading = readSlowly(connection.tcp);
+    try {
+      const received = await new Promise<number | 'closed'>((resolve) => {
+        connection.client.once('message', (data) =>
+          resolve((data as Buffer).length),
+        );
+        connection.client.once('close', () => resolve('closed'));
+      });
+      expect(received).toBe(frame.length);
+    } finally {
+      stopReading();
+      await connection.cleanup();
+    }
+  });
+
+  it('terminates a connection that stopped receiving a large frame altogether', async () => {
+    const frame = Buffer.alloc(4 * 1024 * 1024, 1).toString('base64');
+    const connection = await connect(true, (peer) => peer.send(frame));
+    connection.tcp.pause();
+    try {
+      await connection.closed;
+      expect(connection.client.readyState).toBe(WebSocket.CLOSED);
+    } finally {
       await connection.cleanup();
     }
   });
