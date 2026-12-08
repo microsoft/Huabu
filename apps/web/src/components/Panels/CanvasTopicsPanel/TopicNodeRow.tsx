@@ -5,6 +5,7 @@ import React from 'react';
 
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import { useMissingFileLabel } from '../CanvasLayerPanel/useMissingFileLabel';
 import { useNodeRowRename } from '../CanvasLayerPanel/useNodeRowRename';
 
 import type { Node } from '@xyflow/react';
@@ -41,6 +42,7 @@ export const TopicNodeRow = React.memo(
     onRowKeyDown,
   }: TopicNodeRowProps) => {
     const rowRename = useNodeRowRename(node);
+    const missingFileLabel = useMissingFileLabel(node.data);
     return (
       <TreeRowItem
         depth={depth}
@@ -55,6 +57,7 @@ export const TopicNodeRow = React.memo(
         icon={<LayerNodeIcon node={node} />}
         label={label}
         isSelected={isSelected}
+        missingFileLabel={missingFileLabel}
         editable={rowRename.editable}
         onRename={rowRename.rename}
         onClick={() => onActivate(node, false)}

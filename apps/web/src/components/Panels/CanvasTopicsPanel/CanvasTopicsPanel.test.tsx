@@ -758,4 +758,26 @@ describe('CanvasTopicsPanel', () => {
       expect(container?.textContent).toContain('No matching items');
     });
   });
+
+  it('marks a node whose file is missing, as Layers does', () => {
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Lost note', content: '', contentMissing: true },
+        },
+      ],
+      edges: [],
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+    expect(
+      container?.querySelector('[data-testid="topic-node-n1"] [aria-label]'),
+    ).not.toBeNull();
+    expect(container?.innerHTML).toContain('Node content file missing');
+  });
 });

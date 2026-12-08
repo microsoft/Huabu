@@ -22,7 +22,6 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getMissingFileKind } from '@/components/Nodes/missingFile';
 import { hasNodePreview } from '@/components/Nodes/previews';
 import { canMoveNodesToParent } from '@/handler/canvasCommand/uiIntent';
 import useCanvasStore from '@/store/canvasStore.ts';
@@ -41,6 +40,7 @@ import {
   type ResolvedDrop,
 } from './dropResolver';
 import { TreeRowItem } from './TreeRowItem';
+import { useMissingFileLabel } from './useMissingFileLabel';
 import { useNodeRowRename } from './useNodeRowRename';
 import { useTreeKeyboardNav, type TreeNavRow } from './useTreeKeyboardNav';
 import { EmptyState } from '../../Common/EmptyState';
@@ -142,18 +142,11 @@ const SortableRow = React.memo(
     onPin,
     onToggleCollapse,
   }: SortableRowProps) => {
-    const { t } = useTranslation();
     const { listeners, setNodeRef } = useSortable({
       id: item.id,
     });
     const rowRename = useNodeRowRename(item.node);
-    const missingFileKind = getMissingFileKind(item.node.data);
-    const missingFileLabel =
-      missingFileKind === 'sidecar'
-        ? t('layers.nodeContentFileMissing')
-        : missingFileKind === 'artifact'
-          ? t('layers.nodeSourceFileMissing')
-          : undefined;
+    const missingFileLabel = useMissingFileLabel(item.node.data);
 
     // Intentionally drop BOTH the active row's drag transform AND the
     // sibling rows' strategy transform: the dragged row stays in its
