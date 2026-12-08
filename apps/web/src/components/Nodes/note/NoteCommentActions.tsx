@@ -17,12 +17,15 @@ export function NoteCommentActions({
   canvasId,
   nodeId,
   mode,
+  onEditingChange,
 }: {
   editor: MilkdownInstance | null;
   surfaceRef: RefObject<HTMLElement | null>;
   canvasId: string;
   nodeId: string;
   mode: 'edit' | 'selection';
+  /** True from pressing Comment until the form closes. */
+  onEditingChange?: (editing: boolean) => void;
 }) {
   const [editingComment, setEditingComment] = useState(false);
   const readSelection = () => {
@@ -52,7 +55,10 @@ export function NoteCommentActions({
         conversationActions={
           <SelectionCommentAction
             canvasId={canvasId}
-            onEditingChange={setEditingComment}
+            onEditingChange={(editing) => {
+              setEditingComment(editing);
+              onEditingChange?.(editing);
+            }}
             capture={() => {
               const captured = readSelection();
               return captured

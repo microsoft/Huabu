@@ -136,6 +136,9 @@ export const NotePreview = ({
   const markdown = typeof data.content === 'string' ? data.content : '';
   const touchMode = useIsNotMouse();
   const [touchEditing, setTouchEditing] = useState(() => !markdown.trim());
+  // The comment form marks its passage with a range over the rendered text,
+  // which an incoming edit would replace; hold such edits back meanwhile.
+  const [commenting, setCommenting] = useState(false);
   const editable = !readOnly && (!touchMode || touchEditing);
   // Retained editor callbacks must observe a permission loss immediately.
   const readOnlyRef = useRef(readOnly);
@@ -710,6 +713,7 @@ export const NotePreview = ({
                 canvasId={canvasId}
                 nodeId={id}
                 mode={editable ? 'edit' : 'selection'}
+                onEditingChange={setCommenting}
               />
             ) : editable ? (
               <MilkdownFloatingToolbar
@@ -721,6 +725,7 @@ export const NotePreview = ({
               <MilkdownEditor
                 markdown={markdown}
                 editable={editable}
+                deferExternalUpdates={commenting}
                 canvasId={canvasId ?? undefined}
                 onChange={handleEditorChange}
                 onExternalUpdate={handleExternalUpdate}

@@ -109,6 +109,13 @@ export interface MilkdownEditorProps {
    */
   onBlockDragStart?: (event: MilkdownBlockDragEvent) => void;
   getTouchDragPayload?: GetTouchDragPayload;
+  /**
+   * Hold back replacements that come from the `markdown` prop while true, for
+   * example while a comment on a selected passage is being written: replacing
+   * the document would detach the passage's range. The latest markdown is
+   * applied once this turns false.
+   */
+  deferExternalUpdates?: boolean;
 }
 
 export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
@@ -126,6 +133,7 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
     linkActivation = 'modifier',
     onBlockDragStart,
     getTouchDragPayload,
+    deferExternalUpdates = false,
   } = props;
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -250,6 +258,7 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
   // Reconcile external markdown changes.
   useEffect(() => {
     if (markdownEquals(markdown, lastSyncedRef.current)) return;
+    if (deferExternalUpdates) return;
     const next = normalizeMarkdown(markdown);
     const instance = instanceRef.current;
     if (!instance) {
@@ -259,7 +268,7 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
     }
     lastSyncedRef.current = next;
     applyExternal(instance, next);
-  }, [markdown]);
+  }, [markdown, deferExternalUpdates]);
 
   // Reconcile editable toggle.
   useEffect(() => {
