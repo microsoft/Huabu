@@ -9,16 +9,28 @@ import {
   getElectronBridge,
   type ElectronLocalAgentState,
 } from '@/hooks/useElectron';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 
 import { ConnectedDevicesSetting } from './ConnectedDevicesSetting';
 
 import type { ConnectedAgentletDevice } from '@/api/acp';
-import type { AgentletDevice, AgentProfileView } from '@huabu/shared';
+import type {
+  AgentletDevice,
+  AgentProfileView,
+  EnrollmentList,
+} from '@huabu/shared';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/hooks/useElectron', () => ({ getElectronBridge: vi.fn() }));
+const enrollmentApi = vi.hoisted(() => ({
+  listDeviceEnrollments: vi.fn(
+    async (): Promise<EnrollmentList | null> => null,
+  ),
+  revokeDeviceEnrollment: vi.fn(async () => undefined),
+}));
+vi.mock('@/api/acp', () => enrollmentApi);
 const refresh = vi.hoisted(() => vi.fn(async () => undefined));
 const renameDevice = vi.hoisted(() => vi.fn(async () => undefined));
 let connectedDevices: ConnectedAgentletDevice[] = [];
@@ -69,6 +81,13 @@ const api = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  enrollmentApi.listDeviceEnrollments.mockResolvedValue(null);
+  useDeviceEnrollmentStore.setState({
+    available: undefined,
+    devices: new Map(),
+    loading: false,
+    error: null,
+  });
   renameDevice.mockReset().mockResolvedValue(undefined);
   connectedDevices = [];
   knownDevices = [];
@@ -795,5 +814,127 @@ describe('connected device settings', () => {
       'settings.localAgentDisconnect',
     );
     expect(connectedRows[1].textContent).toContain('Server: linux x64');
+  });
+});
+
+describe('enrolled devices', () => {
+  const entry = (
+    agentletId: string,
+    enrollmentId: string,
+    state: { active: boolean; revokedAt: string | null },
+  ) => ({
+    agentletId,
+    enrollmentId,
+    createdAt: '2026-12-08T10:00:00.000Z',
+    ...state,
+  });
+  const ids = {
+    old: '11111111-1111-4111-8111-111111111111',
+    current: '22222222-2222-4222-8222-222222222222',
+    reset: '33333333-3333-4333-8333-333333333333',
+  };
+
+  beforeEach(() => {
+    vi.mocked(getElectronBridge).mockReturnValue(null);
+  });
+
+  function row(agentletId: string) {
+    return container.querySelector<HTMLElement>(
+      `[data-device-id="${agentletId}"]`,
+    );
+  }
+  async function menuItems(agentletId: string) {
+    const trigger = row(agentletId)?.querySelector<HTMLButtonElement>(
+      '[aria-label="settings.deviceActions"]',
+    );
+    await act(async () => trigger?.click());
+    return [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ];
+  }
+
+  it('lists an offline device with no Profile and revokes it only after confirmation', async () => {
+    enrollmentApi.listDeviceEnrollments.mockResolvedValue([
+      entry('lab', ids.old, {
+        active: false,
+        revokedAt: '2026-12-08T09:00:00.000Z',
+      }),
+      entry('lab', ids.current, { active: true, revokedAt: null }),
+    ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    expect(row('lab')?.textContent).toContain('lab');
+    expect(row('lab')?.textContent).toContain('settings.localAgentDisabled');
+    expect(row('lab')?.textContent).not.toContain(
+      'settings.deviceAccessRevoked',
+    );
+    const revoke = (await menuItems('lab')).find(
+      (item) => item.textContent === 'settings.revokeDeviceAccess',
+    );
+    expect(revoke).toBeTruthy();
+    await act(async () => revoke?.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('settings.revokeDeviceAccessConfirm');
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    enrollmentApi.listDeviceEnrollments.mockResolvedValue([
+      entry('lab', ids.old, {
+        active: false,
+        revokedAt: '2026-12-08T09:00:00.000Z',
+      }),
+      entry('lab', ids.current, {
+        active: false,
+        revokedAt: '2026-12-08T10:05:00.000Z',
+      }),
+    ]);
+    const confirm = [
+      ...(dialog?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+    ].find((button) => button.textContent === 'settings.revokeDeviceAccess');
+    await act(async () => confirm?.click());
+    expect(
+      enrollmentApi.revokeDeviceEnrollment,
+    ).toHaveBeenCalledExactlyOnceWith(ids.current);
+    expect(refresh).toHaveBeenCalledWith({ background: true });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(row('lab')?.textContent).toContain('settings.deviceAccessRevoked');
+    expect(
+      (await menuItems('lab')).some(
+        (item) => item.textContent === 'settings.revokeDeviceAccess',
+      ),
+    ).toBe(false);
+  });
+
+  it('marks a reset-invalidated device for re-enrollment without offering revoke', async () => {
+    knownDevices = [{ agentletId: 'desk', displayName: 'Desk PC' }];
+    enrollmentApi.listDeviceEnrollments.mockResolvedValue([
+      entry('desk', ids.reset, { active: false, revokedAt: null }),
+    ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    expect(row('desk')?.textContent).toContain(
+      'settings.deviceReenrollmentNeeded',
+    );
+    expect(
+      (await menuItems('desk')).some(
+        (item) => item.textContent === 'settings.revokeDeviceAccess',
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps a failed revocation open with its error', async () => {
+    enrollmentApi.listDeviceEnrollments.mockResolvedValue([
+      entry('lab', ids.current, { active: true, revokedAt: null }),
+    ]);
+    enrollmentApi.revokeDeviceEnrollment.mockRejectedValueOnce(
+      new Error('Enrollment unavailable'),
+    );
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    const revoke = (await menuItems('lab')).find(
+      (item) => item.textContent === 'settings.revokeDeviceAccess',
+    );
+    await act(async () => revoke?.click());
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((button) => button.textContent === 'settings.revokeDeviceAccess');
+    await act(async () => confirm?.click());
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(confirm?.disabled).toBe(false);
   });
 });

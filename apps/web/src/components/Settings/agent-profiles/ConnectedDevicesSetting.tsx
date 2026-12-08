@@ -10,12 +10,15 @@ import {
   DropdownMenu,
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
+import { Modal } from '@/components/Common/Modal';
+import { toast } from '@/components/Common/Toast';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
 import {
   getElectronBridge,
   type ElectronLocalAgentState,
 } from '@/hooks/useElectron';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { resolveConnectedDevice } from '@/utils/agentletDevice';
 
 import { ConnectedDeviceRow } from './ConnectedDeviceRow';
@@ -62,6 +65,43 @@ export function ConnectedDevicesSetting({
   const folderPickerAgentletId = useAcpProfilesStore(
     (state) => state.folderPickerAgentletId,
   );
+  const enrollments = useDeviceEnrollmentStore((state) => state.devices);
+  const loadEnrollments = useDeviceEnrollmentStore((state) => state.load);
+  const revokeEnrollment = useDeviceEnrollmentStore((state) => state.revoke);
+  const [pendingRevoke, setPendingRevoke] = useState<AgentletDevice | null>(
+    null,
+  );
+  const [revoking, setRevoking] = useState(false);
+  const confirmRevokeRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    void loadEnrollments();
+  }, [loadEnrollments]);
+
+  const confirmRevoke = async () => {
+    if (!pendingRevoke) return;
+    setRevoking(true);
+    try {
+      await revokeEnrollment(pendingRevoke.agentletId);
+      toast(
+        t('settings.revokeDeviceAccessDone', {
+          device: pendingRevoke.displayName,
+        }),
+        { tone: 'success' },
+      );
+      setPendingRevoke(null);
+      await refresh({ background: true });
+    } catch (reason) {
+      toast(
+        reason instanceof Error
+          ? reason.message
+          : t('settings.revokeDeviceAccessFailed'),
+        { tone: 'danger' },
+      );
+    } finally {
+      setRevoking(false);
+    }
+  };
 
   useEffect(() => {
     if (!api) return;
@@ -125,6 +165,11 @@ export function ConnectedDevicesSetting({
       device,
     ]),
   );
+  // An enrolled device stays listed, so it can be revoked, even when it is
+  // offline, has no Agent profile and never reported a name.
+  for (const agentletId of enrollments.keys())
+    if (!devicesById.has(agentletId))
+      devicesById.set(agentletId, { agentletId, displayName: agentletId });
   if (localId) {
     const knownDevice = devicesById.get(localId);
     devicesById.set(localId, {
@@ -303,6 +348,12 @@ export function ConnectedDevicesSetting({
             onMenuOpenChange={isLocalDevice ? setMenuOpen : undefined}
             onAdd={onAdd ? () => onAdd(device.agentletId) : undefined}
             onReconnect={onReconnect ? () => onReconnect(device) : undefined}
+            enrollment={enrollments.get(device.agentletId)?.status}
+            onRevoke={
+              enrollments.get(device.agentletId)?.status === 'active'
+                ? () => setPendingRevoke(device)
+                : undefined
+            }
             profileCount={deviceProfiles.length}
           >
             {deviceProfiles.map((profile) => renderProfile?.(profile))}
@@ -314,6 +365,41 @@ export function ConnectedDevicesSetting({
           <span />
         </SettingRow>
       ) : null}
+      <Modal
+        isOpen={pendingRevoke !== null}
+        onClose={() => {
+          if (!revoking) setPendingRevoke(null);
+        }}
+        title={t('settings.revokeDeviceAccess')}
+        initialFocusRef={confirmRevokeRef}
+      >
+        <p className="text-fg-muted text-sm">
+          {t('settings.revokeDeviceAccessConfirm', {
+            device: pendingRevoke?.displayName,
+          })}
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button
+            variant="outline"
+            tone="neutral"
+            size="field"
+            onClick={() => setPendingRevoke(null)}
+            disabled={revoking}
+          >
+            {t('actions.cancel')}
+          </Button>
+          <Button
+            ref={confirmRevokeRef}
+            variant="solid"
+            tone="danger"
+            size="field"
+            onClick={() => void confirmRevoke()}
+            disabled={revoking}
+          >
+            {t('settings.revokeDeviceAccess')}
+          </Button>
+        </div>
+      </Modal>
     </>
   );
 }

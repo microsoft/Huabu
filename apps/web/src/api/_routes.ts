@@ -220,6 +220,10 @@ export const routes = {
   acpRuntimeConfig: '/acp/runtime-config',
   acpConnectionCommand: '/acp/connection-command',
   acpConnectionCredentialsReset: '/acp/connection-credentials/reset',
+  // Key-bound device enrollment; absent (404) unless the Server enables it.
+  agentletEnrollments: '/agentlet/enrollments',
+  agentletEnrollment: (enrollmentId: string) =>
+    `/agentlet/enrollments/${enc(enrollmentId)}`,
   acpThreadCachedMeta: (
     threadId: string,
     canvasId?: string,

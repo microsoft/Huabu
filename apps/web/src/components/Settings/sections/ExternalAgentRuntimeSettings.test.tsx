@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getElectronBridge } from '@/hooks/useElectron';
 import { useDeploymentReadinessStore } from '@/store/deploymentReadinessStore';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { useIdentityStore } from '@/store/identityStore';
 
 const {
+  listEnrollments,
   createConnectionCommand,
   getRuntimeConfig,
   updateRuntimeConfig,
@@ -17,6 +19,8 @@ const {
   resetCredentials,
   getReadiness,
 } = vi.hoisted(() => ({
+  // Without device enrollment, as on a Server that leaves it off.
+  listEnrollments: vi.fn(async (): Promise<unknown[] | null> => null),
   resetCredentials: vi.fn(),
   getReadiness: vi.fn(),
   createConnectionCommand: vi.fn(),
@@ -29,6 +33,8 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ t }) };
 });
 vi.mock('@/api/acp', () => ({
+  listDeviceEnrollments: listEnrollments,
+  revokeDeviceEnrollment: vi.fn(),
   createAgentletConnectionCommand: createConnectionCommand,
   getExternalAgentRuntimeConfig: getRuntimeConfig,
   updateExternalAgentRuntimeConfig: updateRuntimeConfig,
@@ -68,6 +74,13 @@ const loopbackReadiness: DeploymentReadinessResponse = {
 };
 beforeEach(() => {
   vi.mocked(getElectronBridge).mockReturnValue(null);
+  listEnrollments.mockReset().mockResolvedValue(null);
+  useDeviceEnrollmentStore.setState({
+    available: undefined,
+    devices: new Map(),
+    loading: false,
+    error: null,
+  });
   useDeploymentReadinessStore.setState({
     readiness: null,
     loading: false,
@@ -692,6 +705,66 @@ describe('ExternalAgentRuntimeSettings', () => {
       'settings.externalAgentIdleTimeoutSaved',
       { tone: 'success' },
     );
+  });
+
+  it('re-enrolls the selected device with a one-time code where the Server enrolls devices', async () => {
+    listEnrollments.mockResolvedValue([]);
+    createConnectionCommand.mockResolvedValueOnce({
+      content: 'secret-bearing enrollment command',
+      source: 'managed',
+      warnings: [],
+      expiresAt: '2026-12-08T10:10:00.000Z',
+    });
+    const device = { agentletId: 'custom-device', displayName: 'Workstation' };
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDescription',
+    );
+    expect(container.textContent).toContain(
+      'settings.agentletEnrollmentSecurityInfo',
+    );
+    await act(async () =>
+      button('settings.agentletEnrollmentCommandCopy').click(),
+    );
+    expect(createConnectionCommand).toHaveBeenCalledWith(
+      'posix',
+      'command',
+      device.agentletId,
+      'enrollment',
+    );
+    expect(toast).toHaveBeenCalledWith(
+      'settings.agentletEnrollmentCommandCopied',
+      { tone: 'success' },
+    );
+    expect(container.textContent).toContain(
+      'settings.agentletEnrollmentCodeExpires',
+    );
+    expect(container.textContent).not.toContain('secret-bearing');
+    // A kept env file still carries the reusable credential, never a code.
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    await act(async () => button('settings.agentletEnvFileCopy').click());
+    expect(createConnectionCommand).toHaveBeenLastCalledWith(
+      'posix',
+      'env-file',
+      undefined,
+    );
+  });
+
+  it('does not guess the command kind before the Server answers', async () => {
+    listEnrollments.mockRejectedValueOnce(new Error('Server unavailable'));
+    await act(async () => root.render(<AgentConnectionSettings />));
+    expect(button('settings.agentletCommandCopy').disabled).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Server unavailable',
+    );
+    listEnrollments.mockResolvedValueOnce(null);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(button('settings.agentletCommandCopy').disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('targets the selected device for both ways to reconnect', async () => {

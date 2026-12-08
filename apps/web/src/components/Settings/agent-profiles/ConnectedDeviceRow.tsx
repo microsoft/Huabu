@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ShieldOff,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +25,7 @@ import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 
 import { DeviceInformation } from './DeviceInformation';
 
+import type { DeviceEnrollmentStatus } from '@/store/deviceEnrollmentStore';
 import type { AgentletDevice } from '@huabu/shared';
 import type { ReactNode } from 'react';
 
@@ -39,6 +41,8 @@ export function ConnectedDeviceRow({
   children,
   onAdd,
   onReconnect,
+  enrollment,
+  onRevoke,
   profileCount = 0,
 }: {
   device: AgentletDevice;
@@ -57,6 +61,10 @@ export function ConnectedDeviceRow({
    * one, leading to the command to run again on that device.
    */
   onReconnect?: () => void;
+  /** The device's key-bound credential, when it was ever enrolled. */
+  enrollment?: DeviceEnrollmentStatus;
+  /** Adds Revoke access to the actions menu, online or offline. */
+  onRevoke?: () => void;
   profileCount?: number;
 }) {
   const { t } = useTranslation();
@@ -166,6 +174,15 @@ export function ConnectedDeviceRow({
                     {t('settings.localAgentThisDevice')}
                   </span>
                 ) : null}
+                {enrollment === 'revoked' || enrollment === 'inactive' ? (
+                  <span className="text-warning-fg shrink-0 text-xs font-normal">
+                    {t(
+                      enrollment === 'revoked'
+                        ? 'settings.deviceAccessRevoked'
+                        : 'settings.deviceReenrollmentNeeded',
+                    )}
+                  </span>
+                ) : null}
               </span>
               {!expanded && (
                 <span className="text-fg-muted shrink-0 text-xs font-normal">
@@ -263,6 +280,18 @@ export function ConnectedDeviceRow({
                 </DropdownMenuItem>
               )}
               {menuItems}
+              {onRevoke && (
+                <DropdownMenuItem
+                  icon={<ShieldOff />}
+                  className="text-danger-fg"
+                  onClick={() => {
+                    onMenuOpenChange?.(false);
+                    onRevoke();
+                  }}
+                >
+                  {t('settings.revokeDeviceAccess')}
+                </DropdownMenuItem>
+              )}
               <DeviceInformation device={device} />
             </DropdownMenu>
           )}

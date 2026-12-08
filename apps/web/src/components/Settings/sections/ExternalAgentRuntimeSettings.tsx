@@ -21,6 +21,7 @@ import { toast } from '@/components/Common/Toast';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
 import { getElectronBridge } from '@/hooks/useElectron';
 import { useDeploymentReadinessStore } from '@/store/deploymentReadinessStore';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { useIdentityStore } from '@/store/identityStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { isWindows } from '@/utils/platform';
@@ -409,31 +410,56 @@ export function AgentConnectionSettings({
   const [copying, setCopying] = useState<ConnectionCopyFormat | null>(null);
   const [connectionInfo, setConnectionInfo] = useState<Pick<
     AgentletConnectionCommandResponse,
-    'source' | 'warnings'
+    'source' | 'warnings' | 'expiresAt'
   > | null>(null);
   const agentletId = device?.agentletId;
+  // Where the Server enrolls devices, the command carries a one-time code
+  // and the device keeps a key-bound credential instead of a reusable one.
+  const enrollment = useDeviceEnrollmentStore((state) => state.available);
+  // Until the first answer, the command kind is unknown; never guess it.
+  const enrollmentError = useDeviceEnrollmentStore((state) =>
+    state.available === undefined && !state.loading ? state.error : null,
+  );
+  useEffect(() => {
+    const { available, load } = useDeviceEnrollmentStore.getState();
+    if (available === undefined) void load();
+  }, []);
 
   const copyConnection = useCallback(
     async (format: ConnectionCopyFormat) => {
       setCopying(format);
       try {
-        const result = await createAgentletConnectionCommand(
-          connectionShell,
-          format,
-          format === 'command' ? agentletId : undefined,
-        );
+        const enroll = format === 'command' && enrollment === true;
+        const result = enroll
+          ? await createAgentletConnectionCommand(
+              connectionShell,
+              format,
+              agentletId,
+              'enrollment',
+            )
+          : await createAgentletConnectionCommand(
+              connectionShell,
+              format,
+              format === 'command' ? agentletId : undefined,
+            );
         await copyToClipboard(result.content);
         const warnings = result.warnings.filter(
           (warning) => warning !== 'insecure',
         );
-        setConnectionInfo({ source: result.source, warnings });
+        setConnectionInfo({
+          source: result.source,
+          warnings,
+          expiresAt: result.expiresAt,
+        });
         const warningKey = warnings.includes('loopback')
           ? 'settings.agentletCommandCopiedLoopback'
           : result.source === 'generated'
             ? 'settings.agentletCommandCopiedGenerated'
             : format === 'env-file'
               ? 'settings.agentletEnvFileCopied'
-              : 'settings.agentletCommandCopied';
+              : enroll
+                ? 'settings.agentletEnrollmentCommandCopied'
+                : 'settings.agentletCommandCopied';
         toast(t(warningKey), {
           tone:
             warnings.length > 0 || result.source === 'generated'
@@ -451,16 +477,19 @@ export function AgentConnectionSettings({
         setCopying(null);
       }
     },
-    [agentletId, connectionShell, t],
+    [agentletId, connectionShell, enrollment, t],
   );
 
   return (
     <div className="text-fg-default space-y-5 px-3.5 py-3 text-[13px] leading-6 [overflow-wrap:anywhere]">
       <p>
         {device
-          ? t('settings.reconnectDeviceDescription', {
-              device: device.displayName,
-            })
+          ? t(
+              enrollment
+                ? 'settings.reenrollDeviceDescription'
+                : 'settings.reconnectDeviceDescription',
+              { device: device.displayName },
+            )
           : t('settings.agentletHowToConnectDescription')}
       </p>
       <ol className="list-decimal space-y-5 pl-5 marker:font-medium">
@@ -517,16 +546,48 @@ export function AgentConnectionSettings({
               size="field"
               className="shrink-0 whitespace-nowrap"
               onClick={() => void copyConnection('command')}
-              disabled={copying !== null}
+              disabled={copying !== null || enrollment === undefined}
             >
               {copying === 'command'
                 ? t('settings.agentletCommandCopying')
-                : t('settings.agentletCommandCopy')}
+                : t(
+                    enrollment
+                      ? 'settings.agentletEnrollmentCommandCopy'
+                      : 'settings.agentletCommandCopy',
+                  )}
             </Button>
           </div>
           <p className="text-fg-muted mt-2">
-            {t('settings.agentletConnectionTokenSecurityInfo')}
+            {t(
+              enrollment
+                ? 'settings.agentletEnrollmentSecurityInfo'
+                : 'settings.agentletConnectionTokenSecurityInfo',
+            )}
           </p>
+          {enrollmentError && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-danger-fg">
+                {enrollmentError}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void useDeviceEnrollmentStore.getState().load()}
+              >
+                {t('settings.agentletEnrollmentRetry')}
+              </Button>
+            </div>
+          )}
+          {connectionInfo?.expiresAt && (
+            <p role="status" className="text-fg-muted mt-2">
+              {t('settings.agentletEnrollmentCodeExpires', {
+                time: new Date(connectionInfo.expiresAt).toLocaleTimeString(
+                  [],
+                  { hour: 'numeric', minute: '2-digit' },
+                ),
+              })}
+            </p>
+          )}
           {connectionInfo &&
             (connectionInfo.source === 'generated' ||
               connectionInfo.warnings.length > 0) && (
