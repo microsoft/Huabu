@@ -2724,6 +2724,42 @@ describe('POST /api/rfs/:canvasId/agent', () => {
       });
       expect(next.statusCode).toBe(200);
       expect(invoke).toHaveBeenCalledTimes(2);
+
+      // A caller that names its own conversation is recorded as the sender;
+      // a prompt to itself, or from an unknown conversation, has none.
+      const describe = vi
+        .spyOn(agentThreadResolver, 'describeAgentNode')
+        .mockImplementation(async (_canvasId, sender) =>
+          sender === 'thread-asker'
+            ? { nodeId: 'node-asker', threadId: 'thread-asker', label: 'Asker' }
+            : null,
+        );
+      const senderOf = async (hostThreadId: string) => {
+        await app.inject({
+          method: 'POST',
+          url: '/rfs/c1/agent/thread-huabu/prompt',
+          headers: {
+            'content-type': 'text/plain',
+            'x-huabu-host-thread-id': hostThreadId,
+          },
+          payload: 'report',
+        });
+        const options = invoke.mock.calls.at(-1)?.[0];
+        const envelope =
+          typeof options?.envelope === 'function'
+            ? await options.envelope()
+            : options?.envelope;
+        return envelope?.user.fromAgent;
+      };
+      expect(await senderOf('thread-asker')).toEqual({
+        nodeId: 'node-asker',
+        threadId: 'thread-asker',
+        label: 'Asker',
+      });
+      expect(await senderOf('thread-unknown')).toBeUndefined();
+      describe.mockClear();
+      expect(await senderOf('thread-huabu')).toBeUndefined();
+      expect(describe).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }

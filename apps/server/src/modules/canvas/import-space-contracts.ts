@@ -32,10 +32,16 @@ const envelopeFields = {
 } satisfies Shape<ChatEnvelope>;
 const userFields = {
   text: null,
+  fromAgent: 'sender-agent',
   quotedComments: null,
   inputKind: null,
   attachments: 'attachments',
 } satisfies Shape<ChatEnvelope['user']>;
+const senderAgentFields = {
+  nodeId: 'nodeId',
+  threadId: 'threadId',
+  label: null,
+} satisfies Shape<NonNullable<ChatEnvelope['user']['fromAgent']>>;
 const focusFields = {
   anchor: 'anchor',
   selection: 'chat-selection',
@@ -223,6 +229,8 @@ export function rewriteImportContract(
       return fields(value, envelopeFields, rewrite);
     case 'chat-user':
       return fields(value, userFields, rewrite);
+    case 'sender-agent':
+      return fields(value, senderAgentFields, rewrite);
     case 'chat-focus':
       return fields(value, focusFields, rewrite);
     case 'chat-selection':

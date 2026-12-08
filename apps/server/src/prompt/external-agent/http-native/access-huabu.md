@@ -147,10 +147,11 @@ curl -N -H "$AUTH" -H "Content-Type: application/json" \
   -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}' \
   "$HUABU_RFS_URL/agent"
-curl -N -H "$AUTH" -H "Content-Type: text/plain" --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
+curl -N -H "$AUTH" -H "Content-Type: text/plain" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
 ```
 
-To hear back from an Agent you start, say who you are in its prompt (`When done, prompt conversation <your conversation ID> with the result.`), hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all` prompt closed after `accepted`, and end your turn: the reply arrives as your next turn.
+To hear back from an Agent you start, ask it in plain words, hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all` prompt closed after `accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent-Start`), SSE framing, and `event: accepted` handoff rules, load `GET skill/agents`.
 

@@ -126,7 +126,7 @@ huabu-rfs agent create --json '{"profileId":"profile-id","prompt":"Summarize the
 huabu-rfs agent prompt --until-accepted --text-file ./follow-up.txt thread-123
 ```
 
-To hear back from an Agent you start, say who you are in its prompt (`When done, run: huabu-rfs agent prompt --until-accepted --text "<result>" <your conversation ID>`), hand over with `agent create --no-start` then `agent prompt --until-accepted`, and end your turn: the reply arrives as your next turn.
+To hear back from an Agent you start, ask it in plain words, hand over with `agent create --no-start` then `agent prompt --until-accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `create` JSON options (`additionalInitialPreamble`, `--no-start`), SSE framing, and `--until-accepted` recovery rules, run `huabu-rfs get-skill agents` (or `huabu-rfs agent --help`).
 

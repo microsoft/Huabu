@@ -936,7 +936,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           `/agent/${segment(thread)}/prompt`,
           options,
           false,
-          false,
+          true,
           options.untilAccepted ? thread : undefined,
           true,
         ),

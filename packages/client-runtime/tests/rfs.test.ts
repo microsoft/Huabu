@@ -140,6 +140,8 @@ describe('optional raw RFS client', () => {
       submissions++;
       expect(request.url).toBe('/rfs/space/agent/thread-existing/prompt');
       expect(request.headers['x-huabu-event-mode']).toBe('all');
+      // The receiver learns who is asking from the sender's own conversation.
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
       expect((await bytes(request)).toString()).toBe('investigate only');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(': threadId thread-existing\r\n\r\n');
@@ -450,7 +452,9 @@ describe('optional raw RFS client', () => {
     let finish!: () => void;
     const env = await server((request, response) => {
       expect(request.url).toBe('/rfs/space/agent/a%20b%252F/prompt');
-      expect(request.headers['x-huabu-host-thread-id']).toBeUndefined();
+      // The caller names itself so the receiver knows who is asking; the
+      // target stays the conversation in the path.
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
       response.setHeader('content-type', 'text/event-stream');
       response.write(': heartbeat\n\nevent: custom\ndata: {"unknown":1}\n\n');
       finish = () => response.end('data: last\n\n');

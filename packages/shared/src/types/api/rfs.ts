@@ -215,6 +215,8 @@ const hostThreadIdHeaderSchema = z
 export const rfsAgentHeadersSchema = z
   .object({
     'x-huabu-event-mode': rfsAgentEventModeSchema.optional(),
+    /** The calling Agent's own conversation: the sender of a prompt. */
+    'x-huabu-host-thread-id': hostThreadIdHeaderSchema,
     'x-huabu-heartbeat-sec': z.coerce
       .number()
       .int()
@@ -231,7 +233,6 @@ export const rfsAgentCreateHeadersSchema = rfsAgentHeadersSchema.extend({
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
     .optional(),
-  'x-huabu-host-thread-id': hostThreadIdHeaderSchema,
 });
 export type RfsAgentCreateHeaders = z.infer<typeof rfsAgentCreateHeadersSchema>;
 
