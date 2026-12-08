@@ -597,6 +597,7 @@
     "enrollmentTargetOtherLegacy": "The command-line Agentlet cannot keep an enrolled credential on this device. Use Huabu Desktop on it, or connect it with a reusable connection command:",
     "enrollmentTargetOtherEnrolled": "This device was enrolled before, so a reusable connection command cannot reconnect it. Use Huabu Desktop on it, or run the enrollment command on Linux with a desktop keyring.",
     "reenrollDeviceDescription": "Follow these steps on {{device}}, signed in as the same user as before. If it is still enrolled, restart it with the command you used before, without its one-time code. Otherwise copy a new enrollment command; it keeps this device’s ID and Agent profiles. To set up another device, use Connect device.",
+    "reenrollDeviceDesktopDescription": "Reconnect {{device}} from Huabu Desktop on that computer, signed in as the same user as before. To set up another device, use Connect device.",
     "deviceAccessRevoked": "Access revoked",
     "deviceReenrollmentNeeded": "Re-enrollment needed",
     "revokeDeviceAccess": "Revoke access",

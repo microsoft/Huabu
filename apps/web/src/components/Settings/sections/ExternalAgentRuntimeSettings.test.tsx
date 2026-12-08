@@ -790,7 +790,17 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).not.toContain(
       'settings.agentletEnrollmentCodeExpires',
     );
+    // Desktop needs no terminal: the intro drops the restart-command advice.
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDesktopDescription',
+    );
+    expect(container.textContent).not.toContain(
+      'settings.reenrollDeviceDescription',
+    );
     await chooseTarget('settings.enrollmentTargetLinux');
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDescription',
+    );
     // Reconnecting keeps the ID: the hint says to reuse the same CLI identity.
     expect(container.textContent).toContain('settings.enrollmentSameIdHint');
     // An enrolled ID cannot reconnect with a reusable file: none is offered,
