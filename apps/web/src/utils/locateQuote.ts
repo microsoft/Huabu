@@ -42,7 +42,8 @@ function flatten(root: Element): Flat {
  * not there. Whitespace and block boundaries are ignored on both sides, so a
  * passage captured across paragraphs, or from a text layer, is found again
  * after the document is re-rendered. A passage that occurs more than once is
- * told apart by the text around it.
+ * told apart by the text around it, and is not found at all when that does not
+ * single out one place.
  */
 export function locateQuote(
   root: Element,
@@ -56,6 +57,8 @@ export function locateQuote(
   const before = compact(contextBefore).slice(-CONTEXT_CHARS);
   const after = compact(contextAfter).slice(0, CONTEXT_CHARS);
   let best: { index: number; score: number } | null = null;
+  // How many places read as well as the best one; more than one is a guess.
+  let leaders = 0;
   for (
     let index = flat.text.indexOf(wanted);
     index !== -1;
@@ -69,9 +72,16 @@ export function locateQuote(
     const score =
       (before && around === before ? before.length : 0) +
       (after && following === after ? after.length : 0);
-    if (!best || score > best.score) best = { index, score };
+    if (!best || score > best.score) {
+      best = { index, score };
+      leaders = 1;
+    } else if (score === best.score) {
+      leaders += 1;
+    }
   }
-  if (!best) return null;
+  // A wrong mark is worse than none: when the text around the passage does not
+  // single out one place, say it is not found.
+  if (!best || leaders > 1) return null;
   const first = flat.at[best.index];
   const last = flat.at[best.index + wanted.length - 1];
   if (!first || !last) return null;

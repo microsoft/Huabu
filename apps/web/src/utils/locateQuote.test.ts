@@ -48,3 +48,20 @@ describe('locateQuote', () => {
     expect(found?.startContainer.parentElement?.tagName).toBe('P');
   });
 });
+
+describe('locateQuote when the text does not single out one place', () => {
+  it('is not found rather than guessed', () => {
+    root.innerHTML = '<p>aa same bb</p><p>cc same dd</p>';
+    expect(locateQuote(root, 'same')).toBeNull();
+    expect(locateQuote(root, 'same', 'zz', 'zz')).toBeNull();
+  });
+
+  it('is found when the surroundings single it out, or it is the only one', () => {
+    root.innerHTML = '<p>aa same bb</p><p>cc same dd</p>';
+    expect(
+      locateQuote(root, 'same', 'cc', '')?.startContainer.textContent,
+    ).toBe('cc same dd');
+    root.innerHTML = '<p>only same here</p>';
+    expect(locateQuote(root, 'same')).not.toBeNull();
+  });
+});
