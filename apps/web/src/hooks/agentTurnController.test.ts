@@ -48,6 +48,7 @@ import {
   stopAgentTurn,
 } from './agentTurnController';
 import { pauseAgentTurnQueueAfterFailure } from './agentTurnQueue';
+import { isSteering } from './agentTurnSteer';
 import { useAgentStream, type UseAgentStreamReturn } from './useAgentStream';
 import { useChatHistory } from './useChatHistory';
 
@@ -671,6 +672,39 @@ describe('queued composer turns', () => {
       expect(mocks.stream).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('stops exempting the running turn from a failure pause when the interrupting Stop fails', async () => {
+    let release!: () => void;
+    mocks.stream.mockImplementation(
+      async (content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        if (content === 'First') {
+          callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          callbacks.onComplete();
+          return;
+        }
+        finish(callbacks, threadId);
+      },
+    );
+    mocks.stop.mockRejectedValueOnce(new Error('network'));
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledOnce());
+    await act(async () => {
+      await hook.startStream('Steer', 'operate', undefined, { steer: true });
+    });
+    await vi.waitFor(() => expect(mocks.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(isSteering(session.threadId)).toBe(false));
+    release();
+    await act(async () => {
+      await running;
+    });
+    await waitForQueue();
+  });
 
   it('steers: interrupts the running turn, sends the steer next and keeps the queue running', async () => {
     mocks.stream.mockImplementation(
