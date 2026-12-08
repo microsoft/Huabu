@@ -323,7 +323,7 @@ export async function* runAcpAgent(
   // Host-owned events for this turn, drained into the stream in order with
   // the agent's own: Ink reports, and user messages steered into the turn.
   const hostEvents = registerTurnHostEvents(
-    canvasId,
+    canvasId ? canvasAcpNamespace(canvasId) : undefined,
     opts.threadId,
     reportEvents,
   );

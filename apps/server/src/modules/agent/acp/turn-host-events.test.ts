@@ -19,8 +19,8 @@ describe('turn host events', () => {
 
   it('waits for a slow acknowledgement and records it in the same turn', async () => {
     const buffer: never[] = [];
-    const turn = registerTurnHostEvents('c', 't', buffer);
-    const lease = beginTurnSteer('c', 't');
+    const turn = registerTurnHostEvents({ name: 'c' }, 't', buffer);
+    const lease = beginTurnSteer({ name: 'c' }, 't');
     if (!lease) throw new Error('no lease');
     const settled = turn.settleSteers();
     // Well past the old 3 s bound, still inside the current one.
@@ -34,9 +34,23 @@ describe('turn host events', () => {
     turn.stop();
   });
 
+  it('keeps the same Space and thread IDs of two Workspaces apart', () => {
+    const buffer: never[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'c', ownerId: 'a' },
+      't3',
+      buffer,
+    );
+    expect(beginTurnSteer({ name: 'c', ownerId: 'b' }, 't3')).toBeNull();
+    const lease = beginTurnSteer({ name: 'c', ownerId: 'a' }, 't3');
+    expect(lease).not.toBeNull();
+    lease?.release();
+    turn.stop();
+  });
+
   it('gives up on an acknowledgement that never comes', async () => {
-    const turn = registerTurnHostEvents('c', 't2', []);
-    const lease = beginTurnSteer('c', 't2');
+    const turn = registerTurnHostEvents({ name: 'c' }, 't2', []);
+    const lease = beginTurnSteer({ name: 'c' }, 't2');
     if (!lease) throw new Error('no lease');
     const settled = turn.settleSteers();
     await vi.advanceTimersByTimeAsync(STEER_SETTLE_MS);
@@ -44,7 +58,7 @@ describe('turn host events', () => {
     expect(lease.record({ type: 'user_steer', data: { content: 'x' } })).toBe(
       false,
     );
-    expect(beginTurnSteer('c', 't2')).toBeNull();
+    expect(beginTurnSteer({ name: 'c' }, 't2')).toBeNull();
     turn.stop();
   });
 });

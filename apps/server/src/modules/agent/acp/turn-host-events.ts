@@ -1,6 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { threadIdentityKey } from '@agenetes/runtime';
+
+import type { Namespace } from '@agenetes/protocol';
 import type { AgentStreamEvent } from '@huabu/shared';
 
 type HostEvent = Exclude<AgentStreamEvent, { type: 'meta' | 'end' }>;
@@ -24,8 +27,12 @@ interface TurnEntry {
 
 const activeTurns = new Map<string, TurnEntry>();
 
-function turnKey(canvasId: string | undefined, threadId: string): string {
-  return JSON.stringify([canvasId ?? '', threadId]);
+/**
+ * The thread's full identity, the one Agenetes keys it by: the same Space and
+ * thread IDs under another Workspace must never share a buffer.
+ */
+function turnKey(namespace: Namespace | undefined, threadId: string): string {
+  return threadIdentityKey({ namespace, threadId });
 }
 
 export interface TurnHostEvents {
@@ -44,11 +51,11 @@ export interface TurnHostEvents {
  * the stream ahead of its next event.
  */
 export function registerTurnHostEvents(
-  canvasId: string | undefined,
+  namespace: Namespace | undefined,
   threadId: string,
   buffer: HostEvent[],
 ): TurnHostEvents {
-  const key = turnKey(canvasId, threadId);
+  const key = turnKey(namespace, threadId);
   const entry: TurnEntry = {
     buffer,
     pending: new Set(),
@@ -94,10 +101,10 @@ export interface SteerLease {
  * be lost to a turn that finished meanwhile, nor land in the next one.
  */
 export function beginTurnSteer(
-  canvasId: string | undefined,
+  namespace: Namespace | undefined,
   threadId: string,
 ): SteerLease | null {
-  const entry = activeTurns.get(turnKey(canvasId, threadId));
+  const entry = activeTurns.get(turnKey(namespace, threadId));
   if (!entry || entry.closing) return null;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => {
