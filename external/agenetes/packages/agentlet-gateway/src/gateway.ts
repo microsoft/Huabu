@@ -24,7 +24,7 @@ import {
   AgentletGatewayError,
   parseHarnessDiscoveryResult,
 } from './harness-discovery.js';
-import { decideHeartbeat, type HeartbeatState } from './heartbeat.js';
+import { HeartbeatLedger } from './heartbeat.js';
 import { AgentletRequestError } from './request-error.js';
 
 import type {
@@ -34,6 +34,7 @@ import type {
   AgentletGatewayOptions,
 } from './types.js';
 import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -82,7 +83,10 @@ export class AgentletGateway {
   private readonly spawnRequestTimeout: number;
   private readonly heartbeatInterval: number;
   private readonly heartbeatTimer: NodeJS.Timeout;
-  private readonly heartbeats = new WeakMap<WebSocket, HeartbeatState>();
+  private readonly heartbeats = new WeakMap<
+    WebSocket,
+    { socket: Socket; ledger: HeartbeatLedger }
+  >();
   private readonly outboundBufferLimit: number;
   private readonly inboundPreAttachBufferLimit: number;
   private readonly logger: AgentletGatewayLogger;
@@ -280,23 +284,14 @@ export class AgentletGateway {
 
   private onWebSocket(ws: WebSocket, request: IncomingMessage): void {
     let handshakeComplete = false;
-    const heartbeat: HeartbeatState = {
-      socket: request.socket,
-      pingAt: null,
-      bytesAtPing: 0,
-      confirmedBytes: 0,
-    };
-    this.heartbeats.set(ws, heartbeat);
-    ws.on('pong', () => {
-      if (heartbeat.pingAt === null) return;
-      // The peer has read everything written before that ping.
-      heartbeat.confirmedBytes = heartbeat.bytesAtPing;
-      heartbeat.pingAt = null;
+    const ledger = new HeartbeatLedger();
+    this.heartbeats.set(ws, { socket: request.socket, ledger });
+    ws.on('pong', (data: Buffer) => {
+      if (data.length === 4) ledger.answered(data.readUInt32BE(0));
+      else ledger.answeredOldest();
     });
     // Any frame from the peer proves the connection is alive.
-    ws.on('message', () => {
-      heartbeat.pingAt = null;
-    });
+    ws.on('message', () => ledger.heard(Date.now()));
     const url = new URL(request.url ?? '', 'http://localhost');
     const token = url.searchParams.get('token') ?? '';
     const queryRole = url.searchParams.get('role');
@@ -393,18 +388,16 @@ export class AgentletGateway {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const heartbeat = this.heartbeats.get(ws);
       if (!heartbeat) continue;
-      const now = Date.now();
-      const action = decideHeartbeat({
-        awaitingPong: heartbeat.pingAt !== null,
-        msSincePing: heartbeat.pingAt === null ? 0 : now - heartbeat.pingAt,
-        bytesAhead: heartbeat.bytesAtPing - heartbeat.confirmedBytes,
-      });
+      const { action, seq } = heartbeat.ledger.tick(
+        Date.now(),
+        heartbeat.socket.bytesWritten,
+      );
       if (action === 'terminate') {
         ws.terminate();
-      } else if (action === 'ping') {
-        heartbeat.pingAt = now;
-        heartbeat.bytesAtPing = heartbeat.socket.bytesWritten;
-        ws.ping();
+      } else if (action === 'ping' && seq !== undefined) {
+        const payload = Buffer.alloc(4);
+        payload.writeUInt32BE(seq >>> 0, 0);
+        ws.ping(payload);
       }
     }
   }
