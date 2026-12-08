@@ -15,6 +15,7 @@
  *   node-element.ts   — the `<node>` element (shared primitive)
  *   selected-nodes.ts — `<selected_nodes>`       block
  *   neighbourhood.ts  — `<canvas_neighbourhood>` block (anchor)
+ *   from-agent.ts     — `<from_agent>`           block (sender)
  *   invoked-skills.ts — `<invoked_skills>`       block
  *   attachments.ts    — `<attachment>` parts (+ vision images)
  *   sketch-hint.ts    — sketch-raster reuse hint (selection)
@@ -27,6 +28,7 @@
 
 import { buildAttachmentParts } from './attachments.js';
 import { renderConversationTitleSection } from './conversation-title.js';
+import { renderFromAgentSection } from './from-agent.js';
 import {
   INK_INTENT_DIRECTIVE,
   EXTERNAL_INK_INTENT_DIRECTIVE,
@@ -165,7 +167,11 @@ export async function renderTurn(
     includeNeighbourhood && !isInkIntent && !isSelectionIntent
       ? renderConversationTitleSection(conversationTitle, profile)
       : undefined;
+  // Who sent a request is a fact of that turn, so it is rendered whenever
+  // the turn is, not only while it is the live one.
+  const fromAgentSection = renderFromAgentSection(env.user.fromAgent, profile);
   const hasContext = Boolean(
+    fromAgentSection ||
     isInkIntent ||
     isSelectionIntent ||
     quotedCommentsSection ||
@@ -370,6 +376,7 @@ export async function renderTurn(
       )),
     );
   }
+  if (fromAgentSection) parts.push({ type: 'text', text: fromAgentSection });
   parts.push({
     type: 'text',
     text: `<user_request>\n${userText}\n</user_request>`,

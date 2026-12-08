@@ -46,6 +46,7 @@ import type {
   AgentInputKind,
   ChatAttachment,
   ChatEnvelope,
+  ChatSenderAgent,
   InkResourceReference,
   QuotedComment,
   ResolvedSkill,
@@ -81,6 +82,8 @@ export function envelopeHasImage(envelope: ChatEnvelope): boolean {
 export interface ChatEnvelopeParams {
   /** Raw user prompt text. */
   content: string;
+  /** The Agent that sent this request, when it was not the person. */
+  fromAgent?: ChatSenderAgent;
   quotedComments?: QuotedComment[];
   inputKind?: AgentInputKind;
   /** User-uploaded (off-canvas) attachments from the request body. */
@@ -425,6 +428,7 @@ export async function buildChatEnvelope(
 ): Promise<ChatEnvelope> {
   const {
     content,
+    fromAgent,
     quotedComments,
     inputKind,
     attachments,
@@ -565,6 +569,7 @@ export async function buildChatEnvelope(
   return {
     user: {
       text: content,
+      ...(fromAgent ? { fromAgent } : {}),
       ...(quotedComments?.length ? { quotedComments } : {}),
       ...(inputKind ? { inputKind } : {}),
       attachments: attachments ?? [],

@@ -548,6 +548,11 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         'Content-Type': source.contentType,
         ...(options.noStart ? { 'X-Huabu-Agent-Start': 'false' } : {}),
         ...(acceptedThread ? { 'X-Huabu-Event-Mode': 'all' } : {}),
+        // An Agent that is prompted learns from this whether its sender is
+        // still reading the answer here or has already left.
+        ...(path.startsWith('/agent')
+          ? { 'X-Huabu-Awaits-Answer': acceptedThread ? 'false' : 'true' }
+          : {}),
       },
       mutation: path !== '/query',
       correlate,
@@ -936,7 +941,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           `/agent/${segment(thread)}/prompt`,
           options,
           false,
-          false,
+          true,
           options.untilAccepted ? thread : undefined,
           true,
         ),

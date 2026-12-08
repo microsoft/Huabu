@@ -70,6 +70,7 @@ THREAD_ID="$(curl -fsS -H "$AUTH" -H "Content-Type: application/json" \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).result.nodes[0]?.threadId ?? ""))')"
 
 curl -N -H "$AUTH" -H "Content-Type: text/plain" \
+  -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary @./follow-up.txt \
   "$HUABU_RFS_URL/agent/$THREAD_ID/prompt"
 ```
@@ -80,17 +81,13 @@ For asynchronous handoff, submit once with `X-Huabu-Event-Mode: all` (or JSON `e
 
 ## 5. Get a result back
 
-A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. A report reaches you only after your turn ends, so hand over without waiting (create with `X-Huabu-Agent-Start: false`, submit the prompt with `X-Huabu-Event-Mode: all`, close after `accepted`) and finish your turn. If you wait on its stream instead, you already get its answer: do not ask for a report as well. To ask, end its prompt with:
+Huabu tells every Agent you prompt that the request came from you and where to reply, provided the request carries `X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID`. So ask in plain words ("tell me when it is done") and only when your own work depends on the result. The reply reaches you after your turn ends: hand over without waiting (create with `X-Huabu-Agent-Start: false`, submit the prompt with `X-Huabu-Event-Mode: all` and `X-Huabu-Awaits-Answer: false`, close after `accepted`) and finish your turn. If you wait on its stream instead, you already get its answer; do not ask for a reply as well.
 
-```text
-When done, report back once: prompt the conversation <your HUABU_THREAD_ID> with the result and [title](#node-id) links.
-```
-
-When you are asked to report back, send that one message after your products are on the Space, with `X-Huabu-Event-Mode: all`, and close the stream after `accepted` rather than waiting for the answer. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
+A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space, with `X-Huabu-Event-Mode: all` and `X-Huabu-Awaits-Answer: false`, closing the stream after `accepted`. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 
-## 5. Read or update your own conversation title
+## 6. Read or update your own conversation title
 
 An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
 

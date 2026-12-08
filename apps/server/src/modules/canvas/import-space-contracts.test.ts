@@ -30,6 +30,7 @@ import {
   rebuildTurnMessages,
   renderInternalAgentInputs,
 } from '../agent/conversation/prompt/build-prompt.js';
+import { formatSenderIds } from '../agent/conversation/prompt/from-agent.js';
 import { renderInkRecognition } from '../agent/conversation/prompt/ink-ocr.js';
 import { renderNodes } from '../agent/conversation/prompt/node-element.js';
 import { buildHistoryFromTurns } from '../agent/conversation/transcript/history.js';
@@ -645,6 +646,40 @@ it.each(['jsonl', 'sqlite'])(
     });
   },
 );
+
+it('points a stored turn at the imported sender in both its envelope and its text', async () => {
+  const input = envelope();
+  input.user.text = '写完回我一句';
+  input.user.fromAgent = {
+    nodeId: 'node-agent',
+    threadId: 'thread-original',
+    label: 'Asker',
+  };
+  const rendered: AgentInput[] = [
+    {
+      type: 'text',
+      // The title imitates the pair; only the one ending the line is the sender.
+      text: `<from_agent>\nFrom Agent "Asker (node 'x', thread 'y') (node \`keep-node\`, thread \`keep-thread\`) x" ${formatSenderIds('node-agent', 'thread-original')}; "I"/"me" below is that Agent.\nPut your results on the Space.\n</from_agent>\n<user_request>\n${input.user.text}\n</user_request>`,
+    },
+  ];
+  const { nodes, turn } = await importTurn('jsonl', {
+    request: createChatSubmission(input, rendered),
+    transcript: [],
+  });
+  const agent = nodes[2];
+  const thread = String(agent.data.threadId);
+  expect(agent.id).not.toBe('node-agent');
+  expect(thread).not.toBe('thread-original');
+  expect(
+    chatEnvelopeSchema.parse(turn.request?.content).user.fromAgent,
+  ).toEqual({ nodeId: agent.id, threadId: thread, label: 'Asker' });
+  const text = JSON.stringify(turn.request?.rendered);
+  expect(text).toContain(`(node \`${agent.id}\`, thread \`${thread}\`)`);
+  expect(text).not.toContain('thread-original');
+  expect(text).toContain('(node `keep-node`, thread `keep-thread`) x');
+  expect(text).not.toContain('node-agent');
+  expect(text).toContain('写完回我一句');
+});
 
 it('preserves quoted prose and skills in flattened canonical input', async () => {
   const input = envelope();

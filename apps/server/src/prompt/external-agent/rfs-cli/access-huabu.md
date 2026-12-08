@@ -115,14 +115,18 @@ For `parentId`, `style`, or `properties` fields run `huabu-rfs execute --help CR
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation (`huabu-rfs agent`):
 
-- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+An Agent Node the user selected, mentioned (`@`) or connected, started or not, is the Agent they mean: talk to it, and create one only when none fits.
+
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then send actual prompt text via `huabu-rfs agent prompt --text-file ./follow-up.txt <threadId>` (add `--until-accepted` for asynchronous handoff once durably accepted). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
+- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 
 ```bash
 huabu-rfs agent profiles
 huabu-rfs agent create --json '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}'
 huabu-rfs agent prompt --until-accepted --text-file ./follow-up.txt thread-123
 ```
+
+To hear back from an Agent you start, ask it in plain words, hand over with `agent create --no-start` then `agent prompt --until-accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `create` JSON options (`additionalInitialPreamble`, `--no-start`), SSE framing, and `--until-accepted` recovery rules, run `huabu-rfs get-skill agents` (or `huabu-rfs agent --help`).
 

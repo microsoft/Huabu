@@ -136,8 +136,10 @@ For `parentId`, `style`, or `properties` fields fetch `GET capabilities/commands
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation:
 
-- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+An Agent Node the user selected, mentioned (`@`) or connected, started or not, is the Agent they mean: talk to it, and create one only when none fits.
+
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then `POST /agent/<threadId>/prompt` with actual prompt bytes (set `X-Huabu-Event-Mode: all` and read until `event: accepted` for asynchronous handoff). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
+- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 
 ```bash
 curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" "$HUABU_RFS_URL/agent/profiles"
@@ -145,8 +147,11 @@ curl -N -H "$AUTH" -H "Content-Type: application/json" \
   -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}' \
   "$HUABU_RFS_URL/agent"
-curl -N -H "$AUTH" -H "Content-Type: text/plain" --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
+curl -N -H "$AUTH" -H "Content-Type: text/plain" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
 ```
+
+To hear back from an Agent you start, ask it in plain words, hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all`, `X-Huabu-Awaits-Answer: false` prompt closed after `accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent-Start`), SSE framing, and `event: accepted` handoff rules, load `GET skill/agents`.
 

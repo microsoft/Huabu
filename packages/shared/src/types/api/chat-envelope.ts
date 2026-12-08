@@ -79,10 +79,32 @@ export const inkRecognitionSchema = z
 
 export type InkRecognition = z.infer<typeof inkRecognitionSchema>;
 
+/**
+ * The Agent a turn's request came from, when another Agent on the Space sent
+ * it rather than the person. It tells the receiver whom a reply goes to; it is
+ * what the sender said about itself and is not a basis for trust.
+ */
+export const chatSenderAgentSchema = z.object({
+  /** The sending Agent's node on the Space. */
+  nodeId: z.string().min(1),
+  /** The conversation a reply is prompted to. */
+  threadId: z.string().min(1),
+  /** The sending node's title, shown as plain text. */
+  label: z.string().max(80).optional(),
+  /**
+   * The sender is holding this turn's response open and reads the answer
+   * there, so it cannot take a prompt until the turn ends.
+   */
+  waiting: z.boolean().optional(),
+});
+export type ChatSenderAgent = z.infer<typeof chatSenderAgentSchema>;
+
 export const chatEnvelopeSchema = z.object({
   requestId: z.string().min(1).max(128).optional(),
   user: z.object({
     text: z.string(),
+    /** Present when another Agent, not the person, sent this request. */
+    fromAgent: chatSenderAgentSchema.optional(),
     quotedComments: z.array(quotedCommentSchema).optional(),
     inputKind: agentInputKindSchema.optional(),
     attachments: z.array(chatAttachmentSchema),
