@@ -286,7 +286,10 @@ export default function CanvasPage() {
         let anyPreviewOpened = false;
         for (const targetId of targets) {
           const targetNode = nodesById.get(targetId);
-          if (targetNode && openNodePreview(targetNode)) {
+          if (
+            targetNode &&
+            openNodePreview(targetNode, { markReadIntent: false })
+          ) {
             anyPreviewOpened = true;
           }
         }

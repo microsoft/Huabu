@@ -198,6 +198,13 @@ export function openPreviewNode(
     openToSide?: boolean;
     groupId?: string;
     userInitiated?: boolean;
+    /**
+     * Do not move focus into the opened Preview, so the list the person clicked
+     * in keeps it (a single click in Layers or Topics previews without taking
+     * focus, as in a file explorer). Unlike `focusEditor: false` this keeps
+     * Preview as the owner of find.
+     */
+    preserveFocus?: boolean;
   },
 ): string {
   const canvas = useCanvasStore.getState();
@@ -224,7 +231,12 @@ export function openPreviewNode(
   } else if (tabId) {
     usePreviewSearchStore.getState().setPreferredSurface('preview');
   }
-  if (tabId && openedNode?.type === 'note' && options?.focusEditor !== false) {
+  if (
+    tabId &&
+    openedNode?.type === 'note' &&
+    options?.focusEditor !== false &&
+    !options?.preserveFocus
+  ) {
     usePreviewWorkspaceStore.getState().requestNodeFocus(tabId);
   } else if (tabId && options?.focusEditor === false) {
     const preview = usePreviewWorkspaceStore.getState();

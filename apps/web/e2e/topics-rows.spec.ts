@@ -54,17 +54,21 @@ test('a Topics node row keeps its Preview on a double-click and renames on F2', 
   const row = page.locator('[data-testid^="topic-node-"]').first();
   await expect(row).toContainText('Topic note');
 
-  // A click opens a transient Preview (italic title).
+  // A click opens a transient Preview (italic title) and leaves focus on the
+  // row, even for a Note whose editor a Preview would otherwise focus.
   await row.click();
   await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
+  await expect(row).toBeFocused();
 
   // A double-click keeps it, and does not start a rename.
   await row.dblclick();
   await expect.poll(() => transientTabs(page)).toBe(0);
   await expect(row.getByRole('textbox')).toHaveCount(0);
 
-  // F2 on the focused row renames the node.
-  await row.press('F2');
+  // Click, then F2 from the keyboard: the mouse path to a rename.
+  await row.click();
+  await expect(row).toBeFocused();
+  await page.keyboard.press('F2');
   const editor = row.getByRole('textbox');
   await expect(editor).toBeVisible();
   await editor.fill('Renamed in Topics');
@@ -81,7 +85,7 @@ test('a Topics node row keeps its Preview on a double-click and renames on F2', 
     .toBe('Renamed in Topics');
 });
 
-test('a Layers node row keeps its Preview on a double-click and no longer renames', async ({
+test('a Layers node row keeps its Preview on a double-click and renames on click then F2', async ({
   page,
 }) => {
   await openWithNote(page);
@@ -93,8 +97,14 @@ test('a Layers node row keeps its Preview on a double-click and no longer rename
 
   await row.click();
   await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
+  await expect(row).toBeFocused();
 
   await row.dblclick();
   await expect.poll(() => transientTabs(page)).toBe(0);
   await expect(row.getByRole('textbox')).toHaveCount(0);
+
+  // Click, then F2 from the keyboard.
+  await row.click();
+  await page.keyboard.press('F2');
+  await expect(row.getByRole('textbox')).toBeVisible();
 });

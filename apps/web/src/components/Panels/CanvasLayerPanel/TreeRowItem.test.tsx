@@ -99,6 +99,41 @@ describe('Layers row presentation', () => {
     expect(container.querySelector('input')).not.toBeNull();
   });
 
+  it('does not activate the row on a double-click inside its rename field', () => {
+    const onDoubleClick = vi.fn();
+    const onRename = vi.fn();
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          editable
+          onRename={onRename}
+          onDoubleClick={onDoubleClick}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    const input = container.querySelector('input');
+    if (!input) throw new Error('Missing rename input');
+
+    act(() =>
+      input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+    );
+    // Also when the event does reach the row (a selection in the label area).
+    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+
+    expect(onDoubleClick).not.toHaveBeenCalled();
+    expect(container.querySelector('input')).not.toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a row that is not editable', { editable: false }],
     ['an external row', { editable: true, isExternal: true }],

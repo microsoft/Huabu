@@ -56,7 +56,8 @@ export function activateNodeTarget(
   }
 
   canvas.selectNodes([node.id], false);
-  const previewOpened = openPreview && openNodePreview(node);
+  const previewOpened =
+    openPreview && openNodePreview(node, { markReadIntent: false });
   const { rfInstance, canvasWrapper } = canvas;
   const canvasMounted = !!rfInstance && !!canvasWrapper;
   if (canvasMounted) {
@@ -74,25 +75,48 @@ export function activateNodeTarget(
   return true;
 }
 
-export function openNodePreview(node: {
-  id: string;
-  type?: string;
-  data: Record<string, unknown>;
-}): boolean {
+export interface OpenNodePreviewOptions {
+  /** Open a reusable inspection tab rather than a permanent one. */
+  transient?: boolean;
+  markReadIntent?: boolean;
+  /** Do not move focus into the Preview (see `openPreviewNode`). */
+  preserveFocus?: boolean;
+  /** An Agent opened from a list row is the person's choice of Agent. */
+  userInitiated?: boolean;
+  /** Tell the person when the node has nothing to open. On by default. */
+  notify?: boolean;
+}
+
+/**
+ * Open a node's Preview: permanent unless `transient`. A Question opens its
+ * conversation, and only when it has one; any other node opens when its type
+ * has a Preview. Returns whether a Preview was opened. This is the one opener
+ * for deep links and for Layers and Topics rows.
+ */
+export function openNodePreview(
+  node: { id: string; type?: string; data: Record<string, unknown> },
+  options: OpenNodePreviewOptions = {},
+): boolean {
   const isQuestion = node.type === 'question';
   const hasThread =
     typeof node.data.threadId === 'string' && node.data.threadId.length > 0;
   if (isQuestion ? hasThread : hasNodePreview(node.type ?? '')) {
     const tabId = openPreviewNode(node.id, {
-      transient: false,
-      markReadIntent: false,
+      transient: options.transient ?? false,
+      ...(options.markReadIntent === undefined
+        ? {}
+        : { markReadIntent: options.markReadIntent }),
+      ...(options.preserveFocus ? { preserveFocus: true } : {}),
+      ...(isQuestion && options.userInitiated ? { userInitiated: true } : {}),
     });
     if (isQuestion && tabId) {
       usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
     }
     return Boolean(tabId);
   }
-  toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+  if (options.notify ?? true) {
+    toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+  }
   return false;
 }
 

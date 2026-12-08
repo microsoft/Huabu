@@ -327,6 +327,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).toHaveBeenCalledOnce();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
     expect(mocks.openPreviewNode.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.revealNodesOnCanvas.mock.invocationCallOrder[0],
@@ -358,6 +359,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 
@@ -469,6 +471,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('question-1', {
       transient: true,
       userInitiated: true,
+      preserveFocus: true,
     });
     expect(mocks.requestChatOpen).toHaveBeenCalledWith('tab-1', 'bottom');
 
@@ -501,6 +504,7 @@ describe('CanvasLayerTree activation', () => {
     expect(useCanvasStore.getState().collapsedFrameIds.size).toBe(0);
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 

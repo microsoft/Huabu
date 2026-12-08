@@ -31,6 +31,7 @@ import { useExternalImportsStore } from '@/store/externalImportsStore';
 import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import {
@@ -39,7 +40,6 @@ import {
   type DropIntent,
   type ResolvedDrop,
 } from './dropResolver';
-import { openRowPreview } from './rowPreview';
 import { TreeRowItem } from './TreeRowItem';
 import { useNodeRowRename } from './useNodeRowRename';
 import { EmptyState } from '../../Common/EmptyState';
@@ -977,7 +977,7 @@ export const CanvasLayerTree = ({
   // every selection) so they retain identity across renders. That keeps
   // `SortableRow`'s `React.memo` valid for unchanged rows.
   const activatePrimary = useCallback(
-    (id: string) => {
+    (id: string, options?: { fromPointer?: boolean }) => {
       const item = itemById.get(id);
       const snapshot = useCanvasStore.getState();
       const node = snapshot.nodes.find((candidate) => candidate.id === id);
@@ -1005,7 +1005,13 @@ export const CanvasLayerTree = ({
           toast(t('layers.emptyFrame'), { tone: 'info' });
         }
       } else if (!previewVisibleIdSet.has(id)) {
-        if (openRowPreview(node, { permanent: false }) === 'no-preview') {
+        const opened = openNodePreview(node, {
+          transient: true,
+          userInitiated: true,
+          notify: false,
+          preserveFocus: options?.fromPointer,
+        });
+        if (!opened) {
           toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
         }
       }
@@ -1060,7 +1066,7 @@ export const CanvasLayerTree = ({
       const isShift = event.shiftKey;
       const isMulti = event.metaKey || event.ctrlKey;
       if (!isShift && !isMulti) {
-        activatePrimary(id);
+        activatePrimary(id, { fromPointer: true });
         return;
       }
 
@@ -1209,7 +1215,11 @@ export const CanvasLayerTree = ({
   const handlePin = useCallback((id: string) => {
     const node = useCanvasStore.getState().nodes.find((n) => n.id === id);
     if (!node || isStructuralNode(node.type)) return;
-    openRowPreview(node, { permanent: true });
+    openNodePreview(node, {
+      transient: false,
+      userInitiated: true,
+      notify: false,
+    });
   }, []);
 
   const handleToggleCollapse = useCallback(

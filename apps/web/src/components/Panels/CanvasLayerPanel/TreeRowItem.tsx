@@ -143,6 +143,9 @@ export const TreeRowItem = React.memo(
     // external row imports); renaming is F2 on the focused row, the same as
     // on a Preview tab.
     const handleDoubleClick = (e: React.MouseEvent) => {
+      // A double-click while renaming selects a word; it must not activate the
+      // row, which would move focus away and commit the draft.
+      if (isEditing) return;
       if (isExternal) {
         e.stopPropagation();
         onImport?.();
@@ -326,6 +329,7 @@ export const TreeRowItem = React.memo(
               onBlur={handleSave}
               onKeyDown={handleKeyDown}
               onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
               className="focus:border-info focus:ring-info-light h-6 w-full min-w-0 flex-1 px-1 py-0 text-sm font-normal focus:ring-2"
             />

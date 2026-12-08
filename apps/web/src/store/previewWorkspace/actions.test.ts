@@ -246,6 +246,22 @@ it('reuses PDF notes for search without retaining an editor-focus request', () =
   ).toHaveLength(1);
 });
 
+it('requests editor focus for a Note unless the opener keeps focus where it is', () => {
+  useCanvasStore.setState({
+    nodes: [{ id: 'notes', type: 'note', position: { x: 0, y: 0 }, data: {} }],
+  });
+  const store = () => usePreviewWorkspaceStore.getState();
+
+  const tab = openPreviewNode('notes');
+  expect(store().nodeFocusRequest?.tabId).toBe(tab);
+
+  store().consumeNodeFocusRequest(tab, store().nodeFocusRequest!.nonce);
+  expect(store().nodeFocusRequest).toBeNull();
+  // A list row previews without taking focus, but Preview still owns find.
+  openPreviewNode('notes', { preserveFocus: true });
+  expect(store().nodeFocusRequest).toBeNull();
+});
+
 it.each(['node', 'conversation'] as const)(
   'reuses an existing %s owner tab when opening a thread',
   async (kind) => {

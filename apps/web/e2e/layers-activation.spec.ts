@@ -576,8 +576,8 @@ for (const theme of ['light', 'dark']) {
         fontSize: getComputedStyle(element).fontSize,
       };
     });
-    // F2 on the focused row renames it, as on a Preview tab.
-    await row.press('F2');
+    // A click leaves focus on the row, so F2 renames it, as on a Preview tab.
+    await page.keyboard.press('F2');
     const editor = row.getByRole('textbox', {
       name: originalName,
       exact: true,

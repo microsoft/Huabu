@@ -34,6 +34,7 @@ import {
 } from '@/store/previewWorkspace/store';
 import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import {
   resolveNodeListLabel,
@@ -54,7 +55,6 @@ import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
-import { openRowPreview } from '../CanvasLayerPanel/rowPreview';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
@@ -411,10 +411,15 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
       // A node with nothing to open is only focused; say so for an Agent
       // without a conversation, and for any other node when the canvas shows.
-      if (
-        openRowPreview(node, { permanent }) === 'no-preview' &&
-        (node.type === 'question' || rfInstance)
-      ) {
+      // A single click previews without taking focus, so the row stays where
+      // F2 and the arrow keys reach it; a double-click moves into the Preview.
+      const opened = openNodePreview(node, {
+        transient: !permanent,
+        userInitiated: true,
+        notify: false,
+        preserveFocus: !permanent,
+      });
+      if (!opened && (node.type === 'question' || rfInstance)) {
         toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
       }
 
