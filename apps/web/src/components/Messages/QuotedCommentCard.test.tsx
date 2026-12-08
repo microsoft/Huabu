@@ -205,6 +205,17 @@ it('shows only the selected content and the comment, and opens the source from t
     expect(card?.classList.contains('rounded-xl')).toBe(true);
     expect(card?.classList.contains('bg-bg-default')).toBe(true);
     expect(card?.querySelector('.w-0\\.5')).toBeNull();
+    // The node's name is in the tooltip, which is a dark surface, so its
+    // muted line fades the tooltip's own text colour instead of using the
+    // muted foreground token that is made for light surfaces.
+    await act(async () => line?.focus());
+    const tooltip = document.body.querySelector('[role="tooltip"]');
+    const origin = [...(tooltip?.querySelectorAll('span') ?? [])].find(
+      (span) => span.textContent === 'Landing plan',
+    );
+    expect(origin).toBeDefined();
+    expect(origin?.className).toContain('opacity-70');
+    expect(origin?.className).not.toContain('text-fg-muted');
   } finally {
     act(() => root.unmount());
     router.dispose();
