@@ -4,7 +4,7 @@ import {
   generateKeyPairSync,
   verify,
 } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,8 @@ const digest = (text: string) =>
   createHash('sha256').update(text).digest('base64url');
 
 let home: string;
+/** Daemons a test started; stopped after it so none reconnects into the next. */
+const daemons: Agentlet[] = [];
 const previousHome = process.env['HOME'];
 const initialSignals = {
   SIGINT: process.listeners('SIGINT'),
@@ -93,7 +95,8 @@ beforeEach(() => {
   vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.allSettled(daemons.splice(0).map((daemon) => daemon.forceStop()));
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     for (const listener of process.listeners(signal))
       if (!initialSignals[signal].includes(listener))
@@ -336,6 +339,7 @@ async function connectedDaemon(entries: Record<string, unknown>[]) {
     logger,
     parentWithRecord(enrolledRecord()),
   );
+  daemons.push(daemon);
   await daemon.start();
   await vi.waitFor(() => expect(sockets).toHaveLength(1));
   const socket = sockets[0]!;
@@ -477,6 +481,135 @@ describe('session credential preparation', () => {
       ).toBe(false);
     },
   );
+});
+
+describe('pre-dial session credential', () => {
+  /** A small ACP agent: answers initialize and session/new, optionally
+   * exiting right after it has a session. */
+  function fakeAgent(exitAfterSession = false): string {
+    const script = join(home, `agent-${Math.random().toString(36).slice(2)}.cjs`);
+    writeFileSync(
+      script,
+      `const rl = require('node:readline').createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.id === undefined) return;
+  const result = msg.method === 'initialize'
+    ? { protocolVersion: 1, agentCapabilities: {} }
+    : msg.method === 'session/new' ? { sessionId: 'acp-session' } : {};
+  process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n');
+  if (msg.method === 'session/new' && ${exitAfterSession}) setTimeout(() => process.exit(0), 500);
+});
+rl.on('close', () => process.exit(0));
+setTimeout(() => process.exit(0), 10000);
+`,
+    );
+    return `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`;
+  }
+
+  const access = (token: string, ms: number) => ({
+    accessToken: token,
+    expiresAt: Date.now() + ms,
+    enrollmentId: 'e',
+    refreshToken: `refresh-${token}`,
+    key: null,
+  });
+
+  async function spawnWithHeldRenewal(command: string) {
+    const { DeviceCredentials } = await import('../src/device-credentials.js');
+    const { AgentProcess } = await import('../src/agent-process.js');
+    const { send } = await connectedDaemon([]);
+    send({ jsonrpc: '2.0', id: 1, result: { sessionId: 'control' } });
+    let release!: (value: unknown) => void;
+    // Before the agent starts: access with little life left, as when a cached
+    // token barely passed the renewal margin. Before dialing, after the
+    // agent's bootstrap: a renewal that takes as long as the test says.
+    const accessSpy = vi
+      .spyOn(DeviceCredentials.prototype, 'access')
+      .mockResolvedValueOnce(access('near-expiry', 61_000) as never)
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (release = resolve)) as never,
+      )
+      .mockRejectedValue(new Error('no further renewal expected'));
+    // Synthetic access carries no key; the proof's content is not under test.
+    vi.spyOn(DeviceCredentials.prototype, 'helloAuth').mockImplementation(
+      (granted) => ({
+        scheme: 'es256-p256-v1',
+        accessToken: granted.accessToken,
+        signature: 'synthetic-signature',
+      }),
+    );
+    const start = vi.spyOn(AgentProcess.prototype, 'start');
+    send({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'server/spawn',
+      params: { sessionSpec: { command, cwd: home } },
+    });
+    // The agent started and bootstrapped; the renewal before dialing waits.
+    await vi.waitFor(() => expect(accessSpy).toHaveBeenCalledTimes(2), {
+      timeout: 5000,
+    });
+    expect(start).toHaveBeenCalledOnce();
+    const agent = start.mock.contexts[0] as unknown as { running: boolean };
+    const sessionSockets = () =>
+      sockets.filter((s) => new URL(s.url).searchParams.get('role') === 'session');
+    expect(sessionSockets()).toHaveLength(0);
+    return { accessSpy, agent, release, send, sessionSockets };
+  }
+
+  it('renews after a slow bootstrap before dialing, then signs the first hello with it', async () => {
+    const { accessSpy, release, sessionSockets } = await spawnWithHeldRenewal(
+      fakeAgent(),
+    );
+    // Nothing is dialed while the renewal is slow.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(sessionSockets()).toHaveLength(0);
+    release(access('renewed', 900_000));
+    await vi.waitFor(() => expect(sessionSockets()).toHaveLength(1));
+    const session = sessionSockets()[0]!;
+    session.readyState = 1;
+    session.emit('open');
+    session.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({ jsonrpc: '2.0', method: 'agentlet/challenge', params: { nonce: 'n' } }),
+      ),
+      false,
+    );
+    const hello = () =>
+      session.sent.map((m) => JSON.parse(m)).find((m) => m.method === 'agent/hello');
+    await vi.waitFor(() => expect(hello()).toBeDefined());
+    // The hello uses the renewed access; the open socket never renewed.
+    expect(hello().params.auth.accessToken).toBe('renewed');
+    expect(accessSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('frees the started agent when control is lost while renewing before the dial', { timeout: 15_000 }, async () => {
+    const { agent, release, sessionSockets } = await spawnWithHeldRenewal(fakeAgent());
+    sockets[0]!.close();
+    release(access('renewed', 900_000));
+    await vi.waitFor(() => expect(agent.running).toBe(false), { timeout: 8000 });
+    expect(sessionSockets()).toHaveLength(0);
+    expect(
+      sockets.flatMap((s) => s.sent).some((m) => JSON.parse(m).id === 7),
+    ).toBe(false);
+  });
+
+  it('answers on the same control when the agent exits while renewing before the dial', async () => {
+    const { agent, release, sessionSockets } = await spawnWithHeldRenewal(
+      fakeAgent(true),
+    );
+    await vi.waitFor(() => expect(agent.running).toBe(false), { timeout: 5000 });
+    release(access('renewed', 900_000));
+    await vi.waitFor(() =>
+      expect(
+        sockets[0]!.sent.map((m) => JSON.parse(m)).find((m) => m.id === 7)?.error
+          ?.message,
+      ).toBe('The agent exited before its session connected.'),
+    );
+    expect(sessionSockets()).toHaveLength(0);
+  });
 });
 
 describe('first session hello', () => {

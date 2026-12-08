@@ -803,8 +803,9 @@ export class Agentlet {
     }
 
     // The host times each socket's hello from the moment it opens, so a
-    // challenged session obtains its access before any agent starts. A
-    // control change while waiting cancels the spawn before it begins.
+    // challenged session obtains its access before any agent starts (and
+    // again before dialing, below). A control change while waiting cancels
+    // the spawn before it begins.
     let sessionAccess: DeviceAccess | undefined;
     if (this.credentials) {
       const requestSocket = this.controlWs;
@@ -918,6 +919,40 @@ export class Agentlet {
           message: 'Server disconnected during agent bootstrap.',
         });
         return;
+      }
+
+      // Bootstrap may have used up the access prepared before it. Renew, if
+      // needed, now: the session socket's hello clock has not started yet.
+      // The agent is still a reservation, so any failure below frees it.
+      if (this.credentials) {
+        try {
+          sessionAccess = await this.credentials.access();
+        } catch (error) {
+          if (this.controlWs === spawnSocket)
+            this.sendDaemonResponse(requestId, undefined, {
+              code: -32000,
+              message: `Device credential unavailable: ${error instanceof Error ? error.message : String(error)}`,
+            });
+          return;
+        }
+        if (
+          this.controlWs !== spawnSocket ||
+          this.shutdownInProgress ||
+          this.serverRestartInProgress
+        ) {
+          this.logger.warn('spawn_cancelled', {
+            message:
+              'Server disconnected while renewing the device credential.',
+          });
+          return;
+        }
+        if (!agent.running) {
+          this.sendDaemonResponse(requestId, undefined, {
+            code: -32000,
+            message: 'The agent exited before its session connected.',
+          });
+          return;
+        }
       }
 
       const sessionId = bootstrap.sessionId;
