@@ -628,37 +628,39 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
     .boundingBox();
   const genericBox = await genericRow.boundingBox();
 
-  expect(planBox).not.toBeNull();
-  expect(planHeaderTextBox).not.toBeNull();
-  expect(activityIconBox).not.toBeNull();
-  expect(spaceCmdBox).not.toBeNull();
-  expect(spaceCmdIconBox).not.toBeNull();
-  expect(activityTitleBox).not.toBeNull();
-  expect(mergedRowPillBox).not.toBeNull();
-  expect(thinkingTextBox).not.toBeNull();
-  expect(mergedTitleBox).not.toBeNull();
-  expect(genericBox).not.toBeNull();
+  if (
+    !planBox ||
+    !planHeaderTextBox ||
+    !activityIconBox ||
+    !spaceCmdBox ||
+    !spaceCmdIconBox ||
+    !activityTitleBox ||
+    !mergedRowPillBox ||
+    !thinkingTextBox ||
+    !mergedTitleBox ||
+    !genericBox
+  ) {
+    throw new Error('Expected all chat activity geometry boxes to resolve');
+  }
 
   // Outer 4px rail: PlanCard border, activity checkmark, and Space commands icon.
-  expect(Math.abs(planBox!.x - activityIconBox!.x)).toBeLessThanOrEqual(1);
-  expect(Math.abs(spaceCmdIconBox!.x - activityIconBox!.x)).toBeLessThanOrEqual(
+  expect(Math.abs(planBox.x - activityIconBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(spaceCmdIconBox.x - activityIconBox.x)).toBeLessThanOrEqual(
     1,
   );
   // Inner 20px text spine: PlanCard title, activity title, Space commands title.
   expect(
-    Math.abs(planHeaderTextBox!.x - activityTitleBox!.x),
+    Math.abs(planHeaderTextBox.x - activityTitleBox.x),
   ).toBeLessThanOrEqual(1);
-  expect(Math.abs(spaceCmdBox!.x - activityTitleBox!.x)).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(mergedRowPillBox!.x - activityTitleBox!.x),
-  ).toBeLessThanOrEqual(1);
-  expect(
-    Math.abs(thinkingTextBox!.x - activityTitleBox!.x - 20),
-  ).toBeLessThanOrEqual(1);
-  expect(Math.abs(mergedTitleBox!.x - thinkingTextBox!.x)).toBeLessThanOrEqual(
+  expect(Math.abs(spaceCmdBox.x - activityTitleBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(mergedRowPillBox.x - activityTitleBox.x)).toBeLessThanOrEqual(
     1,
   );
-  expect(Math.abs(genericBox!.x - thinkingTextBox!.x)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(thinkingTextBox.x - activityTitleBox.x - 20),
+  ).toBeLessThanOrEqual(1);
+  expect(Math.abs(mergedTitleBox.x - thinkingTextBox.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(genericBox.x - thinkingTextBox.x)).toBeLessThanOrEqual(1);
 
   await mergedBtn.click();
   const childRow = mergedBtn
@@ -670,8 +672,10 @@ test('expanded activity steps and merged tool rows align along stepped 20px left
     .locator(':scope > span')
     .first()
     .boundingBox();
-  expect(childIconBox).not.toBeNull();
-  expect(Math.abs(childIconBox!.x - mergedTitleBox!.x)).toBeLessThanOrEqual(1);
+  if (!childIconBox) {
+    throw new Error('Expected merged tool child icon box to resolve');
+  }
+  expect(Math.abs(childIconBox.x - mergedTitleBox.x)).toBeLessThanOrEqual(1);
 });
 
 test('growing a singleton into a group preserves open tool details and focus', async ({

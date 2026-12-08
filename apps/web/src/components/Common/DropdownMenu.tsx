@@ -267,6 +267,14 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
   );
   const triggerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const handleContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      menuRef.current = node;
+      if (typeof externalContentRef === 'function') externalContentRef(node);
+      else if (externalContentRef) externalContentRef.current = node;
+    },
+    [externalContentRef],
+  );
   const id = useId();
   const triggerId = trigger.props.id ?? `${id}-trigger`;
   const menuId = `${id}-menu`;
@@ -390,12 +398,7 @@ export const DropdownMenu: React.FC<DropdownMenuProps> = ({
           aria-labelledby={
             contentRole === 'presentation' || label ? undefined : triggerId
           }
-          contentRef={(node) => {
-            menuRef.current = node;
-            if (typeof externalContentRef === 'function')
-              externalContentRef(node);
-            else if (externalContentRef) externalContentRef.current = node;
-          }}
+          contentRef={handleContentRef}
           onOpenAutoFocus={() => {
             if (onOpenAutoFocus) onOpenAutoFocus();
             else if (contentRole === 'menu')
