@@ -33,7 +33,7 @@ export function isClickSized(box: Box): boolean {
   );
 }
 
-function intersection(a: Box, b: Box): Box | null {
+export function intersection(a: Box, b: Box): Box | null {
   const box = {
     left: Math.max(a.left, b.left),
     top: Math.max(a.top, b.top),

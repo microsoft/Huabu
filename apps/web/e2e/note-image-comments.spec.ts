@@ -5,15 +5,13 @@ import { expect, test } from '@playwright/test';
 
 import { openNewCanvas, personEdits } from './helpers';
 
+import type * as ArtifactModule from '../src/api/artifact';
 import type * as QuestionModule from '../src/components/Nodes/question/questionCompose';
 import type * as CanvasModule from '../src/store/canvasStore';
 import type * as ChatModule from '../src/store/chatStore';
 import type * as PreviewActions from '../src/store/previewWorkspace/actions';
 import type * as ToolModule from '../src/store/toolStore';
 import type { Page } from '@playwright/test';
-
-const PICTURE =
-  'data:image/gif;base64,R0lGODlhEAAQAIAAAP8AAP///yH5BAAAAAAALAAAAAAQABAAAAIOhI+py+0Po5y02ouz3rUAADs=';
 
 const ways = [
   {
@@ -23,7 +21,7 @@ const ways = [
         .locator('.milkdown-note-preview .ProseMirror img[src]')
         .click();
     },
-    quote: `![](${PICTURE})`,
+    quote: (picture: string) => `![](${picture})`,
   },
   {
     name: 'selecting text around the image',
@@ -34,7 +32,8 @@ const ways = [
         .click();
       await page.keyboard.press('ControlOrMeta+a');
     },
-    quote: `Before the picture.\n\n![](${PICTURE})\n\nAfter the picture with text.`,
+    quote: (picture: string) =>
+      `Before the picture.\n\n![](${picture})\n\nAfter the picture with text.`,
   },
 ];
 
@@ -46,6 +45,28 @@ for (const way of ways) {
     await page.keyboard.press('Escape');
     const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
     if (!canvasId) throw new Error('Missing Space');
+    // A real artifact, as a Note's picture is: only those are quoted as images.
+    const picture = await page.evaluate(async (id) => {
+      const artifactPath = '/src/api/artifact.ts';
+      const { uploadImage } = (await import(
+        artifactPath
+      )) as typeof ArtifactModule;
+      const canvas = document.createElement('canvas');
+      canvas.width = 80;
+      canvas.height = 40;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Missing 2D context');
+      context.fillStyle = '#3b6fd4';
+      context.fillRect(0, 0, 80, 40);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, 'image/png'),
+      );
+      if (!blob) throw new Error('Missing PNG');
+      return uploadImage(
+        new File([blob], 'picture.png', { type: 'image/png' }),
+        id,
+      );
+    }, canvasId);
     const response = await page.request.post(
       `/api/canvas/${canvasId}/execute`,
       {
@@ -59,7 +80,7 @@ for (const way of ways) {
                   nodeType: 'note',
                   data: {
                     label: 'Image source',
-                    content: `Before the picture.\n\n![](${PICTURE})\n\nAfter the picture with text.`,
+                    content: `Before the picture.\n\n![](${picture})\n\nAfter the picture with text.`,
                   },
                   position: { x: 100, y: 100 },
                 },
@@ -130,6 +151,12 @@ for (const way of ways) {
       },
       { threadId },
     );
-    expect(staged).toEqual([{ quote: way.quote, source: 'note' }]);
+    expect(staged).toEqual([{ quote: way.quote(picture), source: 'note' }]);
+    // The picture is marked on the Note's card, though its quotation is Markdown.
+    await expect(
+      page
+        .locator('.react-flow__node-note [data-annotation-mark="staged"]')
+        .first(),
+    ).toBeVisible();
   });
 }

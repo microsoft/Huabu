@@ -10,6 +10,7 @@ import {
   QUOTED_BLOCK_SEPARATOR,
   blocksTouching,
   containedImageBox,
+  intersection,
   isClickSized,
   regionInImage,
   type Box,
@@ -150,6 +151,7 @@ export function captureNoteAnnotation(args: {
       src: picture.src,
       area: args.area,
       image: picture.image,
+      visible: boxOf(viewport),
     });
   }
   const picked = blocksTouching(
@@ -253,6 +255,8 @@ export function captureImageAnnotation(args: {
   area: Box;
   /** The bitmap to point at, when it is not the node's own, e.g. one in a Note. */
   image?: HTMLImageElement;
+  /** The part of the screen that is shown; a region is measured inside it. */
+  visible?: Box;
 }): AnnotationOutcome {
   const image = args.image ?? args.nodeElement.querySelector('img');
   if (!image) return { kind: 'unavailable' };
@@ -262,7 +266,10 @@ export function captureImageAnnotation(args: {
   });
   if (!painted) return { kind: 'unavailable' };
   const click = isClickSized(args.area);
-  const region = click ? undefined : regionInImage(painted, args.area);
+  // A rectangle dragged past the edge of what is shown covers only what is.
+  const area = args.visible ? intersection(args.visible, args.area) : args.area;
+  if (!area) return { kind: 'unavailable' };
+  const region = click ? undefined : regionInImage(painted, area);
   // A drag that stays in the letterboxing points at nothing; only a click
   // means the whole image.
   if (!click && !region) return { kind: 'unavailable' };

@@ -3,7 +3,11 @@
 
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
-import { parseArtifactRef } from '@huabu/shared';
+import {
+  parseArtifactRef,
+  splitMarkdownArtifactImages,
+  type ImageRegion,
+} from '@huabu/shared';
 
 import { cn } from '@/components/Common/cn';
 
@@ -96,6 +100,8 @@ export function ImageAnnotationMarks({
 }
 
 interface NoteMarkBox {
+  /** Unique among the boxes: one mark can cover several pictures and text. */
+  id: string;
   mark: AnnotationMark;
   top: number;
   height: number;
@@ -144,54 +150,73 @@ export function NoteAnnotationMarks({
       const pictures = [
         ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
       ];
+      // A picture in the document, found by its artifact key, with the part of
+      // it a mark covers, in the host's own pixels.
+      const pictureBox = (
+        src: string,
+        region: ImageRegion = { x: 0, y: 0, width: 1, height: 1 },
+      ) => {
+        const keyOf = (value: string | null) =>
+          (value === null ? null : parseArtifactRef(value)?.key) ?? value;
+        const picture = pictures.find(
+          (image) => keyOf(image.getAttribute('src')) === keyOf(src),
+        );
+        if (!picture) return null;
+        const rect = picture.getBoundingClientRect();
+        const painted = containedImageBox(
+          {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+          },
+          { width: picture.naturalWidth, height: picture.naturalHeight },
+        );
+        if (!painted) return null;
+        const width = painted.right - painted.left;
+        const height = painted.bottom - painted.top;
+        return {
+          left: (painted.left + region.x * width - hostRect.left) / zoom,
+          top: (painted.top + region.y * height - hostRect.top) / zoom,
+          width: (region.width * width) / zoom,
+          height: (region.height * height) / zoom,
+        };
+      };
+      const withoutPictures = (markdown: string) =>
+        splitMarkdownArtifactImages(markdown)
+          .map((segment) => ('image' in segment ? '' : segment.text))
+          .join('');
       setBoxes(
         marks.flatMap((mark) => {
           if (mark.src !== undefined) {
             // A comment on a picture in the document: its region of the
             // painted bitmap, or the whole picture.
-            const key = parseArtifactRef(mark.src)?.key ?? mark.src;
-            const picture = pictures.find(
-              (image) =>
-                (parseArtifactRef(image.getAttribute('src'))?.key ??
-                  image.getAttribute('src')) === key,
-            );
-            if (!picture) return [];
-            const rect = picture.getBoundingClientRect();
-            const painted = containedImageBox(
-              {
-                left: rect.left,
-                top: rect.top,
-                right: rect.right,
-                bottom: rect.bottom,
-              },
-              {
-                width: picture.naturalWidth,
-                height: picture.naturalHeight,
-              },
-            );
-            if (!painted) return [];
-            const width = painted.right - painted.left;
-            const height = painted.bottom - painted.top;
-            const region = mark.region ?? { x: 0, y: 0, width: 1, height: 1 };
-            return [
-              {
-                mark,
-                left: (painted.left + region.x * width - hostRect.left) / zoom,
-                top: (painted.top + region.y * height - hostRect.top) / zoom,
-                width: (region.width * width) / zoom,
-                height: (region.height * height) / zoom,
-              },
-            ];
+            const box = pictureBox(mark.src, mark.region);
+            return box ? [{ id: mark.key, mark, ...box }] : [];
           }
-          const run = findQuotedBlocks(texts, mark.quote, {
-            before: mark.contextBefore,
-            after: mark.contextAfter,
+          // A quotation can carry pictures in place of, or among, its text:
+          // the pictures are marked whole and the text is matched to blocks.
+          const pictureRefs = splitMarkdownArtifactImages(mark.quote).flatMap(
+            (segment) => ('image' in segment ? [segment.image] : []),
+          );
+          const found = pictureRefs.flatMap((src, index) => {
+            const box = pictureBox(src);
+            return box ? [{ id: `${mark.key}:${index}`, mark, ...box }] : [];
           });
-          if (!run) return [];
+          const quote =
+            pictureRefs.length > 0 ? withoutPictures(mark.quote) : mark.quote;
+          if (pictureRefs.length > 0 && !quote.trim()) return found;
+          const run = findQuotedBlocks(texts, quote, {
+            before: withoutPictures(mark.contextBefore),
+            after: withoutPictures(mark.contextAfter),
+          });
+          if (!run) return found;
           const top = blocks[run.start].getBoundingClientRect().top;
           const bottom = blocks[run.end].getBoundingClientRect().bottom;
           return [
+            ...found,
             {
+              id: mark.key,
               mark,
               top: (top - hostRect.top) / zoom,
               height: (bottom - top) / zoom,
@@ -238,10 +263,10 @@ export function NoteAnnotationMarks({
       data-canvas-grounding-exclude=""
       className="pointer-events-none absolute inset-0"
     >
-      {boxes.map(({ mark, top, height, left, width }) =>
+      {boxes.map(({ id, mark, top, height, left, width }) =>
         left === undefined ? (
           <div
-            key={mark.key}
+            key={id}
             data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
             data-annotation-highlighted={mark.key === highlighted || undefined}
             className={cn(
@@ -254,7 +279,7 @@ export function NoteAnnotationMarks({
           />
         ) : (
           <div
-            key={mark.key}
+            key={id}
             data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
             data-annotation-highlighted={mark.key === highlighted || undefined}
             className={cn(
