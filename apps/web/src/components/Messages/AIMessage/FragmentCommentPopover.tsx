@@ -107,7 +107,7 @@ export function FragmentCommentPopover({
             }}
           />
           <div className="mt-2 flex items-center justify-between gap-3">
-            <div className="-ml-2 flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-6 [&_.ink-agent-destination-trigger]:rounded-md">
+            <div className="-ml-2 flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg">
               {children}
             </div>
             <Button
@@ -118,7 +118,7 @@ export function FragmentCommentPopover({
               type="submit"
               aria-label={addLabel}
               title={submitTitle}
-              className="size-6 shrink-0 p-1"
+              className="size-7 shrink-0 p-1"
               disabled={!comment.trim() || addDisabled}
               onClick={(event) => {
                 if (
