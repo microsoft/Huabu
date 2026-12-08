@@ -17,6 +17,8 @@ interface TopicNodeRowProps {
   isSelected: boolean;
   /** A click activates transiently, a double-click keeps the Preview open. */
   onActivate: (node: Node, permanent: boolean) => void;
+  /** Cmd/Ctrl- or Shift-click selects (toggle or range) instead of opening. */
+  onModifierSelect: (node: Node, event: React.MouseEvent) => void;
   /** Keyboard navigation: this row's id, tab stop, and key/focus handlers. */
   rowId: string;
   tabIndex: 0 | -1;
@@ -36,6 +38,7 @@ export const TopicNodeRow = React.memo(
     label,
     isSelected,
     onActivate,
+    onModifierSelect,
     rowId,
     tabIndex,
     onRowFocus,
@@ -60,7 +63,13 @@ export const TopicNodeRow = React.memo(
         missingFileLabel={missingFileLabel}
         editable={rowRename.editable}
         onRename={rowRename.rename}
-        onClick={() => onActivate(node, false)}
+        onClick={(event) => {
+          if (event.shiftKey || event.metaKey || event.ctrlKey) {
+            onModifierSelect(node, event);
+          } else {
+            onActivate(node, false);
+          }
+        }}
         onDoubleClick={() => onActivate(node, true)}
       />
     );

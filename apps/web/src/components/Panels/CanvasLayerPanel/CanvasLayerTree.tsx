@@ -39,6 +39,7 @@ import {
   type DropIntent,
   type ResolvedDrop,
 } from './dropResolver';
+import { computeRowSelection } from './rowSelection';
 import { TreeRowItem } from './TreeRowItem';
 import { useMissingFileLabel } from './useMissingFileLabel';
 import { useNodeRowRename } from './useNodeRowRename';
@@ -1074,55 +1075,14 @@ export const CanvasLayerTree = ({
       for (const n of snapshot.nodes)
         if (n.selected) currentSelected.push(n.id);
 
-      let targetIds: string[];
-      let nextAnchor: string;
-
-      if (isShift && selectionAnchorRef.current) {
-        // Shift+click: extend a contiguous range from the anchor to the
-        // just-clicked row in VISIBLE order (so collapsed-frame
-        // descendants are skipped — matches Finder / VS Code). The
-        // anchor itself is preserved so the user can re-extend the
-        // range from the same starting point.
-        const anchor = selectionAnchorRef.current;
-        const anchorIdx = visibleItems.findIndex((v) => v.id === anchor);
-        const clickIdx = visibleItems.findIndex((v) => v.id === id);
-        if (anchorIdx === -1 || clickIdx === -1) {
-          // Anchor went off-screen (collapsed away / filtered) — fall
-          // back to a plain single-select and reset the anchor.
-          targetIds = [id];
-          nextAnchor = id;
-        } else {
-          const [lo, hi] =
-            anchorIdx <= clickIdx
-              ? [anchorIdx, clickIdx]
-              : [clickIdx, anchorIdx];
-          const rangeIds = visibleItems.slice(lo, hi + 1).map((v) => v.id);
-          if (isMulti) {
-            // Shift+Cmd/Ctrl: add the range to the existing selection
-            // (additive extend, doesn't clear previously selected rows
-            // outside the range).
-            const merged = new Set(currentSelected);
-            for (const rid of rangeIds) merged.add(rid);
-            targetIds = Array.from(merged);
-          } else {
-            // Plain Shift: replace selection with the range.
-            targetIds = rangeIds;
-          }
-          nextAnchor = anchor;
-        }
-      } else if (isMulti) {
-        // Cmd/Ctrl+click: toggle this row in/out of the selection.
-        if (currentSelected.includes(id)) {
-          targetIds = currentSelected.filter((sid) => sid !== id);
-        } else {
-          targetIds = [...currentSelected, id];
-        }
-        nextAnchor = id;
-      } else {
-        // Plain click: select just this row.
-        targetIds = [id];
-        nextAnchor = id;
-      }
+      const { targetIds, nextAnchor } = computeRowSelection({
+        id,
+        shift: isShift,
+        multi: isMulti,
+        anchor: selectionAnchorRef.current,
+        visibleIds: visibleItems.map((v) => v.id),
+        currentSelected,
+      });
 
       // Dispatch with the explicit final selection (replace mode), so
       // the resolver doesn't re-apply toggle semantics on top of our

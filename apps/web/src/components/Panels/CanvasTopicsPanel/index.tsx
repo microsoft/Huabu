@@ -58,6 +58,7 @@ import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { nodeMatchesLayerFilters } from '../CanvasLayerPanel/missingNodeFilter';
 import { MissingNodesSummary } from '../CanvasLayerPanel/MissingNodesSummary';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
+import { computeRowSelection } from '../CanvasLayerPanel/rowSelection';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { useLayerFilterModel } from '../CanvasLayerPanel/useLayerFilterModel';
 import {
@@ -226,6 +227,8 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   });
   const isSearchActive = useSearchStore((s) => s.query.length > 0);
 
+  // The row a Shift-click range extends from.
+  const selectionAnchorRef = useRef<string | null>(null);
   const [collapsedSectionIds, setCollapsedSectionIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -495,6 +498,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
 
       selectNodes([node.id], false);
+      selectionAnchorRef.current = node.id;
       if (rfInstance && canvasWrapper) {
         revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
       }
@@ -632,6 +636,31 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasAnyExpandedSection, keyboardModel]);
+  // Selecting several rows works as in Layers (`computeRowSelection`): the
+  // anchor is the row last clicked, and ranges run over the visible rows.
+  const selectWithModifier = useCallback(
+    (node: Node, event: React.MouseEvent) => {
+      event.stopPropagation();
+      const visibleIds = Array.from(new Set(keyboardModel.nodeOfRow.values()));
+      const { targetIds, nextAnchor } = computeRowSelection({
+        id: node.id,
+        shift: event.shiftKey,
+        multi: event.metaKey || event.ctrlKey,
+        anchor: selectionAnchorRef.current,
+        visibleIds,
+        currentSelected: useCanvasStore
+          .getState()
+          .nodes.filter((candidate) => candidate.selected)
+          .map((candidate) => candidate.id),
+      });
+      selectNodes(targetIds, false);
+      selectionAnchorRef.current = nextAnchor;
+      if (rfInstance && canvasWrapper && targetIds.length > 0) {
+        revealNodesOnCanvas(rfInstance, canvasWrapper, targetIds, 400);
+      }
+    },
+    [canvasWrapper, keyboardModel, rfInstance, selectNodes],
+  );
   const treeRef = useRef<HTMLDivElement>(null);
   const navigationState = useRef({ focusedId: null as string | null }).current;
   const activateRow = useCallback(
@@ -694,6 +723,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           label={getNodeLabel(node)}
           isSelected={isSelected}
           onActivate={activateNode}
+          onModifierSelect={selectWithModifier}
           rowId={topicNodeRowId(sectionId, nodeId)}
           tabIndex={tabIndexFor(topicNodeRowId(sectionId, nodeId))}
           onRowFocus={setFocusedId}
@@ -707,6 +737,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       getNodeLabel,
       nodeById,
       onRowKeyDown,
+      selectWithModifier,
       setFocusedId,
       tabIndexFor,
     ],
@@ -908,6 +939,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             <div
               ref={treeRef}
               role="tree"
+              aria-multiselectable
               aria-label={t('topics.title')}
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
             >

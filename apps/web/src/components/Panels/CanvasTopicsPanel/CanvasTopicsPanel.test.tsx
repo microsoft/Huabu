@@ -780,4 +780,61 @@ describe('CanvasTopicsPanel', () => {
     ).not.toBeNull();
     expect(container?.innerHTML).toContain('Node content file missing');
   });
+
+  describe('selecting several rows', () => {
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: ['a', 'b', 'c'].map((id, index) => ({
+          id,
+          type: 'note',
+          position: { x: 0, y: index * 300 },
+          data: { label: `Note ${id}`, content: '' },
+        })),
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    const click = (id: string, init: MouseEventInit = {}) => {
+      const row = container?.querySelector(`[data-testid="topic-node-${id}"]`);
+      act(() => {
+        row?.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    };
+    const selected = () =>
+      useCanvasStore
+        .getState()
+        .nodes.filter((node) => node.selected)
+        .map((node) => node.id)
+        .sort();
+
+    it('toggles with Cmd/Ctrl and extends a range with Shift, as Layers does', () => {
+      click('a');
+      expect(selected()).toEqual(['a']);
+      click('c', { metaKey: true });
+      expect(selected()).toEqual(['a', 'c']);
+      click('c', { ctrlKey: true });
+      expect(selected()).toEqual(['a']);
+
+      click('a');
+      click('c', { shiftKey: true });
+      expect(selected().length).toBe(3);
+    });
+
+    it('does not open a Preview for a modified click', () => {
+      click('a');
+      const before = Object.keys(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      ).length;
+      click('b', { metaKey: true });
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length,
+      ).toBe(before);
+    });
+  });
 });
