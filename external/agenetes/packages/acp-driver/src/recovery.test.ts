@@ -244,6 +244,43 @@ describe('ACP durable history recovery', () => {
     expect(events.at(-1)?.type).toBe('done');
   });
 
+  it.each([
+    ['steer', 'cancelled', 'steered'],
+    ['steer', 'end_turn', 'end_turn'],
+    [undefined, 'cancelled', 'cancelled'],
+  ])(
+    'ends a turn interrupted for %s that the agent reported as %s with stopReason %s',
+    async (reason, agentReason, expected) => {
+      const { entry, prompt } = sessionEntry();
+      const controller = new AbortController();
+      // Interrupted while the prompt is in flight.
+      prompt.mockImplementation(async () => {
+        controller.abort(reason);
+        return { stopReason: agentReason };
+      });
+      sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+      const handle = new AcpAgentHandle(spec, {
+        recovery: {
+          authorizeHistoryLoad: async () => ({
+            allowed: true,
+            estimatedSize: 0,
+          }),
+        },
+      });
+      const events: AgentStreamEvent[] = [];
+      const run = handle.run(submission, {
+        overlay: emptyAcpOverlay(),
+        logger,
+        signal: controller.signal,
+      });
+      for await (const event of run) events.push(event);
+      const done = events.find((event) => event.type === 'done');
+      expect(done?.type === 'done' && done.data.meta?.stopReason).toBe(
+        expected,
+      );
+    },
+  );
+
   it('passes prompt-response usage to the existing state writer before completion', async () => {
     const { entry, prompt } = sessionEntry();
     const usage = { inputTokens: 3004, outputTokens: 74, totalTokens: 3078 };

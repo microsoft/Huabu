@@ -34,7 +34,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { resolveConnectedAgentletId } from '@agenetes/agentlet-host';
-import { resolveAgentInputs } from '@agenetes/protocol';
+import { resolveAgentInputs, steerStopReason } from '@agenetes/protocol';
 import {
   HistoryLoadDeniedError,
   projectTextHistoryTurn,
@@ -808,7 +808,7 @@ export class AcpAgentHandle<
       type: 'done',
       data: {
         message: assembledText,
-        meta: { stopReason },
+        meta: { stopReason: steerStopReason(signal, stopReason) },
       },
     };
   }
