@@ -122,6 +122,8 @@ describe('ACP session control admission', () => {
   ])(
     'excludes a Space move throughout the %s control',
     async (operation, settings) => {
+      const resolvingOwner = deferred();
+      const allowOwnerResolution = deferred();
       const preparing = deferred();
       const allowPreparation = deferred();
       const controlling = deferred();
@@ -131,9 +133,9 @@ describe('ACP session control admission', () => {
         release?.();
         return release !== null;
       };
-      let moveDuringRealization = false;
       mocks.realize.mockImplementation(async () => {
-        moveDuringRealization = spaceMoveAdmitted();
+        resolvingOwner.resolve();
+        await allowOwnerResolution.promise;
         return realized;
       });
       mocks.ensureSession.mockImplementation(async () => {
@@ -154,10 +156,14 @@ describe('ACP session control admission', () => {
       });
       const response = pending.then((result) => result);
 
+      let moveDuringRealization = false;
       let moveDuringPreparation = false;
       let moveDuringControl = false;
       let turnDuringControl = false;
       try {
+        await resolvingOwner.promise;
+        moveDuringRealization = spaceMoveAdmitted();
+        allowOwnerResolution.resolve();
         await preparing.promise;
         moveDuringPreparation = spaceMoveAdmitted();
         allowPreparation.resolve();
@@ -167,6 +173,7 @@ describe('ACP session control admission', () => {
         turnDuringControl = releaseTurn !== null;
         releaseTurn?.();
       } finally {
+        allowOwnerResolution.resolve();
         allowPreparation.resolve();
         allowControl.resolve();
         await response;

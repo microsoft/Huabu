@@ -111,7 +111,11 @@ describe('ACP session controls and Move', () => {
     const moveOptions = { excludeControls: true };
     const releaseFirst = acquireAgentSessionControl(threadId, namespace);
     const releaseSecond = acquireAgentSessionControl(threadId, namespace);
-    const releaseOther = acquireAgentTurn(threadId, otherWorkspace, moveOptions);
+    const releaseOther = acquireAgentTurn(
+      threadId,
+      otherWorkspace,
+      moveOptions,
+    );
     try {
       expect(releaseFirst).not.toBeNull();
       expect(releaseSecond).not.toBeNull();
