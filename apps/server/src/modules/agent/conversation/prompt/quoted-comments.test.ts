@@ -167,7 +167,7 @@ it('names an image region and supplies the captured image only for a whole-image
   expect(text).toContain('<region>whole image</region>');
   expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
   // Only a region is scaled down on the overlay, so only it says how to get the detail back.
-  expect(text?.match(/crop it from the node's own image/g)).toHaveLength(1);
+  expect(text?.match(/download the captured image/g)).toHaveLength(1);
 
   // The region's image is the server-rendered overlay, not a per-comment visual.
   expect(quotedCommentVisuals(request.quotedComments)).toEqual([
@@ -341,10 +341,10 @@ it('says how to get a region at full resolution only to an Agent that can crop',
     imageComment('image-1', 'Here', { x: 0, y: 0, width: 0.5, height: 0.5 }),
   ];
   expect(renderQuotedComments(comments, { canCropImages: true })).toContain(
-    "crop it from the node's own image",
+    'download the captured image',
   );
   const without = renderQuotedComments(comments);
-  expect(without).not.toContain('crop it from');
+  expect(without).not.toContain('download the captured image');
   expect(without).toContain('scaled down to at most 1568px');
 });
 
