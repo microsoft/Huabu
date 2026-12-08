@@ -500,6 +500,7 @@ describe('ACP steer route', () => {
     ['unsupported', 'unsupported'],
     ['not_running', 'not_running'],
     ['session_suspended', 'not_running'],
+    ['not_found', 'not_running'],
   ])('reports %s without recording anything', async (code, outcome) => {
     mocks.get.mockReturnValue({ control: mocks.control });
     mocks.control.mockResolvedValue({ ok: false, code, error: 'no' });
@@ -512,6 +513,22 @@ describe('ACP steer route', () => {
     const response = await steer();
     turn.stop();
     expect(response.json()).toEqual({ outcome });
+    expect(events).toEqual([]);
+  });
+
+  it('does not call a failure without a code "no turn": the agent may have taken the message', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: false, error: 'connection lost' });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    turn.stop();
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({ code: 'steer_unconfirmed' });
     expect(events).toEqual([]);
   });
 
