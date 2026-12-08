@@ -21,7 +21,7 @@ import { resolveConnectedDevice } from '@/utils/agentletDevice';
 import { ConnectedDeviceRow } from './ConnectedDeviceRow';
 
 import type { AgentProfileView, AgentletDevice } from '@huabu/shared';
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 
 const STATUS_KEYS = {
   disabled: 'settings.localAgentDisabled',
@@ -37,18 +37,13 @@ export function ConnectedDevicesSetting({
   profiles = [],
   renderProfile,
   onAdd,
-  addRef,
   onReconnect,
-  actionsRef,
 }: {
   profiles?: AgentProfileView[];
   renderProfile?: (profile: AgentProfileView) => ReactNode;
   onAdd?: (agentletId: string) => void;
-  addRef?: (agentletId: string) => Ref<HTMLButtonElement>;
   /** Opens the connection command to run again on an offline device. */
   onReconnect?: (device: AgentletDevice) => void;
-  /** Each device's actions (…) button, where focus returns from Reconnect. */
-  actionsRef?: (agentletId: string) => Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const bridge = getElectronBridge();
@@ -307,9 +302,7 @@ export function ConnectedDevicesSetting({
             menuOpen={isLocalDevice ? menuOpen : undefined}
             onMenuOpenChange={isLocalDevice ? setMenuOpen : undefined}
             onAdd={onAdd ? () => onAdd(device.agentletId) : undefined}
-            addRef={addRef?.(device.agentletId)}
             onReconnect={onReconnect ? () => onReconnect(device) : undefined}
-            actionsRef={actionsRef?.(device.agentletId)}
             profileCount={deviceProfiles.length}
           >
             {deviceProfiles.map((profile) => renderProfile?.(profile))}

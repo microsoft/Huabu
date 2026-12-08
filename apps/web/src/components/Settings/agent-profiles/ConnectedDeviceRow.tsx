@@ -25,7 +25,7 @@ import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { DeviceInformation } from './DeviceInformation';
 
 import type { AgentletDevice } from '@huabu/shared';
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 
 export function ConnectedDeviceRow({
   device,
@@ -38,9 +38,7 @@ export function ConnectedDeviceRow({
   online = true,
   children,
   onAdd,
-  addRef,
   onReconnect,
-  actionsRef,
   profileCount = 0,
 }: {
   device: AgentletDevice;
@@ -54,14 +52,11 @@ export function ConnectedDeviceRow({
   online?: boolean;
   children?: ReactNode;
   onAdd?: () => void;
-  addRef?: Ref<HTMLButtonElement>;
   /**
    * Adds Reconnect to the actions menu of an offline device other than this
    * one, leading to the command to run again on that device.
    */
   onReconnect?: () => void;
-  /** The device's actions (…) button, where focus returns from Reconnect. */
-  actionsRef?: Ref<HTMLButtonElement>;
   profileCount?: number;
 }) {
   const { t } = useTranslation();
@@ -193,7 +188,6 @@ export function ConnectedDeviceRow({
             <Button
               variant="ghost"
               size="field"
-              ref={addRef}
               data-editor-trigger={`create:${device.agentletId}`}
               onClick={onAdd}
             >
@@ -229,14 +223,13 @@ export function ConnectedDeviceRow({
               align="bottom-right"
               trigger={
                 <Button
-                  ref={(element: HTMLButtonElement | null) => {
-                    renameRef.current = element;
-                    if (typeof actionsRef === 'function') actionsRef(element);
-                    else if (actionsRef) actionsRef.current = element;
-                  }}
+                  ref={renameRef}
                   variant="ghost"
                   size="field"
                   iconOnly
+                  data-editor-trigger={
+                    onReconnect ? `reconnect:${device.agentletId}` : undefined
+                  }
                   aria-label={t('settings.deviceActions', {
                     device: device.displayName,
                   })}
