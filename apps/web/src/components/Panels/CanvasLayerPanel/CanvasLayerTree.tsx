@@ -42,6 +42,7 @@ import {
 import { computeRowSelection } from './rowSelection';
 import { TreeRowItem } from './TreeRowItem';
 import { useMissingFileLabel } from './useMissingFileLabel';
+import { useNodeRowMenu } from './useNodeRowMenu';
 import { useNodeRowRename } from './useNodeRowRename';
 import { useTreeKeyboardNav, type TreeNavRow } from './useTreeKeyboardNav';
 import { EmptyState } from '../../Common/EmptyState';
@@ -148,6 +149,11 @@ const SortableRow = React.memo(
     });
     const rowRename = useNodeRowRename(item.node);
     const missingFileLabel = useMissingFileLabel(item.node.data);
+    const label = getDisplayName(item.node);
+    const menu = useNodeRowMenu(item.node, {
+      label,
+      canRename: rowRename.editable,
+    });
 
     // Intentionally drop BOTH the active row's drag transform AND the
     // sibling rows' strategy transform: the dragged row stays in its
@@ -165,7 +171,7 @@ const SortableRow = React.memo(
       <TreeRowItem
         depth={item.depth}
         icon={getIcon(item.node)}
-        label={getDisplayName(item.node)}
+        label={label}
         isSelected={isDirectlySelected}
         isHighlighted={isHighlighted}
         isDragging={isDragging}
@@ -178,7 +184,12 @@ const SortableRow = React.memo(
         isIntoFrameHighlight={isIntoFrameHighlight}
         onClick={(e) => onSelect(item.id, e)}
         onFocus={() => onFocus(item.id)}
-        onKeyDown={(e) => onKeyDown(item.id, e)}
+        onKeyDown={(e) => {
+          if (!menu.handleKeyDown(e)) onKeyDown(item.id, e);
+        }}
+        {...menu.rowProps}
+        trailing={menu.trailing}
+        renameRequest={menu.renameRequest}
         role="treeitem"
         aria-level={item.depth + 1}
         aria-selected={isDirectlySelected}

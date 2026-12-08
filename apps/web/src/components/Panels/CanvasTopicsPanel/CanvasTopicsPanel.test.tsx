@@ -837,4 +837,88 @@ describe('CanvasTopicsPanel', () => {
       ).toBe(before);
     });
   });
+
+  describe('the row menu', () => {
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'a',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Note a', content: '' },
+          },
+          {
+            id: 'b',
+            type: 'note',
+            position: { x: 0, y: 300 },
+            data: { label: 'Note b', content: '' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    const openMenu = (id: string) => {
+      const row = container?.querySelector(`[data-testid="topic-node-${id}"]`);
+      act(() => {
+        row?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+      });
+    };
+    const item = (name: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes(name));
+
+    it('opens on right-click, selecting a row outside the selection', () => {
+      openMenu('b');
+      expect(item('Locate on canvas')).toBeDefined();
+      expect(item('Open and keep')).toBeDefined();
+      expect(item('Rename')).toBeDefined();
+      expect(item('Move to another Space')).toBeDefined();
+      expect(item('Delete')).toBeDefined();
+      expect(
+        useCanvasStore
+          .getState()
+          .nodes.filter((node) => node.selected)
+          .map((node) => node.id),
+      ).toEqual(['b']);
+    });
+
+    it('opens and keeps the Preview', () => {
+      openMenu('b');
+      act(() => item('Open and keep')?.click());
+      expect(
+        Object.values(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toEqual([
+        expect.objectContaining({
+          transient: false,
+          target: expect.objectContaining({ nodeId: 'b' }),
+        }),
+      ]);
+    });
+
+    it('renames the row in place', () => {
+      openMenu('b');
+      act(() => item('Rename')?.click());
+      expect(
+        container?.querySelector('[data-testid="topic-node-b"] input'),
+      ).not.toBeNull();
+    });
+
+    it('deletes the selected rows', () => {
+      // The store's delete is covered by its own tests; here only the call.
+      const deleteNodes = vi.fn();
+      useCanvasStore.setState({ deleteNodes });
+      openMenu('b');
+      act(() => item('Delete')?.click());
+      expect(deleteNodes).toHaveBeenCalledWith(['b']);
+    });
+  });
 });

@@ -6,6 +6,7 @@ import React from 'react';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { useMissingFileLabel } from '../CanvasLayerPanel/useMissingFileLabel';
+import { useNodeRowMenu } from '../CanvasLayerPanel/useNodeRowMenu';
 import { useNodeRowRename } from '../CanvasLayerPanel/useNodeRowRename';
 
 import type { Node } from '@xyflow/react';
@@ -46,6 +47,10 @@ export const TopicNodeRow = React.memo(
   }: TopicNodeRowProps) => {
     const rowRename = useNodeRowRename(node);
     const missingFileLabel = useMissingFileLabel(node.data);
+    const menu = useNodeRowMenu(node, {
+      label,
+      canRename: rowRename.editable,
+    });
     return (
       <TreeRowItem
         depth={depth}
@@ -56,7 +61,12 @@ export const TopicNodeRow = React.memo(
         // One row is the tab stop; the others take focus by click or arrow key.
         tabIndex={tabIndex}
         onFocus={() => onRowFocus(rowId)}
-        onKeyDown={(event) => onRowKeyDown(rowId, event)}
+        onKeyDown={(event) => {
+          if (!menu.handleKeyDown(event)) onRowKeyDown(rowId, event);
+        }}
+        {...menu.rowProps}
+        trailing={menu.trailing}
+        renameRequest={menu.renameRequest}
         icon={<LayerNodeIcon node={node} />}
         label={label}
         isSelected={isSelected}

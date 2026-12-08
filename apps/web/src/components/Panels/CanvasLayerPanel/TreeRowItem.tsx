@@ -37,6 +37,8 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   isDragActive?: boolean;
   missingFileLabel?: string;
   trailing?: ReactNode;
+  /** Bumping this number starts renaming the row, as F2 does. */
+  renameRequest?: number;
 
   // Frame/Group specific
   isCollapsible?: boolean;
@@ -111,6 +113,7 @@ export const TreeRowItem = React.memo(
     isDragActive = false,
     missingFileLabel,
     trailing,
+    renameRequest = 0,
     isCollapsible = false,
     isCollapsed = false,
     onToggleCollapse,
@@ -155,6 +158,16 @@ export const TreeRowItem = React.memo(
     };
 
     const canRename = editable && !isExternal;
+    const handledRenameRequest = useRef(renameRequest);
+    useEffect(() => {
+      if (renameRequest === handledRenameRequest.current) return;
+      handledRenameRequest.current = renameRequest;
+      if (!canRename) return;
+      setEditValue(label);
+      setIsEditing(true);
+      // `label` and `canRename` are read as of the request, not re-run on.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [renameRequest]);
     const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (
         canRename &&
