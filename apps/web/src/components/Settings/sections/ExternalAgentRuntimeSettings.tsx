@@ -447,6 +447,11 @@ export function AgentConnectionSettings({
   const legacyAllowed = useDeviceEnrollmentStore(
     (state) => !agentletIdHasEnrollment(state.devices, device?.agentletId),
   );
+  // No source checkout or terminal step applies when this choice offers no
+  // command: Desktop, or another platform for an ID with enrollment history.
+  const noCommand =
+    desktopTarget ||
+    (enrollment === true && target === 'other' && !legacyAllowed);
 
   const copyConnection = useCallback(
     async (format: ConnectionCopyFormat, enroll = false) => {
@@ -517,7 +522,7 @@ export function AgentConnectionSettings({
           : t('settings.agentletHowToConnectDescription')}
       </p>
       <ol className="list-decimal space-y-5 pl-5 marker:font-medium">
-        <li className="pl-1" hidden={desktopTarget}>
+        <li className="pl-1" hidden={noCommand}>
           <h4 className="font-medium">{t('settings.agentletPrepareDevice')}</h4>
           <p className="text-fg-muted mt-1">
             {t('settings.agentletRequirements')}
@@ -747,7 +752,7 @@ export function AgentConnectionSettings({
               </div>
             )}
         </li>
-        <li className="pl-1" hidden={desktopTarget}>
+        <li className="pl-1" hidden={noCommand}>
           <h4 className="font-medium">
             {t('settings.agentletCheckConnection')}
           </h4>

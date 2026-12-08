@@ -597,7 +597,7 @@
     "enrollmentTargetOtherLegacy": "命令行 Agentlet 无法在此设备上保存注册凭据。请在其上使用 Huabu 桌面应用，或使用可重复使用的连接命令连接：",
     "enrollmentTargetOtherEnrolled": "此设备之前已注册，因此可重复使用的连接命令无法重新连接它。请在其上使用 Huabu 桌面应用，或在带桌面钥匙串的 Linux 上运行注册命令。",
     "reenrollDeviceDescription": "请在 {{device}} 上以之前的同一用户身份执行以下步骤。如果它仍处于注册状态，请用之前的命令重新启动它，但不要带一次性代码。否则请复制新的注册命令；它会保留此设备的 ID 和 Agent 配置。要设置其他设备，请使用「连接设备」。",
-    "reenrollDeviceDesktopDescription": "请在 {{device}} 那台计算机上的 Huabu 桌面应用中，以之前的同一用户身份重新连接它。要设置其他设备，请使用「连接设备」。",
+    "reenrollDeviceDesktopDescription": "请在该设备上的 Huabu 桌面应用中，以之前的同一用户身份重新连接 {{device}}。要设置其他设备，请使用「连接设备」。",
     "deviceAccessRevoked": "访问已撤销",
     "deviceReenrollmentNeeded": "需要重新注册",
     "revokeDeviceAccess": "撤销访问",

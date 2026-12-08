@@ -864,6 +864,12 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).toContain(
       'settings.enrollmentTargetOtherLegacy',
     );
+    // The reusable command runs in a checkout and terminal: no step hidden.
+    expect(
+      [...container.querySelectorAll('ol > li')].some(
+        (item) => (item as HTMLElement).hidden,
+      ),
+    ).toBe(false);
     await act(async () => button('settings.agentletCommandCopy').click());
     expect(createConnectionCommand).toHaveBeenCalledWith(
       isWindows() ? 'powershell' : 'posix',
@@ -892,6 +898,14 @@ describe('ExternalAgentRuntimeSettings', () => {
     );
     expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
     expect(createConnectionCommand).not.toHaveBeenCalled();
+    // With no command to run, the checkout and terminal steps do not apply.
+    const hiddenSteps = [...container.querySelectorAll('ol > li')].filter(
+      (item) => (item as HTMLElement).hidden,
+    );
+    expect(hiddenSteps.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('settings.agentletPrepareDevice'),
+      expect.stringContaining('settings.agentletCheckConnection'),
+    ]);
   });
 
   it('does not guess the command kind before the Server answers', async () => {
