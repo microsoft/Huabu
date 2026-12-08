@@ -541,7 +541,11 @@ export function AgentConnectionSettings({
         <li className="pl-1">
           <h4 className="font-medium">{t('settings.agentletRunConnection')}</h4>
           <p className="text-fg-muted mt-1">
-            {t('settings.agentletRunConnectionDescription')}
+            {t(
+              enrollment
+                ? 'settings.agentletRunEnrollmentDescription'
+                : 'settings.agentletRunConnectionDescription',
+            )}
           </p>
           {localAccessOnly ? (
             <p role="status" className="text-warning-fg mt-2">
@@ -568,7 +572,11 @@ export function AgentConnectionSettings({
                     },
                   ]}
                   value={target}
-                  onChange={setTarget}
+                  onChange={(next) => {
+                    setTarget(next);
+                    // A code copied for another choice no longer applies.
+                    setConnectionInfo(null);
+                  }}
                   placeholder={t('settings.enrollmentTargetPlaceholder')}
                   ariaLabel={t('settings.enrollmentTarget')}
                   disabled={copying !== null}

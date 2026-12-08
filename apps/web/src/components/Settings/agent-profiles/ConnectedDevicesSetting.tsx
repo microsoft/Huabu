@@ -129,10 +129,12 @@ export function ConnectedDevicesSetting({
       // The current state could not be read, so nothing was revoked.
       setPendingRevoke({
         ...pendingRevoke,
-        error:
-          reason instanceof Error
-            ? reason.message
-            : t('settings.revokeDeviceAccessFailed'),
+        error: t('settings.revokeDeviceAccessCheckFailed', {
+          reason:
+            reason instanceof Error
+              ? reason.message
+              : t('settings.revokeDeviceAccessFailed'),
+        }),
       });
     } finally {
       setRevoking(false);

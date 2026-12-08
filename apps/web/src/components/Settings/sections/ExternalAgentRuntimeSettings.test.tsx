@@ -785,6 +785,12 @@ describe('ExternalAgentRuntimeSettings', () => {
       'settings.agentletEnrollmentCodeExpires',
     );
     expect(container.textContent).not.toContain('secret-bearing');
+    // The expiry belongs to that choice; another choice clears it.
+    await chooseTarget('settings.enrollmentTargetDesktop');
+    expect(container.textContent).not.toContain(
+      'settings.agentletEnrollmentCodeExpires',
+    );
+    await chooseTarget('settings.enrollmentTargetLinux');
     // A kept env file still carries the reusable credential, never a code.
     await act(async () =>
       button('settings.agentletOtherConnectionOptions').click(),

@@ -992,7 +992,7 @@ describe('enrolled devices', () => {
     expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
     expect(
       document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
-    ).toBe('Service unavailable');
+    ).toBe('settings.revokeDeviceAccessCheckFailed');
   });
 
   it('shows a failed list load with a retry, then the enrolled devices', async () => {
