@@ -3,10 +3,12 @@
 
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
+import { parseArtifactRef } from '@huabu/shared';
+
 import { cn } from '@/components/Common/cn';
 
 import { noteBlockElements, noteBlockText } from './annotationCapture';
-import { findQuotedBlocks } from './annotationGeometry';
+import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
 import {
   useAnnotationHighlight,
   useAnnotationMarks,
@@ -97,6 +99,9 @@ interface NoteMarkBox {
   mark: AnnotationMark;
   top: number;
   height: number;
+  /** Set on a mark over a picture; a text mark spans the document's width. */
+  left?: number;
+  width?: number;
 }
 
 /**
@@ -136,8 +141,48 @@ export function NoteAnnotationMarks({
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
       const texts = blocks.map(noteBlockText);
+      const pictures = [
+        ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
+      ];
       setBoxes(
         marks.flatMap((mark) => {
+          if (mark.src !== undefined) {
+            // A comment on a picture in the document: its region of the
+            // painted bitmap, or the whole picture.
+            const key = parseArtifactRef(mark.src)?.key ?? mark.src;
+            const picture = pictures.find(
+              (image) =>
+                (parseArtifactRef(image.getAttribute('src'))?.key ??
+                  image.getAttribute('src')) === key,
+            );
+            if (!picture) return [];
+            const rect = picture.getBoundingClientRect();
+            const painted = containedImageBox(
+              {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+              },
+              {
+                width: picture.naturalWidth,
+                height: picture.naturalHeight,
+              },
+            );
+            if (!painted) return [];
+            const width = painted.right - painted.left;
+            const height = painted.bottom - painted.top;
+            const region = mark.region ?? { x: 0, y: 0, width: 1, height: 1 };
+            return [
+              {
+                mark,
+                left: (painted.left + region.x * width - hostRect.left) / zoom,
+                top: (painted.top + region.y * height - hostRect.top) / zoom,
+                width: (region.width * width) / zoom,
+                height: (region.height * height) / zoom,
+              },
+            ];
+          }
           const run = findQuotedBlocks(texts, mark.quote, {
             before: mark.contextBefore,
             after: mark.contextAfter,
@@ -193,18 +238,35 @@ export function NoteAnnotationMarks({
       data-canvas-grounding-exclude=""
       className="pointer-events-none absolute inset-0"
     >
-      {boxes.map(({ mark, top, height }) => (
-        <div
-          key={mark.key}
-          data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
-          data-annotation-highlighted={mark.key === highlighted || undefined}
-          className={cn(
-            'absolute right-1 left-1 rounded-xs transition-colors',
-            mark.key === highlighted ? 'bg-info/30' : 'bg-canvas-overlay-drop',
-          )}
-          style={{ top, height }}
-        />
-      ))}
+      {boxes.map(({ mark, top, height, left, width }) =>
+        left === undefined ? (
+          <div
+            key={mark.key}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            className={cn(
+              'absolute right-1 left-1 rounded-xs transition-colors',
+              mark.key === highlighted
+                ? 'bg-info/30'
+                : 'bg-canvas-overlay-drop',
+            )}
+            style={{ top, height }}
+          />
+        ) : (
+          <div
+            key={mark.key}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            className={cn(
+              'border-info absolute rounded-xs border-2 transition-colors',
+              mark.key === highlighted
+                ? 'bg-info/30'
+                : 'bg-canvas-overlay-subtle',
+            )}
+            style={{ top, height, left, width }}
+          />
+        ),
+      )}
     </div>
   );
 }

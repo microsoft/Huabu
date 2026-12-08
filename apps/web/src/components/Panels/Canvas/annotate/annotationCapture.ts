@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { parseArtifactRef } from '@huabu/shared';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { uploadImage } from '@/api/artifact';
@@ -86,13 +87,50 @@ export function noteBlockElements(nodeElement: Element): HTMLElement[] | null {
 export const noteBlockText = (block: HTMLElement): string =>
   (block.innerText || block.textContent || '').trim();
 
+/**
+ * The picture embedded in a Note's document that a screen point is on, with
+ * the address it was written with, or null. Only the part of a picture inside
+ * `visible` counts, so one scrolled out of its Note cannot be picked.
+ */
+export function noteImageAt(
+  nodeElement: Element,
+  point: { x: number; y: number },
+  visible: Box,
+  canvasId: string,
+): { image: HTMLImageElement; src: string } | null {
+  const inside = (box: Box) =>
+    point.x >= box.left &&
+    point.x <= box.right &&
+    point.y >= box.top &&
+    point.y <= box.bottom;
+  if (!inside(visible)) return null;
+  for (const image of nodeElement.querySelectorAll<HTMLImageElement>(
+    '[data-note-content-host] .ProseMirror img[src]',
+  )) {
+    // The editor shows the artifact at its address in the Space; the comment
+    // names the bitmap by its key where it belongs to the Note's own Space.
+    const ref = parseArtifactRef(image.getAttribute('src'));
+    if (!ref || !inside(boxOf(image))) continue;
+    const src =
+      ref.canvasId === null || ref.canvasId === canvasId
+        ? ref.key
+        : (image.getAttribute('src') ?? '');
+    if (src.length <= 512) return { image, src };
+  }
+  return null;
+}
+
 export function captureNoteAnnotation(args: {
   canvasId: string;
   nodeId: string;
   nodeElement: Element;
+  /** The Note's title, which names a picture that has no caption. */
+  label?: string;
   /** The Note's stored Markdown, which the card renders. */
   content: string;
   area: Box;
+  /** Where the gesture began; a rectangle that begins on a picture is about it. */
+  start?: { x: number; y: number };
 }): AnnotationOutcome {
   const blocks = noteBlockElements(args.nodeElement);
   if (!blocks) return { kind: 'zoom-in' };
@@ -100,6 +138,20 @@ export function captureNoteAnnotation(args: {
     '[data-note-content-viewport]',
   );
   if (!viewport) return { kind: 'unavailable' };
+  const picture = args.start
+    ? noteImageAt(args.nodeElement, args.start, boxOf(viewport), args.canvasId)
+    : null;
+  if (picture) {
+    return captureImageAnnotation({
+      canvasId: args.canvasId,
+      nodeId: args.nodeId,
+      nodeElement: args.nodeElement,
+      label: picture.image.alt.trim() || args.label?.trim() || 'Image',
+      src: picture.src,
+      area: args.area,
+      image: picture.image,
+    });
+  }
   const picked = blocksTouching(
     blocks.map(boxOf),
     args.area,
@@ -199,8 +251,10 @@ export function captureImageAnnotation(args: {
   label: string;
   src: string;
   area: Box;
+  /** The bitmap to point at, when it is not the node's own, e.g. one in a Note. */
+  image?: HTMLImageElement;
 }): AnnotationOutcome {
-  const image = args.nodeElement.querySelector('img');
+  const image = args.image ?? args.nodeElement.querySelector('img');
   if (!image) return { kind: 'unavailable' };
   const painted = containedImageBox(boxOf(image), {
     width: image.naturalWidth,
