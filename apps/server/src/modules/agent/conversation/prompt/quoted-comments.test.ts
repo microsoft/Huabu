@@ -370,3 +370,16 @@ it('ignores the crop an older client still sends with an image region', () => {
   expect(request.quotedComments?.[0].source).not.toHaveProperty('crop');
   expect(quotedCommentVisuals(request.quotedComments)).toEqual([]);
 });
+
+it('captions the one image of a bitmap with every comment number that points at it', () => {
+  const visuals = quotedCommentVisuals([
+    imageComment('image-1', 'First'),
+    imageComment('image-2', 'Other'),
+    imageComment('image-1', 'Second'),
+  ]);
+  // Comments 1 and 3 share the one image of image-1; comment 2 has its own.
+  expect(visuals.map((visual) => visual.label)).toEqual([
+    'Image comments 1, 3: the commented image',
+    'Image comment 2: the commented image',
+  ]);
+});

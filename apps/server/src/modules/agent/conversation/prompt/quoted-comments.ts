@@ -27,6 +27,11 @@ export function imageCommentNumbers(
   );
 }
 
+/** "Image comment 2" or "Image comments 2, 3". */
+export function imageCommentsCaption(numbers: readonly number[]): string {
+  return `Image comment${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}`;
+}
+
 type ImageSource = Extract<
   NonNullable<QuotedComment['source']>,
   { kind: 'image' }
@@ -75,6 +80,25 @@ export function commentedImageKeys(
 }
 
 /**
+ * The numbers of every image comment on each bitmap, keyed by
+ * {@link commentedImageKey}. The one image of a bitmap is captioned with all of
+ * them, so each comment finds the visual it points at.
+ */
+export function imageCommentNumbersByBitmap(
+  comments: readonly QuotedComment[] | undefined,
+): Map<string, number[]> {
+  const numbers = imageCommentNumbers(comments);
+  const byBitmap = new Map<string, number[]>();
+  (comments ?? []).forEach((item, index) => {
+    const source = item.source;
+    if (source?.kind !== 'image') return;
+    const key = commentedImageKey(source.canvasId, source.nodeId, source.src);
+    byBitmap.set(key, [...(byBitmap.get(key) ?? []), numbers[index] ?? 0]);
+  });
+  return byBitmap;
+}
+
+/**
  * The per-comment visuals of image comments, in comment order, as selection
  * attachments for {@link buildAttachmentParts}: a whole-image comment
  * contributes the captured image itself. A region comment contributes none, and
@@ -86,7 +110,7 @@ export function commentedImageKeys(
 export function quotedCommentVisuals(
   comments: readonly QuotedComment[] | undefined,
 ): ChatAttachment[] {
-  const numbers = imageCommentNumbers(comments);
+  const byBitmap = imageCommentNumbersByBitmap(comments);
   const keyOf = (source: ImageSource) =>
     commentedImageKey(source.canvasId, source.nodeId, source.src);
   const withRegions = new Set<string>();
@@ -96,7 +120,7 @@ export function quotedCommentVisuals(
     }
   }
   const seen = new Set<string>();
-  return (comments ?? []).flatMap((item, index) => {
+  return (comments ?? []).flatMap((item) => {
     const source = item.source;
     if (source?.kind !== 'image' || source.region) return [];
     const key = keyOf(source);
@@ -108,7 +132,7 @@ export function quotedCommentVisuals(
         source: 'selection',
         originNodeId: source.nodeId,
         url: qualifyImageUrl(source, source.src),
-        label: `${imageCommentVisualName(numbers[index] ?? 0)}: the commented image`,
+        label: `${imageCommentsCaption(byBitmap.get(key) ?? [])}: the commented image`,
       },
     ];
   });

@@ -14,7 +14,13 @@ import { Resvg } from '@resvg/resvg-wasm';
 import { buildAttachmentParts } from './attachments.js';
 import { MAX_INLINE_IMAGE_BYTES, resolveImageUrl } from './image-inlining.js';
 import { escapeXmlAttr } from './node-element.js';
-import { imageCommentNumbers, qualifyImageUrl } from './quoted-comments.js';
+import {
+  commentedImageKey,
+  imageCommentNumbers,
+  imageCommentNumbersByBitmap,
+  imageCommentsCaption,
+  qualifyImageUrl,
+} from './quoted-comments.js';
 import {
   ensureResvgReady,
   readImageDimensions,
@@ -25,6 +31,13 @@ import type { ImageRegion, QuotedComment } from '@huabu/shared';
 
 /** Longest edge of the rendered overlay; larger images are scaled down. */
 const OVERLAY_MAX_EDGE = 1568;
+/**
+ * Largest source the overlay is drawn from. It is shrunk before it is sent, so
+ * unlike an image sent as it is, its size does not have to fit the inline cap.
+ */
+const OVERLAY_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
+/** Drawing decodes the source at full size, however small its file is. */
+const OVERLAY_SOURCE_MAX_PIXELS = 64_000_000;
 const OUTLINE_COLOR = '#e5484d';
 
 export interface NumberedRegion {
@@ -101,6 +114,7 @@ export async function renderRegionOverlay(
 ): Promise<Buffer | null> {
   const natural = readImageDimensions(bytes, mimeType);
   if (!natural || regions.length === 0) return null;
+  if (natural.width * natural.height > OVERLAY_SOURCE_MAX_PIXELS) return null;
   try {
     await ensureResvgReady();
     const scale = Math.min(
@@ -143,11 +157,6 @@ export async function renderRegionOverlay(
   }
 }
 
-/** "Image comment 2" or "Image comments 2, 3". */
-function captionOf(regions: readonly NumberedRegion[]): string {
-  return `Image comment${regions.length > 1 ? 's' : ''} ${regions.map((entry) => entry.number).join(', ')}`;
-}
-
 /**
  * The overlay image of each Image node the turn's region comments point at,
  * with its caption, as prompt parts. Comments are numbered by their position
@@ -171,19 +180,43 @@ export async function regionOverlayParts(
   (comments ?? []).forEach((item, index) => {
     const source = item.source;
     if (source?.kind !== 'image' || !source.region) return;
-    const key = `${source.canvasId}\n${source.nodeId}\n${source.src}`;
+    const key = commentedImageKey(source.canvasId, source.nodeId, source.src);
     const group = groups.get(key) ?? { source, regions: [] };
     group.regions.push({ number: numbers[index] ?? 0, region: source.region });
     groups.set(key, group);
   });
 
   const parts: ContentPart[] = [];
-  for (const { source, regions } of groups.values()) {
+  const byBitmap = imageCommentNumbersByBitmap(comments);
+  for (const [key, { source, regions }] of groups) {
+    const caption = imageCommentsCaption(byBitmap.get(key) ?? []);
     const url = qualifyImageUrl(source, source.src);
     // An authorization failure on the source Space must abort the turn, as it
     // does for every other turn image, so it is not caught here.
-    const resolved = await resolveImageUrl(url, canvasId);
-    if (resolved.kind !== 'inline') {
+    const resolved = await resolveImageUrl(url, canvasId, {
+      maxBytes: OVERLAY_SOURCE_MAX_BYTES,
+    });
+    const sourceBytes =
+      resolved.kind === 'inline'
+        ? Math.floor((resolved.data.length * 3) / 4)
+        : 0;
+    let png: Buffer | null = null;
+    if (resolved.kind === 'inline') {
+      png = await renderRegionOverlay(
+        Buffer.from(resolved.data, 'base64'),
+        resolved.mimeType,
+        regions,
+      );
+      // Drawing on a JPEG re-encodes it losslessly, which can outgrow the cap
+      // the source passed.
+      if (png && png.length > MAX_INLINE_IMAGE_BYTES) png = null;
+    }
+    // Without the overlay the image is sent as it is, which only fits when the
+    // source itself is within the inline cap.
+    if (
+      resolved.kind !== 'inline' ||
+      (!png && sourceBytes > MAX_INLINE_IMAGE_BYTES)
+    ) {
       // Too large, or a type vision models reject: say so, with the recovery
       // advice, the way any other turn image does.
       parts.push(
@@ -194,7 +227,7 @@ export async function regionOverlayParts(
               source: 'selection',
               originNodeId: source.nodeId,
               url,
-              label: `${captionOf(regions)}: the commented image`,
+              label: `${caption}: the commented image`,
             },
           ],
           canvasId,
@@ -202,18 +235,10 @@ export async function regionOverlayParts(
       );
       continue;
     }
-    let png = await renderRegionOverlay(
-      Buffer.from(resolved.data, 'base64'),
-      resolved.mimeType,
-      regions,
-    );
-    // Drawing on a JPEG re-encodes it losslessly, which can outgrow the cap
-    // the source passed.
-    if (png && png.length > MAX_INLINE_IMAGE_BYTES) png = null;
     const many = regions.length > 1;
     const label = png
-      ? `${captionOf(regions)}: the image with ${many ? 'each commented region' : 'the commented region'} outlined and numbered`
-      : `${captionOf(regions)}: the image (region outlines unavailable)`;
+      ? `${caption}: the image with ${many ? 'each commented region' : 'the commented region'} outlined and numbered`
+      : `${caption}: the image (region outlines unavailable)`;
     parts.push({
       type: 'text',
       text: `<attachment type="image" name="${escapeXmlAttr(label)}" origin="${escapeXmlAttr(source.nodeId)}" />`,
