@@ -712,6 +712,13 @@ describe('queued composer turns', () => {
     });
     await waitForQueue();
     expect(mocks.stop).toHaveBeenCalledOnce();
+    // The server is told this stop is a steer, and no interruption is shown.
+    expect(mocks.stop.mock.calls[0][3]).toBe('steer');
+    expect(
+      selectThreadMessages(useChatStore.getState(), session.threadId).filter(
+        (m) => m.role === 'status' && m.status === 'interrupted',
+      ),
+    ).toEqual([]);
     // The steer jumped ahead of the message queued before it.
     expect(mocks.stream.mock.calls.map(([content]) => content)).toEqual([
       'First',

@@ -86,7 +86,9 @@ export function settleTurnInkInterpretation(
 export function inkTurnOutcome(
   stopReason: string | undefined,
 ): 'done' | 'error' | 'interrupted' {
-  return stopReason === 'aborted' || stopReason === 'cancelled'
+  return stopReason === 'aborted' ||
+    stopReason === 'cancelled' ||
+    stopReason === 'steered'
     ? 'interrupted'
     : stopReason === 'error'
       ? 'error'

@@ -15,6 +15,8 @@
  * is unit-testable in isolation.
  */
 
+import { STEER_STOP_REASON } from '@agenetes/protocol';
+
 import {
   commandFromRawInput,
   isCanvasIntent,
@@ -491,7 +493,9 @@ export function buildHistoryFromTurns(
     if (inkUserItem && turnIndex !== options.activeTurnIndex) {
       inkUserItem.inkInterpretation = settleInkInterpretation(
         inkUserItem.inkInterpretation,
-        stopReason === 'aborted' || stopReason === 'cancelled'
+        stopReason === 'aborted' ||
+          stopReason === 'cancelled' ||
+          stopReason === STEER_STOP_REASON
           ? 'interrupted'
           : errorDetail
             ? 'error'
@@ -500,6 +504,9 @@ export function buildHistoryFromTurns(
     }
     if (stopReason === 'aborted' || stopReason === 'cancelled') {
       messages.push({ role: 'status', status: 'interrupted' });
+    } else if (stopReason === STEER_STOP_REASON) {
+      // Interrupted so a steered message could go next: the message that
+      // follows says why, so no notice is shown for it.
     } else if (errorDetail) {
       messages.push({ role: 'status', status: 'error', detail: errorDetail });
     }

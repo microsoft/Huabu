@@ -25,6 +25,8 @@
  * call it and differ only by their {@link RenderProfile}.
  */
 
+import { STEER_STOP_REASON } from '@agenetes/protocol';
+
 import { buildAttachmentParts } from './attachments.js';
 import { renderConversationTitleSection } from './conversation-title.js';
 import {
@@ -602,7 +604,10 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
   const finalAssistant = assistantMessages[assistantMessages.length - 1];
   if (persistedUsage && finalAssistant) finalAssistant.usage = persistedUsage;
 
-  if (turn.meta?.stopReason === 'aborted') {
+  if (
+    turn.meta?.stopReason === 'aborted' ||
+    turn.meta?.stopReason === STEER_STOP_REASON
+  ) {
     out.push({
       role: 'user',
       content: INTERRUPTED_NOTICE,

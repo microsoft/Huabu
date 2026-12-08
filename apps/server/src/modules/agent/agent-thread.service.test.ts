@@ -339,6 +339,24 @@ describe('AgentThreadService', () => {
     await invocation.dispose();
   });
 
+  it.each([
+    [undefined, false],
+    ['steer', true],
+  ] as const)(
+    'aborts the run as a steer only when the stop reason is %s',
+    async (reason, expected) => {
+      const h = createHarness();
+      const invocation = await h.service.invoke({
+        ...invocationOptions(),
+        requestId: 'request-a',
+      });
+      await h.service.stopAndWait('thread-a', 'canvas-a', 'request-a', reason);
+      expect(invocation.signal.aborted).toBe(true);
+      expect(invocation.signal.reason === 'steer').toBe(expected);
+      await invocation.dispose();
+    },
+  );
+
   it.each([undefined, 'canvas-a', 'canvas-b'])(
     'fences delayed preparation and invocation in %s after a wildcard Stop',
     async (canvasId) => {

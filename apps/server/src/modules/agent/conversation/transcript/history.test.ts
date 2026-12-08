@@ -963,6 +963,21 @@ describe('buildHistoryFromTurns', () => {
     expect(out.at(-1)).toEqual({ role: 'status', status: 'interrupted' });
   });
 
+  it.each(['steered', 'cancelled'])(
+    'shows an interrupted row for %s only when the user stopped the turn',
+    (stopReason) => {
+      const out = build([
+        makeTurn('stop me', [{ type: 'text', data: { content: 'partial' } }], {
+          stopReason,
+        }),
+      ]);
+
+      expect(out.some((m) => m.role === 'status')).toBe(
+        stopReason !== 'steered',
+      );
+    },
+  );
+
   it('surfaces an error status row from a folded error fragment', () => {
     const out = build([
       makeTurn('boom', [
