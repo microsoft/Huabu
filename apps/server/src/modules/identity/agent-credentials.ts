@@ -6,6 +6,13 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { getAgentletGateway } from '@agenetes/agentlet-host';
 import { z } from 'zod';
 
+import { tunnelHelloAuthSchema, enrollmentProofInput } from '@huabu/shared';
+
+import {
+  credentialRefused,
+  digest,
+  requireProof,
+} from './enrollment-crypto.js';
 import { personalSettingsOwner } from './personal-settings.js';
 import { getConnectionToken } from '../../connection-token.js';
 import { createKeyedMutex } from '../../utils/keyed-mutex.js';
@@ -16,7 +23,9 @@ import {
 } from '../server-record-shapes.js';
 import { getServerRecords } from '../storage/index.js';
 
+import type { DeviceEnrollments } from './device-enrollments.js';
 import type { IdentityService } from './service.js';
+import type { AgentletHelloContext } from '@agenetes/agentlet-host';
 import type { FastifyInstance } from 'fastify';
 
 /** The host-selected service, never inferred from a mutable process environment. */
@@ -32,6 +41,7 @@ export function registerAgentIdentity(
   app: FastifyInstance,
   service: IdentityService,
   intervalMs: number,
+  enrollments?: DeviceEnrollments,
 ): void {
   hostIdentity = service;
   app.addHook('onClose', async () => {
@@ -88,6 +98,32 @@ export function registerAgentIdentity(
           pending.set(owner, check);
           try {
             const current = await service.resolvePrincipal?.(owner);
+            if (enrollments && !closed && current?.member) {
+              const snapshot = connections
+                .filter((c) => connectedAgentletOwner(c) === owner)
+                .map((c) => ({
+                  agentletId: c.agentletId,
+                  enrollmentId:
+                    typeof c.metadata.enrollmentId === 'string'
+                      ? c.metadata.enrollmentId
+                      : undefined,
+                }));
+              const currentIds = await enrollments.generations(
+                owner,
+                snapshot.map((c) => c.agentletId),
+                await credentialVersion(owner),
+              );
+              if (!closed)
+                for (const { agentletId, enrollmentId } of snapshot) {
+                  if (currentIds.get(agentletId) !== enrollmentId)
+                    disconnectEnrollment(
+                      owner,
+                      agentletId,
+                      enrollmentId,
+                      'Device enrollment changed',
+                    );
+                }
+            }
             if (!closed && !current?.member)
               disconnectAgentlets(owner, 'Device owner is not admitted');
           } catch {
@@ -123,6 +159,16 @@ export function registerAgentIdentity(
  * that person's device and reachback credentials, and nobody else's.
  */
 const claimsSchema = z.discriminatedUnion('aud', [
+  z.strictObject({
+    aud: z.literal('tunnel'),
+    principalId: z.string().min(1),
+    agentletId: z.string().min(1),
+    enrollmentId: z.uuid(),
+    jkt: z.string().length(43),
+    v: version,
+    /** Unix seconds, exclusive upper bound for a new hello. */
+    exp: z.number().int().positive(),
+  }),
   z
     .object({
       aud: z.literal('device'),
@@ -144,6 +190,7 @@ const claimsSchema = z.discriminatedUnion('aud', [
 type Claims = z.infer<typeof claimsSchema>;
 export type AgentReachback = Extract<Claims, { aud: 'rfs' }>;
 const PREFIX = 'huabu-agent.v1.';
+export const TUNNEL_PREFIX = 'huabu-tunnel.v2.';
 
 /** `agentletId -> principalId` for every device that ever connected as a user's. */
 const OWNERS = { owner: null, name: 'device-owners' } as const;
@@ -250,7 +297,7 @@ export async function requireOwnAgentlet(agentletId: string): Promise<void> {
   (await readDeviceAccess()).require(agentletId);
 }
 
-async function credentialVersion(principalId: string): Promise<number> {
+export async function credentialVersion(principalId: string): Promise<number> {
   const versions = versionsSchema.parse(
     (await getServerRecords().get(VERSIONS)) ?? {},
   );
@@ -314,6 +361,8 @@ interface Admission {
   readonly agentletId: string;
   /** The credential version the handshake's token carries. */
   readonly version: number;
+  /** Absent on legacy device admissions. */
+  readonly enrollmentId?: string;
   /** Why the admission was revoked while in flight, or `null`. */
   revoked: string | null;
   /** Set once the admission has decided to admit, just before it returns. */
@@ -355,16 +404,25 @@ function revokeAdmissions(
   principalId: string,
   reason: string,
   below = Number.POSITIVE_INFINITY,
+  device?: { agentletId: string; enrollmentId?: string },
 ): void {
   for (const admission of admitting.get(principalId) ?? []) {
     if (admission.revoked !== null || admission.version >= below) continue;
+    if (
+      device &&
+      (admission.agentletId !== device.agentletId ||
+        admission.enrollmentId !== device.enrollmentId)
+    )
+      continue;
     admission.revoked = reason;
     if (admission.decided)
       setImmediate(() =>
         disconnectMatching(
           (connection) =>
             connection.agentletId === admission.agentletId &&
-            connectedAgentletOwner(connection) === principalId,
+            connectedAgentletOwner(connection) === principalId &&
+            (!device ||
+              connection.metadata.enrollmentId === device.enrollmentId),
           reason,
         ),
       );
@@ -405,18 +463,39 @@ export function disconnectAgentlets(
   revokeAdmissions(principalId, reason, below);
 }
 
+/** Fence this exact generation after its durable disposition, including the
+ * admission that has decided but has yet to register a socket. */
+export function disconnectEnrollment(
+  principalId: string,
+  agentletId: string,
+  enrollmentId: string | undefined,
+  reason: string,
+) {
+  revokeAdmissions(principalId, reason, undefined, {
+    agentletId,
+    enrollmentId,
+  });
+  disconnectMatching(
+    (c) =>
+      connectedAgentletOwner(c) === principalId &&
+      c.agentletId === agentletId &&
+      c.metadata.enrollmentId === enrollmentId,
+    reason,
+  );
+}
+
 type Unsigned = {
   [A in Claims['aud']]: Omit<Extract<Claims, { aud: A }>, 'v'>;
 }[Claims['aud']];
 
-async function sign(claims: Unsigned): Promise<string> {
+async function sign(claims: Unsigned, boundVersion?: number): Promise<string> {
   const payload = Buffer.from(
     JSON.stringify({
       ...claims,
-      v: await credentialVersion(claims.principalId),
+      v: boundVersion ?? (await credentialVersion(claims.principalId)),
     }),
   ).toString('base64url');
-  const message = PREFIX + payload;
+  const message = (claims.aud === 'tunnel' ? TUNNEL_PREFIX : PREFIX) + payload;
   const signature = createHmac('sha256', getConnectionToken())
     .update(message)
     .digest('base64url');
@@ -425,15 +504,17 @@ async function sign(claims: Unsigned): Promise<string> {
 
 /**
  * The claims of a credential this Server signed, whatever version it carries.
- * Only {@link readAgentCredential} decides whether it is still honored.
+ * Legacy consumers check the version in readAgentCredential. Challenged
+ * hellos additionally verify expiry, enrollment and proof of possession.
  */
 function signedClaims(token: string): Claims | null {
-  if (!token.startsWith(PREFIX) || token.length > 8192) return null;
-  const parts = token.slice(PREFIX.length).split('.');
+  const prefix = token.startsWith(TUNNEL_PREFIX) ? TUNNEL_PREFIX : PREFIX;
+  if (!token.startsWith(prefix) || token.length > 8192) return null;
+  const parts = token.slice(prefix.length).split('.');
   if (parts.length !== 2) return null;
   const [payload, signature] = parts;
   const expected = createHmac('sha256', getConnectionToken())
-    .update(PREFIX + payload)
+    .update(prefix + payload)
     .digest();
   const supplied = Buffer.from(signature, 'base64url');
   if (
@@ -445,7 +526,10 @@ function signedClaims(token: string): Claims | null {
     const claims = claimsSchema.safeParse(
       JSON.parse(Buffer.from(payload, 'base64url').toString()),
     );
-    return claims.success ? claims.data : null;
+    return claims.success &&
+      (claims.data.aud === 'tunnel') === (prefix === TUNNEL_PREFIX)
+      ? claims.data
+      : null;
   } catch {
     return null;
   }
@@ -453,7 +537,7 @@ function signedClaims(token: string): Claims | null {
 
 /**
  * Whether `token` is a credential this Server signed, revoked or not. It
- * reads nothing; only {@link readAgentCredential} decides whether to honor it.
+ * reads nothing and grants no access.
  */
 export function isAgentCredential(token: string): boolean {
   return signedClaims(token) !== null;
@@ -468,9 +552,27 @@ export async function readAgentCredential(
   token: string,
 ): Promise<Claims | null> {
   const claims = signedClaims(token);
-  return claims && claims.v === (await credentialVersion(claims.principalId))
+  return claims &&
+    claims.aud !== 'tunnel' &&
+    claims.v === (await credentialVersion(claims.principalId))
     ? claims
     : null;
+}
+
+/** Sign only the version recorded by the enrollment; a racing reset must
+ * never upgrade an old generation while the response is being issued. */
+export function issueTunnelToken(
+  principalId: string,
+  agentletId: string,
+  enrollmentId: string,
+  jkt: string,
+  v: number,
+  exp: number,
+) {
+  return sign(
+    { aud: 'tunnel', principalId, agentletId, enrollmentId, jkt, exp },
+    v,
+  );
 }
 
 /** Why a device's credential is refused, in words its owner can act on. */
@@ -489,6 +591,58 @@ export async function ownDeviceCredential(): Promise<string> {
     : getConnectionToken();
 }
 
+async function claimOwner(
+  principalId: string,
+  agentletId: string,
+  check: () => void,
+) {
+  await getServerRecords().update(OWNERS, (current) => {
+    // Checked again as the claim is written: a membership removal
+    // revokes the admission without a reset, and so without waiting
+    // for the lock, so a claim it overtook writes nothing.
+    check();
+    const owners = ownersSchema.parse(current ?? {});
+    if (Object.hasOwn(owners, agentletId) && owners[agentletId] !== principalId)
+      throw new Error('Device belongs to another user');
+    return { ...owners, [agentletId]: principalId };
+  });
+}
+
+/** Ownership and reset share their original serialization boundary. The
+ * caller holds the lock through its SQL commit. A retry of the immutable
+ * write after interruption sees the same owner. */
+export function claimDeviceForEnrollment<T>(
+  principalId: string,
+  agentletId: string,
+  enrollmentId: string,
+  version: number,
+  check: () => Promise<void>,
+  finish: (claim: () => Promise<void>) => Promise<T>,
+) {
+  const admission: Admission = {
+    agentletId,
+    enrollmentId,
+    version,
+    revoked: null,
+    decided: false,
+  };
+  const requireCurrent = () => {
+    if (admission.revoked) throw credentialRefused();
+  };
+  const decision = claimsAndResets(principalId, async () => {
+    await check();
+    requireCurrent();
+    return finish(async () => {
+      const owner = await agentletOwner(agentletId);
+      requireCurrent();
+      if (owner !== null && owner !== principalId) throw credentialRefused();
+      if (owner === null)
+        await claimOwner(principalId, agentletId, requireCurrent);
+    });
+  });
+  return trackAdmission(principalId, admission, decision);
+}
+
 /**
  * Called by the Gateway's existing host-owned authentication port.
  *
@@ -500,7 +654,10 @@ export async function ownDeviceCredential(): Promise<string> {
  * the stored credential version, read again after each lookup and after
  * the claim.
  */
-export function authenticateUserAgentlet(service: IdentityService) {
+export function authenticateUserAgentlet(
+  service: IdentityService,
+  enrollments?: DeviceEnrollments,
+) {
   const admit = async (
     agentletId: string,
     token: string,
@@ -534,29 +691,87 @@ export function authenticateUserAgentlet(service: IdentityService) {
           throw refusedDeviceCredential(token);
         // Claims are serialized, so of two people racing for a new device
         // the second sees the first's claim here and is refused.
-        await getServerRecords().update(OWNERS, (current) => {
-          // Checked again as the claim is written: a membership removal
-          // revokes the admission without a reset, and so without waiting
-          // for the lock, so a claim it overtook writes nothing.
-          refuseIfRevoked();
-          const owners = ownersSchema.parse(current ?? {});
-          if (
-            Object.hasOwn(owners, agentletId) &&
-            owners[agentletId] !== claims.principalId
-          )
-            throw new Error('Device belongs to another user');
-          return { ...owners, [agentletId]: claims.principalId };
-        });
+        await claimOwner(claims.principalId, agentletId, refuseIfRevoked);
       });
       // Another process's reset reaches this one only through storage.
       if (!(await readAgentCredential(token)))
         throw refusedDeviceCredential(token);
     }
+    if (enrollments && (await enrollments.hasDevice(agentletId)))
+      throw credentialRefused();
     refuseIfRevoked();
     if (admission) admission.decided = true;
     return { metadata: { principalId: claims.principalId } };
   };
-  return (agentletId: string, token: string) => {
+  return (
+    agentletId: string,
+    token: string,
+    context?: AgentletHelloContext,
+  ) => {
+    if (context) {
+      const auth = tunnelHelloAuthSchema.safeParse(context.auth);
+      if (
+        !enrollments ||
+        token ||
+        !auth.success ||
+        !context.nonce ||
+        typeof agentletId !== 'string' ||
+        (context.role === 'session' && typeof context.sessionId !== 'string')
+      )
+        return Promise.reject(credentialRefused());
+      const claims = signedClaims(auth.data.accessToken);
+      if (
+        claims?.aud !== 'tunnel' ||
+        claims.agentletId !== agentletId ||
+        claims.exp <= Date.now() / 1000
+      )
+        return Promise.reject(credentialRefused());
+      const { principalId, enrollmentId } = claims;
+      const admission: Admission = {
+        agentletId,
+        enrollmentId,
+        version: claims.v,
+        revoked: null,
+        decided: false,
+      };
+      const decide = async () => {
+        const row = await enrollments.active(enrollmentId);
+        if (
+          !row ||
+          row.jkt !== claims.jkt ||
+          row.agentlet_id !== agentletId ||
+          row.principal_id !== principalId ||
+          row.credential_version !== claims.v
+        )
+          throw credentialRefused();
+        requireProof(
+          row.public_jwk,
+          enrollmentProofInput(
+            'hello',
+            enrollments.origin,
+            context.nonce,
+            digest(auth.data.accessToken),
+            context.role,
+            agentletId,
+            context.sessionId ?? '',
+          ),
+          auth.data.signature,
+        );
+        if (
+          (await agentletOwner(agentletId)) !== principalId ||
+          !(await service.resolvePrincipal?.(principalId))?.member ||
+          !(await enrollments.confirmHello(enrollmentId)) ||
+          (await credentialVersion(principalId)) !== claims.v ||
+          !(await service.resolvePrincipal?.(principalId))?.member ||
+          claims.exp <= Date.now() / 1000 ||
+          admission.revoked
+        )
+          throw credentialRefused();
+        admission.decided = true;
+        return { metadata: { principalId, enrollmentId } };
+      };
+      return trackAdmission(principalId, admission, decide());
+    }
     const claims = signedClaims(token);
     if (!claims) return admit(agentletId, token, null);
     const admission: Admission = {

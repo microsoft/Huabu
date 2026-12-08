@@ -2,9 +2,11 @@
 // Licensed under the MIT license.
 
 import { resolveIdentityConfig } from './config.js';
+import { DeviceEnrollments } from './device-enrollments.js';
 import { createLocalIdentityService } from './local.js';
 import { openPostgresWorkspacePreferences } from './preferences.js';
 import { storageResourceDirectory } from './resources.js';
+import { resolveConfiguredPublicOrigin } from '../security/public-origin.js';
 
 import type { WorkspacePreferences } from './preferences.js';
 import type { IdentityService, ResourceDirectory } from './service.js';
@@ -26,6 +28,7 @@ export function createIdentity(
 ): {
   service: IdentityService;
   bubble?: FastifyPluginAsync;
+  enrollments?: DeviceEnrollments;
 } {
   const config = resolveIdentityConfig(env);
   if (config.provider === 'local')
@@ -54,40 +57,49 @@ export function createIdentity(
       resources,
     });
   }
-  return {
-    service: {
-      provider: 'bubble',
-      challenge: 'Bearer realm="Huabu"',
-      ...(config.providerSignOut ? { providerSignOut: true } : {}),
-      authenticate: async (credentials) =>
-        (await (opening ??= open())).service.authenticate(credentials),
-      resolvePrincipal: async (principalId) =>
-        (await (opening ??= open())).service.resolvePrincipal!(principalId),
-      // Present from the start so routes can tell Bubble mode by it; each call
-      // opens Bubble on demand like every other member here.
-      people: {
-        list: async () => (await (opening ??= open())).service.people.list(),
-        has: async (principalId) =>
-          (await (opening ??= open())).service.people.has(principalId),
-        setMember: async (...args) =>
-          (await (opening ??= open())).service.people.setMember(...args),
-        admission: async () =>
-          (await (opening ??= open())).service.people.admission(),
-        setAutomaticAdmission: async (automatic) =>
-          (await (opening ??= open())).service.people.setAutomaticAdmission(
-            automatic,
-          ),
-        setWorkspaceRole: async (...args) =>
-          (await (opening ??= open())).service.people.setWorkspaceRole(...args),
-      },
-      selectWorkspace: async (identity) =>
-        (await (opening ??= open())).service.selectWorkspace(identity),
-      chooseWorkspace: async (identity, workspaceId) =>
-        (await (opening ??= open())).service.chooseWorkspace(
-          identity,
-          workspaceId,
+  const service: IdentityService = {
+    provider: 'bubble',
+    challenge: 'Bearer realm="Huabu"',
+    ...(config.providerSignOut ? { providerSignOut: true } : {}),
+    authenticate: async (credentials) =>
+      (await (opening ??= open())).service.authenticate(credentials),
+    resolvePrincipal: async (principalId) =>
+      (await (opening ??= open())).service.resolvePrincipal!(principalId),
+    // Present from the start so routes can tell Bubble mode by it; each call
+    // opens Bubble on demand like every other member here.
+    people: {
+      list: async () => (await (opening ??= open())).service.people.list(),
+      has: async (principalId) =>
+        (await (opening ??= open())).service.people.has(principalId),
+      setMember: async (...args) =>
+        (await (opening ??= open())).service.people.setMember(...args),
+      admission: async () =>
+        (await (opening ??= open())).service.people.admission(),
+      setAutomaticAdmission: async (automatic) =>
+        (await (opening ??= open())).service.people.setAutomaticAdmission(
+          automatic,
         ),
+      setWorkspaceRole: async (...args) =>
+        (await (opening ??= open())).service.people.setWorkspaceRole(...args),
     },
+    selectWorkspace: async (identity) =>
+      (await (opening ??= open())).service.selectWorkspace(identity),
+    chooseWorkspace: async (identity, workspaceId) =>
+      (await (opening ??= open())).service.chooseWorkspace(
+        identity,
+        workspaceId,
+      ),
+  };
+  let enrollments: DeviceEnrollments | undefined;
+  if (env.HUABU_AGENTLET_DEVICE_ENROLLMENT === 'true') {
+    const origin = resolveConfiguredPublicOrigin(env);
+    if (!origin)
+      throw new Error('Device enrollment requires HUABU_PUBLIC_ORIGIN');
+    enrollments = new DeviceEnrollments(postgresUrl, origin, service);
+  }
+  return {
+    service,
+    enrollments,
     bubble: async (app, options) =>
       (await (opening ??= open())).plugin(app, options),
   };

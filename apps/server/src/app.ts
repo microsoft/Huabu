@@ -154,6 +154,7 @@ app.register(multipart, {
 // Identity is selected once; a failed Bubble lookup never becomes local access.
 const identity = createIdentity(getDeploymentEnvironment());
 registerIdentity(app, {
+  enrollments: identity.enrollments,
   service: identity.service,
   getConnectionToken,
   isCurrentReachback,
@@ -253,7 +254,11 @@ const agentletGateway = mountAgenetes(app, {
     connectedDeviceAccess().canUse(agentletId, requestedId),
   ...(identity.service.provider === 'bubble'
     ? {
-        authenticate: authenticateUserAgentlet(identity.service),
+        enableDeviceEnrollment: !!identity.enrollments,
+        authenticate: authenticateUserAgentlet(
+          identity.service,
+          identity.enrollments,
+        ),
         supervise: false,
       }
     : {}),
