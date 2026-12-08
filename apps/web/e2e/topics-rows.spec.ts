@@ -108,3 +108,71 @@ test('a Layers node row keeps its Preview on a double-click and renames on click
   await page.keyboard.press('F2');
   await expect(row.getByRole('textbox')).toBeVisible();
 });
+
+for (const panel of ['Layers', 'Topics'] as const) {
+  test(`a ${panel} row opens its menu on right-click and renames from it`, async ({
+    page,
+  }) => {
+    const canvasId = await openWithNote(page);
+    if (panel === 'Topics') {
+      await page
+        .getByLabel('Sidebar views')
+        .getByText('Topics', { exact: true })
+        .click();
+    }
+    const row =
+      panel === 'Topics'
+        ? page.locator('[data-testid^="topic-node-"]').first()
+        : page
+            .getByRole('tree', { name: 'Layers' })
+            .getByRole('treeitem')
+            .first();
+    await expect(row).toContainText('Topic note');
+
+    await row.click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem')).toContainText([
+      'Open and keep',
+      'Locate on canvas',
+      'Rename',
+      'Move to another Space',
+      'Delete',
+    ]);
+
+    await menu.getByRole('menuitem', { name: /^Rename/ }).click();
+    const editor = row.getByRole('textbox');
+    await expect(editor).toBeVisible();
+    await editor.fill(`Renamed from ${panel} menu`);
+    await editor.press('Enter');
+    await expect(row).toContainText(`Renamed from ${panel} menu`);
+    await expect
+      .poll(async () => {
+        const record = (await (
+          await page.request.get(`/api/canvas/${canvasId}`)
+        ).json()) as GetCanvasResponse;
+        return record.state.nodes.find((node) => node.type === 'note')?.data
+          .label;
+      })
+      .toBe(`Renamed from ${panel} menu`);
+  });
+}
+
+test('the Topics tree takes arrow keys and Enter', async ({ page }) => {
+  await openWithNote(page);
+  await page
+    .getByLabel('Sidebar views')
+    .getByText('Topics', { exact: true })
+    .click();
+  const tree = page.getByRole('tree', { name: 'Topics' });
+  const header = tree.getByRole('treeitem').first();
+  await header.focus();
+  await page.keyboard.press('ArrowDown');
+  const row = page.locator('[data-testid^="topic-node-"]').first();
+  await expect(row).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(header).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
+});
