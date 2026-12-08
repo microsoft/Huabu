@@ -68,36 +68,72 @@ export function ConnectedDevicesSetting({
   const enrollments = useDeviceEnrollmentStore((state) => state.devices);
   const loadEnrollments = useDeviceEnrollmentStore((state) => state.load);
   const revokeEnrollment = useDeviceEnrollmentStore((state) => state.revoke);
-  const [pendingRevoke, setPendingRevoke] = useState<AgentletDevice | null>(
-    null,
+  // Shown with the list: offline enrolled devices may be missing from it.
+  const enrollmentError = useDeviceEnrollmentStore((state) =>
+    state.loading ? null : state.error,
   );
+  /** The device and exact generation the owner is asked to revoke. */
+  const [pendingRevoke, setPendingRevoke] = useState<{
+    device: AgentletDevice;
+    enrollmentId: string;
+    /** The device enrolled again after the owner chose to revoke it. */
+    replaced: boolean;
+    error: string | null;
+  } | null>(null);
   const [revoking, setRevoking] = useState(false);
   const confirmRevokeRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     void loadEnrollments();
   }, [loadEnrollments]);
 
+  /** Close the confirmation and return focus to that device's actions. */
+  const closeRevoke = (agentletId: string) => {
+    setPendingRevoke(null);
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector<HTMLElement>(
+          `[data-device-actions="${CSS.escape(agentletId)}"]`,
+        )
+        ?.focus({ preventScroll: true }),
+    );
+  };
+
   const confirmRevoke = async () => {
     if (!pendingRevoke) return;
+    const { device, enrollmentId } = pendingRevoke;
     setRevoking(true);
     try {
-      await revokeEnrollment(pendingRevoke.agentletId);
-      toast(
-        t('settings.revokeDeviceAccessDone', {
-          device: pendingRevoke.displayName,
-        }),
-        { tone: 'success' },
-      );
-      setPendingRevoke(null);
+      const result = await revokeEnrollment(device.agentletId, enrollmentId);
+      if (result.outcome === 'replaced') {
+        // A newer generation is active: the owner confirms that one too.
+        setPendingRevoke({
+          device,
+          enrollmentId: result.enrollmentId,
+          replaced: true,
+          error: null,
+        });
+        return;
+      }
+      closeRevoke(device.agentletId);
+      const [key, tone] =
+        result.outcome === 'revoked'
+          ? (['settings.revokeDeviceAccessDone', 'success'] as const)
+          : result.outcome === 'inactive'
+            ? (['settings.revokeDeviceAccessInactive', 'info'] as const)
+            : (['settings.revokeDeviceAccessUnverified', 'warning'] as const);
+      toast(t(key, { device: device.displayName }), { tone });
       await refresh({ background: true });
     } catch (reason) {
-      toast(
-        reason instanceof Error
-          ? reason.message
-          : t('settings.revokeDeviceAccessFailed'),
-        { tone: 'danger' },
-      );
+      // The current state could not be read, so nothing was revoked.
+      setPendingRevoke({
+        ...pendingRevoke,
+        error:
+          reason instanceof Error
+            ? reason.message
+            : t('settings.revokeDeviceAccessFailed'),
+      });
     } finally {
       setRevoking(false);
     }
@@ -327,39 +363,69 @@ export function ConnectedDevicesSetting({
           )}
         </SettingRow>
       ) : null}
-      {orderedDevices.map((device) => {
-        const deviceProfiles = profilesByDevice.get(device.agentletId) ?? [];
-        const isLocalDevice = device.agentletId === localId;
-        const online =
-          connectedDevices.some(
-            (entry) => entry.agentletId === device.agentletId,
-          ) &&
-          (!isLocalDevice || !api || state?.status === 'connected');
-        return (
-          <ConnectedDeviceRow
-            key={device.agentletId}
-            device={device}
-            isLocalDevice={isLocalDevice}
-            online={online}
-            connectionControls={isLocalDevice ? controls : null}
-            connectionError={isLocalDevice ? message : null}
-            menuItems={isLocalDevice ? disconnect : null}
-            menuOpen={isLocalDevice ? menuOpen : undefined}
-            onMenuOpenChange={isLocalDevice ? setMenuOpen : undefined}
-            onAdd={onAdd ? () => onAdd(device.agentletId) : undefined}
-            onReconnect={onReconnect ? () => onReconnect(device) : undefined}
-            enrollment={enrollments.get(device.agentletId)?.status}
-            onRevoke={
-              enrollments.get(device.agentletId)?.status === 'active'
-                ? () => setPendingRevoke(device)
-                : undefined
-            }
-            profileCount={deviceProfiles.length}
+      {enrollmentError ? (
+        <div
+          role="alert"
+          className="border-edge-default mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3.5 py-2 text-xs"
+        >
+          <span className="text-danger-fg [overflow-wrap:anywhere]">
+            {t('settings.enrolledDevicesLoadFailed', {
+              reason: enrollmentError,
+            })}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void loadEnrollments()}
           >
-            {deviceProfiles.map((profile) => renderProfile?.(profile))}
-          </ConnectedDeviceRow>
-        );
-      })}
+            {t('settings.agentletEnrollmentRetry')}
+          </Button>
+        </div>
+      ) : null}
+      <div ref={listRef} className="contents">
+        {orderedDevices.map((device) => {
+          const deviceProfiles = profilesByDevice.get(device.agentletId) ?? [];
+          const isLocalDevice = device.agentletId === localId;
+          const online =
+            connectedDevices.some(
+              (entry) => entry.agentletId === device.agentletId,
+            ) &&
+            (!isLocalDevice || !api || state?.status === 'connected');
+          return (
+            <ConnectedDeviceRow
+              key={device.agentletId}
+              device={device}
+              isLocalDevice={isLocalDevice}
+              online={online}
+              connectionControls={isLocalDevice ? controls : null}
+              connectionError={isLocalDevice ? message : null}
+              menuItems={isLocalDevice ? disconnect : null}
+              menuOpen={isLocalDevice ? menuOpen : undefined}
+              onMenuOpenChange={isLocalDevice ? setMenuOpen : undefined}
+              onAdd={onAdd ? () => onAdd(device.agentletId) : undefined}
+              onReconnect={onReconnect ? () => onReconnect(device) : undefined}
+              enrollment={enrollments.get(device.agentletId)?.status}
+              onRevoke={(() => {
+                const enrollmentId = enrollments.get(
+                  device.agentletId,
+                )?.activeEnrollmentId;
+                return enrollmentId
+                  ? () =>
+                      setPendingRevoke({
+                        device,
+                        enrollmentId,
+                        replaced: false,
+                        error: null,
+                      })
+                  : undefined;
+              })()}
+              profileCount={deviceProfiles.length}
+            >
+              {deviceProfiles.map((profile) => renderProfile?.(profile))}
+            </ConnectedDeviceRow>
+          );
+        })}
+      </div>
       {!api && orderedDevices.length === 0 ? (
         <SettingRow title={t('settings.noConnectedDevices')}>
           <span />
@@ -368,22 +434,36 @@ export function ConnectedDevicesSetting({
       <Modal
         isOpen={pendingRevoke !== null}
         onClose={() => {
-          if (!revoking) setPendingRevoke(null);
+          if (!revoking && pendingRevoke)
+            closeRevoke(pendingRevoke.device.agentletId);
         }}
         title={t('settings.revokeDeviceAccess')}
         initialFocusRef={confirmRevokeRef}
       >
         <p className="text-fg-muted text-sm">
-          {t('settings.revokeDeviceAccessConfirm', {
-            device: pendingRevoke?.displayName,
-          })}
+          {t(
+            pendingRevoke?.replaced
+              ? 'settings.revokeDeviceReplacedConfirm'
+              : 'settings.revokeDeviceAccessConfirm',
+            { device: pendingRevoke?.device.displayName },
+          )}
         </p>
+        {pendingRevoke?.error ? (
+          <p
+            role="alert"
+            className="text-danger-fg mt-2 text-sm [overflow-wrap:anywhere]"
+          >
+            {pendingRevoke.error}
+          </p>
+        ) : null}
         <div className="mt-4 flex justify-end gap-2">
           <Button
             variant="outline"
             tone="neutral"
             size="field"
-            onClick={() => setPendingRevoke(null)}
+            onClick={() =>
+              pendingRevoke && closeRevoke(pendingRevoke.device.agentletId)
+            }
             disabled={revoking}
           >
             {t('actions.cancel')}

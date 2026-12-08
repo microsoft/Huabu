@@ -9,6 +9,7 @@ import { getElectronBridge } from '@/hooks/useElectron';
 import { useDeploymentReadinessStore } from '@/store/deploymentReadinessStore';
 import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { useIdentityStore } from '@/store/identityStore';
+import { isWindows } from '@/utils/platform';
 
 const {
   listEnrollments,
@@ -707,8 +708,45 @@ describe('ExternalAgentRuntimeSettings', () => {
     );
   });
 
-  it('re-enrolls the selected device with a one-time code where the Server enrolls devices', async () => {
+  async function chooseTarget(label: string) {
+    const selector = container.querySelector<HTMLButtonElement>(
+      '[aria-label="settings.enrollmentTarget"]',
+    );
+    if (!selector) throw new Error('Target selector not found');
+    await act(async () => selector.click());
+    const choice = [...document.body.querySelectorAll('button')].find(
+      (item) => item.textContent === label,
+    );
+    if (!choice) throw new Error(`Target ${label} not found`);
+    await act(async () => choice.click());
+  }
+  const maybeButton = (key: string) =>
+    [...container.querySelectorAll('button')].find(
+      (item) => item.textContent === key,
+    );
+
+  it('offers no command until the owner says where the device runs', async () => {
     listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    expect(
+      maybeButton('settings.agentletEnrollmentCommandCopy'),
+    ).toBeUndefined();
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+    expect(
+      container.querySelector('[aria-label="settings.agentletTargetShell"]'),
+    ).toBeNull();
+  });
+
+  it('re-enrolls the selected device with a one-time code on Linux with a keyring', async () => {
+    listEnrollments.mockResolvedValue([
+      {
+        enrollmentId: '11111111-1111-4111-8111-111111111111',
+        agentletId: 'custom-device',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        revokedAt: null,
+        active: true,
+      },
+    ]);
     createConnectionCommand.mockResolvedValueOnce({
       content: 'secret-bearing enrollment command',
       source: 'managed',
@@ -722,12 +760,17 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).toContain(
       'settings.reenrollDeviceDescription',
     );
+    await chooseTarget('settings.enrollmentTargetLinux');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetLinuxHelp',
+    );
     expect(container.textContent).toContain(
       'settings.agentletEnrollmentSecurityInfo',
     );
     await act(async () =>
       button('settings.agentletEnrollmentCommandCopy').click(),
     );
+    // Secret Service exists only on Linux: always a POSIX command.
     expect(createConnectionCommand).toHaveBeenCalledWith(
       'posix',
       'command',
@@ -752,6 +795,56 @@ describe('ExternalAgentRuntimeSettings', () => {
       'env-file',
       undefined,
     );
+  });
+
+  it('sends Desktop users to the app instead of a command', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    await chooseTarget('settings.enrollmentTargetDesktop');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetDesktopHelp',
+    );
+    expect(
+      maybeButton('settings.agentletEnrollmentCommandCopy'),
+    ).toBeUndefined();
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+  });
+
+  it('offers a reusable command for a new device on another platform', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    await chooseTarget('settings.enrollmentTargetOther');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetOtherLegacy',
+    );
+    await act(async () => button('settings.agentletCommandCopy').click());
+    expect(createConnectionCommand).toHaveBeenCalledWith(
+      isWindows() ? 'powershell' : 'posix',
+      'command',
+      undefined,
+    );
+  });
+
+  it('explains that an enrolled device cannot reconnect with a reusable command', async () => {
+    listEnrollments.mockResolvedValue([
+      {
+        enrollmentId: '11111111-1111-4111-8111-111111111111',
+        agentletId: 'custom-device',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        revokedAt: '2026-12-08T10:05:00.000Z',
+        active: false,
+      },
+    ]);
+    const device = { agentletId: 'custom-device', displayName: 'Workstation' };
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    await chooseTarget('settings.enrollmentTargetOther');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetOtherEnrolled',
+    );
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+    expect(createConnectionCommand).not.toHaveBeenCalled();
   });
 
   it('does not guess the command kind before the Server answers', async () => {

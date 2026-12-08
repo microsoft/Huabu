@@ -23,6 +23,20 @@ export interface DeviceEnrollment {
   activeEnrollmentId?: string;
 }
 
+/**
+ * What a revocation achieved, from the enrollment list read after it:
+ * - `revoked`: the device has no active generation any more.
+ * - `replaced`: another generation is active now (the device enrolled
+ *   again); its ID is the one to revoke if the owner confirms.
+ * - `inactive`: the device had no active generation to revoke.
+ * - `unverified`: the request was sent but the result could not be read.
+ */
+export type RevocationOutcome =
+  | { outcome: 'revoked' }
+  | { outcome: 'replaced'; enrollmentId: string }
+  | { outcome: 'inactive' }
+  | { outcome: 'unverified' };
+
 interface DeviceEnrollmentState {
   /** Whether the Server enrolls devices; undefined until the first load. */
   available: boolean | undefined;
@@ -32,8 +46,15 @@ interface DeviceEnrollmentState {
   /** The last load failure, shown until a later load succeeds. */
   error: string | null;
   load: () => Promise<void>;
-  /** Revoke the device's active generation, then reload the list. */
-  revoke: (agentletId: string) => Promise<void>;
+  /**
+   * Revoke `enrollmentId`, the generation the owner confirmed, if it is still
+   * the device's active one, and report what a fresh list then shows. A
+   * failure to read the list before revoking rejects without revoking.
+   */
+  revoke: (
+    agentletId: string,
+    enrollmentId: string,
+  ) => Promise<RevocationOutcome>;
 }
 
 /** Collapse the generation history to each device's current standing. */
@@ -59,7 +80,7 @@ export function summarizeEnrollments(
 let loading: Promise<void> | null = null;
 
 export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
-  (set, get) => ({
+  (set) => ({
     available: undefined,
     devices: new Map(),
     loading: false,
@@ -89,13 +110,35 @@ export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
       })();
       return loading;
     },
-    revoke: async (agentletId) => {
-      const enrollmentId = get().devices.get(agentletId)?.activeEnrollmentId;
-      if (!enrollmentId) return;
-      await revokeDeviceEnrollment(enrollmentId);
-      // A load that started before the revocation would report it active.
-      await loading;
-      await get().load();
+    revoke: async (agentletId, enrollmentId) => {
+      const read = async () => {
+        const devices = summarizeEnrollments(
+          (await listDeviceEnrollments()) ?? [],
+        );
+        set({ devices, error: null, available: true });
+        return devices.get(agentletId)?.activeEnrollmentId;
+      };
+      // The cached list may be stale: the device may have enrolled again.
+      const current = await read();
+      if (!current) return { outcome: 'inactive' };
+      if (current !== enrollmentId)
+        return { outcome: 'replaced', enrollmentId: current };
+      await revokeDeviceEnrollment(current);
+      let after: string | undefined;
+      try {
+        after = await read();
+      } catch (error) {
+        set({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Failed to load enrolled devices',
+        });
+        return { outcome: 'unverified' };
+      }
+      return after
+        ? { outcome: 'replaced', enrollmentId: after }
+        : { outcome: 'revoked' };
     },
   }),
 );

@@ -254,6 +254,7 @@ export function ConnectedDeviceRow({
                   data-editor-trigger={
                     onReconnect ? `reconnect:${device.agentletId}` : undefined
                   }
+                  data-device-actions={device.agentletId}
                   aria-label={t('settings.deviceActions', {
                     device: device.displayName,
                   })}
