@@ -219,6 +219,33 @@ describe('renameSpaceTitle', () => {
     expect(titleOf('a')).toBe('Other');
   });
 
+  it('does not queue a rename behind a pending one from another workspace', async () => {
+    let settle!: (value: { title: string; updatedAt: number }) => void;
+    mocks.rename.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+    mocks.rename.mockResolvedValueOnce({ title: 'Renamed', updatedAt: 1 });
+
+    const inFirstWorkspace = renameSpaceTitle('a', 'First', 'Old');
+    // Switch to a workspace that happens to hold a Space with the same ID.
+    useWorkspaceStore.setState({ workspaceId: 'w2', spaceTitles: { a: 'X' } });
+
+    await expect(renameSpaceTitle('a', 'Renamed', 'X')).resolves.toEqual({
+      ok: true,
+      title: 'Renamed',
+    });
+    expect(mocks.rename).toHaveBeenLastCalledWith('a', {
+      title: 'Renamed',
+      expectedTitle: 'X',
+    });
+
+    settle({ title: 'First', updatedAt: 1 });
+    await inFirstWorkspace;
+    expect(titleOf('a')).toBe('Renamed');
+  });
+
   it('lets a later rename build on an earlier one that succeeded', async () => {
     mocks.rename.mockImplementation(
       async (_id: string, body: { title: string }) => ({

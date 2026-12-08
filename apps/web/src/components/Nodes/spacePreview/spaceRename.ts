@@ -38,8 +38,14 @@ interface SettledRename {
   baseline: string | null;
 }
 
-/** Pending rename per Space; each new rename waits for the previous one. */
+/**
+ * Pending rename per Space; each new rename waits for the previous one. Keyed
+ * by workspace as well as Space ID, so workspaces never queue behind, or are
+ * judged against, each other's renames.
+ */
 const renameQueue = new Map<string, Promise<SettledRename>>();
+const queueKey = (workspaceId: string | null, canvasId: string) =>
+  `${workspaceId ?? ''}\u0000${canvasId}`;
 
 /**
  * The one place a Space's title is renamed. It updates the shared
@@ -71,7 +77,8 @@ export function renameSpaceTitle(
     return Promise.resolve({ ok: false, reason: 'changed' });
   }
   const { workspaceId } = start;
-  const earlier = renameQueue.get(canvasId);
+  const key = queueKey(workspaceId, canvasId);
+  const earlier = renameQueue.get(key);
   // With nothing in flight, start now so the optimistic title is written
   // synchronously, before the caller's next line.
   const run = earlier
@@ -80,9 +87,9 @@ export function renameSpaceTitle(
       )
     : applyRename(canvasId, title, workspaceId, undefined);
   const tail = run.finally(() => {
-    if (renameQueue.get(canvasId) === tail) renameQueue.delete(canvasId);
+    if (renameQueue.get(key) === tail) renameQueue.delete(key);
   });
-  renameQueue.set(canvasId, tail);
+  renameQueue.set(key, tail);
   return run.then((settled) => settled.result);
 }
 
