@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,6 +11,7 @@ import {
   enrollmentCodeResponse,
   enrollmentListSchema,
   externalAgentRuntimeConfigSchema,
+  identityResponseSchema,
 } from '@huabu/shared';
 
 export {
@@ -79,11 +81,36 @@ export async function fetchDesktopAgentCredential(
  * Server does not enroll devices, so the caller can use the reusable
  * credential instead.
  */
+/**
+ * Who an issued but unredeemed first enrollment code belongs to. Desktop
+ * saves it in its protected store before the worker can save the code, so
+ * an interrupted first enrollment resumes only for the same signed-in
+ * principal. It carries no secret.
+ */
+export interface DesktopEnrollmentIssuer {
+  /** The principal the Server issued the code to, named by the issuing
+   * response itself (not by a separate identity read). */
+  principalId: string;
+  /** SHA-256 of the code, base64url: ties this entry to one issuance. */
+  codeDigest: string;
+  /** The code's expiry the Server reported, ISO UTC. */
+  expiresAt: string;
+}
+
+/** SHA-256 of an enrollment code, base64url, as {@link DesktopEnrollmentIssuer} keeps it. */
+export function enrollmentCodeDigest(code: string): string {
+  return createHash('sha256').update(code).digest('base64url');
+}
+
 export async function fetchDesktopEnrollment(
   origin: string,
   agentletId: string,
   fetchImpl: typeof fetch,
-): Promise<{ code: string; maxAgents: number } | null> {
+): Promise<{
+  code: string;
+  maxAgents: number;
+  issuer: DesktopEnrollmentIssuer;
+} | null> {
   const serverOrigin = new URL(origin).origin;
   const request = (path: string, init: RequestInit) =>
     fetchImpl(new URL(path, serverOrigin), {
@@ -122,6 +149,11 @@ export async function fetchDesktopEnrollment(
   return {
     code: code.data.code,
     maxAgents: await fetchDesktopAgentLimit(origin, fetchImpl),
+    issuer: {
+      principalId: code.data.principalId,
+      codeDigest: enrollmentCodeDigest(code.data.code),
+      expiresAt: code.data.expiresAt,
+    },
   };
 }
 
@@ -151,54 +183,93 @@ export async function fetchDesktopAgentLimit(
 }
 
 /**
- * Whether the signed-in member may resume this device's saved enrollment
- * record, `recordText` being what the Agentlet worker saved. Only the
- * member's own enrollment list decides: the record's generation must be one
- * of theirs, or, for a first redemption that never finished, they must
- * already have a generation for this device ID (device ownership never
- * changes). Anything else, including a list that cannot be read, is false
- * so the record is kept and nothing starts.
+ * What an explicit Connect may do with this device's saved enrollment
+ * record, `recordText` being what the Agentlet worker saved:
+ * - `resume`: it is the signed-in member's own, so start from it (no code).
+ * - `enroll`: it holds nothing to resume, so request a new code.
+ * - `discard`: an unredeemed first code that cannot be resumed here and
+ *   that no one can still use: issued by an older Desktop that recorded no
+ *   issuer, or already expired. It may be removed after the person confirms.
+ * - `refuse`: another member's, or ownership cannot be checked. Nothing may
+ *   change and nothing starts.
+ *
+ * A record with an enrollment generation belongs to the member whose own
+ * list shows that generation. An unredeemed first code has no generation
+ * yet; it belongs to the principal it was issued to, as `issuerText` (a
+ * saved {@link DesktopEnrollmentIssuer}) records for that very code, and
+ * that principal must be the one the Server reports as signed in now.
  */
-export async function desktopRecordBelongsToMember(
+export type DesktopRecordDecision = 'resume' | 'enroll' | 'discard' | 'refuse';
+
+export async function desktopRecordDecision(
   origin: string,
   recordText: string,
+  issuerText: string | null,
   fetchImpl: typeof fetch,
-): Promise<boolean> {
+  now: () => number = Date.now,
+): Promise<DesktopRecordDecision> {
   let record: {
-    agentletId?: unknown;
     enrollment?: { id?: unknown };
-    pendingEnrollment?: unknown;
+    pendingEnrollment?: { code?: unknown };
   };
   try {
     record = JSON.parse(recordText) as typeof record;
   } catch {
-    return false;
+    return 'refuse';
   }
+  if (!record || typeof record !== 'object') return 'refuse';
   const serverOrigin = new URL(origin).origin;
-  let list;
-  try {
-    const response = await fetchImpl(
-      new URL('/api/agentlet/enrollments', serverOrigin),
-      {
+  const read = async <T>(
+    path: string,
+    schema: { safeParse(value: unknown): { success: boolean; data?: T } },
+  ): Promise<T | null> => {
+    try {
+      const response = await fetchImpl(new URL(path, serverOrigin), {
         method: 'GET',
         headers: { Origin: serverOrigin },
         redirect: 'error',
         signal: AbortSignal.timeout(10_000),
-      },
-    );
-    list = enrollmentListSchema.safeParse(
-      response.ok ? await response.json() : null,
-    );
-  } catch {
-    return false;
-  }
-  if (!list.success) return false;
+      });
+      const parsed = schema.safeParse(
+        response.ok ? await response.json() : null,
+      );
+      return parsed.success ? (parsed.data as T) : null;
+    } catch {
+      return null;
+    }
+  };
   const enrollmentId = record.enrollment?.id;
-  if (typeof enrollmentId === 'string')
-    return list.data.some((entry) => entry.enrollmentId === enrollmentId);
-  return (
-    !!record.pendingEnrollment &&
-    typeof record.agentletId === 'string' &&
-    list.data.some((entry) => entry.agentletId === record.agentletId)
-  );
+  if (enrollmentId !== undefined) {
+    if (typeof enrollmentId !== 'string') return 'refuse';
+    const list = await read('/api/agentlet/enrollments', enrollmentListSchema);
+    return list?.some((entry) => entry.enrollmentId === enrollmentId)
+      ? 'resume'
+      : 'refuse';
+  }
+  const code = record.pendingEnrollment?.code;
+  if (code === undefined) return record.pendingEnrollment ? 'refuse' : 'enroll';
+  if (typeof code !== 'string') return 'refuse';
+  const issuer = parseIssuer(issuerText);
+  if (!issuer || issuer.codeDigest !== enrollmentCodeDigest(code))
+    return 'discard';
+  const identity = await read('/api/identity', identityResponseSchema);
+  if (!identity) return 'refuse';
+  if (identity.principal.principalId === issuer.principalId) return 'resume';
+  return Date.parse(issuer.expiresAt) <= now() ? 'discard' : 'refuse';
+}
+
+function parseIssuer(text: string | null): DesktopEnrollmentIssuer | null {
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text) as Partial<DesktopEnrollmentIssuer>;
+    return typeof value.principalId === 'string' &&
+      value.principalId &&
+      typeof value.codeDigest === 'string' &&
+      typeof value.expiresAt === 'string' &&
+      !Number.isNaN(Date.parse(value.expiresAt))
+      ? (value as DesktopEnrollmentIssuer)
+      : null;
+  } catch {
+    return null;
+  }
 }
