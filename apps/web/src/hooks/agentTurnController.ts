@@ -1376,15 +1376,6 @@ async function executePreparedAgentTurn(
       : undefined;
     const isComposingQuestion =
       !!conversationView && shouldComposeConversationOwner(ownerSource);
-    const refreshAfterLifecycle = async () => {
-      if (!conversationView) return;
-      await useAcpThreadChangesStore
-        .getState()
-        .load(
-          conversationView.conversationOwner.canvasId,
-          conversationView.conversationOwner.threadId,
-        );
-    };
 
     // Set once this send has ended. A sink that outlives it belongs to a send
     // whose delivery is being confirmed.
@@ -1606,8 +1597,15 @@ async function executePreparedAgentTurn(
       try {
         if (!conversationView) {
           refreshConversationTitleAfterStream(session.ownerCanvasId, threadId);
+        } else if (requestDispatched) {
+          // Review records can arrive after the turn releases its stream claim.
+          void useAcpThreadChangesStore
+            .getState()
+            .load(
+              conversationView.conversationOwner.canvasId,
+              conversationView.conversationOwner.threadId,
+            );
         }
-        if (requestDispatched) await refreshAfterLifecycle();
       } catch (error) {
         console.error('Failed to refresh Agent turn presentation', error);
         result.error ??=

@@ -13,6 +13,7 @@ import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadExcludeCanvasSelection,
+  selectThreadIsLoading,
   selectThreadMessages,
   useChatStore,
 } from '@/store/chatStore';
@@ -3928,6 +3929,111 @@ describe('shared Agent turn input', () => {
       'canvas-1',
       mocks.stream.mock.calls[0][4].requestId,
     );
+  });
+
+  it('releases a completed Question turn while change review is still loading', async () => {
+    const { ownerCanvasId, threadId } = questionSession;
+    useCanvasStore.getState()._setStateRaw({
+      nodes: [
+        {
+          id: 'question-1',
+          type: 'question',
+          position: { x: 0, y: 0 },
+          data: { threadId, status: 'idle' },
+        },
+      ],
+    });
+    const changeReview = deferred();
+    const loadChanges = vi
+      .spyOn(useAcpThreadChangesStore.getState(), 'load')
+      .mockReturnValue(changeReview.promise);
+    mocks.stream.mockImplementationOnce(
+      async (
+        _content,
+        ownerThreadId,
+        _mode,
+        callbacks: AgentStreamCallbacks,
+      ) => {
+        callbacks.onAccepted?.({ threadId: ownerThreadId, turnStartSeq: 10 });
+        callbacks.onEvent({ type: 'done', data: { message: 'Answer' } });
+        callbacks.onComplete();
+      },
+    );
+
+    const turn = dispatchAgentTurn(request('text', questionSession));
+    try {
+      await vi.waitFor(() =>
+        expect(loadChanges).toHaveBeenCalledExactlyOnceWith(
+          ownerCanvasId,
+          threadId,
+        ),
+      );
+      expect(
+        useChatStore.getState().threadsById[threadId].completedTurnId,
+      ).toBeDefined();
+      expect(selectThreadIsLoading(useChatStore.getState(), threadId)).toBe(
+        false,
+      );
+      expect(hasAgentStreamClaim(ownerCanvasId, threadId)).toBe(false);
+      await expect(turn).resolves.toMatchObject({ status: 'completed' });
+    } finally {
+      changeReview.resolve();
+      await turn;
+    }
+  });
+
+  it('ignores an old turn completion while a newer turn is still running', async () => {
+    const { ownerCanvasId, threadId } = session;
+    const done = { type: 'done', data: { message: 'Answer' } } as const;
+    let oldStream!: AgentStreamCallbacks;
+    mocks.stream.mockImplementationOnce(
+      async (
+        _content,
+        ownerThreadId,
+        _mode,
+        callbacks: AgentStreamCallbacks,
+      ) => {
+        oldStream = callbacks;
+        callbacks.onAccepted?.({ threadId: ownerThreadId, turnStartSeq: 10 });
+        callbacks.onEvent(done);
+        callbacks.onComplete();
+      },
+    );
+    await dispatchAgentTurn(request());
+
+    const nextTurn = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (
+        _content,
+        ownerThreadId,
+        _mode,
+        callbacks: AgentStreamCallbacks,
+      ) => {
+        callbacks.onAccepted?.({ threadId: ownerThreadId, turnStartSeq: 20 });
+        await nextTurn.promise;
+        callbacks.onEvent(done);
+        callbacks.onComplete();
+      },
+    );
+    const running = dispatchAgentTurn(request());
+    try {
+      await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2));
+      oldStream.onEvent(done);
+      expect(selectThreadIsLoading(useChatStore.getState(), threadId)).toBe(
+        true,
+      );
+      expect(hasAgentStreamClaim(ownerCanvasId, threadId)).toBe(true);
+      expect(
+        useChatStore.getState().threadsById[threadId].completedTurnId,
+      ).toBeUndefined();
+    } finally {
+      nextTurn.resolve();
+      await running;
+    }
+    await expect(running).resolves.toMatchObject({ status: 'completed' });
+    expect(
+      useChatStore.getState().threadsById[threadId].completedTurnId,
+    ).toBeDefined();
   });
 
   it('ignores an old Stop response after a replacement request has claimed the thread', async () => {
