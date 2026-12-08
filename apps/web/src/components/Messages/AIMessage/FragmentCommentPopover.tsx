@@ -7,9 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
-import { scrollTooltipOnKey } from '@/components/Common/scrollTooltipOnKey';
 import { TextArea } from '@/components/Common/TextArea';
-import { Tooltip } from '@/components/Common/Tooltip';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { formatShortcut } from '@/utils/platform';
 
@@ -54,52 +52,30 @@ export function FragmentCommentPopover({
       position={selection.position}
       offset={{ x: 4, y: 8 }}
       onDismiss={onDismiss}
-      className="w-80 rounded-3xl p-2"
+      className="focus-within:border-info focus-within:ring-info-bg w-80 rounded-2xl p-3 transition-colors focus-within:ring-2"
       onOpenAutoFocus={() => inputRef.current?.focus({ preventScroll: true })}
     >
       <form
-        className="flex flex-col gap-2"
+        className="flex flex-col"
         onSubmit={(event) => {
           event.preventDefault();
           if (comment.trim() && !addDisabled) onAdd(comment);
         }}
       >
-        <figure className="min-w-0 px-[19px] pt-1">
-          <figcaption className="sr-only">
-            {t('messages.fragmentQuotedPassage')}
-          </figcaption>
-          {/* One line, so the input below stays the focus; focusing or
-              hovering the line shows the full passage. */}
-          <blockquote className="min-w-0">
-            <Tooltip
-              content={selection.text.trim()}
-              interactive
-              wrapperClassName="block w-full min-w-0"
-              contentClassName="max-h-[min(60dvh,24rem)] max-w-[min(90vw,24rem)] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap"
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`${t('messages.fragmentQuotedPassage')}: ${selection.text.trim()}`}
-                onKeyDown={scrollTooltipOnKey}
-                className="text-fg-subtle focus-visible:ring-info block w-full min-w-0 cursor-default truncate px-0 py-0 text-left text-xs font-normal focus-visible:ring-1 enabled:hover:bg-transparent"
-              >
-                {selection.text.trim()}
-              </Button>
-            </Tooltip>
-          </blockquote>
+        {/* The passage is already marked where it was selected, so the form
+            does not repeat it; assistive technology still gets it. */}
+        <figure className="sr-only">
+          <figcaption>{t('messages.fragmentQuotedPassage')}</figcaption>
+          <blockquote>{selection.text.trim()}</blockquote>
         </figure>
-        {/* The same box as the chat input: the destination and the send
-            control sit in its footer row. Corners are concentric: the panel
-            (24px radius) is 8px from the box (16px), and the box is 8px from
-            the destination's hover surface (8px). The quotation lines up
-            with the field's text: 1px border, 8px padding, 10px field inset. */}
-        <div className="focus-within:border-info focus-within:ring-info-bg border-edge-default bg-surface rounded-2xl border p-2 transition-colors focus-within:ring-2">
+        {/* One surface: the panel is the input, with the destination and the
+            send control in the row below the field. */}
+        <div>
           <TextArea
             ref={inputRef}
             rows={2}
             size="md"
-            className="placeholder:text-fg-muted block max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent px-2.5 py-1.5 focus:ring-0"
+            className="placeholder:text-fg-muted block max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 focus:ring-0"
             aria-label={t('messages.fragmentComment')}
             placeholder={t('messages.fragmentCommentPlaceholder')}
             value={comment}
@@ -130,8 +106,8 @@ export function FragmentCommentPopover({
               event.currentTarget.form?.requestSubmit();
             }}
           />
-          <div className="mt-1 flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg">
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <div className="-ml-2 flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-6 [&_.ink-agent-destination-trigger]:rounded-md">
               {children}
             </div>
             <Button
@@ -142,7 +118,7 @@ export function FragmentCommentPopover({
               type="submit"
               aria-label={addLabel}
               title={submitTitle}
-              className="size-7 shrink-0 p-1"
+              className="size-6 shrink-0 p-1"
               disabled={!comment.trim() || addDisabled}
               onClick={(event) => {
                 if (

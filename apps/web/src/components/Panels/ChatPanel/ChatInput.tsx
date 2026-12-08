@@ -396,7 +396,7 @@ export const ChatInput = ({
 
           {quotedComments.length > 0 ? (
             <div
-              className="mb-3 flex max-h-80 flex-col gap-3.5 overflow-auto overscroll-contain"
+              className="mb-3 flex max-h-80 flex-col gap-2 overflow-auto overscroll-contain"
               role="group"
               aria-label={t('messages.quotedComments')}
             >
