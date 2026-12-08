@@ -5,8 +5,12 @@ import type { AgentStreamEvent } from '@huabu/shared';
 
 type HostEvent = Exclude<AgentStreamEvent, { type: 'meta' | 'end' }>;
 
-/** How long a closing turn waits for a steer still being acknowledged. */
-const STEER_SETTLE_MS = 3000;
+/**
+ * How long a closing turn waits for a steer still being acknowledged. An agent
+ * may take a while to answer while it finishes a tool call; a bound is still
+ * needed so a stuck acknowledgement cannot hold the turn open.
+ */
+export const STEER_SETTLE_MS = 15_000;
 
 interface TurnEntry {
   buffer: HostEvent[];
