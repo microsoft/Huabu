@@ -4,6 +4,7 @@ export { AgentletGatewayError } from './harness-discovery.js';
 
 export type {
   AgentletAuthenticationResult,
+  AgentletHelloContext,
   AgentletConnection,
   AgentletConnectionRole,
   AgentletConnectionStatus,

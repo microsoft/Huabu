@@ -160,6 +160,34 @@ afterEach(async () => {
 });
 
 describe('AgentletGateway', () => {
+  it.each([
+    { enabled: false, query: 'auth=v2' },
+    { enabled: true, query: 'auth=v2&token=' },
+    { enabled: true, query: 'auth=unknown' },
+  ])(
+    'refuses unsupported auth without issuing a challenge ($query, enabled=$enabled)',
+    async ({ enabled, query }) => {
+      const authenticateAgentlet = vi.fn(() => ({}));
+      const { url } = await startHarness({
+        enableDeviceEnrollment: enabled,
+        authenticateAgentlet,
+      });
+      const socket = new WebSocket(url + '?' + query);
+      const messages: JsonRpcMessage[] = [];
+      clients.push({ socket, messages });
+      socket.on('message', (data) =>
+        messages.push(JSON.parse(data.toString())),
+      );
+      await new Promise((resolve) => socket.once('close', resolve));
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toHaveProperty(
+        'error.message',
+        'Unsupported Agentlet authentication',
+      );
+      expect(authenticateAgentlet).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects structured launch before sending to a daemon without the versioned transport capability', async () => {
     const { gateway, url } = await startHarness();
     const client = await connect(url, {

@@ -32,6 +32,7 @@ export interface MountAgentletGatewayOptions {
    * persistence and enrollment policy remain host responsibilities.
    */
   authenticate?: AgentletGatewayOptions['authenticateAgentlet'];
+  enableDeviceEnrollment?: boolean;
 }
 
 /**
@@ -49,6 +50,7 @@ export function mountAgentletGateway(
   const daemonAuth = getDaemonAuth();
 
   const gateway = new AgentletGateway({
+    enableDeviceEnrollment: !!opts.authenticate && opts.enableDeviceEnrollment,
     authenticateAgentlet:
       opts.authenticate ??
       ((agentletId, token) => daemonAuth.validateAgentlet(agentletId, token)),
