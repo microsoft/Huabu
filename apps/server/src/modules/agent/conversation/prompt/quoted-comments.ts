@@ -44,31 +44,56 @@ export function qualifyImageUrl(source: ImageSource, url: string): string {
 }
 
 /**
- * The visuals of image comments, in comment order, as selection attachments
- * for {@link buildAttachmentParts}. A whole-image comment contributes the image
- * itself; a region comment contributes its crop. The image with every region
- * of the turn outlined and numbered is one image per source, rendered by
- * `regionOverlayParts` once all of the turn's comments are known.
+ * The Image nodes the turn's comments point at. Each is shown to the Agent by
+ * exactly one image of the comments' own making, so the same node is not also
+ * attached as a selected image.
+ */
+export function commentedImageNodeIds(
+  comments: readonly QuotedComment[] | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const item of comments ?? []) {
+    if (item.source?.kind === 'image') ids.add(item.source.nodeId);
+  }
+  return ids;
+}
+
+/**
+ * The per-comment visuals of image comments, in comment order, as selection
+ * attachments for {@link buildAttachmentParts}: a whole-image comment
+ * contributes the captured image itself. A region comment contributes none, and
+ * neither does a whole-image comment on a node that also has region comments;
+ * `regionOverlayParts` renders the one image with every region of the turn
+ * outlined and numbered once all of the turn's comments are known. A node
+ * therefore reaches the Agent as one image, however many comments point at it.
  */
 export function quotedCommentVisuals(
   comments: readonly QuotedComment[] | undefined,
 ): ChatAttachment[] {
   const numbers = imageCommentNumbers(comments);
+  const withRegions = new Set<string>();
+  for (const item of comments ?? []) {
+    if (item.source?.kind === 'image' && item.source.region) {
+      withRegions.add(item.source.nodeId);
+    }
+  }
+  const seen = new Set<string>();
   return (comments ?? []).flatMap((item, index) => {
     const source = item.source;
-    if (source?.kind !== 'image') return [];
-    const name = imageCommentVisualName(numbers[index] ?? 0);
-    const visual = (url: string, what: string): ChatAttachment => ({
-      type: 'image',
-      source: 'selection',
-      originNodeId: source.nodeId,
-      url: qualifyImageUrl(source, url),
-      label: `${name}: ${what}`,
-    });
-    if (!source.region) return [visual(source.src, 'the commented image')];
-    return source.crop
-      ? [visual(source.crop, 'the commented region, cropped')]
-      : [];
+    if (source?.kind !== 'image' || source.region) return [];
+    if (withRegions.has(source.nodeId)) return [];
+    const url = qualifyImageUrl(source, source.src);
+    if (seen.has(url)) return [];
+    seen.add(url);
+    return [
+      {
+        type: 'image',
+        source: 'selection',
+        originNodeId: source.nodeId,
+        url,
+        label: `${imageCommentVisualName(numbers[index] ?? 0)}: the commented image`,
+      },
+    ];
   });
 }
 
@@ -86,7 +111,11 @@ export function renderQuotedComments(
         '<quoted_comment>',
         ...(item.source?.kind === 'image'
           ? [
-              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`,
+              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.${
+                item.source.region
+                  ? " The image is scaled down to at most 1568px on its longest edge; to see the region at full resolution, crop it from the node's own image with your tools, using the region below (fractions of the image's natural size)."
+                  : ''
+              }`,
               '<source>',
               '<kind>image</kind>',
               `<canvas_id>${escapeXmlText(item.source.canvasId)}</canvas_id>`,

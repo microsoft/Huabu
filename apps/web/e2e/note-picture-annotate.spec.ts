@@ -131,5 +131,5 @@ test('Annotate points at a region of a picture inside a Note', async ({
   if (source?.kind !== 'image') throw new Error('Expected an image source');
   expect(source.region?.x).toBeCloseTo(0.1, 1);
   expect(source.region?.width).toBeCloseTo(0.3, 1);
-  expect(source.crop).toBeTruthy();
+  expect(source).not.toHaveProperty('crop');
 });

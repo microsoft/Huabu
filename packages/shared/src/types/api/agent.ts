@@ -391,8 +391,6 @@ export const quotedCommentSchema = z.object({
          * Absent when the comment refers to the whole image.
          */
         region: imageRegionSchema.optional(),
-        /** Client-rendered PNG artifact: `region` cropped at source resolution. */
-        crop: z.string().min(1).max(512).optional(),
       }),
       z
         .strictObject({

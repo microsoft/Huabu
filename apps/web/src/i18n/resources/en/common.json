@@ -1557,7 +1557,6 @@
     "commentSelectionUnavailable": "The text selection is no longer available. Select the passage again.",
     "annotateZoomIn": "Zoom in until the Note shows its text, then annotate it.",
     "annotateUnavailable": "Nothing to annotate here. Point at an image or at text in a Note.",
-    "commentEvidenceFailed": "The commented content could not be attached. Try again.",
     "commentDestinationLoading": "Loading conversation…",
     "commentDestinationUnavailable": "This conversation is unavailable. Choose another destination.",
     "commentTemporaryDestination": "Your last comment was added to a temporary chat. Choose a destination for this comment.",

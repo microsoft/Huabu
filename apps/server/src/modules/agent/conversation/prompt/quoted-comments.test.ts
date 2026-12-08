@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { agentRequestSchema } from '@huabu/shared';
 
 import {
+  commentedImageNodeIds,
   quotedCommentVisuals,
   renderQuotedComments,
 } from './quoted-comments.js';
@@ -113,7 +114,7 @@ it('renders file-reference PDF page evidence with device provenance and optional
   expect(text).not.toContain('offset_unit="utf-16"');
 });
 
-it('names an image region and supplies its outlined image and crop as visuals', () => {
+it('names an image region and supplies the captured image only for a whole-image comment', () => {
   const request = agentRequestSchema.parse({
     content: '',
     quotedComments: [
@@ -134,7 +135,6 @@ it('names an image region and supplies its outlined image and crop as visuals', 
           nodeId: 'image-1',
           src: 'artifact-src.png',
           region: { x: 0.25, y: 0.1, width: 0.5, height: 0.4 },
-          crop: 'artifact-crop.png',
         },
       },
       {
@@ -163,15 +163,11 @@ it('names an image region and supplies its outlined image and crop as visuals', 
   expect(text).not.toContain('Image comment 3');
   expect(text).toContain('<region>whole image</region>');
   expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
+  // Only a region is scaled down on the overlay, so only it says how to get the detail back.
+  expect(text?.match(/crop it from the node's own image/g)).toHaveLength(1);
 
+  // The region's image is the server-rendered overlay, not a per-comment visual.
   expect(quotedCommentVisuals(request.quotedComments)).toEqual([
-    {
-      type: 'image',
-      source: 'selection',
-      originNodeId: 'image-1',
-      url: '/api/canvas/space/artifact/artifact-crop.png',
-      label: 'Image comment 1: the commented region, cropped',
-    },
     {
       type: 'image',
       source: 'selection',
@@ -182,7 +178,7 @@ it('names an image region and supplies its outlined image and crop as visuals', 
   ]);
 });
 
-it('has no per-comment visual for a region without a crop', () => {
+it('has no per-comment visual for a region comment', () => {
   expect(
     quotedCommentVisuals([
       {
@@ -242,9 +238,7 @@ it('qualifies bare visual keys with the capture Space and leaves other URLs alon
         kind: 'image',
         canvasId: 'elsewhere',
         nodeId: 'image-1',
-        src: '/api/canvas/other/artifact/artifact-src.png',
-        region: { x: 0, y: 0, width: 0.5, height: 0.5 },
-        crop: 'artifact-crop.png',
+        src: 'artifact-src.png',
       },
     },
     {
@@ -261,7 +255,84 @@ it('qualifies bare visual keys with the capture Space and leaves other URLs alon
     },
   ]);
   expect(visuals.map((visual) => visual.url)).toEqual([
-    '/api/canvas/elsewhere/artifact/artifact-crop.png',
+    '/api/canvas/elsewhere/artifact/artifact-src.png',
     'https://example.com/whole.png',
   ]);
+});
+
+const imageComment = (
+  nodeId: string,
+  comment: string,
+  region?: { x: number; y: number; width: number; height: number },
+) => ({
+  quote: 'Mockup',
+  comment,
+  contextBefore: '',
+  contextAfter: '',
+  source: {
+    kind: 'image' as const,
+    canvasId: 'space',
+    nodeId,
+    src: `artifact-${nodeId}.png`,
+    ...(region ? { region } : {}),
+  },
+});
+
+it('sends a node as one image however many comments point at it', () => {
+  const region = { x: 0, y: 0, width: 0.5, height: 0.5 };
+  // A whole-image comment on a node with region comments adds nothing: the
+  // overlay already shows the whole image.
+  expect(
+    quotedCommentVisuals([
+      imageComment('image-1', 'Whole'),
+      imageComment('image-1', 'Here', region),
+    ]),
+  ).toEqual([]);
+  // The same node commented twice as a whole is one image.
+  expect(
+    quotedCommentVisuals([
+      imageComment('image-1', 'First'),
+      imageComment('image-1', 'Second'),
+    ]).map((visual) => visual.url),
+  ).toEqual(['/api/canvas/space/artifact/artifact-image-1.png']);
+});
+
+it('names the Image nodes a turn comments on, and only those', () => {
+  const region = { x: 0, y: 0, width: 0.5, height: 0.5 };
+  expect(
+    commentedImageNodeIds([
+      imageComment('image-1', 'Whole'),
+      imageComment('image-2', 'Here', region),
+      {
+        quote: 'A passage',
+        comment: 'Text',
+        contextBefore: '',
+        contextAfter: '',
+      },
+    ]),
+  ).toEqual(new Set(['image-1', 'image-2']));
+  expect(commentedImageNodeIds(undefined)).toEqual(new Set());
+});
+
+it('ignores the crop an older client still sends with an image region', () => {
+  const request = agentRequestSchema.parse({
+    content: '',
+    quotedComments: [
+      {
+        ...imageComment('image-1', 'Here', {
+          x: 0,
+          y: 0,
+          width: 0.5,
+          height: 0.5,
+        }),
+        source: {
+          ...imageComment('image-1', 'Here').source,
+          region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+          crop: 'artifact-crop.png',
+        },
+      },
+    ],
+  });
+  expect(request.quotedComments?.[0].source).not.toHaveProperty('crop');
+  expect(quotedCommentVisuals(request.quotedComments)).toEqual([]);
 });
