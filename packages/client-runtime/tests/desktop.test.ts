@@ -126,7 +126,11 @@ describe('desktop device enrollment exchange', () => {
     const request = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(
-        Response.json({ code, expiresAt: '2026-12-08T10:10:00.000Z' }),
+        Response.json({
+          code,
+          expiresAt: '2026-12-08T10:10:00.000Z',
+          origin: 'https://huabu.test',
+        }),
       )
       .mockResolvedValueOnce(
         Response.json({ idleTimeoutSecs: 600, maxAgents: 4 }),
@@ -155,6 +159,21 @@ describe('desktop device enrollment exchange', () => {
     expect(
       await fetchDesktopEnrollment('https://huabu.test', 'dev-1', request),
     ).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it('refuses an alias address with the public origin to use, before any further request', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      Response.json({
+        code,
+        expiresAt: '2026-12-08T10:10:00.000Z',
+        origin: 'https://huabu.example',
+      }),
+    );
+    await expect(
+      fetchDesktopEnrollment('https://alias.example', 'dev-1', request),
+    ).rejects.toThrow(
+      'Connect Huabu Desktop to https://huabu.example to connect this device',
+    );
     expect(request).toHaveBeenCalledTimes(1);
   });
   it.each([401, 403, 429])('surfaces HTTP %i', async (status) => {

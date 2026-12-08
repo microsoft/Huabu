@@ -141,8 +141,18 @@ export function readConnectionConfig(options: {
   const origin = connection.HUABU_PUBLIC_ORIGIN;
   if (!origin?.trim())
     throw new Error('huabu-daemon requires HUABU_PUBLIC_ORIGIN');
-  // A one-time code is never read from a file meant to be kept.
-  const code = (options.inherited ?? process.env).HUABU_ENROLLMENT_CODE?.trim();
+  // A one-time code is never read from a file meant to be kept, and an
+  // explicit file is the sole connection source, so the shell's code is
+  // ignored with one. Otherwise the code must arrive with its origin: the
+  // copied command sets both, and a code paired with another configuration's
+  // origin would be sent to the wrong host.
+  const code = options.envFile
+    ? undefined
+    : (options.inherited ?? process.env).HUABU_ENROLLMENT_CODE?.trim();
+  if (code && !inherited.HUABU_PUBLIC_ORIGIN?.trim())
+    throw new Error(
+      'HUABU_ENROLLMENT_CODE must be set together with HUABU_PUBLIC_ORIGIN in the same environment; run the copied enrollment command as it is',
+    );
   if (options.deviceAuth || code)
     return {
       origin: normalizePublicOrigin(origin),

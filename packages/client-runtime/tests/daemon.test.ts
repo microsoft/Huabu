@@ -370,4 +370,66 @@ describe('device-local runtime bootstrap', () => {
       ),
     ).toEqual({ PATH: '/tools' });
   });
+
+  describe('enrollment code binding', () => {
+    const code = 'one-time-code';
+    function checkout(dotenv?: string) {
+      const repoRoot = root();
+      if (dotenv) writeFileSync(join(repoRoot, '.env'), dotenv);
+      return repoRoot;
+    }
+
+    it('ignores a code left in the shell when an explicit file configures the connection', () => {
+      const repoRoot = checkout();
+      const file = join(repoRoot, 'saved.env');
+      writeFileSync(
+        file,
+        'HUABU_PUBLIC_ORIGIN=https://saved.example\nHUABU_CONNECTION_TOKEN=saved-token\n',
+      );
+      const inherited = {
+        HUABU_PUBLIC_ORIGIN: 'https://other.example',
+        HUABU_ENROLLMENT_CODE: code,
+      };
+      expect(
+        readConnectionConfig({ repoRoot, envFile: file, inherited }),
+      ).toEqual({ origin: 'https://saved.example', token: 'saved-token' });
+      expect(
+        readConnectionConfig({
+          repoRoot,
+          envFile: file,
+          inherited,
+          deviceAuth: true,
+        }),
+      ).toEqual({ origin: 'https://saved.example', deviceAuth: true });
+    });
+
+    it('refuses a code whose origin comes from another configuration, before any request', () => {
+      const repoRoot = checkout('HUABU_PUBLIC_ORIGIN=https://dotenv.example\n');
+      expect(() =>
+        readConnectionConfig({
+          repoRoot,
+          inherited: { HUABU_ENROLLMENT_CODE: code },
+        }),
+      ).toThrow('must be set together with HUABU_PUBLIC_ORIGIN');
+    });
+
+    it('uses the code with the origin set beside it', () => {
+      const repoRoot = checkout(
+        'HUABU_PUBLIC_ORIGIN=https://dotenv.example\nHUABU_CONNECTION_TOKEN=stale\n',
+      );
+      expect(
+        readConnectionConfig({
+          repoRoot,
+          inherited: {
+            HUABU_PUBLIC_ORIGIN: 'https://HOST.example/',
+            HUABU_ENROLLMENT_CODE: code,
+          },
+        }),
+      ).toEqual({
+        origin: 'https://host.example',
+        deviceAuth: true,
+        enrollmentCode: code,
+      });
+    });
+  });
 });

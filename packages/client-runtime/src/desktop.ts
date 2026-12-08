@@ -111,7 +111,34 @@ export async function fetchDesktopEnrollment(
   const code = enrollmentCodeResponse.safeParse(await issued.json());
   if (!code.success)
     throw new Error('The server returned an invalid device enrollment code.');
-  const config = await request('/api/acp/runtime-config', { method: 'GET' });
+  // Proofs name the Server's public origin, and the device dials the host
+  // it signs for. Desktop keeps its signed-in session on the address it was
+  // given, so an alias cannot enroll; nothing is sent to the other origin.
+  if (code.data.origin !== serverOrigin)
+    throw new Error(
+      `This server enrolls devices only at its public address ${code.data.origin}. Connect Huabu Desktop to ${code.data.origin} to connect this device.`,
+    );
+  return {
+    code: code.data.code,
+    maxAgents: await fetchDesktopAgentLimit(origin, fetchImpl),
+  };
+}
+
+/** The signed-in person's agent limit, to start an enrolled device with. */
+export async function fetchDesktopAgentLimit(
+  origin: string,
+  fetchImpl: typeof fetch,
+): Promise<number> {
+  const serverOrigin = new URL(origin).origin;
+  const config = await fetchImpl(
+    new URL('/api/acp/runtime-config', serverOrigin),
+    {
+      method: 'GET',
+      headers: { Origin: serverOrigin },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
   const limits = externalAgentRuntimeConfigSchema.safeParse(
     config.ok ? await config.json() : null,
   );
@@ -119,5 +146,5 @@ export async function fetchDesktopEnrollment(
     throw new Error(
       `Device authorization failed (HTTP ${config.status}). Sign in to the server and try again.`,
     );
-  return { code: code.data.code, maxAgents: limits.data.maxAgents };
+  return limits.data.maxAgents;
 }
