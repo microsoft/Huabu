@@ -340,7 +340,8 @@ stages:
               artifactName: huabu-mac-notarized
               targetPath: '$(Pipeline.Workspace)/mac-notarized'
           - bash: |
-              set -euo pipefail
+              set -Eeuo pipefail
+              trap 'status=$?; printf "macOS finalization failed (arch=%s, line=%s, exit=%s): %s\n" "${arch:-setup}" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
               output="$(Build.ArtifactStagingDirectory)/mac-release"
               mkdir -p "$output"
               verify_jit() {
@@ -348,6 +349,9 @@ stages:
                 test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$(Agent.TempDirectory)/final-entitlements.plist")" = true
               }
               for arch in arm64 x64; do
+                binary_arch="$arch"
+                if [[ "$arch" == x64 ]]; then binary_arch=x86_64; fi
+                echo "Finalizing $arch archive (Mach-O architecture: $binary_arch)"
                 unpacked="$(Agent.TempDirectory)/mac-final-$arch"
                 mkdir -p "$unpacked"
                 ditto -x -k "$(Pipeline.Workspace)/mac-notarized/Huabu-$arch.zip" "$unpacked"
@@ -356,7 +360,7 @@ stages:
                 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.huabu.app
                 test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$DESKTOP_VERSION"
                 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-                lipo -archs "$app/Contents/MacOS/$executable" | grep -w "$arch"
+                lipo -archs "$app/Contents/MacOS/$executable" | grep -w "$binary_arch"
                 xcrun stapler staple "$app"
                 codesign -dv --verbose=4 "$app" 2>&1 | tee "$(Agent.TempDirectory)/signature-$arch.txt"
                 grep -E '^Authority=Developer ID Application: Microsoft Corporation \(' "$(Agent.TempDirectory)/signature-$arch.txt"

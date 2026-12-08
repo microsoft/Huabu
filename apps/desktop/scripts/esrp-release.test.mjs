@@ -497,7 +497,7 @@ test('Mac stages copy Windows authentication and stop before finalization or rel
   const finalScript = finalize.jobs[0].steps.find(({ bash }) =>
     bash?.includes('stapler staple'),
   ).bash;
-  assert.match(finalScript, /set -euo pipefail/);
+  assert.match(finalScript, /set -Eeuo pipefail/);
   for (const command of [
     'codesign -dv --verbose=4',
     'codesign --verify --deep --strict -vvv',
@@ -554,6 +554,7 @@ test(
       'invalid-ticket',
       'missing-jit',
       'helper-discovery-failed',
+      'wrong-architecture',
     ]) {
       await t.test(scenario, () => {
         const mocks = `
@@ -599,7 +600,15 @@ test(
           if [[ "$2" == validate && "$TEST_SCENARIO" == invalid-ticket ]]; then return 7; fi
         }
         function spctl() { [[ "$TEST_SCENARIO" != gatekeeper-rejected ]]; }
-        function lipo() { echo "$arch"; }
+        function lipo() {
+          if [[ "$TEST_SCENARIO" == wrong-architecture ]]; then
+            echo i386
+          elif [[ "$2" == */mac-final-arm64/* ]]; then
+            echo arm64
+          else
+            echo x86_64
+          fi
+        }
         function find() {
           if [[ "$TEST_SCENARIO" == helper-discovery-failed ]]; then return 7; fi
           printf '%s\\0' "$1/Huabu Helper.app"
@@ -629,6 +638,10 @@ test(
           assert.match(result.stdout, /FINAL_ARCHIVE[\s\S]*METADATA_GENERATED/);
         } else {
           assert.notEqual(result.status, 0, result.stderr);
+          assert.match(
+            result.stderr,
+            /macOS finalization failed \(arch=arm64,/,
+          );
           assert.doesNotMatch(
             result.stdout,
             /FINAL_ARCHIVE|METADATA_GENERATED/,
