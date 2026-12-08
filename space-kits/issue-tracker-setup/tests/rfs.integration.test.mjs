@@ -38,6 +38,7 @@ let workspace;
 let writes;
 let requests;
 let fetchImpl;
+let authorizations = [];
 const options = () => ({
   baseUrl: 'http://fixture/rfs/c1',
   token: 'fixture-only',
@@ -129,6 +130,7 @@ beforeEach(async () => {
   // CLI sends a request id with every execute, which the route accepts
   // only from an authenticated caller.
   app.addHook('onRequest', async (request) => {
+    authorizations.push(request.headers.authorization);
     setRequestIdentity(request, {
       principal: { principalId: 'huabu-agentlet', kind: 'bot' },
       member: true,
@@ -143,6 +145,7 @@ beforeEach(async () => {
   await app.ready();
   writes = [];
   requests = [];
+  authorizations = [];
   fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     requests.push({ path, ...init });
@@ -912,4 +915,58 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
   expect(preview.coordinator?.nodeId).toBe(secondCreated.nodeId);
   expect(agentThreadService.invoke).not.toHaveBeenCalled();
   expect(agenetes.create).not.toHaveBeenCalled();
+});
+
+it('previews over native HTTP with only the conversation-scoped credential', async () => {
+  vi.stubEnv('HUABU_RFS_TOKEN', 'scoped-fixture');
+  vi.stubEnv('AGENTLET_TOKEN', '');
+  try {
+    const scoped = options();
+    delete scoped.token;
+    const preview = await install(scoped);
+    expect(preview.state).toBe('planned');
+    expect(writes).toEqual([]);
+    expect(requests.length).toBeGreaterThan(0);
+    expect(
+      requests.every(
+        ({ headers }) => headers.Authorization === 'Bearer scoped-fixture',
+      ),
+    ).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it('previews through the huabu-rfs CLI with only the conversation-scoped credential', async () => {
+  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  const rfsEntry = new URL(
+    '../../../packages/client-runtime/dist/rfs.js',
+    import.meta.url,
+  ).pathname;
+  const inherited = { ...process.env };
+  delete inherited.AGENTLET_TOKEN;
+  const result = JSON.parse(
+    (
+      await promisify(execFile)(
+        process.execPath,
+        [new URL('../scripts/install.mjs', import.meta.url).pathname],
+        {
+          cwd: workspace,
+          env: {
+            ...inherited,
+            HUABU_RFS_URL: `${address}/rfs/c1`,
+            HUABU_RFS_TOKEN: 'scoped-fixture',
+            HUABU_RFS_ENTRY: rfsEntry,
+            HUABU_THREAD_ID: 'thread-installer',
+          },
+        },
+      )
+    ).stdout,
+  );
+  expect(result.transport).toBe('huabu-rfs');
+  expect(result.state).toBe('planned');
+  expect(authorizations.length).toBeGreaterThan(0);
+  expect(
+    authorizations.every((value) => value === 'Bearer scoped-fixture'),
+  ).toBe(true);
 });
