@@ -4627,14 +4627,10 @@ const useCanvasStore = create<RFState>()(
           state.nodes ?? [],
           state.edges ?? [],
         );
-        // The node lock is retired: forget what it left on a Space saved
-        // before, in memory only, like the retired topology above.
         const loadedNodes = normalizeNodeHeights(
-          stripLegacyNodeLocks(
-            normalizeTreeOrder(
-              reconcileQuestionStatus(topology.nodes) as NestableNode[],
-            ) as Node[],
-          ),
+          normalizeTreeOrder(
+            reconcileQuestionStatus(topology.nodes) as NestableNode[],
+          ) as Node[],
         );
         const loadedEdges = topology.edges;
         // Prefer this client's persistent UI state; fall back to whatever the
@@ -4756,8 +4752,13 @@ const useCanvasStore = create<RFState>()(
         }
         // Do not autosave the loaded baseline again. The no-autosave setter
         // also skips history availability sync, so restore those flags here.
+        // The node lock is retired: forget what it left on a Space saved
+        // before, in memory only, like the retired topology above. This is
+        // the last step on purpose: the header-inset migration above still
+        // sees a Frame the lock pinned and leaves it as stored, as it did
+        // while the lock existed, instead of writing new geometry for it.
         get()._setStateRaw({
-          nodes: warmedNodes,
+          nodes: stripLegacyNodeLocks(warmedNodes),
           edges: warmedEdges,
           // A refresh leaves the view where the user has it.
           ...(inPlace ? {} : { viewport: loadedViewport }),

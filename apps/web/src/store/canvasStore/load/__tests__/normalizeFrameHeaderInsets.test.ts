@@ -62,6 +62,13 @@ describe('normalizeFrameHeaderInsets', () => {
     ).toBe(160);
     expect(normalizeFrameHeaderInsets(result)).toBe(result);
   });
+  it('leaves a Frame a retired lock pinned unchanged', () => {
+    const nodes = [
+      { ...frame(), data: { sizing: 'hug', locked: true } },
+      child(),
+    ];
+    expect(normalizeFrameHeaderInsets(nodes)).toBe(nodes);
+  });
   it('expands a legacy Hug Frame upward without moving child content', () => {
     const result = normalizeFrameHeaderInsets([frame(), child()]);
     const nextFrame = result.find((node) => node.id === 'frame');

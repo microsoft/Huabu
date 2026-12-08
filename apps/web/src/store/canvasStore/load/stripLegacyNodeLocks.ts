@@ -24,8 +24,8 @@ export function stripLegacyNodeLocks(nodes: Node[]): Node[] {
   const next = nodes.map((node) => {
     const data = node.data as Record<string, unknown> | undefined;
     const hadLock = data?.locked !== undefined;
-    const marked = data?.[INHERITED_LOCK_MARKER] !== undefined;
-    if (!hadLock && !marked) return node;
+    const hadMarker = data?.[INHERITED_LOCK_MARKER] !== undefined;
+    if (!hadLock && !hadMarker) return node;
     changed = true;
 
     const {
@@ -33,9 +33,10 @@ export function stripLegacyNodeLocks(nodes: Node[]): Node[] {
       [INHERITED_LOCK_MARKER]: marker,
       ...restData
     } = data as Record<string, unknown>;
-    void marker;
     const result: Node = { ...node, data: restData };
-    if ((locked === true || marked) && node.draggable === false) {
+    // Only a lock that was in force put `draggable: false` there: a node that
+    // is locked, or carries the marker as true. The stale keys go either way.
+    if ((locked === true || marker === true) && node.draggable === false) {
       delete result.draggable;
     }
     // The retired unlock could leave `nopan` behind with `locked: false`, so

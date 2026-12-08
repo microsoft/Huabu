@@ -27,7 +27,10 @@ import useCanvasStore, {
   resetCanvasSyncForTests,
   setCanvasSyncLineageForTests,
 } from './canvasStore';
-import { FAKE_LINEAGE } from './canvasStore/sync/testing/fakeExecuteServer';
+import {
+  createFakeSpaceServer,
+  FAKE_LINEAGE,
+} from './canvasStore/sync/testing/fakeExecuteServer';
 
 import type * as apiModule from '../api';
 import type * as canvasApiModule from '../api/canvas';
@@ -43,6 +46,7 @@ import type { Node } from '@xyflow/react';
 
 const SPACE = 'space-legacy-lock';
 const state = () => useCanvasStore.getState();
+const server = createFakeSpaceServer();
 
 const note = (id: string): Node => ({
   id,
@@ -108,5 +112,47 @@ describe('a node a retired lock pinned, arriving in an update', () => {
     expect(state().nodes.find((node) => node.id === 'node-open')).toBe(
       state().nodes[0],
     );
+  });
+});
+
+describe('loading a Space with a Frame a retired lock pinned', () => {
+  it('leaves its geometry as stored and sends nothing, then forgets the lock', async () => {
+    // Wide enough that the header-inset migration would rewrite an unlocked
+    // Hug Frame; the lock kept it out, and still does.
+    const pinned = {
+      id: 'node-pinned',
+      type: 'frame',
+      position: { x: 100, y: 100 },
+      style: { width: 1000, height: 800 },
+      measured: { width: 1000, height: 800 },
+      draggable: false,
+      className: 'nopan',
+      data: { type: 'frame', label: 'Pinned', sizing: 'hug', locked: true },
+    } as Node;
+    const inner = {
+      ...note('node-inner'),
+      parentId: pinned.id,
+      position: { x: 20, y: 20 },
+      style: { width: 400, height: 400 },
+    } as Node;
+    server.reset([pinned, inner], [], 1);
+    api.getCanvas.mockImplementation(async (canvasId: string) => ({
+      canvasId,
+      title: 'Legacy',
+      version: server.state.version,
+      basis: server.basis(),
+      state: { nodes: server.state.nodes, edges: server.state.edges },
+    }));
+    vi.useRealTimers();
+
+    await state().loadCanvas(SPACE);
+
+    expect(api.postCanvasExecute).not.toHaveBeenCalled();
+    const loaded = state().nodes.find((node) => node.id === pinned.id);
+    expect(loaded?.position).toEqual({ x: 100, y: 100 });
+    expect(loaded?.style).toMatchObject({ width: 1000, height: 800 });
+    expect(loaded?.draggable).toBeUndefined();
+    expect(loaded?.className).toBeUndefined();
+    expect(loaded?.data).not.toHaveProperty('locked');
   });
 });

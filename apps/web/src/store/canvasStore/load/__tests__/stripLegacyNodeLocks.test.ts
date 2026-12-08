@@ -69,6 +69,19 @@ describe('stripLegacyNodeLocks', () => {
     expect(freed.parentId).toBe('f');
   });
 
+  it('drops an explicit false marker but keeps an independent draggable: false', () => {
+    const [cleaned] = stripLegacyNodeLocks([
+      node({
+        id: 'c',
+        parentId: 'f',
+        draggable: false,
+        data: { __dragDisabledByFrameLock: false },
+      }),
+    ]);
+    expect(cleaned.data).toEqual({});
+    expect(cleaned.draggable).toBe(false);
+  });
+
   it('forgets an explicit locked: false without touching anything else', () => {
     const [cleaned] = stripLegacyNodeLocks([
       node({ id: 'a', draggable: false, data: { locked: false, label: 'A' } }),
