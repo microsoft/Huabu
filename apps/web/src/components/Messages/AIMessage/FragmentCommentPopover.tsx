@@ -24,8 +24,6 @@ export type FragmentCommentSelection = Pick<
    * is open, which the page's own selection does not.
    */
   domRange?: Range;
-  /** Where the passage lives, to look for it in when the page redraws it. */
-  highlightRoot?: Element | null;
 };
 
 interface FragmentCommentPopoverProps {
@@ -49,7 +47,7 @@ export function FragmentCommentPopover({
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
-  useCommentSelectionHighlight(selection.domRange, selection.highlightRoot);
+  useCommentSelectionHighlight(selection.domRange);
   const addLabel = t('messages.addCommentToInput');
   const submitTitle = onSend
     ? t('messages.addCommentToInputShortcutHint', {
