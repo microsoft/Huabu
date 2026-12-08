@@ -58,6 +58,8 @@ export function SelectionCommentAction({
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
+    /** The selected passage, so it stays marked while the form is open. */
+    range?: Range;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -72,6 +74,7 @@ export function SelectionCommentAction({
         contextBefore: snapshot.quote.contextBefore,
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
+        domRange: snapshot.range,
       },
       onDismiss: dismiss,
     };
@@ -123,6 +126,7 @@ export function SelectionCommentAction({
         canvasId={canvasId}
         quote={snapshot.quote}
         position={snapshot.position}
+        range={snapshot.range}
         onDismiss={dismiss}
       />
     );
@@ -142,7 +146,16 @@ export function SelectionCommentAction({
         }
         const rect = event.currentTarget.getBoundingClientRect();
         staged.current = false;
-        setSnapshot({ quote, position: { x: rect.left, y: rect.bottom } });
+        // Taken now: focus moving into the form clears the page's selection.
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        setSnapshot({
+          quote,
+          position: { x: rect.left, y: rect.bottom },
+          range:
+            selection && selection.rangeCount === 1 && !selection.isCollapsed
+              ? selection.getRangeAt(0).cloneRange()
+              : undefined,
+        });
         onEditingChange(true);
       }}
     >
@@ -163,10 +176,13 @@ export function DocumentCommentEditor({
   position,
   onDismiss,
   prepareQuote,
+  range,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
+  /** The selected passage, kept marked while the form is open. */
+  range?: Range;
   onDismiss: () => void;
   /**
    * Finishes evidence that is costly to produce, such as uploaded visuals,
@@ -399,6 +415,7 @@ export function DocumentCommentEditor({
         contextBefore: quote.contextBefore,
         contextAfter: quote.contextAfter,
         position,
+        domRange: range,
       }}
       onDismiss={onDismiss}
       onAdd={stage}

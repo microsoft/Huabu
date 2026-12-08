@@ -11,6 +11,7 @@ import { scrollTooltipOnKey } from '@/components/Common/scrollTooltipOnKey';
 import { TextArea } from '@/components/Common/TextArea';
 import { Tooltip } from '@/components/Common/Tooltip';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
+import { useCommentSelectionHighlight } from '@/hooks/useCommentSelectionHighlight';
 import { formatShortcut } from '@/utils/platform';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
@@ -19,7 +20,13 @@ import type { ReactNode } from 'react';
 export type FragmentCommentSelection = Pick<
   MilkdownPreviewSelection,
   'text' | 'contextBefore' | 'contextAfter' | 'position' | 'selectionRect'
->;
+> & {
+  /**
+   * The page range the passage was selected as. It stays marked while the form
+   * is open, which the page's own selection does not.
+   */
+  domRange?: Range;
+};
 
 interface FragmentCommentPopoverProps {
   selection: FragmentCommentSelection;
@@ -42,6 +49,7 @@ export function FragmentCommentPopover({
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
+  useCommentSelectionHighlight(selection.domRange);
   const addLabel = t('messages.addCommentToInput');
   const submitTitle = onSend
     ? t('messages.addCommentToInputShortcutHint', {
