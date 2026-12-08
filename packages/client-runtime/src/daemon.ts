@@ -12,6 +12,7 @@ import { parse } from 'dotenv';
 
 import {
   buildDaemonChildEnv,
+  buildEnrolledDaemonChildEnv,
   buildHuabuBootstrapEnv,
   resolveRuntimeArtifacts,
 } from './bootstrap.js';
@@ -86,12 +87,23 @@ export function parseConnectionEnvFile(
   return result;
 }
 
+/**
+ * Connection settings for the source daemon. `token` authenticates with the
+ * reusable connection credential. `deviceAuth` instead uses this device's
+ * key-bound enrollment, redeeming `enrollmentCode` first when one is given.
+ */
+export type ConnectionConfig =
+  | { origin: string; token: string; deviceAuth?: undefined }
+  | { origin: string; deviceAuth: true; enrollmentCode?: string };
+
 export function readConnectionConfig(options: {
   repoRoot: string;
   envFile?: string;
   inherited?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
-}): { origin: string; token: string } {
+  /** Use the device's enrollment; no connection token is read. */
+  deviceAuth?: boolean;
+}): ConnectionConfig {
   const platform = options.platform ?? process.platform;
   if (options.envFile !== undefined && !options.envFile.trim())
     throw new Error('--env-file requires a non-empty path');
@@ -129,6 +141,14 @@ export function readConnectionConfig(options: {
   const origin = connection.HUABU_PUBLIC_ORIGIN;
   if (!origin?.trim())
     throw new Error('huabu-daemon requires HUABU_PUBLIC_ORIGIN');
+  // A one-time code is never read from a file meant to be kept.
+  const code = (options.inherited ?? process.env).HUABU_ENROLLMENT_CODE?.trim();
+  if (options.deviceAuth || code)
+    return {
+      origin: normalizePublicOrigin(origin),
+      deviceAuth: true,
+      ...(code ? { enrollmentCode: code } : {}),
+    };
   if (!token?.trim())
     throw new Error('huabu-daemon requires HUABU_CONNECTION_TOKEN');
   return { origin: normalizePublicOrigin(origin), token: token.trim() };
@@ -139,6 +159,7 @@ export function parseDaemonArgs(argv: string[]) {
     args: argv[0] === '--' ? argv.slice(1) : argv,
     options: {
       help: { type: 'boolean', short: 'h' },
+      'device-auth': { type: 'boolean' },
       'env-file': { type: 'string' },
       'max-agents': { type: 'string' },
       'agentlet-id': { type: 'string' },
@@ -160,14 +181,16 @@ export async function runDaemon(
   const options = parseDaemonArgs(argv);
   if (options.help) {
     process.stdout.write(
-      'Usage: pnpm start:daemon [--env-file <path>] [Agentlet operational options]\nConnection: HUABU_PUBLIC_ORIGIN and HUABU_CONNECTION_TOKEN, via process env or dotenv.\nOptions: --max-agents, --agentlet-id, --reconnect-max, --buffer-limit, --heartbeat, --log-level, --log-file.\n',
+      'Usage: pnpm start:daemon [--env-file <path>] [--device-auth] [Agentlet operational options]\nConnection: HUABU_PUBLIC_ORIGIN and HUABU_CONNECTION_TOKEN, via process env or dotenv.\nEnrolled device: --device-auth with HUABU_PUBLIC_ORIGIN; HUABU_ENROLLMENT_CODE (process env only) enrolls it first.\nOptions: --max-agents, --agentlet-id, --reconnect-max, --buffer-limit, --heartbeat, --log-level, --log-file.\n',
     );
     return 0;
   }
-  const { origin, token } = readConnectionConfig({
+  const connection = readConnectionConfig({
     repoRoot,
     envFile: options['env-file'],
+    deviceAuth: options['device-auth'],
   });
+  const { origin } = connection;
   const server = new URL('/api/acp/agent', origin);
   const insecure = server.protocol === 'http:';
   server.protocol = insecure ? 'ws:' : 'wss:';
@@ -181,6 +204,9 @@ export async function runDaemon(
     'daemon',
     '--server',
     server.href,
+    ...(connection.deviceAuth
+      ? ['--enrollment-url', new URL('/api/agentlet', origin).href]
+      : []),
     ...(insecure ? ['--allow-insecure'] : []),
     ...Object.entries(bootstrap).flatMap(([key, value]) => [
       '--env-inject',
@@ -188,7 +214,12 @@ export async function runDaemon(
     ]),
   ];
   for (const [key, value] of Object.entries(options)) {
-    if (key === 'env-file' || key === 'help' || typeof value !== 'string')
+    if (
+      key === 'env-file' ||
+      key === 'help' ||
+      key === 'device-auth' ||
+      typeof value !== 'string'
+    )
       continue;
     args.push(`--${key}`, value);
   }
@@ -197,7 +228,9 @@ export async function runDaemon(
       'Warning: HTTP/WS sends the connection credential without TLS.\n',
     );
   const child = spawn(process.execPath, [artifacts.daemonEntry, ...args], {
-    env: buildDaemonChildEnv(process.env, token),
+    env: connection.deviceAuth
+      ? buildEnrolledDaemonChildEnv(process.env, connection.enrollmentCode)
+      : buildDaemonChildEnv(process.env, connection.token),
     stdio: 'inherit',
     shell: false,
   });

@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   fetchDesktopAgentCredential,
+  fetchDesktopEnrollment,
   readDesktopDeviceInfo,
 } from '../src/desktop.js';
 
@@ -117,4 +118,51 @@ describe('desktop device credential exchange', () => {
       ).rejects.toThrow('invalid device connection credentials');
     },
   );
+});
+
+describe('desktop device enrollment exchange', () => {
+  const code = 'A'.repeat(43);
+  it('requests a code for its own device and the agent limit', async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ code, expiresAt: '2026-12-08T10:10:00.000Z' }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ idleTimeoutSecs: 600, maxAgents: 4 }),
+      );
+    expect(
+      await fetchDesktopEnrollment('https://HUABU.test/', 'dev-1', request),
+    ).toEqual({ code, maxAgents: 4 });
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      new URL('https://huabu.test/api/agentlet/enrollment-codes'),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ agentletId: 'dev-1' }),
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://huabu.test',
+        },
+        redirect: 'error',
+      }),
+    );
+  });
+  it('reports a Server without enrollment so the caller keeps the token flow', async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    expect(
+      await fetchDesktopEnrollment('https://huabu.test', 'dev-1', request),
+    ).toBeNull();
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it.each([401, 403, 429])('surfaces HTTP %i', async (status) => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response(null, { status }));
+    await expect(
+      fetchDesktopEnrollment('https://huabu.test', 'dev-1', request),
+    ).rejects.toThrow(`HTTP ${status}`);
+  });
 });

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildDaemonChildEnv,
+  buildEnrolledDaemonChildEnv,
   buildHuabuBootstrapEnv,
   resolveRuntimeArtifacts,
 } from '../src/bootstrap.js';
@@ -310,4 +311,63 @@ describe('device-local runtime bootstrap', () => {
       expect(result.argv.slice(-2)).toEqual(['--max-agents', '4']);
     },
   );
+
+  it('launches an enrolled device with its code only in env and no token', async () => {
+    const repoRoot = root();
+    mkdirSync(join(repoRoot, 'packages/client-runtime/dist'), {
+      recursive: true,
+    });
+    mkdirSync(join(repoRoot, 'external/agentlet/packages/local/dist'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(repoRoot, 'packages/client-runtime/dist/service-sdk.js'),
+      'export {};',
+    );
+    const output = join(repoRoot, 'child.json');
+    writeFileSync(
+      join(repoRoot, 'external/agentlet/packages/local/dist/index.js'),
+      `require('node:fs').writeFileSync(${JSON.stringify(output)}, JSON.stringify({argv:process.argv.slice(2),token:process.env.AGENTLET_TOKEN,code:process.env.AGENTLET_ENROLLMENT_CODE,huabuCode:process.env.HUABU_ENROLLMENT_CODE})); process.exit(0);`,
+    );
+    // A leftover connection token in the checkout's dotenv is ignored.
+    writeFileSync(
+      join(repoRoot, '.env'),
+      'HUABU_CONNECTION_TOKEN=stale-token\n',
+    );
+    vi.stubEnv('HUABU_PUBLIC_ORIGIN', 'https://HOST.test/');
+    vi.stubEnv('HUABU_ENROLLMENT_CODE', 'one-time-code');
+    expect(
+      await runDaemon(['--device-auth', '--agentlet-id', 'dev-1'], repoRoot),
+    ).toBe(0);
+    const result = JSON.parse(readFileSync(output, 'utf8'));
+    expect(result.token).toBeUndefined();
+    expect(result.huabuCode).toBeUndefined();
+    expect(result.code).toBe('one-time-code');
+    expect(result.argv.slice(0, 5)).toEqual([
+      'daemon',
+      '--server',
+      'wss://host.test/api/acp/agent',
+      '--enrollment-url',
+      'https://host.test/api/agentlet',
+    ]);
+    expect(result.argv).not.toContain('one-time-code');
+    expect(result.argv).not.toContain('--device-auth');
+    expect(result.argv.slice(-2)).toEqual(['--agentlet-id', 'dev-1']);
+  });
+
+  it('restarts an enrolled device without a code or token', () => {
+    expect(
+      readConnectionConfig({
+        repoRoot: root(),
+        deviceAuth: true,
+        inherited: { HUABU_PUBLIC_ORIGIN: 'https://host.test' },
+      }),
+    ).toEqual({ origin: 'https://host.test', deviceAuth: true });
+    expect(
+      buildEnrolledDaemonChildEnv(
+        { PATH: '/tools', AGENTLET_TOKEN: 'old', HUABU_ENROLLMENT_CODE: 'c' },
+        undefined,
+      ),
+    ).toEqual({ PATH: '/tools' });
+  });
 });
