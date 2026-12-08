@@ -10,12 +10,14 @@ import {
   clearDeviceFileCache,
   getCachedDeviceTextFile,
 } from '@/api/deviceFileCache';
+import useCanvasStore from '@/store/canvasStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 
 import { FileReferencePreview } from './FileReferencePreview';
 
 import type * as DeviceFilesApi from '@/api/device-files';
 import type { MilkdownPreviewProps } from '@/components/Milkdown/MilkdownPreview';
+import type * as PreviewWorkspaceActionsModule from '@/store/previewWorkspace/actions';
 import type * as NodeDownloadModule from '@/utils/io/nodeDownload';
 import type { FileReadResult } from '@huabu/shared';
 import type * as ReactI18next from 'react-i18next';
@@ -24,6 +26,8 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   loadBytes: vi.fn(),
   triggerDownload: vi.fn(),
+  openFileReference: vi.fn(),
+  closePreviewFile: vi.fn(),
   viewer: vi.fn(),
   markdown: vi.fn(),
   t: (key: string, options?: Record<string, unknown>) =>
@@ -43,6 +47,11 @@ vi.mock('@/api/device-files', async (original) => ({
 vi.mock('@/utils/io/nodeDownload', async (original) => ({
   ...(await original<typeof NodeDownloadModule>()),
   triggerBlobDownload: mocks.triggerDownload,
+}));
+vi.mock('@/store/previewWorkspace/actions', async (original) => ({
+  ...(await original<typeof PreviewWorkspaceActionsModule>()),
+  openFileReference: mocks.openFileReference,
+  closePreviewFile: mocks.closePreviewFile,
 }));
 vi.mock('react-i18next', async (original) => ({
   ...(await original<typeof ReactI18next>()),
@@ -602,4 +611,74 @@ it('forwards searchNodeId to node-free source previews, excludes toolbar chrome,
     expect(host.querySelector('[data-search-unavailable]')).not.toBeNull(),
   );
   expect(usePreviewSearchStore.getState().isOpen).toBe(false);
+});
+
+it('keeps the file path readable with a non-zero flex basis and groups toolbar actions for narrow mobile/split containers', async () => {
+  useCanvasStore.setState({
+    canvasId: 'space-1',
+    canvasAccess: { canvasId: 'space-1', write: true, manage: true },
+  });
+  const deepReference = {
+    agentletId: 'remote-device',
+    deviceName: 'Mobile Host',
+    path: '/mnt/huabu/ext/dev/fix/issue-588/docs/guide.md',
+  };
+  mocks.read.mockResolvedValueOnce({
+    ...result('# Mobile Layout'),
+    path: deepReference.path,
+    nextCursor: undefined,
+  });
+
+  await act(async () =>
+    root.render(
+      <FileReferencePreview data={{ fileReference: deepReference }} />,
+    ),
+  );
+  await vi.waitFor(() => expect(host.querySelector('article')).not.toBeNull());
+
+  const header = host.querySelector<HTMLElement>('[data-device-file-header]');
+  const pathEl = host.querySelector<HTMLElement>('[data-device-file-path]');
+  const actionsEl = host.querySelector<HTMLElement>(
+    '[data-device-file-actions]',
+  );
+  expect(header).not.toBeNull();
+  expect(header?.hasAttribute('data-search-exclude')).toBe(true);
+  expect(pathEl?.textContent).toBe(
+    'Mobile Host · /mnt/huabu/ext/dev/fix/issue-588/docs/guide.md',
+  );
+  expect(pathEl?.getAttribute('title')).toBe(
+    'Mobile Host · /mnt/huabu/ext/dev/fix/issue-588/docs/guide.md',
+  );
+  expect(pathEl?.classList.contains('basis-60')).toBe(true);
+  expect(pathEl?.classList.contains('grow')).toBe(true);
+  expect(pathEl?.classList.contains('wrap-anywhere')).toBe(true);
+  expect(pathEl?.classList.contains('flex-1')).toBe(false);
+  expect(pathEl?.classList.contains('break-all')).toBe(false);
+
+  const actionLabels = [...(actionsEl?.querySelectorAll('button') ?? [])].map(
+    (candidate) => candidate.textContent,
+  );
+  expect(actionLabels).toEqual([
+    'files.reading',
+    'files.source',
+    'files.addToSpace',
+    'files.download',
+    'files.refresh',
+  ]);
+
+  mocks.openFileReference.mockImplementationOnce(() => {
+    throw new Error('Quota exceeded');
+  });
+  await act(async () => button('files.addToSpace').click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    'Quota exceeded',
+  );
+
+  await act(async () => button('files.addToSpace').click());
+  expect(mocks.openFileReference).toHaveBeenLastCalledWith(
+    'space-1',
+    deepReference,
+    'guide.md',
+  );
+  expect(mocks.closePreviewFile).toHaveBeenCalledWith(deepReference);
 });

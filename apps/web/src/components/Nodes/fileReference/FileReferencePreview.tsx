@@ -26,16 +26,13 @@ import { Button } from '@/components/Common/Button';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
-import {
-  closePreviewFile,
-  openFileReference,
-} from '@/store/previewWorkspace/actions';
-import { deviceFileName, isPdfDevicePath } from '@/utils/deviceFile';
+import { isPdfDevicePath } from '@/utils/deviceFile';
 import {
   downloadDeviceFile,
   formatDeviceDownloadError,
 } from '@/utils/io/deviceFileDownload';
 
+import { DeviceFilePreviewHeader } from './DeviceFilePreviewHeader';
 import { splitMarkdownFrontmatter } from './markdownFrontmatter';
 
 import type { PreviewComponentProps } from '../previews';
@@ -357,39 +354,43 @@ export function FileReferencePreview({
           </Suspense>
         </div>
       ) : null}
-      <div
-        data-search-exclude
-        className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs"
-      >
-        <span className="text-fg-muted min-w-0 flex-1 break-all">
-          {reference.deviceName ?? agentletId} · {path}
-        </span>
-        {id || !canWrite || !canvasId ? null : (
-          // Opened straight from the file browser: nothing is in the Space yet.
-          // Adding a reference hands this Preview over to the new node.
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              try {
-                openFileReference(
-                  canvasId,
-                  reference,
-                  deviceFileName(reference.path),
-                );
-                closePreviewFile(reference);
-              } catch (failure) {
-                setError(
-                  failure instanceof Error
-                    ? failure.message
-                    : t('files.creationFailed'),
-                );
+      <DeviceFilePreviewHeader
+        reference={reference}
+        nodeId={id}
+        canWrite={canWrite}
+        canvasId={canvasId}
+        downloading={downloading}
+        refreshDisabled={pending}
+        onAddToSpaceError={setError}
+        onDownload={() => {
+          if (!agentletId || !path || downloading) return;
+          downloadController.current?.abort();
+          const abort = new AbortController();
+          downloadController.current = abort;
+          setDownloading(true);
+          setError(null);
+          void downloadDeviceFile(agentletId, path, { signal: abort.signal })
+            .catch((failure: unknown) => {
+              if (!abort.signal.aborted) {
+                setError(formatDeviceDownloadError(failure, t));
               }
-            }}
-          >
-            {t('files.addToSpace')}
-          </Button>
-        )}
+            })
+            .finally(() => {
+              if (downloadController.current === abort) {
+                downloadController.current = null;
+                setDownloading(false);
+              }
+            });
+        }}
+        onRefresh={() => {
+          if (agentletId && path) invalidateCachedDeviceFile(agentletId, path);
+          setRefreshState((previous) => ({
+            identity: fileIdentity,
+            count:
+              (previous.identity === fileIdentity ? previous.count : 0) + 1,
+          }));
+        }}
+      >
         {isMarkdown ? (
           <div
             className="flex items-center gap-1"
@@ -415,50 +416,7 @@ export function FileReferencePreview({
             </Button>
           </div>
         ) : null}
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={downloading}
-          onClick={() => {
-            if (!agentletId || !path || downloading) return;
-            downloadController.current?.abort();
-            const abort = new AbortController();
-            downloadController.current = abort;
-            setDownloading(true);
-            setError(null);
-            void downloadDeviceFile(agentletId, path, { signal: abort.signal })
-              .catch((failure: unknown) => {
-                if (!abort.signal.aborted) {
-                  setError(formatDeviceDownloadError(failure, t));
-                }
-              })
-              .finally(() => {
-                if (downloadController.current === abort) {
-                  downloadController.current = null;
-                  setDownloading(false);
-                }
-              });
-          }}
-        >
-          {downloading ? t('files.downloading') : t('files.download')}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={pending}
-          onClick={() => {
-            if (agentletId && path)
-              invalidateCachedDeviceFile(agentletId, path);
-            setRefreshState((previous) => ({
-              identity: fileIdentity,
-              count:
-                (previous.identity === fileIdentity ? previous.count : 0) + 1,
-            }));
-          }}
-        >
-          {t('files.refresh')}
-        </Button>
-      </div>
+      </DeviceFilePreviewHeader>
       {isMarkdown ? (
         <p data-search-exclude className="text-fg-muted px-3 py-2 text-xs">
           {result?.nextCursor
