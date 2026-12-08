@@ -120,7 +120,7 @@ export const UserMessage = memo(function UserMessage({
           <div
             data-chat-user-bubble
             className={cn(
-              'text-fg-default overflow-hidden rounded-md border border-none px-4 py-2 text-sm transition-colors duration-700',
+              'text-fg-default overflow-hidden rounded-xl border border-none px-4 py-2 text-sm transition-colors duration-700',
               // A tint of the information colour over the bubble's own;
               // on a dark bubble the same share would hardly show.
               marked
