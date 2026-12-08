@@ -27,8 +27,19 @@ export const SPACE_RENAME_ERROR_KEY = {
   failed: 'spacePreview.renameFailed',
 } as const satisfies Record<SpaceRenameFailure, string>;
 
+/**
+ * What a settled rename leaves behind. `baseline` is the title the Space
+ * should hold now if nothing else touched it: the server's title after a
+ * success, the restored title after a failure. A rename queued behind this one
+ * may continue only from that baseline.
+ */
+interface SettledRename {
+  result: SpaceRenameResult;
+  baseline: string | null;
+}
+
 /** Pending rename per Space; each new rename waits for the previous one. */
-const renameQueue = new Map<string, Promise<unknown>>();
+const renameQueue = new Map<string, Promise<SettledRename>>();
 
 /**
  * The one place a Space's title is renamed. It updates the shared
@@ -44,8 +55,11 @@ const renameQueue = new Map<string, Promise<unknown>>();
  * cache holds when the rename is requested (while another rename is pending,
  * that is its optimistic title). Anything else is a stale edit and is
  * rejected before it is queued, rather than overwriting a newer title. Once
- * queued, a rename is based on whatever the cache holds after the earlier one
- * settled, and is dropped if the workspace changed in the meantime.
+ * queued, a rename continues only from the earlier rename's own outcome (its
+ * confirmed title, or the title it restored). If the cache holds anything else
+ * by then, another client's title arrived in between and the rename is
+ * rejected as `changed` rather than overwriting it. It is dropped as well if
+ * the workspace changed in the meantime.
  */
 export function renameSpaceTitle(
   canvasId: string,
@@ -61,27 +75,38 @@ export function renameSpaceTitle(
   // With nothing in flight, start now so the optimistic title is written
   // synchronously, before the caller's next line.
   const run = earlier
-    ? earlier.then(() => applyRename(canvasId, title, workspaceId))
-    : applyRename(canvasId, title, workspaceId);
+    ? earlier.then((previous) =>
+        applyRename(canvasId, title, workspaceId, previous.baseline),
+      )
+    : applyRename(canvasId, title, workspaceId, undefined);
   const tail = run.finally(() => {
     if (renameQueue.get(canvasId) === tail) renameQueue.delete(canvasId);
   });
   renameQueue.set(canvasId, tail);
-  return run;
+  return run.then((settled) => settled.result);
 }
 
 async function applyRename(
   canvasId: string,
   title: string,
   workspaceId: string | null,
-): Promise<SpaceRenameResult> {
+  // Baseline left by the rename queued ahead of this one, if any.
+  lineage: string | null | undefined,
+): Promise<SettledRename> {
   const start = useWorkspaceStore.getState();
+  const before = start.spaceTitles[canvasId] ?? null;
+  // When nothing is written, pass the lineage on unchanged so a rename queued
+  // behind this one is judged against the same baseline instead of accepting
+  // whatever the cache holds.
+  const carried = lineage === undefined ? before : lineage;
   // The workspace the rename was requested in is gone (or switching): writing
   // now could rename a different Space that happens to share the ID.
   if (start.workspaceId !== workspaceId || start.isSyncing) {
-    return { ok: false, reason: 'failed' };
+    return { result: { ok: false, reason: 'failed' }, baseline: carried };
   }
-  const before = start.spaceTitles[canvasId] ?? null;
+  if (lineage !== undefined && before !== lineage) {
+    return { result: { ok: false, reason: 'changed' }, baseline: carried };
+  }
   const expectedTitle = before;
   // A workspace switch mid-request must not write into the new workspace.
   const sameWorkspace = () => {
@@ -99,7 +124,10 @@ async function applyRename(
       void current.refreshSpaceTitles([canvasId]);
     }
     refreshSpaceCardActivity();
-    return { ok: true, title: result.title };
+    return {
+      result: { ok: true, title: result.title },
+      baseline: result.title,
+    };
   } catch (error) {
     const current = sameWorkspace();
     // Only undo our own optimistic write; a newer title from sync stays.
@@ -110,13 +138,16 @@ async function applyRename(
     if (current) void current.refreshSpaceTitles([canvasId]);
     refreshSpaceCardActivity();
     return {
-      ok: false,
-      reason:
-        error instanceof ApiError && error.code === 'CANVAS_TITLE_CONFLICT'
-          ? 'conflict'
-          : error instanceof ApiError && error.code === 'SPACE_TITLE_CHANGED'
-            ? 'changed'
-            : 'failed',
+      result: {
+        ok: false,
+        reason:
+          error instanceof ApiError && error.code === 'CANVAS_TITLE_CONFLICT'
+            ? 'conflict'
+            : error instanceof ApiError && error.code === 'SPACE_TITLE_CHANGED'
+              ? 'changed'
+              : 'failed',
+      },
+      baseline: before,
     };
   }
 }

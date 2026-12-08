@@ -176,6 +176,49 @@ describe('renameSpaceTitle', () => {
     expect(titleOf('a')).toBe('X');
   });
 
+  it("rejects a queued rename when another client's title arrived before the earlier one failed", async () => {
+    let fail!: (reason: unknown) => void;
+    mocks.rename.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    const second = renameSpaceTitle('a', 'Second', titleOf('a') ?? null);
+    // Sync delivers a rename made on another client, then the first fails
+    // because the server saw that title.
+    useWorkspaceStore.getState().setSpaceTitle('a', 'Other');
+    fail(new ApiError(409, { code: 'SPACE_TITLE_CHANGED' }, 'changed'));
+
+    await expect(first).resolves.toEqual({ ok: false, reason: 'changed' });
+    await expect(second).resolves.toEqual({ ok: false, reason: 'changed' });
+    // "Second" must never reach the server, and "Other" must survive.
+    expect(mocks.rename).toHaveBeenCalledTimes(1);
+    expect(titleOf('a')).toBe('Other');
+  });
+
+  it('keeps rejecting every rename queued behind one that was rejected as changed', async () => {
+    let fail!: (reason: unknown) => void;
+    mocks.rename.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    const second = renameSpaceTitle('a', 'Second', titleOf('a') ?? null);
+    const third = renameSpaceTitle('a', 'Third', titleOf('a') ?? null);
+    useWorkspaceStore.getState().setSpaceTitle('a', 'Other');
+    fail(new Error('offline'));
+
+    await Promise.all([first, second, third]);
+    await expect(second).resolves.toEqual({ ok: false, reason: 'changed' });
+    await expect(third).resolves.toEqual({ ok: false, reason: 'changed' });
+    expect(mocks.rename).toHaveBeenCalledTimes(1);
+    expect(titleOf('a')).toBe('Other');
+  });
+
   it('lets a later rename build on an earlier one that succeeded', async () => {
     mocks.rename.mockImplementation(
       async (_id: string, body: { title: string }) => ({
