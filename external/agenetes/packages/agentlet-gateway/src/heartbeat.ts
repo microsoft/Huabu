@@ -54,7 +54,14 @@ export class HeartbeatLedger {
   private nextSeq = 1;
   private outstanding: OutstandingPing[] = [];
   private confirmedBytes = 0;
-  private heardAt = 0;
+  private heardAt = Number.NEGATIVE_INFINITY;
+
+  /**
+   * @param heartbeatIntervalMs The tick interval. After the peer was last
+   * heard, a missing pong is tolerated for at least this long, because a peer
+   * that is busy sending may have its pong queued behind its own frames.
+   */
+  constructor(private readonly heartbeatIntervalMs: number) {}
 
   /** The peer sent a frame. It is alive, but has not necessarily read what we queued. */
   heard(now: number): void {
@@ -91,12 +98,17 @@ export class HeartbeatLedger {
       this.outstanding.push({ seq, bytesAtPing: bytesWritten, sentAt: now });
       return { action: 'ping', seq };
     }
-    return {
-      action: decideHeartbeat({
-        awaitingPong: true,
-        msSincePing: now - Math.max(oldest.sentAt, this.heardAt),
-        bytesAhead: oldest.bytesAtPing - this.confirmedBytes,
-      }),
-    };
+    const action = decideHeartbeat({
+      awaitingPong: true,
+      msSincePing: now - Math.max(oldest.sentAt, this.heardAt),
+      bytesAhead: oldest.bytesAtPing - this.confirmedBytes,
+    });
+    if (
+      action === 'terminate' &&
+      now - this.heardAt < this.heartbeatIntervalMs
+    ) {
+      return { action: 'wait' };
+    }
+    return { action };
   }
 }
