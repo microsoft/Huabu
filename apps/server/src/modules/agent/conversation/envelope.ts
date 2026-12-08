@@ -26,6 +26,10 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { isInkOcrConfigured, recognizeInk } from './ink-ocr.js';
+import {
+  commentedImageKey,
+  commentedImageKeys,
+} from './prompt/quoted-comments.js';
 import { quotedImages } from './prompt/quoted-images.js';
 import { InkVisualPreparationError } from './prompt/required-ink-visuals.js';
 import { getSkill } from '../../../prompt/index.js';
@@ -494,8 +498,28 @@ export async function buildChatEnvelope(
   const selectionRefs = selectedNodes
     ? await collectSelectedNodeRefs(selectedNodes, canvasId)
     : [];
+  // A bitmap the turn's comments point at reaches the Agent as the one image
+  // the comments make of it, so it is neither attached as selected nor folded
+  // into a snapshot. An Ink turn keeps every selected image it requires.
+  const commentedImages = requireInkVisuals
+    ? new Set<string>()
+    : commentedImageKeys(quotedComments);
   const selectionImageAttachments = selectedNodes
-    ? collectImageAttachments(selectedNodes)
+    ? collectImageAttachments(selectedNodes).filter(
+        (attachment) =>
+          !(
+            canvasId &&
+            attachment.originNodeId &&
+            attachment.url &&
+            commentedImages.has(
+              commentedImageKey(
+                canvasId,
+                attachment.originNodeId,
+                attachment.url,
+              ),
+            )
+          ),
+      )
     : [];
 
   let snapshotAttachments: ChatAttachment[] = [];

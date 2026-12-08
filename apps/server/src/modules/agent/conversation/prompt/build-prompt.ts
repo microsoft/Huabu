@@ -38,7 +38,6 @@ import { renderNeighbourhoodSection } from './neighbourhood.js';
 import { escapeXmlText } from './node-element.js';
 import { INTERNAL_PROFILE } from './profile.js';
 import {
-  commentedImageNodeIds,
   quotedCommentVisuals,
   renderQuotedComments,
 } from './quoted-comments.js';
@@ -122,20 +121,7 @@ export async function renderTurn(
   const groundingVisual = env.focus.groundingVisual;
   const resources = env.focus.resources;
   const uploads = env.user.attachments;
-  // An Image node the turn's comments point at reaches the Agent as the one
-  // image the comments make of it, so it is not also attached as selected.
-  const commentedImageIds = commentedImageNodeIds(env.user.quotedComments);
-  const selection = [
-    ...imageAttachments.filter((attachment) => {
-      const origins =
-        attachment.originNodeIds ??
-        (attachment.originNodeId ? [attachment.originNodeId] : []);
-      return !(
-        origins.length > 0 && origins.every((id) => commentedImageIds.has(id))
-      );
-    }),
-    ...snapshotAttachments,
-  ];
+  const selection = [...imageAttachments, ...snapshotAttachments];
   const isInkIntent = env.user.inputKind === 'ink-intent';
   const isSelectionIntent = env.user.inputKind === 'selection-intent';
   const requiredImageNodeIds = isInkIntent
@@ -155,7 +141,9 @@ export async function renderTurn(
   }
 
   const skillsSection = renderInvokedSkillsSection(env.skills.resolved);
-  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments);
+  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments, {
+    canCropImages: profile.toolset === 'reachback',
+  });
   const selectedNodesSection = renderSelectedNodesSection(
     env.focus.selection.refs,
     profile,

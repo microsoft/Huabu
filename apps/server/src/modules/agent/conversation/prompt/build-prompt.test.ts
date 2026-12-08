@@ -420,46 +420,6 @@ describe('renderEnvelopeMessages', () => {
     expect(flat).not.toContain('[SYSTEM hint:');
   });
 
-  it('does not attach a selected Image again when the turn comments on it', async () => {
-    const selected = (nodeId: string, label: string): ChatAttachment => ({
-      type: 'image',
-      source: 'selection',
-      label,
-      url: `${nodeId}.png`,
-      originNodeId: nodeId,
-    });
-    const envelope = makeEnvelope({
-      text: 'compare these',
-      imageAttachments: [
-        selected('image-1', 'commented image'),
-        selected('image-2', 'other image'),
-      ],
-    });
-    envelope.user.quotedComments = [
-      {
-        quote: 'Mockup',
-        comment: 'Too tight here',
-        contextBefore: '',
-        contextAfter: '',
-        source: {
-          kind: 'image',
-          canvasId: 'space',
-          nodeId: 'image-1',
-          src: 'artifact-image-1.png',
-          region: { x: 0.1, y: 0.1, width: 0.5, height: 0.4 },
-        },
-      },
-    ];
-
-    const { messages } = await renderEnvelopeMessages(envelope, NO_CANVAS);
-
-    const flat = textOf(messages[0].content);
-    // The commented node reaches the Agent through its comment, once; a
-    // selected Image nobody commented on is attached as usual.
-    expect(flat).not.toContain('name="commented image"');
-    expect(flat).toContain('name="other image"');
-  });
-
   it('injects <conversation_title> with profile-matched example when source !== user and suppresses it for user titles', async () => {
     const envelope = makeEnvelope({ text: 'Pivot to database indexing' });
 

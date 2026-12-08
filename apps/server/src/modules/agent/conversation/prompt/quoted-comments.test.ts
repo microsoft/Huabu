@@ -6,7 +6,8 @@ import { expect, it } from 'vitest';
 import { agentRequestSchema } from '@huabu/shared';
 
 import {
-  commentedImageNodeIds,
+  commentedImageKey,
+  commentedImageKeys,
   quotedCommentVisuals,
   renderQuotedComments,
 } from './quoted-comments.js';
@@ -151,7 +152,9 @@ it('names an image region and supplies the captured image only for a whole-image
       },
     ],
   });
-  const text = renderQuotedComments(request.quotedComments);
+  const text = renderQuotedComments(request.quotedComments, {
+    canCropImages: true,
+  });
   expect(text).toContain('<kind>image</kind>');
   expect(text).toContain('<node_id>image-1</node_id>');
   expect(text).toContain(
@@ -297,10 +300,10 @@ it('sends a node as one image however many comments point at it', () => {
   ).toEqual(['/api/canvas/space/artifact/artifact-image-1.png']);
 });
 
-it('names the Image nodes a turn comments on, and only those', () => {
+it('names the bitmaps a turn comments on, and only those', () => {
   const region = { x: 0, y: 0, width: 0.5, height: 0.5 };
   expect(
-    commentedImageNodeIds([
+    commentedImageKeys([
       imageComment('image-1', 'Whole'),
       imageComment('image-2', 'Here', region),
       {
@@ -310,8 +313,39 @@ it('names the Image nodes a turn comments on, and only those', () => {
         contextAfter: '',
       },
     ]),
-  ).toEqual(new Set(['image-1', 'image-2']));
-  expect(commentedImageNodeIds(undefined)).toEqual(new Set());
+  ).toEqual(
+    new Set([
+      commentedImageKey('space', 'image-1', 'artifact-image-1.png'),
+      commentedImageKey('space', 'image-2', 'artifact-image-2.png'),
+    ]),
+  );
+  expect(commentedImageKeys(undefined)).toEqual(new Set());
+});
+
+it('keeps both captures when the Image was replaced between a whole-image and a region comment', () => {
+  // The overlay is drawn from the replacement; the original capture is a
+  // different bitmap and is still shown.
+  const replaced = {
+    ...imageComment('image-1', 'Here', { x: 0, y: 0, width: 0.5, height: 0.5 }),
+  };
+  replaced.source = { ...replaced.source, src: 'artifact-replacement.png' };
+  expect(
+    quotedCommentVisuals([imageComment('image-1', 'Whole'), replaced]).map(
+      (visual) => visual.url,
+    ),
+  ).toEqual(['/api/canvas/space/artifact/artifact-image-1.png']);
+});
+
+it('says how to get a region at full resolution only to an Agent that can crop', () => {
+  const comments = [
+    imageComment('image-1', 'Here', { x: 0, y: 0, width: 0.5, height: 0.5 }),
+  ];
+  expect(renderQuotedComments(comments, { canCropImages: true })).toContain(
+    "crop it from the node's own image",
+  );
+  const without = renderQuotedComments(comments);
+  expect(without).not.toContain('crop it from');
+  expect(without).toContain('scaled down to at most 1568px');
 });
 
 it('ignores the crop an older client still sends with an image region', () => {

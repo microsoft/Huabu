@@ -44,53 +44,70 @@ export function qualifyImageUrl(source: ImageSource, url: string): string {
 }
 
 /**
- * The Image nodes the turn's comments point at. Each is shown to the Agent by
- * exactly one image of the comments' own making, so the same node is not also
- * attached as a selected image.
+ * Identifies the bitmap an image comment points at. A node's id alone does not:
+ * the Image can be replaced between two comments, and the overlay is drawn from
+ * the bitmap each comment captured.
  */
-export function commentedImageNodeIds(
+export function commentedImageKey(
+  canvasId: string,
+  nodeId: string,
+  src: string,
+): string {
+  return `${canvasId}\n${nodeId}\n${src}`;
+}
+
+/**
+ * The bitmaps the turn's comments point at, as {@link commentedImageKey}s. Each
+ * is shown to the Agent by exactly one image of the comments' own making, so
+ * the same bitmap is not also attached as a selected image.
+ */
+export function commentedImageKeys(
   comments: readonly QuotedComment[] | undefined,
 ): Set<string> {
-  const ids = new Set<string>();
+  const keys = new Set<string>();
   for (const item of comments ?? []) {
-    if (item.source?.kind === 'image') ids.add(item.source.nodeId);
+    const source = item.source;
+    if (source?.kind === 'image') {
+      keys.add(commentedImageKey(source.canvasId, source.nodeId, source.src));
+    }
   }
-  return ids;
+  return keys;
 }
 
 /**
  * The per-comment visuals of image comments, in comment order, as selection
  * attachments for {@link buildAttachmentParts}: a whole-image comment
  * contributes the captured image itself. A region comment contributes none, and
- * neither does a whole-image comment on a node that also has region comments;
+ * neither does a whole-image comment on a bitmap that also has region comments;
  * `regionOverlayParts` renders the one image with every region of the turn
- * outlined and numbered once all of the turn's comments are known. A node
+ * outlined and numbered once all of the turn's comments are known. A bitmap
  * therefore reaches the Agent as one image, however many comments point at it.
  */
 export function quotedCommentVisuals(
   comments: readonly QuotedComment[] | undefined,
 ): ChatAttachment[] {
   const numbers = imageCommentNumbers(comments);
+  const keyOf = (source: ImageSource) =>
+    commentedImageKey(source.canvasId, source.nodeId, source.src);
   const withRegions = new Set<string>();
   for (const item of comments ?? []) {
     if (item.source?.kind === 'image' && item.source.region) {
-      withRegions.add(item.source.nodeId);
+      withRegions.add(keyOf(item.source));
     }
   }
   const seen = new Set<string>();
   return (comments ?? []).flatMap((item, index) => {
     const source = item.source;
     if (source?.kind !== 'image' || source.region) return [];
-    if (withRegions.has(source.nodeId)) return [];
-    const url = qualifyImageUrl(source, source.src);
-    if (seen.has(url)) return [];
-    seen.add(url);
+    const key = keyOf(source);
+    if (withRegions.has(key) || seen.has(key)) return [];
+    seen.add(key);
     return [
       {
         type: 'image',
         source: 'selection',
         originNodeId: source.nodeId,
-        url,
+        url: qualifyImageUrl(source, source.src),
         label: `${imageCommentVisualName(numbers[index] ?? 0)}: the commented image`,
       },
     ];
@@ -99,6 +116,10 @@ export function quotedCommentVisuals(
 
 export function renderQuotedComments(
   comments: readonly QuotedComment[] | undefined,
+  options: {
+    /** The Agent can crop an image itself, so it is told how to get a region. */
+    canCropImages?: boolean;
+  } = {},
 ): string | undefined {
   if (!comments?.length) return undefined;
   const numbers = imageCommentNumbers(comments);
@@ -113,7 +134,9 @@ export function renderQuotedComments(
           ? [
               `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.${
                 item.source.region
-                  ? " The image is scaled down to at most 1568px on its longest edge; to see the region at full resolution, crop it from the node's own image with your tools, using the region below (fractions of the image's natural size)."
+                  ? options.canCropImages
+                    ? " The image is scaled down to at most 1568px on its longest edge; to see the region at full resolution, crop it from the node's own image with your tools, using the region below (fractions of the image's natural size)."
+                    : ' The image is scaled down to at most 1568px on its longest edge, so fine detail inside a region may be lost.'
                   : ''
               }`,
               '<source>',
