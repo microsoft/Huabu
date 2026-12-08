@@ -97,10 +97,10 @@ export function QuotedCommentDraft({
               rows={1}
               size="md"
               // Edited where it stands: the same text metrics as the resting
-              // comment, drawn as a live field (a raised surface and the focus
-              // border; the composer around it already carries the focus
-              // ring) so it cannot be mistaken for the resting comment.
-              className="bg-surface border-info focus:border-info -ml-1 block w-[calc(100%+0.25rem)] resize-none overflow-hidden px-1 py-0.5 text-sm leading-5 focus:ring-0"
+              // comment, drawn as a live field (a raised surface with a hairline
+              // border, as every in-place rename is) so it cannot be mistaken
+              // for the resting comment.
+              className="bg-surface border-edge-default focus:border-edge-default aria-invalid:focus:border-danger -ml-1 block w-[calc(100%+0.25rem)] resize-none overflow-hidden px-1 py-0.5 text-sm leading-5 focus:ring-0"
               placeholder={t('messages.fragmentCommentPlaceholder')}
               value={comment.comment}
               disabled={disabled}
