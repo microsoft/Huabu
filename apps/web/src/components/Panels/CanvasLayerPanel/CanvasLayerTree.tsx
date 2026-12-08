@@ -42,6 +42,7 @@ import {
 } from './dropResolver';
 import { TreeRowItem } from './TreeRowItem';
 import { useNodeRowRename } from './useNodeRowRename';
+import { useTreeKeyboardNav, type TreeNavRow } from './useTreeKeyboardNav';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
 
@@ -316,16 +317,12 @@ export const CanvasLayerTree = ({
     navigationState?.selectionAnchorId ?? null,
   );
   const treeRef = useRef<HTMLDivElement>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(
-    () => navigationState?.focusedId ?? items[0]?.id ?? null,
-  );
   useEffect(() => {
     if (!navigationState) return;
-    navigationState.focusedId = focusedId;
     return () => {
       navigationState.selectionAnchorId = selectionAnchorRef.current;
     };
-  }, [focusedId, navigationState]);
+  }, [navigationState]);
 
   // Filter out children of collapsed frames.
   // In filter mode the parent already produced a flat result set; we
@@ -435,23 +432,51 @@ export const CanvasLayerTree = ({
     return children;
   }, [nodes]);
 
-  useEffect(() => {
-    if (visibleItems.length === 0) {
-      setFocusedId(null);
-      return;
-    }
-    if (focusedId && visibleItemMap.has(focusedId)) return;
+  // Keyboard navigation is the one shared with Topics (`useTreeKeyboardNav`).
+  // What a row does on Enter is defined further down, so it is reached through
+  // a ref that is kept current.
+  const activateRef = useRef<(id: string) => void>(() => undefined);
+  const onActivateRow = useCallback(
+    (id: string) => activateRef.current(id),
+    [],
+  );
+  const setFrameCollapsed = useCallback((id: string, collapsed: boolean) => {
+    const current = useCanvasStore.getState().collapsedFrameIds;
+    if (current.has(id) === collapsed) return;
+    const next = new Set(current);
+    if (collapsed) next.add(id);
+    else next.delete(id);
+    useCanvasStore.setState({ collapsedFrameIds: next });
+  }, []);
 
-    let nextId = focusedId;
-    while (nextId && !visibleItemMap.has(nextId)) {
-      nextId = itemById.get(nextId)?.node.parentId ?? null;
-    }
-    setFocusedId(
-      nextId ??
-        visibleItems.find((item) => selectedIdSet.has(item.id))?.id ??
-        visibleItems[0].id,
-    );
-  }, [focusedId, itemById, selectedIdSet, visibleItemMap, visibleItems]);
+  const navRows = useMemo<TreeNavRow[]>(
+    () =>
+      visibleItems.map((item) => ({
+        id: item.id,
+        parentId: item.node.parentId,
+        collapsible: isStructuralNode(item.node.type),
+        collapsed: collapsedFrameIds.has(item.id),
+      })),
+    [collapsedFrameIds, visibleItems],
+  );
+  const parentOfItem = useCallback(
+    (id: string) => itemById.get(id)?.node.parentId,
+    [itemById],
+  );
+  const isSelectedRow = useCallback(
+    (id: string) => selectedIdSet.has(id),
+    [selectedIdSet],
+  );
+  const { setFocusedId, onRowKeyDown, tabIndexFor } = useTreeKeyboardNav({
+    rows: navRows,
+    containerRef: treeRef,
+    rowAttribute: 'data-layer-id',
+    navigationState,
+    parentOf: parentOfItem,
+    isPreferred: isSelectedRow,
+    onActivate: onActivateRow,
+    onSetCollapsed: setFrameCollapsed,
+  });
 
   // One-shot "show this node here" request, e.g. from a node link in Chat.
   // Expanding a collapsed ancestor re-runs this effect with the row visible.
@@ -490,30 +515,7 @@ export const CanvasLayerTree = ({
       consume();
     });
     return () => cancelAnimationFrame(frame);
-  }, [itemById, locateRequest, visibleItemMap]);
-
-  const focusRow = useCallback((id: string) => {
-    setFocusedId(id);
-    requestAnimationFrame(() => {
-      const rows =
-        treeRef.current?.querySelectorAll<HTMLElement>('[data-layer-id]');
-      for (const row of rows ?? []) {
-        if (row.dataset.layerId === id) {
-          row.focus();
-          break;
-        }
-      }
-    });
-  }, []);
-
-  const setFrameCollapsed = useCallback((id: string, collapsed: boolean) => {
-    const current = useCanvasStore.getState().collapsedFrameIds;
-    if (current.has(id) === collapsed) return;
-    const next = new Set(current);
-    if (collapsed) next.add(id);
-    else next.delete(id);
-    useCanvasStore.setState({ collapsedFrameIds: next });
-  }, []);
+  }, [itemById, locateRequest, setFocusedId, visibleItemMap]);
 
   const expandItemAndAncestors = useCallback(
     (item: DataSourceTreeItem, includeItem: boolean) => {
@@ -1060,6 +1062,8 @@ export const CanvasLayerTree = ({
     ],
   );
 
+  activateRef.current = (id: string) => activatePrimary(id);
+
   const handleSelect = useCallback(
     (id: string, event: React.MouseEvent) => {
       event.stopPropagation();
@@ -1138,76 +1142,6 @@ export const CanvasLayerTree = ({
       }
     },
     [activatePrimary, canvasWrapper, rfInstance, selectNodes, visibleItems],
-  );
-
-  const handleRowKeyDown = useCallback(
-    (id: string, event: React.KeyboardEvent) => {
-      if (event.target !== event.currentTarget) return;
-      const index = visibleItems.findIndex((item) => item.id === id);
-      if (index < 0) return;
-      const item = visibleItems[index];
-      const structural = isStructuralNode(item.node.type);
-
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        activatePrimary(id);
-        return;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        if (index < visibleItems.length - 1) {
-          focusRow(visibleItems[index + 1].id);
-        }
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (index > 0) focusRow(visibleItems[index - 1].id);
-        return;
-      }
-      if (event.key === 'Home') {
-        event.preventDefault();
-        focusRow(visibleItems[0].id);
-        return;
-      }
-      if (event.key === 'End') {
-        event.preventDefault();
-        focusRow(visibleItems[visibleItems.length - 1].id);
-        return;
-      }
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        if (!structural) return;
-        if (collapsedFrameIds.has(id)) {
-          setFrameCollapsed(id, false);
-          return;
-        }
-        const firstChild = visibleItems.find(
-          (candidate) => candidate.node.parentId === id,
-        );
-        if (firstChild) focusRow(firstChild.id);
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        if (structural && !collapsedFrameIds.has(id)) {
-          setFrameCollapsed(id, true);
-          return;
-        }
-        const parentId = item.node.parentId;
-        if (parentId && visibleItemMap.has(parentId)) {
-          focusRow(parentId);
-        }
-      }
-    },
-    [
-      activatePrimary,
-      collapsedFrameIds,
-      focusRow,
-      setFrameCollapsed,
-      visibleItemMap,
-      visibleItems,
-    ],
   );
 
   // Double-click keeps the Preview a click opened (a click already told the
@@ -1304,7 +1238,7 @@ export const CanvasLayerTree = ({
                   item={item}
                   isDirectlySelected={selectedIdSet.has(item.id)}
                   isHighlighted={highlightedIdSet.has(item.id)}
-                  tabIndex={focusedId === item.id ? 0 : -1}
+                  tabIndex={tabIndexFor(item.id)}
                   isCollapsible={isCollapsible}
                   isCollapsed={isCollapsed}
                   isDraggingDisabled={isDraggingDisabled}
@@ -1317,7 +1251,7 @@ export const CanvasLayerTree = ({
                   getDisplayName={getDisplayName}
                   onSelect={handleSelect}
                   onFocus={setFocusedId}
-                  onKeyDown={handleRowKeyDown}
+                  onKeyDown={onRowKeyDown}
                   onPin={handlePin}
                   onToggleCollapse={handleToggleCollapse}
                 />

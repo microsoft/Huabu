@@ -16,6 +16,11 @@ interface TopicNodeRowProps {
   isSelected: boolean;
   /** A click activates transiently, a double-click keeps the Preview open. */
   onActivate: (node: Node, permanent: boolean) => void;
+  /** Keyboard navigation: this row's id, tab stop, and key/focus handlers. */
+  rowId: string;
+  tabIndex: 0 | -1;
+  onRowFocus: (rowId: string) => void;
+  onRowKeyDown: (rowId: string, event: React.KeyboardEvent) => void;
 }
 
 /**
@@ -24,7 +29,17 @@ interface TopicNodeRowProps {
  * on the focused row renames it.
  */
 export const TopicNodeRow = React.memo(
-  ({ node, depth, label, isSelected, onActivate }: TopicNodeRowProps) => {
+  ({
+    node,
+    depth,
+    label,
+    isSelected,
+    onActivate,
+    rowId,
+    tabIndex,
+    onRowFocus,
+    onRowKeyDown,
+  }: TopicNodeRowProps) => {
     const rowRename = useNodeRowRename(node);
     return (
       <TreeRowItem
@@ -32,8 +47,11 @@ export const TopicNodeRow = React.memo(
         role="treeitem"
         aria-selected={isSelected}
         data-testid={`topic-node-${node.id}`}
-        // Focusable by click so F2 reaches the row, without becoming a tab stop.
-        tabIndex={-1}
+        data-topic-row-id={rowId}
+        // One row is the tab stop; the others take focus by click or arrow key.
+        tabIndex={tabIndex}
+        onFocus={() => onRowFocus(rowId)}
+        onKeyDown={(event) => onRowKeyDown(rowId, event)}
         icon={<LayerNodeIcon node={node} />}
         label={label}
         isSelected={isSelected}

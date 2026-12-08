@@ -8,7 +8,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -56,12 +56,27 @@ import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import {
+  useTreeKeyboardNav,
+  type TreeNavRow,
+} from '../CanvasLayerPanel/useTreeKeyboardNav';
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
 
 import type { Node } from '@xyflow/react';
 
 const SpaceSectionIcon = getNodeIcon('spacePreview');
+
+/** The attribute that carries a row's id, for keyboard navigation. */
+const TOPIC_ROW_ATTRIBUTE = 'data-topic-row-id';
+// Row ids carry their section so a node listed in two places stays distinct.
+const topicSectionRowId = (sectionId: string) => `section:${sectionId}`;
+const topicSectionIdOf = (rowId: string) =>
+  rowId.startsWith('section:') ? rowId.slice('section:'.length) : null;
+const topicNodeRowId = (sectionId: string | null, nodeId: string) =>
+  `node:${sectionId ?? ''}:${nodeId}`;
+const topicRemoteRowId = (canvasId: string, threadId: string) =>
+  `remote:${canvasId}:${threadId}`;
 
 interface CanvasTopicsPanelProps {
   isCollapsed?: boolean;
@@ -396,7 +411,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   );
 
   const activateNode = useCallback(
-    (node: Node, permanent: boolean) => {
+    (node: Node, permanent: boolean, fromPointer = true) => {
       if (node.type === 'question') {
         const preStatus = getTopicAgentAttentionStatus(node.data);
         if (preStatus !== 'idle') {
@@ -417,7 +432,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         transient: !permanent,
         userInitiated: true,
         notify: false,
-        preserveFocus: !permanent,
+        preserveFocus: fromPointer && !permanent,
       });
       if (!opened && (node.type === 'question' || rfInstance)) {
         toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
@@ -448,8 +463,135 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     }
   }, []);
 
+  // The visible rows in the order they render, for keyboard navigation (the
+  // same hook as the Layers tree). Row ids carry their section so a node that
+  // shows in two places stays distinct; `renderSection`, `renderNodeRow` and
+  // `renderOtherSpacesSection` below use the same ids.
+  const keyboardModel = useMemo(() => {
+    const rows: TreeNavRow[] = [];
+    const activate = new Map<string, () => void>();
+    const nodeOfRow = new Map<string, string>();
+    if (isSearchActive || !isContentMounted) {
+      return { rows, activate, nodeOfRow };
+    }
+    const addSection = (sectionId: string, childCount: number) => {
+      const id = topicSectionRowId(sectionId);
+      const collapsed = collapsedSectionIds.has(sectionId);
+      rows.push({ id, parentId: null, collapsible: true, collapsed });
+      activate.set(id, () => toggleSection(sectionId));
+      return !collapsed && childCount > 0;
+    };
+    const addNodes = (sectionId: string | null, nodeIds: readonly string[]) => {
+      for (const nodeId of nodeIds) {
+        const node = nodeById.get(nodeId);
+        if (!node) continue;
+        const id = topicNodeRowId(sectionId, nodeId);
+        rows.push({
+          id,
+          parentId: sectionId === null ? null : topicSectionRowId(sectionId),
+          collapsible: false,
+          collapsed: false,
+        });
+        activate.set(id, () => activateNode(node, false, false));
+        nodeOfRow.set(id, nodeId);
+      }
+    };
+    if (otherSpaceItems.length > 0) {
+      if (addSection('other-spaces', otherSpaceItems.length)) {
+        for (const item of otherSpaceItems) {
+          const id = topicRemoteRowId(item.canvasId, item.agent.threadId);
+          rows.push({
+            id,
+            parentId: topicSectionRowId('other-spaces'),
+            collapsible: false,
+            collapsed: false,
+          });
+          activate.set(id, () => activateRemoteAgent(item));
+        }
+      }
+    }
+    for (const item of snapshot.workingItems) {
+      if (item.kind === 'cluster') {
+        if (item.cluster.nodeIds.length === 0) continue;
+        if (addSection(item.cluster.id, item.cluster.nodeIds.length)) {
+          addNodes(item.cluster.id, item.cluster.nodeIds);
+        }
+      } else {
+        addNodes(null, [item.nodeId]);
+      }
+    }
+    const sections: [string, readonly string[]][] = [
+      ['standalone-agents', snapshot.idleStandaloneAgentIds],
+      ...snapshot.instructionClusters.map(
+        (cluster): [string, readonly string[]] => [cluster.id, cluster.nodeIds],
+      ),
+      ['unclustered', snapshot.unclusteredNodeIds],
+    ];
+    for (const [sectionId, nodeIds] of sections) {
+      if (nodeIds.length === 0) continue;
+      if (addSection(sectionId, nodeIds.length)) addNodes(sectionId, nodeIds);
+    }
+    return { rows, activate, nodeOfRow };
+  }, [
+    activateNode,
+    activateRemoteAgent,
+    collapsedSectionIds,
+    isContentMounted,
+    isSearchActive,
+    nodeById,
+    otherSpaceItems,
+    snapshot,
+    toggleSection,
+  ]);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const navigationState = useRef({ focusedId: null as string | null }).current;
+  const activateRow = useCallback(
+    (id: string) => keyboardModel.activate.get(id)?.(),
+    [keyboardModel],
+  );
+  const setSectionCollapsed = useCallback(
+    (rowId: string, collapsed: boolean) => {
+      const sectionId = topicSectionIdOf(rowId);
+      if (sectionId === null) return;
+      setCollapsedSectionIds((prev) => {
+        if (prev.has(sectionId) === collapsed) return prev;
+        const next = new Set(prev);
+        if (collapsed) next.add(sectionId);
+        else next.delete(sectionId);
+        return next;
+      });
+    },
+    [],
+  );
+  const isSelectedRow = useCallback(
+    (rowId: string) => {
+      const nodeId = keyboardModel.nodeOfRow.get(rowId);
+      return nodeId !== undefined && Boolean(nodeById.get(nodeId)?.selected);
+    },
+    [keyboardModel, nodeById],
+  );
+  const { setFocusedId, onRowKeyDown, tabIndexFor } = useTreeKeyboardNav({
+    rows: keyboardModel.rows,
+    containerRef: treeRef,
+    rowAttribute: TOPIC_ROW_ATTRIBUTE,
+    navigationState,
+    isPreferred: isSelectedRow,
+    onActivate: activateRow,
+    onSetCollapsed: setSectionCollapsed,
+  });
+  /** The props a section header or remote row needs for keyboard navigation. */
+  const rowNav = useCallback(
+    (rowId: string) => ({
+      [TOPIC_ROW_ATTRIBUTE]: rowId,
+      tabIndex: tabIndexFor(rowId),
+      onFocus: () => setFocusedId(rowId),
+      onKeyDown: (event: React.KeyboardEvent) => onRowKeyDown(rowId, event),
+    }),
+    [onRowKeyDown, setFocusedId, tabIndexFor],
+  );
+
   const renderNodeRow = useCallback(
-    (nodeId: string, depth: number) => {
+    (nodeId: string, depth: number, sectionId: string | null) => {
       const node = nodeById.get(nodeId);
       if (!node) return null;
       const isSelected = Boolean(
@@ -463,10 +605,22 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           label={getNodeLabel(node)}
           isSelected={isSelected}
           onActivate={activateNode}
+          rowId={topicNodeRowId(sectionId, nodeId)}
+          tabIndex={tabIndexFor(topicNodeRowId(sectionId, nodeId))}
+          onRowFocus={setFocusedId}
+          onRowKeyDown={onRowKeyDown}
         />
       );
     },
-    [activateNode, activePreviewNodeId, getNodeLabel, nodeById],
+    [
+      activateNode,
+      activePreviewNodeId,
+      getNodeLabel,
+      nodeById,
+      onRowKeyDown,
+      setFocusedId,
+      tabIndexFor,
+    ],
   );
 
   const renderOtherSpacesSection = useCallback(() => {
@@ -494,6 +648,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           isCollapsed={isSectionCollapsed}
           onToggleCollapse={() => toggleSection(sectionId)}
           onClick={() => toggleSection(sectionId)}
+          {...rowNav(topicSectionRowId(sectionId))}
         />
         {!isSectionCollapsed &&
           otherSpaceItems.map((item) => {
@@ -522,6 +677,9 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                 label={item.agent.title?.trim() || t('topics.untitled')}
                 isSelected={isSelected}
                 onClick={() => activateRemoteAgent(item)}
+                {...rowNav(
+                  topicRemoteRowId(item.canvasId, item.agent.threadId),
+                )}
                 trailing={
                   <>
                     <span
@@ -551,6 +709,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     collapsedSectionIds,
     otherSpaceItems,
     otherSpacesAttentionStatus,
+    rowNav,
     spaceTitles,
     t,
     toggleSection,
@@ -587,13 +746,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             isCollapsed={isSectionCollapsed}
             onToggleCollapse={() => toggleSection(sectionId)}
             onClick={() => toggleSection(sectionId)}
+            {...rowNav(topicSectionRowId(sectionId))}
           />
           {!isSectionCollapsed &&
-            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1))}
+            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1, sectionId))}
         </div>
       );
     },
-    [collapsedSectionIds, renderNodeRow, toggleSection],
+    [collapsedSectionIds, renderNodeRow, rowNav, toggleSection],
   );
 
   const hasAnyItems =
@@ -627,6 +787,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             </div>
           ) : (
             <div
+              ref={treeRef}
               role="tree"
               aria-label={t('topics.title')}
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
@@ -646,7 +807,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                     className="mb-1"
                     data-testid={`topic-promoted-agent-${item.nodeId}`}
                   >
-                    {renderNodeRow(item.nodeId, 0)}
+                    {renderNodeRow(item.nodeId, 0, null)}
                   </div>
                 ),
               )}

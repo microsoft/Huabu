@@ -606,4 +606,105 @@ describe('CanvasTopicsPanel', () => {
       }),
     );
   });
+
+  describe('keyboard navigation', () => {
+    function key(el: Element | null | undefined, k: string) {
+      act(() => {
+        el?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: k,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    // Let the requestAnimationFrame that moves focus run.
+    async function flush() {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    }
+    const rowIds = () =>
+      Array.from(container?.querySelectorAll('[data-topic-row-id]') ?? []).map(
+        (el) => el.getAttribute('data-topic-row-id'),
+      );
+
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'a',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Alpha', content: '' },
+          },
+          {
+            id: 'b',
+            type: 'note',
+            position: { x: 0, y: 300 },
+            data: { label: 'Beta', content: '' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    it('makes one row the tab stop, in DOM order', () => {
+      const ids = rowIds();
+      expect(ids).toEqual([
+        'section:unclustered',
+        'node:unclustered:b',
+        'node:unclustered:a',
+      ]);
+      const stops = Array.from(
+        container?.querySelectorAll('[data-topic-row-id][tabindex="0"]') ?? [],
+      );
+      expect(stops).toHaveLength(1);
+      expect(stops[0].getAttribute('data-topic-row-id')).toBe(
+        'section:unclustered',
+      );
+    });
+
+    it('moves focus with the arrow keys and collapses a section with Left', async () => {
+      const header = container?.querySelector(
+        '[data-topic-row-id="section:unclustered"]',
+      );
+      key(header, 'ArrowDown');
+      await flush();
+      expect(document.activeElement?.getAttribute('data-topic-row-id')).toBe(
+        'node:unclustered:b',
+      );
+      key(document.activeElement, 'ArrowLeft');
+      await flush();
+      expect(document.activeElement?.getAttribute('data-topic-row-id')).toBe(
+        'section:unclustered',
+      );
+      key(document.activeElement, 'ArrowLeft');
+      expect(rowIds()).toEqual(['section:unclustered']);
+      key(document.activeElement, 'ArrowRight');
+      expect(rowIds()).toHaveLength(3);
+    });
+
+    it('opens the focused node on Enter and moves into the Preview', () => {
+      const row = container?.querySelector(
+        '[data-topic-row-id="node:unclustered:b"]',
+      );
+      key(row, 'Enter');
+      const tabs = Object.values(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      );
+      expect(tabs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            target: expect.objectContaining({ nodeId: 'b' }),
+          }),
+        ]),
+      );
+    });
+  });
 });
