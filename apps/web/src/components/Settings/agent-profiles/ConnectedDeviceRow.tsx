@@ -7,6 +7,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  RefreshCw,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,7 +25,7 @@ import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 import { DeviceInformation } from './DeviceInformation';
 
 import type { AgentletDevice } from '@huabu/shared';
-import type { ReactNode, Ref } from 'react';
+import type { ReactNode } from 'react';
 
 export function ConnectedDeviceRow({
   device,
@@ -37,11 +38,12 @@ export function ConnectedDeviceRow({
   online = true,
   children,
   onAdd,
-  addRef,
+  onReconnect,
   profileCount = 0,
 }: {
   device: AgentletDevice;
   isLocalDevice: boolean;
+  /** Desktop connection controls; while offline they replace Not connected. */
   connectionControls?: ReactNode;
   connectionError?: string | null;
   menuItems?: ReactNode;
@@ -50,7 +52,11 @@ export function ConnectedDeviceRow({
   online?: boolean;
   children?: ReactNode;
   onAdd?: () => void;
-  addRef?: Ref<HTMLButtonElement>;
+  /**
+   * Adds Reconnect to the actions menu of an offline device other than this
+   * one, leading to the command to run again on that device.
+   */
+  onReconnect?: () => void;
   profileCount?: number;
 }) {
   const { t } = useTranslation();
@@ -173,7 +179,7 @@ export function ConnectedDeviceRow({
       >
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!editing && connectionControls}
-          {!online && !isLocalDevice && (
+          {!online && !connectionControls && (
             <span role="status" className="text-fg-muted px-2 text-xs">
               {t('settings.localAgentDisabled')}
             </span>
@@ -182,7 +188,6 @@ export function ConnectedDeviceRow({
             <Button
               variant="ghost"
               size="field"
-              ref={addRef}
               data-editor-trigger={`create:${device.agentletId}`}
               onClick={onAdd}
             >
@@ -222,6 +227,9 @@ export function ConnectedDeviceRow({
                   variant="ghost"
                   size="field"
                   iconOnly
+                  data-editor-trigger={
+                    onReconnect ? `reconnect:${device.agentletId}` : undefined
+                  }
                   aria-label={t('settings.deviceActions', {
                     device: device.displayName,
                   })}
@@ -241,6 +249,17 @@ export function ConnectedDeviceRow({
                   }}
                 >
                   {t('settings.renameDevice')}
+                </DropdownMenuItem>
+              )}
+              {!online && !isLocalDevice && onReconnect && (
+                <DropdownMenuItem
+                  icon={<RefreshCw />}
+                  onClick={() => {
+                    onMenuOpenChange?.(false);
+                    onReconnect();
+                  }}
+                >
+                  {t('settings.localAgentReconnect')}
                 </DropdownMenuItem>
               )}
               {menuItems}

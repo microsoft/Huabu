@@ -702,6 +702,8 @@
     "agentDefaultsSaved": "Utility Agent settings saved",
     "agentletHowToConnect": "Connection instructions",
     "agentletHowToConnectDescription": "Connect Agents running on another computer or server to Huabu. Follow these steps on the device where those Agents run.",
+    "reconnectDevice": "Reconnect {{device}}",
+    "reconnectDeviceDescription": "Follow these steps on {{device}}, signed in as the same user as before. The connection command uses this device’s ID to keep its existing Agent profiles. To set up another device, use Connect device.",
     "agentletPrepareDevice": "Set up the environment",
     "agentletRequirements": "Requirements: Node.js 24.16+ and pnpm.",
     "agentletSourceSetup": "Download the Huabu source version that matches your server and install its dependencies:",

@@ -543,6 +543,7 @@ export const agentletConnectionCommandRequestSchema = z
     origin: z.url().max(2048),
     shell: connectionShellSchema,
     format: connectionCopyFormatSchema,
+    agentletId: z.string().min(1).optional(),
   })
   .strict();
 export type AgentletConnectionCommandRequest = z.infer<
@@ -614,7 +615,12 @@ export const acpProfilesListResponseSchema = z.object({
   connectedDevices: z.array(connectedAgentletDeviceSchema),
   /** Display metadata only; presence never implies a live connection. */
   knownDevices: z.array(agentletDeviceSchema).optional(),
-  /** Connected persisted device identity on the Server's filesystem; absent on older servers. */
+  /**
+   * Persisted Agentlet device identity on the Server's own filesystem, whether
+   * or not that device is connected; `null` when absent, unreadable or not
+   * applicable (Bubble), and absent on older servers. Consumers check the
+   * connected device list before offering its folder picker.
+   */
   folderPickerAgentletId: z.string().min(1).nullable().optional(),
   /**
    * Health of the Server's own supervised Agentlet worker, or `null` when this

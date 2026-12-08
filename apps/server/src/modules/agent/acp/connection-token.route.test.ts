@@ -189,6 +189,7 @@ describe('explicit owner-only connection copy', () => {
     { origin: 'https://huabu.example' },
     { ...payload, shell: 'cmd' },
     { ...payload, format: 'invalid' },
+    { ...payload, agentletId: '' },
     { ...payload, token: 'caller-override' },
   ])('validates every body field before calling the builder', async (body) => {
     mocks.isOwner.mockReturnValue(true);

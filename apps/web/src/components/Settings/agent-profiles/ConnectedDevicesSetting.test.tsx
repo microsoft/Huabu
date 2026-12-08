@@ -23,15 +23,24 @@ const refresh = vi.hoisted(() => vi.fn(async () => undefined));
 const renameDevice = vi.hoisted(() => vi.fn(async () => undefined));
 let connectedDevices: ConnectedAgentletDevice[] = [];
 let knownDevices: AgentletDevice[] = [];
+let folderPickerAgentletId: string | null = null;
 vi.mock('@/store/acpProfilesStore', () => ({
   useAcpProfilesStore: (
     selector: (state: {
       refresh: typeof refresh;
       connectedDevices: ConnectedAgentletDevice[];
       knownDevices: AgentletDevice[];
+      folderPickerAgentletId: string | null;
       renameDevice: typeof renameDevice;
     }) => unknown,
-  ) => selector({ refresh, connectedDevices, knownDevices, renameDevice }),
+  ) =>
+    selector({
+      refresh,
+      connectedDevices,
+      knownDevices,
+      folderPickerAgentletId,
+      renameDevice,
+    }),
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +72,7 @@ beforeEach(() => {
   renameDevice.mockReset().mockResolvedValue(undefined);
   connectedDevices = [];
   knownDevices = [];
+  folderPickerAgentletId = null;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -672,6 +682,44 @@ describe('connected device settings', () => {
     expect(menu?.textContent).not.toContain('settings.localAgentDisconnect');
     expect(menu?.textContent).toContain('office');
     expect(api.getState).not.toHaveBeenCalled();
+  });
+
+  it('keeps the desktop-managed device local while it starts offline in local-server Electron', async () => {
+    vi.mocked(getElectronBridge).mockReturnValue({
+      isElectron: true,
+      isRemoteServer: false,
+      platform: 'linux',
+      titleBarHeight: 36,
+      versions: { node: '', chrome: '', electron: '' },
+    });
+    const local = { agentletId: 'this-device', displayName: 'Saved name' };
+    knownDevices = [local, { agentletId: 'office', displayName: 'Office PC' }];
+    folderPickerAgentletId = local.agentletId;
+    const onReconnect = vi.fn();
+    await act(async () =>
+      root.render(<ConnectedDevicesSetting onReconnect={onReconnect} />),
+    );
+    const rows = container.querySelectorAll('[data-device-id]');
+    expect(rows[0].getAttribute('data-device-id')).toBe('this-device');
+    expect(rows[0].textContent).toContain('settings.localAgentThisDevice');
+    expect(rows[0].querySelector('[role="status"]')?.textContent).toBe(
+      'settings.localAgentDisabled',
+    );
+    // The desktop supervisor restarts its own device; only other devices
+    // offer the manual Reconnect steps.
+    expect((await openDeviceMenu(rows[0]))?.textContent).not.toContain(
+      'settings.localAgentReconnect',
+    );
+    await act(async () =>
+      rows[0]
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="settings.deviceActions"]',
+        )
+        ?.click(),
+    );
+    expect((await openDeviceMenu(rows[1]))?.textContent).toContain(
+      'settings.localAgentReconnect',
+    );
   });
 
   it('retains the connected state when native disconnect confirmation is cancelled', async () => {

@@ -2,7 +2,13 @@
 // Licensed under the MIT license.
 
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ApiError } from '@/api/_client';
@@ -30,10 +36,11 @@ import { useDetectedClis } from './useDetectedClis';
 import { AgentConnectionSettings } from '../sections/ExternalAgentRuntimeSettings';
 
 import type { AgentIconValue } from '@/components/Common/AgentIcon';
-import type { AgentProfileView } from '@huabu/shared';
+import type { AgentProfileView, AgentletDevice } from '@huabu/shared';
 
 type EditorState =
-  | { kind: 'connect-device' }
+  /** With `device`, reconnecting that offline device rather than adding one. */
+  | { kind: 'connect-device'; device?: AgentletDevice }
   | { kind: 'create'; agentletId: string }
   | { kind: 'edit-command'; profile: AgentProfileView };
 
@@ -152,7 +159,9 @@ export function ExternalAgentsSettings({
 
   const editorTitle = editor
     ? editor.kind === 'connect-device'
-      ? t('settings.addDevice')
+      ? editor.device
+        ? t('settings.reconnectDevice', { device: editor.device.displayName })
+        : t('settings.addDevice')
       : editor.kind === 'create'
         ? t('settings.newAgentProfile')
         : t('settings.editAgentProfile', { name: editor.profile.alias })
@@ -193,14 +202,17 @@ export function ExternalAgentsSettings({
     );
   }, [editor]);
 
-  const restoreTriggerFocus = useCallback(
-    (triggerKey: string) => (element: HTMLButtonElement | null) => {
-      if (!element || returnTargetRef.current !== triggerKey) return;
-      element.focus();
-      returnTargetRef.current = null;
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    const triggerKey = returnTargetRef.current;
+    if (editor || !triggerKey) return;
+    // Consume the request on the return commit even if the trigger is gone.
+    returnTargetRef.current = null;
+    activeViewRef.current
+      ?.querySelector<HTMLButtonElement>(
+        `[data-editor-trigger="${CSS.escape(triggerKey)}"]`,
+      )
+      ?.focus();
+  }, [editor]);
 
   const {
     detectedClis,
@@ -300,7 +312,6 @@ export function ExternalAgentsSettings({
                 name: profile.alias,
               })}
               className="focus-visible:outline-info enabled:hover:text-fg-default focus-visible:text-fg-default focus-visible:outline-2"
-              ref={restoreTriggerFocus(`command:${profile.id}`)}
               data-editor-trigger={`command:${profile.id}`}
               onClick={() =>
                 openEditor(
@@ -377,7 +388,7 @@ export function ExternalAgentsSettings({
           <div key="editor" ref={activeViewRef}>
             {editor.kind === 'connect-device' ? (
               <SettingSection>
-                <AgentConnectionSettings />
+                <AgentConnectionSettings device={editor.device} />
               </SettingSection>
             ) : (
               <>
@@ -424,8 +435,11 @@ export function ExternalAgentsSettings({
                       `create:${agentletId}`,
                     )
                   }
-                  addRef={(agentletId) =>
-                    restoreTriggerFocus(`create:${agentletId}`)
+                  onReconnect={(device) =>
+                    openEditor(
+                      { kind: 'connect-device', device },
+                      `reconnect:${device.agentletId}`,
+                    )
                   }
                 />
               </>
@@ -433,7 +447,6 @@ export function ExternalAgentsSettings({
             <Button
               variant="outline"
               size="field"
-              ref={restoreTriggerFocus('connect-device')}
               data-editor-trigger="connect-device"
               onClick={() =>
                 openEditor({ kind: 'connect-device' }, 'connect-device')

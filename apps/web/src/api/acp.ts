@@ -203,12 +203,13 @@ export async function updateExternalAgentRuntimeConfig(
 export async function createAgentletConnectionCommand(
   shell: ConnectionShell,
   format: ConnectionCopyFormat,
+  agentletId?: string,
 ): Promise<AgentletConnectionCommandResponse> {
   return apiFetch<AgentletConnectionCommandResponse>(
     routes.acpConnectionCommand,
     {
       method: 'POST',
-      json: { origin: window.location.origin, shell, format },
+      json: { origin: window.location.origin, shell, format, agentletId },
       fallbackMessage: 'Failed to create the Agentlet connection command',
     },
   );
