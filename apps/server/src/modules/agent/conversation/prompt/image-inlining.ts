@@ -135,8 +135,12 @@ export async function resolveImageUrl(
   } = {},
 ): Promise<ResolvedImage> {
   const maxBytes = options.maxBytes ?? MAX_INLINE_IMAGE_BYTES;
-  // Bytes are read up to this, so an image over `maxBytes` can be shrunk.
-  const readLimit = Math.max(maxBytes, MAX_DOWNSCALE_SOURCE_BYTES);
+  // Bytes are read up to this, so an image over `maxBytes` can be shrunk, but
+  // only a type that can be shrunk is worth reading further for.
+  const readLimitFor = (mimeType: string) =>
+    mimeType === 'image/png' || mimeType === 'image/jpeg'
+      ? Math.max(maxBytes, MAX_DOWNSCALE_SOURCE_BYTES)
+      : maxBytes;
   // Canvas-scoped artifacts + already-baked data: URLs go through the
   // shared helper. It returns the input unchanged for unrelated URLs
   // (external http(s), bare paths, etc.).
@@ -164,7 +168,7 @@ export async function resolveImageUrl(
     // multi-MB canvas artifact would otherwise sail through and tip
     // the request over the upstream LLM's body limit.
     const sizeBytes = base64DecodedByteLength(parsed.data);
-    if (sizeBytes > readLimit) {
+    if (sizeBytes > readLimitFor(parsed.mimeType)) {
       return {
         kind: 'skipped',
         reason: 'too_large',
@@ -200,6 +204,7 @@ export async function resolveImageUrl(
       // present, and stream-read otherwise so we can stop reading the
       // moment the cap is exceeded — without this, `arrayBuffer()`
       // happily buffers the whole response regardless of size.
+      const readLimit = readLimitFor(contentType.split(';')[0].trim());
       const declaredSize = Number(res.headers.get('content-length') ?? '');
       if (Number.isFinite(declaredSize) && declaredSize > readLimit) {
         return {

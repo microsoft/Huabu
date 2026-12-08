@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const fetchImage = vi.hoisted(() => vi.fn());
+vi.mock('../../../security/outbound.js', () => ({ outboundFetch: fetchImage }));
 
 import {
   MAX_DOWNSCALE_SOURCE_BYTES,
@@ -136,5 +139,60 @@ describe('resolveImageUrl above the inline cap', () => {
     });
     expect(resolved).toMatchObject({ kind: 'inline', mimeType: 'image/jpeg' });
     expect(resolved).not.toHaveProperty('downscaledFrom');
+  });
+});
+
+describe('resolveImageUrl reading from a URL', () => {
+  it('does not read past the inline cap for a type it cannot shrink', async () => {
+    let read = false;
+    fetchImage.mockResolvedValue(
+      new Response(
+        // No read-ahead, so `pull` runs only when the body is actually read.
+        new ReadableStream(
+          {
+            pull(controller) {
+              read = true;
+              controller.close();
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        {
+          headers: {
+            'content-type': 'image/gif',
+            'content-length': String(10 * 1024 * 1024),
+          },
+        },
+      ),
+    );
+
+    const resolved = await resolveImageUrl('https://example.com/big.gif', null);
+
+    expect(resolved).toMatchObject({
+      kind: 'skipped',
+      reason: 'too_large',
+      sizeBytes: 10 * 1024 * 1024,
+    });
+    expect(read).toBe(false);
+  });
+
+  it('still reads a PNG or JPEG past the cap, to shrink it', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    fetchImage.mockResolvedValue(
+      new Response(new Uint8Array(photo), {
+        headers: {
+          'content-type': 'image/jpeg',
+          'content-length': String(photo.length),
+        },
+      }),
+    );
+
+    const resolved = await resolveImageUrl('https://example.com/big.jpg', null);
+
+    expect(resolved).toMatchObject({
+      kind: 'inline',
+      mimeType: 'image/jpeg',
+      downscaledFrom: { width: 2400, height: 1800 },
+    });
   });
 });

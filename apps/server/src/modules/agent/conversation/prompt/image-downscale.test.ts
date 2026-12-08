@@ -1,7 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { describe, expect, it } from 'vitest';
+import { Resvg } from '@resvg/resvg-wasm';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   applyOrientation,
@@ -15,6 +16,7 @@ import {
   noiseJpeg,
   paddedPng,
   pngClaimingSize,
+  pngWithCorruptPixels,
   redBlueJpeg,
   withExifOrientation,
 } from '../../../../test-support/images.js';
@@ -96,6 +98,42 @@ describe('downscaleForVision', () => {
       FOUR_MB,
     );
     expect(second).toBe(first);
+  });
+});
+
+describe('downscaleForVision and the renderer', () => {
+  it('frees the renderer and its result, whose WebAssembly memory nothing else releases', async () => {
+    const realRender = Resvg.prototype.render;
+    const renders = vi.spyOn(Resvg.prototype, 'render');
+    const freedImages: unknown[] = [];
+    renders.mockImplementation(function (this: InstanceType<typeof Resvg>) {
+      const image = realRender.call(this);
+      const free = image.free.bind(image);
+      image.free = () => {
+        freedImages.push(image);
+        free();
+      };
+      return image;
+    });
+    const freedRenderers = vi.spyOn(Resvg.prototype, 'free');
+    try {
+      // Dimensions no other test uses, so it is not answered from the cache.
+      await downscaleForVision(noiseJpeg(811, 607), 'image/jpeg', FOUR_MB);
+      expect(renders.mock.calls.length).toBeGreaterThan(0);
+      expect(freedRenderers).toHaveBeenCalledTimes(renders.mock.calls.length);
+      expect(freedImages).toHaveLength(renders.mock.calls.length);
+    } finally {
+      renders.mockRestore();
+      freedRenderers.mockRestore();
+    }
+  });
+
+  it('does not pass off a blank picture for an image it could not decode', async () => {
+    // The header is right, so its size reads fine, but the renderer skips a
+    // decode that fails without an error and draws nothing.
+    expect(
+      await downscaleForVision(pngWithCorruptPixels(), 'image/png', FOUR_MB),
+    ).toBeNull();
   });
 });
 

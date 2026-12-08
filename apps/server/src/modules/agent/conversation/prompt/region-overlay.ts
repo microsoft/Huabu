@@ -149,8 +149,19 @@ export async function renderRegionOverlay(
       `<image x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" href="${href}"/>` +
       shapes +
       `</svg>`;
+    // Free the renderer and its result: their WebAssembly memory is not
+    // released otherwise.
     const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: width } });
-    return Buffer.from(resvg.render().asPng());
+    try {
+      const rendered = resvg.render();
+      try {
+        return Buffer.from(rendered.asPng());
+      } finally {
+        rendered.free();
+      }
+    } finally {
+      resvg.free();
+    }
   } catch {
     return null;
   }

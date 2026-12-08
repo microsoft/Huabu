@@ -101,3 +101,11 @@ export function jpegPixel(
 
 export const dataUrl = (bytes: Buffer, mimeType: string): string =>
   `data:${mimeType};base64,${bytes.toString('base64')}`;
+
+/** The 64x48 PNG with its pixel data damaged, so the header is right but it cannot be decoded. */
+export function pngWithCorruptPixels(): Buffer {
+  const original = Buffer.from(PNG_64X48_BASE64, 'base64');
+  // The signature and the header chunk take 33 bytes; the next chunk is the pixel data.
+  original.fill(0xff, 41, 61);
+  return original;
+}

@@ -3,7 +3,8 @@
 
 import { crc32 } from 'node:zlib';
 
-import { describe, expect, it } from 'vitest';
+import { Resvg } from '@resvg/resvg-wasm';
+import { describe, expect, it, vi } from 'vitest';
 
 import { regionOverlayParts, renderRegionOverlay } from './region-overlay.js';
 
@@ -80,6 +81,18 @@ describe('renderRegionOverlay', () => {
     expect(out?.subarray(1, 4).toString()).toBe('PNG');
     expect(out?.readUInt32BE(16)).toBe(64);
     expect(out?.readUInt32BE(20)).toBe(48);
+  });
+
+  it('frees the renderer, whose WebAssembly memory nothing else releases', async () => {
+    const freed = vi.spyOn(Resvg.prototype, 'free');
+    try {
+      await renderRegionOverlay(png(PNG_64X48), 'image/png', [
+        { number: 1, region: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 } },
+      ]);
+      expect(freed).toHaveBeenCalledTimes(1);
+    } finally {
+      freed.mockRestore();
+    }
   });
 
   it('declines an image whose size it cannot read', async () => {

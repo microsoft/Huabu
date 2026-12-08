@@ -171,6 +171,14 @@ export function applyOrientation(
   };
 }
 
+/** True when no pixel has any opacity, as when the renderer could not decode the image. */
+function isBlank(pixels: Uint8Array): boolean {
+  for (let at = 3; at < pixels.length; at += 4) {
+    if (pixels[at] !== 0) return false;
+  }
+  return true;
+}
+
 /** Drops the transparency of premultiplied RGBA pixels by laying them on white. */
 function flattenOnWhite(pixels: Buffer): Buffer {
   const out = Buffer.from(pixels);
@@ -211,25 +219,41 @@ async function reduce(
     const svg =
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
       `<image x="0" y="0" width="${width}" height="${height}" preserveAspectRatio="none" href="${href}"/></svg>`;
-    const rendered = new Resvg(svg, {
-      fitTo: { mode: 'width', value: width },
-    }).render();
-    if (mimeType === 'image/png') {
-      const png = Buffer.from(rendered.asPng());
-      if (png.length <= Math.min(PNG_KEEP_BYTES, maxBytes)) {
-        return {
-          data: png,
-          mimeType: 'image/png',
-          width: rendered.width,
-          height: rendered.height,
-          from: displayed,
-        };
+    let pixels: Buffer;
+    let pixelsWidth: number;
+    let pixelsHeight: number;
+    // The renderer and its result hold WebAssembly memory that nothing frees by
+    // itself, and a leak here is the size of the image every time.
+    const resvg = new Resvg(svg, { fitTo: { mode: 'width', value: width } });
+    let rendered: ReturnType<InstanceType<typeof Resvg>['render']> | undefined;
+    try {
+      rendered = resvg.render();
+      // A decode that fails inside the renderer is skipped without an error and
+      // leaves the picture blank, which must not pass for the image.
+      if (isBlank(rendered.pixels)) return null;
+      if (mimeType === 'image/png') {
+        const png = Buffer.from(rendered.asPng());
+        if (png.length <= Math.min(PNG_KEEP_BYTES, maxBytes)) {
+          return {
+            data: png,
+            mimeType: 'image/png',
+            width: rendered.width,
+            height: rendered.height,
+            from: displayed,
+          };
+        }
       }
+      pixels = flattenOnWhite(Buffer.from(rendered.pixels));
+      pixelsWidth = rendered.width;
+      pixelsHeight = rendered.height;
+    } finally {
+      rendered?.free();
+      resvg.free();
     }
     const upright = applyOrientation(
-      flattenOnWhite(Buffer.from(rendered.pixels)),
-      rendered.width,
-      rendered.height,
+      pixels,
+      pixelsWidth,
+      pixelsHeight,
       orientation,
     );
     for (const quality of JPEG_QUALITIES) {
