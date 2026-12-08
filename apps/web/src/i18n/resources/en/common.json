@@ -1429,7 +1429,7 @@
     "stopFailed": "Couldn't stop the run; it is still going.",
     "sendMessage": "Send Message",
     "addToQueue": "Add to queue",
-    "addToQueueHint": "Add to queue (Enter) · Steer now (⌘/Ctrl+Enter)",
+    "addToQueueHint": "Add to queue (Enter)\nSteer now (⌘/Ctrl+Enter)",
     "steerQueuedTurn": "Send now, interrupting the current turn",
     "steerQueuedLabel": "Send now",
     "steerNow": "Steer now",
