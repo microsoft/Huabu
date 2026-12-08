@@ -193,7 +193,9 @@ const SortableRow = React.memo(
         aria-expanded={isCollapsible ? !isCollapsed : undefined}
         tabIndex={tabIndex}
         data-layer-id={item.id}
-        editable={true}
+        // A Space shortcut's name is its target Space's title, not a node
+        // label, so renaming the row here would write a label nothing reads.
+        editable={item.node.type !== 'spacePreview'}
         onRename={(newName) => onRename(item.id, newName)}
         onToggleCollapse={() => onToggleCollapse(item.id)}
         onToggleLock={() => onToggleLock(item.id)}

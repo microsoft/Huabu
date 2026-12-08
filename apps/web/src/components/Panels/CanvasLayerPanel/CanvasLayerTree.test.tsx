@@ -552,6 +552,27 @@ describe('CanvasLayerTree activation', () => {
       tone: 'warning',
     });
   });
+
+  it('renames an ordinary row inline but not a Space shortcut row', async () => {
+    await renderTree([
+      item('note-1', 'note'),
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+    const doubleClick = (id: string) =>
+      act(() => {
+        row(id).dispatchEvent(
+          new MouseEvent('dblclick', { bubbles: true, cancelable: true }),
+        );
+      });
+
+    doubleClick('space-1');
+    expect(container.querySelector('input')).toBeNull();
+
+    doubleClick('note-1');
+    expect(container.querySelector('input')).not.toBeNull();
+  });
 });
 
 describe('CanvasLayerTree collision input', () => {
