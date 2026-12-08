@@ -256,7 +256,7 @@ describe('InkAgentDestinationPicker', () => {
     expect(row('Second review').classList.contains('bg-info-bg')).toBe(false);
   });
 
-  it('names external Agents without the device they run on and keeps the full alias in a tooltip', async () => {
+  it('names external Agents by their full alias, parentheses included', async () => {
     const alias = 'Codex (192.168.0.106: darwin arm64)';
     await render({
       binding: null,
@@ -264,8 +264,7 @@ describe('InkAgentDestinationPicker', () => {
       profiles: [{ ...required(profiles[0]), alias }],
     });
     await openMenu();
-    expect(newConversationRow('Codex').textContent).toBe('Codex');
-    expect(menu()?.textContent).not.toContain('192.168.0.106');
+    expect(newConversationRow(alias).textContent).toBe(alias);
   });
 
   it('shows unresolved conversation choice without implying a new conversation', async () => {

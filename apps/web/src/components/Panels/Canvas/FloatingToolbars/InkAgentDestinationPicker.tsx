@@ -18,7 +18,6 @@ import {
   AGENT_MENU_ROW_CLASS,
   AGENT_MENU_SURFACE_CLASS,
   AgentMenuOptions,
-  shortAgentAlias,
   type AgentChoice,
 } from '@/components/Panels/ChatPanel/agentMenu';
 import { resolveQuestionAgentPresentation } from '@/utils/questionAgentPresentation';
@@ -305,7 +304,7 @@ export function InkAgentDestinationPicker({
                   trailing={
                     <>
                       <span className="text-fg-muted ml-2 max-w-[40%] shrink-0 truncate text-xs">
-                        {shortAgentAlias(fullName)}
+                        {fullName}
                       </span>
                       {isSelected && (
                         <span className={MENU_CHECK_CLASS}>
@@ -350,7 +349,6 @@ export function InkAgentDestinationPicker({
                 currentMode={mode}
                 profiles={profiles}
                 builtInModes={builtInModes}
-                compactAliases
                 busy={disabled}
                 onSelect={(choice) => {
                   if (disabled) return;
