@@ -11,7 +11,6 @@ import {
   DropdownMenu,
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
-import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import {
   useNodeAgentSources,
   type NodeAgentSourceView,
@@ -91,7 +90,6 @@ export const NodeAgentSources = memo(function NodeAgentSources({
 
   return (
     <>
-      <FloatingToolbar.Divider />
       {/* The number sits on the avatar's corner as a badge of its own. */}
       <span className="relative inline-flex">
         <Button

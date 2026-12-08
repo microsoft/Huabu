@@ -128,7 +128,7 @@ function QuoteLine({
         content={
           origin ? (
             <>
-              <span className="text-fg-muted mb-1 block text-xs">{origin}</span>
+              <span className="mb-1 block">{origin}</span>
               {image ? null : quote}
             </>
           ) : (

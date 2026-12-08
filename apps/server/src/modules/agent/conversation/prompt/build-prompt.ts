@@ -41,6 +41,7 @@ import {
   quotedCommentVisuals,
   renderQuotedComments,
 } from './quoted-comments.js';
+import { regionOverlayParts } from './region-overlay.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { renderSelectedNodesSection } from './selected-nodes.js';
 import { renderSketchRasterHint } from './sketch-hint.js';
@@ -360,6 +361,7 @@ export async function renderTurn(
     // Image comments point at pixels; their visuals follow the block that
     // names them.
     parts.push(
+      ...(await regionOverlayParts(env.user.quotedComments, canvasId)),
       ...(await buildAttachmentParts(
         quotedCommentVisuals(env.user.quotedComments),
         canvasId,

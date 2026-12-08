@@ -248,7 +248,7 @@ export function bundledResvgWasmPath(
   );
 }
 
-async function ensureResvgReady(): Promise<void> {
+export async function ensureResvgReady(): Promise<void> {
   if (wasmInitPromise) return wasmInitPromise;
   wasmInitPromise = (async () => {
     // Try dev path first (resolves through node_modules), fall back to
@@ -782,7 +782,7 @@ function readJpegDimensions(
   return null;
 }
 
-function readImageDimensions(
+export function readImageDimensions(
   buf: Buffer,
   mimeType: string,
 ): { width: number; height: number } | null {

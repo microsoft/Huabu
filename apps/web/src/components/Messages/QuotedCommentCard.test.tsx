@@ -205,6 +205,15 @@ it('shows only the selected content and the comment, and opens the source from t
     expect(card?.classList.contains('rounded-xl')).toBe(true);
     expect(card?.classList.contains('bg-bg-default')).toBe(true);
     expect(card?.querySelector('.w-0\\.5')).toBeNull();
+    // The node's name is in the tooltip and takes the tooltip's own text colour
+    // like every other tooltip, not a colour of its own.
+    await act(async () => line?.focus());
+    const tooltip = document.body.querySelector('[role="tooltip"]');
+    const origin = [...(tooltip?.querySelectorAll('span') ?? [])].find(
+      (span) => span.textContent === 'Landing plan',
+    );
+    expect(origin).toBeDefined();
+    expect(origin?.className).not.toMatch(/text-fg|opacity|text-info/);
   } finally {
     act(() => root.unmount());
     router.dispose();

@@ -22,6 +22,7 @@ import {
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
+import { resolveSpaceTitle } from '@/utils/spaceHierarchy';
 
 import {
   cancelMoveConfirmation,
@@ -210,9 +211,9 @@ function resolveDestinationLabel(
   destination: MoveSelectionBody['destination'],
 ): string {
   if (destination.kind === 'new') return destination.title;
-  return (
-    useWorkspaceStore.getState().spaceTitles[destination.canvasId] ||
-    i18n.t('moveSelection.untitledSpace')
+  return resolveSpaceTitle(
+    useWorkspaceStore.getState().spaceTitles[destination.canvasId],
+    i18n.t('spacePreview.untitledSpace'),
   );
 }
 

@@ -40,11 +40,20 @@ import type { AgentMode, QuotedComment } from '@huabu/shared';
 
 import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
 
+/** Bounds of the live text selection, or undefined when nothing is selected. */
+function liveSelectionRect(): DOMRect | undefined {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return undefined;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0 ? rect : undefined;
+}
+
 export function SelectionCommentAction({
   canvasId,
   threadId,
   capture,
   highlightRoot,
+  selectionRect,
   onDismiss,
   onEditingChange,
 }: {
@@ -53,6 +62,8 @@ export function SelectionCommentAction({
   capture: () => Omit<QuotedComment, 'comment'> | null;
   /** The part of the page the passage lives in; found from the selection if absent. */
   highlightRoot?: Element | null;
+  /** Bounds of the selected passage; defaults to the live DOM selection. */
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
@@ -64,6 +75,7 @@ export function SelectionCommentAction({
     /** The selected passage, so it stays marked while the form is open. */
     range?: Range;
     root?: Element | null;
+    rect?: DOMRect;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -80,6 +92,7 @@ export function SelectionCommentAction({
         position: snapshot.position,
         domRange: snapshot.range,
         highlightRoot: snapshot.root,
+        selectionRect: snapshot.rect,
       },
       onDismiss: dismiss,
     };
@@ -133,6 +146,7 @@ export function SelectionCommentAction({
         position={snapshot.position}
         range={snapshot.range}
         rangeRoot={snapshot.root}
+        selectionRect={snapshot.rect}
         onDismiss={dismiss}
       />
     );
@@ -150,7 +164,8 @@ export function SelectionCommentAction({
           toast(t('messages.commentSelectionUnavailable'), { tone: 'warning' });
           return;
         }
-        const rect = event.currentTarget.getBoundingClientRect();
+        const passage = selectionRect ?? liveSelectionRect();
+        const rect = passage ?? event.currentTarget.getBoundingClientRect();
         staged.current = false;
         // Taken now: focus moving into the form clears the page's selection.
         const selection = event.currentTarget.ownerDocument.getSelection();
@@ -162,6 +177,7 @@ export function SelectionCommentAction({
         setSnapshot({
           quote,
           position: { x: rect.left, y: rect.bottom },
+          rect: passage,
           range,
           root:
             highlightRoot ??
@@ -188,6 +204,7 @@ export function DocumentCommentEditor({
   canvasId,
   quote,
   position,
+  selectionRect,
   onDismiss,
   prepareQuote,
   range,
@@ -199,6 +216,7 @@ export function DocumentCommentEditor({
   /** The selected passage, kept marked while the form is open. */
   range?: Range;
   rangeRoot?: Element | null;
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   /**
    * Finishes evidence that is costly to produce, such as uploaded visuals,
@@ -433,6 +451,7 @@ export function DocumentCommentEditor({
         position,
         domRange: range,
         highlightRoot: rangeRoot,
+        selectionRect,
       }}
       onDismiss={onDismiss}
       onAdd={stage}
@@ -444,11 +463,6 @@ export function DocumentCommentEditor({
         (!target.destination && !newChoice)
       }
     >
-      {quote.source?.kind === 'file-reference' ? (
-        <p className="text-fg-muted text-xs break-all">
-          {t('messages.commentCapturedFile')} · {quote.source.path}
-        </p>
-      ) : null}
       {target.temporary ? (
         <p role="status" className="text-fg-muted text-xs">
           {t('messages.commentTemporaryDestination')}
@@ -471,12 +485,13 @@ export function DocumentCommentEditor({
         // The picker sits under the comment field, so its tooltip goes below
         // rather than over what is being typed.
         tooltipPlacement="bottom"
-        // The menu is as wide as the input box and starts at its left edge,
-        // just below the panel: the trigger sits 9px inside the box's left and
-        // bottom edges, and the panel is 8px beyond the box.
+        // The menu is as wide as the panel and starts at its left edge, just
+        // below it: the trigger sits 5px inside the panel's left edge (4px
+        // plus the border) and 12px above its bottom edge, and the menu keeps
+        // 8px from the panel.
         menuAlign="bottom-left"
-        menuOffset={{ x: -9, y: 23 }}
-        menuClassName="w-[302px] max-w-[calc(100vw-24px)]"
+        menuOffset={{ x: -13, y: 21 }}
+        menuClassName="w-80 max-w-[calc(100vw-24px)]"
         unavailableReason={
           issue || unavailable || error
             ? {

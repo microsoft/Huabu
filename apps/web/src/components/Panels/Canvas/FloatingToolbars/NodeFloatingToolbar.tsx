@@ -560,10 +560,36 @@ export const NodeFloatingToolbar = memo(
         {/* ── Group 4: Actions ── */}
         {actions}
 
-        {/* ── Group 5: The conversations whose Agents made or changed it ── */}
+        {/* ── Group 5: One divider, then what hands the node to an Agent or
+            to a menu: the conversations whose Agents made or changed it, and
+            the annotate control, then More ── */}
+        <FloatingToolbar.Divider />
         <NodeAgentSources nodeId={id} sources={data.agentSources} />
 
-        <FloatingToolbar.Divider />
+        {/* An Image or a Note can be annotated: point at part of it and
+            comment to an Agent. Annotate is a mouse tool. */}
+        {(type === 'image' || type === 'note') && !offsetIsNotMouse && (
+          <Button
+            variant="ghost"
+            iconOnly
+            className={
+              annotating
+                ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
+                : 'bg-agent-tint'
+            }
+            title={`${t('toolbar.tools.annotate')} (${formatShortcutById('tool.annotate')})`}
+            aria-label={t('toolbar.tools.annotate')}
+            aria-pressed={annotating}
+            onClick={() =>
+              useToolStore
+                .getState()
+                .chooseCanvasTool(annotating ? 'select' : 'annotate', false)
+            }
+          >
+            <SquareDashedMousePointer />
+          </Button>
+        )}
+
         <DropdownMenu
           floating
           open={moreOpen}
@@ -661,33 +687,6 @@ export const NodeFloatingToolbar = memo(
             </DropdownMenuItem>
           </div>
         </DropdownMenu>
-
-        {/* An Image or a Note can be annotated: point at part of it and
-            comment to an Agent. Annotate is a mouse tool. */}
-        {(type === 'image' || type === 'note') && !offsetIsNotMouse && (
-          <>
-            <FloatingToolbar.Divider />
-            <Button
-              variant="ghost"
-              iconOnly
-              className={
-                annotating
-                  ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
-                  : 'bg-agent-tint'
-              }
-              title={`${t('toolbar.tools.annotate')} (${formatShortcutById('tool.annotate')})`}
-              aria-label={t('toolbar.tools.annotate')}
-              aria-pressed={annotating}
-              onClick={() =>
-                useToolStore
-                  .getState()
-                  .chooseCanvasTool(annotating ? 'select' : 'annotate', false)
-              }
-            >
-              <SquareDashedMousePointer />
-            </Button>
-          </>
-        )}
       </CanvasFloatingPopover>
     );
   },

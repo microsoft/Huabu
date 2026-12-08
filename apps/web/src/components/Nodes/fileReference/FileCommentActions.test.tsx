@@ -302,8 +302,8 @@ it('keeps an opened snapshot frozen across refresh/error and stages without navi
   await render();
   const workspace = usePreviewWorkspaceStore.getState().workspace;
   await act(async () => button('Comment').click());
-  expect(document.body.textContent).toContain(file.path);
-  expect(document.body.textContent).toContain('Captured file snapshot');
+  // The form is over the file's own view, so it does not name the file.
+  expect(document.body.textContent).not.toContain('Captured file snapshot');
   const input = document.querySelector<HTMLTextAreaElement>(
     'textarea[aria-label="Comment"]',
   );

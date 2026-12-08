@@ -459,9 +459,10 @@ for (const mode of ['mouse', 'touch'] as const) {
     const comment = page.getByRole('button', { name: 'Comment', exact: true });
     if (mode === 'touch') await comment.tap();
     else await comment.click();
+    // The form is over the file's own view, so it does not name the file.
     await expect(
       page.getByText('Captured file snapshot', { exact: false }),
-    ).toContainText('/canonical/source.tex');
+    ).toHaveCount(0);
     await page
       .getByRole('textbox', { name: 'Comment', exact: true })
       .fill('Explain the file');
