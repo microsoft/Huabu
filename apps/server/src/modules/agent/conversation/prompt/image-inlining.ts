@@ -16,6 +16,7 @@
  * attachment renderer only cares whether it got bytes back.
  */
 
+import { downscaleForVision } from './image-downscale.js';
 import { isVisionImageMime } from '../../../../utils/mime.js';
 import { resolveArtifactImageUrl } from '../../../artifact/utils.js';
 import { outboundFetch } from '../../../security/outbound.js';
@@ -34,6 +35,13 @@ import { outboundFetch } from '../../../security/outbound.js';
  * without tripping `413 Request Entity Too Large` from the provider.
  */
 export const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Largest image read in order to shrink it. An image above the inline cap is
+ * reduced to fit rather than left out, which needs its bytes; beyond this it is
+ * left out without reading them all, so a huge file cannot exhaust the heap.
+ */
+export const MAX_DOWNSCALE_SOURCE_BYTES = 20 * 1024 * 1024;
 
 /** Decoded byte size of a base64 string (no allocation). */
 function base64DecodedByteLength(b64: string): number {
@@ -58,7 +66,13 @@ function base64DecodedByteLength(b64: string): number {
  *   version or to inspect the node directly.
  */
 export type ResolvedImage =
-  | { kind: 'inline'; data: string; mimeType: string }
+  | {
+      kind: 'inline';
+      data: string;
+      mimeType: string;
+      /** Set when the image was shrunk to fit: what it was. */
+      downscaledFrom?: { width: number; height: number; sizeBytes: number };
+    }
   | {
       kind: 'skipped';
       reason: 'too_large' | 'not_image' | 'fetch_failed' | 'unsupported_type';
@@ -70,6 +84,32 @@ function parseDataUrl(url: string): { mimeType: string; data: string } | null {
   const match = /^data:([^;]+);base64,(.+)$/.exec(url);
   if (!match) return null;
   return { mimeType: match[1], data: match[2] };
+}
+
+/**
+ * The image as it is when it fits in `maxBytes`, shrunk to fit when it does not,
+ * and skipped as too large only when it cannot be shrunk.
+ */
+async function fit(
+  data: string,
+  mimeType: string,
+  sizeBytes: number,
+  maxBytes: number,
+): Promise<ResolvedImage> {
+  if (sizeBytes <= maxBytes) return { kind: 'inline', data, mimeType };
+  const reduced = await downscaleForVision(
+    Buffer.from(data, 'base64'),
+    mimeType,
+    maxBytes,
+  );
+  if (!reduced)
+    return { kind: 'skipped', reason: 'too_large', sizeBytes, mimeType };
+  return {
+    kind: 'inline',
+    data: reduced.data.toString('base64'),
+    mimeType: reduced.mimeType,
+    downscaledFrom: { ...reduced.from, sizeBytes },
+  };
 }
 
 export async function resolveImageUrl(
@@ -84,6 +124,8 @@ export async function resolveImageUrl(
   } = {},
 ): Promise<ResolvedImage> {
   const maxBytes = options.maxBytes ?? MAX_INLINE_IMAGE_BYTES;
+  // Bytes are read up to this, so an image over `maxBytes` can be shrunk.
+  const readLimit = Math.max(maxBytes, MAX_DOWNSCALE_SOURCE_BYTES);
   // Canvas-scoped artifacts + already-baked data: URLs go through the
   // shared helper. It returns the input unchanged for unrelated URLs
   // (external http(s), bare paths, etc.).
@@ -111,7 +153,7 @@ export async function resolveImageUrl(
     // multi-MB canvas artifact would otherwise sail through and tip
     // the request over the upstream LLM's body limit.
     const sizeBytes = base64DecodedByteLength(parsed.data);
-    if (sizeBytes > maxBytes) {
+    if (sizeBytes > readLimit) {
       return {
         kind: 'skipped',
         reason: 'too_large',
@@ -119,7 +161,7 @@ export async function resolveImageUrl(
         mimeType: parsed.mimeType,
       };
     }
-    return { kind: 'inline', data: parsed.data, mimeType: parsed.mimeType };
+    return fit(parsed.data, parsed.mimeType, sizeBytes, maxBytes);
   }
 
   // External image URLs: fetch and inline as base64 so the LLM can see them.
@@ -148,7 +190,7 @@ export async function resolveImageUrl(
       // moment the cap is exceeded — without this, `arrayBuffer()`
       // happily buffers the whole response regardless of size.
       const declaredSize = Number(res.headers.get('content-length') ?? '');
-      if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
+      if (Number.isFinite(declaredSize) && declaredSize > readLimit) {
         return {
           kind: 'skipped',
           reason: 'too_large',
@@ -162,7 +204,7 @@ export async function resolveImageUrl(
         // No streamable body — fall back to the buffered path but still
         // bound the result.
         const buffer = Buffer.from(await res.arrayBuffer());
-        if (buffer.byteLength > maxBytes) {
+        if (buffer.byteLength > readLimit) {
           return {
             kind: 'skipped',
             reason: 'too_large',
@@ -170,11 +212,12 @@ export async function resolveImageUrl(
             mimeType: contentType.split(';')[0],
           };
         }
-        return {
-          kind: 'inline',
-          data: buffer.toString('base64'),
-          mimeType: contentType.split(';')[0],
-        };
+        return fit(
+          buffer.toString('base64'),
+          contentType.split(';')[0],
+          buffer.byteLength,
+          maxBytes,
+        );
       }
 
       const reader = body.getReader();
@@ -185,7 +228,7 @@ export async function resolveImageUrl(
         if (done) break;
         if (!value) continue;
         total += value.byteLength;
-        if (total > maxBytes) {
+        if (total > readLimit) {
           // Release the stream so the underlying connection can close.
           await reader.cancel().catch(() => {});
           return {
@@ -198,11 +241,12 @@ export async function resolveImageUrl(
         chunks.push(value);
       }
       const buffer = Buffer.concat(chunks);
-      return {
-        kind: 'inline',
-        data: buffer.toString('base64'),
-        mimeType: contentType.split(';')[0],
-      };
+      return fit(
+        buffer.toString('base64'),
+        contentType.split(';')[0],
+        buffer.byteLength,
+        maxBytes,
+      );
     } catch {
       return { kind: 'skipped', reason: 'fetch_failed' };
     }

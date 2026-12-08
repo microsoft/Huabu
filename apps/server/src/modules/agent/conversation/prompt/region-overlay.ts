@@ -12,7 +12,12 @@
 import { Resvg } from '@resvg/resvg-wasm';
 
 import { buildAttachmentParts } from './attachments.js';
-import { MAX_INLINE_IMAGE_BYTES, resolveImageUrl } from './image-inlining.js';
+import { MAX_DECODE_PIXELS } from './image-downscale.js';
+import {
+  MAX_DOWNSCALE_SOURCE_BYTES,
+  MAX_INLINE_IMAGE_BYTES,
+  resolveImageUrl,
+} from './image-inlining.js';
 import { escapeXmlAttr } from './node-element.js';
 import {
   commentedImageKey,
@@ -31,13 +36,7 @@ import type { ImageRegion, QuotedComment } from '@huabu/shared';
 
 /** Longest edge of the rendered overlay; larger images are scaled down. */
 const OVERLAY_MAX_EDGE = 1568;
-/**
- * Largest source the overlay is drawn from. It is shrunk before it is sent, so
- * unlike an image sent as it is, its size does not have to fit the inline cap.
- */
-const OVERLAY_SOURCE_MAX_BYTES = 20 * 1024 * 1024;
-/** Drawing decodes the source at full size, however small its file is. */
-const OVERLAY_SOURCE_MAX_PIXELS = 64_000_000;
+
 const OUTLINE_COLOR = '#e5484d';
 
 export interface NumberedRegion {
@@ -114,7 +113,7 @@ export async function renderRegionOverlay(
 ): Promise<Buffer | null> {
   const natural = readImageDimensions(bytes, mimeType);
   if (!natural || regions.length === 0) return null;
-  if (natural.width * natural.height > OVERLAY_SOURCE_MAX_PIXELS) return null;
+  if (natural.width * natural.height > MAX_DECODE_PIXELS) return null;
   try {
     await ensureResvgReady();
     const scale = Math.min(
@@ -194,7 +193,7 @@ export async function regionOverlayParts(
     // An authorization failure on the source Space must abort the turn, as it
     // does for every other turn image, so it is not caught here.
     const resolved = await resolveImageUrl(url, canvasId, {
-      maxBytes: OVERLAY_SOURCE_MAX_BYTES,
+      maxBytes: MAX_DOWNSCALE_SOURCE_BYTES,
     });
     const sourceBytes =
       resolved.kind === 'inline'

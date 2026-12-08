@@ -3,7 +3,16 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { resolveImageUrl, MAX_INLINE_IMAGE_BYTES } from './image-inlining.js';
+import {
+  MAX_DOWNSCALE_SOURCE_BYTES,
+  MAX_INLINE_IMAGE_BYTES,
+  resolveImageUrl,
+} from './image-inlining.js';
+import {
+  dataUrl,
+  noiseJpeg,
+  paddedPng,
+} from '../../../../test-support/images.js';
 
 // 1x1 transparent PNG; the bytes are irrelevant to the media-type gate,
 // they only have to be valid base64.
@@ -75,5 +84,57 @@ describe('resolveImageUrl media-type gate', () => {
       reason: 'too_large',
       mimeType: 'image/png',
     });
+  });
+});
+
+describe('resolveImageUrl above the inline cap', () => {
+  it('shrinks a JPEG that is too big instead of leaving it out', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    expect(photo.length).toBeGreaterThan(MAX_INLINE_IMAGE_BYTES);
+
+    const resolved = await resolveImageUrl(dataUrl(photo, 'image/jpeg'), null);
+
+    expect(resolved).toMatchObject({
+      kind: 'inline',
+      mimeType: 'image/jpeg',
+      downscaledFrom: { width: 2400, height: 1800, sizeBytes: photo.length },
+    });
+    if (resolved.kind === 'inline') {
+      expect(Buffer.from(resolved.data, 'base64').length).toBeLessThanOrEqual(
+        MAX_INLINE_IMAGE_BYTES,
+      );
+    }
+  });
+
+  it('sends an image within the cap exactly as it is', async () => {
+    const resolved = await resolveImageUrl(
+      `data:image/png;base64,${TINY_PNG_B64}`,
+      null,
+    );
+    expect(resolved).toEqual({
+      kind: 'inline',
+      data: TINY_PNG_B64,
+      mimeType: 'image/png',
+    });
+  });
+
+  it('still leaves out an image too big to be worth reading', async () => {
+    const huge = paddedPng(MAX_DOWNSCALE_SOURCE_BYTES + 1024 * 1024);
+    expect(
+      await resolveImageUrl(dataUrl(huge, 'image/png'), null),
+    ).toMatchObject({
+      kind: 'skipped',
+      reason: 'too_large',
+      mimeType: 'image/png',
+    });
+  });
+
+  it('returns a big image untouched to a caller that raised the cap to shrink it itself', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    const resolved = await resolveImageUrl(dataUrl(photo, 'image/jpeg'), null, {
+      maxBytes: MAX_DOWNSCALE_SOURCE_BYTES,
+    });
+    expect(resolved).toMatchObject({ kind: 'inline', mimeType: 'image/jpeg' });
+    expect(resolved).not.toHaveProperty('downscaledFrom');
   });
 });
