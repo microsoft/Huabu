@@ -59,7 +59,8 @@ interface LocalAgentOptions {
   /** Save or clear what restarts the worker when Huabu starts. Clearing it
    * stops automatic reconnection; it never removes the device's enrollment
    * record, which still holds an interrupted renewal's key and operation.
-   * `forget` also stops reconnection and marks an unfinished Disconnect. */
+   * `forget` also stops reconnection and marks an unfinished Disconnect; it
+   * holds no secret and must be saved even while encryption is unavailable. */
   saveCredential(credential: SavedLocalAgent | null): void;
   /**
    * Credential for the next start. Unless `reenroll` is set, a device whose
@@ -69,9 +70,10 @@ interface LocalAgentOptions {
   requestCredential(options: {
     reenroll: boolean;
   }): Promise<LocalAgentCredential>;
-  /** Remove this device's enrollment record and the saved `forget` marker
-   * in one write. Called only after the worker is verified stopped, and must
-   * stop answering its record requests first. */
+  /** Remove this device's enrollment record, what belongs to it and the
+   * saved `forget` marker in one write, needing no encryption. Called only
+   * after the worker is verified stopped, and must stop answering its record
+   * requests first. */
   forgetDevice(): void;
   start(credential: LocalAgentCredential): Promise<LocalAgentChild>;
   forceTerminate(child: LocalAgentChild): void;

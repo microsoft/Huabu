@@ -46,7 +46,15 @@ export interface SafeStorageCodec {
 
 interface EncryptedSecretFile {
   version: 1;
+  /** Secret entries: name to base64 `safeStorage` ciphertext. */
   entries: Record<string, string>;
+  /**
+   * Names of non-secret flags, such as an unfinished Disconnect. Kept in
+   * plaintext so they can be written, together with removing entries, while
+   * operating-system encryption is unavailable. Never holds a secret; absent
+   * when empty.
+   */
+  markers?: string[];
 }
 
 const SECURE_SECRETS_FILENAME = 'secure-secrets.json';
@@ -110,7 +118,15 @@ function readEncryptedFile(path: string): EncryptedSecretFile {
     }
     entries[key] = value;
   }
-  return { version: 1, entries };
+  const markers = parsed.markers;
+  if (markers === undefined) return { version: 1, entries };
+  if (
+    !Array.isArray(markers) ||
+    !markers.every((marker) => typeof marker === 'string')
+  ) {
+    throw new Error(`Malformed secure credential markers: ${path}`);
+  }
+  return { version: 1, entries, markers: markers as string[] };
 }
 
 /** OS-protected, encrypted-at-rest secret store owned by Electron main. */
@@ -165,8 +181,20 @@ export class DesktopSecureSecretStore {
     this.update({ [key]: value });
   }
 
-  /** Replace or remove several entries in one atomic write: all or none. */
-  update(changes: Record<string, string | null>): void {
+  /** Whether the non-secret flag `name` is set. */
+  hasMarker(name: string): boolean {
+    return this.encrypted.markers?.includes(name) ?? false;
+  }
+
+  /**
+   * Replace or remove several entries, and set (`true`) or clear (`false`)
+   * non-secret markers, in one atomic write: all or none. Removing entries
+   * and changing markers needs no encryption.
+   */
+  update(
+    changes: Record<string, string | null>,
+    markers: Record<string, boolean> = {},
+  ): void {
     this.assertLoaded();
     const entries = { ...this.encrypted.entries };
     for (const [key, value] of Object.entries(changes)) {
@@ -180,7 +208,16 @@ export class DesktopSecureSecretStore {
       }
       entries[key] = encrypted.toString('base64');
     }
-    const next: EncryptedSecretFile = { version: 1, entries };
+    const flags = new Set(this.encrypted.markers);
+    for (const [name, set] of Object.entries(markers)) {
+      if (set) flags.add(name);
+      else flags.delete(name);
+    }
+    const next: EncryptedSecretFile = {
+      version: 1,
+      entries,
+      ...(flags.size ? { markers: [...flags] } : {}),
+    };
     writeJsonAtomic(this.path, next);
     this.encrypted = next;
   }

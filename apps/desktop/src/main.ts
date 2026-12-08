@@ -411,6 +411,10 @@ function registerLocalAgent(origin: string): void {
   };
   // The worker's key-bound enrollment record for this Server origin.
   const deviceSlot = `device:${key}`;
+  // Who the current unredeemed first code was issued to (no secret).
+  const issuerSlot = `device-issuer:${key}`;
+  // Non-secret marker of a Disconnect that has not yet removed the record.
+  const forgetMarker = `forget:${key}`;
   // Stops the current worker's access to that record.
   let retireDevicePort: (() => void) | null = null;
   const manager = new LocalAgentManager({
@@ -424,16 +428,10 @@ function registerLocalAgent(origin: string): void {
     },
     readDevice,
     readCredential: () => {
+      if (getSecrets().hasMarker(forgetMarker)) return { kind: 'forget' };
       const stored = getSecrets().get(key);
       if (!stored) return null;
       const value: unknown = JSON.parse(stored);
-      if (
-        value &&
-        typeof value === 'object' &&
-        'kind' in value &&
-        value.kind === 'forget'
-      )
-        return { kind: 'forget' };
       if (
         value &&
         typeof value === 'object' &&
@@ -466,6 +464,13 @@ function registerLocalAgent(origin: string): void {
       return { token: value.token, maxAgents: value.maxAgents };
     },
     saveCredential: (credential) => {
+      // Disconnect's intent needs no encryption: removing what restarts the
+      // worker and setting the plaintext marker is one write that works
+      // while operating-system encryption is unavailable.
+      if (credential?.kind === 'forget') {
+        getSecrets().update({ [key]: null }, { [forgetMarker]: true });
+        return;
+      }
       if (credential) requireEncryption();
       // Only what restarts the worker; the enrollment record is separate.
       getSecrets().set(key, credential ? JSON.stringify(credential) : null);
@@ -473,8 +478,11 @@ function registerLocalAgent(origin: string): void {
     forgetDevice: () => {
       retireDevicePort?.();
       retireDevicePort = null;
-      // The record and the pending-forget marker go in one atomic write.
-      getSecrets().update({ [deviceSlot]: null, [key]: null });
+      // The record, its issuer and the forget marker go in one atomic write.
+      getSecrets().update(
+        { [deviceSlot]: null, [issuerSlot]: null, [key]: null },
+        { [forgetMarker]: false },
+      );
     },
     requestCredential: async ({ reenroll }) => {
       requireEncryption();
@@ -489,26 +497,50 @@ function registerLocalAgent(origin: string): void {
       // worker recovers its saved operation itself.
       const saved = getSecrets().get(deviceSlot);
       if (!reenroll && saved) {
-        // Consent is the signed-in member's: resume only their own record.
-        // A record of another member, or one that cannot be checked, is kept
-        // untouched and nothing starts.
-        if (
-          !(await runtime.desktopRecordBelongsToMember(
-            origin,
-            saved,
-            signedInFetch,
-          ))
-        )
+        // Consent is the signed-in member's: resume only their own record,
+        // or an unfinished first code issued to them. A record of another
+        // member, or one that cannot be checked, is kept untouched and
+        // nothing starts.
+        const decision = await runtime.desktopRecordDecision(
+          origin,
+          saved,
+          getSecrets().get(issuerSlot),
+          signedInFetch,
+        );
+        if (decision === 'resume')
+          return {
+            kind: 'device',
+            maxAgents: await runtime.fetchDesktopAgentLimit(
+              origin,
+              signedInFetch,
+            ),
+          };
+        if (decision === 'refuse')
           throw new Error(
             "This device's saved connection belongs to another account or could not be checked. Sign in with the account that connected this device, then connect again. Nothing was changed.",
           );
-        return {
-          kind: 'device',
-          maxAgents: await runtime.fetchDesktopAgentLimit(
-            origin,
-            signedInFetch,
-          ),
-        };
+        if (decision === 'discard') {
+          // An unfinished first code that no one can still use here: it is
+          // removed only when the person confirms.
+          const parent = mainWindow;
+          if (!parent) throw new Error('The main window is unavailable.');
+          const response = await dialog.showMessageBox(parent, {
+            type: 'warning',
+            title: 'Connect device',
+            message: "Discard this device's unfinished connection?",
+            detail:
+              'It was started by an older Huabu version or its one-time code expired, so it cannot be finished from this account. Discarding it lets you connect this device again.',
+            buttons: ['Cancel', 'Discard and connect'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          if (response.response !== 1)
+            throw new Error(
+              "This device's unfinished connection was kept. Nothing was changed.",
+            );
+          getSecrets().update({ [deviceSlot]: null, [issuerSlot]: null });
+        }
       }
       // A Server that enrolls devices gets a key-bound credential for this
       // device's own ID; any other keeps the reusable credential.
@@ -517,12 +549,16 @@ function registerLocalAgent(origin: string): void {
         (await readDevice()).agentletId,
         signedInFetch,
       );
-      if (enrollment)
+      if (enrollment) {
+        // Before the worker can save this code: who it was issued to, so an
+        // interrupted first enrollment resumes only for them.
+        getSecrets().set(issuerSlot, JSON.stringify(enrollment.issuer));
         return {
           kind: 'device',
           maxAgents: enrollment.maxAgents,
           enrollmentCode: enrollment.code,
         };
+      }
       const [token, maxAgents] = await runtime.fetchDesktopAgentCredential(
         origin,
         signedInFetch,
