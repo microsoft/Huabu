@@ -16,7 +16,8 @@ const INHERITED_LOCK_MARKER = '__dragDisabledByFrameLock';
  * that, so a Space saved with a locked node would keep it pinned in place.
  * Loading drops those fields and restores the default draggability; it does
  * not delete anything stored or persist a migration, and a `draggable: false`
- * that no lock put there is left alone.
+ * that no lock put there is left alone. The `nopan` class goes with any lock
+ * value, `locked: false` included: unlocking could leave it behind.
  */
 export function stripLegacyNodeLocks(nodes: Node[]): Node[] {
   let changed = false;
@@ -37,7 +38,10 @@ export function stripLegacyNodeLocks(nodes: Node[]): Node[] {
     if ((locked === true || marked) && node.draggable === false) {
       delete result.draggable;
     }
-    if (locked === true && node.className) {
+    // The retired unlock could leave `nopan` behind with `locked: false`, so
+    // any lock value counts for the class, though only a node that is
+    // actually locked or marked had `draggable: false` put there by a lock.
+    if (hadLock && node.className) {
       const className = node.className
         .split(' ')
         .filter((name) => name && name !== 'nopan')

@@ -4263,8 +4263,11 @@ const useCanvasStore = create<RFState>()(
       // found". Re-establish parent-before-child here.
       const orderedNodes = normalizeTreeOrder(applied.nodes as NestableNode[]);
 
+      // A node a retired lock once pinned can still arrive here (a reverted
+      // Agent deletion restores it as stored), so forget the lock as the load
+      // does.
       get()._setStateRaw({
-        nodes: orderedNodes as Node[],
+        nodes: stripLegacyNodeLocks(orderedNodes as Node[]),
         edges: applied.edges as Edge[],
       });
       adoptVersion(toVersion);

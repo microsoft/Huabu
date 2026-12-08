@@ -35,6 +35,20 @@ describe('stripLegacyNodeLocks', () => {
     expect(freed.className).toBe('foo');
   });
 
+  it('strips nopan that unlocking left behind with locked: false', () => {
+    const [freed] = stripLegacyNodeLocks([
+      node({
+        id: 'a',
+        className: 'foo nopan',
+        draggable: false,
+        data: { locked: false },
+      }),
+    ]);
+    expect(freed.className).toBe('foo');
+    // Not locked: a draggable: false that something else set stays.
+    expect(freed.draggable).toBe(false);
+  });
+
   it('drops an empty class list rather than leaving an empty string', () => {
     const [freed] = stripLegacyNodeLocks([
       node({ id: 'a', className: 'nopan', data: { locked: true } }),

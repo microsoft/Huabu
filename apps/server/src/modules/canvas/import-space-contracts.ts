@@ -135,6 +135,13 @@ const commandFields = {
   >;
 };
 
+// Commands that no longer exist but can still sit in an exported Space's
+// history (an Agent's refused attempt is recorded too). They are only mapped
+// on import so that the archive imports; live requests still refuse them.
+const retiredCommandFields: Record<string, Record<string, string | null>> = {
+  SET_NODE_LOCKED: { items: 'geometry' },
+};
+
 const actionFields = {
   node_created: { nodes: 'nodes' },
   nodes_deleted: { nodes: 'nodes' },
@@ -187,9 +194,10 @@ export function rewriteImportContract(
     );
   }
   if (context === 'commands' && typeof value.type === 'string') {
-    const shape = Object.entries(commandFields).find(
-      ([type]) => type === value.type,
-    )?.[1];
+    const shape = Object.entries({
+      ...commandFields,
+      ...retiredCommandFields,
+    }).find(([type]) => type === value.type)?.[1];
     if (!shape)
       throw new Error(`Unsupported imported Canvas command: ${value.type}`);
     return fields(value, shape, rewrite);
