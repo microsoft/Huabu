@@ -167,6 +167,92 @@ describe('CanvasTopicsPanel', () => {
     }
   });
 
+  describe('a node row behaves like its Layers row', () => {
+    const tryRename = vi.fn();
+
+    function renderNodeRow() {
+      tryRename.mockReset();
+      tryRename.mockResolvedValue(true);
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'node-n1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Design Spec', content: '# Spec' },
+          },
+        ] as Node[],
+        edges: [],
+        tryRename,
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+      const row = container?.querySelector<HTMLElement>(
+        '[data-testid="topic-node-node-n1"]',
+      );
+      if (!row) throw new Error('Missing node row');
+      return row;
+    }
+    const tabs = () =>
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs);
+
+    it('opens a transient Preview on a click and keeps it on a double-click', () => {
+      const row = renderNodeRow();
+
+      act(() => row.click());
+      expect(tabs()).toHaveLength(1);
+      expect(tabs()[0].transient).toBe(true);
+
+      act(() => {
+        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      });
+      expect(tabs()).toHaveLength(1);
+      expect(tabs()[0].transient).toBeFalsy();
+      // A double-click does not start a rename here either.
+      expect(container?.querySelector('input[name="layer-name"]')).toBeNull();
+    });
+
+    it('renames on F2 through the node label', async () => {
+      const row = renameRow(renderNodeRow());
+      const input = container?.querySelector<HTMLInputElement>(
+        'input[name="layer-name"]',
+      );
+      if (!input) throw new Error('F2 did not open the rename field');
+      expect(row.getAttribute('aria-keyshortcuts')).toBe('F2');
+
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )?.set?.call(input, 'Renamed Spec');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+      });
+      await act(async () => {});
+
+      expect(tryRename).toHaveBeenCalledExactlyOnceWith(
+        'node',
+        'node-n1',
+        'Renamed Spec',
+      );
+    });
+
+    function renameRow(row: HTMLElement) {
+      act(() => {
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        );
+      });
+      return row;
+    }
+  });
+
   it('keeps an unread Topic cluster latched in place while its Preview tab stays active, then re-sorts when switching away', () => {
     const baseNodes: Node[] = [
       // Lower z-order cluster, but unread -> sorts first!

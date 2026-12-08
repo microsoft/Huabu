@@ -24,19 +24,13 @@ import { useTranslation } from 'react-i18next';
 
 import { getMissingFileKind } from '@/components/Nodes/missingFile';
 import { hasNodePreview } from '@/components/Nodes/previews';
-import {
-  renameSpaceTitle,
-  useSpaceRenameAccess,
-} from '@/components/Nodes/spacePreview/spaceRename';
 import { canMoveNodesToParent } from '@/handler/canvasCommand/uiIntent';
 import useCanvasStore from '@/store/canvasStore.ts';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { useExternalImportsStore } from '@/store/externalImportsStore';
 import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
-import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import {
@@ -45,7 +39,9 @@ import {
   type DropIntent,
   type ResolvedDrop,
 } from './dropResolver';
+import { openRowPreview } from './rowPreview';
 import { TreeRowItem } from './TreeRowItem';
+import { useNodeRowRename } from './useNodeRowRename';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
 
@@ -101,16 +97,6 @@ interface LayerDragSession {
   blocked: boolean;
 }
 
-/**
- * Why a Space row rename failed, worded for a row editor that has already
- * closed (the card's messages assume its editor stays open with the draft).
- */
-const SPACE_ROW_RENAME_ERROR_KEY = {
-  conflict: 'layers.spaceRenameConflict',
-  changed: 'layers.spaceRenameChanged',
-  failed: 'layers.spaceRenameFailed',
-} as const;
-
 interface SortableRowProps {
   item: DataSourceTreeItem;
   isDirectlySelected: boolean;
@@ -129,7 +115,7 @@ interface SortableRowProps {
   onSelect: (id: string, event: React.MouseEvent) => void;
   onFocus: (id: string) => void;
   onKeyDown: (id: string, event: React.KeyboardEvent) => void;
-  onRename: (id: string, newName: string) => Promise<boolean>;
+  onPin: (id: string) => void;
   onToggleCollapse: (id: string) => void;
 }
 
@@ -152,39 +138,14 @@ const SortableRow = React.memo(
     onSelect,
     onFocus,
     onKeyDown,
-    onRename,
+    onPin,
     onToggleCollapse,
   }: SortableRowProps) => {
     const { t } = useTranslation();
     const { listeners, setNodeRef } = useSortable({
       id: item.id,
     });
-    const isSpaceRow = item.node.type === 'spacePreview';
-    const spaceTarget =
-      isSpaceRow && typeof item.node.data.targetCanvasId === 'string'
-        ? item.node.data.targetCanvasId
-        : '';
-    const canRenameSpace = useSpaceRenameAccess(
-      spaceTarget,
-      isSpaceRow && spaceTarget !== '',
-    );
-    const handleRowRename = async (newName: string): Promise<boolean> => {
-      if (!isSpaceRow) return onRename(item.id, newName);
-      // `editable` only gates entering edit mode, so a rename opened before
-      // the permission was lost (e.g. the shortcut got locked) is stopped here.
-      if (!canRenameSpace) return false;
-      const result = await renameSpaceTitle(
-        spaceTarget,
-        newName,
-        useWorkspaceStore.getState().spaceTitles[spaceTarget] ?? null,
-      );
-      if (!result.ok) {
-        toast(t(SPACE_ROW_RENAME_ERROR_KEY[result.reason]), {
-          tone: 'warning',
-        });
-      }
-      return result.ok;
-    };
+    const rowRename = useNodeRowRename(item.node);
     const missingFileKind = getMissingFileKind(item.node.data);
     const missingFileLabel =
       missingFileKind === 'sidecar'
@@ -229,10 +190,10 @@ const SortableRow = React.memo(
         aria-expanded={isCollapsible ? !isCollapsed : undefined}
         tabIndex={tabIndex}
         data-layer-id={item.id}
-        // A Space shortcut's name is its target Space's title, so its rename
-        // goes through the shared Space rename, and only for those allowed.
-        editable={isSpaceRow ? canRenameSpace : true}
-        onRename={handleRowRename}
+        // Double-click keeps the Preview open, F2 renames: the same in Topics.
+        onDoubleClick={() => onPin(item.id)}
+        editable={rowRename.editable}
+        onRename={rowRename.rename}
         onToggleCollapse={() => onToggleCollapse(item.id)}
         // DnD plumbing - disabled if dragging is disabled
         forwardedRef={setNodeRef}
@@ -286,7 +247,6 @@ export const CanvasLayerTree = ({
   const nodes = useCanvasStore((state) => state.nodes);
   const selectNodes = useCanvasStore((state) => state.selectNodes);
   const reorderNodes = useCanvasStore((state) => state.reorderNodes);
-  const tryRename = useCanvasStore((state) => state.tryRename);
   const rfInstance = useCanvasStore((state) => state.rfInstance);
   const canvasWrapper = useCanvasStore((state) => state.canvasWrapper);
   const moveNodeIntoFrame = useCanvasStore((state) => state.moveNodeIntoFrame);
@@ -1045,24 +1005,7 @@ export const CanvasLayerTree = ({
           toast(t('layers.emptyFrame'), { tone: 'info' });
         }
       } else if (!previewVisibleIdSet.has(id)) {
-        if (node.type === 'question') {
-          const threadId = node.data.threadId;
-          if (typeof threadId === 'string' && threadId) {
-            const tabId = openPreviewNode(id, {
-              transient: true,
-              userInitiated: true,
-            });
-            if (tabId) {
-              usePreviewWorkspaceStore
-                .getState()
-                .requestChatOpen(tabId, 'bottom');
-            }
-          } else {
-            toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
-          }
-        } else if (hasNodePreview(node.type ?? '')) {
-          openPreviewNode(id, { transient: true });
-        } else {
+        if (openRowPreview(node, { permanent: false }) === 'no-preview') {
           toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
         }
       }
@@ -1261,12 +1204,13 @@ export const CanvasLayerTree = ({
     ],
   );
 
-  const handleRename = useCallback(
-    (id: string, newName: string) => {
-      return tryRename('node', id, newName);
-    },
-    [tryRename],
-  );
+  // Double-click keeps the Preview a click opened (a click already told the
+  // person when a node has nothing to open).
+  const handlePin = useCallback((id: string) => {
+    const node = useCanvasStore.getState().nodes.find((n) => n.id === id);
+    if (!node || isStructuralNode(node.type)) return;
+    openRowPreview(node, { permanent: true });
+  }, []);
 
   const handleToggleCollapse = useCallback(
     (id: string) => {
@@ -1364,7 +1308,7 @@ export const CanvasLayerTree = ({
                   onSelect={handleSelect}
                   onFocus={setFocusedId}
                   onKeyDown={handleRowKeyDown}
-                  onRename={handleRename}
+                  onPin={handlePin}
                   onToggleCollapse={handleToggleCollapse}
                 />
               );

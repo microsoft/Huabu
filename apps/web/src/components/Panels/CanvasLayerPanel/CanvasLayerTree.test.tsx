@@ -333,6 +333,20 @@ describe('CanvasLayerTree activation', () => {
     );
   });
 
+  it('keeps the Preview open on a double-click, and does nothing for a Frame', async () => {
+    await renderTree([item('note-1', 'note'), item('frame-1', 'frame')]);
+    mocks.openPreviewNode.mockClear();
+
+    doubleClick('note-1');
+    expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
+      transient: false,
+    });
+
+    mocks.openPreviewNode.mockClear();
+    doubleClick('frame-1');
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
+  });
+
   it('opens Preview when Canvas is not mounted', async () => {
     await renderTree([item('note-1', 'note')]);
     act(() =>
@@ -584,10 +598,10 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     expect(container.querySelector('input')).toBeNull();
 
-    doubleClick('note-1');
+    pressF2('note-1');
     expect(container.querySelector('input')).not.toBeNull();
   });
 
@@ -602,7 +616,7 @@ describe('CanvasLayerTree activation', () => {
     ]);
     useCanvasStore.setState({ tryRename });
 
-    doubleClick('space-1');
+    pressF2('space-1');
     enterName('Plans');
     await act(async () => {});
 
@@ -623,7 +637,7 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     setSpaceAccess(false);
     enterName('Plans');
     await act(async () => {});
@@ -643,7 +657,7 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     enterName('Taken');
     await act(async () => {});
 
@@ -652,6 +666,14 @@ describe('CanvasLayerTree activation', () => {
     });
   });
 });
+
+function pressF2(id: string) {
+  act(() => {
+    row(id).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+    );
+  });
+}
 
 function doubleClick(id: string) {
   act(() => {

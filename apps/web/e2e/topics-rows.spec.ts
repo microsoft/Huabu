@@ -1,0 +1,100 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { expect, test, type Page } from '@playwright/test';
+
+import { openNewCanvas, personEdits } from './helpers';
+
+import type { GetCanvasResponse } from '@huabu/shared';
+
+/**
+ * A node row of the Topics panel behaves like its row in Layers: a click opens
+ * a transient Preview, a double-click keeps it (and no longer renames), and F2
+ * on the focused row renames the node.
+ */
+async function openWithNote(page: Page): Promise<string | undefined> {
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'note',
+              data: { label: 'Topic note', content: 'Body' },
+              position: { x: 3000, y: 3000 },
+              size: { width: 400, height: 200 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page
+    .getByRole('button', { name: 'Show layers panel', exact: true })
+    .click();
+  return canvasId;
+}
+
+const transientTabs = (page: Page) =>
+  page.locator('[data-preview-tab-id].italic').count();
+
+test('a Topics node row keeps its Preview on a double-click and renames on F2', async ({
+  page,
+}) => {
+  const canvasId = await openWithNote(page);
+  await page
+    .getByLabel('Sidebar views')
+    .getByText('Topics', { exact: true })
+    .click();
+  const row = page.locator('[data-testid^="topic-node-"]').first();
+  await expect(row).toContainText('Topic note');
+
+  // A click opens a transient Preview (italic title).
+  await row.click();
+  await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
+
+  // A double-click keeps it, and does not start a rename.
+  await row.dblclick();
+  await expect.poll(() => transientTabs(page)).toBe(0);
+  await expect(row.getByRole('textbox')).toHaveCount(0);
+
+  // F2 on the focused row renames the node.
+  await row.press('F2');
+  const editor = row.getByRole('textbox');
+  await expect(editor).toBeVisible();
+  await editor.fill('Renamed in Topics');
+  await editor.press('Enter');
+  await expect(row).toContainText('Renamed in Topics');
+  await expect
+    .poll(async () => {
+      const record = (await (
+        await page.request.get(`/api/canvas/${canvasId}`)
+      ).json()) as GetCanvasResponse;
+      return record.state.nodes.find((node) => node.type === 'note')?.data
+        .label;
+    })
+    .toBe('Renamed in Topics');
+});
+
+test('a Layers node row keeps its Preview on a double-click and no longer renames', async ({
+  page,
+}) => {
+  await openWithNote(page);
+  const row = page
+    .getByRole('tree', { name: 'Layers' })
+    .getByRole('treeitem')
+    .first();
+  await expect(row).toContainText('Topic note');
+
+  await row.click();
+  await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
+
+  await row.dblclick();
+  await expect.poll(() => transientTabs(page)).toBe(0);
+  await expect(row.getByRole('textbox')).toHaveCount(0);
+});

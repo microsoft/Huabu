@@ -118,6 +118,7 @@ export const TreeRowItem = React.memo(
     onImport,
     onClick,
     onDoubleClick,
+    onKeyDown,
     editable = false,
     onRename,
     dropIntent = null,
@@ -138,18 +139,33 @@ export const TreeRowItem = React.memo(
       setEditValue(label);
     }, [label]);
 
+    // Double-click activates the row the way the panel defines it (an
+    // external row imports); renaming is F2 on the focused row, the same as
+    // on a Preview tab.
     const handleDoubleClick = (e: React.MouseEvent) => {
       if (isExternal) {
         e.stopPropagation();
         onImport?.();
         return;
       }
-      if (editable) {
+      onDoubleClick?.(e);
+    };
+
+    const canRename = editable && !isExternal;
+    const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        canRename &&
+        e.key === 'F2' &&
+        e.target === e.currentTarget &&
+        !isEditing
+      ) {
+        e.preventDefault();
         e.stopPropagation();
         setEditValue(label);
         setIsEditing(true);
+        return;
       }
-      onDoubleClick?.(e);
+      onKeyDown?.(e);
     };
 
     const handleSave = () => {
@@ -205,7 +221,7 @@ export const TreeRowItem = React.memo(
       !isEditing && !isExternal && !isKeyboardInteractiveTarget(target);
 
     return (
-      // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
         ref={forwardedRef}
         style={mergedStyle}
@@ -222,6 +238,8 @@ export const TreeRowItem = React.memo(
         }}
         onClick={onClick}
         onDoubleClick={handleDoubleClick}
+        onKeyDown={handleRowKeyDown}
+        aria-keyshortcuts={canRename ? 'F2' : undefined}
         className={clsx(
           'group/sidebar-row bg-surface flex h-8.5 w-full items-center outline-none',
           SIDEBAR_ROW_INSET_CLASS,

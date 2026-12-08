@@ -22,15 +22,11 @@ import {
   type TopicWorkingItem,
 } from '@huabu/shared';
 
-import { hasNodePreview } from '@/components/Nodes/previews';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
-import {
-  openPreviewNode,
-  openSpaceConversation,
-} from '@/store/previewWorkspace/actions';
+import { openSpaceConversation } from '@/store/previewWorkspace/actions';
 import {
   selectActiveNodeId,
   selectActiveTab,
@@ -49,6 +45,7 @@ import {
   parseSpaceRoute,
 } from '@/utils/spaceRoute';
 
+import { TopicNodeRow } from './TopicNodeRow';
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
 import { Button } from '../../Common/Button';
 import { EmptyState } from '../../Common/EmptyState';
@@ -57,6 +54,7 @@ import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
+import { openRowPreview } from '../CanvasLayerPanel/rowPreview';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
@@ -411,27 +409,12 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
       }
 
-      if (node.type === 'question') {
-        const threadId = node.data.threadId;
-        if (typeof threadId === 'string' && threadId) {
-          const tabId = openPreviewNode(node.id, {
-            transient: !permanent,
-            userInitiated: true,
-          });
-          if (tabId) {
-            usePreviewWorkspaceStore
-              .getState()
-              .requestChatOpen(tabId, 'bottom');
-          }
-        } else {
-          toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
-        }
-      } else if (hasNodePreview(node.type ?? '')) {
-        openPreviewNode(node.id, {
-          transient: !permanent,
-          userInitiated: true,
-        });
-      } else if (rfInstance) {
+      // A node with nothing to open is only focused; say so for an Agent
+      // without a conversation, and for any other node when the canvas shows.
+      if (
+        openRowPreview(node, { permanent }) === 'no-preview' &&
+        (node.type === 'question' || rfInstance)
+      ) {
         toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
       }
 
@@ -468,17 +451,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         node.selected || activePreviewNodeId === node.id,
       );
       return (
-        <TreeRowItem
+        <TopicNodeRow
           key={node.id}
+          node={node}
           depth={depth}
-          role="treeitem"
-          aria-selected={isSelected}
-          data-testid={`topic-node-${node.id}`}
-          icon={<LayerNodeIcon node={node} />}
           label={getNodeLabel(node)}
           isSelected={isSelected}
-          onClick={() => activateNode(node, false)}
-          onDoubleClick={() => activateNode(node, true)}
+          onActivate={activateNode}
         />
       );
     },

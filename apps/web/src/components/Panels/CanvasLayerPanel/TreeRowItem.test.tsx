@@ -70,6 +70,60 @@ describe('Layers row presentation', () => {
     ).toBe(true);
   });
 
+  it('renames on F2 of the focused row and no longer on a double-click', () => {
+    const onDoubleClick = vi.fn();
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          editable
+          onRename={vi.fn()}
+          onDoubleClick={onDoubleClick}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.getAttribute('aria-keyshortcuts')).toBe('F2');
+
+    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(onDoubleClick).toHaveBeenCalledOnce();
+    expect(container.querySelector('input')).toBeNull();
+
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    expect(container.querySelector('input')).not.toBeNull();
+  });
+
+  it.each([
+    ['a row that is not editable', { editable: false }],
+    ['an external row', { editable: true, isExternal: true }],
+  ])('ignores F2 on %s', (_, props) => {
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          onRename={vi.fn()}
+          {...props}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.getAttribute('aria-keyshortcuts')).toBeNull();
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    expect(container.querySelector('input')).toBeNull();
+  });
+
   it.each([false, true])(
     'outlines only a collapsed Frame drop target (collapsed: %s)',
     (isCollapsed) => {
@@ -130,7 +184,11 @@ describe('Layers row presentation', () => {
     const row = container.firstElementChild;
     if (!row) throw new Error('Missing row');
     expect(container.querySelector('input')).toBeNull();
-    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
     const input = renameInput();
     expect(document.activeElement).toBe(input);
     expect(input.getAttribute('aria-label')).toBe('Note');
@@ -196,7 +254,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       act(() => changeName('Renamed note'));
       act(() => {
@@ -230,7 +290,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       act(() => changeName('Rejected name'));
       await act(async () => {
@@ -243,7 +305,9 @@ describe('Layers row presentation', () => {
         'Note',
       );
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       expect(renameInput().value).toBe('Note');
     },
@@ -328,7 +392,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       const input = container.querySelector('input');
       if (!input) throw new Error('Missing rename input');
