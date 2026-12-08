@@ -143,7 +143,9 @@ export async function renderTurn(
   }
 
   const skillsSection = renderInvokedSkillsSection(env.skills.resolved);
-  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments);
+  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments, {
+    canCropImages: profile.toolset === 'reachback',
+  });
   const selectedNodesSection = renderSelectedNodesSection(
     env.focus.selection.refs,
     profile,
