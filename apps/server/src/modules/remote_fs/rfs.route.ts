@@ -198,19 +198,26 @@ import type {
  * one that runs as an Agent Node on this Space and is not the conversation
  * being prompted. An unnamed or unresolvable sender leaves the prompt as it
  * was before senders were recorded, so it is never a reason to refuse one.
+ * A sender that reads the answer from this response is marked as waiting: it
+ * cannot take a prompt until the turn ends.
  */
 async function resolveSendingAgent(
   canvasId: string,
   senderThreadId: string | undefined,
   targetThreadId: string,
+  eventMode: RfsAgentEventMode,
   log: FastifyBaseLogger,
 ): Promise<ChatSenderAgent | undefined> {
   if (!senderThreadId || senderThreadId === targetThreadId) return undefined;
   try {
-    return (
-      (await agentThreadResolver.describeAgentNode(canvasId, senderThreadId)) ??
-      undefined
+    const sender = await agentThreadResolver.describeAgentNode(
+      canvasId,
+      senderThreadId,
     );
+    if (!sender) return undefined;
+    // In `final` mode the caller reads the answer from this response; in
+    // `all` mode it leaves once the turn is accepted.
+    return eventMode === 'final' ? { ...sender, waiting: true } : sender;
   } catch (error) {
     log.warn(
       { err: error, canvasId, senderThreadId },
@@ -1888,6 +1895,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
               canvasId,
               parsedHeaders.data['x-huabu-host-thread-id'],
               created.threadId,
+              eventMode,
               request.log,
             ),
             anchorNodeId: target.nodeId,
@@ -2036,6 +2044,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
             canvasId,
             parsedHeaders.data['x-huabu-host-thread-id'],
             threadId,
+            eventMode,
             request.log,
           ),
           anchorNodeId: target.nodeId,

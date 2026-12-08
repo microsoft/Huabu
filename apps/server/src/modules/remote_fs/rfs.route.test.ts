@@ -2734,13 +2734,14 @@ describe('POST /api/rfs/:canvasId/agent', () => {
             ? { nodeId: 'node-asker', threadId: 'thread-asker', label: 'Asker' }
             : null,
         );
-      const senderOf = async (hostThreadId: string) => {
+      const senderOf = async (hostThreadId: string, eventMode = 'all') => {
         await app.inject({
           method: 'POST',
           url: '/rfs/c1/agent/thread-huabu/prompt',
           headers: {
             'content-type': 'text/plain',
             'x-huabu-host-thread-id': hostThreadId,
+            'x-huabu-event-mode': eventMode,
           },
           payload: 'report',
         });
@@ -2755,6 +2756,14 @@ describe('POST /api/rfs/:canvasId/agent', () => {
         nodeId: 'node-asker',
         threadId: 'thread-asker',
         label: 'Asker',
+      });
+      // A caller that reads the answer from this response cannot take a
+      // prompt until the turn ends, so the receiver is told it is waiting.
+      expect(await senderOf('thread-asker', 'final')).toEqual({
+        nodeId: 'node-asker',
+        threadId: 'thread-asker',
+        label: 'Asker',
+        waiting: true,
       });
       expect(await senderOf('thread-unknown')).toBeUndefined();
       describe.mockClear();

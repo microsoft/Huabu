@@ -91,6 +91,11 @@ export const chatSenderAgentSchema = z.object({
   threadId: z.string().min(1),
   /** The sending node's title, shown as plain text. */
   label: z.string().max(80).optional(),
+  /**
+   * The sender is holding this turn's response open and reads the answer
+   * there, so it cannot take a prompt until the turn ends.
+   */
+  waiting: z.boolean().optional(),
 });
 export type ChatSenderAgent = z.infer<typeof chatSenderAgentSchema>;
 

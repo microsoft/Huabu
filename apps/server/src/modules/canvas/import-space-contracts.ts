@@ -6,6 +6,10 @@ import { agentInputSchema } from '@agenetes/protocol';
 import { fingerprintNodeFields } from '@huabu/shared/canvas-engine';
 
 import {
+  formatSenderIds,
+  SENDER_IDS_PATTERN,
+} from '../agent/conversation/prompt/from-agent.js';
+import {
   escapeXmlAttr,
   escapeXmlText,
 } from '../agent/conversation/prompt/node-element.js';
@@ -41,6 +45,7 @@ const senderAgentFields = {
   nodeId: 'nodeId',
   threadId: 'threadId',
   label: null,
+  waiting: null,
 } satisfies Shape<NonNullable<ChatEnvelope['user']['fromAgent']>>;
 const focusFields = {
   anchor: 'anchor',
@@ -350,6 +355,19 @@ export function rewriteImportedInputs(
           },
         ),
     );
+  // The stored text names the sender too; a reply follows what the Agent
+  // reads, so it must point at the imported sender like the envelope does.
+  const senders = (raw: string): string =>
+    raw.replace(/<from_agent>\n[\s\S]*?\n<\/from_agent>/g, (section) =>
+      section.replace(
+        SENDER_IDS_PATTERN,
+        (_ids, nodeId: string, threadId: string) =>
+          formatSenderIds(
+            String(rewrite(nodeId, 'nodeId')),
+            String(rewrite(threadId, 'threadId')),
+          ),
+      ),
+    );
   const hostText = (raw: string): string => {
     const jsonSections =
       /(<(ink_query_geometry|ink_resource_references|interactive_view_event)>\n[\s\S]*?\n)([^\n]+)(\n<\/\2>)/g;
@@ -370,13 +388,13 @@ export function rewriteImportedInputs(
             : 'resource-reference',
       );
       result +=
-        markup(raw.slice(offset, match.index)) +
+        senders(markup(raw.slice(offset, match.index))) +
         prefix +
         escapeXmlText(JSON.stringify(mapped)) +
         suffix;
       offset = match.index + match[0].length;
     }
-    return result + markup(raw.slice(offset));
+    return result + senders(markup(raw.slice(offset)));
   };
   const text = (raw: string): string => {
     if (raw === userText) return raw;

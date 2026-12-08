@@ -286,6 +286,28 @@ describe('renderEnvelopeMessages', () => {
       externalText.indexOf('<user_request>'),
     );
 
+    // A sender holding this turn's response open is answered in the turn.
+    envelope.user.fromAgent.waiting = true;
+    const waiting = await renderExternalAgentInputs({
+      envelope,
+      agentAlias: 'claude',
+      canvasId: null,
+      logger: { debug: () => {} } as never,
+    });
+    const waitingText =
+      waiting[0]?.type === 'parts'
+        ? waiting[0].parts
+            .map((p) => (p.type === 'text' ? p.text : ''))
+            .join('\n')
+        : waiting[0]?.type === 'text'
+          ? waiting[0].text
+          : '';
+    expect(waitingText).toContain(
+      'It is waiting for your answer to this turn: give any reply it asked for, or ask what it meant, in that answer, and do not message it.',
+    );
+    expect(waitingText).not.toContain('prompt its thread');
+    delete envelope.user.fromAgent.waiting;
+
     // The built-in Agent has no way to message a peer, so it is not told to.
     const { messages } = await renderEnvelopeMessages(envelope, NO_CANVAS);
     const internalText = textOf(messages[0].content);
