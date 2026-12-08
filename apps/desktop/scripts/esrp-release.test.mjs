@@ -458,10 +458,17 @@ test('Mac stages copy Windows authentication and stop before finalization or rel
   assert.equal(tasks.length, 2);
   const macOperations = [];
   for (const task of tasks) {
-    const { FolderPath, Pattern, inlineOperation, ...auth } = task.inputs;
+    const { FolderPath, Pattern, inlineOperation, SessionTimeout, ...auth } =
+      task.inputs;
     const windowsAuth = Object.fromEntries(
       Object.entries(windowsInputs).filter(
-        ([key]) => !['FolderPath', 'Pattern', 'inlineOperation'].includes(key),
+        ([key]) =>
+          ![
+            'FolderPath',
+            'Pattern',
+            'inlineOperation',
+            'SessionTimeout',
+          ].includes(key),
       ),
     );
     assert.deepEqual(auth, windowsAuth);
@@ -470,7 +477,14 @@ test('Mac stages copy Windows authentication and stop before finalization or rel
     macOperations.push(...JSON.parse(inlineOperation));
     assert.equal(task.continueOnError, undefined);
     assert.equal(task.retryCountOnTaskFailure, undefined);
+    assert.ok(task.timeoutInMinutes > SessionTimeout);
   }
+  assert.equal(tasks[0].inputs.SessionTimeout, windowsInputs.SessionTimeout);
+  assert.ok(tasks[1].inputs.SessionTimeout > tasks[0].inputs.SessionTimeout);
+  assert.ok(
+    Number(signJob.timeoutInMinutes) >
+      tasks.reduce((total, task) => total + task.timeoutInMinutes, 0),
+  );
   assert.deepEqual(macOperations, [
     {
       KeyCode: 'CP-401337-Apple',

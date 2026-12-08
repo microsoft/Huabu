@@ -250,7 +250,7 @@ stages:
     jobs:
       - job: SignMac
         displayName: ESRP sign and notarize macOS apps
-        timeoutInMinutes: '120'
+        timeoutInMinutes: '180'
         pool:
           vmImage: windows-latest
         steps:
@@ -284,7 +284,7 @@ stages:
                 [{"KeyCode":"CP-401337-Apple","OperationCode":"MacAppDeveloperSign","Parameters":{"Hardening":"--options=runtime"},"ToolName":"sign","ToolVersion":"1.0"}]
           - task: EsrpCodeSigning@6
             displayName: ESRP notarize signed macOS apps
-            timeoutInMinutes: 25
+            timeoutInMinutes: 130
             inputs:
               ConnectedServiceName: $(CodeSignConnectedServiceName)
               AppRegistrationClientId: $(CodeSignAppRegistrationClientId)
@@ -296,7 +296,7 @@ stages:
               FolderPath: '$(Pipeline.Workspace)/mac-signing'
               Pattern: '*.zip'
               UseMinimatch: true
-              SessionTimeout: 20
+              SessionTimeout: 120
               ServiceEndpointUrl: 'https://api.esrp.microsoft.com/api/v2'
               signConfigType: inlineSignParams
               inlineOperation: |
