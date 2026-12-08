@@ -90,6 +90,14 @@ async function createApp(): Promise<FastifyInstance> {
   return app;
 }
 
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
+}
+
 describe('ACP session control admission', () => {
   const threadId = 'thread-1';
   const canvasId = 'canvas-1';
@@ -111,10 +119,10 @@ describe('ACP session control admission', () => {
   ])(
     'excludes a Space move throughout the %s control',
     async (operation, settings) => {
-      const preparing = Promise.withResolvers<void>();
-      const allowPreparation = Promise.withResolvers<void>();
-      const controlling = Promise.withResolvers<void>();
-      const allowControl = Promise.withResolvers<void>();
+      const preparing = deferred();
+      const allowPreparation = deferred();
+      const controlling = deferred();
+      const allowControl = deferred();
       const spaceMoveAdmitted = () => {
         const release = acquireMove();
         release?.();
