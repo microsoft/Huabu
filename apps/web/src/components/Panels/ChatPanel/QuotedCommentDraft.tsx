@@ -97,8 +97,10 @@ export function QuotedCommentDraft({
               rows={1}
               size="md"
               // Edited where it stands: the same text metrics as the resting
-              // comment, with only a surface to show the field is live.
-              className="bg-hover -ml-1 block w-[calc(100%+0.25rem)] resize-none overflow-hidden border-transparent px-1 py-0.5 text-sm leading-5 focus:ring-0"
+              // comment, drawn as a live field (a raised surface, the focus
+              // border and ring the composer takes) so it cannot be mistaken
+              // for the resting comment.
+              className="bg-surface border-info ring-info-bg focus:border-info focus:ring-info-bg -ml-1 block w-[calc(100%+0.25rem)] resize-none overflow-hidden px-1 py-0.5 text-sm leading-5 ring-2 focus:ring-2"
               placeholder={t('messages.fragmentCommentPlaceholder')}
               value={comment.comment}
               disabled={disabled}
