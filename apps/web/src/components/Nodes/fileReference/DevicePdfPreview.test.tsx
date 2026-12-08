@@ -990,8 +990,8 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
     await act(async () => {
       commentButton?.click();
     });
-    expect(document.body.textContent).toContain(
-      'messages.commentCapturedFile · /papers/commentable.pdf',
+    expect(document.body.textContent).not.toContain(
+      'messages.commentCapturedFile',
     );
     const textarea =
       document.body.querySelector<HTMLTextAreaElement>('textarea');

@@ -1559,7 +1559,6 @@
     "annotateZoomIn": "放大到能看清 Note 正文后再批注。",
     "annotateUnavailable": "这里没有可批注的内容。请指向图片或 Note 里的文字。",
     "commentEvidenceFailed": "批注的内容没能附上，请重试。",
-    "commentCapturedFile": "已捕获的文件快照",
     "commentDestinationLoading": "正在加载对话…",
     "commentDestinationUnavailable": "此对话不可用，请选择其他目标。",
     "commentTemporaryDestination": "上一条评论已加入临时聊天，请为当前评论选择目标。",

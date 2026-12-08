@@ -396,7 +396,7 @@ export const ChatInput = ({
 
           {quotedComments.length > 0 ? (
             <div
-              className="mb-3 flex max-h-80 flex-col gap-3.5 overflow-auto overscroll-contain"
+              className="mb-3 flex max-h-80 flex-col gap-2 overflow-auto overscroll-contain"
               role="group"
               aria-label={t('messages.quotedComments')}
             >
@@ -464,7 +464,9 @@ export const ChatInput = ({
 
           {/* ACP selectors and send / stop stay separate from source context. */}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+            {/* The selectors' own 6px padding sits left of the text edge so
+                their icons line up with the field. */}
+            <div className="-ml-1.5 flex min-w-0 flex-1 items-center overflow-hidden">
               {acpSelectorsSlot}
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -512,7 +514,7 @@ export const ChatInput = ({
         </div>
 
         {/* Agent and context usage sit below the input box. */}
-        <div className="mt-1 flex items-center justify-between gap-3 px-1">
+        <div className="mt-1 flex items-center justify-between gap-3 px-[7px]">
           <div className="flex min-w-0 flex-1 items-center overflow-hidden">
             {agentSelectorSlot}
           </div>
