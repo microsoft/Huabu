@@ -15,7 +15,10 @@ import { useTranslation } from 'react-i18next';
 import { pdfNoteIds } from '@huabu/shared/canvas-engine';
 
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
+import {
+  isVisibleWorldNode,
+  resolveNodeListLabel,
+} from '@/utils/spaceHierarchy';
 
 import { CanvasLayerTree } from './CanvasLayerTree';
 import { CanvasSearchInput } from './CanvasSearchInput';
@@ -56,10 +59,6 @@ interface CanvasLayerPanelProps {
 const renderNodeIcon = (node: DataSourceNodeLike) => (
   <LayerNodeIcon node={node} />
 );
-
-const getNodeDisplayName = (node: DataSourceNodeLike): string => {
-  return node.data.label;
-};
 
 export const EXTERNAL_ROW_ID_PREFIX = 'external::';
 
@@ -176,6 +175,13 @@ export const CanvasLayerPanel = ({
   }
   const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
+  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
+  const untitledSpace = t('spacePreview.untitledSpace');
+  const getNodeDisplayName = useCallback(
+    (node: DataSourceNodeLike) =>
+      resolveNodeListLabel(node, spaceTitles, untitledSpace),
+    [spaceTitles, untitledSpace],
+  );
   const sourceNodes = isLeftCollapsed ? frozenNodesRef.current.nodes : rawNodes;
   const nodes = useMemo(() => {
     const ownedIds = pdfNoteIds(sourceNodes);

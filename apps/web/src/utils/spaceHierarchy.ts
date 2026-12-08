@@ -35,6 +35,39 @@ export function isVisibleWorldNode(
   return summary !== undefined && !summary.parentSpaceId;
 }
 
+/**
+ * Display label for a node in list surfaces (layer / topics panels).
+ * A Space shortcut owns no label of its own: its title is the target Space's
+ * title, which lives in the workspace store, so `data.label` is empty.
+ */
+export function resolveNodeListLabel(
+  node: LinkNode & { data: { label?: unknown } },
+  spaceTitles: Record<string, string | null | undefined>,
+  untitledSpace: string,
+): string {
+  if (node.type === 'spacePreview') {
+    const target = node.data.targetCanvasId;
+    return resolveSpaceTitle(
+      typeof target === 'string' && Object.hasOwn(spaceTitles, target)
+        ? spaceTitles[target]
+        : undefined,
+      untitledSpace,
+    );
+  }
+  return typeof node.data.label === 'string' ? node.data.label : '';
+}
+
+/**
+ * Canonical Space title fallback: a trimmed non-empty title, else the shared
+ * "Untitled" copy (`spacePreview.untitledSpace`).
+ */
+export function resolveSpaceTitle(
+  title: string | null | undefined,
+  untitledSpace: string,
+): string {
+  return title?.trim() || untitledSpace;
+}
+
 export const REQUEST_DELETE_SPACE = 'huabu:request-delete-space';
 export const REQUEST_REPARENT_SPACE = 'huabu:request-reparent-space';
 

@@ -40,6 +40,10 @@ import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import {
+  resolveNodeListLabel,
+  resolveSpaceTitle,
+} from '@/utils/spaceHierarchy';
+import {
   buildSpacePath,
   isMobileViewport,
   parseSpaceRoute,
@@ -383,11 +387,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const getNodeLabel = useCallback(
     (node: Node): string => {
-      const raw =
-        typeof node.data.label === 'string' ? node.data.label.trim() : '';
+      const raw = resolveNodeListLabel(
+        node as { type?: string; data: Record<string, unknown> },
+        spaceTitles,
+        t('spacePreview.untitledSpace'),
+      ).trim();
       return raw || t('topics.untitled');
     },
-    [t],
+    [spaceTitles, t],
   );
 
   const activateNode = useCallback(
@@ -508,10 +515,10 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           otherSpaceItems.map((item) => {
             const key = `${item.canvasId}:${item.agent.threadId}`;
             const isSelected = activeRemoteKey === key;
-            const spaceLabel =
-              spaceTitles[item.canvasId]?.trim() ||
-              item.spaceTitle?.trim() ||
-              t('canvasList.untitled');
+            const spaceLabel = resolveSpaceTitle(
+              spaceTitles[item.canvasId]?.trim() || item.spaceTitle,
+              t('spacePreview.untitledSpace'),
+            );
             const openSpaceLabel = t('topics.openSpace', { space: spaceLabel });
             return (
               <TreeRowItem

@@ -5,6 +5,7 @@ import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { resolveSpaceTitle } from '@/utils/spaceHierarchy';
 
 export interface SpaceShortcutTarget {
   title: string;
@@ -51,7 +52,7 @@ export function useSpaceShortcutTarget(
   }, [refresh]);
 
   return {
-    title: title?.trim() || t('spacePreview.untitledSpace'),
+    title: resolveSpaceTitle(title, t('spacePreview.untitledSpace')),
     nodeCount: available && exists ? summary?.nodeCount : undefined,
     updatedAt: available && exists ? summary?.updatedAt : undefined,
     status: !available

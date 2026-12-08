@@ -12,7 +12,7 @@ import {
 } from '@/components/Space/moveNodesToSpace';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { spaceAncestorIds } from '@/utils/spaceHierarchy';
+import { resolveSpaceTitle, spaceAncestorIds } from '@/utils/spaceHierarchy';
 
 import {
   MoveSelectionPanel,
@@ -119,13 +119,19 @@ function MoveSelectionContent() {
             return {
               value: canvas.canvasId,
               parentValue: canvas.parentSpaceId,
-              label: canvas.title || t('moveSelection.untitledSpace'),
+              label: resolveSpaceTitle(
+                canvas.title,
+                t('spacePreview.untitledSpace'),
+              ),
               disabled: !!disabledReason,
               disabledReason,
               description: ancestors
                 .slice(0, -1)
-                .map(
-                  (id) => titles[id]?.title || t('moveSelection.untitledSpace'),
+                .map((id) =>
+                  resolveSpaceTitle(
+                    titles[id]?.title,
+                    t('spacePreview.untitledSpace'),
+                  ),
                 )
                 .join(' / '),
             };
