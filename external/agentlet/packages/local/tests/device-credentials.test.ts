@@ -16,6 +16,7 @@ import {
 import {
   DeviceAuthorizationError,
   DeviceCredentials,
+  RenewalRefusedError,
 } from '../src/device-credentials.js';
 import type { DeviceCredentialVault } from '../src/credential-vault.js';
 
@@ -357,12 +358,12 @@ describe('DeviceCredentials', () => {
     const credentials = await enrolled();
     host.clock += 560;
     host.refuseTokens = 3;
-    await expect(credentials.access()).rejects.not.toBeInstanceOf(
-      DeviceAuthorizationError,
+    await expect(credentials.access()).rejects.toBeInstanceOf(
+      RenewalRefusedError,
     );
     const operation = stored().enrollment.pendingOperationId;
-    await expect(credentials.access()).rejects.not.toBeInstanceOf(
-      DeviceAuthorizationError,
+    await expect(credentials.access()).rejects.toBeInstanceOf(
+      RenewalRefusedError,
     );
     expect(stored().enrollment.pendingOperationId).toBe(operation);
     await expect(credentials.access()).rejects.toBeInstanceOf(

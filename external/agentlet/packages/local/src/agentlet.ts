@@ -39,6 +39,7 @@ import { resolveDeviceIdentity } from './device-identity.js';
 import {
   DeviceAuthorizationError,
   DeviceCredentials,
+  RenewalRefusedError,
   type DeviceAccess,
 } from './device-credentials.js';
 import {
@@ -273,6 +274,31 @@ export class Agentlet {
       return;
     }
     if (!this.shutdownInProgress) this.connectDaemonControl();
+  }
+
+  /**
+   * The host closes a revoked, replaced or reset device with a stop request.
+   * Ask the host once more so the stop says why and exits nonzero when only a
+   * new enrollment helps.
+   */
+  private async stopAfterServerRequest(): Promise<void> {
+    if (this.controlAccess) this.credentials!.refused(this.controlAccess);
+    try {
+      await this.credentials!.access();
+    } catch (error) {
+      // Told to stop and refused a renewal: likely a credential reset.
+      if (error instanceof RenewalRefusedError) {
+        this.logger.error('authentication_failed', {
+          message:
+            'The host stopped this device and refused to renew its credential; its credentials may have been reset. ' +
+            'Copy a new enrollment command for this device from Settings and run it here.',
+        });
+        void this.shutdown('authentication_failed', 1);
+        return;
+      }
+      if (this.failOnCredentialError(error)) return;
+    }
+    await this.shutdown('server_requested');
   }
 
   /**
@@ -520,6 +546,8 @@ export class Agentlet {
         this.logger.info('shutdown_requested', { params: msg.params });
         if (msg.params?.reason === 'server_shutting_down') {
           void this.reconnectAfterServerShutdown();
+        } else if (this.credentials) {
+          void this.stopAfterServerRequest();
         } else {
           void this.shutdown('server_requested');
         }

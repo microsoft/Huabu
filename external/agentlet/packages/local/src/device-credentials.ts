@@ -26,6 +26,13 @@ import type { DeviceCredentialVault } from './credential-vault.js';
  */
 export class DeviceAuthorizationError extends Error {}
 
+/**
+ * The host refused a renewal after a fresh challenge. A credential reset, lost
+ * membership and some transient conditions look the same, so callers retry a
+ * bounded number of times unless something else says the device is done.
+ */
+export class RenewalRefusedError extends Error {}
+
 /** Renew access this long before it expires, so a hello never races expiry. */
 const RENEW_MARGIN_MS = 60_000;
 /** A host keeps refusing proven renewals (for example after a credential
@@ -359,7 +366,7 @@ export class DeviceCredentials {
       // or a transient condition look the same. Retry a bounded number of
       // times; the operation stays saved so each retry is exact.
       if (++this.refusedRenewals < MAX_REFUSED_RENEWALS)
-        throw new Error(
+        throw new RenewalRefusedError(
           'The host refused a device credential renewal; retrying.',
         );
       throw this.noLongerAccepted();
