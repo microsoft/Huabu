@@ -49,12 +49,7 @@ export function FragmentCommentPopover({
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
-  useCommentSelectionHighlight(selection.domRange, {
-    root: selection.highlightRoot,
-    quote: selection.text,
-    contextBefore: selection.contextBefore,
-    contextAfter: selection.contextAfter,
-  });
+  useCommentSelectionHighlight(selection.domRange, selection.highlightRoot);
   const addLabel = t('messages.addCommentToInput');
   const submitTitle = onSend
     ? t('messages.addCommentToInputShortcutHint', {

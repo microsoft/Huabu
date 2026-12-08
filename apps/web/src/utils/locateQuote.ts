@@ -6,15 +6,8 @@ const CONTEXT_CHARS = 40;
 
 const WHITESPACE = /\s/;
 
-/**
- * A quotation's text as the page shows it: a Note quotation can carry pictures
- * as Markdown references, which have no text on the page.
- */
-const shownText = (quotation: string) =>
-  quotation.replace(/!\[[^\]]*\]\([^)\s]*\)/g, '');
-
 /** Text with all whitespace removed, which is what passages are compared by. */
-export const compact = (text: string) => shownText(text).replace(/\s+/g, '');
+export const compact = (text: string) => text.replace(/\s+/g, '');
 
 interface Flat {
   /** The text of `root` with whitespace removed. */

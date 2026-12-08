@@ -48,11 +48,3 @@ describe('locateQuote', () => {
     expect(found?.startContainer.parentElement?.tagName).toBe('P');
   });
 });
-
-describe('locateQuote with pictures', () => {
-  it('finds a passage whose quotation carries picture references', () => {
-    root.innerHTML = '<p>Before</p><p><img src="x.png"></p><p>After</p>';
-    const found = locateQuote(root, 'Before\n\n![](artifact-x.png)\n\nAfter');
-    expect(found?.toString().replace(/\s+/g, '')).toBe('BeforeAfter');
-  });
-});
