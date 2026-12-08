@@ -501,7 +501,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           aria-expanded={!isSectionCollapsed}
           icon={
             <SectionHeaderIcon
-              icon={<SpaceSectionIcon size={14} className="h-3.5! w-3.5!" />}
+              icon={<SpaceSectionIcon size={14} />}
               attentionStatus={otherSpacesAttentionStatus}
             />
           }
@@ -594,7 +594,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             aria-expanded={!isSectionCollapsed}
             icon={
               <SectionHeaderIcon
-                icon={<FolderTree size={14} className="h-3.5! w-3.5!" />}
+                icon={<FolderTree size={14} />}
                 attentionStatus={attentionStatus}
               />
             }
@@ -624,8 +624,8 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       onToggle={onToggle}
       title={t('topics.title')}
       hideHeader
-      iconCollapsed={<PanelLeftOpen size={18} />}
-      iconExpanded={<PanelLeftClose size={18} />}
+      iconCollapsed={<PanelLeftOpen size={16} />}
+      iconExpanded={<PanelLeftClose size={16} />}
     >
       {isContentMounted ? (
         <div

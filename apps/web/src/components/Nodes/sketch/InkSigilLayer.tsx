@@ -672,7 +672,7 @@ function InkResourcePicker({
             aria-label={t('sigil.resourceCategories')}
             panelId={panelId}
             size="sm"
-            className="mb-2 shrink-0 flex-wrap [&>button]:h-8 [&>button]:w-[50px] [&>button]:flex-none [&>button]:gap-0.5 [&>button]:px-0 [&>button]:text-[11px] [&>button_svg]:size-3"
+            className="mb-2 shrink-0 flex-wrap [&>button]:h-8 [&>button]:w-12 [&>button]:flex-none [&>button]:gap-0.5 [&>button]:px-0 [&>button]:text-[11px] [&>button_svg]:size-3"
           />
         ) : null}
         <div

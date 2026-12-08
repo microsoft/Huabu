@@ -937,7 +937,6 @@
   "canvasList": {
     "spaceActions": "Actions for {{name}}",
     "title": "Spaces",
-    "subtitle": "Select a Space to open, or create a new one.",
     "empty": "No Spaces yet.",
     "createFirst": "Create your first Space",
     "untitled": "Untitled",

@@ -174,7 +174,7 @@ export function PreviewTabDragOverlay({ tab }: { tab: PreviewTabModel }) {
     >
       {Icon && <Icon size={14} className="shrink-0" />}
       <span className="max-w-full min-w-0 shrink truncate">{title}</span>
-      <X size={13} className="ml-auto shrink-0" aria-hidden="true" />
+      <X size={14} className="ml-auto shrink-0" aria-hidden="true" />
     </div>
   );
 }
@@ -399,9 +399,9 @@ export function PreviewTab({
                     e.stopPropagation();
                     onClose();
                   }}
-                  className="rounded p-0.5"
+                  className="rounded p-0.5 [&_svg]:h-3.5 [&_svg]:w-3.5"
                 >
-                  <X size={13} />
+                  <X size={14} />
                 </Button>
               </div>
             </div>

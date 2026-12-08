@@ -156,7 +156,7 @@ export function ToolCallCard({ part, showIcon = false }: ToolCallCardProps) {
     part.status === 'failed' ? (
       <XIcon size={12} className="text-danger-fg" />
     ) : showIcon ? (
-      <ToolKindIcon part={part} className="text-fg-muted/60" />
+      <ToolKindIcon part={part} className="text-fg-subtle" />
     ) : null;
 
   const body = isExpandable ? (
@@ -187,7 +187,7 @@ export function ToolCallCard({ part, showIcon = false }: ToolCallCardProps) {
     <AssistantDisclosure
       icon={icon}
       title={part.title}
-      bodyClassName="border-edge-default/40 ml-4 flex max-h-80 flex-col gap-1 overflow-y-auto border-l py-1 pl-3"
+      bodyClassName="flex max-h-80 flex-col gap-1 overflow-y-auto py-1 pl-5"
     >
       {part.detail?.state === 'deferred' ? (
         <DeferredDetails turnRef={part.detail.turnRef} />

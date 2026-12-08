@@ -726,7 +726,7 @@ const NodeHeaderItem = ({
         </span>
         <span
           className={cn(
-            'flex shrink-0 [&_svg]:h-3.5! [&_svg]:w-3.5!',
+            'flex w-4 shrink-0 items-center justify-center [&_svg]:h-3.5! [&_svg]:w-3.5!',
             active
               ? SIDEBAR_ROW_SELECTED_FOREGROUND_CLASS
               : SIDEBAR_ROW_ICON_CLASS,
@@ -775,7 +775,7 @@ const NodeMatchItem = ({
   return (
     <div className="px-2" data-search-field={row.match.field}>
       {firstInField && (
-        <div className="text-fg-subtle px-3 pt-1 pl-[54px] text-xs uppercase">
+        <div className="text-fg-subtle pt-1 pr-3 pl-14 text-xs uppercase">
           {t(`search.fields.${row.match.field}`)}
         </div>
       )}
@@ -785,7 +785,7 @@ const NodeMatchItem = ({
         tabIndex={-1}
         style={{ minHeight: ROW_HEIGHT }}
         className={cn(
-          'flex w-full cursor-pointer flex-col items-stretch justify-start gap-0 px-3 py-1 pl-[54px] text-left font-normal',
+          'flex w-full cursor-pointer flex-col items-stretch justify-start gap-0 py-1 pr-3 pl-14 text-left font-normal',
           SIDEBAR_ROW_SURFACE_CLASS,
           sidebarRowBackground({ selected: active }),
         )}

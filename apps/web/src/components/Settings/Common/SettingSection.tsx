@@ -112,7 +112,7 @@ export const SettingSection: React.FC<SettingSectionProps> = ({
           ref={contentRef}
           id={contentId}
           hidden={isCollapsed}
-          className="bg-surface divide-edge-default border-edge-default divide-y overflow-hidden rounded-[10px] border"
+          className="bg-surface divide-edge-default border-edge-default divide-y overflow-hidden rounded-lg border"
         >
           {children}
         </div>

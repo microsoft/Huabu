@@ -491,7 +491,7 @@ describe('Ink resource picker', () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(dialog?.parentElement?.classList.contains('w-72')).toBe(true);
     const tabs = element('[role="tablist"]');
-    expect(tabs.classList.contains('[&>button]:w-[50px]')).toBe(true);
+    expect(tabs.classList.contains('[&>button]:w-12')).toBe(true);
     expect(tabs.classList.contains('[&>button]:flex-none')).toBe(true);
     expect(tabs.classList.contains('flex-wrap')).toBe(true);
     expect(tabs.classList.contains('[&>button]:flex-1')).toBe(false);
