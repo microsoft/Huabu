@@ -107,7 +107,7 @@ export function FragmentCommentPopover({
             }}
           />
           <div className="mt-2 flex items-center justify-between gap-3">
-            <div className="-ml-2 flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg">
+            <div className="flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg [&_button]:-ml-2">
               {children}
             </div>
             <Button
