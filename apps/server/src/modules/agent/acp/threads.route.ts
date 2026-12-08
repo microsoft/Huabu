@@ -432,7 +432,7 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
     const text = body.data.text;
     // Bound to the turn running now: it waits for this acknowledgement before
     // it closes, so an accepted message is recorded in it and in no other.
-    const lease = beginTurnSteer(canvasId, threadId);
+    const lease = beginTurnSteer(namespace, threadId);
     if (!lease) return { outcome: 'not_running' as const };
     try {
       const ack = await handle.control({

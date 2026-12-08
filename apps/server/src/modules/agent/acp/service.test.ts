@@ -15,7 +15,7 @@ vi.mock('../agenetes/drivers.js', () => ({
 }));
 
 vi.mock('../../workspace/paths.js', () => ({
-  canvasAcpNamespace: (canvasId: string) => `test/${canvasId}`,
+  canvasAcpNamespace: (canvasId: string) => ({ name: canvasId }),
 }));
 
 import { runAcpAgent } from './service.js';
@@ -114,7 +114,7 @@ describe('runAcpAgent durable acceptance', () => {
         (async function* () {
           yield { type: 'text_delta', data: { content: 'Before' } };
           // The agent has not answered yet when the driver is done.
-          lease = beginTurnSteer('canvas-1', 'thread-1');
+          lease = beginTurnSteer({ name: 'canvas-1' }, 'thread-1');
           setTimeout(() => {
             lease?.record({ type: 'user_steer', data: { content: 'Change' } });
             lease?.release();

@@ -479,7 +479,7 @@ describe('ACP steer route', () => {
     mocks.control.mockResolvedValue({ ok: true });
     const events: unknown[] = [];
     const turn = registerTurnHostEvents(
-      'canvas-1',
+      { name: 'canvas-1' },
       'thread-1',
       events as never,
     );
@@ -505,7 +505,7 @@ describe('ACP steer route', () => {
     mocks.control.mockResolvedValue({ ok: false, code, error: 'no' });
     const events: unknown[] = [];
     const turn = registerTurnHostEvents(
-      'canvas-1',
+      { name: 'canvas-1' },
       'thread-1',
       events as never,
     );
@@ -533,7 +533,7 @@ describe('ACP steer route', () => {
     });
     const events: unknown[] = [];
     const turn = registerTurnHostEvents(
-      'canvas-1',
+      { name: 'canvas-1' },
       'thread-1',
       events as never,
     );
@@ -559,7 +559,11 @@ describe('ACP steer route', () => {
   it('refuses a steer once its turn is closing, and never records one in the next turn', async () => {
     mocks.get.mockReturnValue({ control: mocks.control });
     const first: unknown[] = [];
-    const turn = registerTurnHostEvents('canvas-1', 'thread-1', first as never);
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      first as never,
+    );
     await turn.settleSteers();
     const closed = await steer();
     expect(closed.json()).toEqual({ outcome: 'not_running' });
@@ -567,7 +571,7 @@ describe('ACP steer route', () => {
     turn.stop();
     const next: unknown[] = [];
     const replacement = registerTurnHostEvents(
-      'canvas-1',
+      { name: 'canvas-1' },
       'thread-1',
       next as never,
     );
