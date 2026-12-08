@@ -99,6 +99,15 @@ export async function quotedImageParts(
       });
       continue;
     }
+    if (resolved.reason === 'fetch_failed' || resolved.reason === 'not_image') {
+      // The reference does not lead to a readable image, which the shared
+      // attachment notes do not cover; say so rather than leave the name bare.
+      parts.push({
+        type: 'text',
+        text: `<attachment type="image" name="${escapeXmlAttr(name)}">\nomitted from vision (${resolved.reason === 'fetch_failed' ? 'the image could not be read, it may have been deleted' : 'the reference is not an image'}). Its path is in the quotation above.\n</attachment>`,
+      });
+      continue;
+    }
     // Too large or a type vision models reject: say so, as any turn image does.
     parts.push(
       ...(await buildAttachmentParts(

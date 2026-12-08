@@ -11,11 +11,12 @@ import {
   quotedImagesLine,
 } from './quoted-images.js';
 
+import type * as ImageInlining from './image-inlining.js';
 import type { QuotedComment } from '@huabu/shared';
 
 const resolve = vi.hoisted(() => vi.fn());
 vi.mock('./image-inlining.js', async (original) => ({
-  ...(await original<typeof import('./image-inlining.js')>()),
+  ...(await original<typeof ImageInlining>()),
   resolveImageUrl: resolve,
 }));
 
@@ -102,7 +103,7 @@ describe('quotedImageParts', () => {
 
   it('explains an image that cannot be sent instead of dropping it silently', async () => {
     resolve.mockResolvedValue({
-      kind: 'omitted',
+      kind: 'skipped',
       reason: 'too_large',
       sizeBytes: 9 * 1024 * 1024,
       mimeType: 'image/png',
@@ -114,6 +115,16 @@ describe('quotedImageParts', () => {
     expect(text.join('\n')).toContain('omitted from vision');
     expect(parts.some((part) => part.type === 'image')).toBe(false);
   });
+});
+
+it('says so when a quoted image cannot be read at all', async () => {
+  resolve.mockResolvedValue({ kind: 'skipped', reason: 'fetch_failed' });
+  const parts = await quotedImageParts([comment(`![](${A})`)], 'space');
+  const text = parts.flatMap((part) =>
+    part.type === 'text' ? [part.text] : [],
+  );
+  expect(text.join('\n')).toContain('Quoted image 1');
+  expect(text.join('\n')).toContain('could not be read');
 });
 
 describe('the quoted comments block', () => {

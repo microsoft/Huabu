@@ -9,6 +9,7 @@ import {
   markdownArtifactFields,
   parseArtifactRef,
   rewriteMarkdownArtifactRefs,
+  splitMarkdownArtifactImages,
 } from '../artifact-url.js';
 
 describe('video artifact remapping', () => {
@@ -201,5 +202,26 @@ describe('rewriteMarkdownArtifactRefs', () => {
         '[![linked](art_cloned.png)](https://example.com)',
       ].join('\n'),
     );
+  });
+});
+
+describe('splitMarkdownArtifactImages', () => {
+  it('splits text and artifact images in order, whatever the image syntax', () => {
+    expect(
+      splitMarkdownArtifactImages(
+        'See ![](a.png) and ![cap](<b.png> "title") then ![](https://example.com/c.png) end',
+      ),
+    ).toEqual([
+      { text: 'See ' },
+      { image: 'a.png' },
+      { text: ' and ' },
+      { image: 'b.png' },
+      { text: ' then ![](https://example.com/c.png) end' },
+    ]);
+  });
+
+  it('leaves image syntax in code and escaped text as text', () => {
+    const markdown = 'Code `![](a.png)` and escaped !\\[](b.png) stay.';
+    expect(splitMarkdownArtifactImages(markdown)).toEqual([{ text: markdown }]);
   });
 });

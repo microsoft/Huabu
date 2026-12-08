@@ -119,6 +119,9 @@ interface MarkdownImageDestinationSpan {
   start: number;
   end: number;
   destination: string;
+  /** The whole `![alt](destination "title")` node. */
+  nodeStart: number;
+  nodeEnd: number;
 }
 
 /** Strip the optional `<…>` wrapper from a Markdown link destination. */
@@ -162,7 +165,15 @@ function findMarkdownImageDestinations(
   });
 
   const spans: MarkdownImageDestinationSpan[] = [];
-  const visit = (node: { type: string; children?: unknown[] }): void => {
+  type VisitedNode = {
+    type: string;
+    children?: unknown[];
+    position?: {
+      start: { offset?: number };
+      end: { offset?: number };
+    };
+  };
+  const visit = (node: VisitedNode): void => {
     if (node.type === 'image') {
       const range = destinationByNode.get(node);
       if (range && range.end > range.start) {
@@ -174,6 +185,8 @@ function findMarkdownImageDestinations(
             start: range.start,
             end: range.end,
             destination,
+            nodeStart: node.position?.start.offset ?? range.start,
+            nodeEnd: node.position?.end.offset ?? range.end,
           });
         }
       }
@@ -181,14 +194,39 @@ function findMarkdownImageDestinations(
     if (Array.isArray(node.children)) {
       for (const child of node.children) {
         if (child && typeof child === 'object' && 'type' in child) {
-          visit(child as { type: string; children?: unknown[] });
+          visit(child as VisitedNode);
         }
       }
     }
   };
-  visit(tree as { type: string; children?: unknown[] });
+  visit(tree as VisitedNode);
   spans.sort((a, b) => a.start - b.start);
   return spans;
+}
+
+export type MarkdownImageSegment = { text: string } | { image: string };
+
+/**
+ * A Markdown body split into its text and its artifact images, in order. An
+ * image is a real CommonMark/GFM image node, as for
+ * {@link collectMarkdownArtifactRefs}, and `image` is its raw (unwrapped)
+ * destination; external and inline images stay in the text.
+ */
+export function splitMarkdownArtifactImages(
+  markdown: string,
+): MarkdownImageSegment[] {
+  const segments: MarkdownImageSegment[] = [];
+  let last = 0;
+  for (const span of findMarkdownImageDestinations(markdown)) {
+    if (!parseArtifactRef(span.destination)) continue;
+    if (span.nodeStart > last) {
+      segments.push({ text: markdown.slice(last, span.nodeStart) });
+    }
+    segments.push({ image: span.destination });
+    last = span.nodeEnd;
+  }
+  if (last < markdown.length) segments.push({ text: markdown.slice(last) });
+  return segments;
 }
 
 /**

@@ -10,6 +10,7 @@ import type * as CanvasModule from '../src/store/canvasStore';
 import type * as ChatModule from '../src/store/chatStore';
 import type * as PreviewActions from '../src/store/previewWorkspace/actions';
 import type * as ToolModule from '../src/store/toolStore';
+import type { Page } from '@playwright/test';
 
 const PICTURE =
   'data:image/gif;base64,R0lGODlhEAAQAIAAAP8AAP///yH5BAAAAAAALAAAAAAQABAAAAIOhI+py+0Po5y02ouz3rUAADs=';
@@ -17,7 +18,7 @@ const PICTURE =
 const ways = [
   {
     name: 'picking the image',
-    select: async (page: import('@playwright/test').Page) => {
+    select: async (page: Page) => {
       await page
         .locator('.milkdown-note-preview .ProseMirror img[src]')
         .click();
@@ -26,7 +27,7 @@ const ways = [
   },
   {
     name: 'selecting text around the image',
-    select: async (page: import('@playwright/test').Page) => {
+    select: async (page: Page) => {
       await page
         .locator('.milkdown-note-preview .ProseMirror p')
         .first()
