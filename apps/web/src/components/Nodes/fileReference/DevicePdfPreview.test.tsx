@@ -203,8 +203,17 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       mocks.documentProps?.onLoadSuccess?.({ numPages: 3 });
     });
 
-    expect(host.textContent).toContain('Workstation · /papers/attention.PDF');
-    expect(host.textContent).toContain('files.pdfPageCount:3');
+    const pathEl = host.querySelector<HTMLElement>('[data-device-file-path]');
+    const actionsEl = host.querySelector<HTMLElement>(
+      '[data-device-file-actions]',
+    );
+    expect(pathEl?.textContent).toBe('Workstation · /papers/attention.PDF');
+    expect(pathEl?.classList.contains('basis-60')).toBe(true);
+    expect(pathEl?.classList.contains('grow')).toBe(true);
+    expect(pathEl?.classList.contains('wrap-anywhere')).toBe(true);
+    expect(pathEl?.classList.contains('flex-1')).toBe(false);
+    expect(pathEl?.classList.contains('break-all')).toBe(false);
+    expect(actionsEl?.textContent).toContain('files.pdfPageCount:3');
     expect(host.querySelector('[data-testid="pdf-page-1"]')).not.toBeNull();
     // No node-only capture/excerpt/highlight UI is mounted.
     expect(host.querySelector('[data-pdf-text-drag]')).toBeNull();
