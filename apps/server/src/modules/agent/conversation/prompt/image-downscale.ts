@@ -261,16 +261,28 @@ function serialized<T>(work: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const cache = new Map<string, DownscaledImage | null>();
+/** What a failed reduction is charged in the cache, so failures are bounded too. */
+const FAILURE_COST_BYTES = 1024;
+
+interface CacheEntry {
+  value: DownscaledImage | null;
+  cost: number;
+}
+const cache = new Map<string, CacheEntry>();
 let cacheBytes = 0;
+/** Reductions under way, so a second request for the same image waits for the first. */
+const inFlight = new Map<string, Promise<DownscaledImage | null>>();
 
 function remember(key: string, value: DownscaledImage | null): void {
-  cache.set(key, value);
-  cacheBytes += value?.data.length ?? 0;
+  const previous = cache.get(key);
+  if (previous) cacheBytes -= previous.cost;
+  const cost = value ? value.data.length : FAILURE_COST_BYTES;
+  cache.set(key, { value, cost });
+  cacheBytes += cost;
   for (const [oldest, kept] of cache) {
     if (cacheBytes <= CACHE_MAX_BYTES || oldest === key) break;
     cache.delete(oldest);
-    cacheBytes -= kept?.data.length ?? 0;
+    cacheBytes -= kept.cost;
   }
 }
 
@@ -289,17 +301,24 @@ export async function downscaleForVision(
     .update(bytes)
     .update(`${mimeType}:${maxBytes}`)
     .digest('hex');
-  if (cache.has(key)) {
+  const kept = cache.get(key);
+  if (kept) {
     // Refresh its place so the least recently used goes first.
-    const kept = cache.get(key) ?? null;
     cache.delete(key);
-    cacheBytes -= kept?.data.length ?? 0;
-    remember(key, kept);
-    return kept;
+    cacheBytes -= kept.cost;
+    remember(key, kept.value);
+    return kept.value;
   }
-  const reduced = await serialized(() =>
+  const running = inFlight.get(key);
+  if (running) return running;
+  const reduction = serialized(() =>
     reduce(bytes, mimeType, maxBytes).catch(() => null),
-  );
-  remember(key, reduced);
-  return reduced;
+  )
+    .then((reduced) => {
+      remember(key, reduced);
+      return reduced;
+    })
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, reduction);
+  return reduction;
 }

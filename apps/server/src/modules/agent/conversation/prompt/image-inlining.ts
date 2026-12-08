@@ -87,6 +87,17 @@ function parseDataUrl(url: string): { mimeType: string; data: string } | null {
 }
 
 /**
+ * The ` scaled_from="WxH, N MB"` attribute for the caption of an image that was
+ * shrunk to fit, or nothing when it was not, so the model knows detail may be
+ * missing.
+ */
+export function scaledFromAttribute(resolved: ResolvedImage): string {
+  if (resolved.kind !== 'inline' || !resolved.downscaledFrom) return '';
+  const { width, height, sizeBytes } = resolved.downscaledFrom;
+  return ` scaled_from="${width}x${height}, ${(sizeBytes / (1024 * 1024)).toFixed(1)} MB"`;
+}
+
+/**
  * The image as it is when it fits in `maxBytes`, shrunk to fit when it does not,
  * and skipped as too large only when it cannot be shrunk.
  */

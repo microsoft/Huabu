@@ -33,7 +33,11 @@
 
 import path from 'node:path';
 
-import { resolveImageUrl, MAX_INLINE_IMAGE_BYTES } from './image-inlining.js';
+import {
+  resolveImageUrl,
+  MAX_INLINE_IMAGE_BYTES,
+  scaledFromAttribute,
+} from './image-inlining.js';
 import { escapeXmlAttr, escapeXmlText } from './node-element.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { isRasterizableImageMime } from '../../../../utils/mime.js';
@@ -114,12 +118,8 @@ export async function buildAttachmentParts(
         // pixels but does not know which canvas nodes they came from.
         // An image that was shrunk to fit says what it was, so the model
         // knows detail may be missing and where the original is.
-        const scaledFrom =
-          resolved?.kind === 'inline' ? resolved.downscaledFrom : undefined;
-        if (originIds.length > 0 || scaledFrom) {
-          const scaled = scaledFrom
-            ? ` scaled_from="${scaledFrom.width}x${scaledFrom.height}, ${(scaledFrom.sizeBytes / (1024 * 1024)).toFixed(1)} MB"`
-            : '';
+        const scaled = resolved ? scaledFromAttribute(resolved) : '';
+        if (originIds.length > 0 || scaled) {
           parts.push({
             type: 'text',
             text: `<attachment type="image" name="${escapeXmlAttr(label)}"${originAttr}${scaled} />`,

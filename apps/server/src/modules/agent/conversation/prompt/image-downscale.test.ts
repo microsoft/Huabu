@@ -99,6 +99,19 @@ describe('downscaleForVision', () => {
   });
 });
 
+describe('downscaleForVision under concurrency', () => {
+  it('waits for a reduction already under way instead of repeating it', async () => {
+    const photo = noiseJpeg(1600, 1200, 90);
+    // Two requests for the same image before either has finished.
+    const [first, second] = await Promise.all([
+      downscaleForVision(photo, 'image/jpeg', FOUR_MB),
+      downscaleForVision(Buffer.from(photo), 'image/jpeg', FOUR_MB),
+    ]);
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
+  });
+});
+
 describe('readJpegOrientation', () => {
   it('reads the orientation a phone writes and treats anything else as upright', () => {
     const plain = redBlueJpeg(40, 20);
