@@ -431,6 +431,13 @@ function registerLocalAgent(origin: string): void {
         value &&
         typeof value === 'object' &&
         'kind' in value &&
+        value.kind === 'forget'
+      )
+        return { kind: 'forget' };
+      if (
+        value &&
+        typeof value === 'object' &&
+        'kind' in value &&
         value.kind === 'device' &&
         'maxAgents' in value &&
         typeof value.maxAgents === 'number' &&
@@ -466,7 +473,8 @@ function registerLocalAgent(origin: string): void {
     forgetDevice: () => {
       retireDevicePort?.();
       retireDevicePort = null;
-      getSecrets().set(deviceSlot, null);
+      // The record and the pending-forget marker go in one atomic write.
+      getSecrets().update({ [deviceSlot]: null, [key]: null });
     },
     requestCredential: async ({ reenroll }) => {
       requireEncryption();
@@ -479,7 +487,21 @@ function registerLocalAgent(origin: string): void {
       // A surviving record (for example after an interrupted renewal or a
       // worker that stopped unexpectedly) resumes without a new code; the
       // worker recovers its saved operation itself.
-      if (!reenroll && getSecrets().get(deviceSlot))
+      const saved = getSecrets().get(deviceSlot);
+      if (!reenroll && saved) {
+        // Consent is the signed-in member's: resume only their own record.
+        // A record of another member, or one that cannot be checked, is kept
+        // untouched and nothing starts.
+        if (
+          !(await runtime.desktopRecordBelongsToMember(
+            origin,
+            saved,
+            signedInFetch,
+          ))
+        )
+          throw new Error(
+            "This device's saved connection belongs to another account or could not be checked. Sign in with the account that connected this device, then connect again. Nothing was changed.",
+          );
         return {
           kind: 'device',
           maxAgents: await runtime.fetchDesktopAgentLimit(
@@ -487,6 +509,7 @@ function registerLocalAgent(origin: string): void {
             signedInFetch,
           ),
         };
+      }
       // A Server that enrolls devices gets a key-bound credential for this
       // device's own ID; any other keeps the reusable credential.
       const enrollment = await runtime.fetchDesktopEnrollment(

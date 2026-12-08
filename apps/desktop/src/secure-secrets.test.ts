@@ -146,6 +146,29 @@ describe('isDesktopSecretId', () => {
       );
     }
   });
+
+  it('updates several entries in one atomic write', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'huabu-secure-update-'));
+    try {
+      const codec = {
+        encryptString: (value: string) => Buffer.from(`x:${value}`),
+        decryptString: (value: Buffer) => value.toString().slice(2),
+      };
+      const store = new DesktopSecureSecretStore(dir, codec);
+      store.set('keep', 'a');
+      store.set('one', 'b');
+      store.set('two', 'c');
+      store.update({ one: null, two: null });
+      const reopened = new DesktopSecureSecretStore(dir, codec);
+      expect([
+        reopened.get('keep'),
+        reopened.get('one'),
+        reopened.get('two'),
+      ]).toEqual(['a', null, null]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('DesktopSecureSecretStore.hasEntries', () => {

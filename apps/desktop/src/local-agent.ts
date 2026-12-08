@@ -27,6 +27,12 @@ export type LocalAgentCredential =
   | { kind?: 'token'; token: string; maxAgents: number }
   | { kind: 'device'; maxAgents: number; enrollmentCode?: string };
 
+/**
+ * What survives a restart: how to reconnect, or `forget` while an explicit
+ * Disconnect has not yet removed the device's enrollment record.
+ */
+export type SavedLocalAgent = LocalAgentCredential | { kind: 'forget' };
+
 /** The part of a credential that may be saved for automatic reconnection. */
 export function savedLocalAgentCredential(
   credential: LocalAgentCredential,
@@ -49,11 +55,12 @@ interface LocalAgentOptions {
     displayName: string;
     version: string;
   }>;
-  readCredential(): LocalAgentCredential | null;
+  readCredential(): SavedLocalAgent | null;
   /** Save or clear what restarts the worker when Huabu starts. Clearing it
    * stops automatic reconnection; it never removes the device's enrollment
-   * record, which still holds an interrupted renewal's key and operation. */
-  saveCredential(credential: LocalAgentCredential | null): void;
+   * record, which still holds an interrupted renewal's key and operation.
+   * `forget` also stops reconnection and marks an unfinished Disconnect. */
+  saveCredential(credential: SavedLocalAgent | null): void;
   /**
    * Credential for the next start. Unless `reenroll` is set, a device whose
    * enrollment record survives starts from it, so an interrupted renewal can
@@ -62,8 +69,9 @@ interface LocalAgentOptions {
   requestCredential(options: {
     reenroll: boolean;
   }): Promise<LocalAgentCredential>;
-  /** Remove this device's enrollment record. Called only after the worker
-   * is verified stopped, and must stop answering its record requests first. */
+  /** Remove this device's enrollment record and the saved `forget` marker
+   * in one write. Called only after the worker is verified stopped, and must
+   * stop answering its record requests first. */
   forgetDevice(): void;
   start(credential: LocalAgentCredential): Promise<LocalAgentChild>;
   forceTerminate(child: LocalAgentChild): void;
@@ -86,6 +94,8 @@ export class LocalAgentManager {
   private connectionRejected = false;
   /** The Server refused the saved enrollment; the next connection enrolls. */
   private reenroll = false;
+  /** An explicit Disconnect has not yet removed the enrollment record. */
+  private forgetPending = false;
 
   constructor(private readonly options: LocalAgentOptions) {}
 
@@ -103,7 +113,17 @@ export class LocalAgentManager {
     try {
       this.publish({ device: await this.options.readDevice() });
       if (this.quitting) return;
-      this.credential = this.options.readCredential();
+      const saved = this.options.readCredential();
+      if (saved?.kind === 'forget') {
+        // Finish the Disconnect that stopped before removing the record;
+        // no worker starts.
+        this.forgetPending = true;
+        this.publish({ enabled: true });
+        this.finishForget();
+        this.publish({ enabled: false, status: 'disabled', error: null });
+        return;
+      }
+      this.credential = saved;
       if (!this.credential) return;
       this.publish({ enabled: true });
       await this.run();
@@ -126,7 +146,10 @@ export class LocalAgentManager {
         this.credential = null;
         this.publish({ enabled: false });
         try {
-          this.options.saveCredential(null);
+          // Durable intent first: a failure after this point is finished on
+          // the next Disconnect, Connect or launch, never undone.
+          this.options.saveCredential({ kind: 'forget' });
+          this.forgetPending = true;
         } catch (error) {
           this.publish({ enabled: true });
           throw error;
@@ -135,7 +158,7 @@ export class LocalAgentManager {
         }
         // Only once the worker is verified gone, so no late write can put
         // the record back.
-        this.options.forgetDevice();
+        this.finishForget();
         this.reenroll = false;
         this.publish({
           status: 'disabled',
@@ -145,6 +168,9 @@ export class LocalAgentManager {
       } else {
         if (this.cleanupError) throw this.cleanupError;
         await this.stop();
+        // A Disconnect that did not finish is completed before connecting,
+        // so its record is never silently reused.
+        if (this.forgetPending) this.finishForget();
         this.publish({
           status: 'connecting',
           error: null,
@@ -168,6 +194,19 @@ export class LocalAgentManager {
       this.busy = false;
     }
     return this.getState();
+  }
+
+  /** Remove the record; on failure stay retryable with Disconnect shown. */
+  private finishForget(): void {
+    try {
+      this.options.forgetDevice();
+    } catch (error) {
+      this.publish({ enabled: true });
+      throw new Error(
+        `This device's saved connection could not be removed (${error instanceof Error ? error.message : String(error)}). Disconnect again to finish; no worker was started.`,
+      );
+    }
+    this.forgetPending = false;
   }
 
   private fail(error: unknown): void {
@@ -288,7 +327,9 @@ export class LocalAgentManager {
     let removalFailed = false;
     this.credential = null;
     try {
-      this.options.saveCredential(null);
+      this.options.saveCredential(
+        this.forgetPending ? { kind: 'forget' } : null,
+      );
     } catch (error) {
       removalFailed = true;
       message += ` Saved authorization could not be removed: ${error instanceof Error ? error.message : String(error)}. Disconnect again before restarting Huabu.`;

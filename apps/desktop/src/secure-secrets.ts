@@ -162,11 +162,18 @@ export class DesktopSecureSecretStore {
   }
 
   set(key: string, value: string | null): void {
+    this.update({ [key]: value });
+  }
+
+  /** Replace or remove several entries in one atomic write: all or none. */
+  update(changes: Record<string, string | null>): void {
     this.assertLoaded();
     const entries = { ...this.encrypted.entries };
-    if (value === null) {
-      delete entries[key];
-    } else {
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) {
+        delete entries[key];
+        continue;
+      }
       const encrypted = this.codec.encryptString(value);
       if (this.codec.decryptString(encrypted) !== value) {
         throw new Error('Secure credential encryption verification failed');
