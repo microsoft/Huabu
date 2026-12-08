@@ -24,6 +24,11 @@ import { useTranslation } from 'react-i18next';
 
 import { getMissingFileKind } from '@/components/Nodes/missingFile';
 import { hasNodePreview } from '@/components/Nodes/previews';
+import {
+  renameSpaceTitle,
+  SPACE_RENAME_ERROR_KEY,
+  useSpaceRenameAccess,
+} from '@/components/Nodes/spacePreview/spaceRename';
 import { canMoveNodesToParent } from '@/handler/canvasCommand/uiIntent';
 import useCanvasStore from '@/store/canvasStore.ts';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
@@ -32,6 +37,7 @@ import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import {
@@ -148,6 +154,28 @@ const SortableRow = React.memo(
     const { listeners, setNodeRef } = useSortable({
       id: item.id,
     });
+    const isSpaceRow = item.node.type === 'spacePreview';
+    const spaceTarget =
+      isSpaceRow && typeof item.node.data.targetCanvasId === 'string'
+        ? item.node.data.targetCanvasId
+        : '';
+    const canRenameSpace = useSpaceRenameAccess(
+      spaceTarget,
+      item.node.data.locked === true,
+      isSpaceRow && spaceTarget !== '',
+    );
+    const handleRowRename = async (newName: string): Promise<boolean> => {
+      if (!isSpaceRow) return onRename(item.id, newName);
+      const result = await renameSpaceTitle(
+        spaceTarget,
+        newName,
+        useWorkspaceStore.getState().spaceTitles[spaceTarget] ?? null,
+      );
+      if (!result.ok) {
+        toast(t(SPACE_RENAME_ERROR_KEY[result.reason]), { tone: 'warning' });
+      }
+      return result.ok;
+    };
     const missingFileKind = getMissingFileKind(item.node.data);
     const missingFileLabel =
       missingFileKind === 'sidecar'
@@ -193,10 +221,10 @@ const SortableRow = React.memo(
         aria-expanded={isCollapsible ? !isCollapsed : undefined}
         tabIndex={tabIndex}
         data-layer-id={item.id}
-        // A Space shortcut's name is its target Space's title, not a node
-        // label, so renaming the row here would write a label nothing reads.
-        editable={item.node.type !== 'spacePreview'}
-        onRename={(newName) => onRename(item.id, newName)}
+        // A Space shortcut's name is its target Space's title, so its rename
+        // goes through the shared Space rename, and only for those allowed.
+        editable={isSpaceRow ? canRenameSpace : true}
+        onRename={handleRowRename}
         onToggleCollapse={() => onToggleCollapse(item.id)}
         onToggleLock={() => onToggleLock(item.id)}
         // DnD plumbing - disabled if dragging is disabled

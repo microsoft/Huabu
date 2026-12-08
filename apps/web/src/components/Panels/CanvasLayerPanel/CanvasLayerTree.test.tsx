@@ -31,7 +31,19 @@ const mocks = vi.hoisted(() => ({
   reorderNodes: vi.fn(),
   moveNodeIntoFrame: vi.fn(),
   moveNodeOutOfFrame: vi.fn(),
+  spaceAccess: { allowed: false },
+  renameSpaceTitle: vi.fn(),
   dnd: {} as DndContextProps,
+}));
+
+vi.mock('@/components/Nodes/spacePreview/spaceRename', () => ({
+  useSpaceRenameAccess: () => mocks.spaceAccess.allowed,
+  renameSpaceTitle: mocks.renameSpaceTitle,
+  SPACE_RENAME_ERROR_KEY: {
+    conflict: 'spacePreview.nameConflict',
+    changed: 'spacePreview.nameChanged',
+    failed: 'spacePreview.renameFailed',
+  },
 }));
 
 vi.mock('react-i18next', () => ({
@@ -553,19 +565,14 @@ describe('CanvasLayerTree activation', () => {
     });
   });
 
-  it('renames an ordinary row inline but not a Space shortcut row', async () => {
+  it('renames an ordinary row inline but not a Space row without manage access', async () => {
+    mocks.spaceAccess.allowed = false;
     await renderTree([
       item('note-1', 'note'),
       item('space-1', 'spacePreview', undefined, {
         targetCanvasId: 'canvas-2',
       }),
     ]);
-    const doubleClick = (id: string) =>
-      act(() => {
-        row(id).dispatchEvent(
-          new MouseEvent('dblclick', { bubbles: true, cancelable: true }),
-        );
-      });
 
     doubleClick('space-1');
     expect(container.querySelector('input')).toBeNull();
@@ -573,7 +580,77 @@ describe('CanvasLayerTree activation', () => {
     doubleClick('note-1');
     expect(container.querySelector('input')).not.toBeNull();
   });
+
+  it('renames a Space row through the shared Space rename, not the node label', async () => {
+    mocks.spaceAccess.allowed = true;
+    mocks.renameSpaceTitle.mockResolvedValue({ ok: true, title: 'Plans' });
+    const tryRename = vi.fn();
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+    useCanvasStore.setState({ tryRename });
+
+    doubleClick('space-1');
+    enterName('Plans');
+    await act(async () => {});
+
+    expect(mocks.renameSpaceTitle).toHaveBeenCalledWith(
+      'canvas-2',
+      'Plans',
+      null,
+    );
+    expect(tryRename).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('tells the user why a Space row rename failed', async () => {
+    mocks.spaceAccess.allowed = true;
+    mocks.renameSpaceTitle.mockResolvedValue({
+      ok: false,
+      reason: 'conflict',
+    });
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+
+    doubleClick('space-1');
+    enterName('Taken');
+    await act(async () => {});
+
+    expect(mocks.toast).toHaveBeenCalledWith('spacePreview.nameConflict', {
+      tone: 'warning',
+    });
+  });
 });
+
+function doubleClick(id: string) {
+  act(() => {
+    row(id).dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, cancelable: true }),
+    );
+  });
+}
+
+function enterName(name: string) {
+  const input = container.querySelector<HTMLInputElement>('input');
+  if (!input) throw new Error('No rename input');
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set?.call(input, name);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+  });
+}
 
 describe('CanvasLayerTree collision input', () => {
   it('uses the keyboard collision rectangle when no pointer exists', () => {
