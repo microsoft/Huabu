@@ -9,7 +9,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -71,9 +77,17 @@ import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import {
+  BatchNodeActionMenuItems,
   NodeActionMenuItems,
   TopicClusterActionMenuItems,
 } from '../NodeActionMenuItems';
+import {
+  filterDeletableSidebarNodeIds,
+  resolveOrderedSidebarBatchIds,
+  resolveSidebarMultiSelection,
+  useSidebarSelectionStore,
+  useStudioSidebarEscapeClear,
+} from '../sidebarMultiSelection';
 import { SidebarPanel } from '../SidebarPanel';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
 
@@ -551,6 +565,12 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       : null;
   });
   const isSearchActive = useSearchStore((s) => s.query.length > 0);
+  const studioSelectedIds = useSidebarSelectionStore((s) =>
+    isStudio && s.canvasId === canvasId ? s.selectedIds : null,
+  );
+  useStudioSidebarEscapeClear(isStudio && studioSelectedIds !== null);
+  const canvasSelectionAnchorRef = useRef<string | null>(null);
+  const topicsTreeRef = useRef<HTMLDivElement>(null);
 
   const canvasKey = canvasId || '__default__';
   const [collapseOverridesByCanvas, setCollapseOverridesByCanvas] = useState<
@@ -581,6 +601,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     () => new Map(nodes.map((node) => [node.id, node])),
     [nodes],
   );
+
+  useEffect(() => {
+    if (!isStudio || !canvasId) return;
+    useSidebarSelectionStore
+      .getState()
+      .pruneToNodeIds(canvasId, new Set(nodeById.keys()));
+  }, [canvasId, isStudio, nodeById]);
 
   const remoteSpaces = useWorkspaceActiveAgents(
     canvasId || undefined,
@@ -901,9 +928,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       const studioActive = usePanelStore.getState().isStudio;
       if (!studioActive) {
         selectNodes([node.id], false);
+        canvasSelectionAnchorRef.current = node.id;
         if (rfInstance && canvasWrapper) {
           revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
         }
+      } else {
+        useSidebarSelectionStore
+          .getState()
+          .setSelection(canvasId, null, node.id);
       }
 
       if (node.type === 'spacePreview') {
@@ -957,6 +989,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const activateRemoteAgent = useCallback(
     (item: RemoteActiveAgentItem) => {
+      useSidebarSelectionStore.getState().clearSelection();
+      if (
+        !usePanelStore.getState().isStudio &&
+        useCanvasStore.getState().nodes.some((n) => n.selected)
+      ) {
+        selectNodes([], false);
+        canvasSelectionAnchorRef.current = null;
+      }
       const key = `${item.canvasId}:${item.agent.threadId}`;
       const preAttention = remoteStatusToAttention(item.agent.status);
       setMruState((prev) => {
@@ -1009,7 +1049,294 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         usePanelStore.getState().setLeftCollapsed(true);
       }
     },
-    [canvasKey],
+    [canvasKey, selectNodes],
+  );
+
+  const orderedVisibleNodeIds = useMemo(() => {
+    const ordered: string[] = [];
+    const pushIfPresent = (id: string) => {
+      if (nodeById.has(id)) ordered.push(id);
+    };
+    for (const item of snapshot.workingItems) {
+      if (item.kind === 'cluster') {
+        if (
+          item.cluster.nodeIds.length > 0 &&
+          !isSectionCollapsed(
+            item.cluster.id,
+            Boolean(item.cluster.isInstruction),
+          )
+        ) {
+          for (const id of item.cluster.nodeIds) pushIfPresent(id);
+        }
+      } else {
+        pushIfPresent(item.nodeId);
+      }
+    }
+    if (
+      snapshot.idleStandaloneAgentIds.length > 0 &&
+      !isSectionCollapsed('standalone-agents', false)
+    ) {
+      for (const id of snapshot.idleStandaloneAgentIds) pushIfPresent(id);
+    }
+    for (const cluster of snapshot.instructionClusters) {
+      if (
+        cluster.nodeIds.length > 0 &&
+        !isSectionCollapsed(cluster.id, Boolean(cluster.isInstruction))
+      ) {
+        for (const id of cluster.nodeIds) pushIfPresent(id);
+      }
+    }
+    if (
+      snapshot.unclusteredNodeIds.length > 0 &&
+      !isSectionCollapsed('unclustered', false)
+    ) {
+      for (const id of snapshot.unclusteredNodeIds) pushIfPresent(id);
+    }
+    return ordered;
+  }, [isSectionCollapsed, nodeById, snapshot]);
+
+  const explicitSelectedIdSet = useMemo(() => {
+    if (isStudio) {
+      if (studioSelectedIds === null) return null;
+      const set = new Set<string>();
+      for (const id of studioSelectedIds) {
+        if (nodeById.has(id)) set.add(id);
+      }
+      return set;
+    }
+    const set = new Set<string>();
+    for (const node of nodes) {
+      if (node.selected) set.add(node.id);
+    }
+    return set.size > 0 ? set : null;
+  }, [isStudio, nodeById, nodes, studioSelectedIds]);
+
+  const selectedIdSet = useMemo(() => {
+    if (explicitSelectedIdSet !== null) {
+      return explicitSelectedIdSet;
+    }
+    if (activePreviewNodeId && nodeById.has(activePreviewNodeId)) {
+      return new Set([activePreviewNodeId]);
+    }
+    return new Set<string>();
+  }, [activePreviewNodeId, explicitSelectedIdSet, nodeById]);
+
+  const hasExplicitBatchSelection =
+    explicitSelectedIdSet !== null && explicitSelectedIdSet.size > 1;
+
+  const handleNodeRowClick = useCallback(
+    (node: Node, event: React.MouseEvent) => {
+      event.stopPropagation();
+      const isShift = event.shiftKey;
+      const isMulti = event.metaKey || event.ctrlKey;
+      if (!isShift && !isMulti) {
+        activateNode(node, false);
+        return;
+      }
+
+      if (usePanelStore.getState().isStudio) {
+        const studioState = useSidebarSelectionStore.getState();
+        const hasExplicitSession =
+          studioState.canvasId === canvasId && studioState.selectedIds !== null;
+        const seedIds =
+          activePreviewNodeId && nodeById.has(activePreviewNodeId)
+            ? [activePreviewNodeId]
+            : [];
+        const currentSelectedIds = hasExplicitSession
+          ? (studioState.selectedIds ?? [])
+          : seedIds;
+        const currentAnchor =
+          (studioState.canvasId === canvasId ? studioState.anchorId : null) ??
+          seedIds[0] ??
+          null;
+        const next = resolveSidebarMultiSelection({
+          orderedVisibleIds: orderedVisibleNodeIds,
+          currentSelectedIds,
+          anchorId: currentAnchor,
+          clickedId: node.id,
+          shiftKey: isShift,
+          modKey: isMulti,
+        });
+        studioState.setSelection(canvasId, next.selectedIds, next.anchorId);
+        return;
+      }
+
+      const liveNodes = useCanvasStore.getState().nodes;
+      const explicitCanvasIds = liveNodes
+        .filter((candidate) => candidate.selected)
+        .map((candidate) => candidate.id);
+      const seedIds =
+        explicitCanvasIds.length > 0
+          ? explicitCanvasIds
+          : activePreviewNodeId && nodeById.has(activePreviewNodeId)
+            ? [activePreviewNodeId]
+            : [];
+      const currentAnchor =
+        canvasSelectionAnchorRef.current ??
+        (seedIds.length === 1 ? seedIds[0] : null);
+      const next = resolveSidebarMultiSelection({
+        orderedVisibleIds: orderedVisibleNodeIds,
+        currentSelectedIds: seedIds,
+        anchorId: currentAnchor,
+        clickedId: node.id,
+        shiftKey: isShift,
+        modKey: isMulti,
+      });
+      selectNodes(next.selectedIds, false);
+      canvasSelectionAnchorRef.current = next.anchorId;
+      if (rfInstance && canvasWrapper && next.selectedIds.length > 0) {
+        revealNodesOnCanvas(rfInstance, canvasWrapper, next.selectedIds, 400);
+      }
+    },
+    [
+      activateNode,
+      activePreviewNodeId,
+      canvasId,
+      canvasWrapper,
+      nodeById,
+      orderedVisibleNodeIds,
+      rfInstance,
+      selectNodes,
+    ],
+  );
+
+  const handleNodeMenuOpenChange = useCallback(
+    (nodeId: string, open: boolean) => {
+      if (!open) return;
+      if (usePanelStore.getState().isStudio) {
+        const studioState = useSidebarSelectionStore.getState();
+        if (
+          studioState.canvasId === canvasId &&
+          studioState.selectedIds !== null &&
+          !studioState.selectedIds.includes(nodeId)
+        ) {
+          studioState.setSelection(canvasId, [nodeId], nodeId);
+        }
+        return;
+      }
+      const currentSelected = useCanvasStore
+        .getState()
+        .nodes.filter((candidate) => candidate.selected)
+        .map((candidate) => candidate.id);
+      if (currentSelected.length > 0 && !currentSelected.includes(nodeId)) {
+        selectNodes([nodeId], false);
+        canvasSelectionAnchorRef.current = nodeId;
+      }
+    },
+    [canvasId, selectNodes],
+  );
+
+  const handleClearBatchSelection = useCallback(() => {
+    if (usePanelStore.getState().isStudio) {
+      useSidebarSelectionStore.getState().clearSelection();
+    }
+  }, []);
+
+  const focusTopicRow = useCallback((nodeId: string) => {
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(`topic-node-${nodeId}`)
+        : `topic-node-${nodeId}`;
+    topicsTreeRef.current
+      ?.querySelector<HTMLElement>(`[data-testid="${escaped}"]`)
+      ?.focus();
+  }, []);
+
+  const handleNodeRowKeyDown = useCallback(
+    (nodeId: string, event: React.KeyboardEvent) => {
+      if (event.target !== event.currentTarget) return;
+      const node = nodeById.get(nodeId);
+      if (!node) return;
+
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        activateNode(node, false);
+        return;
+      }
+      if (
+        event.key === 'Escape' &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        if (usePanelStore.getState().isStudio) {
+          const studioState = useSidebarSelectionStore.getState();
+          if (studioState.selectedIds !== null) {
+            event.preventDefault();
+            studioState.clearSelection();
+          }
+        } else {
+          const snapshot = useCanvasStore.getState();
+          if (snapshot.nodes.some((candidate) => candidate.selected)) {
+            event.preventDefault();
+            snapshot.selectNodes([], false);
+            canvasSelectionAnchorRef.current = null;
+          }
+        }
+        return;
+      }
+      if (
+        (event.key === 'Delete' || event.key === 'Backspace') &&
+        !event.nativeEvent.isComposing &&
+        !event.altKey &&
+        !event.ctrlKey
+      ) {
+        const snapshot = useCanvasStore.getState();
+        if (!selectCanWriteCanvas(snapshot)) {
+          return;
+        }
+        if (usePanelStore.getState().isStudio) {
+          const studioState = useSidebarSelectionStore.getState();
+          if (
+            studioState.canvasId === canvasId &&
+            studioState.selectedIds !== null &&
+            studioState.selectedIds.length > 0
+          ) {
+            event.preventDefault();
+            const deletable = filterDeletableSidebarNodeIds(
+              snapshot.nodes,
+              studioState.selectedIds,
+            );
+            if (deletable.length > 0) {
+              snapshot.deleteNodes(deletable);
+              studioState.clearSelection();
+            }
+          }
+          return;
+        }
+        const selected = snapshot.nodes
+          .filter((candidate) => candidate.selected)
+          .map((candidate) => candidate.id);
+        if (selected.length > 0) {
+          event.preventDefault();
+          const deletable = filterDeletableSidebarNodeIds(
+            snapshot.nodes,
+            selected,
+          );
+          if (deletable.length > 0) {
+            snapshot.deleteNodes(deletable);
+          }
+        }
+        return;
+      }
+      const idx = orderedVisibleNodeIds.indexOf(nodeId);
+      if (idx < 0) return;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        if (idx < orderedVisibleNodeIds.length - 1) {
+          focusTopicRow(orderedVisibleNodeIds[idx + 1]);
+        }
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (idx > 0) {
+          focusTopicRow(orderedVisibleNodeIds[idx - 1]);
+        }
+      }
+    },
+    [activateNode, canvasId, focusTopicRow, nodeById, orderedVisibleNodeIds],
   );
 
   const renderNodeRow = useCallback(
@@ -1018,9 +1345,8 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       if (!node) {
         return null;
       }
-      const isSelected = isStudio
-        ? activePreviewNodeId === node.id
-        : Boolean(node.selected || activePreviewNodeId === node.id);
+      const isSelected = selectedIdSet.has(node.id);
+      const isBatchSelected = hasExplicitBatchSelection && isSelected;
       const canRename =
         node.type === 'spacePreview'
           ? canRenameSpacePreviewNode(node)
@@ -1030,6 +1356,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           key={node.id}
           depth={depth}
           role="treeitem"
+          tabIndex={0}
           aria-selected={isSelected}
           data-testid={`topic-node-${node.id}`}
           icon={<LayerNodeIcon node={node} />}
@@ -1040,39 +1367,71 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             if (!canvasId) {
               return;
             }
+            const dragIds = isBatchSelected
+              ? resolveOrderedSidebarBatchIds(
+                  orderedVisibleNodeIds,
+                  selectedIdSet,
+                  node.id,
+                )
+              : [node.id];
             writeChatNodesDragData(event.dataTransfer, {
               canvasId,
-              nodeIds: [node.id],
+              nodeIds: dragIds,
             });
           }}
           editable={canRename}
           renameOnDoubleClick={false}
           onRename={(nextName) => handleRenameNode(node, nextName)}
-          onClick={() => activateNode(node, false)}
+          onClick={(event) => handleNodeRowClick(node, event)}
           onDoubleClick={() => activateNode(node, true)}
-          renderMenuItems={({ closeMenu, anchorElement, startRename }) => (
-            <NodeActionMenuItems
-              node={node}
-              canvasId={canvasId}
-              canWrite={canWrite}
-              surface="sidebar"
-              anchorElement={anchorElement}
-              onRequestRename={canRename ? startRename : undefined}
-              onSelectAction={closeMenu}
-            />
-          )}
+          onKeyDown={(event) => handleNodeRowKeyDown(node.id, event)}
+          onMenuOpenChange={(open) => handleNodeMenuOpenChange(node.id, open)}
+          renderMenuItems={
+            isBatchSelected
+              ? canWrite && canvasId
+                ? ({ closeMenu, anchorElement }) => (
+                    <BatchNodeActionMenuItems
+                      nodeIds={resolveOrderedSidebarBatchIds(
+                        orderedVisibleNodeIds,
+                        selectedIdSet,
+                      )}
+                      canvasId={canvasId}
+                      canWrite={canWrite}
+                      anchorElement={anchorElement}
+                      onSelectAction={closeMenu}
+                      onAfterDelete={handleClearBatchSelection}
+                    />
+                  )
+                : undefined
+              : ({ closeMenu, anchorElement, startRename }) => (
+                  <NodeActionMenuItems
+                    node={node}
+                    canvasId={canvasId}
+                    canWrite={canWrite}
+                    surface="sidebar"
+                    anchorElement={anchorElement}
+                    onRequestRename={canRename ? startRename : undefined}
+                    onSelectAction={closeMenu}
+                  />
+                )
+          }
         />
       );
     },
     [
       activateNode,
-      activePreviewNodeId,
       canWrite,
       canvasId,
       getNodeLabel,
+      handleClearBatchSelection,
+      handleNodeMenuOpenChange,
+      handleNodeRowClick,
+      handleNodeRowKeyDown,
       handleRenameNode,
-      isStudio,
+      hasExplicitBatchSelection,
       nodeById,
+      orderedVisibleNodeIds,
+      selectedIdSet,
     ],
   );
 
@@ -1321,8 +1680,10 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             </div>
           ) : (
             <div
+              ref={topicsTreeRef}
               role="tree"
               aria-label={t('topics.title')}
+              aria-multiselectable="true"
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
             >
               {renderOtherSpacesSection()}

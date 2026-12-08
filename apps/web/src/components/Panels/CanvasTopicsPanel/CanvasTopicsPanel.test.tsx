@@ -12,6 +12,9 @@ import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { registerAppNavigate } from '@/utils/appNavigation';
+import { readChatNodesDragData } from '@/utils/io/chatNodeDrop';
+
+import { useSidebarSelectionStore } from '../sidebarMultiSelection';
 
 import { CanvasTopicsPanel } from './index';
 
@@ -67,14 +70,17 @@ describe('CanvasTopicsPanel', () => {
       workspace: createEmptyWorkspace(),
     });
     usePanelStore.setState({
+      isStudio: false,
       leftMode: 'topics',
       isLeftCollapsed: false,
       isRightCollapsed: true,
       isPreviewFullscreen: true,
     });
+    useSidebarSelectionStore.getState().clearSelection();
   });
 
   afterEach(() => {
+    useSidebarSelectionStore.getState().clearSelection();
     registerAppNavigate(null);
     act(() => root?.unmount());
     container?.remove();
@@ -900,5 +906,321 @@ describe('CanvasTopicsPanel', () => {
 
     expect(otherHeader()?.getAttribute('aria-expanded')).toBe('true');
     expect(remoteIds()[0]).toBe('topic-remote-agent-space-2-remote-unread');
+  });
+
+  it('supports Studio explicit multi-selection, batch drag/menu/delete, OQ3 menu normalization, and Escape without mutating Canvas selection', () => {
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-remote',
+        title: 'Remote Space',
+        updatedAt: 500,
+        agents: [
+          {
+            nodeId: 'remote-q',
+            threadId: 'remote-thread',
+            title: 'Remote Running',
+            status: 'running',
+            lastActivityAt: 500,
+          },
+        ],
+      },
+    ];
+
+    const selectNodes = vi.fn();
+    const deleteNodes = vi.fn((ids: string[]) => {
+      const drop = new Set(ids);
+      useCanvasStore.setState((state) => ({
+        nodes: state.nodes.filter((n) => !drop.has(n.id)),
+      }));
+    });
+
+    const nodes: Node[] = [
+      {
+        id: 'cluster-frame',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Feature Cluster' },
+      },
+      {
+        id: 'note-2',
+        type: 'note',
+        parentId: 'cluster-frame',
+        position: { x: 10, y: 60 },
+        data: { label: 'Note 2', content: '# 2' },
+      },
+      {
+        id: 'note-1',
+        type: 'note',
+        parentId: 'cluster-frame',
+        position: { x: 10, y: 10 },
+        data: { label: 'Note 1', content: '# 1' },
+      },
+      {
+        id: 'prompt-frame',
+        type: 'frame',
+        position: { x: 300, y: 0 },
+        data: { label: 'prompt: hidden rules' },
+      },
+      {
+        id: 'prompt-note',
+        type: 'note',
+        parentId: 'prompt-frame',
+        position: { x: 10, y: 10 },
+        data: { label: 'Prompt Body', content: '# rules' },
+      },
+      {
+        id: 'note-locked',
+        type: 'note',
+        position: { x: 600, y: 80 },
+        data: { label: 'Locked Note', content: '# locked', locked: true },
+      },
+      {
+        id: 'note-3',
+        type: 'note',
+        position: { x: 600, y: 0 },
+        data: { label: 'Note 3', content: '# 3' },
+      },
+    ];
+
+    usePanelStore.setState({
+      isStudio: true,
+      isRightCollapsed: false,
+      isPreviewFullscreen: true,
+    });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes,
+      edges: [] as Edge[],
+      selectNodes,
+      deleteNodes,
+      moveSelectionDialogOpen: false,
+      moveSelectionTargetIds: null,
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const topicRow = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+
+    // 1. Plain click on note-1 activates Preview without calling selectNodes.
+    act(() => {
+      topicRow('note-1')?.click();
+    });
+    expect(selectNodes).not.toHaveBeenCalled();
+    expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
+
+    // 2. Shift+Click on note-3 selects visible range ['note-1', 'note-2', 'note-3'],
+    // skipping collapsed prompt-note and Other Spaces remote rows, without switching Preview!
+    act(() => {
+      topicRow('note-3')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(selectNodes).not.toHaveBeenCalled();
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'note-1',
+      'note-2',
+      'note-3',
+    ]);
+    expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('note-2')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('note-3')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('note-locked')?.getAttribute('aria-selected')).toBe(
+      'false',
+    );
+
+    // 3. Batch drag on note-2 carries all 3 selected node IDs in visible order.
+    const dataStore = new Map<string, string>();
+    const transferTypes: string[] = [];
+    const mockDataTransfer = {
+      effectAllowed: 'none',
+      types: transferTypes,
+      setData: (type: string, value: string) => {
+        dataStore.set(type, value);
+        if (!transferTypes.includes(type)) {
+          transferTypes.push(type);
+        }
+      },
+      getData: (type: string) => dataStore.get(type) ?? '',
+    } as unknown as DataTransfer;
+
+    act(() => {
+      const dragStart = new Event('dragstart', {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(dragStart, 'dataTransfer', {
+        value: mockDataTransfer,
+      });
+      topicRow('note-2')?.dispatchEvent(dragStart);
+    });
+    expect(readChatNodesDragData(mockDataTransfer)).toEqual({
+      canvasId: 'space-1',
+      nodeIds: ['note-1', 'note-2', 'note-3'],
+    });
+
+    // 4. Right-clicking selected note-2 opens BatchNodeActionMenuItems (Collect, Move, Delete).
+    act(() => {
+      topicRow('note-2')?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    const batchMenuLabels = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).map((el) => el.textContent ?? '');
+    expect(
+      batchMenuLabels.some((label) =>
+        label.includes('Collect into child Space'),
+      ),
+    ).toBe(true);
+    expect(
+      batchMenuLabels.some((label) => label.includes('Move to another Space')),
+    ).toBe(true);
+    expect(batchMenuLabels.some((label) => label.includes('Delete'))).toBe(
+      true,
+    );
+    expect(batchMenuLabels.some((label) => label.includes('Copy link'))).toBe(
+      false,
+    );
+
+    const moveItem = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).find((el) => el.textContent?.includes('Move to another Space'));
+    act(() => moveItem?.click());
+    expect(useCanvasStore.getState().moveSelectionTargetIds).toEqual([
+      'note-1',
+      'note-2',
+      'note-3',
+    ]);
+    useCanvasStore.getState().setMoveSelectionDialogOpen(false);
+
+    // 5. OQ3: Right-clicking unselected note-locked normalizes selection to ['note-locked']
+    // and shows its single-node menu.
+    act(() => {
+      topicRow('note-locked')?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'note-locked',
+    ]);
+    expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('false');
+    expect(topicRow('note-locked')?.getAttribute('aria-selected')).toBe('true');
+    const singleMenuLabels = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+    ).map((el) => el.textContent ?? '');
+    expect(singleMenuLabels.some((label) => label.includes('Copy link'))).toBe(
+      true,
+    );
+
+    // Close open menu via Escape before testing Delete / Escape selection shortcuts.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+
+    // 6. Ctrl+Click note-2 to form ['note-locked', 'note-2'], then press Delete on note-2:
+    // deletes only unlocked 'note-2' and clears explicit Studio selection!
+    act(() => {
+      topicRow('note-2')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'note-locked',
+      'note-2',
+    ]);
+    act(() => {
+      topicRow('note-2')?.focus();
+      topicRow('note-2')?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }),
+      );
+    });
+    expect(deleteNodes).toHaveBeenCalledExactlyOnceWith(['note-2']);
+    expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
+    expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
+
+    // 7. Escape clears an active Studio multi-selection without exiting Studio.
+    act(() => {
+      topicRow('note-3')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+      'note-1',
+      'note-3',
+    ]);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
+    expect(usePanelStore.getState().isStudio).toBe(true);
+    expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('note-3')?.getAttribute('aria-selected')).toBe('false');
+  });
+
+  it('synchronizes modifier multi-selection in Canvas mode with selectNodes', () => {
+    const selectNodes = vi.fn((ids: string[]) => {
+      useCanvasStore.setState((state) => ({
+        nodes: state.nodes.map((n) => ({
+          ...n,
+          selected: ids.includes(n.id),
+        })),
+      }));
+    });
+    usePanelStore.setState({ isStudio: false });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'n3',
+          type: 'note',
+          position: { x: 0, y: 100 },
+          data: { label: 'N3', content: '# 3' },
+        },
+        {
+          id: 'n2',
+          type: 'note',
+          position: { x: 0, y: 50 },
+          data: { label: 'N2', content: '# 2' },
+        },
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'N1', content: '# 1' },
+        },
+      ],
+      edges: [],
+      selectNodes,
+    });
+
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const topicRow = (id: string) =>
+      container?.querySelector<HTMLElement>(`[data-testid="topic-node-${id}"]`);
+
+    act(() => topicRow('n1')?.click());
+    expect(selectNodes).toHaveBeenLastCalledWith(['n1'], false);
+
+    act(() => {
+      topicRow('n3')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, ctrlKey: true }),
+      );
+    });
+    expect(selectNodes).toHaveBeenLastCalledWith(['n1', 'n3'], false);
+    expect(topicRow('n1')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('n2')?.getAttribute('aria-selected')).toBe('false');
+    expect(topicRow('n3')?.getAttribute('aria-selected')).toBe('true');
+
+    act(() => {
+      topicRow('n2')?.dispatchEvent(
+        new MouseEvent('click', { bubbles: true, shiftKey: true }),
+      );
+    });
+    expect(selectNodes).toHaveBeenLastCalledWith(['n2', 'n3'], false);
   });
 });

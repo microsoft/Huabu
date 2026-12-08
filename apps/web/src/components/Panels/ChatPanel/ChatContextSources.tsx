@@ -190,6 +190,7 @@ export const ChatContextSources = memo(function ChatContextSources({
     activeCanvasId,
     canvasId,
     getAgentChatContext,
+    isStudio,
     nodes,
     strokeSelection,
     anchorNodeId,
