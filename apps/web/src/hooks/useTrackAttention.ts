@@ -23,7 +23,9 @@ import { FLOATING_CHROME_SELECTOR } from '@/components/Common/floatingChrome';
  * us.
  *
  * @param isOwnSurface Whether an interaction on this element still
- *   counts as "working in my surface".
+ *   counts as "working in my surface"; it also receives the kind of
+ *   interaction, because focus landing on a container of the surface
+ *   (what a tap on read-only content does) is not a move elsewhere.
  * @param onAttentionChange Receives the verdict for every deliberate
  *   interaction (including repeats).
  *
@@ -31,7 +33,10 @@ import { FLOATING_CHROME_SELECTOR } from '@/components/Common/floatingChrome';
  * referentially stable and changing them never re-subscribes.
  */
 export function useTrackAttention(
-  isOwnSurface: (target: Element) => boolean,
+  isOwnSurface: (
+    target: Element,
+    interaction: 'pointerdown' | 'focusin',
+  ) => boolean,
   onAttentionChange: (engaged: boolean) => void,
 ): void {
   const isOwnSurfaceRef = useRef(isOwnSurface);
@@ -44,7 +49,12 @@ export function useTrackAttention(
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (target.closest(FLOATING_CHROME_SELECTOR)) return;
-      onAttentionChangeRef.current(isOwnSurfaceRef.current(target));
+      onAttentionChangeRef.current(
+        isOwnSurfaceRef.current(
+          target,
+          event.type === 'focusin' ? 'focusin' : 'pointerdown',
+        ),
+      );
     };
     document.addEventListener('pointerdown', handleInteraction, true);
     document.addEventListener('focusin', handleInteraction, true);
