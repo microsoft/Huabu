@@ -175,6 +175,29 @@ describe('POST /agent', () => {
       mocks.record.mockResolvedValue(null);
       expect((await app.inject(request)).statusCode).toBe(200);
       expect(mocks.stopAndWait).toHaveBeenCalledTimes(2);
+      // A steer that falls back to interrupting names its reason.
+      expect(
+        (
+          await app.inject({
+            ...request,
+            payload: { reason: 'steer' },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(mocks.stopAndWait).toHaveBeenLastCalledWith(
+        'thread-a',
+        expect.anything(),
+        undefined,
+        'steer',
+      );
+      expect(
+        (
+          await app.inject({
+            ...request,
+            payload: { reason: 'other' },
+          })
+        ).statusCode,
+      ).toBe(400);
       expect(
         (
           await app.inject({
@@ -196,12 +219,7 @@ describe('POST /agent', () => {
           })
         ).statusCode,
       ).toBe(400);
-      expect(mocks.stopAndWait).toHaveBeenCalledTimes(2);
-      expect(mocks.stopAndWait).toHaveBeenLastCalledWith(
-        'thread-a',
-        'mine',
-        undefined,
-      );
+      expect(mocks.stopAndWait).toHaveBeenCalledTimes(3);
     } finally {
       await app.close();
     }
@@ -236,6 +254,7 @@ describe('POST /agent', () => {
       expect(mocks.stopAndWait).toHaveBeenCalledWith(
         'thread-a',
         'mine',
+        undefined,
         undefined,
       );
       // Starting a run is what the unresolved Question refuses.
@@ -301,6 +320,7 @@ describe('POST /agent', () => {
       expect(mocks.stopAndWait).toHaveBeenCalledWith(
         'thread-a',
         'space-a',
+        undefined,
         undefined,
       );
       expect(mocks.resolveExternalTarget).not.toHaveBeenCalled();
@@ -387,6 +407,7 @@ describe('POST /agent', () => {
         'thread-a',
         'canvas-a',
         'request-a',
+        undefined,
       );
       const invalid = await app.inject({
         method: 'POST',

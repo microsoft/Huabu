@@ -1663,7 +1663,12 @@ export function stopAgentTurn(
   // outcome below clears this, so a failed Stop falls back to running.
   useChatStore.getState().setThreadStopping(tid, true);
   void agentApi
-    .stopThread(tid, scopedCanvasId, requestId)
+    .stopThread(
+      tid,
+      scopedCanvasId,
+      requestId,
+      ...(options.steer ? (['steer'] as const) : []),
+    )
     .then((response) => {
       useChatStore.getState().setThreadStopping(tid, false);
       // A late Stop response must never settle a replacement request.
@@ -1697,12 +1702,17 @@ export function stopAgentTurn(
         useChatStore.getState().setHistoryLoaded(tid, false);
       }
 
-      addMessage(tid, {
-        id: createId('status'),
-        role: 'status',
-        status: 'interrupted',
-        localOnly: reconciled && response.request?.accepted === false,
-      });
+      // A steer that fell back to interrupting is not an interruption the
+      // user asked for; the server records it as 'steered' and history
+      // shows no status row, so neither does the live view.
+      if (!options.steer) {
+        addMessage(tid, {
+          id: createId('status'),
+          role: 'status',
+          status: 'interrupted',
+          localOnly: reconciled && response.request?.accepted === false,
+        });
+      }
 
       // Mark any still-pending tool parts as cancelled so the renderer
       // can drop spinners / show a definitive end state.
