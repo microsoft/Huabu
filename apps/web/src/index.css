@@ -888,6 +888,12 @@ body.node-resize-active * {
   background: var(--pdf-text-selection-bg);
 }
 
+/* The passage a comment is being written about, kept marked after focus moves
+   into the comment field and clears the page's own selection. */
+::highlight(comment-selection) {
+  background-color: color-mix(in srgb, var(--info) 28%, transparent);
+}
+
 /* Thinking indicator shimmer — gradient slides across text */
 @keyframes thinking-shimmer {
   0% {

@@ -69,6 +69,8 @@ export function SelectionCommentAction({
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
+    /** The selected passage, so it stays marked while the form is open. */
+    range?: Range;
     rect?: DOMRect;
   } | null>(null);
   const staged = useRef(false);
@@ -84,6 +86,7 @@ export function SelectionCommentAction({
         contextBefore: snapshot.quote.contextBefore,
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
+        domRange: snapshot.range,
         selectionRect: snapshot.rect,
       },
       onDismiss: dismiss,
@@ -136,6 +139,7 @@ export function SelectionCommentAction({
         canvasId={canvasId}
         quote={snapshot.quote}
         position={snapshot.position}
+        range={snapshot.range}
         selectionRect={snapshot.rect}
         onDismiss={dismiss}
       />
@@ -157,10 +161,17 @@ export function SelectionCommentAction({
         const passage = selectionRect ?? liveSelectionRect();
         const rect = passage ?? event.currentTarget.getBoundingClientRect();
         staged.current = false;
+        // Taken now: focus moving into the form clears the page's selection.
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        const range =
+          selection && selection.rangeCount === 1 && !selection.isCollapsed
+            ? selection.getRangeAt(0).cloneRange()
+            : undefined;
         setSnapshot({
           quote,
           position: { x: rect.left, y: rect.bottom },
           rect: passage,
+          range,
         });
         onEditingChange(true);
       }}
@@ -183,10 +194,13 @@ export function DocumentCommentEditor({
   selectionRect,
   onDismiss,
   prepareQuote,
+  range,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
+  /** The selected passage, kept marked while the form is open. */
+  range?: Range;
   selectionRect?: DOMRect;
   onDismiss: () => void;
   /**
@@ -420,6 +434,7 @@ export function DocumentCommentEditor({
         contextBefore: quote.contextBefore,
         contextAfter: quote.contextAfter,
         position,
+        domRange: range,
         selectionRect,
       }}
       onDismiss={onDismiss}
