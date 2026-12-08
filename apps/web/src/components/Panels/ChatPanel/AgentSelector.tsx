@@ -29,7 +29,6 @@ import { resolveQuestionAgentPresentation } from '@/utils/questionAgentPresentat
 import {
   AGENT_MENU_SURFACE_CLASS,
   AgentMenuOptions,
-  shortAgentAlias,
   useAddAgentEditor,
   type AgentChoice,
 } from './agentMenu';
@@ -101,7 +100,7 @@ function describeBinding(
           withFace
         />
       ),
-      label: shortAgentAlias(presentation.alias),
+      label: presentation.alias,
     };
   }
   return mode === 'operate'
@@ -184,7 +183,7 @@ export const AgentSelector = ({
         aria-expanded={editable ? isOpen : undefined}
         title={
           editable
-            ? t('chat.chooseAgent')
+            ? `${t('chat.chooseAgent')}: ${current.label}`
             : t('chat.agentLabel', { label: current.label })
         }
         className={cn(
@@ -197,7 +196,7 @@ export const AgentSelector = ({
         )}
       >
         <span className="flex shrink-0 items-center">{current.icon}</span>
-        <span className="min-w-0 flex-1 truncate text-left">
+        <span className="max-w-40 min-w-0 flex-1 truncate text-left">
           {current.label}
         </span>
       </button>
@@ -227,7 +226,6 @@ export const AgentSelector = ({
             currentMode={currentMode}
             profiles={profiles}
             currentRowTitle={t('chat.currentAgentThread')}
-            compactAliases
             onSelect={handleSelect}
             onAddAgent={
               onRefreshProfiles

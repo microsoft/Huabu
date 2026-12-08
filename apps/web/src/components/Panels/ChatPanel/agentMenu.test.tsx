@@ -107,6 +107,40 @@ describe('AgentMenuOptions', () => {
     expect(externalRow?.classList.contains('rounded-md')).toBe(false);
   });
 
+  it('shows an external Agent by its full alias, and keeps the alias in its tooltip when it is the current one', () => {
+    const alias = 'Codex (192.168.0.106: darwin arm64)';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <AgentMenuOptions
+          heading="Agents"
+          currentBinding={{
+            kind: 'external',
+            profileId: 'reviewer',
+            alias,
+          }}
+          currentMode="ask"
+          currentRowTitle="Current agent"
+          profiles={[
+            { ...profiles[0], alias },
+            {
+              ...profiles[1],
+              alias: 'Reviewer (draft)',
+            },
+          ]}
+          onSelect={vi.fn()}
+        />,
+      ),
+    );
+    const rows = [...container.querySelectorAll('[role="menuitem"]')];
+    const current = rows.find((row) => row.textContent === alias);
+    const other = rows.find((row) => row.textContent === 'Reviewer (draft)');
+    expect(current?.getAttribute('title')).toBe(`${alias} — Current agent`);
+    expect(other?.getAttribute('title')).toBe('Reviewer (draft)');
+  });
+
   it('keeps a separator for the trailing Add agent action only', () => {
     container = document.createElement('div');
     document.body.appendChild(container);

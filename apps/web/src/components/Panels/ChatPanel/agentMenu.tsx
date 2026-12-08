@@ -51,14 +51,6 @@ export const AGENT_MENU_ROW_CLASS = 'rounded-lg';
 /** A section label of an Agent menu: a 24px box, 16px line, 4px padding. */
 export const AGENT_MENU_LABEL_CLASS = 'leading-4';
 
-/**
- * An Agent's alias without the device it runs on, which external aliases carry
- * in a trailing parenthesis ("Codex (192.168.0.106: darwin arm64)").
- */
-export function shortAgentAlias(alias: string): string {
-  return alias.replace(/\s*\(.*\)\s*$/, '') || alias;
-}
-
 /** The built-in (Huabu) agent binding. */
 export const INTERNAL_BINDING: AgentBinding = { kind: 'internal' };
 
@@ -122,11 +114,6 @@ export function AgentMenuRow({
 interface AgentMenuOptionsProps {
   /** Subordinate section label shown above the rows; none when omitted. */
   heading?: string;
-  /**
-   * Shows external Agents by their short alias, with the full alias, device
-   * included, as the row's tooltip.
-   */
-  compactAliases?: boolean;
   currentBinding: AgentBinding;
   currentMode: AgentMode;
   profiles: AgentProfileView[];
@@ -151,7 +138,6 @@ export function AgentMenuOptions({
   currentMode,
   profiles,
   builtInModes,
-  compactAliases = false,
   busy,
   currentRowTitle,
   onSelect,
@@ -228,20 +214,15 @@ export function AgentMenuOptions({
                     withFace
                   />
                 }
-                label={
-                  compactAliases
-                    ? shortAgentAlias(profile.alias)
-                    : profile.alias
-                }
+                label={profile.alias}
                 current={isCurrent}
                 disabled={busy}
+                // A long alias is cut to the row, so the row carries it whole,
+                // after the current-row note when it has one.
                 title={
-                  isCurrent
-                    ? currentRowTitle
-                    : compactAliases &&
-                        shortAgentAlias(profile.alias) !== profile.alias
-                      ? profile.alias
-                      : undefined
+                  isCurrent && currentRowTitle
+                    ? `${profile.alias} — ${currentRowTitle}`
+                    : profile.alias
                 }
                 onClick={() => onSelect({ mode: currentMode, binding })}
               />
