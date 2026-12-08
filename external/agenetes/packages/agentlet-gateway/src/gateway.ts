@@ -284,7 +284,7 @@ export class AgentletGateway {
 
   private onWebSocket(ws: WebSocket, request: IncomingMessage): void {
     let handshakeComplete = false;
-    const ledger = new HeartbeatLedger();
+    const ledger = new HeartbeatLedger(this.heartbeatInterval);
     this.heartbeats.set(ws, { socket: request.socket, ledger });
     ws.on('pong', (data: Buffer) => {
       if (data.length === 4) ledger.answered(data.readUInt32BE(0));
