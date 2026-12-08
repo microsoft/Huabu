@@ -69,6 +69,9 @@ export const tunnelHelloAuthSchema = z.strictObject({
 });
 
 /** Sign the UTF-8 bytes of this JSON array, without whitespace or a trailing newline.
+ * `origin` is the server's HUABU_PUBLIC_ORIGIN serialized as a URL origin, as
+ * `normalizePublicOrigin` returns it: lowercase scheme and host, default port
+ * omitted and no trailing slash, for example `https://huabu.example`.
  * All digests are unpadded base64url SHA-256 of the UTF-8 wire string.
  * The public key identifier is its RFC 7638 SHA-256 JWK thumbprint. */
 export function enrollmentProofInput(
