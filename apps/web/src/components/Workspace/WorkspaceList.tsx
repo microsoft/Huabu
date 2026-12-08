@@ -390,7 +390,7 @@ export const WorkspaceList = forwardRef<HTMLDivElement, WorkspaceListProps>(
                     height,
                     'has-[input:focus-visible]:ring-info border has-[input:focus-visible]:ring-2',
                     workspace.workspaceId === selectedId
-                      ? 'border-info bg-info-bg/60'
+                      ? 'border-info bg-info-bg'
                       : 'hover:bg-hover border-transparent',
                     disabled && 'cursor-not-allowed opacity-50',
                   )}
@@ -416,7 +416,7 @@ export const WorkspaceList = forwardRef<HTMLDivElement, WorkspaceListProps>(
                     ROW_CLASS,
                     height,
                     'focus-visible:ring-info enabled:hover:bg-hover focus-visible:ring-2 focus-visible:outline-none',
-                    workspace.active && 'bg-hover/60',
+                    workspace.active && 'bg-hover',
                   )}
                 >
                   <WorkspaceRowFace workspace={workspace} density={density} />

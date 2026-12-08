@@ -394,8 +394,8 @@ test('live operations form one visible block; prose closes it without losing cal
   await update(page, [...initial, tool('c'), prose]);
   await expect(header(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(header(page)).toHaveText('Completed 5 steps');
-  await expect(header(page).locator('svg')).toHaveCount(1);
-  await expect(header(page).locator(':scope > span').first()).toHaveText(
+  await expect(header(page).locator('svg')).toHaveCount(2);
+  await expect(header(page).locator(':scope > span').last()).toHaveText(
     'Completed 5 steps',
   );
   await expect(
@@ -488,7 +488,7 @@ for (const { name, segments, title } of singletonCases) {
         false,
       );
       await header(page).click();
-      await expect(call.locator('..').locator('svg')).toHaveCount(3);
+      await expect(call.locator('svg')).toHaveCount(2);
     }
   });
 }
@@ -526,6 +526,152 @@ test('activity and tool titles align with prose and keep arrows inline at narrow
   await update(page, [prose, ...initial]);
   await expect(header(page)).toHaveText('Working… · 4 steps');
   await expectInlineDisclosure(header(page), body);
+});
+
+test('expanded activity steps and merged tool rows align along stepped 20px left edges', async ({
+  page,
+}) => {
+  const agentRead = (id: string, path: string): AssistantSegment => ({
+    kind: 'tool',
+    variant: 'agent_tool',
+    toolName: 'read',
+    toolCallId: id,
+    title: 'Read',
+    status: 'completed',
+    data: {
+      tool: 'read',
+      status: 'success',
+      data: { path },
+    },
+  });
+
+  await mount(page);
+  await update(
+    page,
+    [
+      {
+        kind: 'plan',
+        entries: [
+          { content: 'Audit design tokens', status: 'completed' },
+          { content: 'Verify contrast', status: 'in_progress' },
+        ],
+      },
+      { kind: 'thinking', text: 'Inspecting shared tokens' },
+      agentRead('r1', 'src/a.ts'),
+      agentRead('r2', 'src/b.ts'),
+      { kind: 'thinking', text: 'Verifying output' },
+      tool('g1', 'Validate output'),
+      {
+        kind: 'tool',
+        variant: 'space_commands',
+        toolCallId: 'sc1',
+        status: 'completed',
+        data: { commands: [] },
+      },
+      prose,
+    ],
+    false,
+  );
+
+  const activityBtn = header(page);
+  const proseLine = fixture(page).getByText(
+    'The requested changes are ready.',
+    {
+      exact: true,
+    },
+  );
+  await expectInlineDisclosure(activityBtn, proseLine);
+
+  const planBox = await fixture(page)
+    .locator('[data-assistant-plan] > div')
+    .boundingBox();
+  const planHeaderTextBox = await fixture(page)
+    .locator('[data-assistant-plan] button[aria-expanded] > span')
+    .first()
+    .boundingBox();
+  const activityIconBox = await activityBtn
+    .locator(':scope > span')
+    .first()
+    .boundingBox();
+  const spaceCmdRow = fixture(page).getByText('Space commands', {
+    exact: true,
+  });
+  const spaceCmdBox = await spaceCmdRow.boundingBox();
+  const spaceCmdIconBox = await spaceCmdRow
+    .locator('..')
+    .locator(':scope > span')
+    .first()
+    .boundingBox();
+  await expect(spaceCmdRow.locator('..').locator('svg')).toHaveCount(1);
+
+  await activityBtn.click();
+  const thinkingText = fixture(page).getByText('Inspecting shared tokens', {
+    exact: true,
+  });
+  const mergedBtn = fixture(page).getByRole('button', {
+    name: 'Read 2 files',
+    exact: true,
+  });
+  const genericRow = fixture(page).getByText('Validate output', {
+    exact: true,
+  });
+
+  const activityTitleBox = await activityBtn
+    .locator(':scope > span')
+    .last()
+    .boundingBox();
+  const mergedRowPillBox = await mergedBtn.locator('..').boundingBox();
+  const thinkingTextBox = await thinkingText.boundingBox();
+  const mergedTitleBox = await mergedBtn
+    .locator(':scope > span')
+    .nth(1)
+    .boundingBox();
+  const genericBox = await genericRow.boundingBox();
+
+  expect(planBox).not.toBeNull();
+  expect(planHeaderTextBox).not.toBeNull();
+  expect(activityIconBox).not.toBeNull();
+  expect(spaceCmdBox).not.toBeNull();
+  expect(spaceCmdIconBox).not.toBeNull();
+  expect(activityTitleBox).not.toBeNull();
+  expect(mergedRowPillBox).not.toBeNull();
+  expect(thinkingTextBox).not.toBeNull();
+  expect(mergedTitleBox).not.toBeNull();
+  expect(genericBox).not.toBeNull();
+
+  // Outer 4px rail: PlanCard border, activity checkmark, and Space commands icon.
+  expect(Math.abs(planBox!.x - activityIconBox!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(spaceCmdIconBox!.x - activityIconBox!.x)).toBeLessThanOrEqual(
+    1,
+  );
+  // Inner 20px text spine: PlanCard title, activity title, Space commands title.
+  expect(
+    Math.abs(planHeaderTextBox!.x - activityTitleBox!.x),
+  ).toBeLessThanOrEqual(1);
+  expect(Math.abs(spaceCmdBox!.x - activityTitleBox!.x)).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(mergedRowPillBox!.x - activityTitleBox!.x),
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(thinkingTextBox!.x - activityTitleBox!.x - 20),
+  ).toBeLessThanOrEqual(1);
+  expect(Math.abs(mergedTitleBox!.x - thinkingTextBox!.x)).toBeLessThanOrEqual(
+    1,
+  );
+  expect(Math.abs(genericBox!.x - thinkingTextBox!.x)).toBeLessThanOrEqual(1);
+
+  await mergedBtn.click();
+  const childRow = mergedBtn
+    .locator('../..')
+    .locator(':scope > div.pl-5 > div')
+    .first();
+  await expect(childRow.locator('svg')).toHaveCount(1);
+  const childIconBox = await childRow
+    .locator(':scope > span')
+    .first()
+    .boundingBox();
+  expect(childIconBox).not.toBeNull();
+  expect(Math.abs(childIconBox!.x - mergedTitleBox!.x)).toBeLessThanOrEqual(1);
 });
 
 test('growing a singleton into a group preserves open tool details and focus', async ({

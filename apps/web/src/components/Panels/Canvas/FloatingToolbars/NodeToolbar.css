@@ -116,8 +116,6 @@
 }
 .selection-context-toolbar .canvas-context-toolbar {
   flex-shrink: 0;
-  border-color: color-mix(in srgb, var(--edge-default) 70%, transparent);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--fg-default) 6%, transparent);
 }
 .selection-context-toolbar button.selection-block-trigger {
   width: auto;

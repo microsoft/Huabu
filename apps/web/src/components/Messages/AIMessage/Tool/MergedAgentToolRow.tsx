@@ -8,20 +8,16 @@
  * summary, expanding to per-call detail on click.
  */
 
-import { Check, ChevronRight, X as XIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Check, X as XIcon } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { NodeRef } from '@/components/Nodes/NodeRef/NodeRef';
 
 import { partIsExecuting, truncate, type ToolPart } from './helpers';
 import { ToolKindIcon } from './ToolKindIcon';
-import { Button } from '../../../Common/Button';
 import { Loading } from '../../../Common/Loading';
-import {
-  ASSISTANT_DISCLOSURE_BUTTON_CLASS_NAME,
-  ASSISTANT_ROW_CLASS_NAME,
-} from '../../AssistantDisclosure';
+import { AssistantDisclosure } from '../../AssistantDisclosure';
 import { DeferredDetails } from '../../DeferredDetails';
 
 import type { AgentToolPart } from '@huabu/shared';
@@ -149,7 +145,6 @@ export function MergedAgentToolRow({
   showIcon?: boolean;
 }) {
   const { t } = useTranslation();
-  const [isExpanded, setIsExpanded] = useState(false);
   const count = entries.length;
 
   const isExecuting = entries.some((e) => partIsExecuting(e.part));
@@ -466,27 +461,13 @@ export function MergedAgentToolRow({
   }, [tool, entries, count, t]);
 
   const iconPart = entries[0]?.part;
-  const statusIcon =
-    isExecuting || isError || showIcon ? (
-      <span
-        className={
-          showIcon
-            ? 'flex shrink-0 items-center gap-1.5'
-            : 'absolute top-1/2 left-1 flex size-3 -translate-y-1/2 items-center justify-center'
-        }
-      >
-        {isExecuting ? (
-          <Loading layout="inline" size="xs" className="text-info-fg" />
-        ) : isError ? (
-          <XIcon size={12} className="text-danger-fg" />
-        ) : (
-          <Check size={12} className="text-fg-muted" />
-        )}
-        {showIcon && iconPart ? (
-          <ToolKindIcon part={iconPart} className="text-fg-muted/60" />
-        ) : null}
-      </span>
-    ) : null;
+  const icon = isExecuting ? (
+    <Loading layout="inline" size="xs" className="text-info-fg" />
+  ) : isError ? (
+    <XIcon size={12} className="text-danger-fg" />
+  ) : showIcon && iconPart ? (
+    <ToolKindIcon part={iconPart} className="text-fg-subtle" />
+  ) : null;
 
   // Single inspect_nodes call that matched a single node → inline badge
   if (
@@ -496,22 +477,18 @@ export function MergedAgentToolRow({
     nodeRefs[0]?.nodeId
   ) {
     return (
-      <div className="flex justify-start">
-        <div className="w-full">
-          <div
-            className={`${ASSISTANT_ROW_CLASS_NAME} hover:bg-hover flex items-center gap-1.5 rounded-md text-left transition-colors`}
-          >
-            {statusIcon}
-            <span className="flex-1 truncate">
-              {t('messages.inspected')}{' '}
-              <NodeRef
-                nodeId={nodeRefs[0].nodeId}
-                fallbackLabel={nodeRefs[0].label}
-              />
-            </span>
-          </div>
-        </div>
-      </div>
+      <AssistantDisclosure
+        icon={icon}
+        title={
+          <>
+            {t('messages.inspected')}{' '}
+            <NodeRef
+              nodeId={nodeRefs[0].nodeId}
+              fallbackLabel={nodeRefs[0].label}
+            />
+          </>
+        }
+      />
     );
   }
 
@@ -520,31 +497,27 @@ export function MergedAgentToolRow({
   if (count === 1 && tool === 'read' && readEntries[0]) {
     const entry = readEntries[0];
     return (
-      <div className="flex justify-start">
-        <div className="w-full">
-          <div
-            className={`${ASSISTANT_ROW_CLASS_NAME} hover:bg-hover flex items-center gap-1.5 rounded-md text-left transition-colors`}
-          >
-            {statusIcon}
-            <span className="flex-1 truncate">
-              {t('messages.read')}{' '}
-              {entry.ok && entry.nodeId ? (
-                <NodeRef
-                  nodeId={entry.nodeId}
-                  fallbackLabel={entry.path || undefined}
-                />
-              ) : (
-                <span
-                  className={entry.ok ? '' : 'text-danger-fg'}
-                  title={entry.text}
-                >
-                  {entry.text || '?'}
-                </span>
-              )}
-            </span>
-          </div>
-        </div>
-      </div>
+      <AssistantDisclosure
+        icon={icon}
+        title={
+          <>
+            {t('messages.read')}{' '}
+            {entry.ok && entry.nodeId ? (
+              <NodeRef
+                nodeId={entry.nodeId}
+                fallbackLabel={entry.path || undefined}
+              />
+            ) : (
+              <span
+                className={entry.ok ? '' : 'text-danger-fg'}
+                title={entry.text}
+              >
+                {entry.text || '?'}
+              </span>
+            )}
+          </>
+        }
+      />
     );
   }
 
@@ -571,152 +544,123 @@ export function MergedAgentToolRow({
           }, 0)
         : callEntries.length;
   if (detailCount <= 1) {
-    return (
-      <div className="flex justify-start">
-        <div className="w-full">
-          <div
-            className={`${ASSISTANT_ROW_CLASS_NAME} hover:bg-hover flex items-center gap-1.5 rounded-md text-left transition-colors`}
-          >
-            {statusIcon}
-            <span className="flex-1 truncate">{title}</span>
-          </div>
-        </div>
-      </div>
-    );
+    return <AssistantDisclosure icon={icon} title={title} />;
   }
 
   // Multiple entries with refs → expandable row
   return (
-    <div className="flex justify-start">
-      <div className="w-full">
-        <div
-          className={`${ASSISTANT_ROW_CLASS_NAME} hover:bg-hover flex items-center gap-1.5 rounded-md text-left transition-colors`}
-        >
-          {statusIcon}
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-expanded={isExpanded}
-            onClick={() => setIsExpanded(!isExpanded)}
-            className={ASSISTANT_DISCLOSURE_BUTTON_CLASS_NAME}
+    <AssistantDisclosure
+      icon={icon}
+      title={title}
+      bodyClassName="flex flex-col gap-1 py-1 pl-5"
+    >
+      {entries.some((entry) => entry.part.detail?.state === 'deferred') ? (
+        [
+          ...new Set(
+            entries.flatMap(({ part }) =>
+              part.detail?.state === 'deferred' ? [part.detail.turnRef] : [],
+            ),
+          ),
+        ].map((turnRef) => <DeferredDetails key={turnRef} turnRef={turnRef} />)
+      ) : tool === 'read' ? (
+        // read merges N calls; list each file with its outcome —
+        // a successful node read renders a clickable NodeRef, a
+        // failed one shows the attempted path with an error mark.
+        readEntries.map((entry, i) => (
+          <div
+            key={`${entry.text}-${i}`}
+            className="text-fg-muted flex items-center gap-1 text-xs"
           >
-            <span className="min-w-0 truncate">{title}</span>
-            <ChevronRight
-              size={10}
-              className={`text-fg-muted shrink-0 transition-transform ${isExpanded ? 'rotate-90' : ''}`}
-            />
-          </Button>
-        </div>
-        {isExpanded && (
-          <div className="border-edge-default/40 ml-4 flex flex-col gap-1 border-l py-1 pl-3">
-            {entries.some(
-              (entry) => entry.part.detail?.state === 'deferred',
-            ) ? (
-              [
-                ...new Set(
-                  entries.flatMap(({ part }) =>
-                    part.detail?.state === 'deferred'
-                      ? [part.detail.turnRef]
-                      : [],
-                  ),
-                ),
-              ].map((turnRef) => (
-                <DeferredDetails key={turnRef} turnRef={turnRef} />
-              ))
-            ) : tool === 'read' ? (
-              // read merges N calls; list each file with its outcome —
-              // a successful node read renders a clickable NodeRef, a
-              // failed one shows the attempted path with an error mark.
-              readEntries.map((entry, i) => (
-                <div
-                  key={`${entry.text}-${i}`}
-                  className="text-fg-muted flex items-center gap-1.5 text-xs"
-                >
-                  {entry.ok ? (
-                    <Check size={10} className="text-fg-muted/60 shrink-0" />
-                  ) : (
-                    <XIcon size={10} className="text-danger-fg shrink-0" />
-                  )}
-                  {entry.ok && entry.nodeId ? (
-                    <NodeRef
-                      nodeId={entry.nodeId}
-                      fallbackLabel={entry.path || undefined}
-                    />
-                  ) : (
-                    <span
-                      className={`truncate ${entry.ok ? '' : 'text-danger-fg'}`}
-                      title={entry.text}
-                    >
-                      {entry.text || '?'}
-                    </span>
-                  )}
-                </div>
-              ))
-            ) : tool === 'inspect_nodes' ? (
-              <>
-                {/* Failed inspect calls first, as ✗ rows. */}
-                {failedEntries.map((msg, i) => (
-                  <div
-                    key={`fail-${i}`}
-                    className="text-fg-muted flex items-center gap-1.5 text-xs"
-                  >
-                    <XIcon size={10} className="text-danger-fg shrink-0" />
-                    <span className="text-danger-fg truncate" title={msg}>
-                      {msg}
-                    </span>
-                  </div>
-                ))}
-                {/* inspect_nodes flattens matched nodes across calls into
-                    nodeRefs; render each as its own ✓ row. */}
-                {nodeRefs.map((ref, i) =>
-                  ref.nodeId ? (
-                    <div
-                      key={`${ref.nodeId}-${i}`}
-                      className="text-fg-muted flex items-center gap-1.5 text-xs"
-                    >
-                      <Check size={10} className="text-fg-muted/60 shrink-0" />
-                      <span className="truncate">
-                        <NodeRef
-                          nodeId={ref.nodeId}
-                          fallbackLabel={ref.label}
-                        />
-                      </span>
-                    </div>
-                  ) : (
-                    <div
-                      key={`unknown-${i}`}
-                      className="text-fg-muted flex items-center gap-1.5 text-xs"
-                    >
-                      <span className="truncate">{ref.label ?? '?'}</span>
-                    </div>
-                  ),
-                )}
-              </>
+            <span className="flex size-3 shrink-0 items-center justify-center">
+              {entry.ok ? (
+                <Check size={10} className="text-fg-subtle" />
+              ) : (
+                <XIcon size={10} className="text-danger-fg" />
+              )}
+            </span>
+            {entry.ok && entry.nodeId ? (
+              <NodeRef
+                nodeId={entry.nodeId}
+                fallbackLabel={entry.path || undefined}
+              />
             ) : (
-              // Generic: one row per CALL — a short success summary or the
-              // failure message — so every merged tool row can expand.
-              callEntries.map((entry, i) => (
-                <div
-                  key={`call-${i}`}
-                  className="text-fg-muted flex items-center gap-1.5 text-xs"
-                >
-                  {entry.ok ? (
-                    <Check size={10} className="text-fg-muted/60 shrink-0" />
-                  ) : (
-                    <XIcon size={10} className="text-danger-fg shrink-0" />
-                  )}
-                  <span
-                    className={`truncate ${entry.ok ? '' : 'text-danger-fg'}`}
-                    title={entry.text}
-                  >
-                    {entry.text || '?'}
-                  </span>
-                </div>
-              ))
+              <span
+                className={`truncate ${entry.ok ? '' : 'text-danger-fg'}`}
+                title={entry.text}
+              >
+                {entry.text || '?'}
+              </span>
             )}
           </div>
-        )}
-      </div>
-    </div>
+        ))
+      ) : tool === 'inspect_nodes' ? (
+        <>
+          {/* Failed inspect calls first, as ✗ rows. */}
+          {failedEntries.map((msg, i) => (
+            <div
+              key={`fail-${i}`}
+              className="text-fg-muted flex items-center gap-1 text-xs"
+            >
+              <span className="flex size-3 shrink-0 items-center justify-center">
+                <XIcon size={10} className="text-danger-fg" />
+              </span>
+              <span className="text-danger-fg truncate" title={msg}>
+                {msg}
+              </span>
+            </div>
+          ))}
+          {/* inspect_nodes flattens matched nodes across calls into
+              nodeRefs; render each as its own row so nothing overflows. */}
+          {nodeRefs.map((ref, i) =>
+            ref.nodeId ? (
+              <div
+                key={`${ref.nodeId}-${i}`}
+                className="text-fg-muted flex items-center gap-1 text-xs"
+              >
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <Check size={10} className="text-fg-subtle" />
+                </span>
+                <span className="truncate">
+                  <NodeRef nodeId={ref.nodeId} fallbackLabel={ref.label} />
+                </span>
+              </div>
+            ) : (
+              <div
+                key={`unknown-${i}`}
+                className="text-fg-muted flex items-center gap-1 text-xs"
+              >
+                <span className="flex size-3 shrink-0 items-center justify-center">
+                  <Check size={10} className="text-fg-subtle" />
+                </span>
+                <span className="truncate">{ref.label ?? '?'}</span>
+              </div>
+            ),
+          )}
+        </>
+      ) : (
+        // Generic: one row per CALL — a short success summary or the
+        // failure message — so every merged tool row can expand.
+        callEntries.map((entry, i) => (
+          <div
+            key={`call-${i}`}
+            className="text-fg-muted flex items-center gap-1 text-xs"
+          >
+            <span className="flex size-3 shrink-0 items-center justify-center">
+              {entry.ok ? (
+                <Check size={10} className="text-fg-subtle" />
+              ) : (
+                <XIcon size={10} className="text-danger-fg" />
+              )}
+            </span>
+            <span
+              className={`truncate ${entry.ok ? '' : 'text-danger-fg'}`}
+              title={entry.text}
+            >
+              {entry.text || '?'}
+            </span>
+          </div>
+        ))
+      )}
+    </AssistantDisclosure>
   );
 }

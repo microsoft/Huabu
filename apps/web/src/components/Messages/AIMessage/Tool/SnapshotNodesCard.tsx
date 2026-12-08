@@ -101,13 +101,13 @@ export function SnapshotNodesCard({ part }: SnapshotNodesCardProps) {
   ) : failed ? (
     <XIcon size={12} className="text-danger-fg" />
   ) : (
-    <Camera size={12} className="text-fg-muted/60" />
+    <Camera size={12} className="text-fg-subtle" />
   );
 
   // ── Body ───────────────────────────────────────────────────────────
   const body =
     snapshots.length > 0 || error ? (
-      <div className="border-edge-default/40 ml-4 flex flex-col gap-2 border-l py-2 pl-3">
+      <div className="flex flex-col gap-2 py-2 pl-5">
         {error ? (
           <div className="text-danger-fg bg-bg-default rounded-sm px-2 py-1 text-xs whitespace-pre-wrap">
             {error}

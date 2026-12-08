@@ -191,4 +191,29 @@ describe('PlanCard', () => {
     expect(container.textContent).toContain('Done 1');
     expect(container.textContent).toContain('Done 4');
   });
+
+  it('aligns outer card border at 4px and inner text at the 20px assistant spine with trailing chevrons', () => {
+    const entries: AcpPlanEntry[] = [
+      entry('Done 1', 'completed'),
+      entry('Done 2', 'completed'),
+      entry('Done 3', 'completed'),
+      entry('Active tail', 'in_progress'),
+    ];
+    render(entries, true);
+
+    const foldBtn = completedToggle();
+    expect(foldBtn).not.toBeNull();
+    act(() => foldBtn?.click());
+
+    const card = container.querySelector('[data-assistant-plan]');
+    const cardBox = card?.firstElementChild as HTMLElement | null;
+    expect(card?.querySelector('.border-t, .border-l')).toBeNull();
+    expect(cardBox?.className).toContain('ml-1');
+    expect(cardBox?.className).toContain('mr-4');
+    expect(headerToggle().parentElement?.className).toContain('px-4');
+    expect(headerToggle().lastElementChild?.tagName.toLowerCase()).toBe('svg');
+    expect(foldBtn?.lastElementChild?.tagName.toLowerCase()).toBe('svg');
+    expect(foldBtn?.parentElement?.className).toContain('px-4');
+    expect(card?.querySelector('ul')?.className).toContain('pl-4');
+  });
 });

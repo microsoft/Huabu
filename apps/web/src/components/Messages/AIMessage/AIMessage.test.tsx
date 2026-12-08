@@ -327,12 +327,12 @@ describe('assistant activity presentation', () => {
     expect(row?.querySelector('[aria-hidden]')).not.toBeNull();
   });
 
-  it('keeps the live spinner but removes the idle leading icon and its spacer', () => {
+  it('keeps the live spinner while streaming and shows a completion checkmark when settled', () => {
     render();
     expect(header().querySelectorAll('svg')).toHaveLength(2);
     render(initial, { isStreaming: false });
-    expect(header().querySelectorAll('svg')).toHaveLength(1);
-    expect(header().firstElementChild?.textContent).toBe(
+    expect(header().querySelectorAll('svg')).toHaveLength(2);
+    expect(header().querySelectorAll('span')[1]?.textContent).toBe(
       'messages.activityCompletedSteps:3',
     );
     act(() => header().click());
