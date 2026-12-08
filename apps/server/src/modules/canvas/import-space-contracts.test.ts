@@ -658,7 +658,8 @@ it('points a stored turn at the imported sender in both its envelope and its tex
   const rendered: AgentInput[] = [
     {
       type: 'text',
-      text: `<from_agent>\nFrom Agent "Asker" ${formatSenderIds('node-agent', 'thread-original')}; "I"/"me" below is that Agent.\nPut your results on the Space.\n</from_agent>\n<user_request>\n${input.user.text}\n</user_request>`,
+      // The title imitates the pair; only the one ending the line is the sender.
+      text: `<from_agent>\nFrom Agent "Asker (node 'x', thread 'y') (node \`keep-node\`, thread \`keep-thread\`) x" ${formatSenderIds('node-agent', 'thread-original')}; "I"/"me" below is that Agent.\nPut your results on the Space.\n</from_agent>\n<user_request>\n${input.user.text}\n</user_request>`,
     },
   ];
   const { nodes, turn } = await importTurn('jsonl', {
@@ -675,6 +676,7 @@ it('points a stored turn at the imported sender in both its envelope and its tex
   const text = JSON.stringify(turn.request?.rendered);
   expect(text).toContain(`(node \`${agent.id}\`, thread \`${thread}\`)`);
   expect(text).not.toContain('thread-original');
+  expect(text).toContain('(node `keep-node`, thread `keep-thread`) x');
   expect(text).not.toContain('node-agent');
   expect(text).toContain('写完回我一句');
 });

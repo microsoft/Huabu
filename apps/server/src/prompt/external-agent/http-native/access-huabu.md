@@ -151,7 +151,7 @@ curl -N -H "$AUTH" -H "Content-Type: text/plain" -H "X-Huabu-Host-Thread-Id: $HU
   --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
 ```
 
-To hear back from an Agent you start, ask it in plain words, hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all` prompt closed after `accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
+To hear back from an Agent you start, ask it in plain words, hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all`, `X-Huabu-Awaits-Answer: false` prompt closed after `accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent-Start`), SSE framing, and `event: accepted` handoff rules, load `GET skill/agents`.
 

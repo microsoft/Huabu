@@ -205,7 +205,7 @@ async function resolveSendingAgent(
   canvasId: string,
   senderThreadId: string | undefined,
   targetThreadId: string,
-  eventMode: RfsAgentEventMode,
+  awaitsAnswer: boolean,
   log: FastifyBaseLogger,
 ): Promise<ChatSenderAgent | undefined> {
   if (!senderThreadId || senderThreadId === targetThreadId) return undefined;
@@ -215,9 +215,7 @@ async function resolveSendingAgent(
       senderThreadId,
     );
     if (!sender) return undefined;
-    // In `final` mode the caller reads the answer from this response; in
-    // `all` mode it leaves once the turn is accepted.
-    return eventMode === 'final' ? { ...sender, waiting: true } : sender;
+    return awaitsAnswer ? { ...sender, waiting: true } : sender;
   } catch (error) {
     log.warn(
       { err: error, canvasId, senderThreadId },
@@ -1895,7 +1893,8 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
               canvasId,
               parsedHeaders.data['x-huabu-host-thread-id'],
               created.threadId,
-              eventMode,
+              parsedHeaders.data['x-huabu-awaits-answer'] ??
+                eventMode === 'final',
               request.log,
             ),
             anchorNodeId: target.nodeId,
@@ -2044,7 +2043,8 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
             canvasId,
             parsedHeaders.data['x-huabu-host-thread-id'],
             threadId,
-            eventMode,
+            parsedHeaders.data['x-huabu-awaits-answer'] ??
+              eventMode === 'final',
             request.log,
           ),
           anchorNodeId: target.nodeId,

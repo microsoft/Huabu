@@ -2734,7 +2734,11 @@ describe('POST /api/rfs/:canvasId/agent', () => {
             ? { nodeId: 'node-asker', threadId: 'thread-asker', label: 'Asker' }
             : null,
         );
-      const senderOf = async (hostThreadId: string, eventMode = 'all') => {
+      const senderOf = async (
+        hostThreadId: string,
+        eventMode = 'all',
+        awaitsAnswer?: 'true' | 'false',
+      ) => {
         await app.inject({
           method: 'POST',
           url: '/rfs/c1/agent/thread-huabu/prompt',
@@ -2742,6 +2746,7 @@ describe('POST /api/rfs/:canvasId/agent', () => {
             'content-type': 'text/plain',
             'x-huabu-host-thread-id': hostThreadId,
             'x-huabu-event-mode': eventMode,
+            ...(awaitsAnswer ? { 'x-huabu-awaits-answer': awaitsAnswer } : {}),
           },
           payload: 'report',
         });
@@ -2765,6 +2770,14 @@ describe('POST /api/rfs/:canvasId/agent', () => {
         label: 'Asker',
         waiting: true,
       });
+      // The event mode only selects events. A caller that says whether it
+      // waits is believed over what its event mode would suggest.
+      expect((await senderOf('thread-asker', 'all', 'true'))?.waiting).toBe(
+        true,
+      );
+      expect(
+        (await senderOf('thread-asker', 'final', 'false'))?.waiting,
+      ).toBeUndefined();
       expect(await senderOf('thread-unknown')).toBeUndefined();
       describe.mockClear();
       expect(await senderOf('thread-huabu')).toBeUndefined();

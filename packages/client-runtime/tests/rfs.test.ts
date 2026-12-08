@@ -142,6 +142,8 @@ describe('optional raw RFS client', () => {
       expect(request.headers['x-huabu-event-mode']).toBe('all');
       // The receiver learns who is asking from the sender's own conversation.
       expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      // ...and that this sender leaves once the turn is accepted.
+      expect(request.headers['x-huabu-awaits-answer']).toBe('false');
       expect((await bytes(request)).toString()).toBe('investigate only');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(': threadId thread-existing\r\n\r\n');
@@ -455,6 +457,8 @@ describe('optional raw RFS client', () => {
       // The caller names itself so the receiver knows who is asking; the
       // target stays the conversation in the path.
       expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      // A caller that streams the answer says it is waiting for it.
+      expect(request.headers['x-huabu-awaits-answer']).toBe('true');
       response.setHeader('content-type', 'text/event-stream');
       response.write(': heartbeat\n\nevent: custom\ndata: {"unknown":1}\n\n');
       finish = () => response.end('data: last\n\n');

@@ -81,9 +81,9 @@ For asynchronous handoff, submit once with `X-Huabu-Event-Mode: all` (or JSON `e
 
 ## 5. Get a result back
 
-Huabu tells every Agent you prompt that the request came from you and where to reply, provided the request carries `X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID`. So ask in plain words ("tell me when it is done") and only when your own work depends on the result. The reply reaches you after your turn ends: hand over without waiting (create with `X-Huabu-Agent-Start: false`, submit the prompt with `X-Huabu-Event-Mode: all`, close after `accepted`) and finish your turn. If you wait on its stream instead, you already get its answer; do not ask for a reply as well.
+Huabu tells every Agent you prompt that the request came from you and where to reply, provided the request carries `X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID`. So ask in plain words ("tell me when it is done") and only when your own work depends on the result. The reply reaches you after your turn ends: hand over without waiting (create with `X-Huabu-Agent-Start: false`, submit the prompt with `X-Huabu-Event-Mode: all` and `X-Huabu-Awaits-Answer: false`, close after `accepted`) and finish your turn. If you wait on its stream instead, you already get its answer; do not ask for a reply as well.
 
-A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space, with `X-Huabu-Event-Mode: all`, closing the stream after `accepted`. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
+A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space, with `X-Huabu-Event-Mode: all` and `X-Huabu-Awaits-Answer: false`, closing the stream after `accepted`. A `409` with `code: thread_busy` means the other Agent is busy and nothing was started: send the same prompt again, for up to ten minutes; if it is still refused, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 

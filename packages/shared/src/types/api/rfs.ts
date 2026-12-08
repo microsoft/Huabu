@@ -217,6 +217,17 @@ export const rfsAgentHeadersSchema = z
     'x-huabu-event-mode': rfsAgentEventModeSchema.optional(),
     /** The calling Agent's own conversation: the sender of a prompt. */
     'x-huabu-host-thread-id': hostThreadIdHeaderSchema,
+    /**
+     * Whether the caller keeps this response open to read the answer
+     * (`true`) or leaves once the turn is accepted (`false`). The event mode
+     * only selects which events are sent, so it cannot say this; a caller
+     * that leaves the header out is taken to wait exactly when it asked for
+     * `final` events.
+     */
+    'x-huabu-awaits-answer': z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
     'x-huabu-heartbeat-sec': z.coerce
       .number()
       .int()
