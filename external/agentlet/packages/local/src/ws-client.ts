@@ -3,7 +3,10 @@ import WebSocket from 'ws';
 import {
   AgentletMethods,
   AgentMethods,
+  DEVICE_AUTH_QUERY,
   PROTOCOL_VERSION,
+  ServerMethods,
+  type AgentletHelloAuth,
   type AgentletHelloParams,
   type AgentletHelloResult,
   type AgentHelloParams,
@@ -14,10 +17,17 @@ import {
 } from '@agentlet/protocol';
 import type { SessionProfile as BootstrapProfile } from './session-bootstrap.js';
 import { monitorConnection } from './connection-health.js';
+import type {
+  DeviceAccess,
+  DeviceCredentials,
+} from './device-credentials.js';
 
 export interface WsClientOptions {
   serverUrl: string;
   token: string;
+  /** Answer the host's socket challenge with this device credential instead
+   * of sending `token`. */
+  credentials?: DeviceCredentials;
   sessionId: string;
   /** Connection role — agentlet control channel or per-session relay */
   role: 'agentlet' | 'session';
@@ -55,6 +65,8 @@ export class WsClient extends EventEmitter<WsClientEvents> {
   private health: ReturnType<typeof monitorConnection> | null = null;
   private readonly options: WsClientOptions;
   private handshakeReceived = false;
+  private helloSent = false;
+  private access: DeviceAccess | null = null;
 
   get connected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN;
@@ -78,9 +90,12 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     }
 
     this.handshakeReceived = false;
+    this.helloSent = false;
     // Token, role, and id go in query params
     const url = new URL(this.options.serverUrl);
-    url.searchParams.set('token', this.options.token);
+    if (this.options.credentials)
+      url.searchParams.set('auth', DEVICE_AUTH_QUERY);
+    else url.searchParams.set('token', this.options.token);
     url.searchParams.set(
       'role',
       this.options.role === 'agentlet' ? 'agentlet' : 'session',
@@ -99,7 +114,8 @@ export class WsClient extends EventEmitter<WsClientEvents> {
 
     this.ws.on('open', () => {
       this.emit('open');
-      this.sendHello();
+      // A challenged socket says hello only after the host's nonce arrives.
+      if (!this.options.credentials) this.sendHello();
     });
 
     this.ws.on('message', (data, isBinary) => {
@@ -147,15 +163,44 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     this.ws?.close(code, reason);
   }
 
-  private sendHello(): void {
+  private sendHello(auth?: AgentletHelloAuth): void {
+    this.helloSent = true;
     if (this.options.role === 'agentlet') {
-      this.sendAgentletHello();
+      this.sendAgentletHello(auth);
     } else {
-      this.sendAgentHello();
+      this.sendAgentHello(auth);
     }
   }
 
-  private sendAgentletHello(): void {
+  /** Sign this socket's nonce with the shared device access. */
+  private async answerChallenge(nonce: unknown): Promise<void> {
+    const credentials = this.options.credentials!;
+    const ws = this.ws;
+    this.helloSent = true;
+    try {
+      const access = await credentials.access();
+      if (this.ws !== ws || !ws) return;
+      this.access = access;
+      this.sendHello(
+        credentials.helloAuth(
+          access,
+          nonce as string,
+          this.options.role,
+          this.options.role === 'session' ? this.options.sessionId : '',
+        ),
+      );
+    } catch (error) {
+      if (this.ws !== ws) return;
+      this.handshakeReceived = true;
+      this.emit('handshake_error', {
+        code: -32001,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      ws?.close(1000, 'Device credential unavailable');
+    }
+  }
+
+  private sendAgentletHello(auth?: AgentletHelloAuth): void {
     const agentletProfile: AgentletProfile = {
       bridge: { name: 'agentlet', version: PROTOCOL_VERSION },
       capabilities: this.options.capabilities,
@@ -165,6 +210,7 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     }
 
     const params: AgentletHelloParams = {
+      ...(auth ? { auth } : {}),
       agentletId: this.options.agentletId,
       agentletProfile,
     };
@@ -177,7 +223,7 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     });
   }
 
-  private sendAgentHello(): void {
+  private sendAgentHello(auth?: AgentletHelloAuth): void {
     const sessionProfile: SessionProfile = {
       agentletId: this.options.agentletId,
       bridge: { name: 'agentlet', version: PROTOCOL_VERSION },
@@ -199,6 +245,7 @@ export class WsClient extends EventEmitter<WsClientEvents> {
     }
 
     const params: AgentHelloParams = {
+      ...(auth ? { auth } : {}),
       sessionId: this.options.sessionId,
       sessionProfile,
     };
@@ -214,10 +261,21 @@ export class WsClient extends EventEmitter<WsClientEvents> {
   }
 
   private handleMessage(msg: JsonRpcMessage): void {
+    if (
+      this.options.credentials &&
+      !this.helloSent &&
+      'method' in msg &&
+      !('id' in msg) &&
+      msg.method === ServerMethods.CHALLENGE
+    ) {
+      void this.answerChallenge(msg.params?.['nonce']);
+      return;
+    }
     if (!this.handshakeReceived && 'id' in msg && msg.id === 1) {
       this.handshakeReceived = true;
       this.health?.handshakeComplete();
       if ('error' in msg && msg.error) {
+        if (this.access) this.options.credentials?.refused(this.access);
         this.emit('handshake_error', msg.error);
       } else if ('result' in msg) {
         this.emit('handshake_ok', msg.result as AgentHelloResult);

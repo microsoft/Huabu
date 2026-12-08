@@ -5,7 +5,9 @@ import WebSocket from 'ws';
 import {
   AgentletMethods,
   AgentMethods,
+  DEVICE_AUTH_QUERY,
   ServerMethods,
+  type AgentletHelloAuth,
   PROTOCOL_VERSION,
   type AgentletHelloParams,
   type AgentletProfile,
@@ -34,6 +36,17 @@ import {
 } from './session-bootstrap.js';
 import type { AgentletOptions } from './cli.js';
 import { resolveDeviceIdentity } from './device-identity.js';
+import {
+  DeviceAuthorizationError,
+  DeviceCredentials,
+  type DeviceAccess,
+} from './device-credentials.js';
+import {
+  ParentProcessVault,
+  standaloneVault,
+  VaultUnavailableError,
+  type ParentPort,
+} from './credential-vault.js';
 import { monitorConnection } from './connection-health.js';
 import {
   createBootstrapEnv,
@@ -102,15 +115,60 @@ export class Agentlet {
   private controlHealth: ReturnType<typeof monitorConnection> | null = null;
 
   private readonly bootstrapEnv: Readonly<Record<string, string>>;
+  /** Key-bound device credential; null when a shared token authenticates. */
+  private readonly credentials: DeviceCredentials | null = null;
+  /** Access used by the control hello in flight, if challenged. */
+  private controlAccess: DeviceAccess | null = null;
+  /** Consecutive challenged control hellos the host refused. */
+  private refusedHellos = 0;
 
-  constructor(options: AgentletOptions, logger: Logger) {
+  constructor(
+    options: AgentletOptions,
+    logger: Logger,
+    parentPort?: ParentPort,
+  ) {
     this.bootstrapEnv = createBootstrapEnv(
       Object.entries(options.bootstrapEnv ?? {}),
     );
-    this.options = { ...options, bootstrapEnv: this.bootstrapEnv };
+    const { deviceAuth, ...rest } = options;
+    // The one-time code is consumed by start(); keep it out of retained options.
+    this.options = {
+      ...rest,
+      ...(deviceAuth
+        ? {
+            deviceAuth: {
+              enrollmentUrl: deviceAuth.enrollmentUrl,
+              store: deviceAuth.store,
+            },
+          }
+        : {}),
+      bootstrapEnv: this.bootstrapEnv,
+    };
+    this.enrollmentCode = deviceAuth?.enrollmentCode;
     this.logger = logger;
     this.daemonId = resolveAgentletId(options.agentletId);
+    if (deviceAuth) {
+      const origin = new URL(deviceAuth.enrollmentUrl).origin;
+      let vault;
+      if (deviceAuth.store === 'parent-process') {
+        if (!parentPort)
+          throw new VaultUnavailableError(
+            'The parent-process credential store requires an embedding application.',
+          );
+        vault = new ParentProcessVault(parentPort);
+      } else {
+        vault = standaloneVault(origin, this.daemonId);
+      }
+      this.credentials = new DeviceCredentials({
+        enrollmentUrl: deviceAuth.enrollmentUrl,
+        agentletId: this.daemonId,
+        vault,
+        allowInsecure: options.allowInsecure,
+      });
+    }
   }
+
+  private enrollmentCode: string | undefined;
 
   async start(): Promise<void> {
     this.setupSignalHandlers();
@@ -190,7 +248,51 @@ export class Agentlet {
 
   private startDaemon(): void {
     this.logger.info('daemon_starting', { daemonId: this.daemonId });
-    this.connectDaemonControl();
+    if (this.credentials) void this.prepareDeviceCredential();
+    else this.connectDaemonControl();
+  }
+
+  /** Redeem the startup code or resume an interrupted enrollment, then dial. */
+  private async prepareDeviceCredential(): Promise<void> {
+    const credentials = this.credentials!;
+    const code = this.enrollmentCode;
+    try {
+      await credentials.prepare(code);
+      this.enrollmentCode = undefined;
+      if (code)
+        this.logger.info('device_enrolled', {
+          agentletId: this.daemonId,
+          store: credentials.label,
+        });
+    } catch (error) {
+      if (this.failOnCredentialError(error)) return;
+      this.logger.warn('device_credential_unavailable', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      this.scheduleReconnect(() => void this.prepareDeviceCredential());
+      return;
+    }
+    if (!this.shutdownInProgress) this.connectDaemonControl();
+  }
+
+  /**
+   * Stop for errors that only the user can fix: a refused or missing
+   * enrollment, or an unavailable protected store. Returns whether it stopped.
+   */
+  private failOnCredentialError(error: unknown): boolean {
+    if (error instanceof DeviceAuthorizationError) {
+      this.logger.error('authentication_failed', { message: error.message });
+      void this.shutdown('authentication_failed', 1);
+      return true;
+    }
+    if (error instanceof VaultUnavailableError) {
+      this.logger.error('credential_store_unavailable', {
+        message: error.message,
+      });
+      void this.shutdown('credential_store_unavailable', 1);
+      return true;
+    }
+    return false;
   }
 
   private connectDaemonControl(): void {
@@ -203,10 +305,34 @@ export class Agentlet {
       });
       process.exit(1);
     }
+    if (this.credentials) void this.connectEnrolledControl();
+    else this.openDaemonControl();
+  }
 
+  /** Renew access before dialing so the socket challenge is answered at once. */
+  private async connectEnrolledControl(): Promise<void> {
+    let access: DeviceAccess;
+    try {
+      access = await this.credentials!.access();
+    } catch (error) {
+      if (this.failOnCredentialError(error)) return;
+      this.logger.warn('device_credential_unavailable', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      this.startDaemonReconnection();
+      return;
+    }
+    if (this.shutdownInProgress) return;
+    this.controlAccess = access;
+    this.openDaemonControl();
+  }
+
+  private openDaemonControl(): void {
     this.handshakeComplete = false;
     const url = new URL(this.options.server);
-    if (this.options.token) {
+    if (this.credentials) {
+      url.searchParams.set('auth', DEVICE_AUTH_QUERY);
+    } else if (this.options.token) {
       url.searchParams.set('token', this.options.token);
     }
     url.searchParams.set('role', 'agentlet');
@@ -220,7 +346,8 @@ export class Agentlet {
 
     this.controlWs.on('open', () => {
       this.logger.info('ws_connected', { server: this.options.server });
-      this.sendDaemonHello();
+      // A challenged socket says hello once the host's nonce arrives.
+      if (!this.credentials) this.sendDaemonHello();
     });
 
     this.controlWs.on('message', (data, isBinary) => {
@@ -270,7 +397,7 @@ export class Agentlet {
     });
   }
 
-  private sendDaemonHello(): void {
+  private sendDaemonHello(auth?: AgentletHelloAuth): void {
     const agentletProfile: AgentletProfile = {
       bridge: { name: 'agentlet', version: PROTOCOL_VERSION },
       machine: this.machine,
@@ -283,6 +410,7 @@ export class Agentlet {
       },
     };
     const params: AgentletHelloParams = {
+      ...(auth ? { auth } : {}),
       agentletId: this.daemonId,
       agentletProfile,
     };
@@ -296,8 +424,58 @@ export class Agentlet {
   }
 
   private handleDaemonMessage(msg: JsonRpcMessage): void {
+    if (
+      this.credentials &&
+      this.controlAccess &&
+      !this.handshakeComplete &&
+      'method' in msg &&
+      !('id' in msg) &&
+      msg.method === ServerMethods.CHALLENGE
+    ) {
+      try {
+        this.sendDaemonHello(
+          this.credentials.helloAuth(
+            this.controlAccess,
+            msg.params?.['nonce'] as string,
+            'agentlet',
+          ),
+        );
+      } catch (error) {
+        this.logger.error('ws_error', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+        this.controlWs?.close();
+      }
+      return;
+    }
     // Handle handshake response
     if (!this.handshakeComplete && 'id' in msg && msg.id === 1) {
+      if ('error' in msg && msg.error && this.credentials) {
+        // Access may have been refused for a reason a renewal reveals:
+        // revocation, a reset, or expiry. Renew on the next dial and stop
+        // only when a renewed credential is refused as well.
+        if (this.controlAccess) this.credentials.refused(this.controlAccess);
+        this.controlAccess = null;
+        if (++this.refusedHellos >= 2) {
+          this.logger.error('authentication_failed', {
+            code: msg.error.code,
+            message:
+              'The host refused this device after renewing its credential. ' +
+              'Copy a new enrollment command for this device from Settings and run it here.',
+          });
+          void this.shutdown('authentication_failed', 1);
+          return;
+        }
+        this.logger.warn('device_hello_refused', {
+          code: msg.error.code,
+          message: msg.error.message,
+        });
+        const controlWs = this.controlWs;
+        this.controlWs = null;
+        controlWs?.close();
+        this.startDaemonReconnection();
+        return;
+      }
       if ('error' in msg && msg.error) {
         this.logger.error('handshake_failed', {
           code: msg.error.code,
@@ -311,6 +489,7 @@ export class Agentlet {
       if ('result' in msg) {
         const result = msg.result as AgentHelloResult;
         this.handshakeComplete = true;
+        this.refusedHellos = 0;
         this.controlHealth?.handshakeComplete();
         this.reconnectAttempt = 0;
         this.logger.info('daemon_ready', {
@@ -552,7 +731,8 @@ export class Agentlet {
     try {
       agentEnv = buildAgentProcessEnv(
         this.options.server,
-        this.options.token,
+        // Agents never receive a device credential or its signing capability.
+        this.credentials ? undefined : this.options.token,
         this.bootstrapEnv,
         sessionSpec.env,
       );
@@ -798,6 +978,7 @@ export class Agentlet {
       const agentWs = new WsClient({
         serverUrl: this.options.server,
         token: this.options.token,
+        ...(this.credentials ? { credentials: this.credentials } : {}),
         sessionId,
         role: 'session',
         agentletId: this.daemonId,
@@ -1113,6 +1294,12 @@ export class Agentlet {
   }
 
   private startDaemonReconnection(): void {
+    this.scheduleReconnect(() => {
+      if (!this.shutdownInProgress) this.connectDaemonControl();
+    });
+  }
+
+  private scheduleReconnect(attempt: () => void): void {
     if (
       this.shutdownInProgress ||
       this.serverRestartInProgress ||
@@ -1130,7 +1317,7 @@ export class Agentlet {
     });
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
-      if (!this.shutdownInProgress) this.connectDaemonControl();
+      attempt();
     }, backoff);
   }
 
@@ -1291,7 +1478,7 @@ export class Agentlet {
 
 export function buildAgentProcessEnv(
   server: string,
-  token: string,
+  token: string | undefined,
   bootstrapEnv: Readonly<Record<string, string>>,
   sessionEnv: Readonly<Record<string, string>> = {},
   inherited: NodeJS.ProcessEnv = process.env,
@@ -1301,10 +1488,9 @@ export function buildAgentProcessEnv(
     inherited,
     sessionEnv,
     createBootstrapEnv(Object.entries(bootstrapEnv), platform),
-    {
-      AGENTLET_SERVER: server,
-      AGENTLET_TOKEN: token,
-    },
+    token === undefined
+      ? { AGENTLET_SERVER: server }
+      : { AGENTLET_SERVER: server, AGENTLET_TOKEN: token },
     platform,
   );
 }

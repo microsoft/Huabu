@@ -71,8 +71,21 @@ Important options:
 | `--log-level <level>`       | `debug`, `info`, `warn`, or `error`.                                                                     |
 | `--log-file <path>`         | Optional JSON-lines log destination.                                                                     |
 | `--env-inject <KEY=VALUE>`  | Repeatable non-secret, opaque bootstrap value forwarded to every spawned agent.                          |
+| `--enrollment-url <url>`    | Authenticate with a key-bound device credential through this host enrollment API instead of a token.     |
+| `--credential-store <kind>` | Device credential store: `secret-service` (default, standalone Linux) or `parent-process` (embedded).    |
 
 Set `AGENTLET_TOKEN` in the daemon's environment before running these examples. The generic `--token` option remains available, but environment credentials avoid putting the token in process arguments. A rejected control handshake exits nonzero; an ordinary shutdown exits zero.
+
+### Key-bound device credentials
+
+With `--enrollment-url`, the daemon authenticates with a credential bound to a key held on this device instead of a shared token. It sends no token and dials with `auth=v2`; the host answers each control and session socket with an `agentlet/challenge` nonce, and the hello carries the short-lived access token with a P-256 signature over the nonce, role, device ID and session ID. The signed byte layout and request bodies are defined in `@agentlet/protocol` (`deviceProofInput`).
+
+- **Enrollment.** Put the host's one-time code in `AGENTLET_ENROLLMENT_CODE`. The daemon reads it once, removes it from its environment, generates a P-256 key, saves the key and code before sending them, and saves the returned pair. The device ID is the persistent one in `~/.agentlet/device.json` or `--agentlet-id`, so re-enrolling keeps it. A redemption interrupted by a lost response or a crash is retried with the same code and key at the next start.
+- **Renewal.** Control and session sockets share one access token. A renewal runs once at a time per host and device across every local process, under a lock in `~/.agentlet/locks`, and rereads the saved record first, so a process never sends a refresh credential that another one has already rotated. The operation ID is saved before the request and cleared only when the result is saved; after a lost response or process death, the next attempt repeats the exact operation with a fresh challenge and receives the same pair. A recovered pair whose access already expired is rotated once more before dialing.
+- **Failure.** A refused enrollment, a refused renewal challenge, three refused renewals in a row, or a hello refused again after renewal stops the daemon with exit code 1 and asks for a new enrollment code. Network and server errors are retried with the reconnect backoff.
+- **Storage.** The record is kept only in an OS-protected store. Standalone on Linux, that is the Secret Service keyring through `secret-tool` (libsecret-tools); if it is missing, locked or unreachable, the daemon stops with remediation instead of writing a file. Other platforms have no standalone store; an embedding application passes `--credential-store parent-process` and answers `agentlet:credential-read` / `agentlet:credential-write` messages on the utility-process port from its own protected store.
+- **Isolation.** Spawned agents receive `AGENTLET_SERVER` but no `AGENTLET_TOKEN`, enrollment code, refresh credential, access token or key. Logs and error messages never include them.
+
 
 The control and session connections use the same `agentletId`. Each spawned ACP session has its own `sessionId` and WebSocket, so control-channel and session-channel failures remain independent. The machine control channel reconnects automatically; a closed session channel stops that session's relay and is not automatically reconnected.
 
