@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { listCanvases } from '@/api/canvas';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { spaceAncestorIds } from '@/utils/spaceHierarchy';
+import { resolveSpaceTitle, spaceAncestorIds } from '@/utils/spaceHierarchy';
 
 import { SpacePicker, type SpacePickerOption } from './SpacePicker';
 
@@ -48,7 +48,10 @@ export function SpaceShortcutPicker({
             .filter((canvas) => canvas.canvasId !== worldId)
             .map((canvas) => ({
               value: canvas.canvasId,
-              label: canvas.title || t('spacePreview.untitledSpace'),
+              label: resolveSpaceTitle(
+                canvas.title,
+                t('spacePreview.untitledSpace'),
+              ),
               parentValue: canvas.parentSpaceId,
               disabled: canvas.canvasId === source.canvasId,
               disabledReason:
@@ -57,9 +60,11 @@ export function SpaceShortcutPicker({
                   : undefined,
               description: spaceAncestorIds(canvas.canvasId, summaries)
                 .slice(0, -1)
-                .map(
-                  (id) =>
-                    summaries[id]?.title || t('spacePreview.untitledSpace'),
+                .map((id) =>
+                  resolveSpaceTitle(
+                    summaries[id]?.title,
+                    t('spacePreview.untitledSpace'),
+                  ),
                 )
                 .join(' / '),
             })),

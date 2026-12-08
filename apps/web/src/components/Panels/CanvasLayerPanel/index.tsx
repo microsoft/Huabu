@@ -15,7 +15,10 @@ import { useTranslation } from 'react-i18next';
 import { pdfNoteIds } from '@huabu/shared/canvas-engine';
 
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
+import {
+  isVisibleWorldNode,
+  resolveNodeListLabel,
+} from '@/utils/spaceHierarchy';
 
 import { CanvasLayerTree } from './CanvasLayerTree';
 import { CanvasSearchInput } from './CanvasSearchInput';
@@ -28,6 +31,7 @@ import {
 } from './layerFilterKey';
 import { resolveLayerLocate } from './layerLocate';
 import { LayerNodeIcon } from './LayerNodeIcon';
+import { isSameTreeItem } from './layerTreeItem';
 import {
   isLayerNodeVisibleByDefault,
   nodeMatchesLayerFilters,
@@ -56,10 +60,6 @@ interface CanvasLayerPanelProps {
 const renderNodeIcon = (node: DataSourceNodeLike) => (
   <LayerNodeIcon node={node} />
 );
-
-const getNodeDisplayName = (node: DataSourceNodeLike): string => {
-  return node.data.label;
-};
 
 export const EXTERNAL_ROW_ID_PREFIX = 'external::';
 
@@ -109,41 +109,6 @@ const buildTreeItems = (nodes: DataSourceNodeLike[]): DataSourceTreeItem[] => {
   return out;
 };
 
-/**
- * Compare two tree items by the fields actually consumed by the layer
- * tree's rows. Crucially this ignores `selected` and other non-visible
- * node fields so we can reuse the cached item ref whenever the only
- * change was a selection toggle.
- */
-const isSameTreeItem = (
-  a: DataSourceTreeItem,
-  b: DataSourceTreeItem,
-): boolean => {
-  if (a.depth !== b.depth) return false;
-  const an = a.node;
-  const bn = b.node;
-  if (an.type !== bn.type) return false;
-  if (an.parentId !== bn.parentId) return false;
-  if (an.data.label !== bn.data.label) return false;
-  if (an.data.locked !== bn.data.locked) return false;
-  if (an.data.contentMissing !== bn.data.contentMissing) return false;
-  if (an.data.artifactMissing !== bn.data.artifactMissing) return false;
-  // SketchIcon depends on these references; reuse cached item when they
-  // are reference-equal (the sketch store updates immutably).
-  if (an.data.strokes !== bn.data.strokes) return false;
-  if (an.data.initialSize !== bn.data.initialSize) return false;
-  // Question nodes drive a status dot — invalidate the cached item
-  // whenever any of the visible status fields change so the row
-  // re-renders. Non-question nodes hit only the cheap equality checks
-  // above thanks to the short-circuit on `type`.
-  if (an.type === 'question') {
-    if (an.data.status !== bn.data.status) return false;
-    if (an.data.viewed !== bn.data.viewed) return false;
-    if (an.data.errorMessage !== bn.data.errorMessage) return false;
-  }
-  return true;
-};
-
 export const CanvasLayerPanel = ({
   isCollapsed,
   isContentMounted = true,
@@ -176,6 +141,13 @@ export const CanvasLayerPanel = ({
   }
   const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
+  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
+  const untitledSpace = t('spacePreview.untitledSpace');
+  const getNodeDisplayName = useCallback(
+    (node: DataSourceNodeLike) =>
+      resolveNodeListLabel(node, spaceTitles, untitledSpace),
+    [spaceTitles, untitledSpace],
+  );
   const sourceNodes = isLeftCollapsed ? frozenNodesRef.current.nodes : rawNodes;
   const nodes = useMemo(() => {
     const ownedIds = pdfNoteIds(sourceNodes);

@@ -287,7 +287,7 @@ export function DataDraftResolutionModal() {
         isMove
           ? t('dataNode.unsavedMoveModalBody', {
               destination:
-                current.destinationTitle ?? t('moveSelection.untitledSpace'),
+                current.destinationTitle ?? t('spacePreview.untitledSpace'),
             })
           : t('dataNode.unsavedCloseModalBody')
       }
