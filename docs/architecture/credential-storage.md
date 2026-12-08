@@ -69,7 +69,10 @@ A key-bound [device enrollment](./deployment-security.md#enrollment-clients) is 
 | Source daemon on macOS or Windows | None in this build.                                                                                                                                                                                                             | The daemon refuses device auth and points to Huabu Desktop or a connection token.                                                |
 | Huabu Desktop (remote Server)     | Main answers the worker's `agentlet:credential-read`/`-write` messages from the `safeStorage` vault in `<userData>/remote-agent/secure-secrets.json`, slot `device:<origin hash>`, which it chooses itself.                     | Every request fails when encryption is unavailable or Linux reports `basic_text`; the worker stops and Settings shows the error. |
 
-No store falls back to a plaintext file. A lock file under `~/.agentlet/locks` serializes renewals of one record across processes; it holds no secret.
+No store falls back to a plaintext file.
+
+- **Exclusion.** Each store decides who may change a record at once. On Linux, local processes take turns with `flock(1)` on a file in `~/.agentlet/locks` that holds no secret. The kernel releases the lock when its holder exits, so no dead holder is judged stale. Each `secret-tool` call runs under `timeout(1)` and holds the same lock, so a write still running for a holder that died keeps it until the write ends. Desktop runs one worker per record and retires a worker's channel before removing its record.
+- **Boundary.** These stores protect the record at rest and keep it out of agents' environments. Any process running as the same OS user with access to the unlocked keyring, or able to drive the Desktop application, can still read it, and the key is software-held rather than non-exportable. Copies of a one-time code left in a shell history or clipboard are outside the daemon's control.
 
 The encrypted file is versioned JSON whose values are Base64 representations of buffers returned by `safeStorage.encryptString()`; Base64 is transport encoding, while the security comes from the platform backend used by Electron.
 
