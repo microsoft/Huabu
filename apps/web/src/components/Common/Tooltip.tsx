@@ -167,7 +167,7 @@ export const Tooltip = ({
             role="tooltip"
             {...getFloatingProps({
               className: cn(
-                'shadow-bottom bg-inverse text-fg-inverse pointer-events-none z-10001 max-w-[90vw] rounded-md px-2 py-1 text-xs',
+                'shadow-bottom bg-inverse text-fg-inverse pointer-events-none z-10001 max-w-[90vw] rounded-md px-2 py-1 text-xs whitespace-pre-line',
                 interactive && 'pointer-events-auto',
                 contentClassName,
               ),

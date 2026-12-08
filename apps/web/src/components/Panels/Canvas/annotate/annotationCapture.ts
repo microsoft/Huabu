@@ -4,8 +4,6 @@
 import { parseArtifactRef } from '@huabu/shared';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
-import { uploadImage } from '@/api/artifact';
-
 import {
   QUOTED_BLOCK_SEPARATOR,
   blocksTouching,
@@ -16,7 +14,7 @@ import {
   type Box,
 } from './annotationGeometry';
 
-import type { ImageRegion, QuotedComment } from '@huabu/shared';
+import type { QuotedComment } from '@huabu/shared';
 
 type Quote = Omit<QuotedComment, 'comment'>;
 
@@ -26,8 +24,6 @@ export interface AnnotationCapture {
   quote: Quote;
   /** Screen point the form opens at. */
   position: { x: number; y: number };
-  /** Produces evidence that is only worth making once the user confirms. */
-  prepareQuote?: () => Promise<Quote | null>;
 }
 
 export type AnnotationOutcome =
@@ -38,8 +34,6 @@ export type AnnotationOutcome =
 
 /** Neighbouring text kept on each side of a quoted passage. */
 const CONTEXT_CHARS = 80;
-/** Longest edge of a region crop; larger regions are scaled down. */
-const CROP_MAX_EDGE = 2048;
 
 const boxOf = (element: Element): Box => {
   const rect = element.getBoundingClientRect();
@@ -191,61 +185,6 @@ export function captureNoteAnnotation(args: {
   };
 }
 
-const toPng = (canvas: HTMLCanvasElement) =>
-  new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-
-/**
- * Crops the commented region out of the displayed bitmap at source
- * resolution, scaled down when large. Null when the browser refuses to read
- * the bitmap back. The image with every region of a turn outlined and
- * numbered is rendered on the server when the turn is sent.
- */
-export async function renderRegionCrop(
-  image: HTMLImageElement,
-  region: ImageRegion,
-): Promise<Blob | null> {
-  try {
-    const { naturalWidth, naturalHeight } = image;
-    const sourceWidth = Math.max(1, Math.round(region.width * naturalWidth));
-    const sourceHeight = Math.max(1, Math.round(region.height * naturalHeight));
-    const cropScale = Math.min(
-      1,
-      CROP_MAX_EDGE / Math.max(sourceWidth, sourceHeight),
-    );
-    const crop = document.createElement('canvas');
-    crop.width = Math.max(1, Math.round(sourceWidth * cropScale));
-    crop.height = Math.max(1, Math.round(sourceHeight * cropScale));
-    const cropContext = crop.getContext('2d');
-    if (!cropContext) return null;
-    cropContext.drawImage(
-      image,
-      Math.round(region.x * naturalWidth),
-      Math.round(region.y * naturalHeight),
-      sourceWidth,
-      sourceHeight,
-      0,
-      0,
-      crop.width,
-      crop.height,
-    );
-    return await toPng(crop);
-  } catch {
-    // A cross-origin bitmap taints the canvas; the comment still carries the
-    // region's coordinates and the image itself.
-    return null;
-  }
-}
-
-/** A separate element for the bitmap at `url`, or null if it cannot load. */
-function loadImage(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => resolve(null);
-    image.src = url;
-  });
-}
-
 export function captureImageAnnotation(args: {
   canvasId: string;
   nodeId: string;
@@ -273,9 +212,6 @@ export function captureImageAnnotation(args: {
   // A drag that stays in the letterboxing points at nothing; only a click
   // means the whole image.
   if (!click && !region) return { kind: 'unavailable' };
-  // The node reuses its <img> when the Image is replaced, so the bitmap the
-  // region refers to is loaded again from the address captured now.
-  const capturedUrl = image.currentSrc || image.src;
   const base = {
     kind: 'image' as const,
     canvasId: args.canvasId,
@@ -309,16 +245,6 @@ export function captureImageAnnotation(args: {
         y: painted.top + (region.y + region.height) * height,
       },
       quote: quote({ ...base, region }),
-      prepareQuote: async () => {
-        const frozen = await loadImage(capturedUrl);
-        const blob = frozen ? await renderRegionCrop(frozen, region) : null;
-        if (!blob) return quote({ ...base, region });
-        const crop = await uploadImage(
-          new File([blob], 'annotation-crop.png', { type: 'image/png' }),
-          args.canvasId,
-        );
-        return quote({ ...base, region, crop });
-      },
     },
   };
 }

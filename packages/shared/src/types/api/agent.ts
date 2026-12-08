@@ -391,8 +391,6 @@ export const quotedCommentSchema = z.object({
          * Absent when the comment refers to the whole image.
          */
         region: imageRegionSchema.optional(),
-        /** Client-rendered PNG artifact: `region` cropped at source resolution. */
-        crop: z.string().min(1).max(512).optional(),
       }),
       z
         .strictObject({
@@ -665,6 +663,11 @@ export type AgentTurnAccepted = z.infer<typeof agentTurnAcceptedSchema>;
 
 export const stopThreadBodySchema = z.object({
   requestId: z.string().min(1).max(128).optional(),
+  /**
+   * Why the turn is stopped. `steer`: it is interrupted so a steered message can
+   * go next, and ends as `steered` rather than as a user stop. Absent: a stop.
+   */
+  reason: z.literal('steer').optional(),
 });
 export type StopThreadBody = z.infer<typeof stopThreadBodySchema>;
 

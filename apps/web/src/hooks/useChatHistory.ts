@@ -30,6 +30,7 @@ import {
   selectThreadLastAction,
   selectThreadMessages,
   selectThreadIsLoading,
+  selectThreadTurnPhase,
   useChatStore,
 } from '@/store/chatStore';
 import {
@@ -50,15 +51,18 @@ import {
   subscribeAgentStreamRelease,
 } from './agentStreamCoordinator';
 import {
-  clearInkInterpretationStream,
   hasUnreconciledAgentTurn,
-  inkTurnOutcome,
   observeAgentTurnAcceptance,
   reconcileAgentTurnAfterReconnect,
-  settleTurnInkInterpretation,
   pauseAgentTurnQueueAfterFailure,
   settleAgentTurnQueue,
 } from './agentTurnController';
+import {
+  clearInkInterpretationStream,
+  inkTurnOutcome,
+  settleTurnInkInterpretation,
+} from './agentTurnInk';
+import { forgetSteersShownByResponse } from './agentTurnSteer';
 import { handleStreamEvent } from './useAgentStream';
 
 import type { ChatSession } from './useChatSession';
@@ -517,8 +521,7 @@ export function useChatHistory(
   const retriedAt = useRef(0);
   const reloadHistory = useCallback(() => {
     const state = useChatStore.getState();
-    const thread = state.threadsById[threadId];
-    if (thread?.isStreaming || thread?.isPreparing) {
+    if (selectThreadTurnPhase(state, threadId) !== 'idle') {
       setRefreshError(i18n.t('chat.historyReloadBusy'));
       return;
     }
@@ -860,8 +863,7 @@ export function useChatHistory(
       return (
         !controller.signal.aborted &&
         current?.historyLoaded &&
-        !current.isStreaming &&
-        !current.isPreparing &&
+        selectThreadTurnPhase(useChatStore.getState(), threadId) === 'idle' &&
         current.completedTurnId === completedTurnId &&
         current.messages.at(-1) === original.at(-1)
       );
@@ -1002,6 +1004,7 @@ export function useChatHistory(
         assistantId,
         userMessageId,
       };
+      let eventContext: Parameters<typeof handleStreamEvent>[1] | undefined;
       // Flag set to true once we know the server has an active run
       let streaming = false;
       let outcome: 'done' | 'error' | 'interrupted' | undefined;
@@ -1017,19 +1020,31 @@ export function useChatHistory(
       };
 
       // The reconnect event buffer replays the active Tier-1 projection.
-      // Keep the active request and every persisted part of its display group.
+      // Keep the active request only: the replay brings back everything after
+      // it, messages steered into the turn included, so those rows hydrated
+      // from history would be shown twice.
       const clearStaleMessages = () => {
         const current = selectThreadMessages(
           useChatStore.getState(),
           ownerThreadId,
         );
+        let keptRequest = false;
+        const droppedSteers: string[] = [];
         useChatStore.getState().setMessages(
           ownerThreadId,
-          current.filter(
-            (message) =>
-              message.historyTurnActive !== true || message.role === 'user',
-          ),
+          current.filter((message) => {
+            if (message.historyTurnActive !== true) return true;
+            if (message.role !== 'user') return false;
+            if (!keptRequest) {
+              keptRequest = true;
+              return true;
+            }
+            droppedSteers.push(message.content);
+            return false;
+          }),
         );
+        // What a steer response showed there is gone; the replay shows it.
+        forgetSteersShownByResponse(ownerThreadId, droppedSteers);
       };
 
       const result = await agentApi
@@ -1060,12 +1075,15 @@ export function useChatHistory(
                 setIsLoading(ownerThreadId, true);
                 clearStaleMessages();
               }
-              handleStreamEvent(event, {
+              // One context for the whole stream: a steer moves it on to a new
+              // assistant message, and later events must follow it there.
+              eventContext ??= {
                 ...streamContext,
                 titleCanvasId: effectiveConversationView
                   ? undefined
                   : ownerCanvasId,
-              });
+              };
+              handleStreamEvent(event, eventContext);
             },
             onError: (err) => {
               if (cancelled) return;

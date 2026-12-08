@@ -27,6 +27,11 @@ export function imageCommentNumbers(
   );
 }
 
+/** "Image comment 2" or "Image comments 2, 3". */
+export function imageCommentsCaption(numbers: readonly number[]): string {
+  return `Image comment${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')}`;
+}
+
 type ImageSource = Extract<
   NonNullable<QuotedComment['source']>,
   { kind: 'image' }
@@ -44,36 +49,101 @@ export function qualifyImageUrl(source: ImageSource, url: string): string {
 }
 
 /**
- * The visuals of image comments, in comment order, as selection attachments
- * for {@link buildAttachmentParts}. A whole-image comment contributes the image
- * itself; a region comment contributes its crop. The image with every region
- * of the turn outlined and numbered is one image per source, rendered by
- * `regionOverlayParts` once all of the turn's comments are known.
+ * Identifies the bitmap an image comment points at. A node's id alone does not:
+ * the Image can be replaced between two comments, and the overlay is drawn from
+ * the bitmap each comment captured.
+ */
+export function commentedImageKey(
+  canvasId: string,
+  nodeId: string,
+  src: string,
+): string {
+  return `${canvasId}\n${nodeId}\n${src}`;
+}
+
+/**
+ * The bitmaps the turn's comments point at, as {@link commentedImageKey}s. Each
+ * is shown to the Agent by exactly one image of the comments' own making, so
+ * the same bitmap is not also attached as a selected image.
+ */
+export function commentedImageKeys(
+  comments: readonly QuotedComment[] | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const item of comments ?? []) {
+    const source = item.source;
+    if (source?.kind === 'image') {
+      keys.add(commentedImageKey(source.canvasId, source.nodeId, source.src));
+    }
+  }
+  return keys;
+}
+
+/**
+ * The numbers of every image comment on each bitmap, keyed by
+ * {@link commentedImageKey}. The one image of a bitmap is captioned with all of
+ * them, so each comment finds the visual it points at.
+ */
+export function imageCommentNumbersByBitmap(
+  comments: readonly QuotedComment[] | undefined,
+): Map<string, number[]> {
+  const numbers = imageCommentNumbers(comments);
+  const byBitmap = new Map<string, number[]>();
+  (comments ?? []).forEach((item, index) => {
+    const source = item.source;
+    if (source?.kind !== 'image') return;
+    const key = commentedImageKey(source.canvasId, source.nodeId, source.src);
+    byBitmap.set(key, [...(byBitmap.get(key) ?? []), numbers[index] ?? 0]);
+  });
+  return byBitmap;
+}
+
+/**
+ * The per-comment visuals of image comments, in comment order, as selection
+ * attachments for {@link buildAttachmentParts}: a whole-image comment
+ * contributes the captured image itself. A region comment contributes none, and
+ * neither does a whole-image comment on a bitmap that also has region comments;
+ * `regionOverlayParts` renders the one image with every region of the turn
+ * outlined and numbered once all of the turn's comments are known. A bitmap
+ * therefore reaches the Agent as one image, however many comments point at it.
  */
 export function quotedCommentVisuals(
   comments: readonly QuotedComment[] | undefined,
 ): ChatAttachment[] {
-  const numbers = imageCommentNumbers(comments);
-  return (comments ?? []).flatMap((item, index) => {
+  const byBitmap = imageCommentNumbersByBitmap(comments);
+  const keyOf = (source: ImageSource) =>
+    commentedImageKey(source.canvasId, source.nodeId, source.src);
+  const withRegions = new Set<string>();
+  for (const item of comments ?? []) {
+    if (item.source?.kind === 'image' && item.source.region) {
+      withRegions.add(keyOf(item.source));
+    }
+  }
+  const seen = new Set<string>();
+  return (comments ?? []).flatMap((item) => {
     const source = item.source;
-    if (source?.kind !== 'image') return [];
-    const name = imageCommentVisualName(numbers[index] ?? 0);
-    const visual = (url: string, what: string): ChatAttachment => ({
-      type: 'image',
-      source: 'selection',
-      originNodeId: source.nodeId,
-      url: qualifyImageUrl(source, url),
-      label: `${name}: ${what}`,
-    });
-    if (!source.region) return [visual(source.src, 'the commented image')];
-    return source.crop
-      ? [visual(source.crop, 'the commented region, cropped')]
-      : [];
+    if (source?.kind !== 'image' || source.region) return [];
+    const key = keyOf(source);
+    if (withRegions.has(key) || seen.has(key)) return [];
+    seen.add(key);
+    return [
+      {
+        type: 'image',
+        source: 'selection',
+        originNodeId: source.nodeId,
+        url: qualifyImageUrl(source, source.src),
+        label: `${imageCommentsCaption(byBitmap.get(key) ?? [])}: the commented image`,
+      },
+    ];
   });
 }
 
 export function renderQuotedComments(
   comments: readonly QuotedComment[] | undefined,
+  options: {
+    /** The Agent can crop an image itself, so it is told how to get a region. */
+    canCropImages?: boolean;
+  } = {},
 ): string | undefined {
   if (!comments?.length) return undefined;
   const numbers = imageCommentNumbers(comments);
@@ -86,7 +156,13 @@ export function renderQuotedComments(
         '<quoted_comment>',
         ...(item.source?.kind === 'image'
           ? [
-              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`,
+              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.${
+                item.source.region
+                  ? options.canCropImages
+                    ? " The image is scaled down to at most 1568px on its longest edge; to see the region at full resolution, download the captured image (the `captured_src` artifact key below, in the Space `canvas_id`) and crop the region from it with your tools, using the region below (fractions of the image's natural size)."
+                    : ' The image is scaled down to at most 1568px on its longest edge, so fine detail inside a region may be lost.'
+                  : ''
+              }`,
               '<source>',
               '<kind>image</kind>',
               `<canvas_id>${escapeXmlText(item.source.canvasId)}</canvas_id>`,

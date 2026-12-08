@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { MessageSquare } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
@@ -193,7 +193,6 @@ export function DocumentCommentEditor({
   position,
   selectionRect,
   onDismiss,
-  prepareQuote,
   range,
 }: {
   canvasId: string;
@@ -203,12 +202,6 @@ export function DocumentCommentEditor({
   range?: Range;
   selectionRect?: DOMRect;
   onDismiss: () => void;
-  /**
-   * Finishes evidence that is costly to produce, such as uploaded visuals,
-   * once the user confirms. Resolving to null rejects the confirmation and
-   * keeps the form open; `quote` is still what the form displays.
-   */
-  prepareQuote?: () => Promise<Omit<QuotedComment, 'comment'> | null>;
 }) {
   const { t } = useTranslation();
   const target = useCommentDestination(canvasId);
@@ -217,14 +210,6 @@ export function DocumentCommentEditor({
   const profiles = useAcpProfiles();
   const nodes = useCanvasStore((state) => state.nodes);
   const [error, setError] = useState(false);
-  const [preparing, setPreparing] = useState(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const conversations: InkAgentConversationOption[] = target.candidates.flatMap(
     (item) => {
       const node = nodes.find((entry) => entry.id === item.nodeId);
@@ -393,39 +378,14 @@ export function DocumentCommentEditor({
     return true;
   }
 
-  /** Stages or sends once any evidence the quotation still needs is ready. */
-  function submit(
-    comment: string,
-    commit: (
-      comment: string,
-      staging: Omit<QuotedComment, 'comment'>,
-    ) => boolean,
-  ) {
+  const stage = (comment: string) => {
     if (!comment.trim() || staged.current) return;
-    if (!prepareQuote) {
-      staged.current = commit(comment, quote);
-      return;
-    }
-    // Reject an unusable destination before producing the evidence.
-    if (!checkDestination()) return;
-    staged.current = true;
-    setPreparing(true);
-    void prepareQuote()
-      .catch(() => null)
-      .then((prepared) => {
-        if (!mounted.current) return;
-        setPreparing(false);
-        if (!prepared) {
-          staged.current = false;
-          toast(t('messages.commentEvidenceFailed'), { tone: 'warning' });
-          return;
-        }
-        staged.current = commit(comment, prepared);
-      });
-  }
-
-  const stage = (comment: string) => submit(comment, commitStage);
-  const send = (comment: string) => submit(comment, commitSend);
+    staged.current = commitStage(comment, quote);
+  };
+  const send = (comment: string) => {
+    if (!comment.trim() || staged.current) return;
+    staged.current = commitSend(comment, quote);
+  };
 
   return (
     <FragmentCommentPopover
@@ -441,10 +401,7 @@ export function DocumentCommentEditor({
       onAdd={stage}
       onSend={send}
       addDisabled={
-        preparing ||
-        target.loading ||
-        unavailable ||
-        (!target.destination && !newChoice)
+        target.loading || unavailable || (!target.destination && !newChoice)
       }
     >
       {target.temporary ? (
@@ -462,8 +419,6 @@ export function DocumentCommentEditor({
           target.loading || unavailable || (!target.destination && !newChoice)
         }
         loading={target.loading}
-        // The evidence is made for the destination chosen at confirmation.
-        disabled={preparing}
         builtInModes={['operate', 'ask']}
         menuLabel={t('messages.commentDestination')}
         // The picker sits under the comment field, so its tooltip goes below

@@ -34,7 +34,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { resolveConnectedAgentletId } from '@agenetes/agentlet-host';
-import { resolveAgentInputs } from '@agenetes/protocol';
+import { resolveAgentInputs, steerStopReason } from '@agenetes/protocol';
 import {
   HistoryLoadDeniedError,
   projectTextHistoryTurn,
@@ -307,6 +307,13 @@ export interface AcpTurnCtx {
   onPrepared?: (serialized: string) => void;
   /** Host-owned side-channel results, folded with the next driver event. */
   drainHostEvents?: () => readonly InStreamEvent[];
+  /**
+   * Awaited once the turn has nothing left to say and before its terminal
+   * event, ahead of the last drain. The host uses it to let side-channel
+   * results still in flight (a message steered into the turn) land in the
+   * turn's own stream, so they are logged and folded with it.
+   */
+  settleHostEvents?: () => Promise<void>;
 }
 
 /** The control set shared by ACP workloads. */
@@ -316,6 +323,7 @@ const ACP_CONTROL_OPS: AgentCapabilities['supportedControlMessages'] = [
   'set_model',
   'set_config_option',
   'answer_permission',
+  'steer',
 ];
 
 /**
@@ -780,6 +788,7 @@ export class AcpAgentHandle<
       }
     }
 
+    await ctx.settleHostEvents?.();
     yield* ctx.drainHostEvents?.() ?? [];
     // Yield terminal event — error wins over done.
     if (promptError) {
@@ -799,7 +808,7 @@ export class AcpAgentHandle<
       type: 'done',
       data: {
         message: assembledText,
-        meta: { stopReason },
+        meta: { stopReason: steerStopReason(signal, stopReason) },
       },
     };
   }
@@ -837,6 +846,22 @@ export class AcpAgentHandle<
         case 'cancel':
           await client.cancel(sessionId);
           return { ok: true };
+        case 'steer': {
+          const outcome = await client.steer(
+            sessionId,
+            msg.data.blocks as AcpContentBlock[],
+          );
+          return outcome === 'injected'
+            ? { ok: true }
+            : {
+                ok: false,
+                code: outcome,
+                error:
+                  outcome === 'unsupported'
+                    ? 'the agent does not accept input during a turn'
+                    : 'no turn is running to join',
+              };
+        }
         case 'set_mode':
           await awaitSelectionReplay(entry);
           await client.setSessionMode(sessionId, msg.data.modeId);

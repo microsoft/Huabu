@@ -199,11 +199,11 @@ test('Annotate points at Note blocks and an image region, staging both without s
   });
   const source = imageComment.source as {
     region: { x: number; y: number; width: number; height: number };
-    crop?: string;
   };
   expect(source.region.x).toBeCloseTo(0.55, 1);
   expect(source.region.width).toBeCloseTo(0.4, 1);
-  expect(source.crop).toBeTruthy();
+  // The region is coordinates alone; the Agent is shown one image of the node.
+  expect(source).not.toHaveProperty('crop');
   await expect(image.locator('[data-annotation-mark="staged"]')).toHaveCount(1);
 
   // Nothing was selected, deselected or moved along the way.

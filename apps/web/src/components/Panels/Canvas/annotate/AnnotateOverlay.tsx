@@ -47,7 +47,6 @@ export function AnnotateOverlay({
           canvasId={canvasId}
           quote={capture.quote}
           position={capture.position}
-          prepareQuote={capture.prepareQuote}
           onDismiss={onDismiss}
         />
       ) : null}

@@ -26,6 +26,8 @@
  * call it and differ only by their {@link RenderProfile}.
  */
 
+import { STEER_STOP_REASON } from '@agenetes/protocol';
+
 import { buildAttachmentParts } from './attachments.js';
 import { renderConversationTitleSection } from './conversation-title.js';
 import { renderFromAgentSection } from './from-agent.js';
@@ -143,7 +145,9 @@ export async function renderTurn(
   }
 
   const skillsSection = renderInvokedSkillsSection(env.skills.resolved);
-  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments);
+  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments, {
+    canCropImages: profile.toolset === 'reachback',
+  });
   const selectedNodesSection = renderSelectedNodesSection(
     env.focus.selection.refs,
     profile,
@@ -590,6 +594,15 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
         isError: data.status === 'failed',
         timestamp: Date.now(),
       } as unknown as PiMessage);
+    } else if (msg.type === 'user_steer') {
+      // A message the user sent into the running turn replays as a user
+      // message between the rounds around it.
+      flushRound();
+      out.push({
+        role: 'user',
+        content: msg.data.content,
+        timestamp: Date.now(),
+      });
     } else if (msg.type === 'error') {
       errorDetail = (msg.data as { error: string }).error;
     }
@@ -602,7 +615,10 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
   const finalAssistant = assistantMessages[assistantMessages.length - 1];
   if (persistedUsage && finalAssistant) finalAssistant.usage = persistedUsage;
 
-  if (turn.meta?.stopReason === 'aborted') {
+  if (
+    turn.meta?.stopReason === 'aborted' ||
+    turn.meta?.stopReason === STEER_STOP_REASON
+  ) {
     out.push({
       role: 'user',
       content: INTERRUPTED_NOTICE,

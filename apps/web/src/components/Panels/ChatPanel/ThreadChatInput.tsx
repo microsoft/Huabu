@@ -10,11 +10,14 @@ import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   createAgentTurnUserMessage,
   resumeAgentTurnQueue,
+  steerAgentTurn,
 } from '@/hooks/agentTurnController';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadDraft,
+  selectThreadIsStopping,
   selectThreadQueuedTurns,
+  selectThreadTurnPhase,
   useChatStore,
 } from '@/store/chatStore';
 
@@ -27,7 +30,12 @@ interface ThreadChatInputProps extends Omit<
   'value' | 'onChange' | 'onSubmit'
 > {
   children?: ReactNode;
-  onSubmit: (event: React.FormEvent, mode: AgentMode, draft: string) => void;
+  onSubmit: (
+    event: React.FormEvent,
+    mode: AgentMode,
+    draft: string,
+    steer?: boolean,
+  ) => void;
   /** The thread is not ready to send yet; submissions join the queue. */
   deferSubmission?: boolean;
 }
@@ -41,8 +49,11 @@ export function ThreadChatInput({
   const session = useChatSession();
   const { threadId } = session;
   const { t } = useTranslation();
-  const preparing = useChatStore(
-    (state) => state.threadsById[threadId]?.isPreparing ?? false,
+  const busy = useChatStore(
+    (state) => selectThreadTurnPhase(state, threadId) !== 'idle',
+  );
+  const stopping = useChatStore((state) =>
+    selectThreadIsStopping(state, threadId),
   );
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
@@ -72,6 +83,9 @@ export function ThreadChatInput({
     (state) => state.threadsById[threadId]?.queuePaused ?? false,
   );
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
+  const promoteQueuedTurnToSteer = useChatStore(
+    (state) => state.promoteQueuedTurnToSteer,
+  );
   const draft = useChatStore((state) => selectThreadDraft(state, threadId));
   const setDraft = useChatStore((state) => state.setDraft);
   const handleChange = useCallback(
@@ -79,8 +93,8 @@ export function ThreadChatInput({
     [setDraft, threadId],
   );
   const handleSubmit = useCallback(
-    (event: React.FormEvent, mode: AgentMode) => {
-      onSubmit(event, mode, draft);
+    (event: React.FormEvent, mode: AgentMode, steer?: boolean) => {
+      onSubmit(event, mode, draft, steer);
     },
     [draft, onSubmit],
   );
@@ -102,7 +116,7 @@ export function ThreadChatInput({
                 size="sm"
                 disabled={
                   props.isStreaming ||
-                  preparing ||
+                  busy ||
                   props.disabled ||
                   props.submitDisabled ||
                   queuedTurns[0].status !== 'pending'
@@ -112,19 +126,40 @@ export function ThreadChatInput({
                 {t('chat.resumeQueue')}
               </Button>
             </div>
-          ) : (
-            <p className="text-fg-muted text-right" role="status">
-              {t('chat.queuePending')}
-            </p>
-          )}
-          <ol className="-mx-2 max-h-60 overflow-y-auto overscroll-contain px-2 pt-2">
+          ) : null}
+          <ol className="-mx-2 max-h-60 space-y-2 overflow-y-auto overscroll-contain px-2">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
-                {turn.status !== 'pending' ? (
-                  <p className="text-fg-muted mb-2 text-right" role="status">
-                    {t('chat.queueSending')}
-                  </p>
-                ) : null}
+                {/* Status on the left, what can be done with the message on
+                    the right: one quiet line above the message itself. */}
+                <div className="text-fg-muted mb-1 flex min-h-6 items-center justify-between gap-2">
+                  <span role="status">
+                    {turn.status !== 'pending'
+                      ? t('chat.queueSending')
+                      : paused || stopping
+                        ? null
+                        : t('chat.queuePending')}
+                  </span>
+                  {turn.status === 'pending' &&
+                  props.isStreaming &&
+                  !stopping ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-fg-muted hover:text-fg-default h-6 px-1.5 text-xs"
+                      title={t('chat.steerQueuedTurn')}
+                      onClick={() => {
+                        promoteQueuedTurnToSteer(threadId, turn.id);
+                        void steerAgentTurn(session, turn.id);
+                        props.onCommit?.();
+                      }}
+                    >
+                      {t('chat.steerQueuedLabel')}
+                    </Button>
+                  ) : null}
+                </div>
+                {/* Removing sits on the message itself, away from the main
+                    action, and shows on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
                   <div className="pointer-events-none absolute -top-2 -right-2 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
@@ -153,16 +188,16 @@ export function ThreadChatInput({
       {children}
       <ChatInput
         {...props}
+        // A Stop the server has not confirmed yet already reads as stopped
+        // here; a send still queues behind the turn until it settles.
         isStreaming={
-          props.isStreaming ||
-          preparing ||
-          queuedTurns.some((turn) => turn.status !== 'pending')
+          !stopping &&
+          (props.isStreaming ||
+            busy ||
+            queuedTurns.some((turn) => turn.status !== 'pending'))
         }
         queueSubmission={
-          props.isStreaming ||
-          preparing ||
-          deferSubmission ||
-          queuedTurns.length > 0
+          props.isStreaming || busy || deferSubmission || queuedTurns.length > 0
         }
         value={draft}
         onChange={handleChange}

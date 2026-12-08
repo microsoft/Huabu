@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { crc32 } from 'node:zlib';
+
 import { describe, expect, it } from 'vitest';
 
 import { regionOverlayParts, renderRegionOverlay } from './region-overlay.js';
@@ -14,6 +16,38 @@ const PNG_64X48 =
 const GIF_1X1 = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 const png = (base64: string) => Buffer.from(base64, 'base64');
+
+const chunk = (type: string, data: Buffer) => {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body) >>> 0);
+  return Buffer.concat([length, body, crc]);
+};
+
+/** The 64x48 PNG with an ancillary text chunk of `bytes` added: still 64x48, but a big file. */
+function paddedPng(bytes: number): Buffer {
+  const original = png(PNG_64X48);
+  const end = original.length - 12; // the IEND chunk
+  return Buffer.concat([
+    original.subarray(0, end),
+    chunk(
+      'tEXt',
+      Buffer.concat([Buffer.from('pad\0'), Buffer.alloc(bytes, 97)]),
+    ),
+    original.subarray(end),
+  ]);
+}
+
+/** The 64x48 PNG with the size in its header changed, so it claims to be huge. */
+function claimingSize(width: number, height: number): Buffer {
+  const original = Buffer.from(png(PNG_64X48));
+  original.writeUInt32BE(width, 16);
+  original.writeUInt32BE(height, 20);
+  original.writeUInt32BE(crc32(original.subarray(12, 29)) >>> 0, 29);
+  return original;
+}
 
 const region = (nodeId: string, src: string, x: number): QuotedComment => ({
   quote: 'Mockup',
@@ -132,5 +166,75 @@ describe('regionOverlayParts', () => {
         'space',
       ),
     ).toEqual([]);
+  });
+
+  it('names a whole-image comment on the same image in the overlay caption', async () => {
+    const whole: QuotedComment = {
+      ...region('image-1', src, 0.1),
+      source: {
+        kind: 'image',
+        canvasId: 'space',
+        nodeId: 'image-1',
+        src,
+      },
+    };
+    const parts = await regionOverlayParts(
+      [region('image-1', src, 0.1), whole],
+      'space',
+    );
+    expect(captionsOf(parts).join('\n')).toContain('Image comments 1, 2:');
+  });
+
+  it('draws the overlay from a source larger than the inline cap', async () => {
+    // The overlay is shrunk before it is sent, so a big source must not lose
+    // its pixels to the cap that applies to an image sent as it is.
+    const big = `data:image/png;base64,${paddedPng(5 * 1024 * 1024).toString('base64')}`;
+    const parts = await regionOverlayParts(
+      [region('image-1', big, 0.1)],
+      'space',
+    );
+    const images = parts.filter((part) => part.type === 'image');
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({ mimeType: 'image/png' });
+    expect(captionsOf(parts).join('\n')).toContain(
+      'the image with the commented region outlined and numbered',
+    );
+    expect(captionsOf(parts).join('\n')).not.toContain('omitted from vision');
+  });
+
+  it('says why a source too big even to draw from is missing', async () => {
+    const huge = `data:image/png;base64,${paddedPng(21 * 1024 * 1024).toString('base64')}`;
+    const parts = await regionOverlayParts(
+      [region('image-1', huge, 0.1)],
+      'space',
+    );
+    expect(parts.some((part) => part.type === 'image')).toBe(false);
+    expect(captionsOf(parts).join('\n')).toContain('omitted from vision');
+  });
+
+  it('does not send a big original when the overlay cannot be drawn', async () => {
+    // A JPEG-sized-up GIF stand-in: a big file whose size the renderer cannot read.
+    const big = Buffer.concat([png(GIF_1X1), Buffer.alloc(5 * 1024 * 1024)]);
+    const parts = await regionOverlayParts(
+      [
+        region(
+          'image-1',
+          `data:image/gif;base64,${big.toString('base64')}`,
+          0.1,
+        ),
+      ],
+      'space',
+    );
+    expect(parts.some((part) => part.type === 'image')).toBe(false);
+  });
+});
+
+describe('renderRegionOverlay source size', () => {
+  it('declines an image that claims more pixels than it will decode', async () => {
+    expect(
+      await renderRegionOverlay(claimingSize(20000, 20000), 'image/png', [
+        { number: 1, region: { x: 0, y: 0, width: 0.5, height: 0.5 } },
+      ]),
+    ).toBeNull();
   });
 });

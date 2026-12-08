@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { acpSessionRegistry, emptyAcpOverlay } from '@agenetes/acp-driver';
+import { STEER_ABORT_REASON } from '@agenetes/protocol';
 import { threadIdentityKey } from '@agenetes/runtime';
 
 import { isCanvasIntent } from '@huabu/shared';
@@ -953,7 +954,11 @@ export class AgentThreadService {
     threadId: string,
     canvasId?: string,
     requestId?: string,
+    reason?: 'steer',
   ): Promise<StopThreadResponse> {
+    // A turn interrupted for a steer says so through its signal, so the driver
+    // ends it as `steered`, not as the user's stop.
+    const abortReason = reason === 'steer' ? STEER_ABORT_REASON : undefined;
     const workspaceId = getWorkspaceHandle()?.workspaceId;
     const active = this.currentInvocation(threadId, canvasId);
     const candidates = [...this.pendingPreparations.values()]
@@ -996,7 +1001,8 @@ export class AgentThreadService {
           : JSON.stringify([threadIdentityKey(identity), requestId]),
       );
     }
-    for (const preparation of pending) preparation.abortController.abort();
+    for (const preparation of pending)
+      preparation.abortController.abort(abortReason);
 
     if (
       active &&
@@ -1007,7 +1013,7 @@ export class AgentThreadService {
       const stopped =
         !active.abortController.signal.aborted || pending.length > 0;
       const phaseAtStop = active.phase;
-      active.abortController.abort();
+      active.abortController.abort(abortReason);
       if (phaseAtStop === 'preparing') {
         const state = { started: false as const };
         active.resolveTurnStarted(state);
