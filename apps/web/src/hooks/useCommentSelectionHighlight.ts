@@ -3,7 +3,7 @@
 
 import { useEffect } from 'react';
 
-import { locateQuote } from '@/utils/locateQuote';
+import { compact, locateQuote } from '@/utils/locateQuote';
 
 /** The registry name, styled by `::highlight(comment-selection)` in index.css. */
 const HIGHLIGHT_NAME = 'comment-selection';
@@ -54,7 +54,7 @@ export function useCommentSelectionHighlight(
     const highlight = new Highlight(current);
     highlights.set(HIGHLIGHT_NAME, highlight);
 
-    const wanted = quote.replace(/\s+/g, '');
+    const wanted = compact(quote);
     // A range survives a redraw that rewrites its nodes in place, covering
     // other text; it is only the passage while it still reads as the passage.
     const intact = () =>
@@ -62,7 +62,7 @@ export function useCommentSelectionHighlight(
       current.startContainer.isConnected &&
       current.endContainer.isConnected &&
       (!scope || scope.contains(current.commonAncestorContainer)) &&
-      (!wanted || current.toString().replace(/\s+/g, '') === wanted);
+      (!wanted || compact(current.toString()) === wanted);
     let frame: number | undefined;
     const refresh = () => {
       frame = undefined;
