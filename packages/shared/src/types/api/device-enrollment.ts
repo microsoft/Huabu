@@ -1,0 +1,97 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { z } from 'zod';
+
+// Unpadded, canonical base64url: a 32-byte value has two unused final bits.
+const bytes32 = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
+const signature = z.string().regex(/^[A-Za-z0-9_-]{85}[AQgw]$/);
+const agentletId = z.string().min(1).max(256);
+export const enrollmentKeySchema = z.strictObject({
+  kty: z.literal('EC'),
+  crv: z.literal('P-256'),
+  x: bytes32,
+  y: bytes32,
+});
+export type EnrollmentKey = z.infer<typeof enrollmentKeySchema>;
+
+export const enrollmentCodeRequest = z.strictObject({
+  agentletId: agentletId.optional(),
+});
+export const enrollmentCodeResponse = z.object({
+  code: bytes32,
+  expiresAt: z.iso.datetime(),
+});
+export const redeemEnrollmentRequest = z.strictObject({
+  code: bytes32,
+  agentletId,
+  publicKey: enrollmentKeySchema,
+  proof: signature,
+});
+export const refreshChallengeRequest = z.strictObject({
+  enrollmentId: z.uuid(),
+});
+export const refreshChallengeResponse = z.object({ nonce: bytes32 });
+export const refreshEnrollmentRequest = z.strictObject({
+  refreshToken: z.string().min(1).max(512),
+  operationId: z.uuid(),
+  nonce: bytes32,
+  proof: signature,
+});
+export const enrollmentTokensSchema = z.object({
+  enrollmentId: z.uuid(),
+  accessToken: z.string(),
+  refreshToken: z.string(),
+  /** UTC ISO 8601 timestamp for new tunnel admissions. */
+  expiresAt: z.iso.datetime(),
+});
+export const enrollmentListSchema = z.array(
+  z.object({
+    enrollmentId: z.uuid(),
+    agentletId,
+    createdAt: z.iso.datetime(),
+    revokedAt: z.iso.datetime().nullable(),
+  }),
+);
+export const enrollmentIdParams = z.strictObject({ id: z.uuid() });
+export type EnrollmentTokens = z.infer<typeof enrollmentTokensSchema>;
+export type EnrollmentList = z.infer<typeof enrollmentListSchema>;
+
+export const tunnelHelloAuthSchema = z.strictObject({
+  scheme: z.literal('es256-p256-v1'),
+  accessToken: z.string().min(1).max(8192),
+  signature,
+});
+
+/** Sign the UTF-8 bytes of this JSON array, without whitespace or a trailing newline.
+ * All digests are unpadded base64url SHA-256 of the UTF-8 wire string.
+ * The public key identifier is its RFC 7638 SHA-256 JWK thumbprint. */
+export function enrollmentProofInput(
+  ...fields:
+    | [
+        purpose: 'enroll',
+        origin: string,
+        codeHash: string,
+        agentletId: string,
+        jkt: string,
+      ]
+    | [
+        purpose: 'refresh',
+        origin: string,
+        nonce: string,
+        tokenHash: string,
+        agentletId: string,
+        operationId: string,
+      ]
+    | [
+        purpose: 'hello',
+        origin: string,
+        nonce: string,
+        tokenHash: string,
+        role: 'agentlet' | 'session',
+        agentletId: string,
+        sessionIdOrEmpty: string,
+      ]
+): string {
+  return JSON.stringify(['huabu-agentlet-v2', ...fields]);
+}
