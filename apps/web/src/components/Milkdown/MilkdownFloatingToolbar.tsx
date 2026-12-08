@@ -236,10 +236,16 @@ export function MilkdownFloatingToolbar({
   // isn't. The selection is deliberately left intact — coming back
   // should resume where the user left off.
   const [engaged, setEngaged] = useState(true);
-  useTrackAttention(
-    (target) => surfaceRef.current?.contains(target) ?? false,
-    setEngaged,
-  );
+  useTrackAttention((target, interaction) => {
+    const surface = surfaceRef.current;
+    if (!surface) return false;
+    if (surface.contains(target)) return true;
+    // Tapping read-only content focuses the nearest focusable container, which
+    // holds this surface. That is neither leaving it nor returning to it, so
+    // the press that came first decides.
+    if (interaction === 'focusin' && target.contains(surface)) return undefined;
+    return false;
+  }, setEngaged);
   // A modal owns the whole window while it is open; a toolbar portalled
   // to `document.body` would otherwise paint on top of its backdrop.
   const hiddenByGlobalModal = useAnyGlobalModalOpen();
