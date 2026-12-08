@@ -1,0 +1,187 @@
+END-USER LICENSE AGREEMENT — HUABU
+
+Last Updated: [●], 2026
+
+PLEASE READ THIS END-USER LICENSE AGREEMENT ("Agreement" or "EULA") CAREFULLY BEFORE DOWNLOADING, INSTALLING, ACCESSING, OR USING HUABU. THIS AGREEMENT CONTAINS A BINDING ARBITRATION CLAUSE AND CLASS ACTION WAIVER IN SECTION 13 THAT AFFECTS YOUR LEGAL RIGHTS IF YOU LIVE IN THE UNITED STATES. BY CLICKING “I AGREE,” OR BY DOWNLOADING, INSTALLING, ACCESSING, OR USING HUABU, YOU AGREE TO BE BOUND BY THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT DOWNLOAD, INSTALL, ACCESS, OR USE HUABU.
+
+1. The Software
+
+1.1 Huabu (the "Software") is a packaged desktop application provided by Microsoft Corporation and/or its affiliates ("Microsoft," "we," "us," or "our") and made available through the Huabu repository at https://github.com/microsoft/Huabu. The Software provides a two-dimensional work surface ("Space") in which you and AI agents that you configure can bring together and organize materials such as notes, documents, web pages, images, and conversations as persistent, spatially arranged nodes.
+
+1.2 The Software runs locally on your device. It is not a hosted or subscription service, and Microsoft does not operate any server-side infrastructure as part of the Software.
+
+1.3 The Software does not include, and Microsoft does not provide as part of the Software, any large language model, multimodal model, speech service, or other AI service. AI features of the Software operate only if and to the extent you separately configure one or more model providers, external agents, or other capabilities, in each case using your own accounts, credentials, and subscriptions. See Section 4.
+
+1.4 The Software is released for research and experimental use. See Section 5 and the Responsible AI documentation published with the Software (RAI_README.md).
+
+1.5 The Software is distributed as packaged desktop applications through the releases page of the Huabu repository, for the operating systems and architectures identified in the applicable release notes. Available packages may vary by release.
+
+2. License Grant
+
+2.1 Subject to your continued compliance with this Agreement, Microsoft grants you a personal, limited, non-exclusive, non-transferable, non-sublicensable, revocable license to install, run, and make a reasonable number of copies of the Software for your lawful personal, internal business, or research use on devices you own or control.
+
+2.2 Open-source and third-party components. The materials published in the Huabu repository are licensed under the MIT License included in that repository, except where otherwise noted. That license, and not this Agreement, governs those materials and anything you build from them. This Agreement governs only the Software and the third-party components included in it. Where an open-source or third-party license applicable to a component grants you rights broader than, or conflicts with, this Agreement, that license governs that component.
+
+2.3 Reservation of rights. Except as expressly granted in this Section 2 or under an applicable open-source or third-party license, Microsoft and its licensors reserve all rights.
+
+2.4 Trademarks. This Agreement grants you no right to use the Microsoft or Huabu names, logos, or trademarks. Any authorized use must follow Microsoft's Trademark and Brand Guidelines, and use of Microsoft trademarks or logos in modified versions of the Software must not cause confusion or imply Microsoft sponsorship.
+
+3. Code of Conduct
+
+By agreeing to this Agreement, you are agreeing that, when using the Software, you will follow these rules:
+
+(i) Don't do anything illegal.
+
+(ii) Don't engage in any activity that exploits, harms, or threatens to harm children.
+
+(iii) Don't send spam or engage in phishing. Spam is unwanted or unsolicited bulk email, postings, contact requests, SMS (text messages), instant messages, or similar electronic communications. Phishing is sending emails or other electronic communications to fraudulently or unlawfully induce recipients to reveal personal or sensitive information, such as passwords, dates of birth, Social Security numbers, passport numbers, credit card information, financial information, or other sensitive information, or to gain access to accounts or records, exfiltration of documents or other sensitive information, payment, and/or financial benefit. Don't engage in malware distribution, malware command and control activity, or denial-of-service attacks.
+
+(iv) Don't publicly display or use the Software to share inappropriate content or material (involving, for example, nudity, bestiality, pornography, offensive language, graphic violence, or criminal activity).
+
+(v) Don't engage in activity that is fraudulent, false or misleading (e.g., asking for money under false pretenses, impersonating someone else, creating fake accounts).
+
+(vi) Don't circumvent any restriction, control, quota, rate limit, content filter, or safety measure put in place by any model provider, external agent, or other service you connect to the Software, including by jailbreaking or any other technique, and don't use the Software in violation of that provider's terms or acceptable use policy.
+
+(vii) Don't engage in activity that is harmful to you, the Software, or others (e.g., transmitting viruses, stalking, posting terrorist or violent extremist content, communicating hate speech, or advocating violence against others).
+
+(viii) Don't use the Software, and don't direct an agent, skill, or other connected capability, to access, alter, damage, or delete any system, network, account, or data you are not authorized to access, or to interfere with, disrupt, or degrade any system, network, or service, including by means of denial-of-service activity, flooding, traffic amplification, or unauthorized stress-testing.
+
+(ix) Don't infringe upon the rights of others (e.g., unauthorized sharing of copyrighted music or other copyrighted material).
+
+(x) Don't engage in activity that violates the privacy of others.
+
+(xi) Don't help others break these rules.
+
+Security research and reporting. Nothing in this Section 3 prohibits good-faith security research on the Software that is conducted in compliance with applicable law and this Agreement. You may report suspected vulnerabilities in accordance with the security policy published in the Huabu repository.
+
+Enforcement. These rules are conditions of the license granted in Section 2. If you break them, your license terminates automatically as provided in Section 11.2, and you must uninstall and stop using the Software. Microsoft reserves all other rights and remedies available at law or in equity.
+
+Your use of any model provider, external agent, or other connected service is additionally governed by that provider's own terms, acceptable use policies, and codes of conduct, which you are responsible for reviewing and complying with.
+
+4. Models, Credentials, External Agents, and Connected Services
+
+4.1 You bring your own model. To use AI features of the Software, you must configure a model provider and supply your own credentials or sign-in. Use of any model, capability, or connected service may require a separate account, credentials, or subscription, and may incur usage charges from its provider. Microsoft is not a party to your agreement with that provider and is not responsible for the provider's availability, output, pricing, security, or data-handling practices.
+
+4.2 Content sent to providers and services. When you use an AI feature, the model provider or connected service you have configured may receive your prompt and the Space content needed to fulfill the request. You are responsible for determining whether that disclosure is authorized, including for confidential, personal, regulated, or third-party material, and for reviewing the terms, privacy practices, data-handling controls, and permissions of every provider or service before connecting it.
+
+4.3 External agents. The Software can launch and communicate with third-party agent programs that you install on your own device. An external agent runs with the permissions of your user account, may read and modify files within the working directory you configure for it, and may read and modify the Space and conversation to which it is attached, including by creating, editing, connecting, moving, or deleting nodes. You are solely responsible for selecting, installing, authenticating, configuring, and supervising external agents, for the working directories and permissions you grant them, and for their actions and outputs.
+
+4.4 Credentials. Credentials you save in the packaged desktop application are encrypted at rest using storage protected by your operating system. You remain responsible for safeguarding your credentials and for all activity conducted using them.
+
+4.5 Your responsibility. You are responsible for your use of the Software and for compliance with all laws, regulations, and organizational policies applicable to you, including those governing data protection, confidentiality, intellectual property, export control, and the use of AI systems, and for obtaining any rights or consents required for the material you place in a Space.
+
+4.6 Reverse Engineering. Except and only to the extent permitted by applicable law or by an applicable open-source license, you will not reverse engineer, decompile, or disassemble any part of the Software that is not made available to you in source form.
+
+5. AI Output, Research Status, and Human Review
+
+5.1 Research release. The Software is released for research and experimental purposes. It has not been evaluated for every language, model, or downstream scenario, and further testing and validation are needed before it is applied in commercial or real-world scenarios. The Software was designed and tested in the English language, and performance in other languages may vary.
+
+5.2 Output may be wrong. Output produced with the Software depends on the model, agents, and capabilities you configure, and may be inaccurate, incomplete, fabricated, biased, out of date, or otherwise unsuitable. The Software inherits any limitations, biases, errors, or omissions of the model you choose to use with it.
+
+5.3 Human review is required. The Software is intended for users who are independently capable of evaluating the quality of output before acting on it. You are responsible for reviewing, verifying, and editing all output, and for any decision or action taken on the basis of it. Reviewing proposed Space changes before accepting them, and before handing Space content to a downstream execution agent, is strongly recommended.
+
+5.4 No professional advice. The Software does not provide legal, medical, financial, tax, employment, compliance, or other professional advice, and is not a substitute for a qualified professional.
+
+5.5 No high-risk or time-critical use. The Software is not designed or intended for use in safety-critical or life-critical systems, in high-risk decision making (including in law enforcement, legal, financial, or healthcare contexts), in time-critical workflows, or in any workflow in which output is acted upon without qualified human review.
+
+5.6 Untrusted content and prompt injection. Material brought into a Space, including web pages, documents, and files accessible to an agent, may contain instructions intended to influence a model or agent. There has been no systematic effort to protect the Software against indirect prompt injection or similar attacks. Exercise caution with untrusted material and with the permissions you grant to agents.
+
+6. No Collection of Your Data by Microsoft
+
+6.1 Local storage. The Software stores your Spaces and their materials as files inside the local folder you select. Microsoft does not host that folder and has no access to it.
+
+6.2 No collection through Huabu. Huabu does not send telemetry, crash reports, diagnostic logs, or usage data to Microsoft. Microsoft does not receive your prompts, Space content, files, credentials, or output through Huabu, except where you separately choose a Microsoft service as a model provider or connected service. Data sent to such a service is governed by its separate terms and privacy practices.
+
+6.3 Data sent to connected providers and services. When you use or enable a model provider, external agent, or other connected capability, that provider, agent, or service may receive prompts, relevant Space content, or other data needed to perform the requested or enabled function. Any such transfer is governed by the terms and privacy practices of the recipient and not by this Agreement.
+
+7. Intellectual Property; Your Content and Output
+
+7.1 The Software and all related software, documentation, interfaces, designs, and other materials, and all intellectual property rights in them, are and remain the property of Microsoft and its licensors, except for components licensed under open-source or other third-party licenses, which remain the property of their respective owners and are governed by Section 2.2.
+
+7.2 Except for the limited license expressly granted in Section 2, and except as granted under an applicable open-source license, no right, title, or interest in or to the Software is transferred to you.
+
+7.3 Your content and output. Microsoft does not claim ownership of the materials you create, import, or store in your Spaces, or of output generated using the model providers, agents, and capabilities you configure. Ownership of, permitted use of, and any restriction applicable to that output are determined by your agreement with the applicable provider and by applicable law. Microsoft does not determine, verify, or assume, and expressly disclaims any responsibility for, the ownership of such output. Your use of output remains subject to this Agreement and to applicable law.
+
+7.4 Third-party claims. You are solely responsible for responding to any third-party claim relating to material you place in a Space or to output you generate or use, including claims of copyright or other infringement.
+
+8. Export Controls
+
+Microsoft software, online services, professional services, and related technology are subject to U.S. export jurisdiction. You must comply with all applicable international and national laws, including the U.S. Export Administration Regulations, the International Traffic in Arms Regulations, Office of Foreign Assets Control sanctions programs, and end-user, end use and destination restrictions by U.S. and other governments related to Microsoft products, services, and technologies. For additional information, see www.microsoft.com/exporting.
+
+9. Disclaimer of Warranties
+
+THE SOFTWARE IS PROVIDED "AS IS", WITH ALL FAULTS AND WITHOUT WARRANTY OF ANY KIND. YOU BEAR THE ENTIRE RISK OF USING IT.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, MICROSOFT AND ITS AFFILIATES, LICENSORS, AND SUPPLIERS DISCLAIM ALL WARRANTIES, EXPRESS, IMPLIED, OR STATUTORY, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, RELIABILITY, NON-INFRINGEMENT, AND QUIET ENJOYMENT.
+
+MICROSOFT DOES NOT WARRANT THAT:
+
+THE SOFTWARE WILL BE UNINTERRUPTED, SECURE, OR ERROR-FREE;
+
+OUTPUT GENERATED WITH THE SOFTWARE WILL BE ACCURATE, COMPLETE, RELIABLE, OR FREE FROM BIAS OR ERROR;
+
+THE SOFTWARE WILL MEET YOUR REQUIREMENTS OR BE COMPATIBLE WITH ANY PARTICULAR MODEL, AGENT, OR THIRD-PARTY SERVICE; OR
+
+ANY DEFECT OR ERROR WILL BE CORRECTED.
+
+MICROSOFT MAKES NO WARRANTY AND ASSUMES NO RESPONSIBILITY IN RESPECT OF ANY MODEL PROVIDER, EXTERNAL AGENT, OR OTHER THIRD-PARTY SERVICE YOU CONFIGURE OR CONNECT.
+
+10. Limitation of Liability
+
+10.1 TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, MICROSOFT AND ITS AFFILIATES, LICENSORS, AND SUPPLIERS WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, FILES, CONTENT, OR BUSINESS, INCLUDING ANY LOSS, CORRUPTION, OR DELETION OF FILES CAUSED BY AN AGENT YOU CONFIGURE, ARISING OUT OF OR RELATING TO THIS AGREEMENT OR THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+10.2 TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, MICROSOFT'S TOTAL AGGREGATE LIABILITY FOR ANY CLAIM ARISING OUT OF OR RELATING TO THIS AGREEMENT OR THE SOFTWARE WILL NOT EXCEED THE GREATER OF:
+
+THE AMOUNT YOU PAID MICROSOFT FOR THE SOFTWARE, IF ANY, DURING THE 12 MONTHS PRECEDING THE CLAIM; AND
+
+US$10.00.
+
+10.3 Nothing in this Agreement excludes or limits Microsoft's liability for death or personal injury caused by Microsoft's negligence, for fraud or fraudulent misrepresentation, for gross negligence or willful misconduct, or for any other liability that cannot be excluded or limited under applicable law. Where applicable law does not permit the exclusions or limitations set out in Sections 9 and 10, Microsoft's liability is limited to the maximum extent permitted by that law.
+
+11. Term and Termination
+
+11.1 This Agreement remains in effect until terminated. You may terminate this Agreement at any time by uninstalling the Software and ceasing all use of it.
+
+11.2 Your license under Section 2 terminates automatically, without notice, if you breach this Agreement. Microsoft may also terminate this Agreement if Microsoft is required to do so by law, regulation, court order, or legal process.
+
+11.3 Upon termination, all licenses granted to you under this Agreement immediately cease, and you must uninstall and stop using the Software. Termination does not affect any right you hold under an applicable open-source license in respect of a component governed by Section 2.2.
+
+11.4 Sections 4, 5, 6, 7, 8, 9, 10, 11.3, 11.4, 13, 14, and 15 survive termination.
+
+12. Updates and Changes
+
+Microsoft may release new versions of the Software from time to time through the Huabu repository. The Software does not require you to accept an update, and Microsoft has no obligation to release any update. A release may be accompanied by its own license terms, which govern that release.
+
+Microsoft may also update this Agreement from time to time. Material changes will be communicated through reasonable means, including by publishing the updated Agreement with a later release. Your continued use of the Software after a change takes effect constitutes acceptance of the updated Agreement.
+
+13. Binding Arbitration and Class Action Waiver
+
+This Section applies if you live in, or if a business your principal place of business is in, the United States.
+
+If you and Microsoft have a dispute, you and Microsoft agree to try for 60 days to resolve it informally. If you and Microsoft cannot, you and Microsoft agree to binding individual arbitration before the American Arbitration Association under the Federal Arbitration Act ("FAA"), and not to sue in court in front of a judge or jury.
+
+A neutral arbitrator will decide. Class action lawsuits, class-wide arbitrations, private attorney-general actions, and any other proceeding where someone acts in a representative capacity are not allowed, nor is combining individual proceedings without the consent of all parties. The complete Arbitration Agreement contains more terms and is at https://aka.ms/arb-agreement-4. You and Microsoft agree to these terms.
+
+14. Applicable Law and Place to Resolve Disputes
+
+If you acquired the Software in the United States or Canada, the laws of the state or province where you live, or if a business where your principal place of business is located, govern the interpretation of this Agreement, claims for its breach, and all other claims, including consumer protection, unfair competition, and tort claims, regardless of conflict of laws principles, except that the FAA governs everything related to arbitration.
+
+If you acquired the Software in any other country, its laws apply, except that the FAA governs everything related to arbitration.
+
+If U.S. federal jurisdiction exists, you and Microsoft consent to exclusive jurisdiction and venue in the federal court in King County, Washington for all disputes heard in court (excluding arbitration). If not, you and Microsoft consent to exclusive jurisdiction and venue in the Superior Court of King County, Washington for all disputes heard in court (excluding arbitration).
+
+15. Miscellaneous
+
+15.1 Entire Agreement. This Agreement, together with any license terms accompanying a particular release and any open-source or third-party license terms applicable under Section 2.2, constitutes the entire agreement between you and Microsoft regarding the Software.
+
+15.2 Severability. If any provision of this Agreement is held to be unenforceable, the remaining provisions will remain in full force and effect.
+
+15.3 No Waiver. Microsoft's failure to enforce any provision of this Agreement is not a waiver of Microsoft's right to do so later.
+
+15.4 Assignment. You may not assign this Agreement. Microsoft may assign this Agreement to any affiliate, successor, or acquirer.
+
+15.5 Notices. Microsoft may provide notices through the Software, through the Huabu repository or documentation site, by email, or by other reasonable means.
+
+15.6 No Third-Party Beneficiaries. This Agreement does not create any third-party beneficiary rights except as expressly stated.
+
+15.7 No Agency. Nothing in this Agreement creates a partnership, joint venture, agency, or employment relationship between you and Microsoft.

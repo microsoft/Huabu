@@ -180,6 +180,9 @@ const pagePreview =
     : undefined;
 
 contextBridge.exposeInMainWorld('electronBridge', {
+  eula: {
+    open: (): Promise<void> => ipcRenderer.invoke('eula:open') as Promise<void>,
+  },
   ...(tabs ? { tabs } : {}),
   /** Lets the web app tell a desktop app older or newer than itself. */
   protocol: DESKTOP_BRIDGE_PROTOCOL,

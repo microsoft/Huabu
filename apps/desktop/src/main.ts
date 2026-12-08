@@ -64,6 +64,8 @@ import {
   registerDesktopTabsIpc,
 } from './desktop-tabs.js';
 import { manageDownloads, type DownloadHost } from './downloads.js';
+import { requireEulaAcceptance } from './eula-consent.js';
+import { showEula } from './eula-window.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
 import { applyApplicationMenu, registerMenuIpc } from './mac-menu.js';
 import { registerPagePreviewIpc } from './page-previews.js';
@@ -198,6 +200,7 @@ app.setName(resolveAppName());
  * before doing any startup work (port allocation, server fork, etc.).
  */
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
+let startupPending = true;
 if (!gotSingleInstanceLock) {
   app.quit();
 }
@@ -1450,6 +1453,26 @@ app.whenReady().then(async () => {
     return;
   }
 
+  try {
+    const accepted = await requireEulaAcceptance({
+      isPackaged: app.isPackaged,
+      userData: app.getPath('userData'),
+      requestAcceptance: () => showEula(true),
+    });
+    if (!accepted || quitInFlight) {
+      app.quit();
+      return;
+    }
+  } catch (error) {
+    console.error('[desktop] EULA acceptance failed:', error);
+    dialog.showErrorBox(
+      'Huabu could not verify license acceptance',
+      error instanceof Error ? error.message : String(error),
+    );
+    app.quit();
+    return;
+  }
+
   let requestedRemoteOrigin: string | undefined;
   try {
     requestedRemoteOrigin = parseServerOption(process.argv);
@@ -1493,6 +1516,10 @@ app.whenReady().then(async () => {
   // bridge is ready on the first render.
   registerWindowIpc();
   registerDiagnosticsIpc();
+  ipcMain.handle('eula:open', (event) => {
+    assertApplicationSender(event);
+    return showEula(false, mainWindow ?? undefined).then(() => undefined);
+  });
   if (!requestedRemoteOrigin) {
     registerDialogIpc();
     ipcMain.handle('files:open', (event, url: unknown) => {
@@ -1674,6 +1701,7 @@ app.whenReady().then(async () => {
       );
     }
     createWindow(applicationUrl);
+    startupPending = false;
     if (requestedRemoteOrigin) {
       registerLocalAgent(requestedRemoteOrigin);
     }
@@ -1703,7 +1731,7 @@ app.on('activate', () => {
 // feels like "bring the running app forward" instead of silently doing
 // nothing.
 app.on('second-instance', () => {
-  const win = mainWindow;
+  const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
   if (win) {
     if (win.isMinimized()) win.restore();
     win.show();
@@ -1717,7 +1745,7 @@ app.on('second-instance', () => {
 
 // Quit when all windows are closed (except on macOS).
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!startupPending && process.platform !== 'darwin') {
     app.quit();
   }
 });

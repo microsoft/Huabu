@@ -62,6 +62,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Create draft release
         run: |
           if gh release view "$RELEASE_TAG" --json isDraft >/dev/null 2>&1; then
@@ -69,6 +70,14 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --draft --title "$RELEASE_TAG" \
               --generate-notes --target "$GITHUB_SHA"
+          fi
+      - name: Publish license and link from release notes
+        run: |
+          gh release upload "$RELEASE_TAG" apps/desktop/packaging/EULA.txt --clobber
+          link="https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/EULA.txt"
+          notes="$(gh release view "$RELEASE_TAG" --json body --jq '.body')"
+          if [[ "$notes" != *"$link"* ]]; then
+            gh release edit "$RELEASE_TAG" --notes "${notes}"$'\n\n'"[End-User License Agreement]($link)"
           fi
 
   build-mac:

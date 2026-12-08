@@ -9,7 +9,8 @@
 
 ```
 app.whenReady()
-  ├─ splash window opens                 ← first thing on screen
+  ├─ packaged only: require current EULA acceptance before starting services or loading the main UI
+  ├─ splash window opens
   ├─ local: shell-PATH probe, port allocation, server fork + TCP readiness
   ├─ remote: validate --server + probe /api/deployment/readiness
   ├─ main window created (show: false), load Shell + Home content view
@@ -18,6 +19,16 @@ app.whenReady()
   └─ Home: init() → GET /api/workspace → activate remembered Workspace
            └─ restore Tab identities; load only the active Space
 ```
+
+### Packaged application license
+
+The root MIT `LICENSE` remains the source-code license. Distributed applications include the separate agreement from [`packaging/EULA.txt`](../../apps/desktop/packaging/EULA.txt). Only packaged Electron applications enforce consent; source-run `dev:desktop` and `start:desktop` skip the gate.
+
+Before creating the splash, requesting remote credentials, forking services or loading the main UI, Electron checks `<userData>/eula-acceptance.json` for `{ eulaVersion, acceptedAt }`. The version must match `EULA_VERSION` in [`eula-consent.ts`](../../apps/desktop/src/eula-consent.ts) and the timestamp must be valid. A missing, malformed, or outdated record requires explicit acceptance again; malformed records are logged. Other read errors and persistence failures display an error and stop startup. Only the main process chooses the version and UTC timestamp and atomically replaces the record after **I Agree**; **Decline** or closing the window exits without recording consent. Bump `EULA_VERSION` whenever a revised agreement requires renewed consent, including releases delivered by the ZIP auto-updater.
+
+The full agreement is displayed in a scrollable, keyboard-accessible, isolated local React window built separately from the main SPA, using Common Button and semantic design tokens. Its sandboxed preload exposes only reading the agreement and submitting a decision. IPC checks the owning window, main frame, local document URL and decision; navigation, popups and permissions are denied. Closing this window during startup must not trigger the Windows last-window quit path before consent persistence and the normal splash transition complete. Settings > General > End-User License Agreement opens the same window in read-only mode without modifying acceptance.
+
+Run `pnpm --dir apps/desktop test:eula` to build the isolated renderer and exercise the real Electron window with the complete text, declined and closed prompts, acceptance persistence, repeat launches, version changes and the read-only viewer. Focused state tests run through Vitest, and `node --test apps/desktop/scripts/eula.test.mjs` verifies derived license formats, pre-sign packaging validation and release publication.
 
 `pnpm start:desktop --server <URL>` selects a remote Huabu Server for the unpackaged production-bundle smoke test; packaged executables accept the same Electron process argument. The launcher forwards both `--server <URL>` and `--server=<URL>` to the main process, which accepts one credential-free HTTP or HTTPS origin and canonicalizes hostname case, default ports, and the trailing root slash. Query strings, fragments, repeated options, and path prefixes are rejected because the shipped SPA, `/api` routes, assets, SSE streams, and deep-link fallback share one root origin.
 

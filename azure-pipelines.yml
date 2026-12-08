@@ -161,7 +161,8 @@ stages:
 
           - pwsh: |
               $output = Join-Path $env:BUILD_SOURCESDIRECTORY '../huabu-electron-out'
-              foreach ($pattern in @('*.exe', '*.exe.blockmap', 'latest.yml')) {
+              Copy-Item -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY 'apps/desktop/packaging/EULA.txt') -Destination (Join-Path $output 'EULA.txt') -ErrorAction Stop
+              foreach ($pattern in @('*.exe', '*.exe.blockmap', 'latest.yml', 'EULA.txt')) {
                 $files = @(Get-ChildItem -Path $output -Filter $pattern -File -ErrorAction Stop)
                 if ($files.Count -eq 0) { throw "Missing required release asset: $pattern" }
                 $files | Select-Object Name, Length
@@ -419,7 +420,7 @@ stages:
                 throw 'Configure the Azure Pipelines variable: GitHubReleaseServiceConnection'
               }
               $output = Join-Path $env:PIPELINE_WORKSPACE 'release'
-              $patterns = @('windows/*.exe', 'windows/*.exe.blockmap', 'windows/latest.yml')
+              $patterns = @('windows/*.exe', 'windows/*.exe.blockmap', 'windows/latest.yml', 'windows/EULA.txt')
               if ($env:BUILD_MAC_OS -eq 'True') { $patterns += @('mac/*-arm64-mac.zip', 'mac/*-x64-mac.zip', 'mac/*.zip.blockmap', 'mac/latest-mac.yml') }
               foreach ($pattern in $patterns) {
                 if (@(Get-ChildItem -Path (Join-Path $output $pattern) -File -ErrorAction Stop).Count -eq 0) {
@@ -444,6 +445,7 @@ stages:
                 $(Pipeline.Workspace)/release/windows/*.exe
                 $(Pipeline.Workspace)/release/windows/*.exe.blockmap
                 $(Pipeline.Workspace)/release/windows/latest.yml
+                $(Pipeline.Workspace)/release/windows/EULA.txt
                 $(Pipeline.Workspace)/release/mac/*.zip
                 $(Pipeline.Workspace)/release/mac/*.zip.blockmap
                 $(Pipeline.Workspace)/release/mac/latest-mac.yml
@@ -451,3 +453,6 @@ stages:
               isDraft: true
               isPreRelease: false
               addChangeLog: false
+              releaseNotesSource: inline
+              releaseNotes: |
+                [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)
