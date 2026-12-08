@@ -64,6 +64,7 @@ vi.mock('../agenetes/index.js', () => ({
   },
 }));
 
+import { acquireAgentTurn } from '../turn-lease.js';
 import acpThreadsRoutes from './threads.route.js';
 
 let app: FastifyInstance | undefined;
@@ -88,6 +89,138 @@ async function createApp(): Promise<FastifyInstance> {
   await app.register(acpThreadsRoutes, { prefix: '/api/acp' });
   return app;
 }
+
+describe('ACP session control admission', () => {
+  const threadId = 'thread-1';
+  const canvasId = 'canvas-1';
+  const namespace = { name: canvasId };
+  const binding = { kind: 'external', profileId: 'profile-1', alias: 'Agent' };
+  const realized = {
+    binding,
+    spec: { spec: {} },
+    handle: { control: mocks.control },
+  };
+  const session = { profileId: binding.profileId, configOptions: [] };
+  const acquireMove = () =>
+    acquireAgentTurn(threadId, namespace, { excludeControls: true });
+
+  it.each([
+    ['mode', { modeId: 'plan' }],
+    ['model', { modelId: 'model-1' }],
+    ['config-option', { configOptionId: 'effort', value: 'high' }],
+  ])(
+    'excludes a Space move throughout the %s control',
+    async (operation, settings) => {
+      const preparing = Promise.withResolvers<void>();
+      const allowPreparation = Promise.withResolvers<void>();
+      const controlling = Promise.withResolvers<void>();
+      const allowControl = Promise.withResolvers<void>();
+      const spaceMoveAdmitted = () => {
+        const release = acquireMove();
+        release?.();
+        return release !== null;
+      };
+      let moveDuringRealization = false;
+      mocks.realize.mockImplementation(async () => {
+        moveDuringRealization = spaceMoveAdmitted();
+        return realized;
+      });
+      mocks.ensureSession.mockImplementation(async () => {
+        preparing.resolve();
+        await allowPreparation.promise;
+        return session;
+      });
+      mocks.control.mockImplementation(async () => {
+        controlling.resolve();
+        await allowControl.promise;
+        return { ok: true };
+      });
+      const server = await createApp();
+      const pending = server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/${operation}`,
+        payload: { ...settings, binding, canvasId },
+      });
+      const response = pending.then((result) => result);
+
+      let moveDuringPreparation = false;
+      let moveDuringControl = false;
+      let turnDuringControl = false;
+      try {
+        await preparing.promise;
+        moveDuringPreparation = spaceMoveAdmitted();
+        allowPreparation.resolve();
+        await controlling.promise;
+        moveDuringControl = spaceMoveAdmitted();
+        const releaseTurn = acquireAgentTurn(threadId, namespace);
+        turnDuringControl = releaseTurn !== null;
+        releaseTurn?.();
+      } finally {
+        allowPreparation.resolve();
+        allowControl.resolve();
+        await response;
+      }
+
+      expect((await response).statusCode).toBe(200);
+      expect({
+        moveDuringRealization,
+        moveDuringPreparation,
+        moveDuringControl,
+      }).toEqual({
+        moveDuringRealization: false,
+        moveDuringPreparation: false,
+        moveDuringControl: false,
+      });
+      expect(turnDuringControl).toBe(true);
+      expect(spaceMoveAdmitted()).toBe(true);
+    },
+  );
+
+  it('declines a control before realization while a Space move owns admission', async () => {
+    mocks.realize.mockResolvedValue(realized);
+    mocks.ensureSession.mockResolvedValue(session);
+    mocks.control.mockResolvedValue({ ok: true });
+    const server = await createApp();
+    const release = acquireMove();
+    expect(release).not.toBeNull();
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/mode`,
+        payload: { modeId: 'plan', binding, canvasId },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'agent_draft_busy' });
+      expect(mocks.realize).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+    }
+  });
+
+  it.each([
+    ['ensureSession', 503],
+    ['control', 500],
+  ] as const)(
+    'releases Move admission after %s rejects',
+    async (stage, status) => {
+      mocks.realize.mockResolvedValue(realized);
+      mocks.ensureSession.mockResolvedValue(session);
+      mocks.control.mockResolvedValue({ ok: true });
+      mocks[stage].mockRejectedValueOnce(new Error('Test control failure'));
+      const server = await createApp();
+      const response = await server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/mode`,
+        payload: { modeId: 'plan', binding, canvasId },
+      });
+      const release = acquireMove();
+      release?.();
+
+      expect(response.statusCode).toBe(status);
+      expect(release).not.toBeNull();
+    },
+  );
+});
 
 describe('ACP cached capability route', () => {
   it.each([

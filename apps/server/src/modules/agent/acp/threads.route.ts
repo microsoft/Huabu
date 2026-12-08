@@ -33,10 +33,12 @@ import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { agenetes } from '../agenetes/index.js';
 import { agentThreadService } from '../agent-thread.service.js';
+import { acquireAgentSessionControl } from '../turn-lease.js';
 
+import type { RealizedExternalAgentThread } from './external-agent-realization.js';
 import type { AcpWorkloadSpec } from '../agenetes/drivers.js';
 import type { AcpSessionEntry } from '@agenetes/acp-driver';
-import type { AgentMetadata } from '@agenetes/protocol';
+import type { AgentMetadata, ControlMsg } from '@agenetes/protocol';
 import type {
   AcpPermissionDecisionResponse,
   AcpSessionMetaSnapshot,
@@ -53,6 +55,13 @@ interface ThreadParams {
   threadId: string;
 }
 
+interface SessionControlTarget {
+  binding: { kind: 'external'; alias: string; profileId: string };
+  canvasId?: string;
+  cwd?: string;
+  initialPreferences?: AgentInitialPreferences;
+}
+
 function controlFailureStatus(code?: string): 409 | 502 {
   return code === 'session_suspended' ? 409 : 502;
 }
@@ -61,37 +70,53 @@ function controlFailureCode(operation: string, code?: string): string {
   return code === 'session_suspended' ? code : `acp_${operation}_failed`;
 }
 
-async function realizeControlThread(
+async function dispatchSessionControl(
   threadId: string,
-  target: {
-    binding: { kind: 'external'; alias: string; profileId: string };
-    canvasId?: string;
-    cwd?: string;
-    initialPreferences?: AgentInitialPreferences;
-  },
+  target: SessionControlTarget,
+  control: ControlMsg,
   logger: FastifyBaseLogger,
 ) {
+  let release: (() => void) | null = null;
   try {
-    const realized = await externalAgentRealization.realize({
-      threadId,
-      canvasId: target.canvasId,
-      requestedBinding: target.binding,
-      requestedCwd: target.cwd,
-      requestedPreferences: target.initialPreferences,
-      logger,
-    });
-    const entry = await externalAgentRealization.ensureSession(
-      realized,
-      logger,
-    );
-    return { ok: true as const, realized, entry };
-  } catch (error) {
-    const failure = realizationHttpError(error);
-    logger.warn(
-      { threadId, code: failure.body.code, err: failure.body.message },
-      '[acp/threads] canonical realization for set-RPC failed',
-    );
-    return { ok: false as const, ...failure };
+    let realized: RealizedExternalAgentThread;
+    let entry: AcpSessionEntry;
+    try {
+      release = acquireAgentSessionControl(
+        threadId,
+        canvasAcpNamespace(target.canvasId ?? ''),
+      );
+      if (!release) {
+        return {
+          ok: false as const,
+          status: 409,
+          body: {
+            message:
+              'The conversation is moving to another Space. Try again after it finishes.',
+            code: 'agent_draft_busy',
+          },
+        };
+      }
+      realized = await externalAgentRealization.realize({
+        threadId,
+        canvasId: target.canvasId,
+        requestedBinding: target.binding,
+        requestedCwd: target.cwd,
+        requestedPreferences: target.initialPreferences,
+        logger,
+      });
+      entry = await externalAgentRealization.ensureSession(realized, logger);
+    } catch (error) {
+      const failure = realizationHttpError(error);
+      logger.warn(
+        { threadId, code: failure.body.code, err: failure.body.message },
+        '[acp/threads] canonical realization for set-RPC failed',
+      );
+      return { ok: false as const, ...failure };
+    }
+    const ack = await realized.handle.control(control);
+    return { ok: true as const, realized, entry, ack };
+  } finally {
+    release?.();
   }
 }
 
@@ -403,7 +428,7 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
   //
   // Failure modes:
   //   • 400 — body failed `safeParse`.
-  //   • 409 — requested binding/cwd conflicts with the canonical thread.
+  //   • 409 — Move owns the thread, or binding/cwd conflicts with it.
   //   • 503 — workload realization or session creation failed.
   //   • 502 — agent rejected the RPC (unknown id, capability missing,
   //     transport error). The user-visible message comes from the
@@ -425,18 +450,16 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         code: 'validation_failed',
       });
     }
-    const resolved = await realizeControlThread(
+    const resolved = await dispatchSessionControl(
       threadId,
       parsed.data,
+      { type: 'set_mode', data: { modeId: parsed.data.modeId } },
       request.log,
     );
     if (!resolved.ok) {
       return reply.status(resolved.status).send(resolved.body);
     }
-    const ack = await resolved.realized.handle.control({
-      type: 'set_mode',
-      data: { modeId: parsed.data.modeId },
-    });
+    const { ack } = resolved;
     if (!ack.ok) {
       request.log.warn(
         { threadId, modeId: parsed.data.modeId, err: ack.error },
@@ -466,18 +489,16 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         code: 'validation_failed',
       });
     }
-    const resolved = await realizeControlThread(
+    const resolved = await dispatchSessionControl(
       threadId,
       parsed.data,
+      { type: 'set_model', data: { modelId: parsed.data.modelId } },
       request.log,
     );
     if (!resolved.ok) {
       return reply.status(resolved.status).send(resolved.body);
     }
-    const ack = await resolved.realized.handle.control({
-      type: 'set_model',
-      data: { modelId: parsed.data.modelId },
-    });
+    const { ack } = resolved;
     if (!ack.ok) {
       request.log.warn(
         { threadId, modelId: parsed.data.modelId, err: ack.error },
@@ -517,21 +538,22 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         code: 'validation_failed',
       });
     }
-    const resolved = await realizeControlThread(
+    const resolved = await dispatchSessionControl(
       threadId,
       parsed.data,
+      {
+        type: 'set_config_option',
+        data: {
+          optionId: parsed.data.configOptionId,
+          value: parsed.data.value,
+        },
+      },
       request.log,
     );
     if (!resolved.ok) {
       return reply.status(resolved.status).send(resolved.body);
     }
-    const ack = await resolved.realized.handle.control({
-      type: 'set_config_option',
-      data: {
-        optionId: parsed.data.configOptionId,
-        value: parsed.data.value,
-      },
-    });
+    const { ack } = resolved;
     if (!ack.ok) {
       request.log.warn(
         {

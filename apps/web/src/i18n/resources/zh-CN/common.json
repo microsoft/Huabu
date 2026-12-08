@@ -192,7 +192,7 @@
       "hierarchyCycle": "不能将子 Space 移入它自身或它的后代 Space。",
       "destinationCreateFailed": "无法创建目标 Space。请检查 Space 列表后再尝试。",
       "worldNotAllowed": "无法将节点移入或移出 World。请选择普通 Space。",
-      "agentRunning": "所选内容中的 Agent 正在运行。请等待其结束后再移动。",
+      "agentRunning": "所选内容中的 Agent 正忙。请等待其完成后再移动。",
       "agentTaskOwned": "所选内容中的 Agent 属于某个任务，无法移动。",
       "agentPendingChanges": "请先审阅 Agent 的待处理更改，再移动所选内容。",
       "agentHistoryInvalid": "无法验证 Agent 对话。请重新加载源 Space 并检查对话。",
@@ -205,7 +205,7 @@
     "errorsNamed": {
       "nodeNotMovable": "无法移动 {{nodes}}。请调整所选内容。",
       "hierarchyCycle": "无法将 {{nodes}} 移入它自身或它的后代 Space。",
-      "agentRunning": "{{nodes}} 正在运行中，请等待其完成后再移动。",
+      "agentRunning": "{{nodes}} 正忙。请等待其完成后再移动。",
       "agentTaskOwned": "{{nodes}} 归属于正在执行的任务运行，暂时无法移动。"
     },
     "confirmDialog": {

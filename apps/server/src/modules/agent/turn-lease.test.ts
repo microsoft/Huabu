@@ -3,7 +3,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { acquireAgentTurn, waitForAgentTurnRelease } from './turn-lease.js';
+import {
+  acquireAgentSessionControl,
+  acquireAgentTurn,
+  waitForAgentTurnRelease,
+} from './turn-lease.js';
 
 describe('acquireAgentTurn', () => {
   it('admits the same logical ID independently in different namespace owners', () => {
@@ -96,5 +100,37 @@ describe('acquireAgentTurn', () => {
     await expect(
       waitForAgentTurnRelease('thread-wedged', 5),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('ACP session controls and Move', () => {
+  it('keeps Move blocked until every control for the qualified thread releases', () => {
+    const threadId = 'thread-controls';
+    const namespace = { name: 'space', ownerId: 'workspace-a' };
+    const otherWorkspace = { ...namespace, ownerId: 'workspace-b' };
+    const moveOptions = { excludeControls: true };
+    const releaseFirst = acquireAgentSessionControl(threadId, namespace);
+    const releaseSecond = acquireAgentSessionControl(threadId, namespace);
+    const releaseOther = acquireAgentTurn(threadId, otherWorkspace, moveOptions);
+    try {
+      expect(releaseFirst).not.toBeNull();
+      expect(releaseSecond).not.toBeNull();
+      expect(releaseOther).not.toBeNull();
+      releaseFirst?.();
+      releaseFirst?.();
+      expect(acquireAgentTurn(threadId, namespace, moveOptions)).toBeNull();
+    } finally {
+      releaseFirst?.();
+      releaseSecond?.();
+      releaseOther?.();
+    }
+
+    const releaseMove = acquireAgentTurn(threadId, namespace, moveOptions);
+    try {
+      expect(releaseMove).not.toBeNull();
+      expect(acquireAgentSessionControl(threadId, namespace)).toBeNull();
+    } finally {
+      releaseMove?.();
+    }
   });
 });

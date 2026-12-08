@@ -25,7 +25,10 @@ import {
 } from '../agent/agenetes/conversation-stores.js';
 import { agenetes } from '../agent/agenetes/drivers.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
-import { acquireAgentTurn } from '../agent/turn-lease.js';
+import {
+  acquireAgentSessionControl,
+  acquireAgentTurn,
+} from '../agent/turn-lease.js';
 import * as storage from '../storage/index.js';
 import {
   forEachProductProfile,
@@ -230,13 +233,29 @@ forEachProductProfile((profile, label) => {
     function assertReleased(...additionalSpaces: string[]) {
       for (const canvasId of [SOURCE, DESTINATION, ...additionalSpaces])
         for (const node of nodes) {
-          const release = acquireAgentTurn(
-            String(node.data.threadId),
-            canvasAcpNamespace(canvasId),
-          );
+          const threadId = String(node.data.threadId);
+          const namespace = canvasAcpNamespace(canvasId);
+          const release = acquireAgentTurn(threadId, namespace);
           expect(release).not.toBeNull();
           release?.();
+          const releaseControl = acquireAgentSessionControl(
+            threadId,
+            namespace,
+          );
+          expect(releaseControl).not.toBeNull();
+          releaseControl?.();
         }
+    }
+
+    function assertControlsBlocked(threadId: string) {
+      for (const canvasId of [SOURCE, DESTINATION]) {
+        const releaseControl = acquireAgentSessionControl(
+          threadId,
+          canvasAcpNamespace(canvasId),
+        );
+        releaseControl?.();
+        expect(releaseControl).toBeNull();
+      }
     }
 
     async function assertRestored() {
@@ -298,6 +317,29 @@ forEachProductProfile((profile, label) => {
       },
     );
 
+    it.each([SOURCE, DESTINATION])(
+      'rejects a pending %s session control and can move after it settles',
+      async (canvasId) => {
+        await seed();
+        const release = acquireAgentSessionControl(
+          THREAD,
+          canvasAcpNamespace(canvasId),
+        );
+        assert.ok(release);
+        try {
+          await expect(move()).rejects.toMatchObject({
+            code: 'MOVE_AGENT_RUNNING',
+          });
+          expect(agenetes.close).not.toHaveBeenCalled();
+          expect(agenetes.rehome).not.toHaveBeenCalled();
+        } finally {
+          release();
+        }
+        expect((await move()).movedConversationCount).toBe(1);
+        assertReleased();
+      },
+    );
+
     it('moves its conversation while another Space holds the same-ID admission lease', async () => {
       await seed();
       expect(
@@ -322,7 +364,7 @@ forEachProductProfile((profile, label) => {
       assertReleased();
     });
 
-    it('holds both admission scopes through parked rehome and releases them after completion', async () => {
+    it('blocks turns and session controls in both Spaces through parked rehome', async () => {
       await seed();
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -346,6 +388,13 @@ forEachProductProfile((profile, label) => {
           admitted?.();
           expect(admitted).toBeNull();
         }
+        assertControlsBlocked(THREAD);
+        const releaseUnrelatedControl = acquireAgentSessionControl(
+          THREAD,
+          canvasAcpNamespace('unrelated-space'),
+        );
+        releaseUnrelatedControl?.();
+        expect(releaseUnrelatedControl).not.toBeNull();
       } finally {
         release();
         await moving;
@@ -737,6 +786,11 @@ forEachProductProfile((profile, label) => {
       'restores durable ownership and complete Agent state after %s failure',
       async (failurePhase) => {
         await seed(['internal', 'external']);
+        vi.mocked(agenetes.rehome).mockImplementation((source, target) => {
+          if (source.namespace?.name === DESTINATION)
+            assertControlsBlocked(source.threadId);
+          return runtime.rehome(source, target);
+        });
         const publish = vi.spyOn(canvasSync, 'publishCanvasUpdate');
         if (failurePhase === 'publication')
           publish.mockImplementationOnce(() => {

@@ -759,7 +759,9 @@ async function moveCanvasSelectionUnlocked(
               canvasAcpNamespace(sourceCanvasId),
               canvasAcpNamespace(destinationCanvasId),
             ]) {
-              const release = acquireAgentTurn(threadId, namespace);
+              const release = acquireAgentTurn(threadId, namespace, {
+                excludeControls: true,
+              });
               if (!release) {
                 acquiredBoth = false;
                 break;
