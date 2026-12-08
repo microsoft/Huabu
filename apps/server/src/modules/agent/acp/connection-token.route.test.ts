@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   getToken: vi.fn(),
   settingsOwner: vi.fn(),
   reset: vi.fn(),
+  issueCode: vi.fn(),
 }));
 vi.mock('../../../connection-token.js', () => ({
   InvalidAgentletConnectionOriginError: mocks.InvalidOriginError,
@@ -38,11 +39,24 @@ vi.mock('../../identity/agent-credentials.js', async (original) => ({
 vi.mock('../../security/owner.js', () => ({
   canChangeOwnSettings: mocks.isOwner,
 }));
+vi.mock('../../identity/request.js', () => ({
+  requireRequestIdentity: () => ({ principal: { principalId: 'dana' } }),
+}));
 
 let app: FastifyInstance | undefined;
-async function setup() {
+async function setup(withEnrollment = false) {
   app = Fastify({ logger: false });
-  await app.register(connectionTokenRoutes, { prefix: '/api/acp' });
+  await app.register(connectionTokenRoutes, {
+    prefix: '/api/acp',
+    ...(withEnrollment
+      ? {
+          enrollments: {
+            origin: 'https://public.huabu.example',
+            issueCode: mocks.issueCode,
+          } as never,
+        }
+      : {}),
+  });
   return app;
 }
 afterEach(async () => {
@@ -233,5 +247,62 @@ describe('explicit owner-only connection copy', () => {
       });
       expect(response.statusCode).toBe(error.constructor === Error ? 500 : 400);
     }
+  });
+});
+
+describe('enrollment commands', () => {
+  const enroll = { ...payload, credential: 'enrollment' };
+  it('are refused where the Server does not enroll devices', async () => {
+    mocks.isOwner.mockReturnValue(true);
+    const server = await setup();
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/acp/connection-command',
+      payload: enroll,
+    });
+    expect(response.statusCode).toBe(409);
+    expect(mocks.buildCommand).not.toHaveBeenCalled();
+  });
+  it("issue a one-time code for the caller's device under the public origin", async () => {
+    mocks.isOwner.mockReturnValue(true);
+    mocks.issueCode.mockResolvedValue({
+      code: 'one-time-code',
+      expiresAt: '2026-12-08T10:10:00.000Z',
+    });
+    mocks.buildCommand.mockReturnValue({
+      content: 'command text',
+      source: 'managed',
+      warnings: [],
+      expiresAt: '2026-12-08T10:10:00.000Z',
+    });
+    const server = await setup(true);
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/acp/connection-command',
+      payload: { ...enroll, agentletId: 'device-7' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(mocks.issueCode).toHaveBeenCalledExactlyOnceWith('dana', 'device-7');
+    expect(mocks.buildCommand).toHaveBeenCalledWith(
+      { ...enroll, agentletId: 'device-7' },
+      {
+        kind: 'enrollment',
+        origin: 'https://public.huabu.example',
+        code: 'one-time-code',
+        expiresAt: '2026-12-08T10:10:00.000Z',
+      },
+    );
+  });
+  it('never issue a code for a file meant to be kept', async () => {
+    mocks.isOwner.mockReturnValue(true);
+    const server = await setup(true);
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/acp/connection-command',
+      payload: { ...enroll, format: 'env-file' },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(mocks.issueCode).not.toHaveBeenCalled();
   });
 });
