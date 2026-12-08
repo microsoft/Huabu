@@ -410,11 +410,6 @@ export function DocumentCommentEditor({
         (!target.destination && !newChoice)
       }
     >
-      {quote.source?.kind === 'file-reference' ? (
-        <p className="text-fg-muted text-xs break-all">
-          {t('messages.commentCapturedFile')} · {quote.source.path}
-        </p>
-      ) : null}
       {target.temporary ? (
         <p role="status" className="text-fg-muted text-xs">
           {t('messages.commentTemporaryDestination')}
