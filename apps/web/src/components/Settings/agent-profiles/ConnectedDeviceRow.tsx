@@ -78,6 +78,11 @@ export function ConnectedDeviceRow({
   const renameRef = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
   const [expanded, setExpanded] = useState(true);
+  // Rows whose menu the parent does not control still close it when an item
+  // that keeps the row on screen, such as Revoke access, is chosen.
+  const [ownMenuOpen, setOwnMenuOpen] = useState(false);
+  const isMenuOpen = menuOpen ?? ownMenuOpen;
+  const setMenuOpen = onMenuOpenChange ?? setOwnMenuOpen;
   const profilesId = useId();
   const profilesRef = useRef<HTMLDivElement>(null);
 
@@ -174,15 +179,6 @@ export function ConnectedDeviceRow({
                     {t('settings.localAgentThisDevice')}
                   </span>
                 ) : null}
-                {enrollment === 'revoked' || enrollment === 'inactive' ? (
-                  <span className="text-warning-fg shrink-0 text-xs font-normal">
-                    {t(
-                      enrollment === 'revoked'
-                        ? 'settings.deviceAccessRevoked'
-                        : 'settings.deviceReenrollmentNeeded',
-                    )}
-                  </span>
-                ) : null}
               </span>
               {!expanded && (
                 <span className="text-fg-muted shrink-0 text-xs font-normal">
@@ -196,11 +192,22 @@ export function ConnectedDeviceRow({
       >
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!editing && connectionControls}
-          {!online && !connectionControls && (
-            <span role="status" className="text-fg-muted px-2 text-xs">
-              {t('settings.localAgentDisabled')}
-            </span>
-          )}
+          {!online &&
+            !connectionControls &&
+            (enrollment === 'revoked' || enrollment === 'inactive' ? (
+              // An offline device whose enrollment no longer works says why.
+              <span role="status" className="text-warning-fg px-2 text-xs">
+                {t(
+                  enrollment === 'revoked'
+                    ? 'settings.deviceAccessRevoked'
+                    : 'settings.deviceReenrollmentNeeded',
+                )}
+              </span>
+            ) : (
+              <span role="status" className="text-fg-muted px-2 text-xs">
+                {t('settings.localAgentDisabled')}
+              </span>
+            ))}
           {online && onAdd && !editing && (
             <Button
               variant="ghost"
@@ -235,8 +242,8 @@ export function ConnectedDeviceRow({
             </>
           ) : (
             <DropdownMenu
-              open={menuOpen}
-              onOpenChange={onMenuOpenChange}
+              open={isMenuOpen}
+              onOpenChange={setMenuOpen}
               align="bottom-right"
               trigger={
                 <Button
@@ -259,7 +266,7 @@ export function ConnectedDeviceRow({
                 <DropdownMenuItem
                   icon={<Pencil />}
                   onClick={() => {
-                    onMenuOpenChange?.(false);
+                    setMenuOpen(false);
                     setDraft(device.displayName);
                     setRenameError(null);
                     setEditing(true);
@@ -272,7 +279,7 @@ export function ConnectedDeviceRow({
                 <DropdownMenuItem
                   icon={<RefreshCw />}
                   onClick={() => {
-                    onMenuOpenChange?.(false);
+                    setMenuOpen(false);
                     onReconnect();
                   }}
                 >
@@ -285,7 +292,7 @@ export function ConnectedDeviceRow({
                   icon={<ShieldOff />}
                   className="text-danger-fg"
                   onClick={() => {
-                    onMenuOpenChange?.(false);
+                    setMenuOpen(false);
                     onRevoke();
                   }}
                 >

@@ -581,7 +581,7 @@
     "agentletEnrollmentSecurityInfo": "The command contains a one-time code that expires after 10 minutes. The device creates its own key and keeps its credential in the system keyring; the command gives it no reusable access key.",
     "agentletEnrollmentCodeExpires": "The copied code expires at {{time}}.",
     "agentletEnrollmentRetry": "Retry",
-    "reenrollDeviceDescription": "Follow these steps on {{device}}, signed in as the same user as before. If it is still enrolled, run its last connection command again without HUABU_ENROLLMENT_CODE. Otherwise copy a new enrollment command; it keeps this device’s ID and Agent profiles. To set up another device, use Connect device.",
+    "reenrollDeviceDescription": "Follow these steps on {{device}}, signed in as the same user as before. If it is still enrolled, restart it with the command you used before, without its one-time code. Otherwise copy a new enrollment command; it keeps this device’s ID and Agent profiles. To set up another device, use Connect device.",
     "deviceAccessRevoked": "Access revoked",
     "deviceReenrollmentNeeded": "Re-enrollment needed",
     "revokeDeviceAccess": "Revoke access",

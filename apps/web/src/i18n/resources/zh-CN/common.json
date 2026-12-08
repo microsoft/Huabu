@@ -581,7 +581,7 @@
     "agentletEnrollmentSecurityInfo": "命令包含一个一次性代码，10 分钟后过期。设备会生成自己的密钥，并把凭据保存在系统钥匙串中；命令不会给它可重复使用的访问密钥。",
     "agentletEnrollmentCodeExpires": "复制的代码将于 {{time}} 过期。",
     "agentletEnrollmentRetry": "重试",
-    "reenrollDeviceDescription": "请在 {{device}} 上以之前的同一用户身份执行以下步骤。如果它仍处于注册状态，请去掉 HUABU_ENROLLMENT_CODE 后再次运行上次的连接命令。否则请复制新的注册命令；它会保留此设备的 ID 和 Agent 配置。要设置其他设备，请使用「连接设备」。",
+    "reenrollDeviceDescription": "请在 {{device}} 上以之前的同一用户身份执行以下步骤。如果它仍处于注册状态，请用之前的命令重新启动它，但不要带一次性代码。否则请复制新的注册命令；它会保留此设备的 ID 和 Agent 配置。要设置其他设备，请使用「连接设备」。",
     "deviceAccessRevoked": "访问已撤销",
     "deviceReenrollmentNeeded": "需要重新注册",
     "revokeDeviceAccess": "撤销访问",

@@ -872,6 +872,8 @@ describe('enrolled devices', () => {
     );
     expect(revoke).toBeTruthy();
     await act(async () => revoke?.click());
+    // The menu closes once Revoke access is chosen; the row stays on screen.
+    expect(document.querySelector('[role="menu"]')).toBeNull();
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain('settings.revokeDeviceAccessConfirm');
     expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
