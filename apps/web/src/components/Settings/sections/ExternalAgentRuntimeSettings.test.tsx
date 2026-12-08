@@ -794,6 +794,10 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).toContain(
       'settings.reenrollDeviceDesktopDescription',
     );
+    // Desktop reconnects only a matching default ID of this OS user profile.
+    expect(container.textContent).toContain(
+      'settings.enrollmentDesktopSameIdHint',
+    );
     expect(container.textContent).not.toContain(
       'settings.reenrollDeviceDescription',
     );
@@ -816,6 +820,39 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(container.textContent).toContain(
       'settings.resetDeviceCredentialsDescription',
     );
+  });
+
+  it('says a reconnect keeps the OS profile default ID or the same explicit ID', async () => {
+    const hints = (resource: {
+      settings: {
+        enrollmentSameIdHint: string;
+        enrollmentDesktopSameIdHint: string;
+      };
+    }) => [
+      resource.settings.enrollmentSameIdHint,
+      resource.settings.enrollmentDesktopSameIdHint,
+    ];
+    const [cli, desktop] = hints(
+      (await import('../../../i18n/resources/en/common.json')).default,
+    );
+    // The default ID belongs to the OS user profile, not to a checkout.
+    expect(cli).toContain('operating-system user profile');
+    expect(cli).toContain('from any checkout');
+    expect(cli).toContain('--agentlet-id');
+    // Desktop reconnects a matching default ID, even one the CLI enrolled,
+    // and never a custom one.
+    expect(desktop).toContain('user profile');
+    expect(desktop).toContain('from the command line without --agentlet-id');
+    expect(desktop).toContain(
+      'cannot reconnect a device started with a custom',
+    );
+    const [cliZh, desktopZh] = hints(
+      (await import('../../../i18n/resources/zh-CN/common.json')).default,
+    );
+    expect(cliZh).toContain('操作系统用户配置文件');
+    expect(cliZh).toContain('任意源码目录');
+    expect(desktopZh).toContain('未使用 --agentlet-id 从命令行连接');
+    expect(desktopZh).toContain('无法重新连接使用自定义 --agentlet-id');
   });
 
   it('offers the reusable file for a new device in enrollment mode', async () => {
