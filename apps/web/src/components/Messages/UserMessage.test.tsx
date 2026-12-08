@@ -93,6 +93,14 @@ describe('UserMessage', () => {
         expect(card.classList.contains('bg-bg-default')).toBe(true);
         expect(card.querySelector('.w-0\\.5')).toBeNull();
       }
+      // The bubble holding the person's own words has the cards' radius.
+      if (content) {
+        expect(
+          container
+            .querySelector('[data-chat-user-bubble]')
+            ?.classList.contains('rounded-xl'),
+        ).toBe(true);
+      }
       expect(container.querySelector('svg.lucide-quote')).toBeNull();
       expect(container.textContent).toContain('Explain this.');
       expect(container.textContent).toContain('Compare it.');
