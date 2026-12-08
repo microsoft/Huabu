@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decideHeartbeat,
   HEARTBEAT_MIN_BYTES_PER_SECOND,
+  HeartbeatLedger,
 } from './heartbeat.js';
 
 describe('decideHeartbeat', () => {
@@ -71,5 +72,80 @@ describe('decideHeartbeat', () => {
         bytesAhead: 65_536,
       }),
     ).toBe('terminate');
+  });
+});
+
+describe('HeartbeatLedger', () => {
+  const BIG = 3_726_000;
+
+  it('pings a connection with nothing outstanding and numbers the pings', () => {
+    const ledger = new HeartbeatLedger();
+    expect(ledger.tick(0, 100)).toEqual({ action: 'ping', seq: 1 });
+    ledger.answered(1);
+    expect(ledger.tick(15_000, 200)).toEqual({ action: 'ping', seq: 2 });
+  });
+
+  it('terminates an idle connection whose ping went unanswered for a tick', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, 100);
+    expect(ledger.tick(15_000, 100).action).toBe('terminate');
+  });
+
+  it('does not ping again while one is outstanding', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, BIG);
+    expect(ledger.tick(15_000, BIG)).toEqual({ action: 'wait' });
+  });
+
+  it('keeps a peer message from answering the outstanding ping', () => {
+    // A frame proves the peer is alive, not that it has read what was queued
+    // behind the previous pong. The ping stays outstanding with its own bytes.
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, 1_000);
+    ledger.answered(1);
+    expect(ledger.tick(15_000, 1_000 + BIG)).toEqual({
+      action: 'ping',
+      seq: 2,
+    });
+    ledger.heard(16_000);
+    expect(ledger.tick(30_000, 1_000 + BIG)).toEqual({ action: 'wait' });
+    expect(ledger.tick(90_000, 1_000 + BIG).action).toBe('terminate');
+  });
+
+  it('ignores a pong it does not recognise, so a stale one cannot vouch for newer bytes', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, 1_000);
+    ledger.answered(1);
+    ledger.tick(15_000, 1_000 + BIG);
+    // A duplicate or late pong for the first ping arrives while the second,
+    // which has the large frame ahead of it, is outstanding.
+    ledger.answered(1);
+    expect(ledger.tick(30_000, 1_000 + BIG)).toEqual({ action: 'wait' });
+  });
+
+  it('confirms exactly the bytes ahead of the ping that was answered', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, BIG);
+    ledger.answered(1);
+    // Nothing is owed for those bytes any more, so a silent peer is dropped
+    // at the next tick instead of being given time for them again.
+    ledger.tick(15_000, BIG + 500);
+    expect(ledger.tick(30_000, BIG + 500).action).toBe('terminate');
+  });
+
+  it('lets a pong without our sequence number answer the oldest ping', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, 100);
+    ledger.answeredOldest();
+    expect(ledger.tick(15_000, 100)).toEqual({ action: 'ping', seq: 2 });
+  });
+
+  it('counts a peer message as a sign of life when the allowance is running', () => {
+    const ledger = new HeartbeatLedger();
+    ledger.tick(0, BIG);
+    ledger.heard(50_000);
+    // 58 s are allowed from the last sign of life, not from the ping.
+    expect(ledger.tick(100_000, BIG)).toEqual({ action: 'wait' });
+    expect(ledger.tick(120_000, BIG).action).toBe('terminate');
   });
 });

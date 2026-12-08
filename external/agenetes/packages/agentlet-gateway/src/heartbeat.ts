@@ -1,5 +1,3 @@
-import type { Socket } from 'node:net';
-
 /** What one heartbeat tick should do with a connection. */
 export type HeartbeatAction = 'ping' | 'wait' | 'terminate';
 
@@ -38,13 +36,67 @@ export function decideHeartbeat(
   return tick.msSincePing < allowedMs ? 'wait' : 'terminate';
 }
 
-/** What the gateway remembers about one connection between heartbeat ticks. */
-export interface HeartbeatState {
-  socket: Pick<Socket, 'bytesWritten'>;
-  /** When the unanswered ping was sent, or null when none is outstanding. */
-  pingAt: number | null;
-  /** `socket.bytesWritten` when that ping was sent. */
+/** One ping that has been sent and not yet answered. */
+interface OutstandingPing {
+  seq: number;
+  /** `socket.bytesWritten` when the ping was sent, i.e. everything ahead of it. */
   bytesAtPing: number;
-  /** `bytesAtPing` of the last ping the peer answered. */
-  confirmedBytes: number;
+  sentAt: number;
+}
+
+/**
+ * Bookkeeping for one connection's heartbeat. Each ping carries a sequence
+ * number that the peer echoes in its pong, so an answer confirms exactly the
+ * bytes written ahead of the ping it belongs to. A late pong for an older ping
+ * can never vouch for bytes queued behind a newer one.
+ */
+export class HeartbeatLedger {
+  private nextSeq = 1;
+  private outstanding: OutstandingPing[] = [];
+  private confirmedBytes = 0;
+  private heardAt = 0;
+
+  /** The peer sent a frame. It is alive, but has not necessarily read what we queued. */
+  heard(now: number): void {
+    this.heardAt = now;
+  }
+
+  /** The peer answered ping `seq`, which also answers every earlier one. */
+  answered(seq: number): void {
+    const index = this.outstanding.findIndex((ping) => ping.seq === seq);
+    if (index === -1) return;
+    this.confirmedBytes = Math.max(
+      this.confirmedBytes,
+      this.outstanding[index].bytesAtPing,
+    );
+    this.outstanding.splice(0, index + 1);
+  }
+
+  /** The peer answered a ping without echoing our sequence number. */
+  answeredOldest(): void {
+    if (this.outstanding.length > 0) this.answered(this.outstanding[0].seq);
+  }
+
+  /**
+   * Decide what this tick does. For `ping`, `seq` is the sequence number the
+   * caller must send as the ping payload.
+   */
+  tick(
+    now: number,
+    bytesWritten: number,
+  ): { action: HeartbeatAction; seq?: number } {
+    const oldest = this.outstanding[0];
+    if (!oldest) {
+      const seq = this.nextSeq++;
+      this.outstanding.push({ seq, bytesAtPing: bytesWritten, sentAt: now });
+      return { action: 'ping', seq };
+    }
+    return {
+      action: decideHeartbeat({
+        awaitingPong: true,
+        msSincePing: now - Math.max(oldest.sentAt, this.heardAt),
+        bytesAhead: oldest.bytesAtPing - this.confirmedBytes,
+      }),
+    };
+  }
 }
