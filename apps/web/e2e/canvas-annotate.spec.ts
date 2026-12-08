@@ -199,12 +199,10 @@ test('Annotate points at Note blocks and an image region, staging both without s
   });
   const source = imageComment.source as {
     region: { x: number; y: number; width: number; height: number };
-    overlay?: string;
     crop?: string;
   };
   expect(source.region.x).toBeCloseTo(0.55, 1);
   expect(source.region.width).toBeCloseTo(0.4, 1);
-  expect(source.overlay).toBeTruthy();
   expect(source.crop).toBeTruthy();
   await expect(image.locator('[data-annotation-mark="staged"]')).toHaveCount(1);
 

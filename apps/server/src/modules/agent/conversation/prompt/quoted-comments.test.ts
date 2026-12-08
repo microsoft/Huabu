@@ -134,7 +134,6 @@ it('names an image region and supplies its outlined image and crop as visuals', 
           nodeId: 'image-1',
           src: 'artifact-src.png',
           region: { x: 0.25, y: 0.1, width: 0.5, height: 0.4 },
-          overlay: 'artifact-outline.png',
           crop: 'artifact-crop.png',
         },
       },
@@ -158,7 +157,10 @@ it('names an image region and supplies its outlined image and crop as visuals', 
   expect(text).toContain(
     '<region unit="fraction-of-image" x="0.25" y="0.1" width="0.5" height="0.4" />',
   );
-  expect(text).toContain('visuals named "Quoted comment 2"');
+  // Only image comments are numbered, among themselves.
+  expect(text).toContain('mention "Image comment 1"');
+  expect(text).toContain('mention "Image comment 2"');
+  expect(text).not.toContain('Image comment 3');
   expect(text).toContain('<region>whole image</region>');
   expect(text).toContain('<quote>Mock&lt;up&gt;</quote>');
 
@@ -167,27 +169,20 @@ it('names an image region and supplies its outlined image and crop as visuals', 
       type: 'image',
       source: 'selection',
       originNodeId: 'image-1',
-      url: '/api/canvas/space/artifact/artifact-outline.png',
-      label: 'Quoted comment 2: the image with the commented region outlined',
-    },
-    {
-      type: 'image',
-      source: 'selection',
-      originNodeId: 'image-1',
       url: '/api/canvas/space/artifact/artifact-crop.png',
-      label: 'Quoted comment 2: the commented region, cropped',
+      label: 'Image comment 1: the commented region, cropped',
     },
     {
       type: 'image',
       source: 'selection',
       originNodeId: 'image-2',
       url: '/api/canvas/space/artifact/artifact-whole.png',
-      label: 'Quoted comment 3: the commented image',
+      label: 'Image comment 2: the commented image',
     },
   ]);
 });
 
-it('falls back to the captured image when a region has no rendered visuals', () => {
+it('has no per-comment visual for a region without a crop', () => {
   expect(
     quotedCommentVisuals([
       {
@@ -204,15 +199,7 @@ it('falls back to the captured image when a region has no rendered visuals', () 
         },
       },
     ]),
-  ).toEqual([
-    {
-      type: 'image',
-      source: 'selection',
-      originNodeId: 'image-1',
-      url: '/api/canvas/space/artifact/artifact-src.png',
-      label: 'Quoted comment 1: the image (region outline unavailable)',
-    },
-  ]);
+  ).toEqual([]);
 });
 
 it('rejects an image region that leaves the image', () => {
@@ -257,13 +244,24 @@ it('qualifies bare visual keys with the capture Space and leaves other URLs alon
         nodeId: 'image-1',
         src: '/api/canvas/other/artifact/artifact-src.png',
         region: { x: 0, y: 0, width: 0.5, height: 0.5 },
-        overlay: 'artifact-outline.png',
-        crop: 'https://example.com/crop.png',
+        crop: 'artifact-crop.png',
+      },
+    },
+    {
+      quote: 'Whole',
+      comment: 'There',
+      contextBefore: '',
+      contextAfter: '',
+      source: {
+        kind: 'image',
+        canvasId: 'elsewhere',
+        nodeId: 'image-2',
+        src: 'https://example.com/whole.png',
       },
     },
   ]);
   expect(visuals.map((visual) => visual.url)).toEqual([
-    '/api/canvas/elsewhere/artifact/artifact-outline.png',
-    'https://example.com/crop.png',
+    '/api/canvas/elsewhere/artifact/artifact-crop.png',
+    'https://example.com/whole.png',
   ]);
 });

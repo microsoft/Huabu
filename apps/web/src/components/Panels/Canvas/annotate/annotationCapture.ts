@@ -36,8 +36,6 @@ export type AnnotationOutcome =
 
 /** Neighbouring text kept on each side of a quoted passage. */
 const CONTEXT_CHARS = 80;
-/** Longest edge of the outlined image sent with a region comment. */
-const OVERLAY_MAX_EDGE = 1568;
 /** Longest edge of a region crop; larger regions are scaled down. */
 const CROP_MAX_EDGE = 2048;
 
@@ -143,42 +141,17 @@ const toPng = (canvas: HTMLCanvasElement) =>
   new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
 
 /**
- * Draws the two visuals of a region comment from the displayed bitmap: the
- * image with the region outlined, and the region cropped. Null when the
- * browser refuses to read the bitmap back.
+ * Crops the commented region out of the displayed bitmap at source
+ * resolution, scaled down when large. Null when the browser refuses to read
+ * the bitmap back. The image with every region of a turn outlined and
+ * numbered is rendered on the server when the turn is sent.
  */
-export async function renderRegionVisuals(
+export async function renderRegionCrop(
   image: HTMLImageElement,
   region: ImageRegion,
-): Promise<{ overlay: Blob; crop: Blob } | null> {
+): Promise<Blob | null> {
   try {
     const { naturalWidth, naturalHeight } = image;
-    const overlayScale = Math.min(
-      1,
-      OVERLAY_MAX_EDGE / Math.max(naturalWidth, naturalHeight),
-    );
-    const overlay = document.createElement('canvas');
-    overlay.width = Math.max(1, Math.round(naturalWidth * overlayScale));
-    overlay.height = Math.max(1, Math.round(naturalHeight * overlayScale));
-    const overlayContext = overlay.getContext('2d');
-    if (!overlayContext) return null;
-    overlayContext.drawImage(image, 0, 0, overlay.width, overlay.height);
-    const line = Math.max(3, Math.max(overlay.width, overlay.height) / 300);
-    const outline = [
-      region.x * overlay.width,
-      region.y * overlay.height,
-      region.width * overlay.width,
-      region.height * overlay.height,
-    ] as const;
-    // A light halo keeps the outline legible on both dark and light images.
-    overlayContext.lineJoin = 'round';
-    overlayContext.strokeStyle = '#ffffff';
-    overlayContext.lineWidth = line * 2;
-    overlayContext.strokeRect(...outline);
-    overlayContext.strokeStyle = '#e5484d';
-    overlayContext.lineWidth = line;
-    overlayContext.strokeRect(...outline);
-
     const sourceWidth = Math.max(1, Math.round(region.width * naturalWidth));
     const sourceHeight = Math.max(1, Math.round(region.height * naturalHeight));
     const cropScale = Math.min(
@@ -201,13 +174,7 @@ export async function renderRegionVisuals(
       crop.width,
       crop.height,
     );
-    const [overlayBlob, cropBlob] = await Promise.all([
-      toPng(overlay),
-      toPng(crop),
-    ]);
-    return overlayBlob && cropBlob
-      ? { overlay: overlayBlob, crop: cropBlob }
-      : null;
+    return await toPng(crop);
   } catch {
     // A cross-origin bitmap taints the canvas; the comment still carries the
     // region's coordinates and the image itself.
@@ -283,20 +250,13 @@ export function captureImageAnnotation(args: {
       quote: quote({ ...base, region }),
       prepareQuote: async () => {
         const frozen = await loadImage(capturedUrl);
-        const visuals = frozen
-          ? await renderRegionVisuals(frozen, region)
-          : null;
-        if (!visuals) return quote({ ...base, region });
-        const upload = (blob: Blob, name: string) =>
-          uploadImage(
-            new File([blob], name, { type: 'image/png' }),
-            args.canvasId,
-          );
-        const [overlay, crop] = await Promise.all([
-          upload(visuals.overlay, 'annotation-outline.png'),
-          upload(visuals.crop, 'annotation-crop.png'),
-        ]);
-        return quote({ ...base, region, overlay, crop });
+        const blob = frozen ? await renderRegionCrop(frozen, region) : null;
+        if (!blob) return quote({ ...base, region });
+        const crop = await uploadImage(
+          new File([blob], 'annotation-crop.png', { type: 'image/png' }),
+          args.canvasId,
+        );
+        return quote({ ...base, region, crop });
       },
     },
   };
