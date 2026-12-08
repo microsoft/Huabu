@@ -19,6 +19,7 @@ export const AgentMethods = {
 
 /** Server → Agent method names */
 export const ServerMethods = {
+  CHALLENGE: 'agentlet/challenge',
   REPLAY: 'server/replay',
   PING: 'server/ping',
   SHUTDOWN: 'server/shutdown',
