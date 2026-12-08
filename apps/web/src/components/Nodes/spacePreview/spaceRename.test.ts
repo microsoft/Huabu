@@ -135,6 +135,47 @@ describe('renameSpaceTitle', () => {
     ]);
   });
 
+  it('rejects a stale edit instead of rebasing it onto a rename that is pending', async () => {
+    let settle!: (value: { title: string; updatedAt: number }) => void;
+    mocks.rename.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    // An editor opened on "Old" submits while "First" is still pending.
+    await expect(renameSpaceTitle('a', 'Stale', 'Old')).resolves.toEqual({
+      ok: false,
+      reason: 'changed',
+    });
+    settle({ title: 'First', updatedAt: 1 });
+    await first;
+
+    expect(mocks.rename).toHaveBeenCalledTimes(1);
+    expect(titleOf('a')).toBe('First');
+  });
+
+  it('drops a queued rename if the workspace changed before it ran', async () => {
+    let settle!: (value: { title: string; updatedAt: number }) => void;
+    mocks.rename.mockReturnValueOnce(
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+    );
+
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    const second = renameSpaceTitle('a', 'Second', titleOf('a') ?? null);
+    // Switch workspace while the first request is still open.
+    useWorkspaceStore.setState({ workspaceId: 'w2', spaceTitles: { a: 'X' } });
+    settle({ title: 'First', updatedAt: 1 });
+
+    await first;
+    await expect(second).resolves.toEqual({ ok: false, reason: 'failed' });
+    expect(mocks.rename).toHaveBeenCalledTimes(1);
+    expect(titleOf('a')).toBe('X');
+  });
+
   it('lets a later rename build on an earlier one that succeeded', async () => {
     mocks.rename.mockImplementation(
       async (_id: string, body: { title: string }) => ({

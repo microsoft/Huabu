@@ -40,22 +40,29 @@ const renameQueue = new Map<string, Promise<unknown>>();
  * Renames of one Space run one at a time. Otherwise a second rename started
  * while the first is in flight would take the first's unsaved title as its
  * baseline, and a double failure would roll back to a name never saved.
- * `expectedTitle` is the title the caller last saw; it is checked against the
- * cache before anything is written, so a rename built on a stale title is
- * rejected instead of overwriting a newer one. A rename queued behind another
- * is based on whatever the cache holds once the earlier one has settled.
+ * `expectedTitle` is the title the caller last saw and must equal what the
+ * cache holds when the rename is requested (while another rename is pending,
+ * that is its optimistic title). Anything else is a stale edit and is
+ * rejected before it is queued, rather than overwriting a newer title. Once
+ * queued, a rename is based on whatever the cache holds after the earlier one
+ * settled, and is dropped if the workspace changed in the meantime.
  */
 export function renameSpaceTitle(
   canvasId: string,
   title: string,
   expectedTitle: string | null,
 ): Promise<SpaceRenameResult> {
+  const start = useWorkspaceStore.getState();
+  if (expectedTitle !== (start.spaceTitles[canvasId] ?? null)) {
+    return Promise.resolve({ ok: false, reason: 'changed' });
+  }
+  const { workspaceId } = start;
   const earlier = renameQueue.get(canvasId);
   // With nothing in flight, start now so the optimistic title is written
   // synchronously, before the caller's next line.
   const run = earlier
-    ? earlier.then(() => applyRename(canvasId, title, undefined))
-    : applyRename(canvasId, title, expectedTitle);
+    ? earlier.then(() => applyRename(canvasId, title, workspaceId))
+    : applyRename(canvasId, title, workspaceId);
   const tail = run.finally(() => {
     if (renameQueue.get(canvasId) === tail) renameQueue.delete(canvasId);
   });
@@ -66,14 +73,16 @@ export function renameSpaceTitle(
 async function applyRename(
   canvasId: string,
   title: string,
-  callerExpectedTitle: string | null | undefined,
+  workspaceId: string | null,
 ): Promise<SpaceRenameResult> {
   const start = useWorkspaceStore.getState();
-  const { workspaceId } = start;
+  // The workspace the rename was requested in is gone (or switching): writing
+  // now could rename a different Space that happens to share the ID.
+  if (start.workspaceId !== workspaceId || start.isSyncing) {
+    return { ok: false, reason: 'failed' };
+  }
   const before = start.spaceTitles[canvasId] ?? null;
-  const expectedTitle =
-    callerExpectedTitle === undefined ? before : callerExpectedTitle;
-  if (expectedTitle !== before) return { ok: false, reason: 'changed' };
+  const expectedTitle = before;
   // A workspace switch mid-request must not write into the new workspace.
   const sameWorkspace = () => {
     const current = useWorkspaceStore.getState();

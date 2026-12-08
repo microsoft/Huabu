@@ -1288,7 +1288,7 @@
     "nodeFocusedNoPreview": "已定位到节点，但该节点没有展开预览。",
     "spaceRenameConflict": "已有其他 Space 使用此名称。",
     "spaceRenameChanged": "该 Space 已在其他位置改名，请按最新名称重试。",
-    "spaceRenameFailed": "无法重命名 Space，名称未更改，请重试。",
+    "spaceRenameFailed": "无法确认 Space 是否已重命名，请刷新后重试。",
     "emptyFrame": "此框架中没有子节点。",
     "multiDragSameParentOnly": "请选择同一父级的图层后一起移动。",
     "invalidFrameDrop": "无法将这些图层移到此目标。请确认框架仍存在、未被锁定，且不在选中的图层内部。",
