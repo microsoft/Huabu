@@ -640,3 +640,21 @@ it('supports Ctrl/Cmd+Enter isolated direct send inside a Chat conversation with
   );
   expect(document.body.textContent).not.toContain('Comment sent to');
 });
+
+it('tells its owner no comment is being written once it unmounts', async () => {
+  const onEditingChange = vi.fn();
+  await act(async () =>
+    root.render(
+      <NoteCommentActions
+        editor={editor}
+        surfaceRef={{ current: editorRoot }}
+        canvasId="space"
+        nodeId="note"
+        mode="edit"
+        onEditingChange={onEditingChange}
+      />,
+    ),
+  );
+  await act(async () => root.render(null));
+  expect(onEditingChange).toHaveBeenLastCalledWith(false);
+});

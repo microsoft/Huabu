@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
@@ -28,6 +28,11 @@ export function NoteCommentActions({
   onEditingChange?: (editing: boolean) => void;
 }) {
   const [editingComment, setEditingComment] = useState(false);
+  // Switching the Note to raw Markdown unmounts this with a form still open;
+  // the owner must not be left believing a comment is being written.
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
+  useEffect(() => () => onEditingChangeRef.current?.(false), []);
   const readSelection = () => {
     const selection = editor?.getTextSelection();
     const rect = editor?.getSelectionClientRect();
