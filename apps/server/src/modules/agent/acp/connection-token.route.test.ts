@@ -268,6 +268,7 @@ describe('enrollment commands', () => {
     mocks.issueCode.mockResolvedValue({
       code: 'one-time-code',
       expiresAt: '2026-12-08T10:10:00.000Z',
+      origin: 'https://public.huabu.example',
     });
     mocks.buildCommand.mockReturnValue({
       content: 'command text',
@@ -305,4 +306,37 @@ describe('enrollment commands', () => {
     expect(response.statusCode).toBe(400);
     expect(mocks.issueCode).not.toHaveBeenCalled();
   });
+  it.each([
+    ['x'.repeat(256), 200],
+    ['x'.repeat(257), 400],
+  ])(
+    'apply the redemption target rule before issuing a code (%#)',
+    async (agentletId, status) => {
+      mocks.isOwner.mockReturnValue(true);
+      mocks.issueCode.mockResolvedValue({
+        code: 'one-time-code',
+        expiresAt: '2026-12-08T10:10:00.000Z',
+      });
+      mocks.buildCommand.mockReturnValue({
+        content: 'command text',
+        source: 'managed',
+        warnings: [],
+      });
+      const server = await setup(true);
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/acp/connection-command',
+        payload: { ...enroll, agentletId },
+      });
+      expect(response.statusCode).toBe(status);
+      expect(mocks.issueCode).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+      // A reusable token command keeps accepting any existing device ID.
+      const legacy = await server.inject({
+        method: 'POST',
+        url: '/api/acp/connection-command',
+        payload: { ...payload, agentletId },
+      });
+      expect(legacy.statusCode).toBe(200);
+    },
+  );
 });

@@ -4,6 +4,7 @@
 import {
   agentletConnectionCommandRequestSchema,
   agentletConnectionCredentialsRequestSchema,
+  enrollmentCodeRequest,
 } from '@huabu/shared';
 
 import { getExternalAgentRuntimeConfig } from './runtime-config.js';
@@ -102,6 +103,16 @@ const connectionTokenRoutes: FastifyPluginAsync<
         return reply.status(400).send({
           message: 'An enrollment code is copied only as a command',
         });
+      // The same target rule redemption applies; a code it could never
+      // redeem is not issued.
+      if (
+        !enrollmentCodeRequest.safeParse({ agentletId: parsed.data.agentletId })
+          .success
+      )
+        return reply.status(400).send({
+          message:
+            'This device ID cannot be enrolled; device IDs must be 1 to 256 characters',
+        });
     }
     try {
       // An enrollment command carries a one-time code for the caller's own
@@ -112,7 +123,6 @@ const connectionTokenRoutes: FastifyPluginAsync<
         parsed.data.credential === 'enrollment' && enrollments
           ? await buildAgentletConnectionCommand(parsed.data, {
               kind: 'enrollment',
-              origin: enrollments.origin,
               ...(await enrollments.issueCode(
                 requireRequestIdentity(request).principal.principalId,
                 parsed.data.agentletId,
