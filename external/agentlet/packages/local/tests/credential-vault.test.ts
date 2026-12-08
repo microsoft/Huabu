@@ -1,7 +1,14 @@
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ParentProcessVault,
@@ -11,7 +18,6 @@ import {
   type CommandRunner,
   type ParentPort,
 } from '../src/credential-vault.js';
-import { withFileLock } from '../src/file-lock.js';
 
 const result = (
   code: number | null,
@@ -149,52 +155,127 @@ describe('ParentProcessVault', () => {
   });
 });
 
-describe('withFileLock', () => {
+const dist = join(__dirname, '..', 'dist', 'credential-vault.js');
+const hasFlock = (() => {
+  try {
+    execFileSync('flock', ['--version'], { stdio: 'ignore' });
+    return process.platform === 'linux' && existsSync(dist);
+  } catch {
+    return false;
+  }
+})();
+
+/** A separate Node process using the built RecordLock. */
+function lockProcess(lockPath: string, log: string, script: string) {
+  return spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { RecordLock } from ${JSON.stringify(pathToFileURL(dist).href)};
+       import { appendFileSync } from 'node:fs';
+       import { spawn } from 'node:child_process';
+       const lock = new RecordLock(${JSON.stringify(lockPath)}, 30);
+       const log = (line) => appendFileSync(${JSON.stringify(log)}, line + '\\n');
+       ${script}`,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] },
+  );
+}
+
+describe.skipIf(!hasFlock)('RecordLock across processes', () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'agentlet-lock-'));
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it('serializes holders and releases only its own lock', async () => {
-    const path = join(dir, 'a.lock');
+  it('lets one holder in at a time and outlives a killed holder until its helper write ends', async () => {
+    const lockPath = join(dir, 'record.lock');
+    const log = join(dir, 'log');
+    writeFileSync(log, '');
+    // The holder hands its lock to a slow helper (standing in for a
+    // secret-tool write), then is SIGKILLed mid-critical-section.
+    const holder = lockProcess(
+      lockPath,
+      log,
+      `await lock.run(async (fd) => {
+         log('holder-in');
+         spawn('sh', ['-c', 'sleep 1; echo helper-write >> ${log}'], { stdio: ['ignore', 'ignore', 'ignore', fd], detached: true }).unref();
+         process.stdout.write('ready\\n');
+         setInterval(() => {}, 1000); await new Promise(() => {});
+       });`,
+    );
+    await new Promise((resolve) => holder.stdout!.once('data', resolve));
+    const waiters = Array.from({ length: 4 }, () =>
+      lockProcess(
+        lockPath,
+        log,
+        `await lock.run(async () => {
+           log('in ' + process.pid);
+           await new Promise((r) => setTimeout(r, 100));
+           log('out ' + process.pid);
+         });`,
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    holder.kill('SIGKILL');
+    await Promise.all(
+      waiters.map(
+        (child) =>
+          new Promise((resolve) => child.on('exit', (code) => resolve(code))),
+      ),
+    );
+    const lines = readFileSync(log, 'utf8').trim().split('\n');
+    expect(lines[0]).toBe('holder-in');
+    // No waiter entered while the dead holder's helper could still write.
+    expect(lines[1]).toBe('helper-write');
+    const sections = lines.slice(2);
+    expect(sections).toHaveLength(8);
+    for (let index = 0; index < sections.length; index += 2) {
+      const [enter, pid] = sections[index]!.split(' ');
+      expect(enter).toBe('in');
+      expect(sections[index + 1]).toBe('out ' + pid);
+    }
+  }, 30_000);
+
+  it('serializes holders within one process', async () => {
+    const lockPath = join(dir, 'same.lock');
     const order: string[] = [];
+    const { RecordLock } = await import('../src/credential-vault.js');
+    const lock = new RecordLock(lockPath, 5);
     await Promise.all(
       ['one', 'two', 'three'].map((name) =>
-        withFileLock(path, async () => {
+        lock.run(async () => {
           order.push(`${name}:in`);
           await new Promise((resolve) => setTimeout(resolve, 20));
           order.push(`${name}:out`);
         }),
       ),
     );
-    for (let index = 0; index < order.length; index += 2)
-      expect(order[index]!.split(':')[0]).toBe(order[index + 1]!.split(':')[0]);
+    expect(order).toEqual([
+      'one:in',
+      'one:out',
+      'two:in',
+      'two:out',
+      'three:in',
+      'three:out',
+    ]);
   });
 
-  it('recovers a lock left by a process that exited', async () => {
-    const path = join(dir, 'b.lock');
-    const child = spawn(process.execPath, ['-e', '']);
-    const pid = await new Promise<number>((resolve) =>
-      child.on('exit', () => resolve(child.pid!)),
+  it('gives up waiting on a live holder after its bound', async () => {
+    const lockPath = join(dir, 'busy.lock');
+    const log = join(dir, 'busy-log');
+    const holder = lockProcess(
+      lockPath,
+      log,
+      `await lock.run(async () => { process.stdout.write('ready\\n'); setInterval(() => {}, 1000); await new Promise(() => {}); });`,
     );
-    const { hostname } = await import('node:os');
-    writeFileSync(path, JSON.stringify({ pid, host: hostname(), token: 'x' }));
-    expect(await withFileLock(path, async () => 'acquired', 2000)).toBe(
-      'acquired',
+    await new Promise((resolve) => holder.stdout!.once('data', resolve));
+    const { RecordLock } = await import('../src/credential-vault.js');
+    await expect(new RecordLock(lockPath, 1).run(async () => 1)).rejects.toThrow(
+      /still renewing/,
     );
-  });
-
-  it('waits for a live holder and times out', async () => {
-    const path = join(dir, 'c.lock');
-    const { hostname } = await import('node:os');
-    writeFileSync(
-      path,
-      JSON.stringify({ pid: process.pid, host: hostname(), token: 'live' }),
-    );
-    await expect(withFileLock(path, async () => 1, 200)).rejects.toThrow(
-      /Timed out/,
-    );
-    expect(JSON.parse(readFileSync(path, 'utf8')).token).toBe('live');
-  });
+    holder.kill('SIGKILL');
+  }, 15_000);
 });

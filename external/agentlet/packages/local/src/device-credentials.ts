@@ -6,8 +6,6 @@ import {
   sign,
   type KeyObject,
 } from 'node:crypto';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import {
   DEVICE_HELLO_SCHEME,
   deviceProofInput,
@@ -16,7 +14,6 @@ import {
   type DeviceTokens,
   type RefreshChallengeResponse,
 } from '@agentlet/protocol';
-import { withFileLock } from './file-lock.js';
 import type { DeviceCredentialVault } from './credential-vault.js';
 
 /**
@@ -89,8 +86,6 @@ export interface DeviceCredentialsOptions {
   vault: DeviceCredentialVault;
   /** Permit an `http:` enrollment URL (local development only). */
   allowInsecure?: boolean;
-  /** Cross-process lock file; defaults under `~/.agentlet/locks`. */
-  lockPath?: string;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -152,6 +147,16 @@ function isTokens(value: unknown): value is DeviceTokens {
 }
 
 /** HTTP 401 from an enrollment endpoint; its meaning depends on the call. */
+/** The origin a WebSocket URL connects to, as an HTTP(S) origin. */
+export function socketOrigin(serverUrl: string): string {
+  const url = new URL(serverUrl);
+  if (url.protocol !== 'ws:' && url.protocol !== 'wss:')
+    throw new Error(`The server URL must use ws:// or wss:// (got ${url.protocol})`);
+  return new URL(
+    `${url.protocol === 'wss:' ? 'https:' : 'http:'}//${url.host}`,
+  ).origin;
+}
+
 class RequestRefusedError extends Error {
   constructor(readonly status: number) {
     super(`The host refused the device credential request (HTTP ${status})`);
@@ -175,7 +180,6 @@ class RequestRefusedError extends Error {
 export class DeviceCredentials {
   readonly origin: string;
   private readonly base: string;
-  private readonly lockPath: string;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private current: (DeviceAccess & { refused: boolean }) | null = null;
@@ -193,13 +197,10 @@ export class DeviceCredentials {
       );
     this.origin = url.origin;
     this.base = url.href.replace(/\/?$/, '/');
-    this.lockPath =
-      options.lockPath ??
-      join(
-        homedir(),
-        '.agentlet',
-        'locks',
-        `device-credential-${digest(`${this.origin}\n${options.agentletId}`).slice(0, 32)}.lock`,
+    // The host accepts enrollment only for IDs of this length.
+    if (options.agentletId.length < 1 || options.agentletId.length > 256)
+      throw new Error(
+        'An enrolled device ID must be 1 to 256 characters; choose a shorter --agentlet-id.',
       );
     this.fetchImpl = options.fetch ?? fetch;
     this.now = options.now ?? Date.now;
@@ -219,7 +220,7 @@ export class DeviceCredentials {
       throw new DeviceAuthorizationError(
         'The enrollment code is malformed. Copy the enrollment command again.',
       );
-    await withFileLock(this.lockPath, async () => {
+    await this.options.vault.exclusive(async () => {
       let state = await this.load();
       if (state.pendingEnrollment && state.pendingEnrollment.code !== code)
         state = code
@@ -248,7 +249,7 @@ export class DeviceCredentials {
       current.expiresAt - this.now() > RENEW_MARGIN_MS
     )
       return current;
-    this.renewing ??= withFileLock(this.lockPath, () =>
+    this.renewing ??= this.options.vault.exclusive(() =>
       this.renewLocked(current),
     ).finally(() => {
       this.renewing = null;
@@ -524,6 +525,13 @@ export class DeviceCredentials {
     if (response.status === 401) {
       await response.body?.cancel();
       throw new RequestRefusedError(response.status);
+    }
+    if (response.status === 400) {
+      await response.body?.cancel();
+      // A malformed request fails the same way every time; do not retry it.
+      throw new DeviceAuthorizationError(
+        `${this.origin} rejected this device's request as invalid (HTTP 400). Update Agentlet, then copy a new enrollment command for this device.`,
+      );
     }
     if (response.status === 403) {
       await response.body?.cancel();

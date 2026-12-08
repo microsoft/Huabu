@@ -4,6 +4,7 @@ import {
   AgentletMethods,
   AgentMethods,
   DEVICE_AUTH_QUERY,
+  ErrorCodes,
   PROTOCOL_VERSION,
   ServerMethods,
   type AgentletHelloAuth,
@@ -275,7 +276,9 @@ export class WsClient extends EventEmitter<WsClientEvents> {
       this.handshakeReceived = true;
       this.health?.handshakeComplete();
       if ('error' in msg && msg.error) {
-        if (this.access) this.options.credentials?.refused(this.access);
+        // Only an authentication refusal says anything about the credential.
+        if (this.access && msg.error.code === ErrorCodes.INVALID_TOKEN)
+          this.options.credentials?.refused(this.access);
         this.emit('handshake_error', msg.error);
       } else if ('result' in msg) {
         this.emit('handshake_ok', msg.result as AgentHelloResult);

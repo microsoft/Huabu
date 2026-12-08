@@ -32,6 +32,13 @@ class MemoryVault implements DeviceCredentialVault {
   value: string | null = null;
   writes = 0;
   failWrites = false;
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Shared by every DeviceCredentials using this vault, like a real lock. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work);
+    this.queue = next.catch(() => {});
+    return next;
+  }
   async read() {
     return this.value;
   }
@@ -218,7 +225,6 @@ function device(overrides: { vault?: DeviceCredentialVault } = {}) {
     enrollmentUrl: `${ORIGIN}/api/agentlet`,
     agentletId: AGENTLET_ID,
     vault: overrides.vault ?? vault,
-    lockPath: join(dir, 'device.lock'),
     fetch: host.fetch,
     now: () => host.clock * 1000,
   });
@@ -423,7 +429,6 @@ describe('DeviceCredentials', () => {
       enrollmentUrl: 'https://other.example/api/agentlet',
       agentletId: AGENTLET_ID,
       vault,
-      lockPath: join(dir, 'other.lock'),
       fetch: host.fetch,
     });
     await expect(other.prepare()).rejects.toBeInstanceOf(
@@ -440,5 +445,33 @@ describe('DeviceCredentials', () => {
           vault,
         }),
     ).toThrow(/https/);
+  });
+
+  it('stops instead of retrying a request the host rejects as malformed', async () => {
+    const credentials = await enrolled();
+    host.clock += 560;
+    const fetch400: typeof fetch = async () => new Response(null, { status: 400 });
+    const malformed = new DeviceCredentials({
+      enrollmentUrl: `${ORIGIN}/api/agentlet`,
+      agentletId: AGENTLET_ID,
+      vault,
+      fetch: fetch400,
+      now: () => host.clock * 1000,
+    });
+    void credentials;
+    await expect(malformed.access()).rejects.toBeInstanceOf(
+      DeviceAuthorizationError,
+    );
+  });
+
+  it('accepts only device IDs the host can enroll', () => {
+    const make = (agentletId: string) =>
+      new DeviceCredentials({
+        enrollmentUrl: `${ORIGIN}/api/agentlet`,
+        agentletId,
+        vault,
+      });
+    expect(() => make('x'.repeat(256))).not.toThrow();
+    expect(() => make('x'.repeat(257))).toThrow(/1 to 256/);
   });
 });

@@ -1,5 +1,8 @@
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 /**
  * Durable, OS-protected storage for one device credential record.
@@ -16,6 +19,12 @@ export interface DeviceCredentialVault {
   read(): Promise<string | null>;
   /** Replace the record, or remove it with null. Resolves once durable. */
   write(value: string | null): Promise<void>;
+  /**
+   * Run `work` as the only reader-writer of this record among local
+   * processes. A holder that dies releases it; a helper still writing for a
+   * dead holder keeps it until that write has finished or been killed.
+   */
+  exclusive<T>(work: () => Promise<T>): Promise<T>;
 }
 
 /** The protected store cannot be used; `message` tells the user what to do. */
@@ -37,19 +46,33 @@ interface CommandResult {
 
 const HELPER_TIMEOUT_MS = 20_000;
 
-/** Runs one helper process with the secret only on stdin, never in argv. */
+/**
+ * Runs one helper process with the secret only on stdin, never in argv.
+ * `lockFd`, when given, is handed to the helper so the record lock outlives
+ * this process until the helper exits.
+ */
 export type CommandRunner = (
   command: string,
   args: string[],
   stdin: string,
+  lockFd?: number,
 ) => Promise<CommandResult>;
 
-const runCommand: CommandRunner = (command, args, stdin) =>
+const runCommand: CommandRunner = (command, args, stdin, lockFd) =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      shell: false,
-    });
+    // `timeout` bounds the helper even if this process dies first, so a lock
+    // it holds is always released. Without DISPLAY, libdbus cannot autolaunch
+    // a long-lived bus daemon that would inherit the lock.
+    const { DISPLAY: _display, ...env } = process.env;
+    const child = spawn(
+      'timeout',
+      ['--kill-after=2s', `${HELPER_TIMEOUT_MS / 1000}s`, command, ...args],
+      {
+        stdio: ['pipe', 'pipe', 'pipe', ...(lockFd === undefined ? [] : [lockFd])],
+        shell: false,
+        env,
+      },
+    );
     let stdout = '';
     let stderr = '';
     let missing = false;
@@ -57,9 +80,9 @@ const runCommand: CommandRunner = (command, args, stdin) =>
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill('SIGKILL');
-    }, HELPER_TIMEOUT_MS);
-    child.stdout.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
-    child.stderr.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
+    }, HELPER_TIMEOUT_MS + 5_000);
+    child.stdout!.setEncoding('utf8').on('data', (chunk) => (stdout += chunk));
+    child.stderr!.setEncoding('utf8').on('data', (chunk) => (stderr += chunk));
     child.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') missing = true;
       else {
@@ -69,16 +92,83 @@ const runCommand: CommandRunner = (command, args, stdin) =>
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout, stderr, missing, timedOut });
+      resolve({
+        code,
+        stdout,
+        stderr,
+        // timeout(1): 127 command not found, 124 timed out, 137 killed.
+        missing: missing || code === 127,
+        timedOut: timedOut || code === 124 || code === 137,
+      });
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(stdin);
+    child.stdin!.on('error', () => {});
+    child.stdin!.end(stdin);
   });
 
 const SECRET_SERVICE_HELP =
   'The standalone Agentlet keeps its device credential in the desktop keyring (Secret Service). ' +
   'Install `secret-tool` (package libsecret-tools), sign in to a desktop session with an unlocked keyring such as GNOME Keyring or KWallet, ' +
   'then run the command again. On a machine without a keyring, connect this device from the host\'s desktop app or with a connection token instead.';
+
+/**
+ * Exclusive lock on one record among local Linux processes: `flock(1)` on an
+ * open file description. The kernel releases it only when every process
+ * holding that description has exited, so a dead holder never needs to be
+ * judged stale and a helper it handed the descriptor to keeps the lock until
+ * its write is over. Within one process, holders queue in order.
+ */
+export class RecordLock {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    readonly path: string,
+    private readonly waitSeconds = 60,
+  ) {}
+
+  run<T>(work: (fd: number) => Promise<T>): Promise<T> {
+    const next = this.queue.then(() => this.hold(work));
+    this.queue = next.catch(() => {});
+    return next;
+  }
+
+  private async hold<T>(work: (fd: number) => Promise<T>): Promise<T> {
+    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
+    const fd = openSync(this.path, 'a', 0o600);
+    try {
+      const status = await new Promise<number | 'missing'>((resolve) => {
+        const child = spawn(
+          'flock',
+          ['--exclusive', '--wait', String(this.waitSeconds), '3'],
+          { stdio: ['ignore', 'ignore', 'ignore', fd] },
+        );
+        child.on('error', (error: NodeJS.ErrnoException) =>
+          resolve(error.code === 'ENOENT' ? 'missing' : 1),
+        );
+        child.on('close', (code) => resolve(code ?? 1));
+      });
+      if (status === 'missing')
+        throw new VaultUnavailableError(
+          'flock (util-linux) was not found; it serializes device credential renewals between local processes.',
+        );
+      if (status !== 0)
+        throw new Error(
+          'Another local process is still renewing this device credential; retrying.',
+        );
+      return await work(fd);
+    } finally {
+      closeSync(fd);
+    }
+  }
+}
+
+/** Default lock file for one host and device record. */
+export function recordLockPath(origin: string, agentletId: string): string {
+  const id = createHash('sha256')
+    .update(`${origin}\n${agentletId}`)
+    .digest('base64url')
+    .slice(0, 32);
+  return join(homedir(), '.agentlet', 'locks', `device-credential-${id}.lock`);
+}
 
 /**
  * Linux Secret Service through the `secret-tool` client. The record is one
@@ -88,12 +178,17 @@ const SECRET_SERVICE_HELP =
 export class SecretServiceVault implements DeviceCredentialVault {
   readonly label = 'Secret Service keyring';
   private readonly attributes: string[];
+  private readonly lock: RecordLock;
+  /** The record lock's descriptor while this process holds it. */
+  private held: number | undefined;
 
   constructor(
     origin: string,
     agentletId: string,
     private readonly run: CommandRunner = runCommand,
+    lockPath = recordLockPath(origin, agentletId),
   ) {
+    this.lock = new RecordLock(lockPath);
     this.attributes = [
       'service',
       'agentlet-device-credential',
@@ -104,11 +199,22 @@ export class SecretServiceVault implements DeviceCredentialVault {
     ];
   }
 
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.lock.run(async (fd) => {
+      this.held = fd;
+      try {
+        return await work();
+      } finally {
+        this.held = undefined;
+      }
+    });
+  }
+
   private async secretTool(
     args: string[],
     stdin = '',
   ): Promise<CommandResult> {
-    const result = await this.run('secret-tool', args, stdin);
+    const result = await this.run('secret-tool', args, stdin, this.held);
     if (result.missing)
       throw new VaultUnavailableError(
         `secret-tool was not found. ${SECRET_SERVICE_HELP}`,
@@ -179,6 +285,16 @@ export interface ParentPort {
  */
 export class ParentProcessVault implements DeviceCredentialVault {
   readonly label = 'parent application credential store';
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** The parent runs at most one worker per record, and stops answering a
+   * worker before it is replaced, so ordering within this process is
+   * complete exclusion. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(work);
+    this.queue = next.catch(() => {});
+    return next;
+  }
   private readonly pending = new Map<
     string,
     { resolve(value: string | null): void; reject(error: Error): void }

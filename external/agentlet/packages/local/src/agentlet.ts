@@ -6,6 +6,7 @@ import {
   AgentletMethods,
   AgentMethods,
   DEVICE_AUTH_QUERY,
+  ErrorCodes,
   ServerMethods,
   type AgentletHelloAuth,
   PROTOCOL_VERSION,
@@ -40,6 +41,7 @@ import {
   DeviceAuthorizationError,
   DeviceCredentials,
   RenewalRefusedError,
+  socketOrigin,
   type DeviceAccess,
 } from './device-credentials.js';
 import {
@@ -150,6 +152,12 @@ export class Agentlet {
     this.daemonId = resolveAgentletId(options.agentletId);
     if (deviceAuth) {
       const origin = new URL(deviceAuth.enrollmentUrl).origin;
+      // The socket receives the access token and its proofs, so it must
+      // belong to the host whose origin those proofs name.
+      if (socketOrigin(options.server) !== origin)
+        throw new Error(
+          `--server (${options.server}) and --enrollment-url (${origin}) must name the same host.`,
+        );
       let vault;
       if (deviceAuth.store === 'parent-process') {
         if (!parentPort)
@@ -476,7 +484,26 @@ export class Agentlet {
     }
     // Handle handshake response
     if (!this.handshakeComplete && 'id' in msg && msg.id === 1) {
-      if ('error' in msg && msg.error && this.credentials) {
+      if (
+        'error' in msg &&
+        msg.error &&
+        this.credentials &&
+        msg.error.code === ErrorCodes.HANDSHAKE_TIMEOUT
+      ) {
+        // Slow transport, not a refusal: dial again without renewing.
+        this.logger.warn('handshake_timeout', { message: msg.error.message });
+        const controlWs = this.controlWs;
+        this.controlWs = null;
+        controlWs?.close();
+        this.startDaemonReconnection();
+        return;
+      }
+      if (
+        'error' in msg &&
+        msg.error &&
+        this.credentials &&
+        msg.error.code === ErrorCodes.INVALID_TOKEN
+      ) {
         // Access may have been refused for a reason a renewal reveals:
         // revocation, a reset, or expiry. Renew on the next dial and stop
         // only when a renewed credential is refused as well.
@@ -503,11 +530,14 @@ export class Agentlet {
         return;
       }
       if ('error' in msg && msg.error) {
+        // With a device credential this is not a refusal (for example the
+        // same device is already connected): its credential stays as it is.
         this.logger.error('handshake_failed', {
           code: msg.error.code,
           message: msg.error.message,
-          action:
-            'Check the server connection settings. If credentials were rejected, copy a new connection command and run it again.',
+          action: this.credentials
+            ? 'Check that no other Agentlet is connected with this device, then start it again.'
+            : 'Check the server connection settings. If credentials were rejected, copy a new connection command and run it again.',
         });
         this.shutdown('handshake_failed', 1);
         return;
@@ -998,6 +1028,14 @@ export class Agentlet {
           this.agents.delete(sessionId);
         }
       });
+
+      // The host times each socket's hello from the moment it opens, so a
+      // challenged session renews before dialing, not after the challenge.
+      if (this.credentials) {
+        await this.credentials.access();
+        if (this.shutdownInProgress || this.serverRestartInProgress)
+          throw new Error('Agentlet is stopping or preparing to reconnect');
+      }
 
       this.agents.set(sessionId, managed);
       this.startingAgents.delete(agent);

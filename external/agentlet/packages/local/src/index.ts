@@ -4,6 +4,7 @@ import { createWriteStream } from 'node:fs';
 import { parseCli } from './cli.js';
 import { Agentlet } from './agentlet.js';
 import { Logger } from './logger.js';
+import { VaultUnavailableError } from './credential-vault.js';
 
 const { options } = parseCli(process.argv);
 
@@ -49,9 +50,12 @@ let agentlet: Agentlet;
 try {
   agentlet = new Agentlet(options, logger, parentPort);
 } catch (error) {
-  logger.error('credential_store_unavailable', {
-    message: error instanceof Error ? error.message : String(error),
-  });
+  logger.error(
+    error instanceof VaultUnavailableError
+      ? 'credential_store_unavailable'
+      : 'startup_failed',
+    { message: error instanceof Error ? error.message : String(error) },
+  );
   process.exit(1);
 }
 

@@ -296,6 +296,140 @@ describe('device-authenticated daemon', () => {
   });
 });
 
+
+function enrolledRecord() {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = privateKey.export({ format: 'jwk' });
+  return {
+    version: 1,
+    origin: ORIGIN,
+    agentletId: AGENTLET_ID,
+    key: { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y, d: jwk.d },
+    enrollment: {
+      id: '2b1b2c5e-8f43-4c7e-9d41-0f0a8b9c6d21',
+      refreshToken: 'synthetic-refresh',
+      accessToken: 'synthetic-access',
+      accessExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+      pendingOperationId: null,
+    },
+  };
+}
+
+async function connectedDaemon(entries: Record<string, unknown>[]) {
+  const logger = new Logger('error', undefined, (entry) => entries.push(entry));
+  const daemon = new Agentlet(
+    {
+      server: 'ws://127.0.0.1:3001/api/acp/agent',
+      token: '',
+      deviceAuth: {
+        enrollmentUrl: `${ORIGIN}/api/agentlet`,
+        store: 'parent-process',
+      },
+      reconnectMax: 30,
+      bufferLimit: 1000,
+      heartbeat: 0,
+      allowInsecure: true,
+      logLevel: 'error',
+      agentletId: AGENTLET_ID,
+      maxAgents: 1,
+    },
+    logger,
+    parentWithRecord(enrolledRecord()),
+  );
+  await daemon.start();
+  await vi.waitFor(() => expect(sockets).toHaveLength(1));
+  const socket = sockets[0]!;
+  socket.readyState = 1;
+  socket.emit('open');
+  const send = (message: unknown) =>
+    socket.emit('message', Buffer.from(JSON.stringify(message)), false);
+  send({ jsonrpc: '2.0', method: 'agentlet/challenge', params: { nonce: 'n' } });
+  return { send };
+}
+
+describe('device hello failures', () => {
+  it('leaves the credential alone when the same device is already connected', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const entries: Record<string, unknown>[] = [];
+    const { send } = await connectedDaemon(entries);
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      error: {
+        code: -32600,
+        message: `Agentlet ID "${AGENTLET_ID}" is already connected.`,
+      },
+    });
+    await vi.waitFor(() => expect(process.exit).toHaveBeenCalledWith(1));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(entries).toContainEqual(
+      expect.objectContaining({
+        event: 'handshake_failed',
+        action: expect.stringContaining('no other Agentlet'),
+      }),
+    );
+    expect(entries.some((e) => e.event === 'authentication_failed')).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it('dials again after a handshake timeout without renewing', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { send } = await connectedDaemon([]);
+    send({ jsonrpc: '2.0', id: 1, error: { code: -32003, message: 'Handshake timeout' } });
+    await vi.waitFor(() => expect(sockets).toHaveLength(2), { timeout: 3000 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(process.exit).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('renews after an authentication refusal before dialing again', async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { send } = await connectedDaemon([]);
+    send({ jsonrpc: '2.0', id: 1, error: { code: -32001, message: 'Device credential refused' } });
+    await vi.waitFor(
+      () =>
+        expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+          `${ORIGIN}/api/agentlet/challenge`,
+        ),
+      { timeout: 3000 },
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it('refuses a socket host other than the enrollment host before any network use', () => {
+    const make = (server: string, enrollmentUrl: string) =>
+      new Agentlet(
+        {
+          server,
+          token: '',
+          deviceAuth: { enrollmentUrl, store: 'parent-process' },
+          reconnectMax: 30,
+          bufferLimit: 1000,
+          heartbeat: 0,
+          allowInsecure: true,
+          logLevel: 'error',
+          agentletId: AGENTLET_ID,
+          maxAgents: 1,
+        },
+        new Logger('error'),
+        parentWithRecord(null),
+      );
+    expect(() =>
+      make('ws://127.0.0.1:3002/api/acp/agent', `${ORIGIN}/api/agentlet`),
+    ).toThrow(/same host/);
+    expect(() =>
+      make('wss://evil.example/api/acp/agent', 'https://host.example/api/agentlet'),
+    ).toThrow(/same host/);
+    expect(() =>
+      make('wss://HOST.example:443/api/acp/agent', 'https://host.example/api/agentlet'),
+    ).not.toThrow();
+    expect(sockets).toHaveLength(0);
+  });
+});
+
 describe('device credential isolation', () => {
   it('reads the enrollment code once and removes it from the environment', () => {
     process.env[ENROLLMENT_CODE_ENV] = 'one-time-code';
