@@ -1,4 +1,4 @@
-import { resolveAgentInputs } from '@agenetes/protocol';
+import { resolveAgentInputs, steerStopReason } from '@agenetes/protocol';
 import { HistoryLoadDeniedError } from '@agenetes/runtime';
 import { Agent, convertToLlm } from '@earendil-works/pi-agent-core';
 import {
@@ -520,7 +520,7 @@ export class PiAgentHandle<
                   data: {
                     message: finalText,
                     meta: {
-                      stopReason,
+                      stopReason: steerStopReason(signal, stopReason),
                       usage: lastAssistant?.usage,
                       iterations: turnCount,
                     },
@@ -539,7 +539,7 @@ export class PiAgentHandle<
                 data: {
                   message: finalText,
                   meta: {
-                    stopReason,
+                    stopReason: steerStopReason(signal, stopReason),
                     usage: lastAssistant?.usage,
                     iterations: turnCount,
                   },

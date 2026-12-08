@@ -157,6 +157,31 @@ export const userSteerEventDataSchema = z.object({
   content: z.string(),
 });
 
+/**
+ * The abort reason a host gives a turn's signal when it interrupts the turn so
+ * that a steered message can go next, rather than because the user stopped it.
+ */
+export const STEER_ABORT_REASON = 'steer';
+
+/** The `stopReason` such an interrupted turn ends with. */
+export const STEER_STOP_REASON = 'steered';
+
+/**
+ * The `stopReason` to report for a turn: a turn the host interrupted for a
+ * steer, and that really was cancelled, ends as `steered` instead of with the
+ * driver's own cancellation. Anything else keeps the driver's reason.
+ */
+export function steerStopReason(
+  signal: AbortSignal | undefined,
+  driverReason: string | undefined,
+): string | undefined {
+  return signal?.aborted &&
+    signal.reason === STEER_ABORT_REASON &&
+    (driverReason === 'cancelled' || driverReason === 'aborted')
+    ? STEER_STOP_REASON
+    : driverReason;
+}
+
 /** `done` — final assistant message + run-level metadata. */
 export const doneEventDataSchema = z.object({
   message: z.string(),
