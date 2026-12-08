@@ -106,6 +106,53 @@ describe('renameSpaceTitle', () => {
     expect(titleOf('a')).toBe('X');
     expect(refreshSpaceTitles).not.toHaveBeenCalled();
   });
+
+  it('rejects a rename built on a stale title without writing or calling the server', async () => {
+    useWorkspaceStore.setState({ spaceTitles: { a: 'Changed elsewhere' } });
+
+    await expect(renameSpaceTitle('a', 'New', 'Old')).resolves.toEqual({
+      ok: false,
+      reason: 'changed',
+    });
+    expect(mocks.rename).not.toHaveBeenCalled();
+    expect(titleOf('a')).toBe('Changed elsewhere');
+  });
+
+  it('never restores an unsaved title when overlapping renames both fail', async () => {
+    mocks.rename.mockRejectedValue(new Error('offline'));
+
+    // The second call is made while the first is still in flight, so it sees
+    // the first's unsaved optimistic title as the current one.
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    const second = renameSpaceTitle('a', 'Second', titleOf('a') ?? null);
+    await Promise.all([first, second]);
+
+    expect(titleOf('a')).toBe('Old');
+    expect(mocks.rename.mock.calls.map(([, body]) => body)).toEqual([
+      { title: 'First', expectedTitle: 'Old' },
+      // Based on what the first left behind, not on its unsaved title.
+      { title: 'Second', expectedTitle: 'Old' },
+    ]);
+  });
+
+  it('lets a later rename build on an earlier one that succeeded', async () => {
+    mocks.rename.mockImplementation(
+      async (_id: string, body: { title: string }) => ({
+        title: body.title,
+        updatedAt: 1,
+      }),
+    );
+
+    const first = renameSpaceTitle('a', 'First', 'Old');
+    const second = renameSpaceTitle('a', 'Second', titleOf('a') ?? null);
+    await Promise.all([first, second]);
+
+    expect(titleOf('a')).toBe('Second');
+    expect(mocks.rename.mock.calls.map(([, body]) => body)).toEqual([
+      { title: 'First', expectedTitle: 'Old' },
+      { title: 'Second', expectedTitle: 'First' },
+    ]);
+  });
 });
 
 describe('resolveSpaceRenameAccess', () => {

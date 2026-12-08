@@ -31,20 +31,33 @@ const mocks = vi.hoisted(() => ({
   reorderNodes: vi.fn(),
   moveNodeIntoFrame: vi.fn(),
   moveNodeOutOfFrame: vi.fn(),
-  spaceAccess: { allowed: false },
+  spaceAccess: { allowed: false, listeners: new Set<() => void>() },
   renameSpaceTitle: vi.fn(),
   dnd: {} as DndContextProps,
 }));
 
-vi.mock('@/components/Nodes/spacePreview/spaceRename', () => ({
-  useSpaceRenameAccess: () => mocks.spaceAccess.allowed,
-  renameSpaceTitle: mocks.renameSpaceTitle,
-  SPACE_RENAME_ERROR_KEY: {
-    conflict: 'spacePreview.nameConflict',
-    changed: 'spacePreview.nameChanged',
-    failed: 'spacePreview.renameFailed',
-  },
-}));
+vi.mock('@/components/Nodes/spacePreview/spaceRename', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return {
+    // Subscribes like the real hook, so a permission change re-renders the row.
+    useSpaceRenameAccess: () =>
+      useSyncExternalStore(
+        (listener) => {
+          mocks.spaceAccess.listeners.add(listener);
+          return () => mocks.spaceAccess.listeners.delete(listener);
+        },
+        () => mocks.spaceAccess.allowed,
+      ),
+    renameSpaceTitle: mocks.renameSpaceTitle,
+  };
+});
+
+function setSpaceAccess(allowed: boolean) {
+  act(() => {
+    mocks.spaceAccess.allowed = allowed;
+    mocks.spaceAccess.listeners.forEach((listener) => listener());
+  });
+}
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
@@ -227,6 +240,8 @@ beforeEach(() => {
   mocks.reorderNodes.mockClear();
   mocks.moveNodeIntoFrame.mockClear();
   mocks.moveNodeOutOfFrame.mockClear();
+  mocks.renameSpaceTitle.mockReset();
+  mocks.spaceAccess.allowed = false;
 });
 
 afterEach(() => {
@@ -605,6 +620,22 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
+  it('stops a Space row rename opened before the permission was lost', async () => {
+    mocks.spaceAccess.allowed = true;
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+
+    doubleClick('space-1');
+    setSpaceAccess(false);
+    enterName('Plans');
+    await act(async () => {});
+
+    expect(mocks.renameSpaceTitle).not.toHaveBeenCalled();
+  });
+
   it('tells the user why a Space row rename failed', async () => {
     mocks.spaceAccess.allowed = true;
     mocks.renameSpaceTitle.mockResolvedValue({
@@ -621,7 +652,7 @@ describe('CanvasLayerTree activation', () => {
     enterName('Taken');
     await act(async () => {});
 
-    expect(mocks.toast).toHaveBeenCalledWith('spacePreview.nameConflict', {
+    expect(mocks.toast).toHaveBeenCalledWith('layers.spaceRenameConflict', {
       tone: 'warning',
     });
   });

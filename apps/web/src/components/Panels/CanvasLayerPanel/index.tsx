@@ -31,6 +31,7 @@ import {
 } from './layerFilterKey';
 import { resolveLayerLocate } from './layerLocate';
 import { LayerNodeIcon } from './LayerNodeIcon';
+import { isSameTreeItem } from './layerTreeItem';
 import {
   isLayerNodeVisibleByDefault,
   nodeMatchesLayerFilters,
@@ -106,41 +107,6 @@ const buildTreeItems = (nodes: DataSourceNodeLike[]): DataSourceTreeItem[] => {
   // Reverse roots so higher z-order (later in nodes array) appears first
   for (let i = roots.length - 1; i >= 0; i -= 1) visit(roots[i], 0);
   return out;
-};
-
-/**
- * Compare two tree items by the fields actually consumed by the layer
- * tree's rows. Crucially this ignores `selected` and other non-visible
- * node fields so we can reuse the cached item ref whenever the only
- * change was a selection toggle.
- */
-const isSameTreeItem = (
-  a: DataSourceTreeItem,
-  b: DataSourceTreeItem,
-): boolean => {
-  if (a.depth !== b.depth) return false;
-  const an = a.node;
-  const bn = b.node;
-  if (an.type !== bn.type) return false;
-  if (an.parentId !== bn.parentId) return false;
-  if (an.data.label !== bn.data.label) return false;
-  if (an.data.locked !== bn.data.locked) return false;
-  if (an.data.contentMissing !== bn.data.contentMissing) return false;
-  if (an.data.artifactMissing !== bn.data.artifactMissing) return false;
-  // SketchIcon depends on these references; reuse cached item when they
-  // are reference-equal (the sketch store updates immutably).
-  if (an.data.strokes !== bn.data.strokes) return false;
-  if (an.data.initialSize !== bn.data.initialSize) return false;
-  // Question nodes drive a status dot — invalidate the cached item
-  // whenever any of the visible status fields change so the row
-  // re-renders. Non-question nodes hit only the cheap equality checks
-  // above thanks to the short-circuit on `type`.
-  if (an.type === 'question') {
-    if (an.data.status !== bn.data.status) return false;
-    if (an.data.viewed !== bn.data.viewed) return false;
-    if (an.data.errorMessage !== bn.data.errorMessage) return false;
-  }
-  return true;
 };
 
 export const CanvasLayerPanel = ({
