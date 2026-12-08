@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   fetchDesktopAgentCredential,
   fetchDesktopEnrollment,
+  desktopRecordBelongsToMember,
   readDesktopDeviceInfo,
 } from '../src/desktop.js';
 
@@ -184,4 +185,96 @@ describe('desktop device enrollment exchange', () => {
       fetchDesktopEnrollment('https://huabu.test', 'dev-1', request),
     ).rejects.toThrow(`HTTP ${status}`);
   });
+});
+
+describe('desktop record ownership', () => {
+  const generation = (agentletId: string, enrollmentId: string) => ({
+    agentletId,
+    enrollmentId,
+    createdAt: '2026-12-08T10:00:00.000Z',
+    revokedAt: null,
+    active: true,
+  });
+  const mine = '11111111-1111-4111-8111-111111111111';
+  const theirs = '22222222-2222-4222-8222-222222222222';
+  const enrolled = JSON.stringify({
+    agentletId: 'dev-1',
+    enrollment: { id: mine },
+  });
+  const pending = JSON.stringify({
+    agentletId: 'dev-1',
+    pendingEnrollment: { code: 'c' },
+  });
+  const list = (entries: unknown) =>
+    vi.fn<typeof fetch>().mockResolvedValue(Response.json(entries));
+
+  it("accepts a record whose generation is one of the member's own", async () => {
+    const request = list([generation('dev-1', mine)]);
+    expect(
+      await desktopRecordBelongsToMember(
+        'https://huabu.test',
+        enrolled,
+        request,
+      ),
+    ).toBe(true);
+    expect(request).toHaveBeenCalledWith(
+      new URL('https://huabu.test/api/agentlet/enrollments'),
+      expect.objectContaining({ method: 'GET', redirect: 'error' }),
+    );
+  });
+
+  it("refuses another member's record", async () => {
+    expect(
+      await desktopRecordBelongsToMember(
+        'https://huabu.test',
+        enrolled,
+        list([generation('dev-1', theirs)]),
+      ),
+    ).toBe(false);
+  });
+
+  it('accepts a pending first redemption only when the member already owns the device', async () => {
+    expect(
+      await desktopRecordBelongsToMember(
+        'https://huabu.test',
+        pending,
+        list([generation('dev-1', mine)]),
+      ),
+    ).toBe(true);
+    expect(
+      await desktopRecordBelongsToMember(
+        'https://huabu.test',
+        pending,
+        list([]),
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    [
+      'a failed read',
+      vi.fn<typeof fetch>().mockRejectedValue(new Error('offline')),
+    ],
+    [
+      'a missing list',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(null, { status: 404 })),
+    ],
+    [
+      'a malformed list',
+      vi.fn<typeof fetch>().mockResolvedValue(Response.json({ wrong: true })),
+    ],
+  ])(
+    'refuses when ownership cannot be checked (%s)',
+    async (_name, request) => {
+      expect(
+        await desktopRecordBelongsToMember(
+          'https://huabu.test',
+          enrolled,
+          request,
+        ),
+      ).toBe(false);
+    },
+  );
 });

@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import {
   agentletConnectionCredentialsSchema,
   enrollmentCodeResponse,
+  enrollmentListSchema,
   externalAgentRuntimeConfigSchema,
 } from '@huabu/shared';
 
@@ -147,4 +148,57 @@ export async function fetchDesktopAgentLimit(
       `Device authorization failed (HTTP ${config.status}). Sign in to the server and try again.`,
     );
   return limits.data.maxAgents;
+}
+
+/**
+ * Whether the signed-in member may resume this device's saved enrollment
+ * record, `recordText` being what the Agentlet worker saved. Only the
+ * member's own enrollment list decides: the record's generation must be one
+ * of theirs, or, for a first redemption that never finished, they must
+ * already have a generation for this device ID (device ownership never
+ * changes). Anything else, including a list that cannot be read, is false
+ * so the record is kept and nothing starts.
+ */
+export async function desktopRecordBelongsToMember(
+  origin: string,
+  recordText: string,
+  fetchImpl: typeof fetch,
+): Promise<boolean> {
+  let record: {
+    agentletId?: unknown;
+    enrollment?: { id?: unknown };
+    pendingEnrollment?: unknown;
+  };
+  try {
+    record = JSON.parse(recordText) as typeof record;
+  } catch {
+    return false;
+  }
+  const serverOrigin = new URL(origin).origin;
+  let list;
+  try {
+    const response = await fetchImpl(
+      new URL('/api/agentlet/enrollments', serverOrigin),
+      {
+        method: 'GET',
+        headers: { Origin: serverOrigin },
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    list = enrollmentListSchema.safeParse(
+      response.ok ? await response.json() : null,
+    );
+  } catch {
+    return false;
+  }
+  if (!list.success) return false;
+  const enrollmentId = record.enrollment?.id;
+  if (typeof enrollmentId === 'string')
+    return list.data.some((entry) => entry.enrollmentId === enrollmentId);
+  return (
+    !!record.pendingEnrollment &&
+    typeof record.agentletId === 'string' &&
+    list.data.some((entry) => entry.agentletId === record.agentletId)
+  );
 }
