@@ -155,9 +155,9 @@ export function ThreadChatInput({
                     props.isStreaming &&
                     !stopping ? (
                       <Button
-                        variant="ghost"
+                        variant="outline"
                         size="sm"
-                        className="bg-hover text-fg-muted hover:text-fg-default focus-visible:ring-info enabled:hover:bg-edge-default h-6 rounded-full px-2 text-xs focus-visible:ring-1"
+                        className="focus-visible:ring-info h-6 rounded-full px-2 text-xs shadow-sm focus-visible:ring-1"
                         title={t('chat.steerQueuedTurn')}
                         onClick={() => {
                           promoteQueuedTurnToSteer(threadId, turn.id);
@@ -169,11 +169,11 @@ export function ThreadChatInput({
                       </Button>
                     ) : null}
                     <Button
-                      variant="ghost"
+                      variant="outline"
                       size="sm"
                       iconOnly
                       shape="pill"
-                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
+                      className="focus-visible:ring-info shadow-sm focus-visible:ring-1"
                       title={t('chat.removeFromQueue')}
                       disabled={turn.status !== 'pending'}
                       onClick={() => {
