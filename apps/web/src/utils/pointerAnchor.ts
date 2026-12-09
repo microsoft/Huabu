@@ -24,10 +24,26 @@ const insideFloatingChrome = (target: EventTarget | null) =>
 if (typeof document !== 'undefined') {
   // A new press starts a new gesture; presses on the chrome itself (its
   // buttons) neither end nor start a selection.
+  // Touch and pen input also produce compatibility mouse events afterwards;
+  // `touching` keeps those from being taken for a mouse release, and a
+  // non-mouse press drops a release left by an earlier mouse selection.
+  let touching = false;
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      touching = event.pointerType !== 'mouse';
+      if (touching && !insideFloatingChrome(event.target)) lastRelease = null;
+    },
+    true,
+  );
   document.addEventListener(
     'mousedown',
     (event) => {
-      if (event.button === 0 && !insideFloatingChrome(event.target)) {
+      if (
+        event.button === 0 &&
+        !touching &&
+        !insideFloatingChrome(event.target)
+      ) {
         lastRelease = null;
       }
     },
@@ -36,7 +52,11 @@ if (typeof document !== 'undefined') {
   document.addEventListener(
     'mouseup',
     (event) => {
-      if (event.button === 0 && !insideFloatingChrome(event.target)) {
+      if (
+        event.button === 0 &&
+        !touching &&
+        !insideFloatingChrome(event.target)
+      ) {
         lastRelease = { x: event.clientX, y: event.clientY };
       }
     },

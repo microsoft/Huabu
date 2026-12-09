@@ -88,6 +88,21 @@ describe('releaseAnchor', () => {
     expect(releaseAnchor(selection)).toBe(selection);
   });
 
+  it('is forgotten when a touch selection follows, and touch compatibility mouse events are not releases', () => {
+    release(120, 210);
+    const touch = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(touch, 'pointerType', { value: 'touch' });
+    document.dispatchEvent(touch);
+    expect(releaseAnchor(selection)).toBe(selection);
+    release(120, 210);
+    expect(releaseAnchor(selection)).toBe(selection);
+    const mouse = new Event('pointerdown', { bubbles: true });
+    Object.defineProperty(mouse, 'pointerType', { value: 'mouse' });
+    document.dispatchEvent(mouse);
+    release(120, 210);
+    expect(releaseAnchor(selection)).toMatchObject({ x: 120 });
+  });
+
   it('is kept when only a modifier is pressed', () => {
     release(120, 210);
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift' }));
