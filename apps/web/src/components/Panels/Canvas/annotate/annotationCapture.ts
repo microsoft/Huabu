@@ -115,6 +115,39 @@ export function noteImageAt(
   return null;
 }
 
+/**
+ * The picture embedded in a Note's document that a rectangle covers most of,
+ * with the address it was written with, or null. Only the part of a picture
+ * inside `visible` counts.
+ */
+export function noteImageUnder(
+  nodeElement: Element,
+  area: Box,
+  visible: Box,
+  canvasId: string,
+): { image: HTMLImageElement; src: string } | null {
+  let best: { image: HTMLImageElement; src: string; covered: number } | null =
+    null;
+  for (const image of nodeElement.querySelectorAll<HTMLImageElement>(
+    '[data-note-content-host] .ProseMirror img[src]',
+  )) {
+    const ref = parseArtifactRef(image.getAttribute('src'));
+    if (!ref) continue;
+    const shown = intersection(boxOf(image), visible);
+    const covered = shown ? intersection(shown, area) : null;
+    if (!covered) continue;
+    const size =
+      (covered.right - covered.left) * (covered.bottom - covered.top);
+    if (best && best.covered >= size) continue;
+    const src =
+      ref.canvasId === null || ref.canvasId === canvasId
+        ? ref.key
+        : (image.getAttribute('src') ?? '');
+    if (src.length <= 512) best = { image, src, covered: size };
+  }
+  return best ? { image: best.image, src: best.src } : null;
+}
+
 export function captureNoteAnnotation(args: {
   canvasId: string;
   nodeId: string;
@@ -153,7 +186,27 @@ export function captureNoteAnnotation(args: {
     args.area,
     boxOf(viewport),
   ).filter((index) => noteBlockText(blocks[index]));
-  if (picked.length === 0) return { kind: 'unavailable' };
+  if (picked.length === 0) {
+    // A rectangle that starts beside a picture, on the blank part of its
+    // line, still points at the picture it covers.
+    const covered = noteImageUnder(
+      args.nodeElement,
+      args.area,
+      boxOf(viewport),
+      args.canvasId,
+    );
+    if (!covered) return { kind: 'unavailable' };
+    return captureImageAnnotation({
+      canvasId: args.canvasId,
+      nodeId: args.nodeId,
+      nodeElement: args.nodeElement,
+      label: covered.image.alt.trim() || args.label?.trim() || 'Image',
+      src: covered.src,
+      area: args.area,
+      image: covered.image,
+      visible: boxOf(viewport),
+    });
+  }
   const first = picked[0];
   const last = picked[picked.length - 1];
   const lastBox = boxOf(blocks[last]);
