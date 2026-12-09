@@ -52,10 +52,12 @@ export function withInkResponse(
             let eventError: string | undefined;
             let source: ReturnType<AgentHandle['run']> | undefined;
             let drained = false;
+            let started = false;
             try {
               source = target.run(submission, ctx);
               while (true) {
                 const step = await source.next();
+                started = true;
                 if (step.done) {
                   drained = true;
                   await response.deliver({
@@ -76,6 +78,9 @@ export function withInkResponse(
                 }
               }
             } catch (error) {
+              // A run that fails before emitting anything is a start failure;
+              // Agenetes records it as one.
+              if (!started) throw error;
               yield {
                 type: 'error',
                 data: {
