@@ -1,13 +1,12 @@
 name: Release
 
-# Build, sign, and publish the Huabu desktop app on every `v*.*.*` tag
-# push, uploading the macOS + Windows installers AND their auto-update
+# Manual fallback for building and publishing the Huabu desktop app,
+# uploading the macOS + Windows installers AND their auto-update
 # metadata straight to a GitHub Release attached to that tag.
 #
-# Trigger:
-#   git tag v0.1.0 && git push origin v0.1.0
-#
-# Or run manually from the Actions tab via `workflow_dispatch`,
+# Azure Pipelines owns automatic tag releases through ESRP. This workflow
+# must not race it or overwrite its verified assets and update metadata.
+# Run manually from the Actions tab via `workflow_dispatch`,
 # supplying a tag like `v0.1.0-rc.1`. The build derives the app version
 # from that tag, and manual runs stay a *draft* release so you can
 # sanity-check the correctly-versioned assets before making them public.
@@ -39,9 +38,6 @@ name: Release
 # publisher-signature verification.
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       tag:
