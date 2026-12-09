@@ -131,14 +131,11 @@ export function ThreadChatInput({
           {!paused &&
           !stopping &&
           queuedMessages.some((turn) => turn.status === 'pending') ? (
-            <div
-              className="text-fg-muted mb-1 flex min-h-6 items-center"
-              role="status"
-            >
+            <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
             </div>
           ) : null}
-          <ol className="-mx-2 max-h-60 space-y-2 overflow-y-auto overscroll-contain px-2">
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {turn.status !== 'pending' ? (
@@ -153,14 +150,14 @@ export function ThreadChatInput({
                     itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
-                  <div className="pointer-events-none absolute -top-2 -right-2 z-10 flex items-center gap-1 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                  <div className="pointer-events-none absolute right-0 bottom-full z-10 mb-0.5 flex items-center gap-1 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                     {turn.status === 'pending' &&
                     props.isStreaming &&
                     !stopping ? (
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="bg-hover text-fg-muted hover:text-fg-default focus-visible:ring-info enabled:hover:bg-edge-default h-6 rounded-full px-2 text-xs focus-visible:ring-1"
+                        className="bg-hover text-fg-muted hover:text-fg-default focus-visible:ring-info enabled:hover:bg-edge-default h-5 rounded-full px-2 text-xs focus-visible:ring-1"
                         title={t('chat.steerQueuedTurn')}
                         onClick={() => {
                           promoteQueuedTurnToSteer(threadId, turn.id);
@@ -176,7 +173,7 @@ export function ThreadChatInput({
                       size="sm"
                       iconOnly
                       shape="pill"
-                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
+                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default size-5 focus-visible:ring-1"
                       title={t('chat.removeFromQueue')}
                       disabled={turn.status !== 'pending'}
                       onClick={() => {
