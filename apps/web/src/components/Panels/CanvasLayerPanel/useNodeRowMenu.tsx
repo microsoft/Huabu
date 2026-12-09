@@ -84,7 +84,7 @@ export function useNodeRowMenu(
     <DropdownMenu
       floating
       aria-label={options.label}
-      placement="bottom-end"
+      placement="bottom-start"
       open={open}
       onOpenChange={(next) => (next ? openMenu() : setOpen(false))}
       triggerWrapperClassName="flex shrink-0"
