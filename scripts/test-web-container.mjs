@@ -167,11 +167,24 @@ try {
     // The connection token is stored when it is first handed out, so ask for a
     // connection command: that is what a replacement has to keep working.
     const publicOrigin = `http://${publicHost}`;
-    const command = await post(
-      `${origin}/api/acp/connection-command`,
-      { ...headers, origin: publicOrigin },
-      { origin: publicOrigin, shell: 'posix', format: 'env-file' },
+    // A command needs a Workspace, and a fresh container has none chosen.
+    docker(['exec', name, 'mkdir', '-p', '/tmp/smoke-workspace']);
+    const owner = { ...headers, origin: publicOrigin };
+    const workspace = await post(`${origin}/api/workspaces`, owner, {
+      path: '/tmp/smoke-workspace',
+    });
+    assert.ok([200, 201].includes(workspace.status), workspace.body);
+    const activated = await post(
+      `${origin}/api/workspaces/${JSON.parse(workspace.body).workspaceId}/activate`,
+      owner,
+      {},
     );
+    assert.equal(activated.status, 200, activated.body);
+    const command = await post(`${origin}/api/acp/connection-command`, owner, {
+      origin: publicOrigin,
+      shell: 'posix',
+      format: 'env-file',
+    });
     assert.equal(command.status, 200, command.body);
     const token = /HUABU_CONNECTION_TOKEN=\S*?([0-9a-f]{64})/u.exec(
       JSON.parse(command.body).content ?? '',
