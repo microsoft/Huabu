@@ -25,7 +25,7 @@ import { AssistantDisclosure } from '../../AssistantDisclosure';
 import type { SpaceCommandsToolPart } from '@huabu/shared';
 
 export function SpaceCommandCard({ part }: ToolPart<SpaceCommandsToolPart>) {
-  const { i18n, t } = useTranslation();
+  const { t } = useTranslation();
   const toolResponse = part.data ?? null;
   const isExecuting = partIsExecuting(part);
   const isError = part.status === 'failed' || toolResponse?.status === 'error';
@@ -113,26 +113,12 @@ export function SpaceCommandCard({ part }: ToolPart<SpaceCommandsToolPart>) {
         'center-v': t('toolbar.align.middle'),
         bottom: t('toolbar.align.bottom'),
       };
-      const reorderDetails = i18n.language.startsWith('zh')
-        ? {
-            top: '移至最前',
-            bottom: '移至最后',
-            before: '移至另一节点之前',
-            after: '移至另一节点之后',
-          }
-        : i18n.language.startsWith('ru')
-          ? {
-              top: 'на передний план',
-              bottom: 'на задний план',
-              before: 'перед другим узлом',
-              after: 'после другого узла',
-            }
-          : {
-              top: 'to front',
-              bottom: 'to back',
-              before: 'before another node',
-              after: 'after another node',
-            };
+      const reorderDetails = {
+        top: t('messages.commandReorderDetail.top'),
+        bottom: t('messages.commandReorderDetail.bottom'),
+        before: t('messages.commandReorderDetail.before'),
+        after: t('messages.commandReorderDetail.after'),
+      };
       const detail =
         change.operation === 'aligned'
           ? alignDetails[(change.detail ?? '') as keyof typeof alignDetails]

@@ -1682,6 +1682,12 @@
     "commandOperationAligned": "Aligned nodes: {{count}} ({{detail}})",
     "commandOperationDistributed": "Spread nodes apart: {{count}}",
     "commandOperationReordered": "Reordered nodes: {{count}} ({{detail}})",
+    "commandReorderDetail": {
+      "top": "to front",
+      "bottom": "to back",
+      "before": "before another node",
+      "after": "after another node"
+    },
     "commandOperationEdgeStyle": "Updated connection styles: {{count}}",
     "failed": "Failed",
     "match_one": "{{count}} match",

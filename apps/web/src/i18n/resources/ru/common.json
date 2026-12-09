@@ -1789,6 +1789,12 @@
     "commandOperationAligned": "Выровнено узлов: {{count}} ({{detail}})",
     "commandOperationDistributed": "Распределено узлов: {{count}}",
     "commandOperationReordered": "Изменён порядок узлов: {{count}} ({{detail}})",
+    "commandReorderDetail": {
+      "top": "на передний план",
+      "bottom": "на задний план",
+      "before": "перед другим узлом",
+      "after": "после другого узла"
+    },
     "commandOperationEdgeStyle": "Обновлён стиль связей: {{count}}",
     "failed": "Ошибка",
     "match_one": "{{count}} совпадение",
