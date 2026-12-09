@@ -24,6 +24,7 @@ import {
 } from '@/store/conversationOwner';
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
+import { pressAnchor } from '@/utils/pointerAnchor';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
 import {
@@ -160,6 +161,8 @@ export function SelectionCommentAction({
         }
         const passage = selectionRect ?? liveSelectionRect();
         const rect = passage ?? event.currentTarget.getBoundingClientRect();
+        // The form opens where the pointer pressed Comment; a press from the
+        // keyboard has no point, so it keeps the selection.
         staged.current = false;
         // Taken now: focus moving into the form clears the page's selection.
         const selection = event.currentTarget.ownerDocument.getSelection();
@@ -170,7 +173,7 @@ export function SelectionCommentAction({
         setSnapshot({
           quote,
           position: { x: rect.left, y: rect.bottom },
-          rect: passage,
+          rect: pressAnchor(event, passage),
           range,
         });
         onEditingChange(true);
