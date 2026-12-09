@@ -22,7 +22,7 @@ import {
 } from './public-origin.js';
 import { getDeploymentEnvironment } from '../../security/deployment-settings.js';
 
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 
 /** Hostnames always accepted, even when `HUABU_ALLOWED_HOSTS` is empty. */
 const BUILTIN_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'] as const;
@@ -77,7 +77,7 @@ export function resolveAllowedHostnames(
   ]);
 }
 
-export const hostGuardPlugin: FastifyPluginAsync = async (app) => {
+export function registerHostGuard(app: FastifyInstance): void {
   const allowed = resolveAllowedHostnames();
   app.addHook('onRequest', async (request, reply) => {
     // CORS preflight must always pass — the actual request is checked.
@@ -97,4 +97,4 @@ export const hostGuardPlugin: FastifyPluginAsync = async (app) => {
   app.log.info(
     `[security] Host allowlist active: [${[...allowed].join(', ')}]`,
   );
-};
+}

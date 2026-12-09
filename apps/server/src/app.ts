@@ -64,8 +64,8 @@ import canaryRedeployRoutes from './modules/security/canary-redeploy.route.js';
 import { createCorsOptions } from './modules/security/cors.js';
 import deploymentRoutes from './modules/security/deployment.route.js';
 import {
-  hostGuardPlugin,
-  originGuardPlugin,
+  registerHostGuard,
+  registerOriginGuard,
   resolveAllowedHostnames,
 } from './modules/security/index.js';
 import { resolveConfiguredPublicOrigin } from './modules/security/public-origin.js';
@@ -132,8 +132,8 @@ app.register(cors, createCorsOptions(allowedHostnames));
 // Registered before identity admission so misaddressed requests fail fast with
 // a clear 403 instead of an auth challenge. Order matters:
 //   hostGuard → originGuard → identity → workspace guard → Space access → routes.
-app.register(hostGuardPlugin);
-app.register(originGuardPlugin);
+registerHostGuard(app);
+registerOriginGuard(app);
 
 // Bound request admission independently from authentication. The limiter keys
 // the direct TCP peer and deliberately ignores forwarding headers; supported
