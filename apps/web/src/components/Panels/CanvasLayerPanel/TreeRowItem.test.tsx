@@ -145,7 +145,9 @@ describe('Layers row presentation', () => {
       (document.activeElement as HTMLElement).blur();
       startRename();
       const second = container.querySelector('input') as HTMLInputElement;
-      act(() => second.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+      act(() =>
+        second.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
+      );
       await settle();
       expect(document.activeElement).not.toBe(row);
     },
