@@ -344,16 +344,22 @@ function showKeychainNoticeSync(use: KeychainUse): void {
 
 function registerLocalAgent(origin: string): void {
   let secrets: DesktopSecureSecretStore | undefined;
-  const getSecrets = (): DesktopSecureSecretStore => {
-    if (!secrets) {
-      showKeychainNoticeSync('write');
-      secrets = new DesktopSecureSecretStore(
-        join(app.getPath('userData'), 'remote-agent'),
-        safeStorage,
-      );
-    }
-    return secrets;
-  };
+  const getSecrets = (): DesktopSecureSecretStore =>
+    (secrets ??= new DesktopSecureSecretStore(
+      join(app.getPath('userData'), 'remote-agent'),
+      {
+        // Explain the Keychain when it is about to be used, not when the vault
+        // is opened: an empty vault is opened (and read) without touching it.
+        encryptString: (value) => {
+          showKeychainNoticeSync('write');
+          return safeStorage.encryptString(value);
+        },
+        decryptString: (value) => {
+          showKeychainNoticeSync('read');
+          return safeStorage.decryptString(value);
+        },
+      },
+    ));
   const key = createHash('sha256').update(origin).digest('hex');
   const bundleDir = IS_DEV
     ? join(__dirname, '../../server/dist-bundle')

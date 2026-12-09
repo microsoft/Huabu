@@ -76,6 +76,31 @@ export function keepUnsentMessages(
   return result;
 }
 
+/**
+ * Ids of the undelivered attempts history names that a later message has
+ * replaced. The Agent never received them, so once something is sent after
+ * them they stop being shown. They stay in the cache and its pages, which keeps
+ * both in step with the turns the Server holds.
+ */
+export function supersededFailedStarts(
+  messages: readonly ChatMessage[],
+): Set<string> {
+  const ids = new Set<string>();
+  let later = false;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (
+      later &&
+      message?.role === 'user' &&
+      message.delivery === 'undelivered' &&
+      message.historyTurnId
+    )
+      ids.add(message.id);
+    later = true;
+  }
+  return ids;
+}
+
 export function historyMessageIds(
   pages: readonly ChatHistoryPage[],
   messages: readonly ChatMessage[],
