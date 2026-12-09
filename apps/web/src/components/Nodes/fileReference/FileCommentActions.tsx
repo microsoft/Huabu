@@ -20,7 +20,7 @@ import { useTrackAttention } from '@/hooks/useTrackAttention';
 import useCanvasStore from '@/store/canvasStore';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
 import { copyToClipboard } from '@/utils/io/clipboard';
-import { pressAnchor, releaseAnchor } from '@/utils/pointerAnchor';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { FileReadResult } from '@huabu/shared';
@@ -216,7 +216,7 @@ export function FileCommentActions({
               iconOnly
               title={t('messages.fragmentComment')}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => {
+              onClick={() => {
                 const next = readSelection();
                 if (!next) {
                   toast(t('messages.commentSelectionUnavailable'), {
@@ -225,16 +225,13 @@ export function FileCommentActions({
                   setSelection(null);
                   return;
                 }
-                // The form opens where the pointer pressed Comment; a press
-                // from the keyboard has no point, so it keeps the selection.
+                // The toolbar is hidden while the form is open; the form takes
+                // the place it had, anchored by the same rule.
                 setCapture({
                   ...next,
                   selection: {
                     ...next.selection,
-                    selectionRect: pressAnchor(
-                      event,
-                      next.selection.selectionRect,
-                    ),
+                    selectionRect: releaseAnchor(next.selection.selectionRect),
                   },
                 });
               }}
