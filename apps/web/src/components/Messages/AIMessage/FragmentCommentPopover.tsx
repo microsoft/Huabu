@@ -64,7 +64,7 @@ export function FragmentCommentPopover({
       placement="bottom-start"
       offset={{ x: 0, y: 8 }}
       onDismiss={onDismiss}
-      className="focus-within:border-info focus-within:ring-info-bg w-80 rounded-2xl p-3 transition-colors focus-within:ring-2"
+      className="w-80 rounded-2xl p-2"
       onOpenAutoFocus={() => inputRef.current?.focus({ preventScroll: true })}
     >
       <form
@@ -80,9 +80,10 @@ export function FragmentCommentPopover({
           <figcaption>{t('messages.fragmentQuotedPassage')}</figcaption>
           <blockquote>{selection.text.trim()}</blockquote>
         </figure>
-        {/* One surface: the panel is the input, with the destination and the
-            send control in the row below the field. */}
-        <div>
+        {/* A white panel with the input box laid on it, so the form reads as its
+            own layer over the content; the box holds the field and, in the row
+            below it, the destination and the send control. */}
+        <div className="border-edge-default bg-surface focus-within:border-info focus-within:ring-info-bg rounded-xl border p-3 transition-colors focus-within:ring-2">
           <TextArea
             ref={inputRef}
             rows={2}
