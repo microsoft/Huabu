@@ -92,19 +92,6 @@ export function pointAnchor(x: number, y: number): DOMRect {
 }
 
 /**
- * Where a form opens after a button press: at the pointer, or at `fallback`
- * for a press from the keyboard, which has no point.
- */
-export function pressAnchor(
-  event: { detail: number; clientX: number; clientY: number },
-  fallback: DOMRect | undefined,
-): DOMRect | undefined {
-  return event.detail > 0
-    ? pointAnchor(event.clientX, event.clientY)
-    : fallback;
-}
-
-/**
  * The reference to place chrome for `selection` by. When the mouse was
  * released on or beside the selection, chrome lines up with that point
  * horizontally; vertically it sits under the release point if that is on the
