@@ -841,6 +841,9 @@ describe('CanvasTopicsPanel', () => {
   describe('the row menu', () => {
     beforeEach(() => {
       useCanvasStore.setState({
+        // The Canvas is mounted, as in the plain Canvas layout.
+        rfInstance: {} as never,
+        canvasWrapper: document.createElement('div'),
         canvasId: 'space-1',
         nodes: [
           {
@@ -919,6 +922,113 @@ describe('CanvasTopicsPanel', () => {
       openMenu('b');
       act(() => item('Delete')?.click());
       expect(deleteNodes).toHaveBeenCalledWith(['b']);
+    });
+  });
+
+  it('offers no Locate or Move when the Canvas is not mounted', () => {
+    useCanvasStore.setState({
+      rfInstance: null,
+      canvasWrapper: null,
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'a',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Note a', content: '' },
+        },
+      ],
+      edges: [],
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+    act(() => {
+      container
+        ?.querySelector('[data-testid="topic-node-a"]')
+        ?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+    });
+    const names = Array.from(
+      document.querySelectorAll('[role="menuitem"]'),
+    ).map((el) => el.textContent);
+    expect(names).toContain('Delete');
+    expect(names).not.toContain('Locate on canvas');
+    expect(names).not.toContain('Move to another Space');
+  });
+
+  describe('filter and selection details', () => {
+    afterEach(() => {
+      act(() => useLayerFilterStore.getState().resetFilters());
+    });
+    const render = (nodes: Node[]) => {
+      useCanvasStore.setState({ canvasId: 'space-1', nodes, edges: [] });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    };
+
+    it('shows Sketch rows only when the filter asks for them', () => {
+      render([
+        {
+          id: 's1',
+          type: 'sketch',
+          position: { x: 0, y: 0 },
+          data: { label: 'A sketch' },
+        },
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 300 },
+          data: { label: 'A note', content: '' },
+        },
+      ]);
+      expect(container?.textContent).not.toContain('A sketch');
+      act(() => useLayerFilterStore.getState().toggleKey('sketch'));
+      expect(container?.textContent).toContain('A sketch');
+      expect(container?.textContent).not.toContain('A note');
+    });
+
+    it('highlights exactly the selected rows', () => {
+      render(
+        ['a', 'b'].map((id, index) => ({
+          id,
+          type: 'note',
+          position: { x: 0, y: index * 300 },
+          data: { label: `Note ${id}`, content: '' },
+        })),
+      );
+      const row = () =>
+        container?.querySelector('[data-testid="topic-node-a"]');
+      act(() => (row() as HTMLElement).click());
+      expect(row()?.getAttribute('aria-selected')).toBe('true');
+      act(() => {
+        row()?.dispatchEvent(
+          new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            metaKey: true,
+          }),
+        );
+      });
+      expect(row()?.getAttribute('aria-selected')).toBe('false');
+    });
+
+    it('drops the filter when another Space opens', () => {
+      render([
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'A note', content: '' },
+        },
+      ]);
+      act(() => useLayerFilterStore.getState().toggleKey('image'));
+      expect(useLayerFilterStore.getState().selectedKeys.size).toBe(1);
+      act(() => useCanvasStore.setState({ canvasId: 'space-2' }));
+      expect(useLayerFilterStore.getState().selectedKeys.size).toBe(0);
+      expect(useSearchStore.getState().nodeTypes).toEqual([]);
     });
   });
 });

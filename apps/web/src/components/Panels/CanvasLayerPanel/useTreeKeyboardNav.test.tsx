@@ -198,6 +198,13 @@ describe('useTreeKeyboardNav', () => {
     expect(tabStops()).toEqual(['f']);
   });
 
+  it('traces a vanished row to its section without a parent lookup', () => {
+    render();
+    key('f', 'ArrowDown'); // tab stop on a, a child of f
+    render({ rows: [row('x'), row('f', null, true, false)] });
+    expect(tabStops()).toEqual(['f']);
+  });
+
   it('prefers a selected row, then the first, when focus has no ancestor left', () => {
     render();
     key('f', 'ArrowDown');

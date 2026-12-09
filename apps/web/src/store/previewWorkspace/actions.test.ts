@@ -149,6 +149,19 @@ it('opens existing references read-only but rejects creation, stale Spaces and f
   ).toThrow();
   expect(usePreviewWorkspaceStore.getState().workspace).toBe(before);
 });
+it('drops a focus request still pending when a row opens the Note without taking focus', () => {
+  useCanvasStore.setState({
+    nodes: [{ id: 'notes', type: 'note', position: { x: 0, y: 0 }, data: {} }],
+  });
+  const store = () => usePreviewWorkspaceStore.getState();
+  // Opened explicitly while its editor is still initializing.
+  openPreviewNode('notes');
+  expect(store().nodeFocusRequest).not.toBeNull();
+  // A click on its row must not let the editor take focus afterwards.
+  openPreviewNode('notes', { preserveFocus: true });
+  expect(store().nodeFocusRequest).toBeNull();
+});
+
 it.each(['node', 'conversation'] as const)(
   'reuses an existing %s owner tab',
   (kind) => {

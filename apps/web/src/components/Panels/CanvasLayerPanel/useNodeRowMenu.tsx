@@ -59,7 +59,15 @@ export function useNodeRowMenu(
       .nodes.filter((n) => n.selected)
       .map((n) => n.id);
 
-  const run = (action: () => void) => () => {
+  // Locate and Move need the Canvas, which Studio and fullscreen Preview unmount.
+  const canvasMounted = useCanvasStore((state) =>
+    Boolean(state.rfInstance && state.canvasWrapper),
+  );
+
+  // The menu renders in a portal whose clicks still bubble to the row through
+  // React; the row must not take them as its own click.
+  const run = (action: () => void) => (event: React.MouseEvent) => {
+    event.stopPropagation();
     setOpen(false);
     action();
   };
@@ -106,9 +114,11 @@ export function useNodeRowMenu(
         >
           {t('layers.openAndKeep')}
         </DropdownMenuItem>
-        <DropdownMenuItem onClick={run(locate)}>
-          {t('layers.locateOnCanvas')}
-        </DropdownMenuItem>
+        {canvasMounted && (
+          <DropdownMenuItem onClick={run(locate)}>
+            {t('layers.locateOnCanvas')}
+          </DropdownMenuItem>
+        )}
         {options.canRename && (
           <DropdownMenuItem
             shortcut="F2"
@@ -118,7 +128,7 @@ export function useNodeRowMenu(
           </DropdownMenuItem>
         )}
         <div role="separator" className={MENU_SEPARATOR_CLASS} />
-        {!isWorld && (
+        {!isWorld && canvasMounted && (
           <DropdownMenuItem
             onClick={run(() =>
               // Anchored on the row's button, which outlives the menu.

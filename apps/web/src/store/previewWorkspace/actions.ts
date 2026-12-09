@@ -238,7 +238,12 @@ export function openPreviewNode(
     !options?.preserveFocus
   ) {
     usePreviewWorkspaceStore.getState().requestNodeFocus(tabId);
-  } else if (tabId && options?.focusEditor === false) {
+  } else if (
+    tabId &&
+    (options?.focusEditor === false || options?.preserveFocus)
+  ) {
+    // Either way nothing may move focus later: drop a request still pending
+    // from an earlier open (an editor that was initializing).
     const preview = usePreviewWorkspaceStore.getState();
     const request = preview.nodeFocusRequest;
     if (request?.tabId === tabId) {

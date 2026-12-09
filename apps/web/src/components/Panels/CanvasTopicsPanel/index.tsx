@@ -306,21 +306,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     return { [latchedNode.nodeId]: latchedNode.status };
   }, [activePreviewNodeId, latchedNode]);
 
-  const unfilteredSnapshot = useMemo(() => {
-    if (!isContentMounted) {
-      return {
-        clusters: [] as TopicCluster[],
-        workingItems: [] as TopicWorkingItem[],
-        instructionClusters: [] as TopicCluster[],
-        idleStandaloneAgentIds: [] as string[],
-        standaloneAgentIds: [] as string[],
-        standaloneAgentsAttentionStatus: 'idle' as TopicAttentionStatus,
-        unclusteredNodeIds: [] as string[],
-      };
-    }
-    return computeTopicClusters(nodes, edges, { sortStatusOverrides });
-  }, [edges, isContentMounted, nodes, sortStatusOverrides]);
-
   // The chips and missing-file switch shared with Layers narrow the rows, not
   // the grouping: topics are computed over every node, then rows that do not
   // match drop out and so do the sections left empty.
@@ -333,6 +318,33 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     missingNodeCount,
     isFilterActive,
   } = useLayerFilterModel(nodes);
+  const unfilteredSnapshot = useMemo(() => {
+    if (!isContentMounted) {
+      return {
+        clusters: [] as TopicCluster[],
+        workingItems: [] as TopicWorkingItem[],
+        instructionClusters: [] as TopicCluster[],
+        idleStandaloneAgentIds: [] as string[],
+        standaloneAgentIds: [] as string[],
+        standaloneAgentsAttentionStatus: 'idle' as TopicAttentionStatus,
+        unclusteredNodeIds: [] as string[],
+      };
+    }
+    // Sketches are left out of the topics unless the filter asks for them, so
+    // the grouping the filter narrows stays the default one.
+    return computeTopicClusters(nodes, edges, {
+      sortStatusOverrides,
+      includeSketches: selectedKeys.has('sketch') || showMissingOnly,
+    });
+  }, [
+    edges,
+    isContentMounted,
+    nodes,
+    selectedKeys,
+    showMissingOnly,
+    sortStatusOverrides,
+  ]);
+
   const snapshot = useMemo(() => {
     if (!isFilterActive) return unfilteredSnapshot;
     const keep = (nodeId: string) => {
@@ -712,9 +724,9 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     (nodeId: string, depth: number, sectionId: string | null) => {
       const node = nodeById.get(nodeId);
       if (!node) return null;
-      const isSelected = Boolean(
-        node.selected || activePreviewNodeId === node.id,
-      );
+      // As in Layers, the selection alone decides, so what is highlighted is
+      // what Move and Delete act on.
+      const isSelected = Boolean(node.selected);
       return (
         <TopicNodeRow
           key={node.id}
@@ -733,7 +745,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     },
     [
       activateNode,
-      activePreviewNodeId,
       getNodeLabel,
       nodeById,
       onRowKeyDown,

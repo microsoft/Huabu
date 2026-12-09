@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type React from 'react';
 
@@ -52,6 +52,9 @@ export function useTreeKeyboardNav({
   onActivate,
   onSetCollapsed,
 }: UseTreeKeyboardNavOptions) {
+  // Every parent seen so far, so a row that has just disappeared can still be
+  // traced to the ancestor that stays.
+  const knownParents = useRef(new Map<string, string | null | undefined>());
   const [focusedId, setFocusedId] = useState<string | null>(
     () => navigationState?.focusedId ?? rows[0]?.id ?? null,
   );
@@ -63,6 +66,7 @@ export function useTreeKeyboardNav({
   // The focused row left the list (collapsed away, filtered out, deleted):
   // keep the tab stop on the nearest ancestor that is still visible.
   useEffect(() => {
+    for (const row of rows) knownParents.current.set(row.id, row.parentId);
     if (rows.length === 0) {
       setFocusedId(null);
       return;
@@ -70,8 +74,7 @@ export function useTreeKeyboardNav({
     const visible = new Set(rows.map((row) => row.id));
     if (focusedId && visible.has(focusedId)) return;
 
-    const parents = new Map(rows.map((row) => [row.id, row.parentId]));
-    const lookup = parentOf ?? ((id: string) => parents.get(id));
+    const lookup = parentOf ?? ((id: string) => knownParents.current.get(id));
     let nextId = focusedId;
     while (nextId && !visible.has(nextId)) nextId = lookup(nextId) ?? null;
     setFocusedId(

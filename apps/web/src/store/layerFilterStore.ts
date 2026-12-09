@@ -12,6 +12,7 @@ import { create } from 'zustand';
 
 import { isOfficeFilterKey } from '@/components/Panels/CanvasLayerPanel/layerFilterKey';
 
+import useCanvasStore from './canvasStore';
 import { useSearchStore } from './searchStore';
 
 import type { LayerFilterKey } from '@/components/Panels/CanvasLayerPanel/layerFilterKey';
@@ -54,3 +55,12 @@ export const useLayerFilterStore = create<LayerFilterState>((set, get) => ({
     mirrorToSearch(new Set());
   },
 }));
+
+// The chips offered are the types present in the current Space, so a filter
+// left over from another Space could hide everything with nothing to clear it.
+let lastCanvasId = useCanvasStore.getState().canvasId;
+useCanvasStore.subscribe((state) => {
+  if (state.canvasId === lastCanvasId) return;
+  lastCanvasId = state.canvasId;
+  useLayerFilterStore.getState().resetFilters();
+});
