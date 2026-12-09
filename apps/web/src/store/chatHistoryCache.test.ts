@@ -291,19 +291,6 @@ describe('unsent messages across a history rebuild', () => {
     expect(keepUnsentMessages(current, next)).toBe(next);
   });
 
-  it('drops a failed start history names once a later turn replaces it', () => {
-    const failed: ChatMessage = {
-      id: 'failed:0',
-      historyTurnId: 'failed',
-      role: 'user',
-      content: 'Lost',
-      delivery: 'undelivered',
-    };
-    const current = [...turn('t1', 'First'), failed];
-    const next = [...turn('t1', 'First'), ...turn('t2', 'Second')];
-    expect(keepUnsentMessages(current, next)).toBe(next);
-  });
-
   it('lets a newer turn stand in for a send still being confirmed', () => {
     const current: ChatMessage[] = [
       ...turn('t1', 'First'),

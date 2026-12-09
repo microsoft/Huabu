@@ -366,9 +366,11 @@ function sendRequest(
 
     function onExit() {
       cleanup();
-      reject(
-        new Error(`Agent exited during '${method}'${agent.describeExit()}`),
-      );
+      void agent
+        .describeExit()
+        .then((exit) =>
+          reject(new Error(`Agent exited during '${method}'${exit}`)),
+        );
     }
 
     agent.on('message', handler);
@@ -489,9 +491,11 @@ function sendRequestCollectingNotifications(
 
     function onExit() {
       cleanup();
-      reject(
-        new Error(`Agent exited during '${method}'${agent.describeExit()}`),
-      );
+      void agent
+        .describeExit()
+        .then((exit) =>
+          reject(new Error(`Agent exited during '${method}'${exit}`)),
+        );
     }
 
     agent.on('message', handler);
@@ -566,9 +570,11 @@ function sendRequestWithNotificationDrain(
 
     function onExit() {
       cleanup();
-      reject(
-        new Error(`Agent exited during '${method}'${agent.describeExit()}`),
-      );
+      void agent
+        .describeExit()
+        .then((exit) =>
+          reject(new Error(`Agent exited during '${method}'${exit}`)),
+        );
     }
 
     agent.on('message', handler);

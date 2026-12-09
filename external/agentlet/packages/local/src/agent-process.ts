@@ -16,6 +16,9 @@ export interface AgentProcessEvents {
   stderr: [line: string];
 }
 
+/** How long to wait for stderr to finish once the process has exited. */
+const STDERR_DRAIN_MS = 250;
+
 /** Lines of stderr kept to explain an unexpected exit. */
 const MAX_STDERR_LINES = 8;
 
@@ -26,6 +29,8 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
   private readonly recentStderr: string[] = [];
   private exitInfo: { code: number | null; signal: string | null } | null =
     null;
+  /** Settles once stderr has been read to its end, or at once with none. */
+  private stderrDrained: Promise<void> = Promise.resolve();
 
   get pid(): number | undefined {
     return this.process?.pid ?? this.processGroupId ?? undefined;
@@ -107,6 +112,9 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
     // Read stderr for diagnostics (not relayed)
     if (stderr) {
       const rl = createInterface({ input: stderr });
+      this.stderrDrained = new Promise<void>((resolve) =>
+        rl.once('close', resolve),
+      );
       rl.on('line', (line) => {
         this.recentStderr.push(line);
         if (this.recentStderr.length > MAX_STDERR_LINES)
@@ -131,8 +139,15 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
    * Empty while it has not exited. Lets callers explain an early exit instead
    * of reporting only that it happened.
    */
-  describeExit(): string {
+  async describeExit(): Promise<string> {
     if (!this.exitInfo) return '';
+    // The exit event can come before the last stderr is read, and a final line
+    // without a newline is only delivered when the stream ends. Wait for that,
+    // briefly: a descendant may still hold the pipe open.
+    await Promise.race([
+      this.stderrDrained,
+      new Promise<void>((resolve) => setTimeout(resolve, STDERR_DRAIN_MS)),
+    ]);
     const { code, signal } = this.exitInfo;
     const how = signal ? `signal ${signal}` : `code ${code}`;
     const tail = this.recentStderr.join('\n').trim();
