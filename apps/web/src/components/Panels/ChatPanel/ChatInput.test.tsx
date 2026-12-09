@@ -29,8 +29,10 @@ const chatState = {
 };
 
 const panelState: {
+  isStudio: boolean;
   focusChatInputRequest: { threadId: string; nonce: number } | null;
 } = {
+  isStudio: false,
   focusChatInputRequest: null,
 };
 
@@ -73,23 +75,41 @@ vi.mock('@/store/canvasStore', () => ({
   ),
 }));
 
-vi.mock('@/store/previewWorkspace/store', () => ({
-  usePreviewWorkspaceStore: {
-    getState: () => ({ openPreviewTarget: vi.fn() }),
-  },
-}));
+vi.mock('@/store/previewWorkspace/store', () => {
+  const previewWorkspaceMockState = {
+    isStudio: false,
+    openPreviewTarget: vi.fn(),
+  };
+  return {
+    usePreviewWorkspaceStore: Object.assign(
+      (selector: (state: typeof previewWorkspaceMockState) => unknown) =>
+        selector(previewWorkspaceMockState),
+      { getState: () => previewWorkspaceMockState },
+    ),
+  };
+});
 
 vi.mock('@/store/previewWorkspace/actions', () => ({
   openConversationThread: vi.fn(),
 }));
 
-vi.mock('@/store/workspaceStore', () => ({
-  useWorkspaceStore: {
-    getState: () => ({ workspaceId: null, spaceTitles: {} }),
-  },
-}));
+vi.mock('@/store/workspaceStore', () => {
+  const workspaceMockState = {
+    workspaceId: null as string | null,
+    spaceTitles: {} as Record<string, string>,
+    spaceSummaries: {} as Record<string, { updatedAt: number }>,
+  };
+  return {
+    useWorkspaceStore: Object.assign(
+      (selector: (state: typeof workspaceMockState) => unknown) =>
+        selector(workspaceMockState),
+      { getState: () => workspaceMockState },
+    ),
+  };
+});
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 

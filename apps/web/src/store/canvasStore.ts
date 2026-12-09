@@ -3218,6 +3218,51 @@ export interface AgentSourceSelection {
   lasso?: boolean;
 }
 
+export function buildAgentChatContextForNodes(
+  nodes: Node[],
+  selection: AgentSourceSelection,
+): AgentChatContext {
+  const included = new Set(selection.nodeIds);
+  const buildSelectedDetail = makeBuildSelectedDetail(nodes, selection);
+  const selectedNodes = nodes
+    .filter(
+      (node) =>
+        included.has(node.id) && !selection.excludeNodeIds?.includes(node.id),
+    )
+    .map(buildSelectedDetail);
+
+  const strokeSel = selection.strokeSelection;
+  const selectedIds = new Set<string>();
+  const collectSelectedIds = (values: WireSelectionNode[]): void => {
+    for (const value of values) {
+      if (value.referenceOnly) continue;
+      selectedIds.add(value.id);
+      if (value.children?.length) collectSelectedIds(value.children);
+    }
+  };
+  collectSelectedIds(selectedNodes);
+  for (const [nodeId, strokeIds] of Object.entries(strokeSel)) {
+    if (selection.excludeNodeIds?.includes(nodeId)) continue;
+    if (!strokeIds || strokeIds.length === 0) continue;
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node || node.type !== 'sketch') continue;
+    if (selectedIds.has(nodeId)) {
+      const existing = selectedNodes.find((n) => n.id === nodeId);
+      if (existing) existing.strokeIds = [...strokeIds];
+      continue;
+    }
+    const data = node.data as Record<string, unknown> | undefined;
+    selectedNodes.push({
+      id: nodeId,
+      type: 'sketch',
+      label: data?.label as string | undefined,
+      strokeIds: [...strokeIds],
+    });
+  }
+
+  return { selectedNodes };
+}
+
 function makeBuildSelectedDetail(
   allNodes: Node[],
   selection: AgentSourceSelection,
@@ -4383,54 +4428,7 @@ const useCanvasStore = create<RFState>()(
         strokeSelection:
           useGesturePreviewStore.getState().sketchStrokeSelection,
       };
-      const included = new Set(selection.nodeIds);
-      const buildSelectedDetail = makeBuildSelectedDetail(nodes, selection);
-      const selectedNodes = nodes
-        .filter(
-          (node) =>
-            included.has(node.id) &&
-            !selection.excludeNodeIds?.includes(node.id),
-        )
-        .map(buildSelectedDetail);
-
-      // Fold in any Stage-2 partial stroke selection as sketch wire
-      // nodes carrying `strokeIds`. Stroke selection lives outside
-      // ReactFlow node selection (gesturePreviewStore), so these nodes
-      // are normally NOT in the `n.selected` set — append them with
-      // their stroke subset so the server can auto-snapshot + address
-      // just those strokes and tell the agent it is a partial selection.
-      const strokeSel = selection.strokeSelection;
-      const selectedIds = new Set<string>();
-      const collectSelectedIds = (values: WireSelectionNode[]): void => {
-        for (const value of values) {
-          if (value.referenceOnly) continue;
-          selectedIds.add(value.id);
-          if (value.children?.length) collectSelectedIds(value.children);
-        }
-      };
-      collectSelectedIds(selectedNodes);
-      for (const [nodeId, strokeIds] of Object.entries(strokeSel)) {
-        if (selection.excludeNodeIds?.includes(nodeId)) continue;
-        if (!strokeIds || strokeIds.length === 0) continue;
-        const node = nodes.find((n) => n.id === nodeId);
-        if (!node || node.type !== 'sketch') continue;
-        if (selectedIds.has(nodeId)) {
-          // Rare mixed case: the sketch is also whole-node selected —
-          // attach the subset to its existing wire entry.
-          const existing = selectedNodes.find((n) => n.id === nodeId);
-          if (existing) existing.strokeIds = [...strokeIds];
-          continue;
-        }
-        const data = node.data as Record<string, unknown> | undefined;
-        selectedNodes.push({
-          id: nodeId,
-          type: 'sketch',
-          label: data?.label as string | undefined,
-          strokeIds: [...strokeIds],
-        });
-      }
-
-      return { selectedNodes };
+      return buildAgentChatContextForNodes(nodes, selection);
     },
 
     loadCanvas: async (canvasId, options) => {

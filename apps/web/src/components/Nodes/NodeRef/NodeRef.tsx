@@ -24,6 +24,8 @@ import type { CanvasNodeType, ChatAttachment } from '@huabu/shared';
 interface NodeRefProps {
   /** Existing canvas node ID to focus. */
   nodeId?: string;
+  /** Optional explicit Space canvas ID owning `nodeId`. */
+  canvasId?: string;
   /** Attachment to reference. */
   attachment?: ChatAttachment;
   fallbackLabel?: string;
@@ -59,6 +61,7 @@ const ATTACHMENT_TYPE_TO_NODE: Record<string, CanvasNodeType> = {
  */
 export function NodeRef({
   nodeId,
+  canvasId: explicitCanvasId,
   attachment,
   fallbackLabel,
   snapshotLabel,
@@ -66,20 +69,34 @@ export function NodeRef({
   strokeCount,
 }: NodeRefProps) {
   const { t } = useTranslation();
+  const primaryCanvasId = useCanvasStore((s) => s.canvasId);
   const primaryNodes = useCanvasStore((s) => s.nodes);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
   const rfInstance = useCanvasStore((s) => s.rfInstance);
   const isStudio = usePanelStore((s) => s.isStudio);
   const session = useOptionalChatSession();
   const previewCanvasId = usePreviewCanvasId();
-  const ownerCanvasId = session?.ownerCanvasId || previewCanvasId;
-  const isRemoteInCanvas = Boolean(
-    !isStudio && session && session.ownerCanvasId !== session.canvasId,
+  const ownerCanvasId =
+    explicitCanvasId ||
+    attachment?.originCanvasId ||
+    session?.ownerCanvasId ||
+    previewCanvasId;
+  const isCrossSpaceInCanvas = Boolean(
+    !isStudio &&
+      ownerCanvasId &&
+      primaryCanvasId &&
+      ownerCanvasId !== primaryCanvasId,
   );
-  const spaceNodes = useSpaceNodes(isStudio ? ownerCanvasId : null);
+  const spaceNodes = useSpaceNodes(
+    isStudio || isCrossSpaceInCanvas ? ownerCanvasId : null,
+  );
   const nodes =
-    isStudio && ownerCanvasId && spaceNodes.length > 0
-      ? spaceNodes
+    (isStudio || isCrossSpaceInCanvas) && ownerCanvasId
+      ? spaceNodes.length > 0
+        ? spaceNodes
+        : ownerCanvasId === primaryCanvasId
+          ? primaryNodes
+          : []
       : primaryNodes;
 
   // Resolve the effective node ID: explicit prop or attachment's originNodeId
@@ -124,15 +141,16 @@ export function NodeRef({
     : ((nodeData?.type ?? node?.type) as string) || 'note';
   const Icon = NODE_ICON[nodeType as CanvasNodeType] ?? NODE_ICON.note;
 
-  if (isRemoteInCanvas && session && resolvedNodeId) {
+  if (isCrossSpaceInCanvas && ownerCanvasId && resolvedNodeId) {
     return (
       <RemoteNodeRef
-        canvasId={session.ownerCanvasId}
+        canvasId={ownerCanvasId}
         nodeId={resolvedNodeId}
         label={
           snapshotLabel ??
           attachment?.label ??
           attachment?.filename ??
+          (nodeData?.label as string | undefined) ??
           fallbackLabel ??
           resolvedNodeId.slice(0, 8)
         }

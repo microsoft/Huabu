@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
+import { createQuestionNode } from '@/components/Nodes/question/questionCompose';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
@@ -23,6 +24,12 @@ import {
 } from '@/store/conversationOwner';
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import {
+  addSpaceNode,
+  useSpaceCanWrite,
+  useSpaceNodes,
+} from '@/store/spaceDocumentStore';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
 import {
@@ -32,7 +39,10 @@ import {
 } from './quotedCommentNotification';
 
 import type { QuotedCommentDestinationTarget } from './quotedCommentNotification';
-import type { InkAgentConversationOption } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
+import type {
+  InkAgentConversationOption,
+  InkAgentOtherSpaceConversationOption,
+} from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import type { AgentChoice } from '@/components/Panels/ChatPanel/agentMenu';
 import type { ChatSession } from '@/hooks/useChatSession';
 import type { AgentMode, QuotedComment } from '@huabu/shared';
@@ -166,7 +176,9 @@ function DocumentCommentEditor({
   const staged = useRef(false);
   const [newChoice, setNewChoice] = useState<AgentChoice | null>(null);
   const profiles = useAcpProfiles();
-  const nodes = useCanvasStore((state) => state.nodes);
+  const isStudio = usePanelStore((state) => state.isStudio);
+  const canWrite = useSpaceCanWrite(canvasId || null);
+  const nodes = useSpaceNodes(canvasId || null);
   const [error, setError] = useState(false);
   const conversations: InkAgentConversationOption[] = target.candidates.flatMap(
     (item) => {
@@ -198,13 +210,42 @@ function DocumentCommentEditor({
       ];
     },
   );
+  const otherSpaceConversations: InkAgentOtherSpaceConversationOption[] =
+    target.otherSpaceCandidates.map((item) => ({
+      canvasId: item.canvasId,
+      spaceTitle: item.spaceTitle?.trim() || t('canvasList.untitled'),
+      nodeId: item.nodeId,
+      title: item.title || t('messages.commentUntitledDestination'),
+      binding: item.agentBinding ?? { kind: 'internal' },
+      mode: item.agentMode ?? 'ask',
+      fallbackIcon: item.agentIcon,
+      disabledReason: item.available
+        ? undefined
+        : {
+            kind: 'unavailable' as const,
+            message: t('messages.commentDestinationUnavailable'),
+          },
+    }));
   const unavailable =
     !target.scopeValid || (!!target.destination && !target.available);
-  const selected = target.candidates.find(
-    (item) =>
-      item.nodeId === target.destination?.nodeId &&
-      item.threadId === target.destination.threadId,
+  const isCrossSpaceSelected = Boolean(
+    target.destination?.canvasId && target.destination.canvasId !== canvasId,
   );
+  const selected = !isCrossSpaceSelected
+    ? target.candidates.find(
+        (item) =>
+          item.nodeId === target.destination?.nodeId &&
+          item.threadId === target.destination.threadId,
+      )
+    : undefined;
+  const selectedOther = isCrossSpaceSelected
+    ? target.otherSpaceCandidates.find(
+        (item) =>
+          item.canvasId === target.destination?.canvasId &&
+          item.nodeId === target.destination.nodeId &&
+          item.threadId === target.destination.threadId,
+      )
+    : undefined;
   const issue = target.error || profiles.error;
 
   function rejectDestination() {
@@ -212,23 +253,39 @@ function DocumentCommentEditor({
     toast(t('messages.commentDestinationUnavailable'), { tone: 'warning' });
   }
 
+  function normalizeQuoteForDestination(
+    destinationCanvasId: string,
+  ): Omit<QuotedComment, 'comment'> {
+    if (
+      quote.source?.kind === 'file-reference' &&
+      !quote.source.canvasId &&
+      destinationCanvasId
+    ) {
+      return {
+        ...quote,
+        source: { ...quote.source, canvasId: destinationCanvasId },
+      };
+    }
+    return quote;
+  }
+
   function resolveSubmissionDestination(): {
     session: ChatSession;
     mode: AgentMode;
     destinationTarget: QuotedCommentDestinationTarget;
+    createdOwnerDestination?: { nodeId: string; threadId: string };
   } | null {
     const destination = target.destination;
     const agentChoice = newChoice;
-    const canvas = useCanvasStore.getState();
     const profileId =
       agentChoice?.binding.kind === 'external'
         ? agentChoice.binding.profileId
         : null;
     if (
       !target.isCurrent() ||
-      canvas.canvasId !== canvasId ||
       (!destination &&
-        (!agentChoice ||
+        (!canvasId ||
+          !agentChoice ||
           (profileId !== null &&
             (profiles.error ||
               !profiles.loaded ||
@@ -243,9 +300,16 @@ function DocumentCommentEditor({
       return null;
     }
     if (view) {
-      const { threadId } = view.conversationOwner;
+      const { threadId, canvasId: ownerCanvasId } = view.conversationOwner;
       const candidate = target.candidates.find(
         (item) =>
+          ownerCanvasId === canvasId &&
+          item.nodeId === view.conversationOwner.nodeId &&
+          item.threadId === threadId,
+      );
+      const otherCandidate = target.otherSpaceCandidates.find(
+        (item) =>
+          item.canvasId === ownerCanvasId &&
           item.nodeId === view.conversationOwner.nodeId &&
           item.threadId === threadId,
       );
@@ -255,25 +319,23 @@ function DocumentCommentEditor({
             target.candidates,
             t('messages.commentUntitledDestination'),
           )
-        : t('messages.commentUntitledDestination');
+        : otherCandidate?.title || t('messages.commentUntitledDestination');
       return {
         session: {
           threadId,
-          canvasId,
-          ownerCanvasId: view.conversationOwner.canvasId,
+          canvasId: canvasId || ownerCanvasId,
+          ownerCanvasId,
           conversationView: view,
         },
         mode: selectThreadLastAction(useChatStore.getState(), threadId),
         destinationTarget: { kind: 'agent', view, title },
       };
     }
-    if (!agentChoice) {
+    if (!agentChoice || !canvasId) {
       rejectDestination();
       return null;
     }
     const { binding, mode } = agentChoice;
-    const threadId = createConversation({ canvasId, ...agentChoice });
-    rememberConversationAgentBinding(binding);
     const title =
       binding.kind === 'external'
         ? (profiles.profiles.find((profile) => profile.id === binding.profileId)
@@ -281,6 +343,48 @@ function DocumentCommentEditor({
           binding.alias ??
           t('messages.commentUntitledDestination'))
         : t(mode === 'operate' ? 'chat.modeAgent' : 'chat.modeChat');
+
+    if (isStudio && canWrite) {
+      let addedId: string | undefined;
+      const created = createQuestionNode({
+        canvasId,
+        binding,
+        mode,
+        addNode: (input) => {
+          addedId = addSpaceNode(canvasId, input);
+        },
+      });
+      if (addedId) {
+        rememberConversationAgentBinding(binding);
+        openPreviewNode(created.nodeId, {
+          canvasId,
+          transient: false,
+          focusEditor: false,
+          userInitiated: true,
+        });
+        return {
+          session: {
+            threadId: created.threadId,
+            canvasId,
+            ownerCanvasId: canvasId,
+            conversationView: created.conversationView,
+          },
+          mode,
+          destinationTarget: {
+            kind: 'agent',
+            view: created.conversationView,
+            title,
+          },
+          createdOwnerDestination: {
+            nodeId: created.nodeId,
+            threadId: created.threadId,
+          },
+        };
+      }
+    }
+
+    const threadId = createConversation({ canvasId, ...agentChoice });
+    rememberConversationAgentBinding(binding);
     return {
       session: {
         threadId,
@@ -297,11 +401,12 @@ function DocumentCommentEditor({
     if (!comment.trim() || staged.current) return;
     const resolved = resolveSubmissionDestination();
     if (!resolved) return;
-    const { session, destinationTarget } = resolved;
+    const { session, destinationTarget, createdOwnerDestination } = resolved;
+    const normalizedQuote = normalizeQuoteForDestination(session.ownerCanvasId);
     useChatStore
       .getState()
-      .addQuotedComment(session.threadId, { ...quote, comment });
-    target.rememberStaged(session.threadId);
+      .addQuotedComment(session.threadId, { ...normalizedQuote, comment });
+    target.rememberStaged(session.threadId, createdOwnerDestination);
     staged.current = true;
     onDismiss();
     revealQuotedCommentDraft(destinationTarget);
@@ -311,14 +416,16 @@ function DocumentCommentEditor({
     if (!comment.trim() || staged.current) return;
     const resolved = resolveSubmissionDestination();
     if (!resolved) return;
-    const { session, mode, destinationTarget } = resolved;
-    target.rememberStaged(session.threadId);
+    const { session, mode, destinationTarget, createdOwnerDestination } =
+      resolved;
+    const normalizedQuote = normalizeQuoteForDestination(session.ownerCanvasId);
+    target.rememberStaged(session.threadId, createdOwnerDestination);
     staged.current = true;
     onDismiss();
     void sendQuotedCommentDirect({
       session,
       mode,
-      quotedComment: { ...quote, comment },
+      quotedComment: { ...normalizedQuote, comment },
       destination: destinationTarget,
     });
   }
@@ -354,6 +461,16 @@ function DocumentCommentEditor({
         profiles={profiles.profiles}
         conversations={conversations}
         selectedNodeId={selected?.nodeId}
+        otherSpaceConversations={otherSpaceConversations}
+        selectedOtherSpaceKey={
+          selectedOther
+            ? `${selectedOther.canvasId}:${selectedOther.nodeId}`
+            : undefined
+        }
+        hasOtherSpaces={target.hasOtherSpaces}
+        otherSpacesExpanded={target.otherSpacesExpanded}
+        otherSpacesLoading={target.otherSpacesLoading}
+        hideNewConversation={!canvasId}
         unresolved={
           target.loading || unavailable || (!target.destination && !newChoice)
         }
@@ -381,6 +498,22 @@ function DocumentCommentEditor({
           );
           if (item) {
             target.choose({ nodeId, threadId: item.threadId });
+            setNewChoice(null);
+            setError(false);
+          } else rejectDestination();
+        }}
+        onToggleOtherSpaces={target.toggleOtherSpaces}
+        onContinueOtherSpaceConversation={(otherCanvasId, nodeId) => {
+          const item = target.otherSpaceCandidates.find(
+            (entry) =>
+              entry.canvasId === otherCanvasId && entry.nodeId === nodeId,
+          );
+          if (item) {
+            target.choose({
+              canvasId: otherCanvasId,
+              nodeId,
+              threadId: item.threadId,
+            });
             setNewChoice(null);
             setError(false);
           } else rejectDestination();

@@ -188,7 +188,9 @@ export function FileCommentActions({
                 await copyToClipboard(next.selection.text);
               }}
               onCopied={clearSelection}
+              saveAsNoteDisabled={!canvasId}
               onSaveAsNote={() => {
+                if (!canvasId) return;
                 const next = readSelection();
                 if (!next) {
                   toast(t('messages.commentSelectionUnavailable'), {

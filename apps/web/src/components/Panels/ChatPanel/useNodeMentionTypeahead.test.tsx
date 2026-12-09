@@ -14,6 +14,9 @@ import {
   selectThreadPendingAttachments,
   useChatStore,
 } from '@/store/chatStore';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { NodeMentionMenu } from './NodeMentionMenu';
 import {
@@ -328,5 +331,103 @@ describe('node mention typeahead', () => {
     expect(input().value).toBe('@研究笔记 ');
     act(() => useChatStore.getState().removePendingAttachment('thread', 0));
     expect(input().value).toBe('@研究笔记 ');
+  });
+
+  it('keeps Other Spaces collapsed by default, excludes hidden Spaces, and attaches cross-Space snapshot with originCanvasId when expanded', () => {
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-test',
+      spaceTitles: {
+        canvas: 'Alpha Space',
+        'space-b': 'Beta Space',
+        'space-hidden': 'Hidden Space',
+      },
+      spaceSummaries: {
+        'space-b': { updatedAt: 200 },
+        'space-hidden': { updatedAt: 300 },
+      },
+    });
+    useHiddenSpacesStore.setState({
+      workspaceScope: 'ws-test',
+      hiddenCanvasIds: ['space-hidden'],
+      showHiddenSpaces: false,
+    });
+    useSpaceDocumentStore.setState({
+      documents: {
+        'space-b': {
+          canvasId: 'space-b',
+          title: 'Beta Space',
+          nodes: [
+            {
+              id: 'remote-note-1',
+              type: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Remote Spec', content: 'Cross-space spec body' },
+            },
+          ],
+          edges: [],
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: null,
+          isLoading: false,
+          notFound: false,
+        },
+        'space-hidden': {
+          canvasId: 'space-hidden',
+          title: 'Hidden Space',
+          nodes: [
+            {
+              id: 'hidden-note-1',
+              type: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Secret Note', content: 'Hidden body' },
+            },
+          ],
+          edges: [],
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: null,
+          isLoading: false,
+          notFound: false,
+        },
+      },
+    });
+
+    render();
+    type('@Remote');
+    // Before expanding Other Spaces, remote candidates are collapsed behind the toggle.
+    expect(container.querySelectorAll('[role="option"]')).toHaveLength(0);
+    const toggleBtn = Array.from(container.querySelectorAll('button')).find(
+      (btn) => btn.getAttribute('aria-expanded') === 'false',
+    );
+    expect(toggleBtn).toBeDefined();
+
+    act(() => toggleBtn?.click());
+    const options = container.querySelectorAll<HTMLButtonElement>(
+      '[role="option"]',
+    );
+    expect(options).toHaveLength(1);
+    expect(options[0].textContent).toContain('Remote Spec');
+    expect(options[0].textContent).toContain('Beta Space');
+    expect(container.textContent).not.toContain('Secret Note');
+
+    act(() => options[0].click());
+    expect(input().value).toBe('@Remote Spec ');
+    expect(
+      selectThreadPendingAttachments(useChatStore.getState(), 'thread'),
+    ).toEqual([
+      {
+        type: 'text',
+        source: 'selection',
+        originNodeId: 'remote-note-1',
+        originCanvasId: 'space-b',
+        label: 'Remote Spec (Beta Space)',
+        content: 'Cross-space spec body',
+      },
+    ]);
+
+    useSpaceDocumentStore.getState().resetAll();
+    useHiddenSpacesStore.setState({ hiddenCanvasIds: [] });
   });
 });

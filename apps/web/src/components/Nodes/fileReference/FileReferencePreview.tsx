@@ -28,6 +28,7 @@ import {
   usePreviewCanWrite,
 } from '@/components/Nodes/PreviewSpaceContext';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
+import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
   closePreviewFile,
@@ -118,6 +119,7 @@ export function FileReferencePreview({
   usePreviewScrollMemory(scrollContainerRef, isPdf ? undefined : scrollViewKey);
   const canvasId = usePreviewCanvasId();
   const canWrite = usePreviewCanWrite();
+  const isStudio = usePanelStore((s) => s.isStudio);
   const [view, setView] = useState<EditorView | null>(null);
   const [modeState, setModeState] = useState<{
     identity: string;
@@ -344,7 +346,7 @@ export function FileReferencePreview({
       data-search-unavailable={isSearchUnavailable ? '' : undefined}
       className="flex h-full min-h-0 flex-col"
     >
-      {canvasId && agentletId ? (
+      {(canvasId || isStudio) && agentletId ? (
         <div className="contents" data-search-exclude>
           <Suspense fallback={null}>
             <CommentActions

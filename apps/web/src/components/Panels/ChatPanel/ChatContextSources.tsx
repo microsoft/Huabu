@@ -18,6 +18,9 @@ import {
 } from '@/store/chatStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { usePanelStore } from '@/store/panelStore';
+import { useSpaceNodes } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { buildSpaceNodeChatAttachment } from '@/utils/io/crossSpaceAttachment';
 
 import type { ChatAttachment, WireSelectionNode } from '@huabu/shared';
 
@@ -50,7 +53,10 @@ function AttachmentSource({
     <>
       {attachment.type === 'image' && attachment.url ? (
         <img
-          src={resolveArtifactUrl(attachment.url, canvasId ?? undefined)}
+          src={resolveArtifactUrl(
+            attachment.url,
+            (attachment.originCanvasId ?? canvasId) ?? undefined,
+          )}
           alt={attachment.label ?? t('chat.attachedImageAlt')}
           className="h-4 w-4 shrink-0 rounded object-contain"
         />
@@ -85,7 +91,10 @@ function AttachmentSource({
               <div className="flex items-center gap-1">
                 <span>{t('chat.attachmentSource')}</span>
                 <span className="[&_[role=button]]:text-fg-inverse [&_[role=button]]:border-fg-inverse/30">
-                  <NodeRef nodeId={attachment.originNodeId} />
+                  <NodeRef
+                    nodeId={attachment.originNodeId}
+                    canvasId={attachment.originCanvasId}
+                  />
                 </span>
               </div>
             ) : null}
@@ -132,10 +141,12 @@ function AttachmentSource({
 
 export const ChatContextSources = memo(function ChatContextSources({
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   onCommit,
   onActionComplete,
 }: {
   adjacentNodeSourceId?: string;
+  adjacentNodeSourceCanvasId?: string;
   onCommit?: () => void;
   onActionComplete?: () => void;
 }) {
@@ -195,24 +206,54 @@ export const ChatContextSources = memo(function ChatContextSources({
     strokeSelection,
     anchorNodeId,
   ]);
-  const adjacentNode =
-    activeCanvasId === canvasId
+  const effectiveAdjacentCanvasId = adjacentNodeSourceCanvasId || canvasId;
+  const adjacentSpaceNodes = useSpaceNodes(
+    adjacentNodeSourceId ? effectiveAdjacentCanvasId : null,
+  );
+  const adjacentSpaceTitle = useWorkspaceStore((s) =>
+    effectiveAdjacentCanvasId ? s.spaceTitles[effectiveAdjacentCanvasId] : null,
+  );
+  const adjacentNode = useMemo(() => {
+    if (!adjacentNodeSourceId || !effectiveAdjacentCanvasId) return undefined;
+    if (adjacentSpaceNodes.length > 0) {
+      return adjacentSpaceNodes.find((node) => node.id === adjacentNodeSourceId);
+    }
+    return effectiveAdjacentCanvasId === activeCanvasId
       ? nodes.find((node) => node.id === adjacentNodeSourceId)
       : undefined;
-  const adjacentNodeLabel =
+  }, [
+    activeCanvasId,
+    adjacentNodeSourceId,
+    adjacentSpaceNodes,
+    effectiveAdjacentCanvasId,
+    nodes,
+  ]);
+  const isCrossSpaceAdjacent = Boolean(
+    effectiveAdjacentCanvasId &&
+      canvasId &&
+      effectiveAdjacentCanvasId !== canvasId,
+  );
+  const baseAdjacentLabel =
     typeof adjacentNode?.data.label === 'string' && adjacentNode.data.label
       ? adjacentNode.data.label
       : t('node.untitled');
+  const adjacentNodeLabel =
+    isCrossSpaceAdjacent && adjacentSpaceTitle?.trim()
+      ? `${baseAdjacentLabel} (${adjacentSpaceTitle.trim()})`
+      : baseAdjacentLabel;
   const showCandidate =
     adjacentNode &&
-    (excludeCanvasSelection ||
+    (isCrossSpaceAdjacent ||
+      excludeCanvasSelection ||
       !selectedNodes.some((node) => node.id === adjacentNode.id)) &&
-    !pendingAttachments.some(
-      (attachment) =>
+    !pendingAttachments.some((attachment) => {
+      const attCanvasId = attachment.originCanvasId || canvasId;
+      return (
         attachment.originNodeId === adjacentNode.id &&
-        !attachment.content &&
-        !attachment.url,
-    );
+        attCanvasId === effectiveAdjacentCanvasId &&
+        (isCrossSpaceAdjacent || (!attachment.content && !attachment.url))
+      );
+    });
   const hasAttachments = !!selectionAttachment || pendingAttachments.length > 0;
   const hasIncludedSources = hasAttachments || selectedNodes.length > 0;
   if (!hasIncludedSources && !showCandidate) return null;
@@ -264,12 +305,21 @@ export const ChatContextSources = memo(function ChatContextSources({
           tooltipWrapperClassName="max-w-40 min-w-0"
           className={candidateActionClassName}
           onClick={() => {
-            addPendingAttachment(threadId, {
-              type: 'text',
-              source: 'selection',
-              originNodeId: adjacentNode.id,
-              label: adjacentNodeLabel,
-            });
+            addPendingAttachment(
+              threadId,
+              isCrossSpaceAdjacent
+                ? buildSpaceNodeChatAttachment(
+                    adjacentNode,
+                    effectiveAdjacentCanvasId,
+                    canvasId,
+                  )
+                : {
+                    type: 'text',
+                    source: 'selection',
+                    originNodeId: adjacentNode.id,
+                    label: adjacentNodeLabel,
+                  },
+            );
             onCommit?.();
             onActionComplete?.();
           }}

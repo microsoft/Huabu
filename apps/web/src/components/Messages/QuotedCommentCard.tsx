@@ -109,6 +109,21 @@ function QuoteSourceButton({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const spaceTitle = useWorkspaceStore((s) => s.spaceTitles[source.canvasId]);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const isStudio = usePanelStore((s) => s.isStudio);
+  const baseLabel =
+    source.kind === 'pdf'
+      ? `PDF · ${source.pages.join(', ')}`
+      : source.kind === 'file-reference'
+        ? 'pages' in source
+          ? `${source.path} · PDF ${source.pages.join(', ')}`
+          : source.path
+        : 'Note';
+  const showSpaceBadge =
+    Boolean(spaceTitle?.trim()) &&
+    (isStudio || (Boolean(activeCanvasId) && source.canvasId !== activeCanvasId));
+
   return (
     <Button
       variant="ghost"
@@ -117,6 +132,7 @@ function QuoteSourceButton({
       className="text-fg-muted w-fit max-w-full px-0 text-xs"
       onClick={() => {
         const canvasId = useCanvasStore.getState().canvasId;
+        const studioActive = usePanelStore.getState().isStudio;
         if (source.kind === 'file-reference' && !source.nodeId) {
           // Captured from the file browser: the file lives on a device, not
           // in any Space, so it reopens here whichever Space it came from.
@@ -125,7 +141,7 @@ function QuoteSourceButton({
         }
         const nodeId = source.nodeId;
         if (!nodeId) return;
-        if (source.canvasId !== canvasId) {
+        if (!studioActive && source.canvasId !== canvasId) {
           const url = new URL(
             buildNodeDeepLink(window.location.origin, source.canvasId, nodeId),
           );
@@ -145,13 +161,7 @@ function QuoteSourceButton({
         });
       }}
     >
-      {source.kind === 'pdf'
-        ? `PDF · ${source.pages.join(', ')}`
-        : source.kind === 'file-reference'
-          ? 'pages' in source
-            ? `${source.path} · PDF ${source.pages.join(', ')}`
-            : source.path
-          : 'Note'}
+      {showSpaceBadge ? `${baseLabel} · ${spaceTitle!.trim()}` : baseLabel}
     </Button>
   );
 }

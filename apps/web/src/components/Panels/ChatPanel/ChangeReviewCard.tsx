@@ -23,7 +23,12 @@ import {
   useAcpThreadChangesStore,
   isChangeStale,
 } from '@/store/acpThreadChangesStore';
-import useCanvasStore from '@/store/canvasStore';
+import {
+  getSpaceSnapshot,
+  setSpaceNodesEdgesRaw,
+  useSpaceEdges,
+  useSpaceNodes,
+} from '@/store/spaceDocumentStore';
 
 import { Button } from '../../Common/Button';
 import { Tooltip } from '../../Common/Tooltip';
@@ -58,26 +63,35 @@ export function ChangeReviewCard({
   const revertAll = useAcpThreadChangesStore((s) => s.revertAll);
   // Subscribe to the live canvas so staleness recomputes (and rows
   // re-disable) the moment a target node / edge is added or removed.
-  const nodes = useCanvasStore((s) => s.nodes);
-  const edges = useCanvasStore((s) => s.edges);
+  const nodes = useSpaceNodes(canvasId);
+  const edges = useSpaceEdges(canvasId);
 
   const [collapsed, setCollapsed] = useState(true);
 
   // Press-and-hold preview: temporarily apply a record's inverse deltas
   // (the "before" state) without autosave; restore the snapshot on
   // release. Only one preview is active at a time.
-  const snapshotRef = useRef<{ nodes: Node[]; edges: Edge[] } | null>(null);
+  const snapshotRef = useRef<{
+    nodes: readonly Node[];
+    edges: readonly Edge[];
+  } | null>(null);
 
-  const startPreviewDeltas = useCallback((deltas: Delta[]) => {
-    if (snapshotRef.current) return;
-    const { nodes, edges } = useCanvasStore.getState();
-    snapshotRef.current = { nodes, edges };
-    const next = applyDeltas({ nodes, edges }, deltas);
-    useCanvasStore.getState()._setStateRaw({
-      nodes: next.nodes as Node[],
-      edges: next.edges as Edge[],
-    });
-  }, []);
+  const startPreviewDeltas = useCallback(
+    (deltas: Delta[]) => {
+      if (snapshotRef.current) return;
+      const { nodes: liveNodes, edges: liveEdges } = getSpaceSnapshot(canvasId);
+      snapshotRef.current = { nodes: liveNodes, edges: liveEdges };
+      const next = applyDeltas(
+        { nodes: [...liveNodes], edges: [...liveEdges] },
+        deltas,
+      );
+      setSpaceNodesEdgesRaw(canvasId, {
+        nodes: next.nodes as Node[],
+        edges: next.edges as Edge[],
+      });
+    },
+    [canvasId],
+  );
 
   const startPreview = useCallback(
     (record: CanvasChangeRecord) => startPreviewDeltas(record.revertDeltas),
@@ -88,10 +102,11 @@ export function ChangeReviewCard({
     const snap = snapshotRef.current;
     if (!snap) return;
     snapshotRef.current = null;
-    useCanvasStore
-      .getState()
-      ._setStateRaw({ nodes: snap.nodes, edges: snap.edges });
-  }, []);
+    setSpaceNodesEdgesRaw(canvasId, {
+      nodes: [...snap.nodes],
+      edges: [...snap.edges],
+    });
+  }, [canvasId]);
 
   if (records.length === 0) return null;
 
@@ -178,6 +193,7 @@ export function ChangeReviewCard({
               onPreviewEnd={endPreview}
               onKeep={() => void accept(canvasId, threadId, rec.id)}
               onRevert={() => void revert(canvasId, threadId, rec.id)}
+              canvasId={canvasId}
             />
           ))}
         </ul>
@@ -194,6 +210,7 @@ function ChangeRow({
   onPreviewEnd,
   onKeep,
   onRevert,
+  canvasId,
 }: {
   record: CanvasChangeRecord;
   stale: boolean;
@@ -202,6 +219,7 @@ function ChangeRow({
   onPreviewEnd: () => void;
   onKeep: () => void;
   onRevert: () => void;
+  canvasId: string;
 }) {
   const { t } = useTranslation();
   const isEdge = EDGE_KINDS.has(record.kind);
@@ -225,12 +243,14 @@ function ChangeRow({
             <span className="text-fg-muted">{record.label.split(':')[0]}:</span>
             <NodeRef
               nodeId={record.sourceNodeId}
+              canvasId={canvasId}
               snapshotLabel={record.sourceNodeLabel}
               fallbackLabel={record.sourceNodeLabel}
             />
             <span className="text-fg-subtle">→</span>
             <NodeRef
               nodeId={record.targetNodeId}
+              canvasId={canvasId}
               snapshotLabel={record.targetNodeLabel}
               fallbackLabel={record.targetNodeLabel}
             />
@@ -242,6 +262,7 @@ function ChangeRow({
             <span className="text-fg-muted">{record.label.split(':')[0]}:</span>
             <NodeRef
               nodeId={record.nodeId}
+              canvasId={canvasId}
               snapshotLabel={record.nodeLabel}
               fallbackLabel={record.nodeLabel}
             />

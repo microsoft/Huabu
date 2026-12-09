@@ -68,6 +68,7 @@ import {
   previewTargetKey,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { tryRenameSpaceNode } from '@/store/spaceDocumentStore';
 import { snapshotAgentIcon } from '@/utils/agentIcon';
 import { resolveConnectedDevice } from '@/utils/agentletDevice';
 
@@ -111,6 +112,8 @@ interface ChatPanelProps {
   previewTabId: string;
   /** Active node in the other Preview split group, if one is visible. */
   adjacentNodeSourceId?: string;
+  /** Space canvas ID owning `adjacentNodeSourceId`. */
+  adjacentNodeSourceCanvasId?: string;
   /** Reports a persistent thread mutation to the owning preview surface. */
   onCommit?: () => void;
   /** One-shot initial scroll request from Preview Workspace. */
@@ -140,6 +143,7 @@ export const ChatPanel = ({
   session,
   previewTabId,
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   onCommit,
   openPositionRequest,
   onOpenPositionHandled,
@@ -209,7 +213,6 @@ export const ChatPanel = ({
   // when replaying so the header reflects *which* question is open rather
   // than a generic "Question Replay". Empty while composing a brand-new
   // node (no content authored yet) — the title falls back accordingly.
-  const tryRename = useCanvasStore((s) => s.tryRename);
   const canRenameQuestion = ownerScopeReady;
   const titleKey = conversationTitleKey(ownerCanvasId, threadId);
   const titleValue = useConversationTitleStore(
@@ -745,7 +748,7 @@ export const ChatPanel = ({
     setSavingTitleIdentity(titleIdentity);
     const save =
       viewingQuestionNodeId && !remote
-        ? tryRename('node', viewingQuestionNodeId, next)
+        ? tryRenameSpaceNode(ownerCanvasId, viewingQuestionNodeId, next)
         : renameConversationTitle(
             ownerCanvasId,
             threadId,
@@ -784,7 +787,6 @@ export const ChatPanel = ({
     messages,
     t,
     onCommit,
-    tryRename,
     viewingQuestionNodeId,
     remote,
   ]);
@@ -1201,6 +1203,7 @@ export const ChatPanel = ({
               onCommit={onCommit}
               onStop={stopStream}
               adjacentNodeSourceId={adjacentNodeSourceId}
+              adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
               isStreaming={isLoading}
               mode={mode}
               connectedTop={!remote && hasThreadChanges}

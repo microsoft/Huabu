@@ -217,6 +217,7 @@ export function PdfPreviewCore({
   const { t } = useTranslation();
   const canvasId = usePreviewCanvasId();
   const canWrite = usePreviewCanWrite();
+  const isStudio = usePanelStore((s) => s.isStudio);
   const canCapture = !embedded && canWrite && hasSource && !externalFailed;
 
   const canUseBrowserViewer =
@@ -855,13 +856,14 @@ export function PdfPreviewCore({
   };
 
   const selectionCommentSource = useMemo(() => {
-    if (!pendingTextSelection || !canvasId || !buildCommentSource) return null;
+    if (!pendingTextSelection || (!canvasId && !isStudio) || !buildCommentSource)
+      return null;
     const pages = [...pendingTextSelection.rects.keys()]
       .sort((a, b) => a - b)
       .map((index) => index + 1);
     if (pages.length === 0) return null;
     return buildCommentSource(pages, canvasId);
-  }, [buildCommentSource, canvasId, pendingTextSelection]);
+  }, [buildCommentSource, canvasId, isStudio, pendingTextSelection]);
 
   const dismissSelection = useCallback(() => {
     setEditingComment(false);

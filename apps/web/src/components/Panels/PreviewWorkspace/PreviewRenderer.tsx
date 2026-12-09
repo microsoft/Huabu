@@ -21,6 +21,7 @@ import { FileReferencePreview } from '@/components/Nodes/fileReference/FileRefer
 import { PreviewSpaceProvider } from '@/components/Nodes/PreviewSpaceContext';
 import useCanvasStore from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
+import { usePanelStore } from '@/store/panelStore';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
 import { useSpaceIsLoading, useSpaceNode } from '@/store/spaceDocumentStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
@@ -54,13 +55,16 @@ function questionSession(
   node: Node,
   targetCanvasId: string,
   activeCanvasId: string,
+  isStudio: boolean,
 ): ChatSession | null {
   const conversationView = conversationViewForNode(node, targetCanvasId);
   if (!conversationView) return null;
 
   return {
     threadId: conversationView.conversationOwner.threadId,
-    canvasId: activeCanvasId,
+    canvasId: isStudio
+      ? conversationView.conversationOwner.canvasId
+      : activeCanvasId,
     ownerCanvasId: conversationView.conversationOwner.canvasId,
     conversationView,
   };
@@ -120,6 +124,7 @@ export function PreviewRenderer({
     [onChatConnectionChange, tabId, targetKey],
   );
   const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const isStudio = usePanelStore((s) => s.isStudio);
   const node = useSpaceNode(
     target.kind === 'node' ? target.canvasId : null,
     target.kind === 'node' ? target.nodeId : undefined,
@@ -133,10 +138,12 @@ export function PreviewRenderer({
   );
   const adjacentNodeSourceId =
     adjacentNode &&
-    adjacentNodeTarget?.canvasId === target.canvasId &&
     !conversationViewForNode(adjacentNode, adjacentNodeTarget?.canvasId ?? '')
       ? adjacentNode.id
       : undefined;
+  const adjacentNodeSourceCanvasId = adjacentNodeSourceId
+    ? adjacentNodeTarget?.canvasId
+    : undefined;
 
   const session = useMemo<ChatSession | null>(() => {
     if (target.kind === 'chat') {
@@ -147,8 +154,10 @@ export function PreviewRenderer({
         conversationView: null,
       };
     }
-    return node ? questionSession(node, target.canvasId, activeCanvasId) : null;
-  }, [activeCanvasId, target, node]);
+    return node
+      ? questionSession(node, target.canvasId, activeCanvasId, isStudio)
+      : null;
+  }, [activeCanvasId, isStudio, target, node]);
 
   if (target.kind === 'url') {
     return (
@@ -198,6 +207,8 @@ export function PreviewRenderer({
           previewTabId={tabId}
           isActive={isActive}
           activationId={activationId}
+          adjacentNodeSourceId={adjacentNodeSourceId}
+          adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
           onCommit={onCommit}
           hideDuplicateTitle
           titleEditorHost={titleEditorHost}
@@ -226,6 +237,7 @@ export function PreviewRenderer({
           isActive={isActive}
           activationId={activationId}
           adjacentNodeSourceId={adjacentNodeSourceId}
+          adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
           onCommit={onCommit}
           hideDuplicateTitle
           titleEditorHost={titleEditorHost}

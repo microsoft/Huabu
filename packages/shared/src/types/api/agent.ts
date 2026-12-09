@@ -145,6 +145,12 @@ export const chatAttachmentSchema = z.object({
   type: z.enum(['image', 'pdf', 'text', 'file', 'web']),
   source: z.enum(['upload', 'excerpt', 'selection']),
   /**
+   * Source Space canvas ID when an attachment originates from a canvas node
+   * (especially across Spaces where `originCanvasId` differs from the
+   * conversation's owning `canvasId`).
+   */
+  originCanvasId: z.string().optional(),
+  /**
    * Single source node — used for 1:1 attachments (PDF excerpt, text
    * selection, image node send-to-chat). The chat UI renders a
    * clickable badge linking back to this node.

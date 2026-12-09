@@ -91,6 +91,8 @@ export interface ChatInputProps {
   sessionUsage?: SessionUsageProps;
   /** Active node shown in the other Preview split group. */
   adjacentNodeSourceId?: string;
+  /** Space canvas ID owning `adjacentNodeSourceId`. */
+  adjacentNodeSourceCanvasId?: string;
   disabled?: boolean;
   submitDisabled?: boolean;
   placeholder?: string;
@@ -118,6 +120,7 @@ export const ChatInput = ({
   agentSelectorSlot,
   sessionUsage,
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   disabled = false,
   submitDisabled = false,
   placeholder,
@@ -143,9 +146,7 @@ export const ChatInput = ({
     conversationView,
   } = useChatSession();
   const anchorNodeId = conversationView?.conversationOwner.nodeId;
-  const canDropSceneNodes = Boolean(
-    !disabled && canvasId && canvasId === presentationCanvasId,
-  );
+  const canDropSceneNodes = Boolean(!disabled && canvasId);
   const quotedComments = useChatStore((state) =>
     selectThreadQuotedComments(state, threadId),
   );
@@ -310,15 +311,11 @@ export const ChatInput = ({
       setIsDragOver(false);
       const nodePayload = readChatNodesDragData(e.dataTransfer);
       if (nodePayload) {
-        if (
-          !canDropSceneNodes ||
-          !canvasId ||
-          nodePayload.canvasId !== canvasId
-        )
-          return;
+        if (!canDropSceneNodes || !canvasId) return;
         const attached = attachNodesToChatThread({
           threadId,
           canvasId,
+          sourceCanvasId: nodePayload.canvasId,
           nodeIds: nodePayload.nodeIds,
           anchorNodeId,
           onCommit,
@@ -451,6 +448,7 @@ export const ChatInput = ({
           {mention.open ? <NodeMentionMenu mention={mention} /> : null}
           <ChatContextSources
             adjacentNodeSourceId={adjacentNodeSourceId}
+            adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}
             onActionComplete={focusComposer}
           />

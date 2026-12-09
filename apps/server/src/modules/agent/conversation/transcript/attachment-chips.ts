@@ -39,6 +39,7 @@ function projectAttachment(a: ChatAttachment): Partial<ChatAttachment> {
   return {
     type: a.type,
     source: a.source,
+    ...(a.originCanvasId ? { originCanvasId: a.originCanvasId } : {}),
     ...(a.originNodeId ? { originNodeId: a.originNodeId } : {}),
     ...(a.originNodeIds && a.originNodeIds.length > 0
       ? { originNodeIds: a.originNodeIds }

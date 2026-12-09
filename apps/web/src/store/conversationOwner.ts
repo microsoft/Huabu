@@ -9,7 +9,10 @@ import { projectAgentNodeEditableData } from '@huabu/shared/canvas-engine';
 import { acknowledgeAgentNodeResult, postCanvasExecute } from '@/api/canvas';
 import { rememberConversationAgentBinding } from '@/store/acpProfilesStore';
 import useCanvasStore, { awaitQuestionCreation } from '@/store/canvasStore';
-import { awaitSpaceNodeCreation } from '@/store/spaceDocumentStore';
+import {
+  awaitSpaceNodeCreation,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import {
@@ -132,9 +135,17 @@ export async function validateConversationView(
     useRemoteConversationOwnerStore.getState().entries[
       conversationOwnerKey(owner.canvasId, owner.nodeId, owner.threadId)
     ];
+  const pooledDoc = useSpaceDocumentStore.getState().documents[owner.canvasId];
+  const hasLivePooledCanvas = Boolean(
+    active.canvasId !== owner.canvasId &&
+      pooledDoc &&
+      !pooledDoc.isLoading &&
+      !pooledDoc.notFound,
+  );
   if (
     observed?.error ||
     (active.canvasId !== owner.canvasId &&
+      !hasLivePooledCanvas &&
       !(options?.allowObserved && observed?.owner))
   ) {
     await refreshConversationOwner(
@@ -143,13 +154,16 @@ export async function validateConversationView(
       owner.threadId,
     );
   }
-  if (active.canvasId !== owner.canvasId) {
+  if (active.canvasId !== owner.canvasId && !hasLivePooledCanvas) {
     return;
   }
-  const node = active.nodes.find((candidate) => candidate.id === owner.nodeId);
+  const targetNodes =
+    active.canvasId === owner.canvasId ? active.nodes : (pooledDoc?.nodes ?? []);
+  const node = targetNodes.find((candidate) => candidate.id === owner.nodeId);
   // The server validates the owner again at admission, including offscreen Spaces.
   const hasLiveOwnerCanvas =
-    active.canvasId === owner.canvasId && !active.isLoading;
+    (active.canvasId === owner.canvasId && !active.isLoading) ||
+    hasLivePooledCanvas;
   if (
     hasLiveOwnerCanvas &&
     (node?.type !== 'question' || node.data.threadId !== owner.threadId)
@@ -166,20 +180,28 @@ export function resolveConversationOwnerSource(
   view: AgentConversationView | null,
 ): ConversationOwnerSource | undefined {
   if (!view) return undefined;
-  if (view.conversationOwner.canvasId !== activeCanvasId) {
-    const owner = view.conversationOwner;
-    const entry =
-      useRemoteConversationOwnerStore.getState().entries[
-        conversationOwnerKey(owner.canvasId, owner.nodeId, owner.threadId)
-      ];
-    return entry?.owner?.nodeId === owner.nodeId
-      ? entry.owner.source
-      : undefined;
+  const owner = view.conversationOwner;
+  if (owner.canvasId === activeCanvasId) {
+    return nodes.find(
+      (node) => node.id === owner.nodeId && node.type === 'question',
+    )?.data as ConversationOwnerSource | undefined;
   }
-  return nodes.find(
-    (node) =>
-      node.id === view.conversationOwner.nodeId && node.type === 'question',
-  )?.data as ConversationOwnerSource | undefined;
+  const pooledDoc = useSpaceDocumentStore.getState().documents[owner.canvasId];
+  if (pooledDoc && !pooledDoc.isLoading) {
+    const pooledNode = pooledDoc.nodes.find(
+      (node) => node.id === owner.nodeId && node.type === 'question',
+    );
+    if (pooledNode) {
+      return pooledNode.data as ConversationOwnerSource;
+    }
+  }
+  const entry =
+    useRemoteConversationOwnerStore.getState().entries[
+      conversationOwnerKey(owner.canvasId, owner.nodeId, owner.threadId)
+    ];
+  return entry?.owner?.nodeId === owner.nodeId
+    ? entry.owner.source
+    : undefined;
 }
 
 export function useConversationOwnerSource(view: AgentConversationView | null) {
@@ -190,11 +212,21 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
     if (!canvasId || !nodeId || !threadId) return;
     return subscribeConversationOwner(canvasId, nodeId, threadId);
   }, [canvasId, nodeId, threadId]);
-  const local = useCanvasStore((state) =>
+  const primaryLocal = useCanvasStore((state) =>
     view?.conversationOwner.canvasId === state.canvasId
-      ? resolveConversationOwnerSource(state.canvasId, state.nodes, view)
+      ? (state.nodes.find(
+          (node) => node.id === nodeId && node.type === 'question',
+        )?.data as ConversationOwnerSource | undefined)
       : undefined,
   );
+  const pooledLocal = useSpaceDocumentStore((state) => {
+    if (!canvasId || !nodeId) return undefined;
+    const doc = state.documents[canvasId];
+    if (!doc || doc.isLoading) return undefined;
+    return doc.nodes.find(
+      (node) => node.id === nodeId && node.type === 'question',
+    )?.data as ConversationOwnerSource | undefined;
+  });
   const remote = useRemoteConversationOwnerStore((state) => {
     if (!view) return undefined;
     const owner = view.conversationOwner;
@@ -206,9 +238,10 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
     return known?.nodeId === owner.nodeId ? known.source : undefined;
   });
   const activeCanvasId = useCanvasStore((state) => state.canvasId);
+  const local = canvasId === activeCanvasId ? primaryLocal : pooledLocal;
   return useMemo(() => {
-    if (canvasId !== activeCanvasId || !local) return remote;
-    if (!local || !remote) return local;
+    if (!local) return remote;
+    if (!remote) return local;
     // Keep local editable drafts; lifecycle comes from the same observation as remote views.
     return {
       ...local,
@@ -216,7 +249,7 @@ export function useConversationOwnerSource(view: AgentConversationView | null) {
       invocationToken: remote.invocationToken,
       viewed: remote.viewed,
     };
-  }, [canvasId, activeCanvasId, local, remote]);
+  }, [local, remote]);
 }
 
 async function applyConversationOwnerPatch(

@@ -24,10 +24,13 @@ import {
 import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
-import useCanvasStore, {
-  saveCanvasForSubmission,
-  type AgentSourceSelection,
-} from '@/store/canvasStore';
+import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
+import {
+  getSpaceAgentChatContext,
+  getSpaceSnapshot,
+  saveSpaceForSubmission,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import {
   selectThreadBinding,
   selectThreadIsLoading,
@@ -944,13 +947,21 @@ export function captureAgentTurnSources(
   if (!scope.includeCanvasSelection) {
     return { canvasId: scope.canvasId, canvasContext: { selectedNodes: [] } };
   }
-  if (canvas.canvasId !== scope.canvasId) {
+  const isStudio = usePanelStore.getState().isStudio;
+  const pooledDoc = useSpaceDocumentStore.getState().documents[scope.canvasId];
+  const isPooledSpace = Boolean(
+    canvas.canvasId !== scope.canvasId &&
+      (isStudio || (pooledDoc && !pooledDoc.notFound)),
+  );
+  if (canvas.canvasId !== scope.canvasId && !isPooledSpace) {
     throw new ConversationIntegrityError('Source Canvas is no longer active');
   }
-  const isStudio = usePanelStore.getState().isStudio;
+  if (isPooledSpace && getSpaceSnapshot(scope.canvasId).notFound) {
+    throw new ConversationIntegrityError('Source Canvas is no longer active');
+  }
   const captured =
     selection ??
-    (isStudio
+    (isStudio || isPooledSpace
       ? { nodeIds: [], strokeSelection: {} }
       : {
           nodeIds: canvas.nodes
@@ -961,7 +972,7 @@ export function captureAgentTurnSources(
         });
   return {
     canvasId: scope.canvasId,
-    canvasContext: canvas.getAgentChatContext({
+    canvasContext: getSpaceAgentChatContext(scope.canvasId, {
       ...captured,
       excludeNodeIds: [
         ...(captured.excludeNodeIds ?? []),
@@ -1318,7 +1329,7 @@ async function executePreparedAgentTurn(
       if (callbacks.canDispatch?.() === false) return;
       if (requestScope.includeCanvasSelection && requestScope.canvasId) {
         await waitForPreparation(
-          saveCanvasForSubmission(requestScope.canvasId),
+          saveSpaceForSubmission(requestScope.canvasId),
           streamClaim.signal,
         );
       }

@@ -8,6 +8,7 @@ import { create } from 'zustand';
 
 import {
   stripLegacyPortalTopology,
+  type AgentChatContext,
   type CanvasAccess,
   type CanvasCommand,
   type CanvasContentPosition,
@@ -42,7 +43,10 @@ import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { useAcpThreadChangesStore } from './acpThreadChangesStore';
 import * as canvasStoreModule from './canvasStore';
-import useCanvasStore, { type NodeMetadataPatch } from './canvasStore';
+import useCanvasStore, {
+  type AgentSourceSelection,
+  type NodeMetadataPatch,
+} from './canvasStore';
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
 import { MD_BACKED_NODE_TYPES } from './canvasStore/save/nodeContentFields';
@@ -438,6 +442,7 @@ function connectPooledSync(canvasId: string): void {
           event.data.threadId,
           event.data.changes as CanvasChangeRecord[],
           [],
+          canvasId,
         );
     }
   });
@@ -1170,17 +1175,22 @@ export function addSpaceNode(
   input: AddNodeInput,
 ): string | undefined {
   if (!canvasId) return undefined;
-  const id = input.id ?? `node-${crypto.randomUUID()}`;
   const primary = getPrimaryCanvasState();
   if (primary && (primary.canvasId === canvasId || !primary.canvasId)) {
     if (
       primary.canvasId === canvasId ||
       !useSpaceDocumentStore.getState().documents[canvasId]
     ) {
-      primary.addNode?.({ ...input, id });
-      return id;
+      const prevLen = primary.nodes?.length ?? 0;
+      primary.addNode?.(input);
+      if (input.id) return input.id;
+      const nextNodes = getPrimaryCanvasState()?.nodes ?? [];
+      return nextNodes.length > prevLen
+        ? nextNodes[nextNodes.length - 1]?.id
+        : `node-${crypto.randomUUID()}`;
     }
   }
+  const id = input.id ?? `node-${crypto.randomUUID()}`;
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return undefined;
   const uiState: UiResolverState = {
@@ -1257,6 +1267,74 @@ export async function drainPooledSpaceSaves(): Promise<void> {
   await Promise.all(flushes);
 }
 
+export async function saveSpaceForSubmission(canvasId: string): Promise<void> {
+  if (!canvasId) return;
+  const runtime = runtimes.get(canvasId);
+  if (!runtime || getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'saveCanvasForSubmission' in canvasStoreModule &&
+      typeof canvasStoreModule.saveCanvasForSubmission === 'function'
+    ) {
+      await canvasStoreModule.saveCanvasForSubmission(canvasId);
+    }
+    return;
+  }
+  try {
+    await Promise.all([runtime.queue.flushAll(), runtime.executeChain]);
+  } catch (error) {
+    if ('CanvasSubmissionSaveError' in canvasStoreModule) {
+      throw new canvasStoreModule.CanvasSubmissionSaveError(canvasId, error);
+    }
+    throw error;
+  }
+}
+
+export function setSpaceNodesEdgesRaw(
+  canvasId: string,
+  next: { nodes: Node[]; edges: Edge[] },
+): void {
+  if (!canvasId) return;
+  const primary = getPrimaryCanvasState();
+  if (
+    primary &&
+    (primary.canvasId === canvasId ||
+      (!primary.canvasId && !useSpaceDocumentStore.getState().documents[canvasId]))
+  ) {
+    primary._setStateRaw?.(next);
+    return;
+  }
+  setPooledDocument(canvasId, (prev) =>
+    prev
+      ? { ...prev, nodes: next.nodes, edges: next.edges }
+      : { ...defaultPooledDocument(canvasId), nodes: next.nodes, edges: next.edges },
+  );
+}
+
+export function getSpaceAgentChatContext(
+  canvasId: string,
+  selection: AgentSourceSelection,
+): AgentChatContext {
+  const primary = getPrimaryCanvasState();
+  if (
+    primary &&
+    (primary.canvasId === canvasId ||
+      (!primary.canvasId && !useSpaceDocumentStore.getState().documents[canvasId]))
+  ) {
+    return primary.getAgentChatContext(selection);
+  }
+  const snap = getSpaceSnapshot(canvasId);
+  if (
+    'buildAgentChatContextForNodes' in canvasStoreModule &&
+    typeof canvasStoreModule.buildAgentChatContextForNodes === 'function'
+  ) {
+    return canvasStoreModule.buildAgentChatContextForNodes(
+      [...snap.nodes],
+      selection,
+    );
+  }
+  return { selectedNodes: [] };
+}
+
 // Disconnect duplicate sync stream whenever a pooled Space becomes the primary
 // Canvas, after flushing any pending pooled content saves for that Space.
 if (
@@ -1276,12 +1354,14 @@ if (
   });
 }
 
-let previousWorkspaceId = useWorkspaceStore.getState().workspaceId;
-useWorkspaceStore.subscribe((state) => {
-  if (state.workspaceId === previousWorkspaceId) return;
-  previousWorkspaceId = state.workspaceId;
-  useSpaceDocumentStore.getState().resetAll();
-});
+let previousWorkspaceId = useWorkspaceStore.getState?.()?.workspaceId ?? null;
+if (typeof useWorkspaceStore.subscribe === 'function') {
+  useWorkspaceStore.subscribe((state) => {
+    if (state.workspaceId === previousWorkspaceId) return;
+    previousWorkspaceId = state.workspaceId;
+    useSpaceDocumentStore.getState().resetAll();
+  });
+}
 
 if (
   'registerExternalSaveDrain' in canvasStoreModule &&

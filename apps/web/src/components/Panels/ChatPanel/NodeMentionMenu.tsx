@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -8,6 +9,7 @@ import { Button } from '@/components/Common/Button';
 import {
   MENU_ITEM_CLASS,
   MENU_SECTION_LABEL_CLASS,
+  MENU_SEPARATOR_CLASS,
   MENU_SURFACE_CLASS,
 } from '@/components/Common/menuStyles';
 import { POPOVER_SURFACE_CLASS } from '@/components/Common/Popover';
@@ -81,13 +83,15 @@ export function NodeMentionMenu({
           style={{ height: mention.matches.length * ROW_HEIGHT }}
         >
           {indices.map((index) => {
-            const { node, label } = mention.matches[index];
+            const { node, label, canvasId: itemCanvasId, spaceTitle } =
+              mention.matches[index];
+            const isOtherSpace = index >= mention.localMatchCount;
             const Icon = getNodeIcon(node.type, node.data);
             const typeKey =
               node.type === 'office' ? 'office.generic' : node.type;
             return (
               <Button
-                key={node.id}
+                key={`${itemCanvasId}:${node.id}`}
                 id={`${mention.menuId}-${index}`}
                 variant="ghost"
                 role="option"
@@ -111,6 +115,14 @@ export function NodeMentionMenu({
               >
                 <Icon aria-hidden />
                 <span className="min-w-0 flex-1 truncate">{label}</span>
+                {isOtherSpace && spaceTitle ? (
+                  <span
+                    className="text-fg-subtle max-w-24 shrink-0 truncate text-xs"
+                    title={spaceTitle}
+                  >
+                    {spaceTitle}
+                  </span>
+                ) : null}
                 <span className="text-fg-muted shrink-0 text-xs">
                   {t(`layers.filterLabels.${typeKey}`, {
                     defaultValue: node.type ?? '',
@@ -125,6 +137,32 @@ export function NodeMentionMenu({
         <div role="status" className="text-fg-muted px-2 py-2 text-xs">
           {t('chat.noMatchingNodes')}
         </div>
+      ) : null}
+      {mention.hasOtherSpaces ? (
+        <>
+          <div role="separator" className={MENU_SEPARATOR_CLASS} />
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="node-mention-other-spaces-toggle"
+            aria-expanded={mention.otherSpacesExpanded}
+            className={`${MENU_ITEM_CLASS} text-fg-muted w-full justify-start text-xs`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => mention.toggleOtherSpaces()}
+          >
+            {mention.otherSpacesExpanded ? (
+              <ChevronDown size={14} aria-hidden />
+            ) : (
+              <ChevronRight size={14} aria-hidden />
+            )}
+            <span className="min-w-0 flex-1 truncate">
+              {t('topics.otherSpaces', 'Other Spaces')}
+              {mention.otherSpaceMatchCount > 0
+                ? ` (${mention.otherSpaceMatchCount})`
+                : ''}
+            </span>
+          </Button>
+        </>
       ) : null}
     </div>
   );
