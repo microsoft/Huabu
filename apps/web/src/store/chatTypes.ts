@@ -66,6 +66,8 @@ export type ChatMessage =
        * History has no turn for either, so a refresh keeps the message.
        */
       delivery?: 'confirming' | 'undelivered';
+      /** Why an `undelivered` message did not reach the Agent, when known. */
+      deliveryError?: string;
       content: string;
       quotedComments?: QuotedComment[];
       inputKind?: AgentRequest['inputKind'];

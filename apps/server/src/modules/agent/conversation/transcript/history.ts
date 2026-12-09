@@ -15,7 +15,7 @@
  * is unit-testable in isolation.
  */
 
-import { STEER_STOP_REASON } from '@agenetes/protocol';
+import { NOT_STARTED_STOP_REASON, STEER_STOP_REASON } from '@agenetes/protocol';
 
 import {
   commandFromRawInput,
@@ -320,6 +320,7 @@ export function buildHistoryFromTurns(
     const envelope = envelopeOf(turn);
     const viewEvent = interactiveViewEventFromSubmission(turn.request);
     let inkUserItem: Extract<ChatHistoryItem, { role: 'user' }> | null = null;
+    let turnUserItem: Extract<ChatHistoryItem, { role: 'user' }> | null = null;
 
     // 1. User item, straight from the structured envelope.
     if (envelope) {
@@ -374,6 +375,7 @@ export function buildHistoryFromTurns(
           ...(invokedSkills.length > 0 && { invokedSkills }),
         };
         messages.push(userItem);
+        turnUserItem = userItem;
         if (isCanvasIntent(envelope.user.inputKind)) inkUserItem = userItem;
       }
     } else if (viewEvent) {
@@ -507,6 +509,10 @@ export function buildHistoryFromTurns(
     } else if (stopReason === STEER_STOP_REASON) {
       // Interrupted so a steered message could go next: the message that
       // follows says why, so no notice is shown for it.
+    } else if (stopReason === NOT_STARTED_STOP_REASON && turnUserItem) {
+      // The Agent never received the message: say so on the message itself
+      // rather than as an answer the Agent gave.
+      turnUserItem.notDelivered = { reason: errorDetail ?? '' };
     } else if (errorDetail) {
       messages.push({ role: 'status', status: 'error', detail: errorDetail });
     }

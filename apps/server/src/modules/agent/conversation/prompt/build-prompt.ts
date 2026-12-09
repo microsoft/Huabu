@@ -26,7 +26,7 @@
  * call it and differ only by their {@link RenderProfile}.
  */
 
-import { STEER_STOP_REASON } from '@agenetes/protocol';
+import { NOT_STARTED_STOP_REASON, STEER_STOP_REASON } from '@agenetes/protocol';
 
 import { buildAttachmentParts } from './attachments.js';
 import { renderConversationTitleSection } from './conversation-title.js';
@@ -472,6 +472,8 @@ export async function rebuildContextMessages(
 ): Promise<PiMessage[]> {
   const out: PiMessage[] = [];
   for (const turn of turns) {
+    // The agent never received this turn, so it is not part of its context.
+    if (turn.meta?.stopReason === NOT_STARTED_STOP_REASON) continue;
     out.push(...(await rebuildTurnMessages(turn, opts)));
   }
   return out;

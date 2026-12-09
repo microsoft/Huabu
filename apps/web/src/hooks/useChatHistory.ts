@@ -156,6 +156,13 @@ function historyItemsToMessages(
         historyTurnActive,
         role: 'user',
         content: message.content || '',
+        // The Agent never received it: shown like a send that did not go out.
+        ...(message.notDelivered
+          ? {
+              delivery: 'undelivered' as const,
+              deliveryError: message.notDelivered.reason,
+            }
+          : {}),
         ...(message.quotedComments?.length
           ? { quotedComments: message.quotedComments }
           : {}),
@@ -191,12 +198,17 @@ function historyItemsToMessages(
 function historyTurnsToMessages(
   turns: AgentHistoryDisplayTurn[],
 ): ChatMessage[] {
-  return turns.flatMap((turn) =>
-    historyItemsToMessages(
-      turn.id,
-      turn.messages,
-      turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
-    ),
+  return turns.flatMap((turn, index) =>
+    // An attempt the Agent never received matters only until something is
+    // sent after it; a later turn replaces it.
+    index < turns.length - 1 &&
+    turn.messages.some((m) => m.role === 'user' && m.notDelivered)
+      ? []
+      : historyItemsToMessages(
+          turn.id,
+          turn.messages,
+          turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
+        ),
   );
 }
 

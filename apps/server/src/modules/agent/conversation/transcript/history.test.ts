@@ -992,6 +992,28 @@ describe('buildHistoryFromTurns', () => {
     });
   });
 
+  it('marks the message of a turn the agent never received instead of adding an error row', () => {
+    const out = build([
+      makeTurn(
+        'hello',
+        [
+          {
+            type: 'error',
+            data: { error: 'could not start' },
+          } as FoldedMessage,
+        ],
+        { stopReason: 'not_started' },
+      ),
+    ]);
+
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      role: 'user',
+      content: 'hello',
+      notDelivered: { reason: 'could not start' },
+    });
+  });
+
   it('appends a turn-level plan after the assistant parts', () => {
     const out = build([
       makeTurn('plan it', [
