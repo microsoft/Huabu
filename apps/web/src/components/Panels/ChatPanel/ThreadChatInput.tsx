@@ -152,7 +152,7 @@ export function ThreadChatInput({
                   <UserMessage {...turn.message} isFirst />
                   <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                     {/* One capsule: send it now, or take it out of the queue. */}
-                    <div className="bg-surface ring-fg-default/10 flex items-center gap-0.5 rounded-lg px-1.5 py-px ring-1">
+                    <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
                       {turn.status === 'pending' &&
                       props.isStreaming &&
                       !stopping ? (
