@@ -157,7 +157,7 @@ export function ThreadChatInput({
                       <Button
                         variant="outline"
                         size="sm"
-                        className="focus-visible:ring-info h-6 rounded-full px-2 text-xs shadow-sm focus-visible:ring-1"
+                        className="focus-visible:ring-info h-6 rounded-full px-2 text-xs focus-visible:ring-1"
                         title={t('chat.steerQueuedTurn')}
                         onClick={() => {
                           promoteQueuedTurnToSteer(threadId, turn.id);
@@ -173,7 +173,7 @@ export function ThreadChatInput({
                       size="sm"
                       iconOnly
                       shape="pill"
-                      className="focus-visible:ring-info shadow-sm focus-visible:ring-1"
+                      className="focus-visible:ring-info focus-visible:ring-1"
                       title={t('chat.removeFromQueue')}
                       disabled={turn.status !== 'pending'}
                       onClick={() => {
