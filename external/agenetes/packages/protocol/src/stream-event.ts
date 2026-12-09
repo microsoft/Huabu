@@ -17,7 +17,7 @@
 //   - `meta.data.mode` ('ask' | 'operate') — canvas interaction mode.
 //   - `tool_call.data.internalToolName` — client render-variant dispatch.
 //
-// "Protocol gives the blocks, the host composes." The 14 event TYPES are a
+// "Protocol gives the blocks, the host composes." The 15 event TYPES are a
 // closed protocol vocabulary; the host may only widen individual payloads
 // with optional fields, never add new event types out-of-band.
 
@@ -146,6 +146,42 @@ export const sessionUsageUpdateEventDataSchema = z.object({
   receivedAt: z.number().int().nonnegative().optional(),
 });
 
+/**
+ * `user_steer` — the user sent a message into this turn while it was running
+ * and the agent accepted it in place (native steering, no new turn). Emitted
+ * by the host, positioned where the host recorded the injection: it is the
+ * position of the send, not of the agent's pickup, which the agent does not
+ * report.
+ */
+export const userSteerEventDataSchema = z.object({
+  content: z.string(),
+});
+
+/**
+ * The abort reason a host gives a turn's signal when it interrupts the turn so
+ * that a steered message can go next, rather than because the user stopped it.
+ */
+export const STEER_ABORT_REASON = 'steer';
+
+/** The `stopReason` such an interrupted turn ends with. */
+export const STEER_STOP_REASON = 'steered';
+
+/**
+ * The `stopReason` to report for a turn: a turn the host interrupted for a
+ * steer, and that really was cancelled, ends as `steered` instead of with the
+ * driver's own cancellation. Anything else keeps the driver's reason.
+ */
+export function steerStopReason(
+  signal: AbortSignal | undefined,
+  driverReason: string | undefined,
+): string | undefined {
+  return signal?.aborted &&
+    signal.reason === STEER_ABORT_REASON &&
+    (driverReason === 'cancelled' || driverReason === 'aborted')
+    ? STEER_STOP_REASON
+    : driverReason;
+}
+
 /** `done` — final assistant message + run-level metadata. */
 export const doneEventDataSchema = z.object({
   message: z.string(),
@@ -184,6 +220,7 @@ export const AGENT_STREAM_EVENTS = {
   SessionModeUpdate: 'session_mode_update',
   SessionInfoUpdate: 'session_info_update',
   SessionUsageUpdate: 'session_usage_update',
+  UserSteer: 'user_steer',
   Done: 'done',
   Error: 'error',
   End: 'end',
@@ -191,7 +228,7 @@ export const AGENT_STREAM_EVENTS = {
 
 /**
  * The driver-agnostic `AgentStreamEvent` wire union — every SSE frame a
- * running agent emits, discriminated on `type`. The 14 event types are a
+ * running agent emits, discriminated on `type`. The 15 event types are a
  * closed protocol vocabulary; hosts widen individual payloads via the
  * exported per-event data schemas, never add types out-of-band.
  */
@@ -228,6 +265,7 @@ export const agentStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('session_usage_update'),
     data: sessionUsageUpdateEventDataSchema,
   }),
+  z.object({ type: z.literal('user_steer'), data: userSteerEventDataSchema }),
   z.object({ type: z.literal('done'), data: doneEventDataSchema }),
   z.object({ type: z.literal('error'), data: errorEventDataSchema }),
   z.object({ type: z.literal('end'), data: endEventDataSchema }),

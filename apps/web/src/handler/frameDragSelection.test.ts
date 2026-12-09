@@ -58,18 +58,14 @@ describe('movement-only Frame selection', () => {
     expect(roots(nodes, ['a', 'b', 'outside'])).toEqual(['f', 'outside']);
   });
 
-  it.each([{ locked: true }, { draggable: false }])(
-    'does not infer an immovable Frame: %j',
-    (restriction) => {
-      const f = frame('f');
-      if ('locked' in restriction) f.data.locked = restriction.locked;
-      if ('draggable' in restriction) f.draggable = restriction.draggable;
-      expect(roots([f, child('a', 'f'), child('b', 'f')], ['a', 'b'])).toEqual([
-        'a',
-        'b',
-      ]);
-    },
-  );
+  it('does not infer an immovable Frame', () => {
+    const f = frame('f');
+    f.draggable = false;
+    expect(roots([f, child('a', 'f'), child('b', 'f')], ['a', 'b'])).toEqual([
+      'a',
+      'b',
+    ]);
+  });
 
   it('requires unselected hidden nodes and Sketch nodes to be covered too', () => {
     const nodes = [

@@ -149,6 +149,19 @@ it('opens existing references read-only but rejects creation, stale Spaces and f
   ).toThrow();
   expect(usePreviewWorkspaceStore.getState().workspace).toBe(before);
 });
+it('drops a focus request still pending when a row opens the Note without taking focus', () => {
+  useCanvasStore.setState({
+    nodes: [{ id: 'notes', type: 'note', position: { x: 0, y: 0 }, data: {} }],
+  });
+  const store = () => usePreviewWorkspaceStore.getState();
+  // Opened explicitly while its editor is still initializing.
+  openPreviewNode('notes');
+  expect(store().nodeFocusRequest).not.toBeNull();
+  // A click on its row must not let the editor take focus afterwards.
+  openPreviewNode('notes', { preserveFocus: true });
+  expect(store().nodeFocusRequest).toBeNull();
+});
+
 it.each(['node', 'conversation'] as const)(
   'reuses an existing %s owner tab',
   (kind) => {
@@ -244,6 +257,22 @@ it('reuses PDF notes for search without retaining an editor-focus request', () =
   expect(
     Object.values(usePreviewWorkspaceStore.getState().workspace.tabs),
   ).toHaveLength(1);
+});
+
+it('requests editor focus for a Note unless the opener keeps focus where it is', () => {
+  useCanvasStore.setState({
+    nodes: [{ id: 'notes', type: 'note', position: { x: 0, y: 0 }, data: {} }],
+  });
+  const store = () => usePreviewWorkspaceStore.getState();
+
+  const tab = openPreviewNode('notes');
+  expect(store().nodeFocusRequest?.tabId).toBe(tab);
+
+  store().consumeNodeFocusRequest(tab, store().nodeFocusRequest!.nonce);
+  expect(store().nodeFocusRequest).toBeNull();
+  // A list row previews without taking focus, but Preview still owns find.
+  openPreviewNode('notes', { preserveFocus: true });
+  expect(store().nodeFocusRequest).toBeNull();
 });
 
 it.each(['node', 'conversation'] as const)(

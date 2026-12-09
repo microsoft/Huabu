@@ -9,6 +9,7 @@ import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
 import { TextArea } from '@/components/Common/TextArea';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
+import { useCommentSelectionHighlight } from '@/hooks/useCommentSelectionHighlight';
 import { formatShortcut } from '@/utils/platform';
 
 import type { MilkdownPreviewSelection } from '@/components/Milkdown/MilkdownPreview';
@@ -17,7 +18,13 @@ import type { ReactNode } from 'react';
 export type FragmentCommentSelection = Pick<
   MilkdownPreviewSelection,
   'text' | 'contextBefore' | 'contextAfter' | 'position' | 'selectionRect'
->;
+> & {
+  /**
+   * The page range the passage was selected as. It stays marked while the form
+   * is open, which the page's own selection does not.
+   */
+  domRange?: Range;
+};
 
 interface FragmentCommentPopoverProps {
   selection: FragmentCommentSelection;
@@ -40,6 +47,7 @@ export function FragmentCommentPopover({
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
+  useCommentSelectionHighlight(selection.domRange);
   const addLabel = t('messages.addCommentToInput');
   const submitTitle = onSend
     ? t('messages.addCommentToInputShortcutHint', {
@@ -49,33 +57,38 @@ export function FragmentCommentPopover({
 
   return (
     <Popover
+      // Every entry point opens the form 8px below the selection, flush with
+      // its left edge; without a measured selection the point stands in.
       position={selection.position}
-      offset={{ x: 4, y: 8 }}
+      referenceRect={selection.selectionRect}
+      placement="bottom-start"
+      offset={{ x: 0, y: 8 }}
       onDismiss={onDismiss}
-      className="w-80 rounded-lg p-3"
+      className="w-80 rounded-2xl p-2"
       onOpenAutoFocus={() => inputRef.current?.focus({ preventScroll: true })}
     >
       <form
-        className="flex flex-col gap-2"
+        className="flex flex-col"
         onSubmit={(event) => {
           event.preventDefault();
           if (comment.trim() && !addDisabled) onAdd(comment);
         }}
       >
-        <figure className="bg-hover/60 min-w-0 rounded-md px-2 py-1.5">
-          <figcaption className="sr-only">
-            {t('messages.fragmentQuotedPassage')}
-          </figcaption>
-          <blockquote className="border-edge-default text-fg-muted max-h-24 min-w-0 overflow-auto overscroll-contain border-l-2 pl-2 text-xs wrap-anywhere whitespace-pre-wrap">
-            {selection.text.trim()}
-          </blockquote>
+        {/* The passage is already marked where it was selected, so the form
+            does not repeat it; assistive technology still gets it. */}
+        <figure className="sr-only">
+          <figcaption>{t('messages.fragmentQuotedPassage')}</figcaption>
+          <blockquote>{selection.text.trim()}</blockquote>
         </figure>
-        {children}
-        <div className="relative">
+        {/* A white panel with the input box laid on it, so the form reads as its
+            own layer over the content; the box holds the field and, in the row
+            below it, the destination and the send control. */}
+        <div className="border-edge-default bg-surface focus-within:border-info focus-within:ring-info-bg rounded-xl border p-3 transition-colors focus-within:ring-2">
           <TextArea
             ref={inputRef}
             rows={2}
-            className="focus:border-info block max-h-[calc(6lh+0.875rem)] min-h-[calc(2lh+0.875rem)] w-full resize-none overflow-y-auto overscroll-contain pr-9 focus:ring-0"
+            size="md"
+            className="placeholder:text-fg-muted block max-h-[10lh] min-h-[2lh] w-full resize-none overflow-y-auto rounded-none border-0 bg-transparent p-0 focus:ring-0"
             aria-label={t('messages.fragmentComment')}
             placeholder={t('messages.fragmentCommentPlaceholder')}
             value={comment}
@@ -106,32 +119,37 @@ export function FragmentCommentPopover({
               event.currentTarget.form?.requestSubmit();
             }}
           />
-          <Button
-            size="sm"
-            variant="ghost"
-            shape="pill"
-            iconOnly
-            type="submit"
-            aria-label={addLabel}
-            title={submitTitle}
-            tooltipWrapperClassName="absolute right-1 bottom-1"
-            disabled={!comment.trim() || addDisabled}
-            onClick={(event) => {
-              if (
-                onSend &&
-                (event.ctrlKey || event.metaKey) &&
-                !event.altKey &&
-                !event.shiftKey
-              ) {
-                event.preventDefault();
-                if (comment.trim() && !addDisabled) {
-                  onSend(comment);
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg [&_button]:-ml-2.5">
+              {children}
+            </div>
+            <Button
+              variant="solid"
+              shape="pill"
+              iconOnly
+              size="md"
+              type="submit"
+              aria-label={addLabel}
+              title={submitTitle}
+              className="size-7 shrink-0 p-1"
+              disabled={!comment.trim() || addDisabled}
+              onClick={(event) => {
+                if (
+                  onSend &&
+                  (event.ctrlKey || event.metaKey) &&
+                  !event.altKey &&
+                  !event.shiftKey
+                ) {
+                  event.preventDefault();
+                  if (comment.trim() && !addDisabled) {
+                    onSend(comment);
+                  }
                 }
-              }
-            }}
-          >
-            <ArrowUp aria-hidden="true" />
-          </Button>
+              }}
+            >
+              <ArrowUp aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </form>
     </Popover>

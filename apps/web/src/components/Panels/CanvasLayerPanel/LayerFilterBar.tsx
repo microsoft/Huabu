@@ -34,7 +34,7 @@ interface LayerFilterBarProps {
    * default visibility policy, while Canvas search remains unrestricted.
    * Otherwise only nodes whose key is in this set survive the filter.
    */
-  selectedKeys: Set<LayerFilterKey>;
+  selectedKeys: ReadonlySet<LayerFilterKey>;
   onToggleKey: (key: LayerFilterKey) => void;
   /**
    * Whether the canvas currently contains at least one frame / group.
@@ -60,6 +60,11 @@ interface LayerFilterBarProps {
    * because they additionally feed `nodeTypes` to the search.
    */
   isSearchActive: boolean;
+  /**
+   * Tooltips of the collapse-all toggle for a tree whose groups are not
+   * Frames (the Topics sections); defaults to the Frame wording.
+   */
+  collapseAllTitles?: { collapse: string; expand: string };
 }
 
 /**
@@ -84,6 +89,7 @@ export const LayerFilterBar = ({
   hasAnyExpandedFrame,
   onToggleAllFrames,
   isSearchActive,
+  collapseAllTitles,
 }: LayerFilterBarProps) => {
   const { t } = useTranslation();
   const showChipRow = availableKeys.length >= 2;
@@ -115,8 +121,8 @@ export const LayerFilterBar = ({
   ).length;
   const CollapseAllIcon = hasAnyExpandedFrame ? ChevronsDownUp : ChevronsUpDown;
   const collapseAllTitle = hasAnyExpandedFrame
-    ? t('layers.collapseAllFrames')
-    : t('layers.expandAllFrames');
+    ? (collapseAllTitles?.collapse ?? t('layers.collapseAllFrames'))
+    : (collapseAllTitles?.expand ?? t('layers.expandAllFrames'));
 
   if (!showChipRow && !showCollapseAll) return null;
 
@@ -153,13 +159,13 @@ export const LayerFilterBar = ({
                     : t('layers.filterBy', { label })
                 }
                 className={clsx(
-                  'h-6 w-6 shrink-0 p-1!',
+                  'h-6 w-6 shrink-0 p-1! [&_svg]:h-3.5 [&_svg]:w-3.5',
                   isSelected ? 'bg-info-bg!' : 'text-fg-subtle',
                 )}
                 aria-pressed={isSelected}
                 data-layer-filter-key={key}
               >
-                <Icon size={14} className="h-3.5! w-3.5!" />
+                <Icon size={14} />
               </Button>
             );
           })}
@@ -174,7 +180,7 @@ export const LayerFilterBar = ({
                 size="sm"
                 tooltipWrapperClassName="flex"
                 className={clsx(
-                  'h-6 w-6 shrink-0 p-1!',
+                  'h-6 w-6 shrink-0 p-1! [&_svg]:h-3.5 [&_svg]:w-3.5',
                   activeOverflowCount > 0 ? 'bg-info-bg!' : 'text-fg-subtle',
                 )}
                 title={
@@ -185,7 +191,7 @@ export const LayerFilterBar = ({
                     : t('layers.moreFilters')
                 }
               >
-                <MoreHorizontal size={14} className="h-3.5! w-3.5!" />
+                <MoreHorizontal size={14} />
               </Button>
             }
           >
@@ -201,10 +207,7 @@ export const LayerFilterBar = ({
                   icon={
                     <Icon
                       size={14}
-                      className={clsx(
-                        'h-3.5! w-3.5!',
-                        isSelected ? 'text-info-fg' : 'text-fg-subtle',
-                      )}
+                      className={isSelected ? 'text-info-fg' : 'text-fg-subtle'}
                     />
                   }
                   trailing={
@@ -234,9 +237,9 @@ export const LayerFilterBar = ({
             size="sm"
             onClick={onToggleAllFrames}
             title={collapseAllTitle}
-            className="text-fg-subtle p-1!"
+            className="text-fg-subtle p-1! [&_svg]:h-3.5 [&_svg]:w-3.5"
           >
-            <CollapseAllIcon size={14} className="h-3.5! w-3.5!" />
+            <CollapseAllIcon size={14} />
           </Button>
         </div>
       )}

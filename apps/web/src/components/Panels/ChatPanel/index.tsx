@@ -35,6 +35,7 @@ import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadBinding,
+  selectThreadIsStopping,
   selectThreadHistoryLoaded,
   selectThreadHistoryPageState,
   selectThreadLastAction,
@@ -270,6 +271,9 @@ export const ChatPanel = ({
   // Agent stream hook — manages streaming and loading state
   const { isLoading, setIsLoading, startStream, retryStream, stopStream } =
     useAgentStream(session, previewTabId);
+  const stopping = useChatStore((state) =>
+    selectThreadIsStopping(state, threadId),
+  );
 
   // Chat history hook — loads history and handles reconnection
   const historyWindow = useChatHistory(
@@ -846,12 +850,18 @@ export const ChatPanel = ({
     [holdQueue, threadId, ownerCanvasId],
   );
   const handleSubmit = useCallback(
-    async (e: React.FormEvent, agentMode: AgentMode, draft: string) => {
+    async (
+      e: React.FormEvent,
+      agentMode: AgentMode,
+      draft: string,
+      steer?: boolean,
+    ) => {
       e.preventDefault();
       if (!ownerScopeReady) return;
       const options: AgentSubmitOptions = {
         notReady,
         settingsPending: builtinThreadSettings.saving,
+        ...(steer ? { steer: true } : {}),
       };
       // Strip leading `/<id>` tokens that match a known slash command
       // and forward them as `invokedSkills`. Skill invocation is gated
@@ -1164,6 +1174,7 @@ export const ChatPanel = ({
             activationId={activationId}
             threadId={threadId}
             isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+            stopping={stopping}
             isHistoryLoading={
               !ownerUnavailable && !isHistoryLoaded && !historyError
             }

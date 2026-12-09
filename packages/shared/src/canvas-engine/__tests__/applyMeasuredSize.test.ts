@@ -124,6 +124,38 @@ describe('APPLY_MEASURED_SIZE', () => {
     expect(writeResult.nodes).toBe(nodes);
   });
 
+  it('ignores a measurement taken before a Question was renamed', () => {
+    const question = (label: string) =>
+      text('q', {
+        type: 'question',
+        data: { type: 'question', label, content: 'The question asked' },
+      });
+    const stale = measuredSizeKey(question('A long first title that wraps'));
+    const { commandResults } = report(
+      [question('Short')],
+      [{ nodeId: 'q', width: 200, height: 135, measuredFor: stale }],
+    );
+    expect(commandResults[0]).toMatchObject({
+      applied: false,
+      reason: 'no-op',
+    });
+  });
+
+  it('keys a Text node by its content alone, and a Question by what it shows', () => {
+    const labelled = (type: string, label: string) =>
+      text('n', { type, data: { type, label, content: 'same' } });
+    expect(measuredSizeKey(labelled('text', 'one'))).toBe(
+      measuredSizeKey(labelled('text', 'two')),
+    );
+    expect(measuredSizeKey(labelled('question', 'one'))).not.toBe(
+      measuredSizeKey(labelled('question', 'two')),
+    );
+    // Surrounding whitespace is not shown.
+    expect(measuredSizeKey(labelled('question', 'one'))).toBe(
+      measuredSizeKey(labelled('question', ' one ')),
+    );
+  });
+
   it('ignores a measurement taken at another authored width', () => {
     const stale = measuredSizeKey(text('t'));
     const { commandResults } = report(

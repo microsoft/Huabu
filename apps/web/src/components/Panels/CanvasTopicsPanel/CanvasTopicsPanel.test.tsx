@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
+import { useLayerFilterStore } from '@/store/layerFilterStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { registerAppNavigate } from '@/utils/appNavigation';
 import { readChatNodesDragData } from '@/utils/io/chatNodeDrop';
@@ -61,6 +63,13 @@ describe('CanvasTopicsPanel', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
+    useCanvasStore.setState({
+      canvasAccess: null,
+      moveSelectionDialogOpen: false,
+      moveSelectionTargetIds: null,
+    });
+    useLayerFilterStore.getState().resetFilters();
+    useSearchStore.setState({ query: '', nodeTypes: [] });
     useWorkspaceStore.setState({
       workspaceId: 'ws-1',
       spaceTitles: {},
@@ -173,6 +182,92 @@ describe('CanvasTopicsPanel', () => {
         writable: true,
         value: previousInnerWidth,
       });
+    }
+  });
+
+  describe('a node row behaves like its Layers row', () => {
+    const tryRename = vi.fn();
+
+    function renderNodeRow() {
+      tryRename.mockReset();
+      tryRename.mockResolvedValue(true);
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'node-n1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Design Spec', content: '# Spec' },
+          },
+        ] as Node[],
+        edges: [],
+        tryRename,
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+      const row = container?.querySelector<HTMLElement>(
+        '[data-testid="topic-node-node-n1"]',
+      );
+      if (!row) throw new Error('Missing node row');
+      return row;
+    }
+    const tabs = () =>
+      Object.values(usePreviewWorkspaceStore.getState().workspace.tabs);
+
+    it('opens a transient Preview on a click and keeps it on a double-click', () => {
+      const row = renderNodeRow();
+
+      act(() => row.click());
+      expect(tabs()).toHaveLength(1);
+      expect(tabs()[0].transient).toBe(true);
+
+      act(() => {
+        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      });
+      expect(tabs()).toHaveLength(1);
+      expect(tabs()[0].transient).toBeFalsy();
+      // A double-click does not start a rename here either.
+      expect(container?.querySelector('input[name="layer-name"]')).toBeNull();
+    });
+
+    it('renames on F2 through the node label', async () => {
+      const row = renameRow(renderNodeRow());
+      const input = container?.querySelector<HTMLInputElement>(
+        'input[name="layer-name"]',
+      );
+      if (!input) throw new Error('F2 did not open the rename field');
+      expect(row.getAttribute('aria-keyshortcuts')).toBe('F2');
+
+      act(() => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value',
+        )?.set?.call(input, 'Renamed Spec');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      act(() => {
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        );
+      });
+      await act(async () => {});
+
+      expect(tryRename).toHaveBeenCalledExactlyOnceWith(
+        'node',
+        'node-n1',
+        'Renamed Spec',
+      );
+    });
+
+    function renameRow(row: HTMLElement) {
+      act(() => {
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        );
+      });
+      return row;
     }
   });
 
@@ -969,10 +1064,10 @@ describe('CanvasTopicsPanel', () => {
         data: { label: 'Prompt Body', content: '# rules' },
       },
       {
-        id: 'note-locked',
+        id: 'note-4',
         type: 'note',
         position: { x: 600, y: 80 },
-        data: { label: 'Locked Note', content: '# locked', locked: true },
+        data: { label: 'Note 4', content: '# 4' },
       },
       {
         id: 'note-3',
@@ -1027,9 +1122,7 @@ describe('CanvasTopicsPanel', () => {
     expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
     expect(topicRow('note-2')?.getAttribute('aria-selected')).toBe('true');
     expect(topicRow('note-3')?.getAttribute('aria-selected')).toBe('true');
-    expect(topicRow('note-locked')?.getAttribute('aria-selected')).toBe(
-      'false',
-    );
+    expect(topicRow('note-4')?.getAttribute('aria-selected')).toBe('false');
 
     // 3. Batch drag on note-2 carries all 3 selected node IDs in visible order.
     const dataStore = new Map<string, string>();
@@ -1096,18 +1189,16 @@ describe('CanvasTopicsPanel', () => {
     ]);
     useCanvasStore.getState().setMoveSelectionDialogOpen(false);
 
-    // 5. OQ3: Right-clicking unselected note-locked normalizes selection to ['note-locked']
+    // 5. OQ3: Right-clicking unselected note-4 normalizes selection to ['note-4']
     // and shows its single-node menu.
     act(() => {
-      topicRow('note-locked')?.dispatchEvent(
+      topicRow('note-4')?.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
       );
     });
-    expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
-      'note-locked',
-    ]);
+    expect(useSidebarSelectionStore.getState().selectedIds).toEqual(['note-4']);
     expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('false');
-    expect(topicRow('note-locked')?.getAttribute('aria-selected')).toBe('true');
+    expect(topicRow('note-4')?.getAttribute('aria-selected')).toBe('true');
     const singleMenuLabels = Array.from(
       document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ).map((el) => el.textContent ?? '');
@@ -1120,15 +1211,15 @@ describe('CanvasTopicsPanel', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
 
-    // 6. Ctrl+Click note-2 to form ['note-locked', 'note-2'], then press Delete on note-2:
-    // deletes only unlocked 'note-2' and clears explicit Studio selection!
+    // 6. Ctrl+Click note-2 to form ['note-4', 'note-2'], then press Delete on note-2:
+    // deletes both selected nodes and clears explicit Studio selection!
     act(() => {
       topicRow('note-2')?.dispatchEvent(
         new MouseEvent('click', { bubbles: true, ctrlKey: true }),
       );
     });
     expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
-      'note-locked',
+      'note-4',
       'note-2',
     ]);
     act(() => {
@@ -1137,7 +1228,7 @@ describe('CanvasTopicsPanel', () => {
         new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }),
       );
     });
-    expect(deleteNodes).toHaveBeenCalledExactlyOnceWith(['note-2']);
+    expect(deleteNodes).toHaveBeenCalledExactlyOnceWith(['note-4', 'note-2']);
     expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
     expect(topicRow('note-1')?.getAttribute('aria-selected')).toBe('true');
 
@@ -1222,5 +1313,448 @@ describe('CanvasTopicsPanel', () => {
       );
     });
     expect(selectNodes).toHaveBeenLastCalledWith(['n2', 'n3'], false);
+  });
+
+  describe('keyboard navigation', () => {
+    function key(el: Element | null | undefined, k: string) {
+      act(() => {
+        el?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: k,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    }
+    // Let the requestAnimationFrame that moves focus run.
+    async function flush() {
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+    }
+    const rowIds = () =>
+      Array.from(container?.querySelectorAll('[data-topic-row-id]') ?? []).map(
+        (el) => el.getAttribute('data-topic-row-id'),
+      );
+
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'a',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Alpha', content: '' },
+          },
+          {
+            id: 'b',
+            type: 'note',
+            position: { x: 0, y: 300 },
+            data: { label: 'Beta', content: '' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    it('makes one row the tab stop, in DOM order', () => {
+      const ids = rowIds();
+      expect(ids).toEqual([
+        'section:unclustered',
+        'node:unclustered:b',
+        'node:unclustered:a',
+      ]);
+      const stops = Array.from(
+        container?.querySelectorAll('[data-topic-row-id][tabindex="0"]') ?? [],
+      );
+      expect(stops).toHaveLength(1);
+      expect(stops[0].getAttribute('data-topic-row-id')).toBe(
+        'section:unclustered',
+      );
+    });
+
+    it('moves focus with the arrow keys and collapses a section with Left', async () => {
+      const header = container?.querySelector(
+        '[data-topic-row-id="section:unclustered"]',
+      );
+      key(header, 'ArrowDown');
+      await flush();
+      expect(document.activeElement?.getAttribute('data-topic-row-id')).toBe(
+        'node:unclustered:b',
+      );
+      key(document.activeElement, 'ArrowLeft');
+      await flush();
+      expect(document.activeElement?.getAttribute('data-topic-row-id')).toBe(
+        'section:unclustered',
+      );
+      key(document.activeElement, 'ArrowLeft');
+      expect(rowIds()).toEqual(['section:unclustered']);
+      key(document.activeElement, 'ArrowRight');
+      expect(rowIds()).toHaveLength(3);
+    });
+
+    it('opens the focused node on Enter and moves into the Preview', () => {
+      const row = container?.querySelector(
+        '[data-topic-row-id="node:unclustered:b"]',
+      );
+      key(row, 'Enter');
+      const tabs = Object.values(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      );
+      expect(tabs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            target: expect.objectContaining({ nodeId: 'b' }),
+          }),
+        ]),
+      );
+    });
+  });
+
+  describe('the filter shared with Layers', () => {
+    afterEach(() => {
+      act(() => useLayerFilterStore.getState().resetFilters());
+    });
+
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'n1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'A note', content: '' },
+          },
+          {
+            id: 'q1',
+            type: 'question',
+            position: { x: 0, y: 300 },
+            data: { label: 'An agent', content: 'ask' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    it('narrows the rows by type and also narrows the search request', () => {
+      expect(container?.textContent).toContain('A note');
+      expect(container?.textContent).toContain('An agent');
+
+      act(() => useLayerFilterStore.getState().toggleKey('note'));
+      expect(container?.textContent).toContain('A note');
+      expect(container?.textContent).not.toContain('An agent');
+      expect(useSearchStore.getState().nodeTypes).toEqual(['note']);
+
+      act(() => useLayerFilterStore.getState().resetFilters());
+      expect(container?.textContent).toContain('An agent');
+      expect(useSearchStore.getState().nodeTypes).toEqual([]);
+    });
+
+    it('says so when no row matches', () => {
+      act(() => useLayerFilterStore.getState().toggleKey('image'));
+      expect(container?.textContent).toContain('No matching items');
+    });
+  });
+
+  it('marks a node whose file is missing, as Layers does', () => {
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      nodes: [
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Lost note', content: '', contentMissing: true },
+        },
+      ],
+      edges: [],
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+    expect(
+      container?.querySelector('[data-testid="topic-node-n1"] [aria-label]'),
+    ).not.toBeNull();
+    expect(container?.innerHTML).toContain('Node content file missing');
+  });
+
+  describe('selecting several rows', () => {
+    beforeEach(() => {
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: ['a', 'b', 'c'].map((id, index) => ({
+          id,
+          type: 'note',
+          position: { x: 0, y: index * 300 },
+          data: { label: `Note ${id}`, content: '' },
+        })),
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    const click = (id: string, init: MouseEventInit = {}) => {
+      const row = container?.querySelector(`[data-testid="topic-node-${id}"]`);
+      act(() => {
+        row?.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    };
+    const selected = () =>
+      useCanvasStore
+        .getState()
+        .nodes.filter((node) => node.selected)
+        .map((node) => node.id)
+        .sort();
+
+    it('toggles with Cmd/Ctrl and extends a range with Shift, as Layers does', () => {
+      click('a');
+      expect(selected()).toEqual(['a']);
+      click('c', { metaKey: true });
+      expect(selected()).toEqual(['a', 'c']);
+      click('c', { ctrlKey: true });
+      expect(selected()).toEqual(['a']);
+
+      click('a');
+      click('c', { shiftKey: true });
+      expect(selected().length).toBe(3);
+    });
+
+    it('does not open a Preview for a modified click', () => {
+      click('a');
+      const before = Object.keys(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      ).length;
+      click('b', { metaKey: true });
+      expect(
+        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length,
+      ).toBe(before);
+    });
+  });
+
+  describe('the row menu', () => {
+    beforeEach(() => {
+      useCanvasStore.setState({
+        // The Canvas is mounted, as in the plain Canvas layout.
+        rfInstance: {} as never,
+        canvasWrapper: document.createElement('div'),
+        canvasId: 'space-1',
+        nodes: [
+          {
+            id: 'a',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Note a', content: '' },
+          },
+          {
+            id: 'b',
+            type: 'note',
+            position: { x: 0, y: 300 },
+            data: { label: 'Note b', content: '' },
+          },
+        ],
+        edges: [],
+      });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    });
+
+    const openMenu = (id: string) => {
+      const row = container?.querySelector(`[data-testid="topic-node-${id}"]`);
+      act(() => {
+        row?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+      });
+    };
+    const item = (name: string) =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes(name));
+
+    it('opens on right-click, selecting a row outside the selection', () => {
+      openMenu('b');
+      expect(item('Open and keep')).toBeDefined();
+      expect(item('Rename')).toBeDefined();
+      expect(item('Move to another Space')).toBeDefined();
+      expect(item('Delete')).toBeDefined();
+      expect(
+        useCanvasStore
+          .getState()
+          .nodes.filter((node) => node.selected)
+          .map((node) => node.id),
+      ).toEqual(['b']);
+    });
+
+    it('opens and keeps the Preview', () => {
+      openMenu('b');
+      act(() => item('Open and keep')?.click());
+      expect(
+        Object.values(usePreviewWorkspaceStore.getState().workspace.tabs),
+      ).toEqual([
+        expect.objectContaining({
+          transient: false,
+          target: expect.objectContaining({ nodeId: 'b' }),
+        }),
+      ]);
+    });
+
+    it('renames the row in place', () => {
+      openMenu('b');
+      act(() => item('Rename')?.click());
+      expect(
+        container?.querySelector('[data-testid="topic-node-b"] input'),
+      ).not.toBeNull();
+    });
+
+    it('deletes the selected rows', () => {
+      // The store's delete is covered by its own tests; here only the call.
+      const deleteNodes = vi.fn();
+      useCanvasStore.setState({ deleteNodes });
+      openMenu('b');
+      act(() => item('Delete')?.click());
+      expect(deleteNodes).toHaveBeenCalledWith(['b']);
+    });
+  });
+
+  it('offers Move when the Canvas is not mounted if writable, and hides write actions when read-only', () => {
+    useCanvasStore.setState({
+      rfInstance: null,
+      canvasWrapper: null,
+      canvasId: 'space-1',
+      canvasAccess: { canvasId: 'space-1', write: true, manage: true },
+      nodes: [
+        {
+          id: 'a',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Note a', content: '' },
+        },
+      ],
+      edges: [],
+    });
+    act(() => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+    act(() => {
+      container
+        ?.querySelector('[data-testid="topic-node-a"]')
+        ?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+    });
+    const writableNames = Array.from(
+      document.querySelectorAll('[role="menuitem"]'),
+    ).map((el) => el.textContent);
+    expect(writableNames).toContain('Delete');
+    expect(writableNames).toContain('Move to another Space');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      useCanvasStore.setState({
+        canvasAccess: { canvasId: 'space-1', write: false, manage: false },
+      });
+    });
+    act(() => {
+      container
+        ?.querySelector('[data-testid="topic-node-a"]')
+        ?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+    });
+    const readOnlyNames = Array.from(
+      document.querySelectorAll('[role="menuitem"]'),
+    ).map((el) => el.textContent ?? '');
+    expect(readOnlyNames).toContain('Open and keep');
+    expect(readOnlyNames.some((name) => name.includes('Copy link'))).toBe(true);
+    expect(readOnlyNames).not.toContain('Delete');
+    expect(readOnlyNames).not.toContain('Move to another Space');
+  });
+
+  describe('filter and selection details', () => {
+    afterEach(() => {
+      act(() => useLayerFilterStore.getState().resetFilters());
+    });
+    const render = (nodes: Node[]) => {
+      useCanvasStore.setState({ canvasId: 'space-1', nodes, edges: [] });
+      act(() => {
+        root?.render(<CanvasTopicsPanel />);
+      });
+    };
+
+    it('shows Sketch rows only when the filter asks for them', () => {
+      render([
+        {
+          id: 's1',
+          type: 'sketch',
+          position: { x: 0, y: 0 },
+          data: { label: 'A sketch' },
+        },
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 300 },
+          data: { label: 'A note', content: '' },
+        },
+      ]);
+      expect(container?.textContent).not.toContain('A sketch');
+      act(() => useLayerFilterStore.getState().toggleKey('sketch'));
+      expect(container?.textContent).toContain('A sketch');
+      expect(container?.textContent).not.toContain('A note');
+    });
+
+    it('highlights exactly the selected rows', () => {
+      render(
+        ['a', 'b'].map((id, index) => ({
+          id,
+          type: 'note',
+          position: { x: 0, y: index * 300 },
+          data: { label: `Note ${id}`, content: '' },
+        })),
+      );
+      const row = () =>
+        container?.querySelector('[data-testid="topic-node-a"]');
+      act(() => (row() as HTMLElement).click());
+      expect(row()?.getAttribute('aria-selected')).toBe('true');
+      act(() => {
+        row()?.dispatchEvent(
+          new MouseEvent('click', {
+            bubbles: true,
+            cancelable: true,
+            metaKey: true,
+          }),
+        );
+      });
+      expect(row()?.getAttribute('aria-selected')).toBe('false');
+    });
+
+    it('drops the filter when another Space opens', () => {
+      render([
+        {
+          id: 'n1',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'A note', content: '' },
+        },
+      ]);
+      act(() => useLayerFilterStore.getState().toggleKey('image'));
+      expect(useLayerFilterStore.getState().selectedKeys.size).toBe(1);
+      act(() => useCanvasStore.setState({ canvasId: 'space-2' }));
+      expect(useLayerFilterStore.getState().selectedKeys.size).toBe(0);
+      expect(useSearchStore.getState().nodeTypes).toEqual([]);
+    });
   });
 });

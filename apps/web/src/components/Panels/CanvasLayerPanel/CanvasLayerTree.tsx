@@ -22,13 +22,10 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { getMissingFileKind } from '@/components/Nodes/missingFile';
 import { hasNodePreview } from '@/components/Nodes/previews';
 import {
-  canRenameSpacePreviewNode,
   getSpacePreviewTargetId,
   openSpaceShortcutTarget,
-  renameSpaceShortcutTarget,
 } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { canMoveNodesToParent } from '@/handler/canvasCommand/uiIntent';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore.ts';
@@ -36,8 +33,8 @@ import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { useExternalImportsStore } from '@/store/externalImportsStore';
 import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
-import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import {
   clearPointerChatDropHover,
@@ -53,6 +50,9 @@ import {
   type ResolvedDrop,
 } from './dropResolver';
 import { TreeRowItem } from './TreeRowItem';
+import { useMissingFileLabel } from './useMissingFileLabel';
+import { useNodeRowRename } from './useNodeRowRename';
+import { useTreeKeyboardNav, type TreeNavRow } from './useTreeKeyboardNav';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
 import {
@@ -60,7 +60,7 @@ import {
   NodeActionMenuItems,
 } from '../NodeActionMenuItems';
 import {
-  filterDeletableSidebarNodeIds,
+  handleSidebarSelectionKeyDown,
   resolveOrderedSidebarBatchIds,
   resolveSidebarMultiSelection,
   useSidebarSelectionStore,
@@ -131,8 +131,6 @@ interface SortableRowProps {
   tabIndex: 0 | -1;
   isCollapsible: boolean;
   isCollapsed: boolean;
-  isLocked: boolean;
-  canRename: boolean;
   isDraggingDisabled: boolean;
   isDragging: boolean;
   isDragActive: boolean;
@@ -147,9 +145,8 @@ interface SortableRowProps {
   onSelect: (id: string, event: React.MouseEvent) => void;
   onFocus: (id: string) => void;
   onKeyDown: (id: string, event: React.KeyboardEvent) => void;
-  onRename: (id: string, newName: string) => Promise<boolean>;
+  onPin: (id: string) => void;
   onToggleCollapse: (id: string) => void;
-  onToggleLock: (id: string) => void;
 }
 
 const SortableRow = React.memo(
@@ -164,8 +161,6 @@ const SortableRow = React.memo(
     tabIndex,
     isCollapsible,
     isCollapsed,
-    isLocked,
-    canRename,
     isDraggingDisabled,
     isDragging,
     isDragActive,
@@ -180,21 +175,16 @@ const SortableRow = React.memo(
     onSelect,
     onFocus,
     onKeyDown,
-    onRename,
+    onPin,
     onToggleCollapse,
-    onToggleLock,
   }: SortableRowProps) => {
-    const { t } = useTranslation();
     const { listeners, setNodeRef } = useSortable({
       id: item.id,
     });
-    const missingFileKind = getMissingFileKind(item.node.data);
-    const missingFileLabel =
-      missingFileKind === 'sidecar'
-        ? t('layers.nodeContentFileMissing')
-        : missingFileKind === 'artifact'
-          ? t('layers.nodeSourceFileMissing')
-          : undefined;
+    const rowRename = useNodeRowRename(item.node);
+    const canInlineRename = canWrite && rowRename.editable;
+    const missingFileLabel = useMissingFileLabel(item.node.data);
+    const label = getDisplayName(item.node);
 
     // Intentionally drop BOTH the active row's drag transform AND the
     // sibling rows' strategy transform: the dragged row stays in its
@@ -212,7 +202,7 @@ const SortableRow = React.memo(
       <TreeRowItem
         depth={item.depth}
         icon={getIcon(item.node)}
-        label={getDisplayName(item.node)}
+        label={label}
         isSelected={isDirectlySelected}
         isHighlighted={isHighlighted}
         isDragging={isDragging}
@@ -220,7 +210,6 @@ const SortableRow = React.memo(
         missingFileLabel={missingFileLabel}
         isCollapsible={isCollapsible}
         isCollapsed={isCollapsed}
-        isLocked={isLocked}
         dropIntent={dropIntent}
         dropIntentDepth={dropIntentDepth}
         isIntoFrameHighlight={isIntoFrameHighlight}
@@ -233,10 +222,11 @@ const SortableRow = React.memo(
         aria-expanded={isCollapsible ? !isCollapsed : undefined}
         tabIndex={tabIndex}
         data-layer-id={item.id}
-        editable={canRename}
-        onRename={(newName) => onRename(item.id, newName)}
+        // Double-click keeps the Preview open, F2 renames: the same in Topics.
+        onDoubleClick={() => onPin(item.id)}
+        editable={canInlineRename}
+        onRename={rowRename.rename}
         onToggleCollapse={() => onToggleCollapse(item.id)}
-        onToggleLock={() => onToggleLock(item.id)}
         onMenuOpenChange={(open) => onMenuOpenChange(item.id, open)}
         renderMenuItems={
           isBatchSelected
@@ -260,7 +250,7 @@ const SortableRow = React.memo(
                     canWrite={canWrite}
                     surface="sidebar"
                     anchorElement={anchorElement}
-                    onRequestRename={canRename ? startRename : undefined}
+                    onRequestRename={canInlineRename ? startRename : undefined}
                     onSelectAction={closeMenu}
                   />
                 )
@@ -318,7 +308,6 @@ export const CanvasLayerTree = ({
   const nodes = useCanvasStore((state) => state.nodes);
   const selectNodes = useCanvasStore((state) => state.selectNodes);
   const reorderNodes = useCanvasStore((state) => state.reorderNodes);
-  const tryRename = useCanvasStore((state) => state.tryRename);
   const rfInstance = useCanvasStore((state) => state.rfInstance);
   const canvasWrapper = useCanvasStore((state) => state.canvasWrapper);
   const moveNodeIntoFrame = useCanvasStore((state) => state.moveNodeIntoFrame);
@@ -329,7 +318,6 @@ export const CanvasLayerTree = ({
     (state) => state.toggleFrameCollapse,
   );
   const collapsedFrameIds = useCanvasStore((state) => state.collapsedFrameIds);
-  const toggleNodeLock = useCanvasStore((state) => state.toggleNodeLock);
   const canvasId = useCanvasStore((state) => state.canvasId);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const previewWorkspace = usePreviewWorkspaceStore((state) => state.workspace);
@@ -396,16 +384,12 @@ export const CanvasLayerTree = ({
     navigationState?.selectionAnchorId ?? null,
   );
   const treeRef = useRef<HTMLDivElement>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(
-    () => navigationState?.focusedId ?? items[0]?.id ?? null,
-  );
   useEffect(() => {
     if (!navigationState) return;
-    navigationState.focusedId = focusedId;
     return () => {
       navigationState.selectionAnchorId = selectionAnchorRef.current;
     };
-  }, [focusedId, navigationState]);
+  }, [navigationState]);
 
   // Filter out children of collapsed frames.
   // In filter mode the parent already produced a flat result set; we
@@ -553,23 +537,51 @@ export const CanvasLayerTree = ({
     return children;
   }, [nodes]);
 
-  useEffect(() => {
-    if (visibleItems.length === 0) {
-      setFocusedId(null);
-      return;
-    }
-    if (focusedId && visibleItemMap.has(focusedId)) return;
+  // Keyboard navigation is the one shared with Topics (`useTreeKeyboardNav`).
+  // What a row does on Enter is defined further down, so it is reached through
+  // a ref that is kept current.
+  const activateRef = useRef<(id: string) => void>(() => undefined);
+  const onActivateRow = useCallback(
+    (id: string) => activateRef.current(id),
+    [],
+  );
+  const setFrameCollapsed = useCallback((id: string, collapsed: boolean) => {
+    const current = useCanvasStore.getState().collapsedFrameIds;
+    if (current.has(id) === collapsed) return;
+    const next = new Set(current);
+    if (collapsed) next.add(id);
+    else next.delete(id);
+    useCanvasStore.setState({ collapsedFrameIds: next });
+  }, []);
 
-    let nextId = focusedId;
-    while (nextId && !visibleItemMap.has(nextId)) {
-      nextId = itemById.get(nextId)?.node.parentId ?? null;
-    }
-    setFocusedId(
-      nextId ??
-        visibleItems.find((item) => selectedIdSet.has(item.id))?.id ??
-        visibleItems[0].id,
-    );
-  }, [focusedId, itemById, selectedIdSet, visibleItemMap, visibleItems]);
+  const navRows = useMemo<TreeNavRow[]>(
+    () =>
+      visibleItems.map((item) => ({
+        id: item.id,
+        parentId: item.node.parentId,
+        collapsible: isStructuralNode(item.node.type),
+        collapsed: collapsedFrameIds.has(item.id),
+      })),
+    [collapsedFrameIds, visibleItems],
+  );
+  const parentOfItem = useCallback(
+    (id: string) => itemById.get(id)?.node.parentId,
+    [itemById],
+  );
+  const isSelectedRow = useCallback(
+    (id: string) => selectedIdSet.has(id),
+    [selectedIdSet],
+  );
+  const { setFocusedId, onRowKeyDown, tabIndexFor } = useTreeKeyboardNav({
+    rows: navRows,
+    containerRef: treeRef,
+    rowAttribute: 'data-layer-id',
+    navigationState,
+    parentOf: parentOfItem,
+    isPreferred: isSelectedRow,
+    onActivate: onActivateRow,
+    onSetCollapsed: setFrameCollapsed,
+  });
 
   // One-shot "show this node here" request, e.g. from a node link in Chat.
   // Expanding a collapsed ancestor re-runs this effect with the row visible.
@@ -608,30 +620,7 @@ export const CanvasLayerTree = ({
       consume();
     });
     return () => cancelAnimationFrame(frame);
-  }, [itemById, locateRequest, visibleItemMap]);
-
-  const focusRow = useCallback((id: string) => {
-    setFocusedId(id);
-    requestAnimationFrame(() => {
-      const rows =
-        treeRef.current?.querySelectorAll<HTMLElement>('[data-layer-id]');
-      for (const row of rows ?? []) {
-        if (row.dataset.layerId === id) {
-          row.focus();
-          break;
-        }
-      }
-    });
-  }, []);
-
-  const setFrameCollapsed = useCallback((id: string, collapsed: boolean) => {
-    const current = useCanvasStore.getState().collapsedFrameIds;
-    if (current.has(id) === collapsed) return;
-    const next = new Set(current);
-    if (collapsed) next.add(id);
-    else next.delete(id);
-    useCanvasStore.setState({ collapsedFrameIds: next });
-  }, []);
+  }, [itemById, locateRequest, setFocusedId, visibleItemMap]);
 
   const expandItemAndAncestors = useCallback(
     (item: DataSourceTreeItem, includeItem: boolean) => {
@@ -1140,7 +1129,7 @@ export const CanvasLayerTree = ({
   // every selection) so they retain identity across renders. That keeps
   // `SortableRow`'s `React.memo` valid for unchanged rows.
   const activatePrimary = useCallback(
-    (id: string) => {
+    (id: string, options?: { fromPointer?: boolean }) => {
       const item = itemById.get(id);
       const snapshot = useCanvasStore.getState();
       const node = snapshot.nodes.find((candidate) => candidate.id === id);
@@ -1190,24 +1179,13 @@ export const CanvasLayerTree = ({
           toast(t('layers.emptyFrame'), { tone: 'info' });
         }
       } else if (!previewVisibleIdSet.has(id)) {
-        if (node.type === 'question') {
-          const threadId = node.data.threadId;
-          if (typeof threadId === 'string' && threadId) {
-            const tabId = openPreviewNode(id, {
-              transient: true,
-              userInitiated: true,
-            });
-            if (tabId) {
-              usePreviewWorkspaceStore
-                .getState()
-                .requestChatOpen(tabId, 'bottom');
-            }
-          } else {
-            toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
-          }
-        } else if (hasNodePreview(node.type ?? '')) {
-          openPreviewNode(id, { transient: true });
-        } else {
+        const opened = openNodePreview(node, {
+          transient: true,
+          userInitiated: true,
+          notify: false,
+          preserveFocus: options?.fromPointer,
+        });
+        if (!opened) {
           toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
         }
       }
@@ -1226,6 +1204,11 @@ export const CanvasLayerTree = ({
         });
         if (visibleGroup?.activeTabId) {
           previewState.activateTab(visibleGroup.activeTabId);
+          // A click leaves focus on the row; Enter or Space moves into the
+          // editor of a Note that is already open.
+          if (!options?.fromPointer && node.type === 'note') {
+            previewState.requestNodeFocus(visibleGroup.activeTabId);
+          }
         }
         rememberPreviewedAgent({
           kind: 'node',
@@ -1256,13 +1239,15 @@ export const CanvasLayerTree = ({
     ],
   );
 
+  activateRef.current = (id: string) => activatePrimary(id);
+
   const handleSelect = useCallback(
     (id: string, event: React.MouseEvent) => {
       event.stopPropagation();
       const isShift = event.shiftKey;
       const isMulti = event.metaKey || event.ctrlKey;
       if (!isShift && !isMulti) {
-        activatePrimary(id);
+        activatePrimary(id, { fromPointer: true });
         return;
       }
 
@@ -1382,175 +1367,64 @@ export const CanvasLayerTree = ({
     const currentSelected = snapshot.nodes
       .filter((node) => node.selected)
       .map((node) => node.id);
-    if (currentSelected.length > 0 && !currentSelected.includes(id)) {
+    if (!currentSelected.includes(id)) {
       snapshot.selectNodes([id], false);
       selectionAnchorRef.current = id;
     }
   }, []);
 
-  const handleRowKeyDown = useCallback(
+  const handleLayerRowKeyDown = useCallback(
     (id: string, event: React.KeyboardEvent) => {
-      if (event.target !== event.currentTarget) return;
-      const index = visibleItems.findIndex((item) => item.id === id);
-      if (index < 0) return;
-      const item = visibleItems[index];
-      const structural = isStructuralNode(item.node.type);
-
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        activatePrimary(id);
-        return;
-      }
+      const snapshot = useCanvasStore.getState();
       if (
-        event.key === 'Escape' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey
+        handleSidebarSelectionKeyDown(event, {
+          isStudio: usePanelStore.getState().isStudio,
+          canvasId: snapshot.canvasId,
+          canWrite: selectCanWriteCanvas(snapshot),
+          nodes: snapshot.nodes,
+          selectNodes: snapshot.selectNodes,
+          deleteNodes: snapshot.deleteNodes,
+          onClearCanvasAnchor: () => {
+            selectionAnchorRef.current = null;
+          },
+        })
       ) {
-        if (usePanelStore.getState().isStudio) {
-          const studioState = useSidebarSelectionStore.getState();
-          if (studioState.selectedIds !== null) {
-            event.preventDefault();
-            studioState.clearSelection();
-          }
-        } else {
-          const snapshot = useCanvasStore.getState();
-          if (snapshot.nodes.some((node) => node.selected)) {
-            event.preventDefault();
-            snapshot.selectNodes([], false);
-          }
-        }
         return;
       }
-      if (
-        (event.key === 'Delete' || event.key === 'Backspace') &&
-        !event.nativeEvent.isComposing &&
-        !event.altKey &&
-        !event.ctrlKey
-      ) {
-        const snapshot = useCanvasStore.getState();
-        if (!selectCanWriteCanvas(snapshot)) {
-          return;
-        }
-        if (usePanelStore.getState().isStudio) {
-          const studioState = useSidebarSelectionStore.getState();
-          if (
-            studioState.canvasId === snapshot.canvasId &&
-            studioState.selectedIds !== null &&
-            studioState.selectedIds.length > 0
-          ) {
-            event.preventDefault();
-            const deletable = filterDeletableSidebarNodeIds(
-              snapshot.nodes,
-              studioState.selectedIds,
-            );
-            if (deletable.length > 0) {
-              snapshot.deleteNodes(deletable);
-              studioState.clearSelection();
-            }
-          }
-          return;
-        }
-        const selected = snapshot.nodes
-          .filter((node) => node.selected)
-          .map((node) => node.id);
-        if (selected.length > 0) {
-          event.preventDefault();
-          const deletable = filterDeletableSidebarNodeIds(
-            snapshot.nodes,
-            selected,
-          );
-          if (deletable.length > 0) {
-            snapshot.deleteNodes(deletable);
-          }
-        }
-        return;
-      }
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        if (index < visibleItems.length - 1) {
-          focusRow(visibleItems[index + 1].id);
-        }
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (index > 0) focusRow(visibleItems[index - 1].id);
-        return;
-      }
-      if (event.key === 'Home') {
-        event.preventDefault();
-        focusRow(visibleItems[0].id);
-        return;
-      }
-      if (event.key === 'End') {
-        event.preventDefault();
-        focusRow(visibleItems[visibleItems.length - 1].id);
-        return;
-      }
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        if (!structural) return;
-        if (collapsedFrameIds.has(id)) {
-          setFrameCollapsed(id, false);
-          return;
-        }
-        const firstChild = visibleItems.find(
-          (candidate) => candidate.node.parentId === id,
-        );
-        if (firstChild) focusRow(firstChild.id);
-        return;
-      }
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        if (structural && !collapsedFrameIds.has(id)) {
-          setFrameCollapsed(id, true);
-          return;
-        }
-        const parentId = item.node.parentId;
-        if (parentId && visibleItemMap.has(parentId)) {
-          focusRow(parentId);
-        }
-      }
+      onRowKeyDown(id, event);
     },
-    [
-      activatePrimary,
-      collapsedFrameIds,
-      focusRow,
-      setFrameCollapsed,
-      visibleItemMap,
-      visibleItems,
-    ],
+    [onRowKeyDown],
   );
 
-  const handleRename = useCallback(
-    (id: string, newName: string) => {
-      const liveNode = useCanvasStore
-        .getState()
-        .nodes.find((candidate) => candidate.id === id);
-      if (liveNode?.type === 'spacePreview') {
-        const targetCanvasId = getSpacePreviewTargetId(liveNode);
-        if (!targetCanvasId) return Promise.resolve(false);
-        return renameSpaceShortcutTarget(targetCanvasId, newName);
+  // Double-click keeps the Preview a click opened (or navigates a Space
+  // shortcut when in Canvas mode).
+  const handlePin = useCallback((id: string) => {
+    const snapshot = useCanvasStore.getState();
+    const node = snapshot.nodes.find((n) => n.id === id);
+    if (!node || isStructuralNode(node.type)) return;
+    if (node.type === 'spacePreview') {
+      const targetCanvasId = getSpacePreviewTargetId(node);
+      if (targetCanvasId) {
+        openSpaceShortcutTarget({
+          targetCanvasId,
+          entryNodeId: node.id,
+          sourceCanvasId: snapshot.canvasId,
+        });
       }
-      return tryRename('node', id, newName);
-    },
-    [tryRename],
-  );
+      return;
+    }
+    openNodePreview(node, {
+      transient: false,
+      userInitiated: true,
+      notify: false,
+    });
+  }, []);
 
   const handleToggleCollapse = useCallback(
     (id: string) => {
       toggleFrameCollapse(id);
     },
     [toggleFrameCollapse],
-  );
-
-  const handleToggleLock = useCallback(
-    (id: string) => {
-      toggleNodeLock(id);
-    },
-    [toggleNodeLock],
   );
 
   const { externalItems, sortableItems } = useMemo(() => {
@@ -1613,22 +1487,7 @@ export const CanvasLayerTree = ({
                 !isFilterActive &&
                 (item.node.type === 'frame' || item.node.type === 'group');
               const isCollapsed = isFrameCollapsed(item.id);
-              const isSelfLocked = Boolean(item.node.data?.locked);
-
-              // Check if this node is inside a locked frame
-              let isParentLocked = false;
-              let parentId = item.node.parentId;
-              while (parentId) {
-                const parent = visibleItemMap.get(parentId);
-                if (parent && Boolean(parent.node.data?.locked)) {
-                  isParentLocked = true;
-                  break;
-                }
-                parentId = parent?.node.parentId;
-              }
-
-              const isLocked = isSelfLocked || isParentLocked;
-              const isDraggingDisabled = isParentLocked || isFilterActive;
+              const isDraggingDisabled = isFilterActive;
               const isDropAnchor = dropTarget?.id === item.id;
               const rowDropIntent = isDropAnchor ? dropTarget.intent : null;
               const rowDropIntentDepth = isDropAnchor
@@ -1638,10 +1497,6 @@ export const CanvasLayerTree = ({
                 dropTarget?.highlightFrameId === item.id;
 
               const liveNode = hierarchyNodeById.get(item.id);
-              const canRename =
-                item.node.type === 'spacePreview'
-                  ? canRenameSpacePreviewNode(liveNode, canWrite && !isLocked)
-                  : canWrite && !isLocked;
 
               return (
                 <SortableRow
@@ -1655,11 +1510,9 @@ export const CanvasLayerTree = ({
                     hasExplicitBatchSelection && selectedIdSet.has(item.id)
                   }
                   isHighlighted={highlightedIdSet.has(item.id)}
-                  tabIndex={focusedId === item.id ? 0 : -1}
+                  tabIndex={tabIndexFor(item.id)}
                   isCollapsible={isCollapsible}
                   isCollapsed={isCollapsed}
-                  isLocked={isLocked}
-                  canRename={canRename}
                   isDraggingDisabled={isDraggingDisabled}
                   isDragging={draggingIds.has(item.id)}
                   isDragActive={draggingIds.size > 0}
@@ -1673,10 +1526,9 @@ export const CanvasLayerTree = ({
                   onMenuOpenChange={handleRowMenuOpenChange}
                   onSelect={handleSelect}
                   onFocus={setFocusedId}
-                  onKeyDown={handleRowKeyDown}
-                  onRename={handleRename}
+                  onKeyDown={handleLayerRowKeyDown}
+                  onPin={handlePin}
                   onToggleCollapse={handleToggleCollapse}
-                  onToggleLock={handleToggleLock}
                 />
               );
             })}

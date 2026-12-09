@@ -4,21 +4,16 @@
 import { createId } from '@huabu/shared';
 
 import { dismissToast, toast } from '@/components/Common/Toast';
-import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
 import {
   captureAgentTurnSources,
   dispatchAgentTurn,
   prepareAgentTurn,
   settleAgentTurnQueue,
+  mustQueueNewSend,
 } from '@/hooks/agentTurnController';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
-import {
-  selectThreadIsLoading,
-  selectThreadQueuedTurns,
-  selectThreadQuotedComments,
-  useChatStore,
-} from '@/store/chatStore';
+import { selectThreadQuotedComments, useChatStore } from '@/store/chatStore';
 import {
   isCommentScopeCurrent,
   rememberPreviewedAgent,
@@ -367,14 +362,7 @@ export async function sendQuotedCommentDirect({
   }
 
   const chat = useChatStore.getState();
-  const queuedTurns = selectThreadQueuedTurns(chat, session.threadId);
-  const shouldQueue =
-    !!chat.threadsById[session.threadId]?.isPreparing ||
-    selectThreadIsLoading(chat, session.threadId) ||
-    queuedTurns.length > 0 ||
-    hasAgentStreamClaim(session.ownerCanvasId, session.threadId);
-
-  if (shouldQueue) {
+  if (mustQueueNewSend(session)) {
     chat.enqueueTurn(session.threadId, {
       id: createId('queued-turn'),
       prepared,

@@ -62,8 +62,8 @@ function PlanEntryRow({
   isActive: boolean;
 }) {
   return (
-    <li className="flex items-start gap-2 py-1 text-xs leading-relaxed">
-      <span className="mt-0.5 shrink-0">
+    <li className="flex items-start gap-1 py-1 text-xs leading-relaxed">
+      <span className="mt-0.5 flex size-3 shrink-0 items-center justify-center">
         {entry.status === 'completed' ? (
           <Check size={12} className="text-success-fg" />
         ) : entry.status === 'in_progress' ? (
@@ -129,27 +129,27 @@ export function PlanCard({ entries, isActive = false }: PlanCardProps) {
 
   return (
     <div className="flex justify-start" data-assistant-plan>
-      <div className="border-edge-default bg-surface ml-1 w-full rounded-md border">
+      <div className="border-edge-default bg-surface mr-4 ml-1 min-w-0 flex-1 rounded-md border">
         {/* Header */}
-        <div className="flex items-center gap-1.5 px-3 py-2">
+        <div className="flex items-center gap-1.5 px-4 py-2">
           <Button
             variant="ghost"
             size="sm"
             aria-expanded={!isCollapsed}
             aria-controls={bodyId}
             onClick={() => setUserCollapsed(!isCollapsed)}
-            className="text-fg-default enabled:hover:text-fg-default min-w-0 flex-1 justify-start rounded-sm p-0 text-left text-xs font-normal enabled:hover:bg-transparent pointer-coarse:min-h-6"
+            className="text-fg-default enabled:hover:text-fg-default min-w-0 flex-1 justify-start gap-1 rounded-sm p-0 text-left text-xs font-normal enabled:hover:bg-transparent pointer-coarse:min-h-6 [&_svg]:h-2.5 [&_svg]:w-2.5"
           >
-            <ChevronRight
-              size={12}
-              className={`text-fg-muted shrink-0 transition-transform ${
-                !isCollapsed ? 'rotate-90' : ''
-              }`}
-            />
             <span className="font-medium">{t('messages.plan')}</span>
             <span className="text-fg-muted">
               · {completed}/{total}
             </span>
+            <ChevronRight
+              size={10}
+              className={`text-fg-muted ml-0.5 shrink-0 transition-transform ${
+                !isCollapsed ? 'rotate-90' : ''
+              }`}
+            />
           </Button>
           <Button
             variant="ghost"
@@ -166,10 +166,7 @@ export function PlanCard({ entries, isActive = false }: PlanCardProps) {
 
         {/* Entries */}
         {!isCollapsed && (
-          <div
-            id={bodyId}
-            className="border-edge-default/40 border-t px-3 py-2"
-          >
+          <div id={bodyId} className="px-4 pb-2">
             {foldCompleted ? (
               <>
                 <Button
@@ -178,23 +175,20 @@ export function PlanCard({ entries, isActive = false }: PlanCardProps) {
                   aria-expanded={completedExpanded}
                   aria-controls={completedListId}
                   onClick={() => setCompletedExpanded((v) => !v)}
-                  className="text-fg-muted enabled:hover:text-fg-default w-full justify-start rounded-sm px-0 py-1 text-left text-xs font-normal enabled:hover:bg-transparent pointer-coarse:min-h-6"
+                  className="text-fg-muted enabled:hover:text-fg-default w-full justify-start gap-1.5 rounded-sm px-0 py-1 text-left text-xs font-normal enabled:hover:bg-transparent pointer-coarse:min-h-6 [&_svg]:h-2.5 [&_svg]:w-2.5"
                 >
+                  <span>
+                    {t('messages.planCompletedItems', { count: completed })}
+                  </span>
                   <ChevronRight
-                    size={12}
+                    size={10}
                     className={`text-fg-muted shrink-0 transition-transform ${
                       completedExpanded ? 'rotate-90' : ''
                     }`}
                   />
-                  <span>
-                    {t('messages.planCompletedItems', { count: completed })}
-                  </span>
                 </Button>
                 {completedExpanded && (
-                  <ul
-                    id={completedListId}
-                    className="border-edge-default/40 mb-1 ml-1.5 border-l pl-2.5"
-                  >
+                  <ul id={completedListId} className="mb-1 pl-4">
                     {completedEntries.map(({ entry, index }) => (
                       <PlanEntryRow
                         key={index}
@@ -226,7 +220,7 @@ export function PlanCard({ entries, isActive = false }: PlanCardProps) {
 
         {/* Subtle hint that the plan is mid-execution */}
         {!isCollapsed && inProgress && (
-          <div className="border-edge-default/40 text-fg-subtle border-t px-3 py-1 text-[10px]">
+          <div className="text-fg-subtle px-4 pb-2 text-[10px]">
             {t('messages.planInProgress')}
           </div>
         )}

@@ -10,17 +10,17 @@
  * `bindingsEqual` / `INTERNAL` helpers.
  */
 
-import { Plus } from 'lucide-react';
+import { Check, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { AgentIcon } from '@/components/Common/AgentIcon';
 import { BuiltInAgentAvatar } from '@/components/Common/BuiltInAgentAvatar';
 import {
+  MENU_CHECK_CLASS,
   MENU_HINT_CLASS,
   MENU_ITEM_CLASS,
   MENU_LABEL_CLASS,
   MENU_SECTION_LABEL_CLASS,
-  MENU_GROUP_CLASS,
   MENU_SEPARATOR_CLASS,
 } from '@/components/Common/menuStyles';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
@@ -37,6 +37,19 @@ export interface AgentChoice {
   mode: AgentMode;
   binding: AgentBinding;
 }
+
+/**
+ * The surface of an Agent menu. Every size in it is a multiple of 4px: its
+ * 16px radius is the 8px of a row plus the 8px of padding between them, so a
+ * row's hover and selected fill sits concentric with the panel's corner.
+ */
+export const AGENT_MENU_SURFACE_CLASS = 'rounded-2xl p-2';
+
+/** A row of an Agent menu: 28px high, 8px radius. */
+export const AGENT_MENU_ROW_CLASS = 'rounded-lg';
+
+/** A section label of an Agent menu: a 24px box, 16px line, 4px padding. */
+export const AGENT_MENU_LABEL_CLASS = 'leading-4';
 
 /** The built-in (Huabu) agent binding. */
 export const INTERNAL_BINDING: AgentBinding = { kind: 'internal' };
@@ -80,24 +93,31 @@ export function AgentMenuRow({
       onClick={onClick}
       title={title}
       tooltipWrapperClassName="block w-full"
-      className={cn(MENU_ITEM_CLASS, current && 'text-info-fg')}
+      className={cn(
+        MENU_ITEM_CLASS,
+        AGENT_MENU_ROW_CLASS,
+        current && 'bg-info-bg',
+      )}
     >
       <span className="shrink-0">{icon}</span>
-      <span className={MENU_LABEL_CLASS}>{label}</span>
+      <span className={cn(MENU_LABEL_CLASS, 'truncate')}>{label}</span>
       {hint && <span className={MENU_HINT_CLASS}>{hint}</span>}
+      {current && (
+        <span className={MENU_CHECK_CLASS}>
+          <Check aria-hidden />
+        </span>
+      )}
     </Button>
   );
 }
 
 interface AgentMenuOptionsProps {
-  /** Subordinate section label shown above the rows. */
-  heading: string;
+  /** Subordinate section label shown above the rows; none when omitted. */
+  heading?: string;
   currentBinding: AgentBinding;
   currentMode: AgentMode;
   profiles: AgentProfileView[];
   builtInModes?: readonly AgentMode[];
-  /** External choices can be peers of the heading or nested within it. */
-  externalGroup?: 'peer' | 'nested';
   /** Grey out every row (e.g. mid-stream) without closing the menu. */
   busy?: boolean;
   /** Tooltip applied to whichever row matches the current binding. */
@@ -118,7 +138,6 @@ export function AgentMenuOptions({
   currentMode,
   profiles,
   builtInModes,
-  externalGroup = 'peer',
   busy,
   currentRowTitle,
   onSelect,
@@ -140,9 +159,14 @@ export function AgentMenuOptions({
 
   return (
     <>
-      <div role="presentation" className={MENU_SECTION_LABEL_CLASS}>
-        {heading}
-      </div>
+      {heading ? (
+        <div
+          role="presentation"
+          className={cn(MENU_SECTION_LABEL_CLASS, AGENT_MENU_LABEL_CLASS)}
+        >
+          {heading}
+        </div>
+      ) : null}
       {modeItems
         .filter((m) => !builtInModes || builtInModes.includes(m.mode))
         .map((m) => {
@@ -164,8 +188,11 @@ export function AgentMenuOptions({
           );
         })}
       {profiles.length > 0 && (
-        <div className={externalGroup === 'nested' ? 'mt-2' : MENU_GROUP_CLASS}>
-          <div role="presentation" className={MENU_SECTION_LABEL_CLASS}>
+        <div className="mt-2 first:mt-0">
+          <div
+            role="presentation"
+            className={cn(MENU_SECTION_LABEL_CLASS, AGENT_MENU_LABEL_CLASS)}
+          >
             {t('chat.externalAgents')}
           </div>
           {profiles.map((profile) => {
@@ -190,7 +217,13 @@ export function AgentMenuOptions({
                 label={profile.alias}
                 current={isCurrent}
                 disabled={busy}
-                title={isCurrent ? currentRowTitle : undefined}
+                // A long alias is cut to the row, so the row carries it whole,
+                // after the current-row note when it has one.
+                title={
+                  isCurrent && currentRowTitle
+                    ? `${profile.alias} — ${currentRowTitle}`
+                    : profile.alias
+                }
                 onClick={() => onSelect({ mode: currentMode, binding })}
               />
             );
@@ -205,7 +238,7 @@ export function AgentMenuOptions({
             tone="neutral"
             size="sm"
             onClick={onAddAgent}
-            className={MENU_ITEM_CLASS}
+            className={cn(MENU_ITEM_CLASS, AGENT_MENU_ROW_CLASS)}
           >
             <Plus size={14} />
             <span className={MENU_LABEL_CLASS}>{t('chat.addAgent')}</span>

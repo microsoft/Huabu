@@ -112,7 +112,7 @@ export function createNoteContentRecognizer(): PointerRecognizer<
   let scale = 1;
   const drag = createNodeDragRecognizer({
     acceptsPointer: () => true,
-    canDrag: (node) => node.data.locked !== true && node.draggable !== false,
+    canDrag: (node) => node.draggable !== false,
     onTap: (nodeId) => {
       if (target?.nodeId === nodeId) {
         useGesturePreviewStore.setState({ noteReadingNodeId: nodeId });

@@ -4,11 +4,10 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 
-import { hasUnlockedAncestry } from '@huabu/shared/canvas-engine';
-
 import { isEditableTarget } from '@/hooks/shortcuts/isEditableTarget';
 
 import type { Node } from '@xyflow/react';
+import type React from 'react';
 
 export interface SidebarMultiSelectionInput {
   orderedVisibleIds: readonly string[];
@@ -118,16 +117,104 @@ export function resolveOrderedSidebarBatchIds(
 }
 
 /**
- * Filters candidate node IDs down to live nodes that are unlocked and have
- * unlocked container ancestry (matching `deleteNodes` canvas rules).
+ * Filters candidate node IDs down to live nodes currently present in the Space.
  */
 export function filterDeletableSidebarNodeIds(
   nodes: readonly Node[],
   candidateIds: readonly string[],
 ): string[] {
   if (candidateIds.length === 0) return [];
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  return candidateIds.filter((id) => hasUnlockedAncestry(byId, id));
+  const liveIds = new Set(nodes.map((node) => node.id));
+  return candidateIds.filter((id) => liveIds.has(id));
+}
+
+export interface SidebarSelectionKeyDownContext {
+  isStudio: boolean;
+  canvasId: string;
+  canWrite: boolean;
+  nodes: readonly Node[];
+  selectNodes: (nodeIds: string[], additive?: boolean) => void;
+  deleteNodes: (nodeIds: string[]) => void;
+  onClearCanvasAnchor?: () => void;
+}
+
+/**
+ * Handles `Escape` (clear selection) and `Delete`/`Backspace` (delete selected
+ * nodes) on a focused sidebar row in both Studio and Canvas modes.
+ * Returns `true` when the key press was handled so callers can skip tree
+ * navigation keys.
+ */
+export function handleSidebarSelectionKeyDown(
+  event: React.KeyboardEvent,
+  ctx: SidebarSelectionKeyDownContext,
+): boolean {
+  if (event.target !== event.currentTarget) return false;
+
+  if (
+    event.key === 'Escape' &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  ) {
+    if (ctx.isStudio) {
+      const studioState = useSidebarSelectionStore.getState();
+      if (studioState.selectedIds !== null) {
+        event.preventDefault();
+        studioState.clearSelection();
+        return true;
+      }
+      return false;
+    }
+    if (ctx.nodes.some((n) => n.selected)) {
+      event.preventDefault();
+      ctx.selectNodes([], false);
+      ctx.onClearCanvasAnchor?.();
+      return true;
+    }
+    return false;
+  }
+
+  if (
+    (event.key === 'Delete' || event.key === 'Backspace') &&
+    !event.nativeEvent.isComposing &&
+    !event.altKey &&
+    !event.ctrlKey
+  ) {
+    if (!ctx.canWrite) return false;
+    if (ctx.isStudio) {
+      const studioState = useSidebarSelectionStore.getState();
+      if (
+        studioState.canvasId === ctx.canvasId &&
+        studioState.selectedIds !== null &&
+        studioState.selectedIds.length > 0
+      ) {
+        event.preventDefault();
+        const deletable = filterDeletableSidebarNodeIds(
+          ctx.nodes,
+          studioState.selectedIds,
+        );
+        if (deletable.length > 0) {
+          ctx.deleteNodes(deletable);
+          studioState.clearSelection();
+        }
+        return true;
+      }
+      return false;
+    }
+    const selected = ctx.nodes.filter((n) => n.selected).map((n) => n.id);
+    if (selected.length > 0) {
+      event.preventDefault();
+      const deletable = filterDeletableSidebarNodeIds(ctx.nodes, selected);
+      if (deletable.length > 0) {
+        ctx.deleteNodes(deletable);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  return false;
 }
 
 export interface SidebarSelectionStoreState {

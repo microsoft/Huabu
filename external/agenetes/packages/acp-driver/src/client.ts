@@ -83,6 +83,29 @@ export interface AcpInitializeResult {
   agentCapabilities?: Record<string, unknown>;
   agentInfo?: { name: string; version: string; title?: string };
   authMethods?: Array<{ id: string; name: string }>;
+  /** Top-level extension metadata; `steering.supported` announces mid-turn input. */
+  _meta?: Record<string, unknown>;
+}
+
+/** Extension method that delivers a user message into the running turn. */
+export const ACP_STEER_METHOD = '_session/steering';
+
+/** Outcome of an {@link AcpAgentClient.steer} request. */
+export type AcpSteerOutcome = 'injected' | 'not_running' | 'unsupported';
+
+/**
+ * True when the agent's initialize response announces `_session/steering`
+ * through `_meta.steering.supported`. Absent or malformed metadata means no.
+ */
+export function agentSupportsSteering(
+  init: AcpInitializeResult | null | undefined,
+): boolean {
+  const steering = init?._meta?.steering;
+  return (
+    !!steering &&
+    typeof steering === 'object' &&
+    (steering as Record<string, unknown>).supported === true
+  );
 }
 
 /**
@@ -550,6 +573,25 @@ export class AcpAgentClient {
       this.cancelPendingPermissionsForSession(sessionId, 'turn_ended');
       signal?.removeEventListener('abort', abortListener);
     }
+  }
+
+  /**
+   * Deliver a user message into the turn that is running now. Always opts in
+   * to `promptRequired`, so an idle agent reports it instead of starting a
+   * detached turn the host does not track.
+   */
+  async steer(
+    sessionId: string,
+    blocks: AcpContentBlock[],
+  ): Promise<AcpSteerOutcome> {
+    if (this._closed) throw new Error('AcpAgentClient is closed');
+    if (!agentSupportsSteering(this._initializeResult)) return 'unsupported';
+    const result = await this.sdk.extMethod(ACP_STEER_METHOD, {
+      sessionId,
+      prompt: blocks,
+      _meta: { steering: { idleBehavior: 'promptRequired' } },
+    });
+    return result.outcome === 'injected' ? 'injected' : 'not_running';
   }
 
   /** Notify the agent to abort the current turn. Fire-and-forget. */

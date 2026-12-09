@@ -155,11 +155,6 @@ export interface CanvasNodeGeometryUpdate {
   size?: NodeGeometrySize;
 }
 
-export interface CanvasNodeLockUpdate {
-  nodeId: CanvasNodeId;
-  locked: boolean;
-}
-
 /**
  * A completed content measurement for one auto-height node.
  *
@@ -272,7 +267,6 @@ export type CanvasCommand =
       nodeIds: CanvasNodeId[];
     }
   | { type: 'SET_NODE_SELECTION'; nodeIds: CanvasNodeId[] }
-  | { type: 'SET_NODE_LOCKED'; items: CanvasNodeLockUpdate[] }
   | {
       /**
        * Apply a completed content measurement to auto-height nodes.
@@ -420,7 +414,6 @@ export type CanvasCommandType = CanvasCommand['type'];
  * history.
  */
 export const UI_ONLY_CANVAS_COMMAND_TYPES = [
-  'SET_NODE_LOCKED',
   'SET_NODE_SELECTION',
   'CHANGE_NODE_TYPE',
   'APPLY_MEASURED_HEIGHT',

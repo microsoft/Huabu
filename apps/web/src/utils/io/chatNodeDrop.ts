@@ -3,13 +3,13 @@
 
 import i18next from 'i18next';
 
-import { resolveSpacePreviewTitle } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadPendingAttachments,
   useChatStore,
 } from '@/store/chatStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
 
 export const HUABU_CHAT_NODES_MIME = 'application/x-huabu-chat-nodes';
 
@@ -99,14 +99,11 @@ export function attachNodesToChatThread({
     const node = nodeById.get(nodeId);
     if (!node) continue;
     const label =
-      node.type === 'spacePreview'
-        ? resolveSpacePreviewTitle(
-            node,
-            spaceTitles,
-            i18next.t('spacePreview.untitledSpace', 'Untitled Space'),
-          )
-        : (typeof node.data.label === 'string' && node.data.label.trim()) ||
-          i18next.t('node.untitled', 'Untitled');
+      resolveNodeListLabel(
+        node,
+        spaceTitles,
+        i18next.t('spacePreview.untitledSpace', 'Untitled Space'),
+      ).trim() || i18next.t('node.untitled', 'Untitled');
 
     chat.addPendingAttachment(threadId, {
       type: 'text',

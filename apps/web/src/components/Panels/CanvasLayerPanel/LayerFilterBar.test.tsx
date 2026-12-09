@@ -133,8 +133,13 @@ describe('single-line Layers filters', () => {
       expect(icon.getAttribute('width')).toBe('14');
       expect(icon.getAttribute('height')).toBe('14');
       expect(icon.classList.contains('lucide')).toBe(true);
-      expect(icon.classList.contains('h-3.5!')).toBe(true);
-      expect(icon.classList.contains('w-3.5!')).toBe(true);
+      const buttonClasses = icon.closest('button')?.classList;
+      expect(
+        buttonClasses?.contains('[&_svg]:size-3.5') ||
+          (buttonClasses?.contains('[&_svg]:h-3.5') &&
+            buttonClasses?.contains('[&_svg]:w-3.5')),
+      ).toBe(true);
+      expect(buttonClasses?.contains('[&_svg]:h-3.25')).toBe(false);
       expect(
         icon.classList.contains('text-fg-subtle') ||
           icon.closest('button')?.classList.contains('text-fg-subtle'),

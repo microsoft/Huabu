@@ -12,7 +12,8 @@ import type { Node } from '@xyflow/react';
 /**
  * Expands legacy Hug Frame shells upward when their persisted geometry lacks
  * the responsive title region. Child absolute positions and the Frame's
- * bottom edge remain unchanged; Manual and locked Frames retain authored
+ * bottom edge remain unchanged; Manual Frames and Frames a retired node lock
+ * pinned (`data.locked`, forgotten only after this step) retain authored
  * geometry.
  */
 export function normalizeFrameHeaderInsets(nodes: Node[]): Node[] {

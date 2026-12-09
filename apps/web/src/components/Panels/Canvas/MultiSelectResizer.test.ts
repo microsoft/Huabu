@@ -12,7 +12,6 @@ import {
 import { QUESTION_NODE_DEFAULT_FONT_SIZE } from '@/utils/node/nodeFontConfig';
 
 import {
-  canSnapshotMultiSelectRoot,
   MultiSelectResizer,
   resolveMultiSelectGeometry,
   resolveMultiSelectScale,
@@ -288,13 +287,6 @@ describe('MultiSelectResizer Frame selection visibility', () => {
       ).toBeNull();
     },
   );
-});
-
-describe('canSnapshotMultiSelectRoot', () => {
-  it('excludes a locked selected root from resize geometry', () => {
-    expect(canSnapshotMultiSelectRoot({ data: { locked: true } })).toBe(false);
-    expect(canSnapshotMultiSelectRoot({ data: {} })).toBe(true);
-  });
 });
 
 describe('resolveMultiSelectScale', () => {

@@ -31,22 +31,15 @@ import {
   type WorkspaceActiveAgentSpace,
 } from '@huabu/shared';
 
-import { hasNodePreview } from '@/components/Nodes/previews';
 import {
-  canRenameSpacePreviewNode,
   getSpacePreviewTargetId,
   openSpaceShortcutTarget,
-  renameSpaceShortcutTarget,
-  resolveSpacePreviewTitle,
 } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
-import {
-  openPreviewNode,
-  openSpaceConversation,
-} from '@/store/previewWorkspace/actions';
+import { openSpaceConversation } from '@/store/previewWorkspace/actions';
 import {
   selectActiveNodeId,
   selectActiveTab,
@@ -54,14 +47,20 @@ import {
 } from '@/store/previewWorkspace/store';
 import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
+import {
+  resolveNodeListLabel,
+  resolveSpaceTitle,
+} from '@/utils/spaceHierarchy';
 import {
   buildSpacePath,
   isMobileViewport,
   parseSpaceRoute,
 } from '@/utils/spaceRoute';
 
+import { TopicNodeRow } from './TopicNodeRow';
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
 import { Button } from '../../Common/Button';
 import { DropdownMenuItem } from '../../Common/DropdownMenu';
@@ -73,24 +72,33 @@ import {
 import { toast } from '../../Common/Toast';
 import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
+import { LayerFilterBar } from '../CanvasLayerPanel/LayerFilterBar';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
+import { nodeMatchesLayerFilters } from '../CanvasLayerPanel/missingNodeFilter';
+import { MissingNodesSummary } from '../CanvasLayerPanel/MissingNodesSummary';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import { useLayerFilterModel } from '../CanvasLayerPanel/useLayerFilterModel';
 import {
-  BatchNodeActionMenuItems,
-  NodeActionMenuItems,
-  TopicClusterActionMenuItems,
-} from '../NodeActionMenuItems';
+  useTreeKeyboardNav,
+  type TreeNavRow,
+} from '../CanvasLayerPanel/useTreeKeyboardNav';
+import { TopicClusterActionMenuItems } from '../NodeActionMenuItems';
 import {
-  filterDeletableSidebarNodeIds,
+  handleSidebarSelectionKeyDown,
   resolveOrderedSidebarBatchIds,
   resolveSidebarMultiSelection,
   useSidebarSelectionStore,
   useStudioSidebarEscapeClear,
 } from '../sidebarMultiSelection';
 import { SidebarPanel } from '../SidebarPanel';
-import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
+import {
+  SIDEBAR_PANEL_CLASS,
+  SIDEBAR_ROW_ACTION_CLASS,
+  SIDEBAR_SEARCH_SLOT_CLASS,
+} from '../sidebarRowStyles';
 
+import type { DataSourceNodeLike } from '../CanvasLayerPanel/types';
 import type { Node } from '@xyflow/react';
 
 const SpaceSectionIcon = getNodeIcon('spacePreview');
@@ -113,6 +121,17 @@ function readStoredOtherSpacesIdleLimit(): OtherSpacesIdleLimit {
   }
   return DEFAULT_OTHER_SPACES_IDLE_LIMIT;
 }
+
+/** The attribute that carries a row's id, for keyboard navigation. */
+const TOPIC_ROW_ATTRIBUTE = 'data-topic-row-id';
+// Row ids carry their section so a node listed in two places stays distinct.
+const topicSectionRowId = (sectionId: string) => `section:${sectionId}`;
+const topicSectionIdOf = (rowId: string) =>
+  rowId.startsWith('section:') ? rowId.slice('section:'.length) : null;
+const topicNodeRowId = (sectionId: string | null, nodeId: string) =>
+  `node:${sectionId ?? ''}:${nodeId}`;
+const topicRemoteRowId = (canvasId: string, threadId: string) =>
+  `remote:${canvasId}:${threadId}`;
 
 interface CanvasTopicsPanelProps {
   isCollapsed?: boolean;
@@ -550,7 +569,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   const nodes = useCanvasStore((s) => s.nodes);
   const edges = useCanvasStore((s) => s.edges);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
-  const tryRename = useCanvasStore((s) => s.tryRename);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const rfInstance = useCanvasStore((s) => s.rfInstance);
   const canvasWrapper = useCanvasStore((s) => s.canvasWrapper);
@@ -570,7 +588,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   );
   useStudioSidebarEscapeClear(isStudio && studioSelectedIds !== null);
   const canvasSelectionAnchorRef = useRef<string | null>(null);
-  const topicsTreeRef = useRef<HTMLDivElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
 
   const canvasKey = canvasId || '__default__';
   const [collapseOverridesByCanvas, setCollapseOverridesByCanvas] = useState<
@@ -680,7 +698,19 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     nodeById,
   ]);
 
-  const snapshot = useMemo(() => {
+  // The chips and missing-file switch shared with Layers narrow the rows, not
+  // the grouping: topics are computed over every node, then rows that do not
+  // match drop out and so do the sections left empty.
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey,
+    setShowMissingOnly,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(nodes);
+  const unfilteredSnapshot = useMemo(() => {
     if (!isContentMounted) {
       return {
         clusters: [] as TopicCluster[],
@@ -692,19 +722,76 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         unclusteredNodeIds: [] as string[],
       };
     }
+    // Sketches are left out of the topics unless the filter asks for them, so
+    // the grouping the filter narrows stays the default one.
     return computeTopicClusters(nodes, edges, {
       sortStatusOverrides,
       sortActivityOverrides,
+      includeSketches: selectedKeys.has('sketch') || showMissingOnly,
     });
   }, [
     edges,
     isContentMounted,
     nodes,
+    selectedKeys,
+    showMissingOnly,
     sortActivityOverrides,
     sortStatusOverrides,
   ]);
 
+  const snapshot = useMemo(() => {
+    if (!isFilterActive) return unfilteredSnapshot;
+    const keep = (nodeId: string) => {
+      const node = nodeById.get(nodeId);
+      return Boolean(
+        node &&
+        nodeMatchesLayerFilters(
+          node as unknown as DataSourceNodeLike,
+          selectedKeys,
+          showMissingOnly,
+        ),
+      );
+    };
+    const narrow = (cluster: TopicCluster): TopicCluster => ({
+      ...cluster,
+      nodeIds: cluster.nodeIds.filter(keep),
+    });
+    const narrowed = (clusters: TopicCluster[]) =>
+      clusters.map(narrow).filter((cluster) => cluster.nodeIds.length > 0);
+    return {
+      ...unfilteredSnapshot,
+      clusters: narrowed(unfilteredSnapshot.clusters),
+      instructionClusters: narrowed(unfilteredSnapshot.instructionClusters),
+      workingItems: unfilteredSnapshot.workingItems.flatMap(
+        (item): TopicWorkingItem[] => {
+          if (item.kind === 'cluster') {
+            const cluster = narrow(item.cluster);
+            return cluster.nodeIds.length > 0 ? [{ ...item, cluster }] : [];
+          }
+          return keep(item.nodeId) ? [item] : [];
+        },
+      ),
+      idleStandaloneAgentIds:
+        unfilteredSnapshot.idleStandaloneAgentIds.filter(keep),
+      standaloneAgentIds: unfilteredSnapshot.standaloneAgentIds.filter(keep),
+      unclusteredNodeIds: unfilteredSnapshot.unclusteredNodeIds.filter(keep),
+    };
+  }, [
+    isFilterActive,
+    nodeById,
+    selectedKeys,
+    showMissingOnly,
+    unfilteredSnapshot,
+  ]);
+
   const { otherSpaceItems, otherSpacesAttentionStatus } = useMemo(() => {
+    // Agents of other Spaces are not nodes here, so a node filter hides them.
+    if (isFilterActive) {
+      return {
+        otherSpaceItems: [] as RemoteActiveAgentItem[],
+        otherSpacesAttentionStatus: 'idle' as TopicAttentionStatus,
+      };
+    }
     const candidates: Array<{
       item: RemoteActiveAgentItem;
       key: string;
@@ -812,6 +899,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     canvasId,
     effectiveMruState.latchedRemote,
     effectiveMruState.remoteViewedAtByKey,
+    isFilterActive,
     otherSpacesIdleLimit,
     remoteSpaces,
   ]);
@@ -842,36 +930,18 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const getNodeLabel = useCallback(
     (node: Node): string => {
-      if (node.type === 'spacePreview') {
-        return resolveSpacePreviewTitle(
-          node,
-          spaceTitles,
-          t('spacePreview.untitledSpace'),
-        );
-      }
-      const raw =
-        typeof node.data.label === 'string' ? node.data.label.trim() : '';
+      const raw = resolveNodeListLabel(
+        node as { type?: string; data: Record<string, unknown> },
+        spaceTitles,
+        t('spacePreview.untitledSpace'),
+      ).trim();
       return raw || t('topics.untitled');
     },
     [spaceTitles, t],
   );
 
-  const handleRenameNode = useCallback(
-    (node: Node, nextName: string): boolean | Promise<boolean> => {
-      if (node.type === 'spacePreview') {
-        const targetId = getSpacePreviewTargetId(node);
-        if (!targetId) {
-          return false;
-        }
-        return renameSpaceShortcutTarget(targetId, nextName);
-      }
-      return tryRename('node', node.id, nextName);
-    },
-    [tryRename],
-  );
-
   const activateNode = useCallback(
-    (node: Node, permanent: boolean) => {
+    (node: Node, permanent: boolean, fromPointer = true) => {
       if (node.type === 'question') {
         const preStatus = getTopicAgentAttentionStatus(node.data);
         if (preStatus !== 'idle') {
@@ -939,35 +1009,40 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
 
       if (node.type === 'spacePreview') {
-        const targetCanvasId = getSpacePreviewTargetId(node);
-        openSpaceShortcutTarget({
-          targetCanvasId,
-          entryNodeId: node.id,
-          sourceCanvasId: canvasId,
-          workspaceId,
-        });
-      } else if (node.type === 'question') {
-        const threadId = node.data.threadId;
-        if (typeof threadId === 'string' && threadId) {
-          const tabId = openPreviewNode(node.id, {
-            transient: !permanent,
-            userInitiated: true,
-          });
-          if (tabId) {
-            usePreviewWorkspaceStore
-              .getState()
-              .requestChatOpen(tabId, 'bottom');
+        if (studioActive || permanent) {
+          const targetCanvasId = getSpacePreviewTargetId(node);
+          if (
+            !targetCanvasId ||
+            !openSpaceShortcutTarget({
+              targetCanvasId,
+              entryNodeId: node.id,
+              sourceCanvasId: canvasId,
+              workspaceId,
+            })
+          ) {
+            toast(t('layers.nodeUnavailable'), { tone: 'warning' });
           }
-        } else {
+        } else if (rfInstance) {
           toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
         }
-      } else if (hasNodePreview(node.type ?? '')) {
-        openPreviewNode(node.id, {
+      } else {
+        // A node with nothing to open is only focused; say so for an Agent
+        // without a conversation, and for any other node when the canvas or
+        // Studio shows. A single click previews without taking focus, so the
+        // row stays where F2 and the arrow keys reach it; a double-click or
+        // Enter/Space moves into the Preview.
+        const opened = openNodePreview(node, {
           transient: !permanent,
           userInitiated: true,
+          notify: false,
+          preserveFocus: fromPointer && !permanent,
         });
-      } else if (rfInstance || studioActive) {
-        toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
+        if (
+          !opened &&
+          (node.type === 'question' || rfInstance || studioActive)
+        ) {
+          toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
+        }
       }
 
       const panel = usePanelStore.getState();
@@ -1095,44 +1170,38 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     return ordered;
   }, [isSectionCollapsed, nodeById, snapshot]);
 
-  const explicitSelectedIdSet = useMemo(() => {
+  const selectedIdSet = useMemo(() => {
     if (isStudio) {
-      if (studioSelectedIds === null) return null;
-      const set = new Set<string>();
-      for (const id of studioSelectedIds) {
-        if (nodeById.has(id)) set.add(id);
+      if (studioSelectedIds !== null) {
+        const set = new Set<string>();
+        for (const id of studioSelectedIds) {
+          if (nodeById.has(id)) set.add(id);
+        }
+        return set;
       }
-      return set;
+      if (activePreviewNodeId && nodeById.has(activePreviewNodeId)) {
+        return new Set([activePreviewNodeId]);
+      }
+      return new Set<string>();
     }
+    // In Canvas mode, the Canvas selection alone decides which rows are
+    // highlighted, matching Layers so Cmd/Ctrl+Click can deselect an open tab.
     const set = new Set<string>();
     for (const node of nodes) {
       if (node.selected) set.add(node.id);
     }
-    return set.size > 0 ? set : null;
-  }, [isStudio, nodeById, nodes, studioSelectedIds]);
+    return set;
+  }, [activePreviewNodeId, isStudio, nodeById, nodes, studioSelectedIds]);
 
-  const selectedIdSet = useMemo(() => {
-    if (explicitSelectedIdSet !== null) {
-      return explicitSelectedIdSet;
-    }
-    if (activePreviewNodeId && nodeById.has(activePreviewNodeId)) {
-      return new Set([activePreviewNodeId]);
-    }
-    return new Set<string>();
-  }, [activePreviewNodeId, explicitSelectedIdSet, nodeById]);
+  const hasExplicitBatchSelection = isStudio
+    ? studioSelectedIds !== null && selectedIdSet.size > 1
+    : selectedIdSet.size > 1;
 
-  const hasExplicitBatchSelection =
-    explicitSelectedIdSet !== null && explicitSelectedIdSet.size > 1;
-
-  const handleNodeRowClick = useCallback(
+  const selectWithModifier = useCallback(
     (node: Node, event: React.MouseEvent) => {
       event.stopPropagation();
       const isShift = event.shiftKey;
       const isMulti = event.metaKey || event.ctrlKey;
-      if (!isShift && !isMulti) {
-        activateNode(node, false);
-        return;
-      }
 
       if (usePanelStore.getState().isStudio) {
         const studioState = useSidebarSelectionStore.getState();
@@ -1161,22 +1230,16 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         return;
       }
 
-      const liveNodes = useCanvasStore.getState().nodes;
-      const explicitCanvasIds = liveNodes
-        .filter((candidate) => candidate.selected)
+      const currentSelectedIds = useCanvasStore
+        .getState()
+        .nodes.filter((candidate) => candidate.selected)
         .map((candidate) => candidate.id);
-      const seedIds =
-        explicitCanvasIds.length > 0
-          ? explicitCanvasIds
-          : activePreviewNodeId && nodeById.has(activePreviewNodeId)
-            ? [activePreviewNodeId]
-            : [];
       const currentAnchor =
         canvasSelectionAnchorRef.current ??
-        (seedIds.length === 1 ? seedIds[0] : null);
+        (currentSelectedIds.length === 1 ? currentSelectedIds[0] : null);
       const next = resolveSidebarMultiSelection({
         orderedVisibleIds: orderedVisibleNodeIds,
-        currentSelectedIds: seedIds,
+        currentSelectedIds,
         anchorId: currentAnchor,
         clickedId: node.id,
         shiftKey: isShift,
@@ -1189,7 +1252,6 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
     },
     [
-      activateNode,
       activePreviewNodeId,
       canvasId,
       canvasWrapper,
@@ -1218,7 +1280,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         .getState()
         .nodes.filter((candidate) => candidate.selected)
         .map((candidate) => candidate.id);
-      if (currentSelected.length > 0 && !currentSelected.includes(nodeId)) {
+      if (!currentSelected.includes(nodeId)) {
         selectNodes([nodeId], false);
         canvasSelectionAnchorRef.current = nodeId;
       }
@@ -1232,189 +1294,241 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     }
   }, []);
 
-  const focusTopicRow = useCallback((nodeId: string) => {
-    const escaped =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(`topic-node-${nodeId}`)
-        : `topic-node-${nodeId}`;
-    topicsTreeRef.current
-      ?.querySelector<HTMLElement>(`[data-testid="${escaped}"]`)
-      ?.focus();
-  }, []);
+  const getBatchNodeIds = useCallback(
+    () => resolveOrderedSidebarBatchIds(orderedVisibleNodeIds, selectedIdSet),
+    [orderedVisibleNodeIds, selectedIdSet],
+  );
 
-  const handleNodeRowKeyDown = useCallback(
-    (nodeId: string, event: React.KeyboardEvent) => {
-      if (event.target !== event.currentTarget) return;
-      const node = nodeById.get(nodeId);
-      if (!node) return;
+  const hasInteractedRemoteInSpace = Boolean(
+    effectiveMruState.interactedRemoteByCanvas[canvasKey],
+  );
+  const otherSpacesDefaultCollapsed =
+    otherSpacesAttentionStatus === 'idle' &&
+    !hasInteractedRemoteInSpace &&
+    activeRemoteKey === null;
 
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        activateNode(node, false);
-        return;
+  // The visible rows in the order they render, for keyboard navigation (the
+  // same hook as the Layers tree). Row ids carry their section so a node that
+  // shows in two places stays distinct; `renderSection`, `renderNodeRow` and
+  // `renderOtherSpacesSection` below use the same ids.
+  const keyboardModel = useMemo(() => {
+    const rows: TreeNavRow[] = [];
+    const activate = new Map<string, () => void>();
+    const nodeOfRow = new Map<string, string>();
+    if (isSearchActive || !isContentMounted) {
+      return { rows, activate, nodeOfRow };
+    }
+    const addSection = (
+      sectionId: string,
+      childCount: number,
+      defaultCollapsed = false,
+    ) => {
+      const id = topicSectionRowId(sectionId);
+      const collapsed = isSectionCollapsed(sectionId, defaultCollapsed);
+      rows.push({ id, parentId: null, collapsible: true, collapsed });
+      activate.set(id, () => toggleSection(sectionId, defaultCollapsed));
+      return !collapsed && childCount > 0;
+    };
+    const addNodes = (sectionId: string | null, nodeIds: readonly string[]) => {
+      for (const nodeId of nodeIds) {
+        const node = nodeById.get(nodeId);
+        if (!node) continue;
+        const id = topicNodeRowId(sectionId, nodeId);
+        rows.push({
+          id,
+          parentId: sectionId === null ? null : topicSectionRowId(sectionId),
+          collapsible: false,
+          collapsed: false,
+        });
+        activate.set(id, () => activateNode(node, false, false));
+        nodeOfRow.set(id, nodeId);
       }
+    };
+    if (otherSpaceItems.length > 0) {
       if (
-        event.key === 'Escape' &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.shiftKey
+        addSection(
+          'other-spaces',
+          otherSpaceItems.length,
+          otherSpacesDefaultCollapsed,
+        )
       ) {
-        if (usePanelStore.getState().isStudio) {
-          const studioState = useSidebarSelectionStore.getState();
-          if (studioState.selectedIds !== null) {
-            event.preventDefault();
-            studioState.clearSelection();
-          }
-        } else {
-          const snapshot = useCanvasStore.getState();
-          if (snapshot.nodes.some((candidate) => candidate.selected)) {
-            event.preventDefault();
-            snapshot.selectNodes([], false);
-            canvasSelectionAnchorRef.current = null;
-          }
-        }
-        return;
-      }
-      if (
-        (event.key === 'Delete' || event.key === 'Backspace') &&
-        !event.nativeEvent.isComposing &&
-        !event.altKey &&
-        !event.ctrlKey
-      ) {
-        const snapshot = useCanvasStore.getState();
-        if (!selectCanWriteCanvas(snapshot)) {
-          return;
-        }
-        if (usePanelStore.getState().isStudio) {
-          const studioState = useSidebarSelectionStore.getState();
-          if (
-            studioState.canvasId === canvasId &&
-            studioState.selectedIds !== null &&
-            studioState.selectedIds.length > 0
-          ) {
-            event.preventDefault();
-            const deletable = filterDeletableSidebarNodeIds(
-              snapshot.nodes,
-              studioState.selectedIds,
-            );
-            if (deletable.length > 0) {
-              snapshot.deleteNodes(deletable);
-              studioState.clearSelection();
-            }
-          }
-          return;
-        }
-        const selected = snapshot.nodes
-          .filter((candidate) => candidate.selected)
-          .map((candidate) => candidate.id);
-        if (selected.length > 0) {
-          event.preventDefault();
-          const deletable = filterDeletableSidebarNodeIds(
-            snapshot.nodes,
-            selected,
-          );
-          if (deletable.length > 0) {
-            snapshot.deleteNodes(deletable);
-          }
-        }
-        return;
-      }
-      const idx = orderedVisibleNodeIds.indexOf(nodeId);
-      if (idx < 0) return;
-      if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        if (idx < orderedVisibleNodeIds.length - 1) {
-          focusTopicRow(orderedVisibleNodeIds[idx + 1]);
-        }
-        return;
-      }
-      if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        if (idx > 0) {
-          focusTopicRow(orderedVisibleNodeIds[idx - 1]);
+        for (const item of otherSpaceItems) {
+          const id = topicRemoteRowId(item.canvasId, item.agent.threadId);
+          rows.push({
+            id,
+            parentId: topicSectionRowId('other-spaces'),
+            collapsible: false,
+            collapsed: false,
+          });
+          activate.set(id, () => activateRemoteAgent(item));
         }
       }
+    }
+    for (const item of snapshot.workingItems) {
+      if (item.kind === 'cluster') {
+        if (item.cluster.nodeIds.length === 0) continue;
+        if (
+          addSection(
+            item.cluster.id,
+            item.cluster.nodeIds.length,
+            Boolean(item.cluster.isInstruction),
+          )
+        ) {
+          addNodes(item.cluster.id, item.cluster.nodeIds);
+        }
+      } else {
+        addNodes(null, [item.nodeId]);
+      }
+    }
+    const sections: [string, readonly string[], boolean][] = [
+      ['standalone-agents', snapshot.idleStandaloneAgentIds, false],
+      ...snapshot.instructionClusters.map(
+        (cluster): [string, readonly string[], boolean] => [
+          cluster.id,
+          cluster.nodeIds,
+          Boolean(cluster.isInstruction),
+        ],
+      ),
+      ['unclustered', snapshot.unclusteredNodeIds, false],
+    ];
+    for (const [sectionId, nodeIds, defaultCollapsed] of sections) {
+      if (nodeIds.length === 0) continue;
+      if (addSection(sectionId, nodeIds.length, defaultCollapsed)) {
+        addNodes(sectionId, nodeIds);
+      }
+    }
+    return { rows, activate, nodeOfRow };
+  }, [
+    activateNode,
+    activateRemoteAgent,
+    isContentMounted,
+    isSearchActive,
+    isSectionCollapsed,
+    nodeById,
+    otherSpaceItems,
+    otherSpacesDefaultCollapsed,
+    snapshot,
+    toggleSection,
+  ]);
+
+  const sectionRows = keyboardModel.rows.filter((row) => row.collapsible);
+  const hasAnyExpandedSection = sectionRows.some((row) => !row.collapsed);
+  const toggleAllSections = useCallback(() => {
+    const nextCollapsed = hasAnyExpandedSection;
+    setCollapseOverridesByCanvas((prev) => {
+      const nextCanvasOverrides: Record<string, boolean> = {
+        ...prev[canvasKey],
+      };
+      for (const row of sectionRows) {
+        const sectionId = topicSectionIdOf(row.id);
+        if (sectionId !== null) {
+          nextCanvasOverrides[sectionId] = nextCollapsed;
+        }
+      }
+      return {
+        ...prev,
+        [canvasKey]: nextCanvasOverrides,
+      };
+    });
+  }, [canvasKey, hasAnyExpandedSection, sectionRows]);
+
+  const navigationState = useRef({ focusedId: null as string | null }).current;
+  const activateRow = useCallback(
+    (id: string) => keyboardModel.activate.get(id)?.(),
+    [keyboardModel],
+  );
+  const setSectionCollapsed = useCallback(
+    (rowId: string, collapsed: boolean) => {
+      const sectionId = topicSectionIdOf(rowId);
+      if (sectionId === null) return;
+      setCollapseOverridesByCanvas((prev) => {
+        if (prev[canvasKey]?.[sectionId] === collapsed) return prev;
+        return {
+          ...prev,
+          [canvasKey]: {
+            ...prev[canvasKey],
+            [sectionId]: collapsed,
+          },
+        };
+      });
     },
-    [activateNode, canvasId, focusTopicRow, nodeById, orderedVisibleNodeIds],
+    [canvasKey],
+  );
+  const isSelectedRow = useCallback(
+    (rowId: string) => {
+      const nodeId = keyboardModel.nodeOfRow.get(rowId);
+      return nodeId !== undefined && selectedIdSet.has(nodeId);
+    },
+    [keyboardModel, selectedIdSet],
+  );
+  const { setFocusedId, onRowKeyDown, tabIndexFor } = useTreeKeyboardNav({
+    rows: keyboardModel.rows,
+    containerRef: treeRef,
+    rowAttribute: TOPIC_ROW_ATTRIBUTE,
+    navigationState,
+    isPreferred: isSelectedRow,
+    onActivate: activateRow,
+    onSetCollapsed: setSectionCollapsed,
+  });
+  const handleTopicNodeRowKeyDown = useCallback(
+    (rowId: string, event: React.KeyboardEvent) => {
+      const canvasSnapshot = useCanvasStore.getState();
+      if (
+        handleSidebarSelectionKeyDown(event, {
+          isStudio: usePanelStore.getState().isStudio,
+          canvasId: canvasSnapshot.canvasId,
+          canWrite: selectCanWriteCanvas(canvasSnapshot),
+          nodes: canvasSnapshot.nodes,
+          selectNodes: canvasSnapshot.selectNodes,
+          deleteNodes: canvasSnapshot.deleteNodes,
+          onClearCanvasAnchor: () => {
+            canvasSelectionAnchorRef.current = null;
+          },
+        })
+      ) {
+        return;
+      }
+      onRowKeyDown(rowId, event);
+    },
+    [onRowKeyDown],
+  );
+  /** The props a section header or remote row needs for keyboard navigation. */
+  const rowNav = useCallback(
+    (rowId: string) => ({
+      [TOPIC_ROW_ATTRIBUTE]: rowId,
+      tabIndex: tabIndexFor(rowId),
+      onFocus: () => setFocusedId(rowId),
+      onKeyDown: (event: React.KeyboardEvent) => onRowKeyDown(rowId, event),
+    }),
+    [onRowKeyDown, setFocusedId, tabIndexFor],
   );
 
   const renderNodeRow = useCallback(
-    (nodeId: string, depth: number) => {
+    (nodeId: string, depth: number, sectionId: string | null) => {
       const node = nodeById.get(nodeId);
-      if (!node) {
-        return null;
-      }
+      if (!node) return null;
       const isSelected = selectedIdSet.has(node.id);
       const isBatchSelected = hasExplicitBatchSelection && isSelected;
-      const canRename =
-        node.type === 'spacePreview'
-          ? canRenameSpacePreviewNode(node)
-          : canWrite && !node.data.locked;
+      const rowId = topicNodeRowId(sectionId, nodeId);
       return (
-        <TreeRowItem
-          key={node.id}
+        <TopicNodeRow
+          key={rowId}
+          node={node}
+          canvasId={canvasId}
+          canWrite={canWrite}
           depth={depth}
-          role="treeitem"
-          tabIndex={0}
-          aria-selected={isSelected}
-          data-testid={`topic-node-${node.id}`}
-          icon={<LayerNodeIcon node={node} />}
           label={getNodeLabel(node)}
           isSelected={isSelected}
-          draggable={Boolean(canvasId)}
-          onDragStart={(event) => {
-            if (!canvasId) {
-              return;
-            }
-            const dragIds = isBatchSelected
-              ? resolveOrderedSidebarBatchIds(
-                  orderedVisibleNodeIds,
-                  selectedIdSet,
-                  node.id,
-                )
-              : [node.id];
-            writeChatNodesDragData(event.dataTransfer, {
-              canvasId,
-              nodeIds: dragIds,
-            });
-          }}
-          editable={canRename}
-          renameOnDoubleClick={false}
-          onRename={(nextName) => handleRenameNode(node, nextName)}
-          onClick={(event) => handleNodeRowClick(node, event)}
-          onDoubleClick={() => activateNode(node, true)}
-          onKeyDown={(event) => handleNodeRowKeyDown(node.id, event)}
-          onMenuOpenChange={(open) => handleNodeMenuOpenChange(node.id, open)}
-          renderMenuItems={
-            isBatchSelected
-              ? canWrite && canvasId
-                ? ({ closeMenu, anchorElement }) => (
-                    <BatchNodeActionMenuItems
-                      nodeIds={resolveOrderedSidebarBatchIds(
-                        orderedVisibleNodeIds,
-                        selectedIdSet,
-                      )}
-                      canvasId={canvasId}
-                      canWrite={canWrite}
-                      anchorElement={anchorElement}
-                      onSelectAction={closeMenu}
-                      onAfterDelete={handleClearBatchSelection}
-                    />
-                  )
-                : undefined
-              : ({ closeMenu, anchorElement, startRename }) => (
-                  <NodeActionMenuItems
-                    node={node}
-                    canvasId={canvasId}
-                    canWrite={canWrite}
-                    surface="sidebar"
-                    anchorElement={anchorElement}
-                    onRequestRename={canRename ? startRename : undefined}
-                    onSelectAction={closeMenu}
-                  />
-                )
-          }
+          isBatchSelected={isBatchSelected}
+          getBatchNodeIds={getBatchNodeIds}
+          onClearBatchSelection={handleClearBatchSelection}
+          onMenuOpenChange={handleNodeMenuOpenChange}
+          onActivate={activateNode}
+          onModifierSelect={selectWithModifier}
+          rowId={rowId}
+          tabIndex={tabIndexFor(rowId)}
+          onRowFocus={setFocusedId}
+          onRowKeyDown={handleTopicNodeRowKeyDown}
         />
       );
     },
@@ -1422,21 +1536,18 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       activateNode,
       canWrite,
       canvasId,
+      getBatchNodeIds,
       getNodeLabel,
       handleClearBatchSelection,
       handleNodeMenuOpenChange,
-      handleNodeRowClick,
-      handleNodeRowKeyDown,
-      handleRenameNode,
+      handleTopicNodeRowKeyDown,
       hasExplicitBatchSelection,
       nodeById,
-      orderedVisibleNodeIds,
+      selectWithModifier,
       selectedIdSet,
+      setFocusedId,
+      tabIndexFor,
     ],
-  );
-
-  const hasInteractedRemoteInSpace = Boolean(
-    effectiveMruState.interactedRemoteByCanvas[canvasKey],
   );
 
   const renderOtherSpacesSection = useCallback(() => {
@@ -1444,11 +1555,10 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       return null;
     }
     const sectionId = 'other-spaces';
-    const defaultCollapsed =
-      otherSpacesAttentionStatus === 'idle' &&
-      !hasInteractedRemoteInSpace &&
-      activeRemoteKey === null;
-    const sectionCollapsed = isSectionCollapsed(sectionId, defaultCollapsed);
+    const sectionCollapsed = isSectionCollapsed(
+      sectionId,
+      otherSpacesDefaultCollapsed,
+    );
     return (
       <div
         key={sectionId}
@@ -1461,15 +1571,18 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           aria-expanded={!sectionCollapsed}
           icon={
             <SectionHeaderIcon
-              icon={<SpaceSectionIcon size={14} className="h-3.5! w-3.5!" />}
+              icon={<SpaceSectionIcon size={14} />}
               attentionStatus={otherSpacesAttentionStatus}
             />
           }
           label={`${t('topics.otherSpaces')} (${otherSpaceItems.length})`}
           isCollapsible
           isCollapsed={sectionCollapsed}
-          onToggleCollapse={() => toggleSection(sectionId, defaultCollapsed)}
-          onClick={() => toggleSection(sectionId, defaultCollapsed)}
+          onToggleCollapse={() =>
+            toggleSection(sectionId, otherSpacesDefaultCollapsed)
+          }
+          onClick={() => toggleSection(sectionId, otherSpacesDefaultCollapsed)}
+          {...rowNav(topicSectionRowId(sectionId))}
           renderMenuItems={({ closeMenu }) => (
             <>
               <div className={MENU_SECTION_LABEL_CLASS}>
@@ -1504,10 +1617,10 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           otherSpaceItems.map((item) => {
             const key = `${item.canvasId}:${item.agent.threadId}`;
             const isSelected = activeRemoteKey === key;
-            const spaceLabel =
-              spaceTitles[item.canvasId]?.trim() ||
-              item.spaceTitle?.trim() ||
-              t('canvasList.untitled');
+            const spaceLabel = resolveSpaceTitle(
+              spaceTitles[item.canvasId]?.trim() || item.spaceTitle,
+              t('spacePreview.untitledSpace'),
+            );
             const openSpaceLabel = t('topics.openSpace', { space: spaceLabel });
             return (
               <TreeRowItem
@@ -1527,6 +1640,9 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                 label={item.agent.title?.trim() || t('topics.untitled')}
                 isSelected={isSelected}
                 onClick={() => activateRemoteAgent(item)}
+                {...rowNav(
+                  topicRemoteRowId(item.canvasId, item.agent.threadId),
+                )}
                 trailing={
                   <>
                     <span
@@ -1554,11 +1670,12 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     activeRemoteKey,
     canvasId,
     handleSelectOtherSpacesIdleLimit,
-    hasInteractedRemoteInSpace,
     isSectionCollapsed,
     otherSpaceItems,
     otherSpacesAttentionStatus,
+    otherSpacesDefaultCollapsed,
     otherSpacesIdleLimit,
+    rowNav,
     spaceTitles,
     t,
     toggleSection,
@@ -1600,7 +1717,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             aria-expanded={!sectionCollapsed}
             icon={
               <SectionHeaderIcon
-                icon={<FolderTree size={14} className="h-3.5! w-3.5!" />}
+                icon={<FolderTree size={14} />}
                 attentionStatus={attentionStatus}
               />
             }
@@ -1620,6 +1737,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             }
             onToggleCollapse={() => toggleSection(sectionId, defaultCollapsed)}
             onClick={() => toggleSection(sectionId, defaultCollapsed)}
+            {...rowNav(topicSectionRowId(sectionId))}
             renderMenuItems={
               showClusterMenu
                 ? ({ closeMenu, anchorElement }) => (
@@ -1635,7 +1753,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             }
           />
           {!sectionCollapsed &&
-            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1))}
+            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1, sectionId))}
         </div>
       );
     },
@@ -1645,6 +1763,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       isSectionCollapsed,
       nodeById,
       renderNodeRow,
+      rowNav,
       toggleSection,
     ],
   );
@@ -1660,27 +1779,58 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       isCollapsed={isCollapsed}
       onToggle={onToggle}
       title={t('topics.title')}
+      className={SIDEBAR_PANEL_CLASS}
       hideHeader
-      iconCollapsed={<PanelLeftOpen size={18} />}
-      iconExpanded={<PanelLeftClose size={18} />}
+      iconCollapsed={<PanelLeftOpen size={16} />}
+      iconExpanded={<PanelLeftClose size={16} />}
     >
       {isContentMounted ? (
         <div
           className="flex h-full min-h-0 flex-col overflow-hidden"
           data-testid="canvas-topics-panel"
         >
-          <div className="shrink-0 px-2 pb-1.5">
+          <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
             <CanvasSearchInput closeOnUnmount={false} />
           </div>
+          <LayerFilterBar
+            availableKeys={availableKeys}
+            selectedKeys={selectedKeys}
+            onToggleKey={toggleKey}
+            hasAnyFrame={sectionRows.length > 0}
+            hasAnyExpandedFrame={hasAnyExpandedSection}
+            onToggleAllFrames={toggleAllSections}
+            isSearchActive={isSearchActive}
+            collapseAllTitles={{
+              collapse: t('topics.collapseAll'),
+              expand: t('topics.expandAll'),
+            }}
+          />
+          {missingNodeCount > 0 && (
+            <MissingNodesSummary
+              count={missingNodeCount}
+              isActive={showMissingOnly}
+              isDisabled={isSearchActive}
+              onToggle={() => setShowMissingOnly(!showMissingOnly)}
+              onClear={() => setShowMissingOnly(false)}
+            />
+          )}
           {isSearchActive ? (
             <CanvasSearchResults />
           ) : !hasAnyItems ? (
             <div className="flex flex-1 items-center justify-center px-4">
-              <EmptyState message={t('topics.empty')} />
+              <EmptyState
+                message={
+                  showMissingOnly
+                    ? t('topics.noMissingMatches')
+                    : isFilterActive
+                      ? t('topics.noMatches')
+                      : t('topics.empty')
+                }
+              />
             </div>
           ) : (
             <div
-              ref={topicsTreeRef}
+              ref={treeRef}
               role="tree"
               aria-label={t('topics.title')}
               aria-multiselectable="true"
@@ -1702,7 +1852,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                     className="mb-1"
                     data-testid={`topic-promoted-agent-${item.nodeId}`}
                   >
-                    {renderNodeRow(item.nodeId, 0)}
+                    {renderNodeRow(item.nodeId, 0, null)}
                   </div>
                 ),
               )}

@@ -75,7 +75,15 @@ function parseDataUrl(url: string): { mimeType: string; data: string } | null {
 export async function resolveImageUrl(
   url: string,
   defaultCanvasId: string | null,
+  options: {
+    /**
+     * Largest decoded image to return, in bytes. Defaults to the inline cap; a
+     * caller that shrinks the image before it is sent may allow a larger source.
+     */
+    maxBytes?: number;
+  } = {},
 ): Promise<ResolvedImage> {
+  const maxBytes = options.maxBytes ?? MAX_INLINE_IMAGE_BYTES;
   // Canvas-scoped artifacts + already-baked data: URLs go through the
   // shared helper. It returns the input unchanged for unrelated URLs
   // (external http(s), bare paths, etc.).
@@ -103,7 +111,7 @@ export async function resolveImageUrl(
     // multi-MB canvas artifact would otherwise sail through and tip
     // the request over the upstream LLM's body limit.
     const sizeBytes = base64DecodedByteLength(parsed.data);
-    if (sizeBytes > MAX_INLINE_IMAGE_BYTES) {
+    if (sizeBytes > maxBytes) {
       return {
         kind: 'skipped',
         reason: 'too_large',
@@ -140,10 +148,7 @@ export async function resolveImageUrl(
       // moment the cap is exceeded — without this, `arrayBuffer()`
       // happily buffers the whole response regardless of size.
       const declaredSize = Number(res.headers.get('content-length') ?? '');
-      if (
-        Number.isFinite(declaredSize) &&
-        declaredSize > MAX_INLINE_IMAGE_BYTES
-      ) {
+      if (Number.isFinite(declaredSize) && declaredSize > maxBytes) {
         return {
           kind: 'skipped',
           reason: 'too_large',
@@ -157,7 +162,7 @@ export async function resolveImageUrl(
         // No streamable body — fall back to the buffered path but still
         // bound the result.
         const buffer = Buffer.from(await res.arrayBuffer());
-        if (buffer.byteLength > MAX_INLINE_IMAGE_BYTES) {
+        if (buffer.byteLength > maxBytes) {
           return {
             kind: 'skipped',
             reason: 'too_large',
@@ -180,7 +185,7 @@ export async function resolveImageUrl(
         if (done) break;
         if (!value) continue;
         total += value.byteLength;
-        if (total > MAX_INLINE_IMAGE_BYTES) {
+        if (total > maxBytes) {
           // Release the stream so the underlying connection can close.
           await reader.cancel().catch(() => {});
           return {
