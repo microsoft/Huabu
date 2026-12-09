@@ -28,13 +28,19 @@ describe('releaseAnchor', () => {
     expect(releaseAnchor(selection)).toBe(selection);
   });
 
-  it('is the release point when it is on the selection, whichever end it is', () => {
-    release(120, 210);
-    const first = releaseAnchor(selection);
-    expect(first).toMatchObject({ x: 120, width: 0 });
-    expect(first.y + first.height / 2).toBe(210);
+  it('is the release point when it is on the last line', () => {
     release(390, 255);
-    expect(releaseAnchor(selection)).toMatchObject({ x: 390 });
+    const last = releaseAnchor(selection);
+    expect(last).toMatchObject({ x: 390, width: 0 });
+    expect(last.y + last.height / 2).toBe(255);
+  });
+
+  it('lines up with the release point but sits under the whole selection when it is above the last line', () => {
+    release(120, 210);
+    const above = releaseAnchor(selection);
+    expect(above).toMatchObject({ x: 120, width: 0 });
+    expect(above.top).toBe(selection.top);
+    expect(above.bottom).toBe(selection.bottom);
   });
 
   it('allows a little slack beside the selection', () => {

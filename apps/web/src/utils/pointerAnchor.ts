@@ -37,10 +37,25 @@ export function pointAnchor(x: number, y: number): DOMRect {
 }
 
 /**
- * The reference to place chrome for `selection` by: the point where the mouse
- * was last released when that is on or beside the selection, else the
- * selection itself, which is all there is for a selection made by keyboard or
- * touch.
+ * Where a form opens after a button press: at the pointer, or at `fallback`
+ * for a press from the keyboard, which has no point.
+ */
+export function pressAnchor(
+  event: { detail: number; clientX: number; clientY: number },
+  fallback: DOMRect | undefined,
+): DOMRect | undefined {
+  return event.detail > 0
+    ? pointAnchor(event.clientX, event.clientY)
+    : fallback;
+}
+
+/**
+ * The reference to place chrome for `selection` by. When the mouse was last
+ * released on or beside the selection, chrome lines up with that point
+ * horizontally; vertically it sits under the release point if that is on the
+ * selection's last line, else under the whole selection, so it never covers
+ * selected text. A selection made by keyboard or touch has no release point,
+ * so it is the selection itself.
  */
 export function releaseAnchor<T extends DOMRect | undefined>(
   selection: T,
@@ -52,7 +67,9 @@ export function releaseAnchor<T extends DOMRect | undefined>(
     x <= selection.right + SLACK_PX &&
     y >= selection.top - SLACK_PX &&
     y <= selection.bottom + SLACK_PX;
-  return beside ? pointAnchor(x, y) : selection;
+  if (!beside) return selection;
+  if (y >= selection.bottom - LINE_PX) return pointAnchor(x, y);
+  return new DOMRect(x, selection.top, 0, selection.height);
 }
 
 /** Forgets the last release; for tests. */

@@ -20,7 +20,7 @@ import { useTrackAttention } from '@/hooks/useTrackAttention';
 import useCanvasStore from '@/store/canvasStore';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
 import { copyToClipboard } from '@/utils/io/clipboard';
-import { pointAnchor, releaseAnchor } from '@/utils/pointerAnchor';
+import { pressAnchor, releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { FileReadResult } from '@huabu/shared';
@@ -227,20 +227,16 @@ export function FileCommentActions({
                 }
                 // The form opens where the pointer pressed Comment; a press
                 // from the keyboard has no point, so it keeps the selection.
-                setCapture(
-                  event.detail > 0
-                    ? {
-                        ...next,
-                        selection: {
-                          ...next.selection,
-                          selectionRect: pointAnchor(
-                            event.clientX,
-                            event.clientY,
-                          ),
-                        },
-                      }
-                    : next,
-                );
+                setCapture({
+                  ...next,
+                  selection: {
+                    ...next.selection,
+                    selectionRect: pressAnchor(
+                      event,
+                      next.selection.selectionRect,
+                    ),
+                  },
+                });
               }}
             >
               <MessageSquare />
