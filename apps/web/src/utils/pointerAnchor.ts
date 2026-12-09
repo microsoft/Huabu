@@ -7,15 +7,50 @@
  * Floating chrome for a selection opens there rather than at a corner of the
  * selection that may be far away (a selection of many lines, or one dragged
  * backwards).
+ *
+ * `rel` is the release point relative to the selection's top-left, recorded
+ * the first time the point is matched to a selection, so chrome follows the
+ * selection when the page scrolls instead of staying at stale coordinates.
  */
-let lastRelease: { x: number; y: number } | null = null;
+let lastRelease: {
+  x: number;
+  y: number;
+  rel?: { dx: number; dy: number };
+} | null = null;
+
+const insideFloatingChrome = (target: EventTarget | null) =>
+  target instanceof Element && !!target.closest('[data-floating-chrome]');
 
 if (typeof document !== 'undefined') {
+  // A new press starts a new gesture; presses on the chrome itself (its
+  // buttons) neither end nor start a selection.
+  document.addEventListener(
+    'mousedown',
+    (event) => {
+      if (event.button === 0 && !insideFloatingChrome(event.target)) {
+        lastRelease = null;
+      }
+    },
+    true,
+  );
   document.addEventListener(
     'mouseup',
     (event) => {
-      if (event.button === 0) {
+      if (event.button === 0 && !insideFloatingChrome(event.target)) {
         lastRelease = { x: event.clientX, y: event.clientY };
+      }
+    },
+    true,
+  );
+  // A selection changed from the keyboard has no pointer position.
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (
+        !['Shift', 'Control', 'Meta', 'Alt'].includes(event.key) &&
+        !insideFloatingChrome(event.target)
+      ) {
+        lastRelease = null;
       }
     },
     true,
@@ -50,25 +85,43 @@ export function pressAnchor(
 }
 
 /**
- * The reference to place chrome for `selection` by. When the mouse was last
+ * The reference to place chrome for `selection` by. When the mouse was
  * released on or beside the selection, chrome lines up with that point
  * horizontally; vertically it sits under the release point if that is on the
  * selection's last line, else under the whole selection, so it never covers
- * selected text. A selection made by keyboard or touch has no release point,
- * so it is the selection itself.
+ * selected text. The reference always spans from the selection's top, so
+ * flipping above clears the whole selection too. A selection made by keyboard
+ * or touch has no release point, so it is the selection itself.
  */
 export function releaseAnchor<T extends DOMRect | undefined>(
   selection: T,
 ): DOMRect | T {
   if (!selection || !lastRelease) return selection;
-  const { x, y } = lastRelease;
-  const beside =
-    x >= selection.left - SLACK_PX &&
-    x <= selection.right + SLACK_PX &&
-    y >= selection.top - SLACK_PX &&
-    y <= selection.bottom + SLACK_PX;
-  if (!beside) return selection;
-  if (y >= selection.bottom - LINE_PX) return pointAnchor(x, y);
+  let rel = lastRelease.rel;
+  if (!rel) {
+    const { x, y } = lastRelease;
+    const beside =
+      x >= selection.left - SLACK_PX &&
+      x <= selection.right + SLACK_PX &&
+      y >= selection.top - SLACK_PX &&
+      y <= selection.bottom + SLACK_PX;
+    if (!beside) return selection;
+    rel = lastRelease.rel = {
+      dx: x - selection.left,
+      dy: y - selection.top,
+    };
+  }
+  const x = selection.left + rel.dx;
+  const y = selection.top + rel.dy;
+  if (y >= selection.bottom - LINE_PX) {
+    const bottom = y + LINE_PX / 2;
+    return new DOMRect(
+      x,
+      selection.top,
+      0,
+      Math.max(bottom - selection.top, 0),
+    );
+  }
   return new DOMRect(x, selection.top, 0, selection.height);
 }
 
