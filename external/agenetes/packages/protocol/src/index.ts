@@ -87,6 +87,7 @@ export {
   errorEventDataSchema,
   endEventDataSchema,
   STEER_ABORT_REASON,
+  NOT_STARTED_STOP_REASON,
   STEER_STOP_REASON,
   steerStopReason,
 } from './stream-event.js';

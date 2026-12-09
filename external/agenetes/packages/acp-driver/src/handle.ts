@@ -34,7 +34,11 @@
 import { randomUUID } from 'node:crypto';
 
 import { resolveConnectedAgentletId } from '@agenetes/agentlet-host';
-import { resolveAgentInputs, steerStopReason } from '@agenetes/protocol';
+import {
+  NOT_STARTED_STOP_REASON,
+  resolveAgentInputs,
+  steerStopReason,
+} from '@agenetes/protocol';
 import {
   HistoryLoadDeniedError,
   projectTextHistoryTurn,
@@ -456,7 +460,10 @@ export class AcpAgentHandle<
   ): Promise<AcpSessionEntry> {
     const recoveryInput = this.createContext.recoveryInput;
     const forkInput = this.createContext.forkInput;
-    const turns = recoveryInput?.turns ?? forkInput?.turns ?? [];
+    // A turn the agent never received is not part of what it should recover.
+    const turns = (recoveryInput?.turns ?? forkInput?.turns ?? []).filter(
+      (turn) => turn.meta?.stopReason !== NOT_STARTED_STOP_REASON,
+    );
     const sourceState = recoveryInput?.state;
 
     if (
