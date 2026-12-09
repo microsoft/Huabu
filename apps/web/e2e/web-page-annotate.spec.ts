@@ -435,15 +435,18 @@ test('a scrolled page is pictured as shown: fixed and pinned elements, scripted 
   if (!canvasId) throw new Error('Missing Space');
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{margin:0;font-family:system-ui}
-.bar{position:fixed;top:0;left:0;right:0;height:40px;background:#123456;color:#fff}
+.bar{position:fixed;top:0;left:50%;translate:-50% 0;width:300px;height:40px;background:#123456;color:#fff}
+#badge{position:fixed;right:10px;bottom:10px}
 .pin{position:absolute;top:400px;left:300px;width:120px;height:40px;background:#e5484d}
 .card{margin:60px 20px 0;height:120px;background:#dddddd}
 canvas.scratch{display:none}
 main{height:1200px}
 </style></head><body>
-<div class="bar">Fixed bar</div><div class="pin">Pinned</div>
+<div class="bar">Fixed bar</div><div class="pin">Pinned</div><canvas id="badge" width="120" height="60"></canvas>
 <main><div class="card">One</div><div class="card">Two</div><canvas class="scratch" width="50" height="50"></canvas><p id="ruled">Ruled</p></main>
 <script>
+var badge = document.getElementById('badge').getContext('2d');
+badge.fillStyle = '#16a34a'; badge.fillRect(0, 0, 120, 60);
 var sheet = document.styleSheets[0];
 sheet.insertRule('#ruled{margin:20px;padding:10px;background:#2e90ff;color:#fff}', sheet.cssRules.length);
 </script>
@@ -554,9 +557,9 @@ sheet.insertRule('#ruled{margin:20px;padding:10px;background:#2e90ff;color:#fff}
   expect(pictured.element).toBe('body > main > div.card:nth-of-type(2)');
   await expect(frame.locator(pictured.element)).toHaveText('Two');
 
-  // The fixed bar is still at the top, the pinned box has moved up with the
-  // document, the rule a script inserted is applied, and the hidden canvas
-  // takes no room.
+  // The fixed bar is still centred at the top and the fixed canvas in its
+  // corner, the pinned box has moved up with the document, the rule a script
+  // inserted is applied, and the hidden canvas takes no room.
   const differing = await page.evaluate(
     async ({ stored, live }) => {
       const load = (data: string) =>

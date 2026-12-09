@@ -507,8 +507,10 @@ describe('artifact route', () => {
     expect(framed.headers['content-type']).toBe('text/html; charset=utf-8');
     // Still an opaque origin: the probe adds no privilege.
     expect(framed.headers['content-security-policy']).toContain('sandbox');
-    expect(framed.body).toContain('<p>Hello</p><script data-huabu-page-probe>');
-    expect(framed.body.endsWith('</script></body></html>')).toBe(true);
+    expect(framed.body).toContain(
+      '<p>Hello</p></body></html><script data-huabu-page-probe>',
+    );
+    expect(framed.body.endsWith('</script>')).toBe(true);
 
     // A download is the file as stored, whatever else is asked.
     const download = await app.inject({

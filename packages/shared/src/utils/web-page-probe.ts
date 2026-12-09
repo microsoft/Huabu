@@ -203,11 +203,20 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
     // The picture is drawn from the document's top and moved by the scroll,
     // which would carry off what is fixed to the viewport: it is moved back.
     var sx = window.scrollX, sy = window.scrollY;
+    // The translation that keeps a fixed element where it is shown, added to
+    // any it already has, or nothing for an element that is not fixed.
+    function stay(el) {
+      if (!(sx || sy)) return '';
+      var style = getComputedStyle(el);
+      if (style.position !== 'fixed') return '';
+      var own = style.translate && style.translate !== 'none' ? style.translate.split(' ') : [];
+      return ';translate:calc(' + (own[0] || '0px') + ' + ' + sx + 'px) calc(' + (own[1] || '0px') + ' + ' + sy + 'px)' + (own[2] ? ' ' + own[2] : '');
+    }
     if (sx || sy) {
       var every = live.querySelectorAll('*'), twins = clone.querySelectorAll('*');
       for (i = 0; i < every.length && i < twins.length; i++) {
-        if (getComputedStyle(every[i]).position !== 'fixed') continue;
-        twins[i].setAttribute('style', (twins[i].getAttribute('style') || '') + ';translate:' + sx + 'px ' + sy + 'px');
+        var kept = stay(every[i]);
+        if (kept) twins[i].setAttribute('style', (twins[i].getAttribute('style') || '') + kept);
       }
     }
     // Rules a script added to a style sheet live in the sheet, not in its
@@ -240,7 +249,7 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
       // the canvas's own transform and its ancestors' apply once.
       var computed = getComputedStyle(canvases[i]);
       for (css = '', r = 0; r < computed.length; r++) css += computed[r] + ':' + computed.getPropertyValue(computed[r]) + ';';
-      image.setAttribute('style', css);
+      image.setAttribute('style', css + stay(canvases[i]));
       if (canvases[i].id) image.setAttribute('id', canvases[i].id);
       copies[i].parentNode.replaceChild(image, copies[i]);
     }
@@ -295,14 +304,12 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
 })();`;
 
 /**
- * A stored HTML page with the probe added. The probe goes last in the body so
- * the page's own scripts have run before it starts; a page without a closing
- * body tag gets it at the end.
+ * A stored HTML page with the probe added, at the very end. A script after
+ * the document's closing tags is still parsed into its body, after the page's
+ * own scripts, and appending needs no search of the markup: text that only
+ * looks like a closing tag, in a script's string or a comment, is never
+ * mistaken for one.
  */
 export function injectWebPageProbe(html: string): string {
-  const script = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
-  const close = html.toLowerCase().lastIndexOf('</body>');
-  return close < 0
-    ? `${html}${script}`
-    : `${html.slice(0, close)}${script}${html.slice(close)}`;
+  return `${html}<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
 }

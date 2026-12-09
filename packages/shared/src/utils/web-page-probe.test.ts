@@ -6,30 +6,20 @@ import { describe, expect, it } from 'vitest';
 import { WEB_PAGE_PROBE_SCRIPT, injectWebPageProbe } from './web-page-probe.js';
 
 describe('injectWebPageProbe', () => {
-  it('puts the probe last in the body, after the page own scripts', () => {
+  it('adds the probe after the whole page, so after its own scripts', () => {
     const page =
       '<!doctype html><html><body><p>Hi</p><script>run()</script></body></html>';
-    const framed = injectWebPageProbe(page);
-    expect(framed).toBe(
-      `<!doctype html><html><body><p>Hi</p><script>run()</script><script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script></body></html>`,
+    expect(injectWebPageProbe(page)).toBe(
+      `${page}<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`,
     );
   });
 
-  it('uses the last closing body tag, whatever its case', () => {
-    const framed = injectWebPageProbe(
-      '<body><pre>&lt;/body&gt; </body> text</pre></BODY>',
+  it('leaves the page as written, whatever in it looks like a closing tag', () => {
+    // No body end tag: the only one is text inside a script's string.
+    const page = '<body><script>window.template = "</body>";</script>';
+    expect(injectWebPageProbe(page).startsWith(`${page}<script data-`)).toBe(
+      true,
     );
-    expect(framed.endsWith('</script></BODY>')).toBe(true);
-    expect(
-      framed.startsWith('<body><pre>&lt;/body&gt; </body> text</pre>'),
-    ).toBe(true);
-  });
-
-  it('appends the probe to a page that never closes its body', () => {
-    const framed = injectWebPageProbe('<p>Fragment</p>');
-    expect(
-      framed.startsWith('<p>Fragment</p><script data-huabu-page-probe>'),
-    ).toBe(true);
   });
 
   it('cannot be ended early by its own text', () => {
