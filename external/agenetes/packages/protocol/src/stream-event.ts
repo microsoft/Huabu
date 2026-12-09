@@ -167,6 +167,14 @@ export const STEER_ABORT_REASON = 'steer';
 export const STEER_STOP_REASON = 'steered';
 
 /**
+ * The `stopReason` of a turn that failed before the agent received it: the
+ * run threw before emitting anything (for example its process could not be
+ * started), so the submission never reached the agent and the turn carries
+ * only the recorded error.
+ */
+export const NOT_STARTED_STOP_REASON = 'not_started';
+
+/**
  * The `stopReason` to report for a turn: a turn the host interrupted for a
  * steer, and that really was cancelled, ends as `steered` instead of with the
  * driver's own cancellation. Anything else keeps the driver's reason.

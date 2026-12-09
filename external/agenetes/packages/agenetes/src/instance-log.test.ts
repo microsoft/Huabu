@@ -23,6 +23,8 @@ import type { AgentHandle } from '@agenetes/runtime';
 interface Script {
   readonly events: AgentStreamEvent[];
   readonly result: FoldedMessage[];
+  /** Thrown before the first event, as a run that cannot start does. */
+  readonly failBeforeStart?: Error;
 }
 
 /** A handle whose run() replays a per-turn scripted event list + return. */
@@ -32,6 +34,7 @@ class ScriptedHandle {
 
   async *run(): AsyncGenerator<AgentStreamEvent, FoldedMessage[]> {
     const script = this.scripts.shift() ?? { events: [], result: [] };
+    if (script.failBeforeStart) throw script.failBeforeStart;
     for (const event of script.events) yield event;
     return script.result;
   }
@@ -163,6 +166,29 @@ describe('Agenetes two-tier conversation log (M5.6/C3)', () => {
     expect(turns.map((t) => t.transcript[0]!.data)).toEqual([
       { content: 'one' },
       { content: 'two' },
+    ]);
+  });
+
+  it('records a run that throws before emitting as a turn the agent never received', async () => {
+    const inst = mount();
+    const handle = await inst.create(deployment);
+    raw!.scripts.push({
+      events: [],
+      result: [],
+      failBeforeStart: new Error('could not start'),
+    });
+
+    await expect(
+      drain(handle, { type: 'user_text', content: 'hello' }),
+    ).rejects.toThrow('could not start');
+
+    const { turns } = await inst.history(ns, threadId, { withTail: true });
+    expect(turns).toEqual([
+      {
+        request: { type: 'user_text', content: 'hello' },
+        transcript: [{ type: 'error', data: { error: 'could not start' } }],
+        meta: { stopReason: 'not_started' },
+      },
     ]);
   });
 
