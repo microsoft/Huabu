@@ -62,8 +62,7 @@ describe('normalizeFrameHeaderInsets', () => {
     ).toBe(160);
     expect(normalizeFrameHeaderInsets(result)).toBe(result);
   });
-
-  it('leaves locked Frames unchanged', () => {
+  it('leaves a Frame a retired lock pinned unchanged', () => {
     const nodes = [
       { ...frame(), data: { sizing: 'hug', locked: true } },
       child(),

@@ -3,8 +3,6 @@
 
 import i18next from 'i18next';
 
-import { ApiError } from '@/api/_client';
-import { renameSpace } from '@/api/spaceCard';
 import { toast } from '@/components/Common/Toast';
 import {
   getElectronBridge,
@@ -12,12 +10,9 @@ import {
 } from '@/hooks/useElectron';
 import { resolvePreferredSpaceView } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore from '@/store/canvasStore';
-import { useIdentityStore } from '@/store/identityStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { appNavigate } from '@/utils/appNavigation';
 import { buildSpacePath } from '@/utils/spaceRoute';
-
-import { refreshSpaceCardActivity } from './useSpaceCardActivity';
 
 import type { DesktopTabNavigation } from '@huabu/shared/desktop-tabs';
 import type { Node } from '@xyflow/react';
@@ -32,21 +27,6 @@ export function getSpacePreviewTargetId(
     : '';
 }
 
-export function resolveSpacePreviewTitle(
-  node: Pick<Node, 'type' | 'data'>,
-  spaceTitles: Readonly<Record<string, string | null>>,
-  untitledFallback: string,
-): string {
-  const targetId = getSpacePreviewTargetId(node);
-  if (targetId && Object.hasOwn(spaceTitles, targetId)) {
-    const mapped = spaceTitles[targetId]?.trim();
-    if (mapped) return mapped;
-  }
-  const rawLabel =
-    typeof node.data.label === 'string' ? node.data.label.trim() : '';
-  return rawLabel || untitledFallback;
-}
-
 export function canOpenSpacePreviewNode(
   node: Pick<Node, 'type' | 'data'>,
   spaceTitles: Readonly<
@@ -57,26 +37,6 @@ export function canOpenSpacePreviewNode(
   const workspace = useWorkspaceStore.getState();
   if (!targetId || !workspace.isReady || workspace.isSyncing) return false;
   return Object.hasOwn(spaceTitles, targetId);
-}
-
-export function canRenameSpacePreviewNode(
-  node: Pick<Node, 'type' | 'data'> | undefined,
-  canWrite = true,
-): boolean {
-  if (!node || !canWrite) return false;
-  const targetId = getSpacePreviewTargetId(node);
-  const workspace = useWorkspaceStore.getState();
-  if (
-    !targetId ||
-    !workspace.isReady ||
-    workspace.isSyncing ||
-    !Object.hasOwn(workspace.spaceTitles, targetId) ||
-    Boolean(node.data.locked)
-  ) {
-    return false;
-  }
-  const isBubble = useIdentityStore.getState().identity?.provider === 'bubble';
-  return !isBubble;
 }
 
 export interface OpenSpaceShortcutParams {
@@ -149,45 +109,4 @@ export function openSpaceShortcutTarget({
     void appNavigate(path, { state });
   }
   return true;
-}
-
-export async function renameSpaceShortcutTarget(
-  targetCanvasId: string,
-  nextName: string,
-): Promise<boolean> {
-  const title = nextName.trim();
-  if (!title) {
-    toast(i18next.t('spacePreview.nameRequired'), { tone: 'warning' });
-    return false;
-  }
-  const workspace = useWorkspaceStore.getState();
-  const workspaceId = workspace.workspaceId;
-  const expectedTitle = workspace.spaceTitles[targetCanvasId] ?? null;
-  if (title === expectedTitle) return true;
-
-  try {
-    const result = await renameSpace(targetCanvasId, {
-      title,
-      expectedTitle,
-    });
-    const current = useWorkspaceStore.getState();
-    if (current.workspaceId !== workspaceId || current.isSyncing) return false;
-    current.setSpaceTitle(targetCanvasId, result.title);
-    void current.refreshSpaceTitles([targetCanvasId]);
-    refreshSpaceCardActivity();
-    return true;
-  } catch (error) {
-    toast(
-      i18next.t(
-        error instanceof ApiError && error.code === 'CANVAS_TITLE_CONFLICT'
-          ? 'spacePreview.nameConflict'
-          : error instanceof ApiError && error.code === 'SPACE_TITLE_CHANGED'
-            ? 'spacePreview.nameChanged'
-            : 'spacePreview.renameFailed',
-      ),
-      { tone: 'danger' },
-    );
-    refreshSpaceCardActivity();
-    return false;
-  }
 }

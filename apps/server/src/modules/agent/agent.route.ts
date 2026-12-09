@@ -525,6 +525,7 @@ const agentRoutes: FastifyPluginAsync = async (
         threadId,
         parsedQuery.data.canvasId,
         parsedBody.data.requestId,
+        parsedBody.data.reason,
       ),
     );
   });

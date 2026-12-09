@@ -49,6 +49,7 @@ import useCanvasStore, {
 } from './canvasStore';
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
+import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
 import { MD_BACKED_NODE_TYPES } from './canvasStore/save/nodeContentFields';
 import { NODE_CONTENT_KEYS } from './canvasStore/save/nodeContentFields';
 import {
@@ -66,6 +67,7 @@ import { invalidateConversationTitle } from './conversationTitleStore';
 import { hasDirtyDataPreviewSessions } from './dataPreviewDraftStore';
 import { useIdentityStore } from './identityStore';
 import { usePanelStore } from './panelStore';
+import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
 import { useWorkspaceStore } from './workspaceStore';
 
@@ -507,7 +509,9 @@ export async function ensureSpaceLoaded(
       );
       let loadedNodes = normalizeNodeHeights(
         normalizeTreeOrder(
-          reconcileQuestionStatus(topology.nodes) as NestableNode[],
+          reconcileQuestionStatus(
+            stripLegacyNodeLocks(topology.nodes),
+          ) as NestableNode[],
         ) as Node[],
       );
       const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
@@ -1366,11 +1370,12 @@ if (
   typeof useCanvasStore.getState === 'function' &&
   typeof useCanvasStore.subscribe === 'function'
 ) {
-  let previousPrimaryCanvasId = useCanvasStore.getState().canvasId;
+  let previousPrimaryCanvasId = useCanvasStore.getState()?.canvasId ?? null;
   useCanvasStore.subscribe((state) => {
-    if (state.canvasId === previousPrimaryCanvasId) return;
-    previousPrimaryCanvasId = state.canvasId;
-    const runtime = state.canvasId ? runtimes.get(state.canvasId) : undefined;
+    const nextCanvasId = state?.canvasId ?? null;
+    if (nextCanvasId === previousPrimaryCanvasId) return;
+    previousPrimaryCanvasId = nextCanvasId;
+    const runtime = nextCanvasId ? runtimes.get(nextCanvasId) : undefined;
     if (runtime) {
       runtime.unsubscribeSync?.();
       runtime.unsubscribeSync = null;
@@ -1379,7 +1384,10 @@ if (
   });
 }
 
-let previousWorkspaceId = useWorkspaceStore.getState?.()?.workspaceId ?? null;
+let previousWorkspaceId =
+  typeof useWorkspaceStore.getState === 'function'
+    ? (useWorkspaceStore.getState()?.workspaceId ?? null)
+    : null;
 if (typeof useWorkspaceStore.subscribe === 'function') {
   useWorkspaceStore.subscribe((state) => {
     if (state.workspaceId === previousWorkspaceId) return;
@@ -1387,6 +1395,13 @@ if (typeof useWorkspaceStore.subscribe === 'function') {
     useSpaceDocumentStore.getState().resetAll();
   });
 }
+
+registerPooledSpaceSaveBridge({
+  hasUnsavedEdits: hasUnsavedPooledSpaceEdits,
+  drainSaves: drainPooledSpaceSaves,
+  getNodes: (canvasId) => getSpaceSnapshot(canvasId).nodes,
+  adoptRemoteNodeContent: adoptSpaceRemoteNodeContent,
+});
 
 if (
   'registerExternalSaveDrain' in canvasStoreModule &&

@@ -20,6 +20,7 @@ import { useTrackAttention } from '@/hooks/useTrackAttention';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
 import { addSpaceNode } from '@/store/spaceDocumentStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
+import { pressAnchor, releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { FileReadResult } from '@huabu/shared';
@@ -173,7 +174,7 @@ export function FileCommentActions({
       !dismissed ? (
         <Popover
           position={selection.selection.position}
-          referenceRect={selection.selection.selectionRect}
+          referenceRect={releaseAnchor(selection.selection.selectionRect)}
           placement="bottom-start"
           className="selection-context-toolbar border-0 bg-transparent p-0 shadow-none"
           boundary={surfaceRef.current}
@@ -217,7 +218,7 @@ export function FileCommentActions({
               iconOnly
               title={t('messages.fragmentComment')}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
+              onClick={(event) => {
                 const next = readSelection();
                 if (!next) {
                   toast(t('messages.commentSelectionUnavailable'), {
@@ -226,7 +227,18 @@ export function FileCommentActions({
                   setSelection(null);
                   return;
                 }
-                setCapture(next);
+                // The form opens where the pointer pressed Comment; a press
+                // from the keyboard has no point, so it keeps the selection.
+                setCapture({
+                  ...next,
+                  selection: {
+                    ...next.selection,
+                    selectionRect: pressAnchor(
+                      event,
+                      next.selection.selectionRect,
+                    ),
+                  },
+                });
               }}
             >
               <MessageSquare />

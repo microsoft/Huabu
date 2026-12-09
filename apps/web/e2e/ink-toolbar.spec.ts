@@ -131,32 +131,30 @@ test('Ink excludes built-in Chat from new and recent destinations while retainin
   await expect(
     menu.getByRole('menuitem', { name: /Conversation 2/ }),
   ).toBeEnabled();
+  // New conversations are on their own tab; the menu opens on Continue.
+  const tabs = menu.getByRole('group', { name: 'Ink request destination' });
+  await expect(
+    tabs.getByRole('menuitemradio', { name: 'Continue' }),
+  ).toHaveAttribute('aria-checked', 'true');
+  await tabs.getByRole('menuitemradio', { name: 'New', exact: true }).tap();
   const newGroup = menu.getByRole('group', { name: 'New conversation' });
   await expect(newGroup).toHaveCSS('margin-top', '0px');
-  await expect(menu.getByRole('separator')).toHaveCount(1);
-  await expect(menu.getByRole('separator')).toHaveCSS('margin-top', '8px');
-  await expect(menu.getByRole('separator')).toHaveCSS('margin-bottom', '8px');
   await expect(newGroup).toHaveCSS('border-top-width', '0px');
-  for (const label of ['New conversation', 'External Agents']) {
-    await expect(newGroup.getByText(label, { exact: true })).toHaveCSS(
-      'font-size',
-      '12px',
-    );
-    await expect(newGroup.getByText(label, { exact: true })).toHaveCSS(
-      'font-weight',
-      '400',
-    );
-    await expect(newGroup.getByText(label, { exact: true })).toHaveCSS(
-      'text-transform',
-      'none',
-    );
-  }
+  // The tab names the group, so it carries no heading of its own.
+  await expect(
+    newGroup.getByText('New conversation', { exact: true }),
+  ).toHaveCount(0);
+  const external = newGroup.getByText('External Agents', { exact: true });
+  await expect(external).toHaveCSS('font-size', '12px');
+  await expect(external).toHaveCSS('font-weight', '400');
+  await expect(external).toHaveCSS('text-transform', 'none');
   await expect(newGroup.getByRole('menuitem', { name: /^Chat/ })).toHaveCount(
     0,
   );
   await expect(
     newGroup.getByRole('menuitem', { name: /^Agent/ }),
   ).toBeEnabled();
+  await tabs.getByRole('menuitemradio', { name: 'Continue' }).tap();
   await menu.getByRole('menuitem', { name: /Conversation 2/ }).tap();
   await expect(trigger).toContainText('Conversation 2');
   await expect(send).toBeEnabled();
@@ -187,6 +185,11 @@ for (const pointerOpen of ['click', 'tap'] as const) {
     await trigger[pointerOpen]();
     const menu = page.getByRole('menu');
     await expect(menu).toBeVisible();
+    // The menu opens on Continue; the new-conversation options are on the
+    // New tab.
+    await menu
+      .getByRole('menuitemradio', { name: 'New', exact: true })
+      [pointerOpen]();
     const newGroup = menu.getByRole('group', { name: 'New conversation' });
     const externalHeading = newGroup.getByText('External Agents', {
       exact: true,
@@ -198,9 +201,6 @@ for (const pointerOpen of ['click', 'tap'] as const) {
     await expect(externalHeading).toHaveCSS('font-weight', '400');
     await expect(externalHeading.locator('..')).toHaveCSS('margin-top', '8px');
     await expect(externalHeading.locator('..')).toHaveCSS('margin-left', '0px');
-    await expect(
-      newGroup.getByText('New conversation', { exact: true }),
-    ).toHaveCSS('font-weight', '400');
     await expect(
       externalHeading.locator('..').locator('.bg-edge-default'),
     ).toHaveCount(0);
@@ -217,7 +217,17 @@ for (const pointerOpen of ['click', 'tap'] as const) {
     await trigger[pointerOpen]();
     await expect(menu).toHaveCount(0);
     await trigger[pointerOpen]();
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    // Traversal starts at the Continue / New tabs.
+    await expect(menu.getByRole('menuitemradio').first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(
+      menu.getByRole('menuitemradio', { name: 'Continue' }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await expect(
+      menu.getByRole('menuitem', { name: /Conversation 1/ }),
+    ).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(
       menu.getByRole('menuitem', { name: /Conversation 2/ }),
@@ -239,7 +249,7 @@ for (const pointerOpen of ['click', 'tap'] as const) {
       /Continue Conversation 1/,
     );
     await trigger[pointerOpen]();
-    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    await expect(menu.getByRole('menuitemradio').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
     await expect(trigger).toBeFocused();

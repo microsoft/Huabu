@@ -167,7 +167,7 @@ export function NodeRef({
             type: node.type,
             data: (node.data ?? {}) as Record<string, unknown>,
           },
-          ownerCanvasId,
+          { canvasId: ownerCanvasId, markReadIntent: false },
         );
       } else {
         void ensureSpaceLoaded(ownerCanvasId).then(() => {
@@ -221,7 +221,7 @@ export function NodeRef({
         }
       }}
     >
-      <Icon size={9} className="flex-shrink-0" />
+      <Icon size={10} className="flex-shrink-0" />
       <span className="max-w-[100px] truncate">{label}</span>
       {strokeCount != null && strokeCount > 0 && (
         <span className="opacity-70">

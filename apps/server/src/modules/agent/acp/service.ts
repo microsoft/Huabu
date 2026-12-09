@@ -38,6 +38,7 @@ import {
   profileSnapshot,
   recipeFromProfileSnapshot,
 } from './profile-snapshot.js';
+import { registerTurnHostEvents } from './turn-host-events.js';
 import { renderExternalAgentSystemPreamble } from '../../../prompt/external-agent/system-preamble.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
@@ -319,6 +320,13 @@ export async function* runAcpAgent(
   }
   const reportEvents: Exclude<AgentStreamEvent, { type: 'meta' | 'end' }>[] =
     [];
+  // Host-owned events for this turn, drained into the stream in order with
+  // the agent's own: Ink reports, and user messages steered into the turn.
+  const hostEvents = registerTurnHostEvents(
+    canvasId ? canvasAcpNamespace(canvasId) : undefined,
+    opts.threadId,
+    reportEvents,
+  );
   let reported = false;
   const finishInk = inkToken
     ? beginActiveInkIntentTurn(
@@ -364,7 +372,10 @@ export async function* runAcpAgent(
       signal,
       logger,
       onPrepared,
-      ...(inkToken ? { drainHostEvents: () => reportEvents.splice(0) } : {}),
+      drainHostEvents: () => reportEvents.splice(0),
+      // Inside the driver's own stream, so a steer still being acknowledged
+      // is logged and folded with the turn rather than after its terminal.
+      settleHostEvents: () => hostEvents.settleSteers(),
     });
     opts.onTurnStarted?.({
       threadId: opts.threadId,
@@ -376,5 +387,6 @@ export async function* runAcpAgent(
   } finally {
     signal?.removeEventListener('abort', finishInk);
     finishInk();
+    hostEvents.stop();
   }
 }

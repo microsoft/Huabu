@@ -26,7 +26,7 @@ import {
 import {
   drainPooledSpaceSaves,
   hasUnsavedPooledSpaceEdits,
-} from '@/store/spaceDocumentStore';
+} from '@/store/pooledSpaceSaveBridge';
 import { desktopNavigation } from '@/utils/desktopNavigation';
 import { isStudioPathname, parseSpaceRoute } from '@/utils/spaceRoute';
 

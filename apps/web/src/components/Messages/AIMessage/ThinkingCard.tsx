@@ -32,7 +32,7 @@ export function ThinkingCard({
           aria-hidden
           className="absolute top-1 left-1 flex size-3 items-center justify-center"
         >
-          <span className="bg-fg-muted/50 h-1 w-1 rounded-full" />
+          <span className="bg-fg-subtle h-1 w-1 rounded-full" />
         </span>
       ) : null}
       <div className="flex flex-col gap-1">
@@ -52,9 +52,7 @@ export function ThinkingCard({
         title={preview}
         titleTooltip={hasDetails ? undefined : preview}
         showHeader={!inActivity}
-        bodyClassName={
-          inActivity ? '' : 'border-edge-default/40 ml-2 border-l pl-3'
-        }
+        bodyClassName={inActivity ? '' : 'pl-4'}
       >
         {inActivity || hasDetails ? body : undefined}
       </AssistantDisclosure>

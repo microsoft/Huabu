@@ -77,17 +77,13 @@ This opt-in mode selects `all` events, validates an `accepted` receipt matching 
 
 ## 5. Get a result back
 
-A new Agent does not report back by itself. Ask for a report only when your own work depends on its result; when the result is for the user, say nothing. A report reaches you only after your turn ends, so hand over without waiting (`agent create --no-start`, then `agent prompt --until-accepted`) and finish your turn. If you wait on its stream instead, you already get its answer: do not ask for a report as well. To ask, end its prompt with:
+Huabu tells every Agent you prompt that the request came from you and where to reply, so ask in plain words ("tell me when it is done") and only when your own work depends on the result. The reply reaches you after your turn ends: hand over without waiting (`agent create --no-start`, then `agent prompt --until-accepted`) and finish your turn. If you wait on its stream instead, you already get its answer; do not ask for a reply as well.
 
-```text
-When done, report back once: huabu-rfs agent prompt --until-accepted --text "<result, with [title](#node-id) links>" <your HUABU_THREAD_ID>
-```
-
-When you are asked to report back, send that one message after your products are on the Space. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
+A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space: `huabu-rfs agent prompt --until-accepted --text "<result>" <that thread>`. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 
-## 5. Read or update your own conversation title
+## 6. Read or update your own conversation title
 
 An Agent running inside a Huabu conversation (`HUABU_THREAD_ID` is set) can inspect or update its own conversation title (and bound Question Node label) without calling `UPDATE_NODE`:
 

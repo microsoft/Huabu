@@ -1,26 +1,41 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { createContext, useContext, type ReactNode } from 'react';
+import { useCallback, useContext, useMemo, type ReactNode } from 'react';
 
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
-import { useSpaceCanWrite } from '@/store/spaceDocumentStore';
 
-const PreviewSpaceContext = createContext<string | null>(null);
+import { PreviewSpaceReactContext } from './PreviewSpaceReactContext';
 
 export function PreviewSpaceProvider({
   canvasId,
+  canWrite,
+  deleteNodes,
   children,
 }: {
   canvasId: string | null;
+  canWrite?: boolean;
+  deleteNodes?: (nodeIds: string[]) => void;
   children: ReactNode;
 }) {
+  const fallbackCanWrite = useCanvasStore(selectCanWriteCanvas);
+  const resolvedCanWrite = canWrite ?? fallbackCanWrite;
+  const value = useMemo(
+    () => ({
+      canvasId,
+      canWrite: resolvedCanWrite,
+      deleteNodes,
+    }),
+    [canvasId, deleteNodes, resolvedCanWrite],
+  );
   return (
-    <PreviewSpaceContext.Provider value={canvasId}>
+    <PreviewSpaceReactContext.Provider value={value}>
       {children}
-    </PreviewSpaceContext.Provider>
+    </PreviewSpaceReactContext.Provider>
   );
 }
+
+const canvasStoreSelector = useCanvasStore;
 
 /**
  * Resolves the owning Space `canvasId` for the surrounding preview subtree,
@@ -28,9 +43,14 @@ export function PreviewSpaceProvider({
  * a preview tab (or inside a primary-Space surface).
  */
 export function usePreviewCanvasId(): string {
-  const contextCanvasId = useContext(PreviewSpaceContext);
-  const storeCanvasId = useCanvasStore((s) => s.canvasId);
-  return contextCanvasId ?? storeCanvasId ?? '';
+  const context = useContext(PreviewSpaceReactContext);
+  const storeCanvasId =
+    typeof (canvasStoreSelector as unknown) === 'function'
+      ? canvasStoreSelector((s) => s?.canvasId)
+      : (
+          canvasStoreSelector as { getState?: () => { canvasId?: string } }
+        ).getState?.()?.canvasId;
+  return context?.canvasId ?? storeCanvasId ?? '';
 }
 
 /**
@@ -38,8 +58,36 @@ export function usePreviewCanvasId(): string {
  * the surrounding preview subtree.
  */
 export function usePreviewCanWrite(): boolean {
-  const contextCanvasId = useContext(PreviewSpaceContext);
-  const fallbackCanWrite = useCanvasStore(selectCanWriteCanvas);
-  const spaceCanWrite = useSpaceCanWrite(contextCanvasId);
-  return contextCanvasId !== null ? spaceCanWrite : fallbackCanWrite;
+  const context = useContext(PreviewSpaceReactContext);
+  const fallbackCanWrite =
+    typeof (canvasStoreSelector as unknown) === 'function'
+      ? canvasStoreSelector(selectCanWriteCanvas)
+      : true;
+  return context !== null ? context.canWrite : fallbackCanWrite;
+}
+
+/**
+ * Resolves a Space-scoped `deleteNodes` callback for the surrounding preview
+ * subtree, falling back to `useCanvasStore`'s `deleteNodes` on the Canvas.
+ */
+export function usePreviewDeleteNodes(): (nodeIds: string[]) => void {
+  const context = useContext(PreviewSpaceReactContext);
+  const storeDeleteNodes =
+    typeof (canvasStoreSelector as unknown) === 'function'
+      ? canvasStoreSelector((s) => s?.deleteNodes)
+      : undefined;
+  return useCallback(
+    (nodeIds: string[]) => {
+      if (context?.deleteNodes) {
+        context.deleteNodes(nodeIds);
+        return;
+      }
+      if (typeof storeDeleteNodes === 'function') {
+        storeDeleteNodes(nodeIds);
+        return;
+      }
+      useCanvasStore.getState?.()?.deleteNodes?.(nodeIds);
+    },
+    [context, storeDeleteNodes],
+  );
 }

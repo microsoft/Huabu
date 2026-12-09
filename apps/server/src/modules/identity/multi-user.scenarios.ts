@@ -415,10 +415,103 @@ export function describeSeveralPeople(
         canManage: true,
       });
       expect(admin[carolWs]).toMatchObject({ role: 'owner' });
+
+      // Which Workspaces are someone else's, reached only as an administrator.
+      const adminOnly = async (principalId: string) =>
+        Object.fromEntries(
+          (
+            (await call(principalId, 'GET', '/api/workspaces')).body as Array<{
+              workspaceId: string;
+              adminAccessOnly?: boolean;
+            }>
+          ).map(({ workspaceId, adminAccessOnly }) => [
+            workspaceId,
+            adminAccessOnly,
+          ]),
+        );
+      // A Space of carol's shared with the administrator makes her Workspace
+      // one shared with them; the Server's own Workspace, which nobody holds a
+      // role in, is the administrator's.
+      await store.grants.add({
+        target: { type: 'huabu.space', id: `${team.id}:${team.spaces[0]}` },
+        principalId: 'admin',
+        role: 'huabu.space.owner',
+        grantedByPrincipalId: 'carol',
+      });
+      const adminWs = await workspaceOf('admin');
+      // Any other Workspace nobody holds a role in is the administrator's too,
+      // though others hold roles elsewhere.
+      const unclaimed = (
+        await call('carol', 'POST', '/api/workspaces', { name: 'Unclaimed' })
+      ).body.workspaceId as string;
+      const revoked = await call(
+        'admin',
+        'PUT',
+        `/api/people/carol/workspaces/${unclaimed}`,
+        { role: null },
+      );
+      expect(revoked.status).toBe(204);
+      expect(await adminOnly('admin')).toEqual({
+        [adminWs]: false,
+        [daveWs]: true,
+        [carolWs]: true,
+        [team.id]: false,
+        [lab.id]: true,
+        [unclaimed]: false,
+      });
+      expect(
+        await call('admin', 'GET', `/api/workspaces/${unclaimed}`),
+      ).toMatchObject({ status: 200, body: { adminAccessOnly: false } });
+      // Everyone else reaches only what they hold.
+      expect(Object.values(await adminOnly('dave'))).toEqual([
+        false,
+        false,
+        false,
+        false,
+      ]);
       // The single-Workspace route describes it the same way.
       expect(
         (await call('dave', 'GET', `/api/workspaces/${lab.id}`)).body,
       ).toMatchObject({ role: null, ...(folders ? {} : { spaceCount: 1 }) });
+    });
+
+    it("keeps the Server's default Workspace in the administrator's list after sharing it and switching away", async () => {
+      const { call, workspaceOf } = await host();
+      const defaultId = await workspaceOf('admin');
+      const otherId = await workspaceOf('carol');
+      expect(otherId).not.toBe(defaultId);
+      expect(
+        await call('admin', 'PUT', `/api/people/dave/workspaces/${defaultId}`, {
+          role: 'viewer',
+        }),
+      ).toMatchObject({ status: 204 });
+      expect(await workspaceOf('dave')).toBe(defaultId);
+
+      expect(
+        await call('admin', 'POST', `/api/workspaces/${otherId}/activate`),
+      ).toMatchObject({ status: 200 });
+      const listed = await call('admin', 'GET', '/api/workspaces');
+      expect(listed.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            workspaceId: defaultId,
+            active: false,
+            adminAccessOnly: false,
+          }),
+          expect.objectContaining({
+            workspaceId: otherId,
+            active: true,
+            adminAccessOnly: true,
+          }),
+        ]),
+      );
+      expect(
+        await call('admin', 'GET', `/api/workspaces/${defaultId}`),
+      ).toMatchObject({ status: 200, body: { adminAccessOnly: false } });
+      expect(
+        await call('admin', 'POST', `/api/workspaces/${defaultId}/activate`),
+      ).toMatchObject({ status: 200 });
+      expect(await workspaceOf('admin')).toBe(defaultId);
     });
 
     it.runIf(folders)(

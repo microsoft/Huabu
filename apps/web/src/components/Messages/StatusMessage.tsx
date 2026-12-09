@@ -54,7 +54,7 @@ export const StatusMessage = ({
             iconOnly
             size="sm"
             onClick={onRetry}
-            className="enabled:hover:bg-surface/60 shrink-0"
+            className="shrink-0"
             title={t('messages.retry')}
           >
             <RefreshCw />

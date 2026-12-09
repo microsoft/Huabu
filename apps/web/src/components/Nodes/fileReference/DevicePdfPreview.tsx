@@ -25,10 +25,6 @@ import {
   usePreviewCanvasId,
   usePreviewCanWrite,
 } from '@/components/Nodes/PreviewSpaceContext';
-import {
-  closePreviewFile,
-  openFileReference,
-} from '@/store/previewWorkspace/actions';
 import { deviceFileName } from '@/utils/deviceFile';
 import {
   downloadDeviceFile,
@@ -36,6 +32,8 @@ import {
   resolveDeviceDownloadFilename,
 } from '@/utils/io/deviceFileDownload';
 import { triggerBlobDownload } from '@/utils/io/nodeDownload';
+
+import { DeviceFilePreviewHeader } from './DeviceFilePreviewHeader';
 
 import type { FileReference } from '@huabu/shared';
 
@@ -328,13 +326,60 @@ export function DevicePdfPreview({
       buildCommentSource={buildCommentSource}
       renderHeader={(controls) => (
         <>
-          <div
-            data-search-exclude
-            className="border-edge-default flex shrink-0 flex-wrap items-center gap-2 border-b p-2 text-xs"
+          <DeviceFilePreviewHeader
+            reference={reference}
+            nodeId={id}
+            canWrite={canWrite}
+            canvasId={canvasId}
+            downloading={downloading}
+            refreshDisabled={pending}
+            onAddToSpaceError={(message) =>
+              setErrorState({
+                identity: fileIdentity,
+                kind: 'failed',
+                detail: message,
+              })
+            }
+            onDownload={() => {
+              if (downloading) return;
+              setDownloadError(null);
+              if (activePdf) {
+                triggerBlobDownload(
+                  activePdf.blob,
+                  resolveDeviceDownloadFilename(path),
+                );
+                return;
+              }
+              downloadController.current?.abort();
+              const abort = new AbortController();
+              downloadController.current = abort;
+              setDownloading(true);
+              void downloadDeviceFile(agentletId, path, {
+                signal: abort.signal,
+                mimeType: 'application/pdf',
+              })
+                .catch((failure: unknown) => {
+                  if (!abort.signal.aborted) {
+                    setDownloadError(formatDeviceDownloadError(failure, t));
+                  }
+                })
+                .finally(() => {
+                  if (downloadController.current === abort) {
+                    downloadController.current = null;
+                    setDownloading(false);
+                  }
+                });
+            }}
+            onRefresh={() => {
+              invalidateCachedDeviceFile(agentletId, path);
+              setDownloadError(null);
+              setRefreshState((previous) => ({
+                identity: fileIdentity,
+                count:
+                  (previous.identity === fileIdentity ? previous.count : 0) + 1,
+              }));
+            }}
           >
-            <span className="text-fg-muted min-w-0 flex-1 break-all">
-              {reference.deviceName ?? agentletId} · {path}
-            </span>
             {!controls.isBrowserMode &&
             controls.docLoaded &&
             controls.numPages ? (
@@ -390,90 +435,7 @@ export function DevicePdfPreview({
                 {t('node.browserPdfViewerShort')}
               </Button>
             ) : null}
-            {id || !canWrite || !canvasId ? null : (
-              // Opened straight from the file browser: nothing is in the Space yet.
-              // Adding a reference hands this Preview over to the new fileReference node.
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  try {
-                    openFileReference(
-                      canvasId,
-                      reference,
-                      deviceFileName(reference.path),
-                    );
-                    closePreviewFile(reference);
-                  } catch (failure) {
-                    setErrorState({
-                      identity: fileIdentity,
-                      kind: 'failed',
-                      detail:
-                        failure instanceof Error
-                          ? failure.message
-                          : t('files.creationFailed'),
-                    });
-                  }
-                }}
-              >
-                {t('files.addToSpace')}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={downloading}
-              onClick={() => {
-                if (downloading) return;
-                setDownloadError(null);
-                if (activePdf) {
-                  triggerBlobDownload(
-                    activePdf.blob,
-                    resolveDeviceDownloadFilename(path),
-                  );
-                  return;
-                }
-                downloadController.current?.abort();
-                const abort = new AbortController();
-                downloadController.current = abort;
-                setDownloading(true);
-                void downloadDeviceFile(agentletId, path, {
-                  signal: abort.signal,
-                  mimeType: 'application/pdf',
-                })
-                  .catch((failure: unknown) => {
-                    if (!abort.signal.aborted) {
-                      setDownloadError(formatDeviceDownloadError(failure, t));
-                    }
-                  })
-                  .finally(() => {
-                    if (downloadController.current === abort) {
-                      downloadController.current = null;
-                      setDownloading(false);
-                    }
-                  });
-              }}
-            >
-              {downloading ? t('files.downloading') : t('files.download')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => {
-                invalidateCachedDeviceFile(agentletId, path);
-                setDownloadError(null);
-                setRefreshState((previous) => ({
-                  identity: fileIdentity,
-                  count:
-                    (previous.identity === fileIdentity ? previous.count : 0) +
-                    1,
-                }));
-              }}
-            >
-              {t('files.refresh')}
-            </Button>
-          </div>
+          </DeviceFilePreviewHeader>
           {errorMessage ? (
             <div role="alert" className="text-danger p-3 text-xs">
               {errorMessage}

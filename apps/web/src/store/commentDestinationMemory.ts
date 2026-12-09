@@ -126,18 +126,22 @@ export function rememberPreviewedAgent(target: PreviewTarget) {
   });
 }
 
-useCanvasStore.subscribe((next, previous) => {
-  if (
-    next.canvasId !== previous.canvasId ||
-    (next.isLoading && !previous.isLoading)
-  )
-    useCommentDestinationMemory.setState(emptyMemory(), true);
-});
+if (typeof useCanvasStore.subscribe === 'function') {
+  useCanvasStore.subscribe((next, previous) => {
+    if (
+      next.canvasId !== previous.canvasId ||
+      (next.isLoading && !previous.isLoading)
+    )
+      useCommentDestinationMemory.setState(emptyMemory(), true);
+  });
+}
 
-useWorkspaceStore.subscribe((next, previous) => {
-  if (
-    next.workspaceId !== previous.workspaceId ||
-    next.workspacePath !== previous.workspacePath
-  )
-    useCommentDestinationMemory.setState(emptyMemory(), true);
-});
+if (typeof useWorkspaceStore.subscribe === 'function') {
+  useWorkspaceStore.subscribe((next, previous) => {
+    if (
+      next.workspaceId !== previous.workspaceId ||
+      next.workspacePath !== previous.workspacePath
+    )
+      useCommentDestinationMemory.setState(emptyMemory(), true);
+  });
+}

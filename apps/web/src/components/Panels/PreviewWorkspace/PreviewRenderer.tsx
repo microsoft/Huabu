@@ -23,7 +23,12 @@ import useCanvasStore from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
 import { usePanelStore } from '@/store/panelStore';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
-import { useSpaceIsLoading, useSpaceNode } from '@/store/spaceDocumentStore';
+import {
+  deleteSpaceNodes,
+  useSpaceCanWrite,
+  useSpaceIsLoading,
+  useSpaceNode,
+} from '@/store/spaceDocumentStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
 
 import { ChatPanel } from '../ChatPanel';
@@ -39,6 +44,34 @@ import type { AcpConnectionInfo } from '../ChatPanel/AcpConnectionBadge';
 import type { ChatSession } from '@/hooks/useChatSession';
 import type { PreviewTarget } from '@/store/previewWorkspace/model';
 import type { Node } from '@xyflow/react';
+import type { ReactNode } from 'react';
+
+function PreviewSpaceScope({
+  canvasId,
+  children,
+}: {
+  canvasId: string | null;
+  children: ReactNode;
+}) {
+  const canWrite = useSpaceCanWrite(canvasId);
+  const deleteNodes = useCallback(
+    (nodeIds: string[]) => {
+      if (canvasId) {
+        deleteSpaceNodes(canvasId, nodeIds);
+      }
+    },
+    [canvasId],
+  );
+  return (
+    <PreviewSpaceProvider
+      canvasId={canvasId}
+      canWrite={canWrite}
+      deleteNodes={deleteNodes}
+    >
+      {children}
+    </PreviewSpaceProvider>
+  );
+}
 
 export type ChatConnectionChangeHandler = (
   tabId: string,
@@ -161,15 +194,15 @@ export function PreviewRenderer({
 
   if (target.kind === 'url') {
     return (
-      <PreviewSpaceProvider canvasId={target.canvasId}>
+      <PreviewSpaceScope canvasId={target.canvasId}>
         <UrlPreview url={target.url} />
-      </PreviewSpaceProvider>
+      </PreviewSpaceScope>
     );
   }
 
   if (target.kind === 'file')
     return (
-      <PreviewSpaceProvider canvasId={target.canvasId}>
+      <PreviewSpaceScope canvasId={target.canvasId}>
         <div
           tabIndex={-1}
           data-search-scope="node"
@@ -196,12 +229,12 @@ export function PreviewRenderer({
             />
           </PreviewSearchBody>
         </div>
-      </PreviewSpaceProvider>
+      </PreviewSpaceScope>
     );
 
   if (target.kind === 'conversation') {
     return (
-      <PreviewSpaceProvider canvasId={target.canvasId}>
+      <PreviewSpaceScope canvasId={target.canvasId}>
         <SpaceConversationPreview
           target={target}
           previewTabId={tabId}
@@ -221,7 +254,7 @@ export function PreviewRenderer({
           openPositionRequest={chatOpenRequest}
           onOpenPositionHandled={onChatOpenRequestHandled}
         />
-      </PreviewSpaceProvider>
+      </PreviewSpaceScope>
     );
   }
 
@@ -230,7 +263,7 @@ export function PreviewRenderer({
       ? OwnedConversationPreview
       : ChatPanel;
     return (
-      <PreviewSpaceProvider canvasId={target.canvasId}>
+      <PreviewSpaceScope canvasId={target.canvasId}>
         <Conversation
           session={session}
           previewTabId={tabId}
@@ -250,7 +283,7 @@ export function PreviewRenderer({
           openPositionRequest={chatOpenRequest}
           onOpenPositionHandled={onChatOpenRequestHandled}
         />
-      </PreviewSpaceProvider>
+      </PreviewSpaceScope>
     );
   }
 
@@ -277,7 +310,7 @@ export function PreviewRenderer({
   }
 
   return (
-    <PreviewSpaceProvider canvasId={target.canvasId}>
+    <PreviewSpaceScope canvasId={target.canvasId}>
       <ExpandedNodePanel
         canvasId={target.canvasId}
         nodeId={node.id}
@@ -293,6 +326,6 @@ export function PreviewRenderer({
         nodeFocusRequestNonce={nodeFocusRequestNonce}
         onNodeFocusRequestHandled={onNodeFocusRequestHandled}
       />
-    </PreviewSpaceProvider>
+    </PreviewSpaceScope>
   );
 }

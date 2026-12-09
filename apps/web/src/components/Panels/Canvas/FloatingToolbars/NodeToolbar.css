@@ -4,8 +4,8 @@
  */
 
 :is(.node-floating-toolbar, .canvas-context-toolbar) {
-  height: var(--context-toolbar-height, 46px);
-  padding: var(--context-toolbar-padding, 5px 8px);
+  height: var(--context-toolbar-height, 44px);
+  padding: var(--context-toolbar-padding, 4px 8px);
   gap: 2px;
   border-radius: var(--context-toolbar-radius, 12px);
   border: 1px solid var(--edge-default);
@@ -43,6 +43,16 @@
   button[aria-pressed='true'] {
   color: var(--info-fg);
   background: var(--info-bg);
+}
+/* The Agent tint is an image and the hover rule above resets the whole
+   background, so it is set again here to stay under hover. A pressed control
+   takes the blue selected fill instead. */
+.node-floating-toolbar button.bg-agent-tint:not([aria-pressed='true']) {
+  background-image: linear-gradient(
+    100deg,
+    var(--agent-tint-from),
+    var(--agent-tint-to)
+  );
 }
 .node-floating-toolbar button.node-toolbar-text-format[aria-pressed='true'] {
   color: var(--info-fg);
@@ -91,7 +101,7 @@
   --context-control-width: 28px;
   --context-control-height: 28px;
   --context-control-padding: 6px;
-  --context-icon-size: 15px;
+  --context-icon-size: 16px;
   --context-icon-stroke: 1.5;
   --canvas-popover-available-width: var(
     --popover-available-width,
@@ -106,8 +116,6 @@
 }
 .selection-context-toolbar .canvas-context-toolbar {
   flex-shrink: 0;
-  border-color: color-mix(in srgb, var(--edge-default) 70%, transparent);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--fg-default) 6%, transparent);
 }
 .selection-context-toolbar button.selection-block-trigger {
   width: auto;
@@ -277,7 +285,7 @@
 .canvas-context-toolbar.edge-context-toolbar {
   width: max-content;
   height: auto;
-  min-height: 46px;
+  min-height: 44px;
   padding-inline: 6px;
   max-width: calc(100vw - 16px);
   flex-wrap: wrap;

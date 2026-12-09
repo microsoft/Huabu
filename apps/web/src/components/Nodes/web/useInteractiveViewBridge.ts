@@ -13,14 +13,14 @@ import {
   getInteractiveViewRuntime,
   invokeInteractiveViewAction,
 } from '@/api/interactiveView';
-import useCanvasStore from '@/store/canvasStore';
+import * as canvasStoreModule from '@/store/canvasStore';
 import { subscribeCanvasSync } from '@/store/canvasSyncSubscription';
 import { usePanelStore } from '@/store/panelStore';
-import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import {
-  adoptSpaceRemoteNodeContent,
-  getSpaceSnapshot,
-} from '@/store/spaceDocumentStore';
+  adoptPooledRemoteNodeContent,
+  getPooledSpaceNodes,
+} from '@/store/pooledSpaceSaveBridge';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import type {
@@ -35,6 +35,8 @@ import type {
   InteractiveViewResource,
 } from '@huabu/shared';
 import type { RefObject } from 'react';
+
+const useCanvasStore = canvasStoreModule.default;
 
 const MAX_RECENT_REQUESTS = 200;
 const MAX_REQUESTS_PER_SECOND = 20;
@@ -378,7 +380,7 @@ export function useInteractiveViewBridge(input: {
           canvas.canvasId === undefined || canvas.canvasId === canvasId;
         const spaceNodes = isPrimaryCanvas
           ? canvas.nodes
-          : getSpaceSnapshot(canvasId).nodes;
+          : getPooledSpaceNodes(canvasId);
         const snapshot = grant.bindingId
           ? dataRef.current[grant.bindingId]
           : undefined;
@@ -562,9 +564,19 @@ export function useInteractiveViewBridge(input: {
             port.postMessage(update);
           }
           if (invoked.mutatedNodeIds && invoked.mutatedNodeIds.length > 0) {
-            void adoptSpaceRemoteNodeContent(
-              canvasId,
-              invoked.mutatedNodeIds,
+            const currentCanvas = useCanvasStore.getState();
+            const isPrimary =
+              currentCanvas.canvasId === undefined ||
+              currentCanvas.canvasId === canvasId;
+            void (
+              isPrimary
+                ? Promise.resolve(
+                    canvasStoreModule.adoptRemoteNodeContent?.(
+                      canvasId,
+                      invoked.mutatedNodeIds,
+                    ),
+                  )
+                : adoptPooledRemoteNodeContent(canvasId, invoked.mutatedNodeIds)
             ).catch(() => undefined);
           }
           postOutcome(port, {

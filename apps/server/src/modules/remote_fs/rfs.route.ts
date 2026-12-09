@@ -177,7 +177,13 @@ import { RunLaunchError, runLauncher } from '../task/run-launcher.js';
 import { TaskCreationError, taskService } from '../task/task.service.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { ChatSenderAgent } from '@huabu/shared';
+import type {
+  FastifyBaseLogger,
+  FastifyPluginAsync,
+  FastifyReply,
+  FastifyRequest,
+} from 'fastify';
 
 // ── Error helper: fold a runnable /skill recovery command into { message } ──
 
@@ -187,6 +193,38 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
  * skipped the bootstrap or mis-formed a request is handed the fix on its first
  * fumble. `$HUABU_RFS_URL` / `$HUABU_RFS_TOKEN` are the agent's own env vars.
  */
+/**
+ * The Agent a prompt came from: the caller's own conversation, when it names
+ * one that runs as an Agent Node on this Space and is not the conversation
+ * being prompted. An unnamed or unresolvable sender leaves the prompt as it
+ * was before senders were recorded, so it is never a reason to refuse one.
+ * A sender that reads the answer from this response is marked as waiting: it
+ * cannot take a prompt until the turn ends.
+ */
+async function resolveSendingAgent(
+  canvasId: string,
+  senderThreadId: string | undefined,
+  targetThreadId: string,
+  awaitsAnswer: boolean,
+  log: FastifyBaseLogger,
+): Promise<ChatSenderAgent | undefined> {
+  if (!senderThreadId || senderThreadId === targetThreadId) return undefined;
+  try {
+    const sender = await agentThreadResolver.describeAgentNode(
+      canvasId,
+      senderThreadId,
+    );
+    if (!sender) return undefined;
+    return awaitsAnswer ? { ...sender, waiting: true } : sender;
+  } catch (error) {
+    log.warn(
+      { err: error, canvasId, senderThreadId },
+      'Could not resolve the Agent that sent a prompt',
+    );
+    return undefined;
+  }
+}
+
 function rfsError(
   reason: string,
   code?: string,
@@ -1851,6 +1889,14 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         try {
           return await buildChatEnvelope({
             content: initialPrompt,
+            fromAgent: await resolveSendingAgent(
+              canvasId,
+              parsedHeaders.data['x-huabu-host-thread-id'],
+              created.threadId,
+              parsedHeaders.data['x-huabu-awaits-answer'] ??
+                eventMode === 'final',
+              request.log,
+            ),
             anchorNodeId: target.nodeId,
             canvasId,
             logger: request.log,
@@ -1990,9 +2036,17 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
           );
       }
 
-      const envelope = () =>
+      const envelope = async () =>
         buildChatEnvelope({
           content: prompt,
+          fromAgent: await resolveSendingAgent(
+            canvasId,
+            parsedHeaders.data['x-huabu-host-thread-id'],
+            threadId,
+            parsedHeaders.data['x-huabu-awaits-answer'] ??
+              eventMode === 'final',
+            request.log,
+          ),
           anchorNodeId: target.nodeId,
           canvasId,
           logger: request.log,

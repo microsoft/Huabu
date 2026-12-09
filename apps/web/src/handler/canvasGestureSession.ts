@@ -12,6 +12,7 @@ export type CanvasGestureKind =
   | 'touch-pan'
   | 'marquee'
   | 'lasso'
+  | 'annotate'
   | 'sketch-stroke-move'
   | 'sketch-draw'
   | 'sketch-erase';

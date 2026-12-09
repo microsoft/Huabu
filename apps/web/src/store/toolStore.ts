@@ -53,7 +53,7 @@ export type SketchColorPresets = [string, string, string];
 export type InputModePreference = 'auto' | 'mouse' | 'pen' | 'finger';
 export type EffectiveInputMode = Exclude<InputModePreference, 'auto'>;
 export type SpaceViewPreference = 'auto' | 'canvas' | 'studio';
-export type CanvasTool = 'select' | 'pan' | 'lasso';
+export type CanvasTool = 'select' | 'pan' | 'lasso' | 'annotate';
 
 export function resolveInputMode(
   preference: InputModePreference,
@@ -137,7 +137,14 @@ const DEFAULT_TOOL_PREFERENCES = {
 
 function readMouseToolPreference(value: unknown): CanvasTool {
   if (value === undefined) return 'select';
-  if (value === 'select' || value === 'pan' || value === 'lasso') return value;
+  if (
+    value === 'select' ||
+    value === 'pan' ||
+    value === 'lasso' ||
+    value === 'annotate'
+  ) {
+    return value;
+  }
   console.error('[preferences] Invalid mouse Canvas tool:', value);
   return 'select';
 }

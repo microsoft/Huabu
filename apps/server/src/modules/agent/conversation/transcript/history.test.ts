@@ -349,6 +349,37 @@ describe('buildHistoryFromTurns', () => {
     },
   );
 
+  it('shows a message steered into the turn between the output around it', () => {
+    const messages = build([
+      {
+        request: createChatSubmission(makeEnvelope('Write five poems')),
+        transcript: [
+          { type: 'text', data: { content: 'Poem one.' } },
+          {
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
+          },
+          { type: 'text', data: { content: 'Poem two.' } },
+          { type: 'plan', data: { entries: [] } },
+        ],
+      },
+    ]);
+    expect(messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'assistant',
+    ]);
+    expect(messages[2]).toMatchObject({
+      role: 'user',
+      content: 'Make them about mountains',
+    });
+    expect(messages[3]).toMatchObject({
+      role: 'assistant',
+      parts: [{ kind: 'text', text: 'Poem two.' }],
+    });
+  });
+
   it('uses wrapped canonical outputs and does not confirm rejected input', () => {
     const report = {
       text: 'Adjust the layout',
@@ -931,6 +962,21 @@ describe('buildHistoryFromTurns', () => {
 
     expect(out.at(-1)).toEqual({ role: 'status', status: 'interrupted' });
   });
+
+  it.each(['steered', 'cancelled'])(
+    'shows an interrupted row for %s only when the user stopped the turn',
+    (stopReason) => {
+      const out = build([
+        makeTurn('stop me', [{ type: 'text', data: { content: 'partial' } }], {
+          stopReason,
+        }),
+      ]);
+
+      expect(out.some((m) => m.role === 'status')).toBe(
+        stopReason !== 'steered',
+      );
+    },
+  );
 
   it('surfaces an error status row from a folded error fragment', () => {
     const out = build([

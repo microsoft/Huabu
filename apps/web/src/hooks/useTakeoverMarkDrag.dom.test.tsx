@@ -223,7 +223,6 @@ describe('shared portal drag lifecycle', () => {
   });
 
   it.each([
-    'locked',
     'canvas-lock',
     'multi',
     'unselected',
@@ -232,7 +231,6 @@ describe('shared portal drag lifecycle', () => {
     'finger-mode-pen',
     'disabled',
   ])('rejects %s before capturing a pointer', (reason) => {
-    if (reason === 'locked') mocks.nodes[0].data.locked = true;
     if (reason === 'canvas-lock') mocks.nodesConnectable = false;
     if (reason === 'multi')
       mocks.nodes.push({
@@ -273,14 +271,15 @@ describe('shared portal drag lifecycle', () => {
     expect(captured).toBeNull();
   });
 
-  it('retains takeover-mark multi-selection behavior while omitting locked peers', () => {
+  it('retains takeover-mark multi-selection behavior while omitting immovable peers', () => {
     mocks.nodes.push(
       { id: 'peer', selected: true, position: { x: 100, y: 20 }, data: {} },
       {
-        id: 'locked',
+        id: 'immovable',
         selected: true,
         position: { x: 200, y: 20 },
-        data: { locked: true },
+        data: {},
+        draggable: false,
       },
     );
     act(() => root.render(<Surface sole={false} />));

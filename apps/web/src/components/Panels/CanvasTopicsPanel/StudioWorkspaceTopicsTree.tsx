@@ -24,17 +24,16 @@ import {
   type TopicWorkingItem,
 } from '@huabu/shared';
 
-import { hasNodePreview } from '@/components/Nodes/previews';
+import { hasNodePreview } from '@/components/Nodes/previewableNodeTypes';
+import { renameSpaceTitle } from '@/components/Nodes/spacePreview/spaceRename';
 import {
-  canRenameSpacePreviewNode,
   getSpacePreviewTargetId,
   openSpaceShortcutTarget,
-  renameSpaceShortcutTarget,
-  resolveSpacePreviewTitle,
 } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { getNodeIcon } from '@/config/nodeIcons';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { useIdentityStore } from '@/store/identityStore';
 import { usePanelStore } from '@/store/panelStore';
 import {
   openPreviewNode,
@@ -54,6 +53,7 @@ import {
 } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
+import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
 import { buildSpacePath, isMobileViewport } from '@/utils/spaceRoute';
 
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
@@ -86,6 +86,12 @@ import type { Edge, Node } from '@xyflow/react';
 const SpaceSectionIcon = getNodeIcon('spacePreview');
 const EMPTY_NODES: Node[] = [];
 const EMPTY_EDGES: Edge[] = [];
+
+const SPACE_ROW_RENAME_ERROR_KEY = {
+  conflict: 'layers.spaceRenameConflict',
+  changed: 'layers.spaceRenameChanged',
+  failed: 'layers.spaceRenameFailed',
+} as const;
 
 function remoteStatusToAttention(
   status: SpaceCardAgent['status'],
@@ -201,6 +207,7 @@ export function StudioWorkspaceTopicsTree({
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
   const spaceSummaries = useWorkspaceStore((s) => s.spaceSummaries);
   const spaceTitlesStatus = useWorkspaceStore((s) => s.spaceTitlesStatus);
+  const isBubble = useIdentityStore((s) => s.identity?.provider === 'bubble');
 
   const hiddenCanvasIds = useHiddenSpacesStore((s) => s.hiddenCanvasIds);
   const showHiddenSpaces = useHiddenSpacesStore((s) => s.showHiddenSpaces);
@@ -645,19 +652,31 @@ export function StudioWorkspaceTopicsTree({
     [activeTabTarget],
   );
 
-  const getNodeLabel = useCallback(
-    (node: Node): string => {
-      if (node.type === 'spacePreview') {
-        return resolveSpacePreviewTitle(
-          node,
-          spaceTitles,
-          t('spacePreview.untitledSpace'),
-        );
+  const renameSpaceRow = useCallback(
+    async (targetCanvasId: string, nextName: string): Promise<boolean> => {
+      if (!targetCanvasId || isBubble) return false;
+      const result = await renameSpaceTitle(
+        targetCanvasId,
+        nextName,
+        useWorkspaceStore.getState().spaceTitles[targetCanvasId] ?? null,
+      );
+      if (!result.ok) {
+        toast(t(SPACE_ROW_RENAME_ERROR_KEY[result.reason]), {
+          tone: 'warning',
+        });
       }
-      const raw =
-        typeof node.data.label === 'string' ? node.data.label.trim() : '';
-      return raw || t('topics.untitled');
+      return result.ok;
     },
+    [isBubble, t],
+  );
+
+  const getNodeLabel = useCallback(
+    (node: Node): string =>
+      resolveNodeListLabel(
+        node,
+        spaceTitles,
+        t('spacePreview.untitledSpace'),
+      ).trim() || t('topics.untitled'),
     [spaceTitles, t],
   );
 
@@ -670,14 +689,14 @@ export function StudioWorkspaceTopicsTree({
       if (node.type === 'spacePreview') {
         const targetId = getSpacePreviewTargetId(node);
         if (!targetId) return false;
-        return renameSpaceShortcutTarget(targetId, nextName);
+        return renameSpaceRow(targetId, nextName);
       }
       if (entry.canvasId === canvasId) {
         return primaryTryRename('node', node.id, nextName);
       }
       return tryRenameSpaceNode(entry.canvasId, node.id, nextName);
     },
-    [canvasId, primaryTryRename],
+    [canvasId, primaryTryRename, renameSpaceRow],
   );
 
   const activateSpaceNode = useCallback(
@@ -774,10 +793,14 @@ export function StudioWorkspaceTopicsTree({
       const isSelected = selectedIdSet.has(node.id);
       const isBatchSelected =
         explicitSet !== null && explicitSet.size > 1 && isSelected;
+      const shortcutTargetId =
+        node.type === 'spacePreview' ? getSpacePreviewTargetId(node) : '';
       const canRename =
         node.type === 'spacePreview'
-          ? canRenameSpacePreviewNode(node)
-          : entry.canWrite && !node.data.locked;
+          ? !isBubble &&
+            Boolean(shortcutTargetId) &&
+            Object.hasOwn(spaceTitles, shortcutTargetId)
+          : entry.canWrite;
 
       return (
         <TreeRowItem
@@ -805,7 +828,6 @@ export function StudioWorkspaceTopicsTree({
             });
           }}
           editable={canRename}
-          renameOnDoubleClick={false}
           onRename={(nextName) => handleRenameNode(entry, node, nextName)}
           onClick={(event) => {
             event.stopPropagation();
@@ -970,7 +992,9 @@ export function StudioWorkspaceTopicsTree({
       getActiveNodeIdForSpace,
       getNodeLabel,
       handleRenameNode,
+      isBubble,
       orderedVisibleBySpace,
+      spaceTitles,
       studioSelectedCanvasId,
       studioSelectedIds,
     ],
@@ -1101,11 +1125,8 @@ export function StudioWorkspaceTopicsTree({
             label={entry.title}
             isCollapsible
             isCollapsed={spaceCollapsed}
-            editable={entry.canWrite}
-            renameOnDoubleClick={false}
-            onRename={(nextName) =>
-              renameSpaceShortcutTarget(entry.canvasId, nextName)
-            }
+            editable={entry.canWrite && !isBubble}
+            onRename={(nextName) => renameSpaceRow(entry.canvasId, nextName)}
             onToggleCollapse={() =>
               toggleCollapseKey(collapseKey, defaultCollapsed)
             }

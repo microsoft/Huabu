@@ -24,6 +24,7 @@ import {
   AgentletGatewayError,
   parseHarnessDiscoveryResult,
 } from './harness-discovery.js';
+import { HeartbeatLedger } from './heartbeat.js';
 import { AgentletRequestError } from './request-error.js';
 
 import type {
@@ -33,6 +34,7 @@ import type {
   AgentletGatewayOptions,
 } from './types.js';
 import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -81,7 +83,10 @@ export class AgentletGateway {
   private readonly spawnRequestTimeout: number;
   private readonly heartbeatInterval: number;
   private readonly heartbeatTimer: NodeJS.Timeout;
-  private readonly heartbeatAlive = new WeakMap<WebSocket, boolean>();
+  private readonly heartbeats = new WeakMap<
+    WebSocket,
+    { socket: Socket; ledger: HeartbeatLedger }
+  >();
   private readonly outboundBufferLimit: number;
   private readonly inboundPreAttachBufferLimit: number;
   private readonly logger: AgentletGatewayLogger;
@@ -279,8 +284,14 @@ export class AgentletGateway {
 
   private onWebSocket(ws: WebSocket, request: IncomingMessage): void {
     let handshakeComplete = false;
-    this.heartbeatAlive.set(ws, true);
-    ws.on('pong', () => this.heartbeatAlive.set(ws, true));
+    const ledger = new HeartbeatLedger(this.heartbeatInterval);
+    this.heartbeats.set(ws, { socket: request.socket, ledger });
+    ws.on('pong', (data: Buffer) => {
+      if (data.length === 4) ledger.answered(data.readUInt32BE(0));
+      else ledger.answeredOldest();
+    });
+    // Any frame from the peer proves the connection is alive.
+    ws.on('message', () => ledger.heard(Date.now()));
     const url = new URL(request.url ?? '', 'http://localhost');
     const token = url.searchParams.get('token') ?? '';
     const queryRole = url.searchParams.get('role');
@@ -375,12 +386,19 @@ export class AgentletGateway {
   private checkConnectionHeartbeats(): void {
     for (const ws of this.wss.clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      if (this.heartbeatAlive.get(ws) === false) {
+      const heartbeat = this.heartbeats.get(ws);
+      if (!heartbeat) continue;
+      const { action, seq } = heartbeat.ledger.tick(
+        Date.now(),
+        heartbeat.socket.bytesWritten,
+      );
+      if (action === 'terminate') {
         ws.terminate();
-        continue;
+      } else if (action === 'ping' && seq !== undefined) {
+        const payload = Buffer.alloc(4);
+        payload.writeUInt32BE(seq >>> 0, 0);
+        ws.ping(payload);
       }
-      this.heartbeatAlive.set(ws, false);
-      ws.ping();
     }
   }
 

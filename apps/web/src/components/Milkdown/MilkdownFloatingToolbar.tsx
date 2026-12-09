@@ -61,6 +61,7 @@ import { Popover } from '@/components/Common/Popover';
 import { getAccentTokens } from '@/components/Nodes/design/accentTokens';
 import { useTrackAttention } from '@/hooks/useTrackAttention';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { MilkdownInstance, MilkdownTextRange } from './createMilkdown';
@@ -236,10 +237,16 @@ export function MilkdownFloatingToolbar({
   // isn't. The selection is deliberately left intact — coming back
   // should resume where the user left off.
   const [engaged, setEngaged] = useState(true);
-  useTrackAttention(
-    (target) => surfaceRef.current?.contains(target) ?? false,
-    setEngaged,
-  );
+  useTrackAttention((target, interaction) => {
+    const surface = surfaceRef.current;
+    if (!surface) return false;
+    if (surface.contains(target)) return true;
+    // Tapping read-only content focuses the nearest focusable container, which
+    // holds this surface. That is neither leaving it nor returning to it, so
+    // the press that came first decides.
+    if (interaction === 'focusin' && target.contains(surface)) return undefined;
+    return false;
+  }, setEngaged);
   // A modal owns the whole window while it is open; a toolbar portalled
   // to `document.body` would otherwise paint on top of its backdrop.
   const hiddenByGlobalModal = useAnyGlobalModalOpen();
@@ -248,26 +255,35 @@ export function MilkdownFloatingToolbar({
   const mathSelectionRef = useRef<MilkdownTextRange | null>(null);
   const blockListOpen = openPopover === 'block-list';
   const mathOpen = openPopover === 'inline-math';
-  const hasTextSelection = !!instance?.getSelectionText()?.trim();
+  // A picked image counts: it can be commented on like selected text.
+  const hasTextSelection =
+    !!instance?.getSelectionText()?.trim() || !!instance?.getTextSelection?.();
   const toolbarOpen =
     selectionRect !== null &&
     engaged &&
     !disabled &&
     !hiddenByGlobalModal &&
     (mode === 'edit' || hasTextSelection);
+  // Opened where the mouse was released when that is on the selection, else
+  // centred under the selection itself.
+  const anchorRect = useMemo(
+    () => releaseAnchor(selectionRect ?? undefined) ?? null,
+    [selectionRect],
+  );
+  const anchoredToPointer = anchorRect !== selectionRect;
   const virtualSelectionReference = useMemo(() => {
-    if (!selectionRect) return null;
+    if (!anchorRect) return null;
     return {
-      getBoundingClientRect: () => selectionRect,
+      getBoundingClientRect: () => anchorRect,
     };
-  }, [selectionRect]);
+  }, [anchorRect]);
   const {
     refs: toolbarRefs,
     floatingStyles: toolbarStyles,
     isPositioned: toolbarPositioned,
   } = useFloating({
     open: toolbarOpen,
-    placement: 'bottom',
+    placement: anchoredToPointer ? 'bottom-start' : 'bottom',
     middleware: [
       offset(8),
       flip({ padding: 8, boundary: surfaceRef.current ?? undefined }),

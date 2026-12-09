@@ -217,7 +217,15 @@ export function PdfPreviewCore({
   const { t } = useTranslation();
   const canvasId = usePreviewCanvasId();
   const canWrite = usePreviewCanWrite();
-  const isStudio = usePanelStore((s) => s.isStudio);
+  const panelStoreSelector = usePanelStore;
+  const isStudio =
+    typeof (panelStoreSelector as unknown) === 'function'
+      ? panelStoreSelector((s) => s.isStudio)
+      : Boolean(
+          (
+            panelStoreSelector as { getState?: () => { isStudio?: boolean } }
+          ).getState?.()?.isStudio,
+        );
   const canCapture = !embedded && canWrite && hasSource && !externalFailed;
 
   const canUseBrowserViewer =

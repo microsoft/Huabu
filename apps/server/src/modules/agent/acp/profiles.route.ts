@@ -257,13 +257,14 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
           message: 'Failed to read device names.',
         });
       }
+      // Reported whether or not that device is connected, so the local
+      // device stays identifiable while it is offline. Folder picking still
+      // requires the matching device to be connected.
       let folderPickerAgentletId: string | null = null;
       try {
-        const localId = personalSettingsOwner()
+        folderPickerAgentletId = personalSettingsOwner()
           ? null
           : await readPickerDeviceId();
-        if (connected.some((device) => device.agentletId === localId))
-          folderPickerAgentletId = localId;
       } catch (error) {
         request.log.warn(
           { err: error },

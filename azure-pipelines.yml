@@ -8,6 +8,9 @@ trigger:
 
 pr: none
 
+variables:
+  system.debug: true
+
 parameters:
   - name: releaseTag
     displayName: 'Release tag for manual branch runs (e.g. v0.1.0-rc.1)'
@@ -17,262 +20,434 @@ parameters:
     displayName: Build macOS alongside Windows
     type: boolean
     default: true
+stages:
+  - stage: BuildMac
+    displayName: Build Windows installer and macOS apps
+    condition: and(succeeded(), or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.SourceBranch'], 'refs/heads/release'), startsWith(variables['Build.SourceBranch'], 'refs/heads/release/'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    jobs:
+      - job: Windows
+        displayName: Build Windows desktop
+        timeoutInMinutes: '120'
+        pool:
+          vmImage: windows-latest
+        steps:
+          - checkout: self
+            fetchDepth: 0
 
-jobs:
-  - job: Windows
-    displayName: Build Windows desktop
-    timeoutInMinutes: '120'
-    pool:
-      vmImage: windows-latest
-    steps:
-      - checkout: self
+          - pwsh: |
+              $nodeVersion = (Get-Content -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY '.nvmrc') -Raw -ErrorAction Stop).Trim()
+              if ([string]::IsNullOrWhiteSpace($nodeVersion)) { throw '.nvmrc must specify a Node.js version' }
+              Write-Host "##vso[task.setvariable variable=nodeVersion]$nodeVersion"
+            displayName: Read Node.js version from .nvmrc
 
-      - pwsh: |
-          $nodeVersion = (Get-Content -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY '.nvmrc') -Raw -ErrorAction Stop).Trim()
-          if ([string]::IsNullOrWhiteSpace($nodeVersion)) { throw '.nvmrc must specify a Node.js version' }
-          Write-Host "##vso[task.setvariable variable=nodeVersion]$nodeVersion"
-        displayName: Read Node.js version from .nvmrc
+          - task: UseNode@1
+            displayName: Set up Node.js from .nvmrc
+            inputs:
+              version: '$(nodeVersion)'
 
-      - task: UseNode@1
-        displayName: Set up Node.js from .nvmrc
-        inputs:
-          version: '$(nodeVersion)'
+          - pwsh: |
+              corepack enable
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              pnpm --version
+            displayName: Enable pnpm from packageManager
 
-      - pwsh: |
-          corepack enable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --version
-        displayName: Enable pnpm from packageManager
+          - pwsh: node .\apps\desktop\scripts\esrp-release-source.mjs
+            displayName: Validate trusted release source and set app version
+            env:
+              RELEASE_TAG: ${{ parameters.releaseTag }}
 
-      - pwsh: |
-          @'
-          const fs = require('node:fs');
-          const path = 'apps/desktop/package.json';
-          const ref = process.env.BUILD_SOURCEBRANCH ?? '';
-          const tag = ref.startsWith('refs/tags/') ? ref.slice('refs/tags/'.length) : (process.env.RELEASE_TAG ?? '');
-          const version = tag.startsWith('v') ? tag.slice(1) : '';
-          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-          if (!semver.test(version)) {
-            console.error(`Release tag must be valid semver prefixed with v: ${tag}`);
-            process.exit(1);
-          }
-          const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-          pkg.version = version;
-          fs.writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
-          console.log(`Desktop version: ${version}`);
-          console.log(`##vso[task.setvariable variable=WindowsInstallerName]Huabu-Setup-${version}.exe`);
-          '@ | node
-        displayName: Set app version from release tag
-        env:
-          RELEASE_TAG: ${{ parameters.releaseTag }}
+          - pwsh: pnpm install --frozen-lockfile
+            displayName: Install dependencies
 
-      - pwsh: pnpm install --frozen-lockfile
-        displayName: Install dependencies
+          - pwsh: node --test .\apps\desktop\scripts\esrp-release.test.mjs
+            displayName: Test signed installer metadata refresh
 
-      - pwsh: node --test .\apps\desktop\scripts\esrp-release.test.mjs
-        displayName: Test signed installer metadata refresh
+          - pwsh: pnpm run build:agentlet
+            displayName: Build agentlet workspace packages
 
-      - pwsh: pnpm run build:agentlet
-        displayName: Build agentlet workspace packages
-
-      - pwsh: |
-          foreach ($name in @('CodeSignAuthSignCertificateName', 'CodeSignAppRegistrationTenantId', 'CodeSignAppRegistrationClientId', 'CodeSignEsrpClientId', 'CodeSignConnectedServiceName', 'CodeSignKeyVaultName')) {
-            $value = [Environment]::GetEnvironmentVariable($name)
-            if ([string]::IsNullOrWhiteSpace($value) -or $value.StartsWith('$(')) {
-              throw "Configure the Azure Pipelines variable: $name"
-            }
-          }
-        displayName: Validate ESRP signing configuration
-        env:
-          CodeSignAuthSignCertificateName: $(CodeSignAuthSignCertificateName)
-          CodeSignAppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
-          CodeSignAppRegistrationClientId: $(CodeSignAppRegistrationClientId)
-          CodeSignEsrpClientId: $(CodeSignEsrpClientId)
-          CodeSignConnectedServiceName: $(CodeSignConnectedServiceName)
-          CodeSignKeyVaultName: $(CodeSignKeyVaultName)
-
-      - pwsh: |
-          pnpm run build:desktop:win
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installer = Join-Path (Join-Path $env:BUILD_SOURCESDIRECTORY '..\huabu-electron-out') $env:WINDOWS_INSTALLER_NAME
-          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop).Hash
-          Write-Host "##vso[task.setvariable variable=WindowsUnsignedInstallerHash]$hash"
-        displayName: Build desktop installer
-        env:
-          WINDOWS_INSTALLER_NAME: $(WindowsInstallerName)
-          # The commit the web bundle reports with its version (X.Y.Z+g<sha7>).
-          SOURCE_REVISION: $(Build.SourceVersion)
-
-      - task: UseDotNet@2
-        displayName: Install .NET 8 for ESRP
-        inputs:
-          version: 8.x
-
-      # Installer-only signing: embedded application binaries and the uninstaller are out of scope.
-      - task: EsrpCodeSigning@6
-        displayName: ESRP sign and verify Windows installer using WIF
-        timeoutInMinutes: 25
-        inputs:
-          ConnectedServiceName: $(CodeSignConnectedServiceName)
-          AppRegistrationClientId: $(CodeSignAppRegistrationClientId)
-          AppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
-          AuthAKVName: $(CodeSignKeyVaultName)
-          useMsiAuthentication: true
-          esrpClientId: $(CodeSignEsrpClientId)
-          AuthSignCertName: $(CodeSignAuthSignCertificateName)
-          FolderPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
-          Pattern: $(WindowsInstallerName)
-          UseMinimatch: true
-          SessionTimeout: 20
-          ServiceEndpointUrl: 'https://api.esrp.microsoft.com/api/v2'
-          signConfigType: inlineSignParams
-          inlineOperation: |
-            [
-              {
-                "keyCode": "CP-230012",
-                "operationCode": "SigntoolSign",
-                "parameters": {
-                  "OpusName": "Microsoft",
-                  "OpusInfo": "http://www.microsoft.com",
-                  "FileDigest": "/fd \"SHA256\"",
-                  "PageHash": "/NPH",
-                  "TimeStamp": "/tr \"http://rfc3161.gtm.corp.microsoft.com/TSS/HttpTspServer\" /td sha256"
-                },
-                "toolName": "sign",
-                "toolVersion": "1.0"
-              },
-              {
-                "keyCode": "CP-230012",
-                "operationCode": "SigntoolVerify",
-                "parameters": {},
-                "toolName": "sign",
-                "toolVersion": "1.0"
+          - pwsh: |
+              foreach ($name in @('CodeSignAuthSignCertificateName', 'CodeSignAppRegistrationTenantId', 'CodeSignAppRegistrationClientId', 'CodeSignEsrpClientId', 'CodeSignConnectedServiceName', 'CodeSignKeyVaultName')) {
+                $value = [Environment]::GetEnvironmentVariable($name)
+                if ([string]::IsNullOrWhiteSpace($value) -or $value.StartsWith('$(')) {
+                  throw "Configure the Azure Pipelines variable: $name"
+                }
               }
-            ]
+            displayName: Validate ESRP signing configuration
+            env:
+              CodeSignAuthSignCertificateName: $(CodeSignAuthSignCertificateName)
+              CodeSignAppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
+              CodeSignAppRegistrationClientId: $(CodeSignAppRegistrationClientId)
+              CodeSignEsrpClientId: $(CodeSignEsrpClientId)
+              CodeSignConnectedServiceName: $(CodeSignConnectedServiceName)
+              CodeSignKeyVaultName: $(CodeSignKeyVaultName)
 
-      - pwsh: |
-          $ErrorActionPreference = 'Stop'
-          $output = Join-Path $env:BUILD_SOURCESDIRECTORY '..\huabu-electron-out'
-          $installer = Join-Path $output $env:WINDOWS_INSTALLER_NAME
-          $signature = Get-AuthenticodeSignature -LiteralPath $installer
-          if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
-            throw "Missing valid timestamped Authenticode signature: $installer ($($signature.Status))"
-          }
-          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -eq $env:UNSIGNED_INSTALLER_HASH) {
-            throw 'ESRP did not modify the installer'
-          }
-          # Also fails unless the signer is the publisher the app accepts updates from.
-          node .\apps\desktop\scripts\esrp-release.mjs $output $signature.SignerCertificate.Subject
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        displayName: Verify installer signature and refresh update metadata
-        env:
-          WINDOWS_INSTALLER_NAME: $(WindowsInstallerName)
-          UNSIGNED_INSTALLER_HASH: $(WindowsUnsignedInstallerHash)
+          - pwsh: |
+              pnpm run build:desktop:win
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $installer = Join-Path (Join-Path $env:BUILD_SOURCESDIRECTORY '..\huabu-electron-out') $env:WINDOWS_INSTALLER_NAME
+              $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256 -ErrorAction Stop).Hash
+              Write-Host "##vso[task.setvariable variable=WindowsUnsignedInstallerHash]$hash"
+            displayName: Build desktop installer
+            env:
+              WINDOWS_INSTALLER_NAME: $(WindowsInstallerName)
+              # The commit the web bundle reports with its version (X.Y.Z+g<sha7>).
+              SOURCE_REVISION: $(Build.SourceVersion)
 
-      - pwsh: |
-          $output = Join-Path $env:BUILD_SOURCESDIRECTORY '../huabu-electron-out'
-          foreach ($pattern in @('*.exe', '*.exe.blockmap', 'latest.yml')) {
-            $files = @(Get-ChildItem -Path $output -Filter $pattern -File -ErrorAction Stop)
-            if ($files.Count -eq 0) { throw "Missing required release asset: $pattern" }
-            $files | Select-Object Name, Length
-          }
-        displayName: Validate Windows release assets
+          - task: UseDotNet@2
+            displayName: Install .NET 8 for ESRP
+            inputs:
+              version: 8.x
 
-      - task: ManifestGeneratorTask@0
-        displayName: Generate SBOM
-        inputs:
-          BuildDropPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
+          # Installer-only signing: embedded application binaries and the uninstaller are out of scope.
+          - task: EsrpCodeSigning@6
+            displayName: ESRP sign and verify Windows installer using WIF
+            timeoutInMinutes: 25
+            inputs:
+              ConnectedServiceName: $(CodeSignConnectedServiceName)
+              AppRegistrationClientId: $(CodeSignAppRegistrationClientId)
+              AppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
+              AuthAKVName: $(CodeSignKeyVaultName)
+              useMsiAuthentication: true
+              esrpClientId: $(CodeSignEsrpClientId)
+              AuthSignCertName: $(CodeSignAuthSignCertificateName)
+              FolderPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
+              Pattern: $(WindowsInstallerName)
+              UseMinimatch: true
+              SessionTimeout: 20
+              ServiceEndpointUrl: 'https://api.esrp.microsoft.com/api/v2'
+              signConfigType: inlineSignParams
+              inlineOperation: |
+                [
+                  {
+                    "keyCode": "CP-230012",
+                    "operationCode": "SigntoolSign",
+                    "parameters": {
+                      "OpusName": "Microsoft",
+                      "OpusInfo": "http://www.microsoft.com",
+                      "FileDigest": "/fd \"SHA256\"",
+                      "PageHash": "/NPH",
+                      "TimeStamp": "/tr \"http://rfc3161.gtm.corp.microsoft.com/TSS/HttpTspServer\" /td sha256"
+                    },
+                    "toolName": "sign",
+                    "toolVersion": "1.0"
+                  },
+                  {
+                    "keyCode": "CP-230012",
+                    "operationCode": "SigntoolVerify",
+                    "parameters": {},
+                    "toolName": "sign",
+                    "toolVersion": "1.0"
+                  }
+                ]
 
-      - task: PublishPipelineArtifact@1
-        displayName: Publish complete Windows release output
-        inputs:
-          targetPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
-          artifact: huabu-windows
-          publishLocation: pipeline
+          - pwsh: |
+              $ErrorActionPreference = 'Stop'
+              $output = Join-Path $env:BUILD_SOURCESDIRECTORY '..\huabu-electron-out'
+              $installer = Join-Path $output $env:WINDOWS_INSTALLER_NAME
+              $signature = Get-AuthenticodeSignature -LiteralPath $installer
+              if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or -not $signature.TimeStamperCertificate) {
+                throw "Missing valid timestamped Authenticode signature: $installer ($($signature.Status))"
+              }
+              if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -eq $env:UNSIGNED_INSTALLER_HASH) {
+                throw 'ESRP did not modify the installer'
+              }
+              # Also fails unless the signer is the publisher the app accepts updates from.
+              node .\apps\desktop\scripts\esrp-release.mjs $output $signature.SignerCertificate.Subject
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            displayName: Verify installer signature and refresh update metadata
+            env:
+              WINDOWS_INSTALLER_NAME: $(WindowsInstallerName)
+              UNSIGNED_INSTALLER_HASH: $(WindowsUnsignedInstallerHash)
 
-  - job: macOS
-    displayName: Build macOS desktop
-    condition: and(succeeded(), ${{ parameters.buildMacOS }})
-    timeoutInMinutes: '120'
-    pool:
-      vmImage: macos-latest
-    steps:
-      - checkout: self
+          - pwsh: |
+              $output = Join-Path $env:BUILD_SOURCESDIRECTORY '../huabu-electron-out'
+              foreach ($pattern in @('*.exe', '*.exe.blockmap', 'latest.yml')) {
+                $files = @(Get-ChildItem -Path $output -Filter $pattern -File -ErrorAction Stop)
+                if ($files.Count -eq 0) { throw "Missing required release asset: $pattern" }
+                $files | Select-Object Name, Length
+              }
+            displayName: Validate Windows release assets
 
-      - pwsh: |
-          $nodeVersion = (Get-Content -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY '.nvmrc') -Raw -ErrorAction Stop).Trim()
-          if ([string]::IsNullOrWhiteSpace($nodeVersion)) { throw '.nvmrc must specify a Node.js version' }
-          Write-Host "##vso[task.setvariable variable=nodeVersion]$nodeVersion"
-        displayName: Read Node.js version from .nvmrc
+          - task: ManifestGeneratorTask@0
+            displayName: Generate SBOM
+            inputs:
+              BuildDropPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
 
-      - task: UseNode@1
-        displayName: Set up Node.js from .nvmrc
-        inputs:
-          version: '$(nodeVersion)'
+          - task: PublishPipelineArtifact@1
+            displayName: Publish complete Windows release output
+            inputs:
+              targetPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
+              artifact: huabu-windows
+              publishLocation: pipeline
 
-      - pwsh: |
-          corepack enable
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --version
-        displayName: Enable pnpm from packageManager
+      - job: BuildMac
+        displayName: Build macOS apps for ESRP
+        condition: and(succeeded(), ${{ parameters.buildMacOS }})
+        timeoutInMinutes: '120'
+        pool:
+          vmImage: macos-latest
+        steps:
+          - checkout: self
+            fetchDepth: 0
 
-      - pwsh: |
-          @'
-          const fs = require('node:fs');
-          const path = 'apps/desktop/package.json';
-          const ref = process.env.BUILD_SOURCEBRANCH ?? '';
-          const tag = ref.startsWith('refs/tags/') ? ref.slice('refs/tags/'.length) : (process.env.RELEASE_TAG ?? '');
-          const version = tag.startsWith('v') ? tag.slice(1) : '';
-          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-          if (!semver.test(version)) {
-            console.error(`Release tag must be valid semver prefixed with v: ${tag}`);
-            process.exit(1);
-          }
-          const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-          pkg.version = version;
-          fs.writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`);
-          console.log(`Desktop version: ${version}`);
-          '@ | node
-        displayName: Set app version from release tag
-        env:
-          RELEASE_TAG: ${{ parameters.releaseTag }}
+          - pwsh: |
+              $nodeVersion = (Get-Content -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY '.nvmrc') -Raw -ErrorAction Stop).Trim()
+              if ([string]::IsNullOrWhiteSpace($nodeVersion)) { throw '.nvmrc must specify a Node.js version' }
+              Write-Host "##vso[task.setvariable variable=nodeVersion]$nodeVersion"
+            displayName: Read Node.js version from .nvmrc
 
-      - pwsh: pnpm install --frozen-lockfile
-        displayName: Install dependencies
+          - task: UseNode@1
+            displayName: Set up Node.js from .nvmrc
+            inputs:
+              version: '$(nodeVersion)'
 
-      - pwsh: pnpm run build:agentlet
-        displayName: Build agentlet workspace packages
+          - pwsh: |
+              corepack enable
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              pnpm --version
+            displayName: Enable pnpm from packageManager
 
-      - pwsh: |
-          foreach ($name in @('CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID')) {
-            $value = [Environment]::GetEnvironmentVariable($name)
-            if ([string]::IsNullOrWhiteSpace($value) -or $value.StartsWith('$(')) {
-              throw "Configure the Azure Pipelines secret variable: $name"
-            }
-          }
-          pnpm run build:desktop:mac
-        displayName: Build desktop installer (signed + notarized)
-        env:
-          CSC_LINK: $(CSC_LINK)
-          CSC_KEY_PASSWORD: $(CSC_KEY_PASSWORD)
-          APPLE_ID: $(APPLE_ID)
-          APPLE_APP_SPECIFIC_PASSWORD: $(APPLE_APP_SPECIFIC_PASSWORD)
-          APPLE_TEAM_ID: $(APPLE_TEAM_ID)
-          # The commit the web bundle reports with its version (X.Y.Z+g<sha7>).
-          SOURCE_REVISION: $(Build.SourceVersion)
+          - pwsh: node ./apps/desktop/scripts/esrp-release-source.mjs
+            displayName: Validate trusted release source and set app version
+            env:
+              RELEASE_TAG: ${{ parameters.releaseTag }}
 
-      - pwsh: |
-          $output = Join-Path $env:BUILD_SOURCESDIRECTORY '../huabu-electron-out'
-          foreach ($pattern in @('*.dmg', '*.zip', '*.blockmap', 'latest-mac.yml')) {
-            $files = @(Get-ChildItem -Path $output -Filter $pattern -File -ErrorAction Stop)
-            if ($files.Count -eq 0) { throw "Missing required release asset: $pattern" }
-            $files | Select-Object Name, Length
-          }
-        displayName: Validate macOS release assets
+          - pwsh: pnpm install --frozen-lockfile
+            displayName: Install dependencies
 
-      - task: PublishPipelineArtifact@1
-        displayName: Publish complete macOS release output
-        inputs:
-          targetPath: '$(Build.SourcesDirectory)/../huabu-electron-out'
-          artifact: huabu-macos
-          publishLocation: pipeline
+          - pwsh: pnpm run build:agentlet
+            displayName: Build agentlet workspace packages
+
+          - bash: |
+              set -euo pipefail
+              pnpm run build:desktop:mac --dir --arm64 --x64 -c.mac.identity=- -c.mac.notarize=false
+              output="$(Build.SourcesDirectory)/../huabu-electron-out"
+              mkdir -p "$(Build.ArtifactStagingDirectory)/mac-unsigned"
+              for arch in arm64 x64; do
+                app="$output/mac-$arch/Huabu.app"
+                if [[ "$arch" == x64 ]]; then app="$output/mac/Huabu.app"; fi
+                test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.huabu.app
+                codesign --verify --deep --strict -vvv "$app"
+                codesign -d --entitlements :- "$app" > "$(Agent.TempDirectory)/entitlements-$arch.plist"
+                test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$(Agent.TempDirectory)/entitlements-$arch.plist")" = true
+                ditto -c -k --keepParent "$app" "$(Build.ArtifactStagingDirectory)/mac-unsigned/Huabu-$arch.zip"
+              done
+            displayName: Build ad-hoc signed apps with JIT entitlements and archive with ditto
+            env:
+              CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+              # The commit the web bundle reports with its version (X.Y.Z+g<sha7>).
+              SOURCE_REVISION: $(Build.SourceVersion)
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish macOS apps for ESRP
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/mac-unsigned'
+              artifact: huabu-mac-unsigned
+              publishLocation: pipeline
+  - stage: SignMac
+    dependsOn: BuildMac
+    condition: and(succeeded(), ${{ parameters.buildMacOS }}, or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.SourceBranch'], 'refs/heads/release'), startsWith(variables['Build.SourceBranch'], 'refs/heads/release/'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    jobs:
+      - job: SignMac
+        displayName: ESRP sign and notarize macOS apps
+        timeoutInMinutes: '180'
+        pool:
+          vmImage: windows-latest
+        steps:
+          - checkout: none
+          - task: DownloadPipelineArtifact@2
+            inputs:
+              artifactName: huabu-mac-unsigned
+              targetPath: '$(Pipeline.Workspace)/mac-signing'
+          - task: UseDotNet@2
+            displayName: Install .NET 8 for ESRP
+            inputs:
+              version: 8.x
+          - task: EsrpCodeSigning@6
+            displayName: ESRP Developer ID sign macOS apps
+            timeoutInMinutes: 25
+            inputs:
+              ConnectedServiceName: $(CodeSignConnectedServiceName)
+              AppRegistrationClientId: $(CodeSignAppRegistrationClientId)
+              AppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
+              AuthAKVName: $(CodeSignKeyVaultName)
+              useMsiAuthentication: true
+              esrpClientId: $(CodeSignEsrpClientId)
+              AuthSignCertName: $(CodeSignAuthSignCertificateName)
+              FolderPath: '$(Pipeline.Workspace)/mac-signing'
+              Pattern: '*.zip'
+              UseMinimatch: true
+              SessionTimeout: 20
+              ServiceEndpointUrl: 'https://api.esrp.microsoft.com/api/v2'
+              signConfigType: inlineSignParams
+              inlineOperation: |
+                [{"KeyCode":"CP-401337-Apple","OperationCode":"MacAppDeveloperSign","Parameters":{"Hardening":"--options=runtime"},"ToolName":"sign","ToolVersion":"1.0"}]
+          - task: EsrpCodeSigning@6
+            displayName: ESRP notarize signed macOS apps
+            timeoutInMinutes: 130
+            inputs:
+              ConnectedServiceName: $(CodeSignConnectedServiceName)
+              AppRegistrationClientId: $(CodeSignAppRegistrationClientId)
+              AppRegistrationTenantId: $(CodeSignAppRegistrationTenantId)
+              AuthAKVName: $(CodeSignKeyVaultName)
+              useMsiAuthentication: true
+              esrpClientId: $(CodeSignEsrpClientId)
+              AuthSignCertName: $(CodeSignAuthSignCertificateName)
+              FolderPath: '$(Pipeline.Workspace)/mac-signing'
+              Pattern: '*.zip'
+              UseMinimatch: true
+              SessionTimeout: 120
+              ServiceEndpointUrl: 'https://api.esrp.microsoft.com/api/v2'
+              signConfigType: inlineSignParams
+              inlineOperation: |
+                [{"KeyCode":"CP-401337-Apple","OperationCode":"MacAppNotarize","Parameters":{"BundleId":"com.huabu.app"},"ToolName":"sign","ToolVersion":"1.0"}]
+          - task: PublishPipelineArtifact@1
+            displayName: Publish signed and notarized macOS archives
+            inputs:
+              targetPath: '$(Pipeline.Workspace)/mac-signing'
+              artifact: huabu-mac-notarized
+              publishLocation: pipeline
+  - stage: FinalizeMac
+    dependsOn: SignMac
+    condition: and(succeeded(), ${{ parameters.buildMacOS }}, or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.SourceBranch'], 'refs/heads/release'), startsWith(variables['Build.SourceBranch'], 'refs/heads/release/'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    jobs:
+      - job: FinalizeMac
+        displayName: Staple, verify and package macOS release assets
+        timeoutInMinutes: '120'
+        pool:
+          vmImage: macos-latest
+        steps:
+          - checkout: self
+            fetchDepth: 0
+          - pwsh: |
+              $nodeVersion = (Get-Content -LiteralPath (Join-Path $env:BUILD_SOURCESDIRECTORY '.nvmrc') -Raw -ErrorAction Stop).Trim()
+              if ([string]::IsNullOrWhiteSpace($nodeVersion)) { throw '.nvmrc must specify a Node.js version' }
+              Write-Host "##vso[task.setvariable variable=nodeVersion]$nodeVersion"
+            displayName: Read Node.js version from .nvmrc
+          - task: UseNode@1
+            inputs:
+              version: '$(nodeVersion)'
+          - bash: |
+              set -euo pipefail
+              corepack enable
+              node ./apps/desktop/scripts/esrp-release-source.mjs
+              pnpm install --frozen-lockfile
+            displayName: Prepare trusted release version and packaging tools
+            env:
+              RELEASE_TAG: ${{ parameters.releaseTag }}
+          - task: DownloadPipelineArtifact@2
+            inputs:
+              artifactName: huabu-mac-notarized
+              targetPath: '$(Pipeline.Workspace)/mac-notarized'
+          - bash: |
+              set -Eeuo pipefail
+              trap 'status=$?; printf "macOS finalization failed (arch=%s, line=%s, exit=%s): %s\n" "${arch:-setup}" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
+              output="$(Build.ArtifactStagingDirectory)/mac-release"
+              mkdir -p "$output"
+              verify_jit() {
+                codesign -d --entitlements :- "$1" > "$(Agent.TempDirectory)/final-entitlements.plist"
+                test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.cs.allow-jit' "$(Agent.TempDirectory)/final-entitlements.plist")" = true
+              }
+              for arch in arm64 x64; do
+                binary_arch="$arch"
+                if [[ "$arch" == x64 ]]; then binary_arch=x86_64; fi
+                echo "Finalizing $arch archive (Mach-O architecture: $binary_arch)"
+                unpacked="$(Agent.TempDirectory)/mac-final-$arch"
+                mkdir -p "$unpacked"
+                ditto -x -k "$(Pipeline.Workspace)/mac-notarized/Huabu-$arch.zip" "$unpacked"
+                app="$unpacked/Huabu.app"
+                test -d "$app"
+                test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = com.huabu.app
+                test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$DESKTOP_VERSION"
+                executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+                lipo -archs "$app/Contents/MacOS/$executable" | grep -w "$binary_arch"
+                xcrun stapler staple "$app"
+                codesign -dv --verbose=4 "$app" 2>&1 | tee "$(Agent.TempDirectory)/signature-$arch.txt"
+                grep -E '^Authority=Developer ID Application: Microsoft Corporation \(' "$(Agent.TempDirectory)/signature-$arch.txt"
+                grep -E '^CodeDirectory .*flags=.*\(.*runtime.*\)' "$(Agent.TempDirectory)/signature-$arch.txt"
+                codesign --verify --deep --strict -vvv "$app"
+                spctl -a -vvv -t exec "$app"
+                xcrun stapler validate "$app"
+                verify_jit "$app"
+                find "$app/Contents/Frameworks" -maxdepth 1 -name 'Huabu Helper*.app' -print0 > "$(Agent.TempDirectory)/helpers-$arch.txt"
+                test -s "$(Agent.TempDirectory)/helpers-$arch.txt"
+                while IFS= read -r -d '' helper; do verify_jit "$helper"; done < "$(Agent.TempDirectory)/helpers-$arch.txt"
+                ditto -c -k --keepParent "$app" "$output/Huabu-$DESKTOP_VERSION-$arch-mac.zip"
+              done
+              node ./apps/desktop/scripts/esrp-release.mjs "$output" mac
+              for arch in arm64 x64; do
+                test -s "$output/Huabu-$DESKTOP_VERSION-$arch-mac.zip"
+                test -s "$output/Huabu-$DESKTOP_VERSION-$arch-mac.zip.blockmap"
+              done
+              test -s "$output/latest-mac.yml"
+            displayName: Staple and enforce Developer ID, hardened runtime, Gatekeeper and JIT checks
+            env:
+              DESKTOP_VERSION: $(DesktopVersion)
+          - task: PublishPipelineArtifact@1
+            displayName: Publish finalized macOS release assets
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/mac-release'
+              artifact: huabu-macos
+              publishLocation: pipeline
+  - stage: Release
+    dependsOn:
+      - BuildMac
+      - FinalizeMac
+    condition: and(not(failed()), not(canceled()), eq(dependencies.BuildMac.result, 'Succeeded'), or(eq(dependencies.FinalizeMac.result, 'Succeeded'), and(eq(dependencies.FinalizeMac.result, 'Skipped'), eq('${{ parameters.buildMacOS }}', 'False'))), or(eq(variables['Build.SourceBranch'], 'refs/heads/main'), eq(variables['Build.SourceBranch'], 'refs/heads/release'), startsWith(variables['Build.SourceBranch'], 'refs/heads/release/'), startsWith(variables['Build.SourceBranch'], 'refs/tags/')))
+    jobs:
+      - job: Release
+        displayName: Publish Windows and macOS assets to GitHub Releases
+        pool:
+          vmImage: windows-latest
+        steps:
+          - checkout: none
+          - task: DownloadPipelineArtifact@2
+            inputs:
+              artifactName: huabu-windows
+              targetPath: '$(Pipeline.Workspace)/release/windows'
+          - ${{ if eq(parameters.buildMacOS, true) }}:
+              - task: DownloadPipelineArtifact@2
+                inputs:
+                  artifactName: huabu-macos
+                  targetPath: '$(Pipeline.Workspace)/release/mac'
+          - pwsh: |
+              $tag = if ($env:BUILD_SOURCEBRANCH.StartsWith('refs/tags/')) { $env:BUILD_SOURCEBRANCH.Substring(10) } else { $env:RELEASE_TAG }
+              if ([string]::IsNullOrWhiteSpace($tag)) { throw 'Missing release tag' }
+              Write-Host "##vso[task.setvariable variable=ReleaseTag]$tag"
+              $connection = $env:GITHUB_RELEASE_SERVICE_CONNECTION
+              if ([string]::IsNullOrWhiteSpace($connection) -or $connection.StartsWith('$(')) {
+                throw 'Configure the Azure Pipelines variable: GitHubReleaseServiceConnection'
+              }
+              $output = Join-Path $env:PIPELINE_WORKSPACE 'release'
+              $patterns = @('windows/*.exe', 'windows/*.exe.blockmap', 'windows/latest.yml')
+              if ($env:BUILD_MAC_OS -eq 'True') { $patterns += @('mac/*-arm64-mac.zip', 'mac/*-x64-mac.zip', 'mac/*.zip.blockmap', 'mac/latest-mac.yml') }
+              foreach ($pattern in $patterns) {
+                if (@(Get-ChildItem -Path (Join-Path $output $pattern) -File -ErrorAction Stop).Count -eq 0) {
+                  throw "Missing required GitHub release asset: $pattern"
+                }
+              }
+            displayName: Validate release tag, service connection and assets
+            env:
+              RELEASE_TAG: ${{ parameters.releaseTag }}
+              GITHUB_RELEASE_SERVICE_CONNECTION: $(GitHubReleaseServiceConnection)
+              BUILD_MAC_OS: ${{ parameters.buildMacOS }}
+          - task: GitHubRelease@1
+            displayName: Upload verified desktop assets to a draft GitHub Release
+            inputs:
+              gitHubConnection: $(GitHubReleaseServiceConnection)
+              repositoryName: microsoft/Huabu
+              action: edit
+              tagSource: userSpecifiedTag
+              tag: $(ReleaseTag)
+              target: $(Build.SourceVersion)
+              assets: |
+                $(Pipeline.Workspace)/release/windows/*.exe
+                $(Pipeline.Workspace)/release/windows/*.exe.blockmap
+                $(Pipeline.Workspace)/release/windows/latest.yml
+                $(Pipeline.Workspace)/release/mac/*.zip
+                $(Pipeline.Workspace)/release/mac/*.zip.blockmap
+                $(Pipeline.Workspace)/release/mac/latest-mac.yml
+              assetUploadMode: replace
+              isDraft: true
+              isPreRelease: false
+              addChangeLog: false

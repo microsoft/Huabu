@@ -8,6 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
 import { createQuestionNode } from '@/components/Nodes/question/questionCompose';
+import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
@@ -30,6 +31,7 @@ import {
   useSpaceCanWrite,
   useSpaceNodes,
 } from '@/store/spaceDocumentStore';
+import { pressAnchor } from '@/utils/pointerAnchor';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
 import {
@@ -49,16 +51,27 @@ import type { AgentMode, QuotedComment } from '@huabu/shared';
 
 import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
 
+/** Bounds of the live text selection, or undefined when nothing is selected. */
+function liveSelectionRect(): DOMRect | undefined {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return undefined;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0 ? rect : undefined;
+}
+
 export function SelectionCommentAction({
   canvasId,
   threadId,
   capture,
+  selectionRect,
   onDismiss,
   onEditingChange,
 }: {
   canvasId: string;
   threadId?: string;
   capture: () => Omit<QuotedComment, 'comment'> | null;
+  /** Bounds of the selected passage; defaults to the live DOM selection. */
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
@@ -67,6 +80,9 @@ export function SelectionCommentAction({
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
+    /** The selected passage, so it stays marked while the form is open. */
+    range?: Range;
+    rect?: DOMRect;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -81,6 +97,8 @@ export function SelectionCommentAction({
         contextBefore: snapshot.quote.contextBefore,
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
+        domRange: snapshot.range,
+        selectionRect: snapshot.rect,
       },
       onDismiss: dismiss,
     };
@@ -132,6 +150,8 @@ export function SelectionCommentAction({
         canvasId={canvasId}
         quote={snapshot.quote}
         position={snapshot.position}
+        range={snapshot.range}
+        selectionRect={snapshot.rect}
         onDismiss={dismiss}
       />
     );
@@ -149,9 +169,23 @@ export function SelectionCommentAction({
           toast(t('messages.commentSelectionUnavailable'), { tone: 'warning' });
           return;
         }
-        const rect = event.currentTarget.getBoundingClientRect();
+        const passage = selectionRect ?? liveSelectionRect();
+        const rect = passage ?? event.currentTarget.getBoundingClientRect();
+        // The form opens where the pointer pressed Comment; a press from the
+        // keyboard has no point, so it keeps the selection.
         staged.current = false;
-        setSnapshot({ quote, position: { x: rect.left, y: rect.bottom } });
+        // Taken now: focus moving into the form clears the page's selection.
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        const range =
+          selection && selection.rangeCount === 1 && !selection.isCollapsed
+            ? selection.getRangeAt(0).cloneRange()
+            : undefined;
+        setSnapshot({
+          quote,
+          position: { x: rect.left, y: rect.bottom },
+          rect: pressAnchor(event, passage),
+          range,
+        });
         onEditingChange(true);
       }}
     >
@@ -160,15 +194,26 @@ export function SelectionCommentAction({
   );
 }
 
-function DocumentCommentEditor({
+/**
+ * The quotation/comment form with its destination picker, for a passage
+ * captured outside a conversation. Confirming stages the comment in the
+ * chosen conversation's draft (or sends it at once) and reveals that
+ * conversation.
+ */
+export function DocumentCommentEditor({
   canvasId,
   quote,
   position,
+  selectionRect,
   onDismiss,
+  range,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
+  /** The selected passage, kept marked while the form is open. */
+  range?: Range;
+  selectionRect?: DOMRect;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
@@ -255,26 +300,23 @@ function DocumentCommentEditor({
 
   function normalizeQuoteForDestination(
     destinationCanvasId: string,
+    staging: Omit<QuotedComment, 'comment'>,
   ): Omit<QuotedComment, 'comment'> {
     if (
-      quote.source?.kind === 'file-reference' &&
-      !quote.source.canvasId &&
+      staging.source?.kind === 'file-reference' &&
+      !staging.source.canvasId &&
       destinationCanvasId
     ) {
       return {
-        ...quote,
-        source: { ...quote.source, canvasId: destinationCanvasId },
+        ...staging,
+        source: { ...staging.source, canvasId: destinationCanvasId },
       };
     }
-    return quote;
+    return staging;
   }
 
-  function resolveSubmissionDestination(): {
-    session: ChatSession;
-    mode: AgentMode;
-    destinationTarget: QuotedCommentDestinationTarget;
-    createdOwnerDestination?: { nodeId: string; threadId: string };
-  } | null {
+  /** The destination this form would submit to, or null after rejecting it. */
+  function checkDestination() {
     const destination = target.destination;
     const agentChoice = newChoice;
     const profileId =
@@ -299,6 +341,18 @@ function DocumentCommentEditor({
       rejectDestination();
       return null;
     }
+    return { agentChoice, view };
+  }
+
+  function resolveSubmissionDestination(): {
+    session: ChatSession;
+    mode: AgentMode;
+    destinationTarget: QuotedCommentDestinationTarget;
+    createdOwnerDestination?: { nodeId: string; threadId: string };
+  } | null {
+    const checked = checkDestination();
+    if (!checked) return null;
+    const { agentChoice, view } = checked;
     if (view) {
       const { threadId, canvasId: ownerCanvasId } = view.conversationOwner;
       const candidate = target.candidates.find(
@@ -397,30 +451,40 @@ function DocumentCommentEditor({
     };
   }
 
-  function stage(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  function commitStage(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
     const resolved = resolveSubmissionDestination();
-    if (!resolved) return;
+    if (!resolved) return false;
     const { session, destinationTarget, createdOwnerDestination } = resolved;
-    const normalizedQuote = normalizeQuoteForDestination(session.ownerCanvasId);
+    const normalizedQuote = normalizeQuoteForDestination(
+      session.ownerCanvasId,
+      staging,
+    );
     useChatStore
       .getState()
       .addQuotedComment(session.threadId, { ...normalizedQuote, comment });
     target.rememberStaged(session.threadId, createdOwnerDestination);
-    staged.current = true;
+    adoptStagedConversation(session.threadId);
     onDismiss();
     revealQuotedCommentDraft(destinationTarget);
+    return true;
   }
 
-  function send(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  function commitSend(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
     const resolved = resolveSubmissionDestination();
-    if (!resolved) return;
+    if (!resolved) return false;
     const { session, mode, destinationTarget, createdOwnerDestination } =
       resolved;
-    const normalizedQuote = normalizeQuoteForDestination(session.ownerCanvasId);
+    const normalizedQuote = normalizeQuoteForDestination(
+      session.ownerCanvasId,
+      staging,
+    );
     target.rememberStaged(session.threadId, createdOwnerDestination);
-    staged.current = true;
     onDismiss();
     void sendQuotedCommentDirect({
       session,
@@ -428,7 +492,17 @@ function DocumentCommentEditor({
       quotedComment: { ...normalizedQuote, comment },
       destination: destinationTarget,
     });
+    return true;
   }
+
+  const stage = (comment: string) => {
+    if (!comment.trim() || staged.current) return;
+    staged.current = commitStage(comment, quote);
+  };
+  const send = (comment: string) => {
+    if (!comment.trim() || staged.current) return;
+    staged.current = commitSend(comment, quote);
+  };
 
   return (
     <FragmentCommentPopover
@@ -437,6 +511,8 @@ function DocumentCommentEditor({
         contextBefore: quote.contextBefore,
         contextAfter: quote.contextAfter,
         position,
+        domRange: range,
+        selectionRect,
       }}
       onDismiss={onDismiss}
       onAdd={stage}
@@ -445,11 +521,6 @@ function DocumentCommentEditor({
         target.loading || unavailable || (!target.destination && !newChoice)
       }
     >
-      {quote.source?.kind === 'file-reference' ? (
-        <p className="text-fg-muted text-xs break-all">
-          {t('messages.commentCapturedFile')} · {quote.source.path}
-        </p>
-      ) : null}
       {target.temporary ? (
         <p role="status" className="text-fg-muted text-xs">
           {t('messages.commentTemporaryDestination')}
@@ -477,6 +548,16 @@ function DocumentCommentEditor({
         loading={target.loading}
         builtInModes={['operate', 'ask']}
         menuLabel={t('messages.commentDestination')}
+        // The picker sits under the comment field, so its tooltip goes below
+        // rather than over what is being typed.
+        tooltipPlacement="bottom"
+        // The menu is as wide as the panel and starts at its left edge, just
+        // below it: the trigger sits 5px inside the panel's left edge (4px
+        // plus the border) and 12px above its bottom edge, and the menu keeps
+        // 8px from the panel.
+        menuAlign="bottom-left"
+        menuOffset={{ x: -22, y: 30 }}
+        menuClassName="w-80 max-w-[calc(100vw-24px)]"
         unavailableReason={
           issue || unavailable || error
             ? {

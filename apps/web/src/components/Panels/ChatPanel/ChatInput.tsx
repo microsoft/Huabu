@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, CornerDownRight, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -37,7 +37,11 @@ import type { AgentMode, AvailableCommand, QuotedComment } from '@huabu/shared';
 export interface ChatInputProps {
   value: string;
   onChange: (value: string) => void;
-  onSubmit: (e: React.FormEvent, mode: AgentMode) => void;
+  /**
+   * `steer` is set by Cmd/Ctrl+Enter: while a turn runs, interrupt it and send
+   * this message next instead of queueing it behind.
+   */
+  onSubmit: (e: React.FormEvent, mode: AgentMode, steer?: boolean) => void;
   /** Reports a persistent composer mutation to the owning preview surface. */
   onCommit?: () => void;
   onStop: () => void;
@@ -104,6 +108,9 @@ export interface ChatInputProps {
   connectedTop?: boolean;
 }
 
+/** Long enough that Cmd+C, Cmd+V and other quick chords never flash the button. */
+const STEER_CHORD_HOLD_MS = 150;
+
 export const ChatInput = ({
   value,
   onChange,
@@ -133,6 +140,43 @@ export const ChatInput = ({
     text: '',
     quotedComments: [],
   });
+  // True once Cmd/Ctrl has been held alone for a moment: the send button then
+  // shows that Enter now steers instead of queueing.
+  const [chordHeld, setChordHeld] = useState(false);
+  const chordTimerRef = useRef<number | undefined>(undefined);
+  const releaseChord = useCallback(() => {
+    window.clearTimeout(chordTimerRef.current);
+    chordTimerRef.current = undefined;
+    setChordHeld(false);
+  }, []);
+  // Released anywhere: clicking the previewing button moves focus off the
+  // textarea, so the key coming up is not seen there.
+  useEffect(() => {
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Meta' || e.key === 'Control') releaseChord();
+    };
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', releaseChord);
+    return () => {
+      window.clearTimeout(chordTimerRef.current);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', releaseChord);
+    };
+  }, [releaseChord]);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const handleChordKeyDown: React.KeyboardEventHandler = (e) => {
+    const isChordKey = e.key === 'Meta' || e.key === 'Control';
+    const otherModifier = e.shiftKey || e.altKey;
+    if (!isChordKey || otherModifier || e.nativeEvent.isComposing) {
+      // Any other key means a chord is under way: it runs, the preview goes.
+      releaseChord();
+    } else if (!e.repeat && chordTimerRef.current === undefined) {
+      chordTimerRef.current = window.setTimeout(
+        () => setChordHeld(true),
+        STEER_CHORD_HOLD_MS,
+      );
+    }
+  };
   const focusComposer = useCallback(() => {
     textareaRef.current?.focus({ preventScroll: true });
   }, []);
@@ -354,6 +398,7 @@ export const ChatInput = ({
   const handleKeyDown: React.KeyboardEventHandler<HTMLTextAreaElement> = (
     e,
   ) => {
+    handleChordKeyDown(e);
     if (disabled) return;
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (mention.handleKeyDown(e)) return;
@@ -416,14 +461,18 @@ export const ChatInput = ({
 
     e.preventDefault();
     historyIndexRef.current = -1;
-    onSubmit(e, mode);
+    onSubmit(e, mode, (e.metaKey || e.ctrlKey) && isStreaming);
   };
+
+  // While the chord is held on a busy thread, the send button steers.
+  const steerPreview =
+    chordHeld && isStreaming && queueSubmission && !isSubmitDisabled;
 
   // Handle form submission
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if ((!isStreaming || queueSubmission) && !isSubmitDisabled) {
-      onSubmit(e, mode);
+      onSubmit(e, mode, steerPreview ? true : undefined);
     }
   };
 
@@ -433,7 +482,7 @@ export const ChatInput = ({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      <form onSubmit={handleSubmit} className="w-full">
+      <form ref={formRef} onSubmit={handleSubmit} className="w-full">
         <div
           data-chat-input-surface
           data-chat-drop-thread-id={canDropSceneNodes ? threadId : undefined}
@@ -463,6 +512,7 @@ export const ChatInput = ({
                 <QuotedCommentDraft
                   key={comment.draftId}
                   comment={comment}
+                  markKey={comment.draftId}
                   disabled={disabled}
                   onChange={(text) => {
                     updateQuotedComment(threadId, index, text);
@@ -500,7 +550,18 @@ export const ChatInput = ({
               onClick={syncCaret}
               onSelect={syncCaret}
               onFocus={mention.onFocus}
-              onBlur={mention.onBlur}
+              onBlur={(e) => {
+                // Focus moving to a control of this composer, the send button
+                // being clicked, keeps the preview the click is made on.
+                if (
+                  !(
+                    e.relatedTarget instanceof Node &&
+                    formRef.current?.contains(e.relatedTarget)
+                  )
+                )
+                  releaseChord();
+                mention.onBlur();
+              }}
               onCompositionStart={mention.onCompositionStart}
               onCompositionEnd={mention.onCompositionEnd}
               onPaste={handlePaste}
@@ -522,7 +583,9 @@ export const ChatInput = ({
 
           {/* ACP selectors and send / stop stay separate from source context. */}
           <div className="flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+            {/* The selectors' own 6px padding sits left of the text edge so
+                their icons line up with the field. */}
+            <div className="-ml-1.5 flex min-w-0 flex-1 items-center overflow-hidden">
               {acpSelectorsSlot}
             </div>
             <div className="flex shrink-0 items-center gap-2">
@@ -552,17 +615,23 @@ export const ChatInput = ({
                   size="md"
                   type="submit"
                   title={t(
-                    queueSubmission
-                      ? 'chat.addToQueueHint'
-                      : 'chat.sendMessage',
+                    steerPreview
+                      ? 'chat.steerNowHint'
+                      : queueSubmission
+                        ? 'chat.addToQueueHint'
+                        : 'chat.sendMessage',
                   )}
                   disabled={isSubmitDisabled}
                   aria-label={t(
-                    queueSubmission ? 'chat.addToQueue' : 'chat.send',
+                    steerPreview
+                      ? 'chat.steerNow'
+                      : queueSubmission
+                        ? 'chat.addToQueue'
+                        : 'chat.send',
                   )}
                   className="size-7 p-1"
                 >
-                  <ArrowUp />
+                  {steerPreview ? <CornerDownRight /> : <ArrowUp />}
                 </Button>
               ) : null}
             </div>
@@ -570,7 +639,7 @@ export const ChatInput = ({
         </div>
 
         {/* Agent and context usage sit below the input box. */}
-        <div className="mt-1 flex items-center justify-between gap-3 px-1">
+        <div className="mt-1 flex items-center justify-between gap-3 px-[7px]">
           <div className="flex min-w-0 flex-1 items-center overflow-hidden">
             {agentSelectorSlot}
           </div>

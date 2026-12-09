@@ -57,7 +57,10 @@ interface HiddenSpacesState {
   syncWorkspace: (workspaceId: string | null) => void;
 }
 
-const initialWorkspaceId = useWorkspaceStore.getState().workspaceId;
+const initialWorkspaceId =
+  typeof useWorkspaceStore.getState === 'function'
+    ? (useWorkspaceStore.getState()?.workspaceId ?? null)
+    : null;
 
 export const useHiddenSpacesStore = create<HiddenSpacesState>((set, get) => ({
   workspaceScope: resolveWorkspaceScope(initialWorkspaceId),
@@ -108,7 +111,10 @@ export const useHiddenSpacesStore = create<HiddenSpacesState>((set, get) => ({
   },
 }));
 
-let prevWorkspaceId = useWorkspaceStore.getState?.()?.workspaceId ?? null;
+let prevWorkspaceId =
+  typeof useWorkspaceStore.getState === 'function'
+    ? (useWorkspaceStore.getState()?.workspaceId ?? null)
+    : null;
 if (typeof useWorkspaceStore.subscribe === 'function') {
   useWorkspaceStore.subscribe((state) => {
     if (state.workspaceId === prevWorkspaceId) return;

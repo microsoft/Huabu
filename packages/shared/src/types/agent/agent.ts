@@ -161,6 +161,12 @@ export type AgentSessionUsageUpdateEventData =
   ProtocolEventData<'session_usage_update'>;
 
 /**
+ * `event: user_steer` — the user sent a message into the running turn and the
+ * agent took it in place. Positioned where the host recorded the send.
+ */
+export type AgentUserSteerEventData = ProtocolEventData<'user_steer'>;
+
+/**
  * Discriminated union of every SSE frame emitted by `/api/agent`. Derived
  * from the protocol union: identical `{ type, data }` frames, with the two
  * host-extended payloads (`meta`, `tool_call`) substituted in.
@@ -177,6 +183,7 @@ export type AgentStreamEvent =
   | { type: 'session_mode_update'; data: AgentSessionModeUpdateEventData }
   | { type: 'session_info_update'; data: AgentSessionInfoUpdateEventData }
   | { type: 'session_usage_update'; data: AgentSessionUsageUpdateEventData }
+  | { type: 'user_steer'; data: AgentUserSteerEventData }
   | { type: 'done'; data: AgentDoneEventData }
   | { type: 'error'; data: AgentErrorEventData }
   | { type: 'end'; data: AgentEndEventData };
@@ -199,6 +206,7 @@ export const AGENT_SSE_EVENTS = {
   SessionModeUpdate: 'session_mode_update',
   SessionInfoUpdate: 'session_info_update',
   SessionUsageUpdate: 'session_usage_update',
+  UserSteer: 'user_steer',
   Done: 'done',
   Error: 'error',
   End: 'end',

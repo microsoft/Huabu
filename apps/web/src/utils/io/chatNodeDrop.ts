@@ -3,7 +3,6 @@
 
 import i18next from 'i18next';
 
-import { resolveSpacePreviewTitle } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadPendingAttachments,
@@ -14,6 +13,7 @@ import {
   useSpaceDocumentStore,
 } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
 
 import { buildSpaceNodeChatAttachment } from './crossSpaceAttachment';
 
@@ -130,6 +130,12 @@ export function attachNodesToChatThread({
     }
     const node = nodeById.get(nodeId);
     if (!node) continue;
+    const label =
+      resolveNodeListLabel(
+        node,
+        spaceTitles,
+        i18next.t('spacePreview.untitledSpace', 'Untitled Space'),
+      ).trim() || i18next.t('node.untitled', 'Untitled');
 
     if (isCrossSpace) {
       chat.addPendingAttachment(
@@ -137,16 +143,6 @@ export function attachNodesToChatThread({
         buildSpaceNodeChatAttachment(node, effectiveSourceCanvasId, canvasId),
       );
     } else {
-      const label =
-        node.type === 'spacePreview'
-          ? resolveSpacePreviewTitle(
-              node,
-              spaceTitles,
-              i18next.t('spacePreview.untitledSpace', 'Untitled Space'),
-            )
-          : (typeof node.data.label === 'string' && node.data.label.trim()) ||
-            i18next.t('node.untitled', 'Untitled');
-
       chat.addPendingAttachment(threadId, {
         type: 'text',
         source: 'selection',

@@ -66,7 +66,18 @@ export function activateNodeTarget(
   if (!usePanelStore.getState().isStudio) {
     canvas.selectNodes([node.id], false);
   }
-  const previewOpened = openPreview && openNodePreview(node);
+  const previewOpened =
+    openPreview &&
+    (node.type === 'spacePreview'
+      ? Boolean(
+          getSpacePreviewTargetId(node) &&
+          openSpaceShortcutTarget({
+            targetCanvasId: getSpacePreviewTargetId(node),
+            entryNodeId: node.id,
+            sourceCanvasId: canvas.canvasId,
+          }),
+        )
+      : openNodePreview(node, { markReadIntent: false }));
   const { rfInstance, canvasWrapper } = canvas;
   const canvasMounted = !!rfInstance && !!canvasWrapper;
   if (canvasMounted) {
@@ -84,13 +95,28 @@ export function activateNodeTarget(
   return true;
 }
 
+export interface OpenNodePreviewOptions {
+  canvasId?: string;
+  /** Open a reusable inspection tab rather than a permanent one. */
+  transient?: boolean;
+  markReadIntent?: boolean;
+  /** Do not move focus into the Preview (see `openPreviewNode`). */
+  preserveFocus?: boolean;
+  /** An Agent opened from a list row is the person's choice of Agent. */
+  userInitiated?: boolean;
+  /** Tell the person when the node has nothing to open. On by default. */
+  notify?: boolean;
+}
+
+/**
+ * Open a node's Preview: permanent unless `transient`. A Question opens its
+ * conversation, and only when it has one; any other node opens when its type
+ * has a Preview. Returns whether a Preview was opened. This is the one opener
+ * for deep links and for Layers and Topics rows.
+ */
 export function openNodePreview(
-  node: {
-    id: string;
-    type?: string;
-    data: Record<string, unknown>;
-  },
-  canvasId?: string,
+  node: { id: string; type?: string; data: Record<string, unknown> },
+  options: OpenNodePreviewOptions = {},
 ): boolean {
   if (node.type === 'spacePreview') {
     const targetCanvasId = getSpacePreviewTargetId(node);
@@ -98,6 +124,7 @@ export function openNodePreview(
       return openSpaceShortcutTarget({
         targetCanvasId,
         entryNodeId: node.id,
+        ...(options.canvasId ? { sourceCanvasId: options.canvasId } : {}),
       });
     }
   }
@@ -106,16 +133,22 @@ export function openNodePreview(
     typeof node.data.threadId === 'string' && node.data.threadId.length > 0;
   if (isQuestion ? hasThread : hasNodePreview(node.type ?? '')) {
     const tabId = openPreviewNode(node.id, {
-      ...(canvasId ? { canvasId } : {}),
-      transient: false,
-      markReadIntent: false,
+      ...(options.canvasId ? { canvasId: options.canvasId } : {}),
+      transient: options.transient ?? false,
+      ...(options.markReadIntent === undefined
+        ? {}
+        : { markReadIntent: options.markReadIntent }),
+      ...(options.preserveFocus ? { preserveFocus: true } : {}),
+      ...(isQuestion && options.userInitiated ? { userInitiated: true } : {}),
     });
     if (isQuestion && tabId) {
       usePreviewWorkspaceStore.getState().requestChatOpen(tabId, 'bottom');
     }
     return Boolean(tabId);
   }
-  toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+  if (options.notify ?? true) {
+    toast(i18n.t('canvasPage.nodeFocusedNoPreview'), { tone: 'info' });
+  }
   return false;
 }
 
@@ -160,7 +193,7 @@ export function openNodeReference(
           type: targetNode.type,
           data: (targetNode.data ?? {}) as Record<string, unknown>,
         },
-        targetCanvasId,
+        { canvasId: targetCanvasId, markReadIntent: false },
       );
     };
     const currentSnap = getSpaceSnapshot(targetCanvasId);

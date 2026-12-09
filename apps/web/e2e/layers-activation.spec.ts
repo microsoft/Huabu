@@ -62,14 +62,6 @@ test('mounts Layers on demand and restores filtered scrolling and focus', async 
   await expect(tree.getByRole('treeitem')).toHaveCount(49);
   const focusedRow = tree.getByRole('treeitem').nth(12);
   await focusedRow.focus();
-  const lockAction = focusedRow.getByRole('button', {
-    name: 'Lock',
-    exact: true,
-  });
-  await expect(lockAction).toHaveCSS('opacity', '1');
-  await lockAction.focus();
-  await expect(lockAction).toHaveCSS('opacity', '1');
-  await focusedRow.focus();
   const focusedId = await focusedRow.getAttribute('data-layer-id');
   const scrollHost = tree.locator(
     'xpath=ancestor::div[contains(@class,"overflow-y-auto")][1]',
@@ -584,7 +576,8 @@ for (const theme of ['light', 'dark']) {
         fontSize: getComputedStyle(element).fontSize,
       };
     });
-    await label.dblclick();
+    // A click leaves focus on the row, so F2 renames it, as on a Preview tab.
+    await page.keyboard.press('F2');
     const editor = row.getByRole('textbox', {
       name: originalName,
       exact: true,
@@ -633,7 +626,8 @@ for (const theme of ['light', 'dark']) {
     await expect(row.getByRole('textbox')).toHaveCount(0);
     await expect(label).toHaveText('Inline renamed layer');
     await expect(icon).toHaveCSS('color', colors.infoForeground);
-    await label.dblclick();
+    // F2 on the focused row renames it, as on a Preview tab.
+    await row.press('F2');
     const renamedEditor = row.getByRole('textbox', {
       name: 'Inline renamed layer',
       exact: true,
@@ -641,7 +635,8 @@ for (const theme of ['light', 'dark']) {
     await renamedEditor.fill('Canceled layer name');
     await renamedEditor.press('Escape');
     await expect(label).toHaveText('Inline renamed layer');
-    await label.dblclick();
+    // F2 on the focused row renames it, as on a Preview tab.
+    await row.press('F2');
     await row.getByRole('textbox').fill('Blur committed layer');
     await page
       .getByRole('textbox', { name: 'Space title', exact: true })
