@@ -1,0 +1,1399 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import clsx from 'clsx';
+import {
+  ArrowUpRight,
+  Eye,
+  EyeOff,
+  FolderTree,
+  Pencil,
+} from 'lucide-react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router-dom';
+
+import {
+  computeTopicClusters,
+  getNodeLastActivityAt,
+  getTopicAgentAttentionStatus,
+  TOPIC_ATTENTION_PRIORITY,
+  type SpaceCardAgent,
+  type TopicAttentionStatus,
+  type TopicCluster,
+  type TopicWorkingItem,
+} from '@huabu/shared';
+
+import { hasNodePreview } from '@/components/Nodes/previews';
+import {
+  canRenameSpacePreviewNode,
+  getSpacePreviewTargetId,
+  openSpaceShortcutTarget,
+  renameSpaceShortcutTarget,
+  resolveSpacePreviewTitle,
+} from '@/components/Nodes/spacePreview/spaceShortcutActions';
+import { getNodeIcon } from '@/config/nodeIcons';
+import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  openPreviewNode,
+  openSpaceConversation,
+} from '@/store/previewWorkspace/actions';
+import {
+  selectActiveTab,
+  usePreviewWorkspaceStore,
+} from '@/store/previewWorkspace/store';
+import { useSearchStore } from '@/store/searchStore';
+import {
+  canWriteSpaceAccess,
+  deleteSpaceNodes,
+  ensureSpaceLoaded,
+  tryRenameSpaceNode,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
+import { buildSpacePath, isMobileViewport } from '@/utils/spaceRoute';
+
+import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
+import { Button } from '../../Common/Button';
+import { DropdownMenuItem } from '../../Common/DropdownMenu';
+import { EmptyState } from '../../Common/EmptyState';
+import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
+import { toast } from '../../Common/Toast';
+import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
+import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
+import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
+import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
+import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import {
+  BatchNodeActionMenuItems,
+  NodeActionMenuItems,
+  TopicClusterActionMenuItems,
+} from '../NodeActionMenuItems';
+import {
+  filterDeletableSidebarNodeIds,
+  resolveOrderedSidebarBatchIds,
+  resolveSidebarMultiSelection,
+  useSidebarSelectionStore,
+  useStudioSidebarEscapeClear,
+} from '../sidebarMultiSelection';
+import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
+
+import type { Edge, Node } from '@xyflow/react';
+
+const SpaceSectionIcon = getNodeIcon('spacePreview');
+const EMPTY_NODES: Node[] = [];
+const EMPTY_EDGES: Edge[] = [];
+
+function remoteStatusToAttention(
+  status: SpaceCardAgent['status'],
+): TopicAttentionStatus {
+  if (
+    status === 'approval' ||
+    status === 'error' ||
+    status === 'unread' ||
+    status === 'running'
+  ) {
+    return status;
+  }
+  return 'idle';
+}
+
+function remoteAgentNodeData(agent: SpaceCardAgent): Record<string, unknown> {
+  const base: Record<string, unknown> = {
+    agentBinding: agent.agentBinding,
+    agentIcon: agent.agentIcon,
+    agentMode: agent.agentMode,
+  };
+  if (agent.status === 'approval') {
+    base.status = 'running';
+    base.awaitingApproval = true;
+  } else if (agent.status === 'running') {
+    base.status = 'running';
+  } else if (agent.status === 'error') {
+    base.status = 'error';
+    base.viewed = false;
+  } else if (agent.status === 'unread') {
+    base.status = 'done';
+    base.viewed = false;
+  } else {
+    base.status = 'idle';
+    base.viewed = true;
+  }
+  return base;
+}
+
+function SectionHeaderIcon({
+  icon,
+  attentionStatus = 'idle',
+}: {
+  icon: React.ReactNode;
+  attentionStatus?: TopicAttentionStatus;
+}) {
+  if (attentionStatus === 'idle') {
+    return <>{icon}</>;
+  }
+  return (
+    <span className="relative inline-flex">
+      {icon}
+      <TopicAttentionDot status={attentionStatus} />
+    </span>
+  );
+}
+
+interface StudioSpaceSnapshot {
+  clusters: TopicCluster[];
+  workingItems: TopicWorkingItem[];
+  instructionClusters: TopicCluster[];
+  idleStandaloneAgentIds: string[];
+  standaloneAgentIds: string[];
+  standaloneAgentsAttentionStatus: TopicAttentionStatus;
+  unclusteredNodeIds: string[];
+}
+
+interface StudioSpaceEntry {
+  canvasId: string;
+  title: string;
+  isHidden: boolean;
+  isLoaded: boolean;
+  isLoading: boolean;
+  canWrite: boolean;
+  nodes: Node[];
+  edges: Edge[];
+  nodeById: Map<string, Node>;
+  snapshot: StudioSpaceSnapshot | null;
+  remoteAgents: SpaceCardAgent[];
+  attentionStatus: TopicAttentionStatus;
+  lastActivityAt: number;
+}
+
+function maxAttention(
+  a: TopicAttentionStatus,
+  b: TopicAttentionStatus,
+): TopicAttentionStatus {
+  return TOPIC_ATTENTION_PRIORITY[b] > TOPIC_ATTENTION_PRIORITY[a] ? b : a;
+}
+
+export function StudioWorkspaceTopicsTree({
+  isCollapsed,
+  isContentMounted = true,
+}: {
+  isCollapsed?: boolean;
+  isContentMounted?: boolean;
+}): React.JSX.Element {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+
+  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasTitle = useCanvasStore((s) => s.canvasTitle);
+  const primaryNodes = useCanvasStore((s) => s.nodes);
+  const primaryEdges = useCanvasStore((s) => s.edges);
+  const primaryCanWrite = useCanvasStore(selectCanWriteCanvas);
+  const primaryTryRename = useCanvasStore((s) => s.tryRename);
+
+  const pooledDocuments = useSpaceDocumentStore((s) => s.documents);
+
+  const workspaceId = useWorkspaceStore((s) => s.workspaceId);
+  const isWorkspaceReady = useWorkspaceStore((s) => s.isReady);
+  const isWorkspaceSyncing = useWorkspaceStore((s) => s.isSyncing);
+  const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
+  const spaceSummaries = useWorkspaceStore((s) => s.spaceSummaries);
+  const spaceTitlesStatus = useWorkspaceStore((s) => s.spaceTitlesStatus);
+
+  const hiddenCanvasIds = useHiddenSpacesStore((s) => s.hiddenCanvasIds);
+  const showHiddenSpaces = useHiddenSpacesStore((s) => s.showHiddenSpaces);
+  const hideSpace = useHiddenSpacesStore((s) => s.hideSpace);
+  const unhideSpace = useHiddenSpacesStore((s) => s.unhideSpace);
+  const setShowHiddenSpaces = useHiddenSpacesStore(
+    (s) => s.setShowHiddenSpaces,
+  );
+
+  const previewTabs = usePreviewWorkspaceStore((s) => s.workspace.tabs);
+  const activeTabTarget = usePreviewWorkspaceStore(
+    (s) => selectActiveTab(s)?.target ?? null,
+  );
+  const isSearchActive = useSearchStore((s) => s.query.length > 0);
+
+  const studioSelectedCanvasId = useSidebarSelectionStore((s) => s.canvasId);
+  const studioSelectedIds = useSidebarSelectionStore((s) => s.selectedIds);
+  useStudioSidebarEscapeClear(studioSelectedIds !== null);
+
+  const topicsTreeRef = useRef<HTMLDivElement>(null);
+  const [collapseOverrides, setCollapseOverrides] = useState<
+    Record<string, boolean>
+  >(() => ({}));
+
+  useEffect(() => {
+    if (
+      !isContentMounted ||
+      isCollapsed ||
+      !isWorkspaceReady ||
+      isWorkspaceSyncing
+    ) {
+      return;
+    }
+    if (spaceTitlesStatus === 'idle') {
+      void useWorkspaceStore.getState().refreshSpaceTitles();
+    }
+  }, [
+    isCollapsed,
+    isContentMounted,
+    isWorkspaceReady,
+    isWorkspaceSyncing,
+    spaceTitlesStatus,
+  ]);
+
+  const remoteSpaces = useWorkspaceActiveAgents(
+    undefined,
+    Boolean(isContentMounted && !isCollapsed),
+  );
+
+  const openTabCanvasIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const tab of Object.values(previewTabs)) {
+      if (tab.target.kind !== 'file' && tab.target.canvasId) {
+        ids.add(tab.target.canvasId);
+      }
+    }
+    return ids;
+  }, [previewTabs]);
+
+  const activeTabCanvasId =
+    activeTabTarget && activeTabTarget.kind !== 'file'
+      ? activeTabTarget.canvasId
+      : null;
+
+  const { visibleSpaces, hiddenSpacesCount, nonHiddenSpaceIds } =
+    useMemo(() => {
+      const hiddenSet = new Set(hiddenCanvasIds);
+      const remoteById = new Map(remoteSpaces.map((s) => [s.canvasId, s]));
+      const candidateIds = new Set<string>();
+
+      for (const [id, title] of Object.entries(spaceTitles)) {
+        if (id && title !== null) candidateIds.add(id);
+      }
+      for (const remote of remoteSpaces) {
+        if (remote.canvasId) candidateIds.add(remote.canvasId);
+      }
+      for (const [id, doc] of Object.entries(pooledDocuments)) {
+        if (id && !doc.notFound) candidateIds.add(id);
+      }
+      for (const id of openTabCanvasIds) {
+        if (id) candidateIds.add(id);
+      }
+      if (canvasId) {
+        candidateIds.add(canvasId);
+      }
+
+      let hiddenCount = 0;
+      const nonHiddenIds: string[] = [];
+      const entries: StudioSpaceEntry[] = [];
+
+      for (const spaceId of candidateIds) {
+        const isHidden = hiddenSet.has(spaceId);
+        if (isHidden) {
+          hiddenCount += 1;
+          if (!showHiddenSpaces) continue;
+        } else {
+          nonHiddenIds.push(spaceId);
+        }
+
+        const isPrimary = Boolean(canvasId && spaceId === canvasId);
+        const pooledDoc = !isPrimary ? pooledDocuments[spaceId] : undefined;
+        const isLoaded =
+          isPrimary ||
+          Boolean(pooledDoc && !pooledDoc.isLoading && !pooledDoc.notFound);
+        const isLoading = Boolean(!isPrimary && pooledDoc?.isLoading);
+        const rawNodes = isPrimary
+          ? primaryNodes
+          : isLoaded && pooledDoc
+            ? pooledDoc.nodes
+            : EMPTY_NODES;
+        const edges = isPrimary
+          ? primaryEdges
+          : isLoaded && pooledDoc
+            ? pooledDoc.edges
+            : EMPTY_EDGES;
+        const canWrite = isPrimary
+          ? primaryCanWrite
+          : pooledDoc
+            ? canWriteSpaceAccess(spaceId, pooledDoc.access)
+            : true;
+
+        const remoteEntry = remoteById.get(spaceId);
+        const remoteAgents = (remoteEntry?.agents ?? []).filter(
+          (a) => a.status !== 'unknown',
+        );
+        const remoteAgentByNodeId = new Map(
+          remoteAgents.map((agent) => [agent.nodeId, agent]),
+        );
+
+        const nodes =
+          !isPrimary && isLoaded && remoteAgentByNodeId.size > 0
+            ? rawNodes.map((node) => {
+                if (node.type !== 'question') return node;
+                const live = remoteAgentByNodeId.get(node.id);
+                if (!live) return node;
+                const liveAttention = remoteStatusToAttention(live.status);
+                const localAttention = getTopicAgentAttentionStatus(node.data);
+                const nextStatus =
+                  TOPIC_ATTENTION_PRIORITY[liveAttention] >
+                  TOPIC_ATTENTION_PRIORITY[localAttention]
+                    ? live.status
+                    : node.data.status;
+                const nextActivity = Math.max(
+                  getNodeLastActivityAt(node.data),
+                  live.lastActivityAt ?? 0,
+                );
+                if (
+                  nextStatus === node.data.status &&
+                  nextActivity === getNodeLastActivityAt(node.data)
+                ) {
+                  return node;
+                }
+                return {
+                  ...node,
+                  data: {
+                    ...node.data,
+                    status: nextStatus,
+                    ...(nextActivity > 0 ? { updatedAt: nextActivity } : {}),
+                  },
+                };
+              })
+            : rawNodes;
+
+        const nodeById = new Map(nodes.map((node) => [node.id, node]));
+        const snapshot = isLoaded ? computeTopicClusters(nodes, edges) : null;
+
+        let attentionStatus: TopicAttentionStatus = 'idle';
+        let lastActivityAt = Math.max(
+          spaceSummaries[spaceId]?.updatedAt ?? 0,
+          remoteEntry?.updatedAt ?? 0,
+        );
+
+        if (snapshot) {
+          for (const item of snapshot.workingItems) {
+            if (item.kind === 'cluster') {
+              attentionStatus = maxAttention(
+                attentionStatus,
+                item.cluster.attentionStatus,
+              );
+            } else {
+              const agentNode = nodeById.get(item.nodeId);
+              if (agentNode?.type === 'question') {
+                attentionStatus = maxAttention(
+                  attentionStatus,
+                  getTopicAgentAttentionStatus(agentNode.data),
+                );
+              }
+            }
+          }
+          attentionStatus = maxAttention(
+            attentionStatus,
+            snapshot.standaloneAgentsAttentionStatus,
+          );
+          for (const cluster of snapshot.instructionClusters) {
+            attentionStatus = maxAttention(
+              attentionStatus,
+              cluster.attentionStatus,
+            );
+          }
+          for (const node of nodes) {
+            const act = getNodeLastActivityAt(node.data);
+            if (act > lastActivityAt) lastActivityAt = act;
+          }
+        }
+        for (const agent of remoteAgents) {
+          attentionStatus = maxAttention(
+            attentionStatus,
+            remoteStatusToAttention(agent.status),
+          );
+          const act = agent.lastActivityAt ?? 0;
+          if (act > lastActivityAt) lastActivityAt = act;
+        }
+
+        const title =
+          spaceTitles[spaceId]?.trim() ||
+          pooledDoc?.title?.trim() ||
+          remoteEntry?.title?.trim() ||
+          (isPrimary ? canvasTitle?.trim() : '') ||
+          t('canvasList.untitled');
+
+        entries.push({
+          canvasId: spaceId,
+          title,
+          isHidden,
+          isLoaded,
+          isLoading,
+          canWrite,
+          nodes,
+          edges,
+          nodeById,
+          snapshot,
+          remoteAgents,
+          attentionStatus,
+          lastActivityAt,
+        });
+      }
+
+      entries.sort((a, b) => {
+        if (a.isHidden !== b.isHidden) {
+          return a.isHidden ? 1 : -1;
+        }
+        const prioDiff =
+          TOPIC_ATTENTION_PRIORITY[b.attentionStatus] -
+          TOPIC_ATTENTION_PRIORITY[a.attentionStatus];
+        if (prioDiff !== 0) return prioDiff;
+        if (b.lastActivityAt !== a.lastActivityAt) {
+          return b.lastActivityAt - a.lastActivityAt;
+        }
+        const aIsRoute = a.canvasId === canvasId ? 1 : 0;
+        const bIsRoute = b.canvasId === canvasId ? 1 : 0;
+        if (bIsRoute !== aIsRoute) return bIsRoute - aIsRoute;
+        return a.title.localeCompare(b.title);
+      });
+
+      return {
+        visibleSpaces: entries,
+        hiddenSpacesCount: hiddenCount,
+        nonHiddenSpaceIds: nonHiddenIds,
+      };
+    }, [
+      canvasId,
+      canvasTitle,
+      hiddenCanvasIds,
+      openTabCanvasIds,
+      pooledDocuments,
+      primaryCanWrite,
+      primaryEdges,
+      primaryNodes,
+      remoteSpaces,
+      showHiddenSpaces,
+      spaceSummaries,
+      spaceTitles,
+      t,
+    ]);
+
+  const nonHiddenVisibleCount = useMemo(
+    () => visibleSpaces.filter((s) => !s.isHidden).length,
+    [visibleSpaces],
+  );
+
+  const isSpaceCollapsed = useCallback(
+    (entry: StudioSpaceEntry): boolean => {
+      const key = `space:${entry.canvasId}`;
+      if (key in collapseOverrides) {
+        return collapseOverrides[key];
+      }
+      if (entry.isHidden) return true;
+      if (
+        entry.canvasId === canvasId ||
+        entry.canvasId === activeTabCanvasId ||
+        entry.attentionStatus !== 'idle' ||
+        nonHiddenVisibleCount === 1
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [activeTabCanvasId, canvasId, collapseOverrides, nonHiddenVisibleCount],
+  );
+
+  const isSubSectionCollapsed = useCallback(
+    (
+      spaceId: string,
+      sectionId: string,
+      defaultCollapsed = false,
+    ): boolean => {
+      const key = `sub:${spaceId}:${sectionId}`;
+      return collapseOverrides[key] ?? defaultCollapsed;
+    },
+    [collapseOverrides],
+  );
+
+  const toggleCollapseKey = useCallback(
+    (key: string, defaultCollapsed: boolean) => {
+      setCollapseOverrides((prev) => ({
+        ...prev,
+        [key]: !(prev[key] ?? defaultCollapsed),
+      }));
+    },
+    [],
+  );
+
+  // Retain pooled documents for all currently expanded non-primary Space rows.
+  const expandedPooledSpaceKey = useMemo(() => {
+    if (!isContentMounted || isCollapsed) return '';
+    return visibleSpaces
+      .filter((entry) => entry.canvasId !== canvasId && !isSpaceCollapsed(entry))
+      .map((entry) => entry.canvasId)
+      .sort()
+      .join('\n');
+  }, [canvasId, isCollapsed, isContentMounted, isSpaceCollapsed, visibleSpaces]);
+
+  useEffect(() => {
+    if (!expandedPooledSpaceKey) return;
+    const ids = expandedPooledSpaceKey.split('\n').filter(Boolean);
+    for (const id of ids) {
+      void ensureSpaceLoaded(id);
+    }
+  }, [expandedPooledSpaceKey]);
+
+  // Prune Studio multi-selection when the selected Space's nodes change.
+  const selectedSpaceEntry = useMemo(
+    () =>
+      studioSelectedCanvasId
+        ? visibleSpaces.find((s) => s.canvasId === studioSelectedCanvasId)
+        : undefined,
+    [studioSelectedCanvasId, visibleSpaces],
+  );
+
+  useEffect(() => {
+    if (!selectedSpaceEntry || !selectedSpaceEntry.isLoaded) return;
+    useSidebarSelectionStore
+      .getState()
+      .pruneToNodeIds(
+        selectedSpaceEntry.canvasId,
+        new Set(selectedSpaceEntry.nodeById.keys()),
+      );
+  }, [selectedSpaceEntry]);
+
+  const orderedVisibleBySpace = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const entry of visibleSpaces) {
+      if (!entry.snapshot || isSpaceCollapsed(entry)) {
+        map.set(entry.canvasId, []);
+        continue;
+      }
+      const ordered: string[] = [];
+      const pushIfPresent = (id: string) => {
+        if (entry.nodeById.has(id)) ordered.push(id);
+      };
+      for (const item of entry.snapshot.workingItems) {
+        if (item.kind === 'cluster') {
+          if (
+            item.cluster.nodeIds.length > 0 &&
+            !isSubSectionCollapsed(
+              entry.canvasId,
+              item.cluster.id,
+              Boolean(item.cluster.isInstruction),
+            )
+          ) {
+            for (const id of item.cluster.nodeIds) pushIfPresent(id);
+          }
+        } else {
+          pushIfPresent(item.nodeId);
+        }
+      }
+      if (
+        entry.snapshot.idleStandaloneAgentIds.length > 0 &&
+        !isSubSectionCollapsed(entry.canvasId, 'standalone-agents', false)
+      ) {
+        for (const id of entry.snapshot.idleStandaloneAgentIds) {
+          pushIfPresent(id);
+        }
+      }
+      for (const cluster of entry.snapshot.instructionClusters) {
+        if (
+          cluster.nodeIds.length > 0 &&
+          !isSubSectionCollapsed(
+            entry.canvasId,
+            cluster.id,
+            Boolean(cluster.isInstruction),
+          )
+        ) {
+          for (const id of cluster.nodeIds) pushIfPresent(id);
+        }
+      }
+      if (
+        entry.snapshot.unclusteredNodeIds.length > 0 &&
+        !isSubSectionCollapsed(entry.canvasId, 'unclustered', false)
+      ) {
+        for (const id of entry.snapshot.unclusteredNodeIds) pushIfPresent(id);
+      }
+      map.set(entry.canvasId, ordered);
+    }
+    return map;
+  }, [isSpaceCollapsed, isSubSectionCollapsed, visibleSpaces]);
+
+  const getActiveNodeIdForSpace = useCallback(
+    (entry: StudioSpaceEntry): string | null => {
+      if (!activeTabTarget || activeTabTarget.kind === 'file') return null;
+      if (activeTabTarget.canvasId !== entry.canvasId) return null;
+      if (
+        activeTabTarget.kind === 'node' ||
+        activeTabTarget.kind === 'conversation'
+      ) {
+        return activeTabTarget.nodeId;
+      }
+      if (activeTabTarget.kind === 'chat') {
+        const match = entry.nodes.find(
+          (n) =>
+            n.type === 'question' &&
+            n.data.threadId === activeTabTarget.threadId,
+        );
+        return match?.id ?? null;
+      }
+      return null;
+    },
+    [activeTabTarget],
+  );
+
+  const getNodeLabel = useCallback(
+    (node: Node): string => {
+      if (node.type === 'spacePreview') {
+        return resolveSpacePreviewTitle(
+          node,
+          spaceTitles,
+          t('spacePreview.untitledSpace'),
+        );
+      }
+      const raw =
+        typeof node.data.label === 'string' ? node.data.label.trim() : '';
+      return raw || t('topics.untitled');
+    },
+    [spaceTitles, t],
+  );
+
+  const handleRenameNode = useCallback(
+    (
+      entry: StudioSpaceEntry,
+      node: Node,
+      nextName: string,
+    ): boolean | Promise<boolean> => {
+      if (node.type === 'spacePreview') {
+        const targetId = getSpacePreviewTargetId(node);
+        if (!targetId) return false;
+        return renameSpaceShortcutTarget(targetId, nextName);
+      }
+      if (entry.canvasId === canvasId) {
+        return primaryTryRename('node', node.id, nextName);
+      }
+      return tryRenameSpaceNode(entry.canvasId, node.id, nextName);
+    },
+    [canvasId, primaryTryRename],
+  );
+
+  const activateSpaceNode = useCallback(
+    (entry: StudioSpaceEntry, node: Node, permanent: boolean) => {
+      useSidebarSelectionStore
+        .getState()
+        .setSelection(entry.canvasId, null, node.id);
+
+      if (node.type === 'spacePreview') {
+        const targetCanvasId = getSpacePreviewTargetId(node);
+        openSpaceShortcutTarget({
+          targetCanvasId,
+          entryNodeId: node.id,
+          sourceCanvasId: entry.canvasId,
+          workspaceId,
+        });
+      } else if (node.type === 'question') {
+        const threadId = node.data.threadId;
+        if (typeof threadId === 'string' && threadId) {
+          const tabId = openPreviewNode(node.id, {
+            canvasId: entry.canvasId,
+            transient: !permanent,
+            userInitiated: true,
+          });
+          if (tabId) {
+            usePreviewWorkspaceStore
+              .getState()
+              .requestChatOpen(tabId, 'bottom');
+          }
+        } else {
+          toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
+        }
+      } else if (hasNodePreview(node.type ?? '')) {
+        openPreviewNode(node.id, {
+          canvasId: entry.canvasId,
+          transient: !permanent,
+          userInitiated: true,
+        });
+      } else {
+        toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
+      }
+
+      if (isMobileViewport()) {
+        usePanelStore.getState().setLeftCollapsed(true);
+      }
+    },
+    [t, workspaceId],
+  );
+
+  const focusTopicRow = useCallback((nodeId: string) => {
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(`topic-node-${nodeId}`)
+        : `topic-node-${nodeId}`;
+    topicsTreeRef.current
+      ?.querySelector<HTMLElement>(`[data-testid="${escaped}"]`)
+      ?.focus();
+  }, []);
+
+  const openSpaceInCanvas = useCallback(
+    (targetCanvasId: string) => {
+      navigate(buildSpacePath(targetCanvasId, 'canvas'), {
+        state: canvasId
+          ? { returnToSpace: canvasId, workspaceId }
+          : undefined,
+      });
+      if (isMobileViewport()) {
+        usePanelStore.getState().setLeftCollapsed(true);
+      }
+    },
+    [canvasId, navigate, workspaceId],
+  );
+
+  const renderSpaceNodeRow = useCallback(
+    (entry: StudioSpaceEntry, nodeId: string, depth: number) => {
+      const node = entry.nodeById.get(nodeId);
+      if (!node) return null;
+
+      const orderedVisibleIds = orderedVisibleBySpace.get(entry.canvasId) ?? [];
+      const activeNodeId = getActiveNodeIdForSpace(entry);
+      const hasExplicitForSpace =
+        studioSelectedCanvasId === entry.canvasId && studioSelectedIds !== null;
+
+      const explicitSet = hasExplicitForSpace
+        ? new Set(
+            (studioSelectedIds ?? []).filter((id) => entry.nodeById.has(id)),
+          )
+        : null;
+      const selectedIdSet =
+        explicitSet !== null
+          ? explicitSet
+          : activeNodeId && entry.nodeById.has(activeNodeId)
+            ? new Set([activeNodeId])
+            : new Set<string>();
+
+      const isSelected = selectedIdSet.has(node.id);
+      const isBatchSelected = explicitSet !== null && explicitSet.size > 1 && isSelected;
+      const canRename =
+        node.type === 'spacePreview'
+          ? canRenameSpacePreviewNode(node)
+          : entry.canWrite && !node.data.locked;
+
+      return (
+        <TreeRowItem
+          key={`${entry.canvasId}:${node.id}`}
+          depth={depth}
+          role="treeitem"
+          tabIndex={0}
+          aria-selected={isSelected}
+          data-testid={`topic-node-${node.id}`}
+          icon={<LayerNodeIcon node={node} />}
+          label={getNodeLabel(node)}
+          isSelected={isSelected}
+          draggable
+          onDragStart={(event) => {
+            const dragIds = isBatchSelected
+              ? resolveOrderedSidebarBatchIds(
+                  orderedVisibleIds,
+                  selectedIdSet,
+                  node.id,
+                )
+              : [node.id];
+            writeChatNodesDragData(event.dataTransfer, {
+              canvasId: entry.canvasId,
+              nodeIds: dragIds,
+            });
+          }}
+          editable={canRename}
+          renameOnDoubleClick={false}
+          onRename={(nextName) => handleRenameNode(entry, node, nextName)}
+          onClick={(event) => {
+            event.stopPropagation();
+            const isShift = event.shiftKey;
+            const isMulti = event.metaKey || event.ctrlKey;
+            if (!isShift && !isMulti) {
+              activateSpaceNode(entry, node, false);
+              return;
+            }
+            const studioState = useSidebarSelectionStore.getState();
+            const sameSpaceExplicit =
+              studioState.canvasId === entry.canvasId &&
+              studioState.selectedIds !== null;
+            const seedIds =
+              activeNodeId && entry.nodeById.has(activeNodeId)
+                ? [activeNodeId]
+                : [];
+            const currentSelectedIds = sameSpaceExplicit
+              ? (studioState.selectedIds ?? [])
+              : seedIds;
+            const currentAnchor =
+              (studioState.canvasId === entry.canvasId
+                ? studioState.anchorId
+                : null) ??
+              seedIds[0] ??
+              null;
+            const next = resolveSidebarMultiSelection({
+              orderedVisibleIds,
+              currentSelectedIds,
+              anchorId: currentAnchor,
+              clickedId: node.id,
+              shiftKey: isShift,
+              modKey: isMulti,
+            });
+            studioState.setSelection(
+              entry.canvasId,
+              next.selectedIds,
+              next.anchorId,
+            );
+          }}
+          onDoubleClick={() => activateSpaceNode(entry, node, true)}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              activateSpaceNode(entry, node, false);
+              return;
+            }
+            if (
+              event.key === 'Escape' &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey
+            ) {
+              const studioState = useSidebarSelectionStore.getState();
+              if (studioState.selectedIds !== null) {
+                event.preventDefault();
+                studioState.clearSelection();
+              }
+              return;
+            }
+            if (
+              (event.key === 'Delete' || event.key === 'Backspace') &&
+              !event.nativeEvent.isComposing &&
+              !event.altKey &&
+              !event.ctrlKey
+            ) {
+              if (!entry.canWrite) return;
+              const studioState = useSidebarSelectionStore.getState();
+              if (
+                studioState.canvasId === entry.canvasId &&
+                studioState.selectedIds !== null &&
+                studioState.selectedIds.length > 0
+              ) {
+                event.preventDefault();
+                const deletable = filterDeletableSidebarNodeIds(
+                  entry.nodes,
+                  studioState.selectedIds,
+                );
+                if (deletable.length > 0) {
+                  if (entry.canvasId === canvasId) {
+                    useCanvasStore.getState().deleteNodes(deletable);
+                  } else {
+                    deleteSpaceNodes(entry.canvasId, deletable);
+                  }
+                  studioState.clearSelection();
+                }
+              }
+              return;
+            }
+            const idx = orderedVisibleIds.indexOf(node.id);
+            if (idx < 0) return;
+            if (event.key === 'ArrowDown') {
+              event.preventDefault();
+              if (idx < orderedVisibleIds.length - 1) {
+                focusTopicRow(orderedVisibleIds[idx + 1]);
+              }
+              return;
+            }
+            if (event.key === 'ArrowUp') {
+              event.preventDefault();
+              if (idx > 0) {
+                focusTopicRow(orderedVisibleIds[idx - 1]);
+              }
+            }
+          }}
+          onMenuOpenChange={(open) => {
+            if (!open) return;
+            const studioState = useSidebarSelectionStore.getState();
+            if (
+              studioState.canvasId === entry.canvasId &&
+              studioState.selectedIds !== null &&
+              !studioState.selectedIds.includes(node.id)
+            ) {
+              studioState.setSelection(entry.canvasId, [node.id], node.id);
+            } else if (
+              studioState.canvasId !== entry.canvasId &&
+              studioState.selectedIds !== null
+            ) {
+              studioState.setSelection(entry.canvasId, [node.id], node.id);
+            }
+          }}
+          renderMenuItems={
+            isBatchSelected
+              ? entry.canWrite
+                ? ({ closeMenu, anchorElement }) => (
+                    <BatchNodeActionMenuItems
+                      nodeIds={resolveOrderedSidebarBatchIds(
+                        orderedVisibleIds,
+                        selectedIdSet,
+                      )}
+                      canvasId={entry.canvasId}
+                      canWrite={entry.canWrite}
+                      anchorElement={anchorElement}
+                      onSelectAction={closeMenu}
+                      onAfterDelete={() =>
+                        useSidebarSelectionStore.getState().clearSelection()
+                      }
+                    />
+                  )
+                : undefined
+              : ({ closeMenu, anchorElement, startRename }) => (
+                  <NodeActionMenuItems
+                    node={node}
+                    canvasId={entry.canvasId}
+                    canWrite={entry.canWrite}
+                    surface="sidebar"
+                    anchorElement={anchorElement}
+                    onRequestRename={canRename ? startRename : undefined}
+                    onSelectAction={closeMenu}
+                  />
+                )
+          }
+        />
+      );
+    },
+    [
+      activateSpaceNode,
+      canvasId,
+      focusTopicRow,
+      getActiveNodeIdForSpace,
+      getNodeLabel,
+      handleRenameNode,
+      orderedVisibleBySpace,
+      studioSelectedCanvasId,
+      studioSelectedIds,
+    ],
+  );
+
+  const renderSpaceSubSection = useCallback(
+    (
+      entry: StudioSpaceEntry,
+      sectionId: string,
+      title: string,
+      nodeIds: string[],
+      attentionStatus: TopicAttentionStatus = 'idle',
+      cluster?: TopicCluster,
+    ) => {
+      if (nodeIds.length === 0) return null;
+      const defaultCollapsed = Boolean(cluster?.isInstruction);
+      const sectionCollapsed = isSubSectionCollapsed(
+        entry.canvasId,
+        sectionId,
+        defaultCollapsed,
+      );
+      const clusterActionNodeIds = cluster
+        ? entry.nodeById.has(cluster.anchorNodeId)
+          ? Array.from(new Set([cluster.anchorNodeId, ...cluster.nodeIds]))
+          : cluster.nodeIds
+        : [];
+      const showClusterMenu =
+        Boolean(cluster) &&
+        entry.canWrite &&
+        entry.canvasId === canvasId &&
+        clusterActionNodeIds.length > 0;
+      const collapseKey = `sub:${entry.canvasId}:${sectionId}`;
+
+      return (
+        <div
+          key={`${entry.canvasId}:${sectionId}`}
+          className="mb-0.5"
+          data-testid={`topic-section-${sectionId}`}
+        >
+          <TreeRowItem
+            depth={1}
+            role="treeitem"
+            aria-expanded={!sectionCollapsed}
+            icon={
+              <SectionHeaderIcon
+                icon={<FolderTree size={14} className="h-3.5! w-3.5!" />}
+                attentionStatus={attentionStatus}
+              />
+            }
+            label={`${title} (${nodeIds.length})`}
+            isCollapsible
+            isCollapsed={sectionCollapsed}
+            draggable={Boolean(cluster && nodeIds.length > 0)}
+            onDragStart={
+              cluster
+                ? (event) => {
+                    writeChatNodesDragData(event.dataTransfer, {
+                      canvasId: entry.canvasId,
+                      nodeIds,
+                    });
+                  }
+                : undefined
+            }
+            onToggleCollapse={() =>
+              toggleCollapseKey(collapseKey, defaultCollapsed)
+            }
+            onClick={() => toggleCollapseKey(collapseKey, defaultCollapsed)}
+            renderMenuItems={
+              showClusterMenu
+                ? ({ closeMenu, anchorElement }) => (
+                    <TopicClusterActionMenuItems
+                      nodeIds={clusterActionNodeIds}
+                      canvasId={entry.canvasId}
+                      canWrite={entry.canWrite}
+                      anchorElement={anchorElement}
+                      onSelectAction={closeMenu}
+                    />
+                  )
+                : undefined
+            }
+          />
+          {!sectionCollapsed &&
+            nodeIds.map((nodeId) => renderSpaceNodeRow(entry, nodeId, 2))}
+        </div>
+      );
+    },
+    [
+      canvasId,
+      isSubSectionCollapsed,
+      renderSpaceNodeRow,
+      toggleCollapseKey,
+    ],
+  );
+
+  const renderSpaceEntry = useCallback(
+    (entry: StudioSpaceEntry) => {
+      const defaultCollapsed =
+        entry.isHidden ||
+        !(
+          entry.canvasId === canvasId ||
+          entry.canvasId === activeTabCanvasId ||
+          entry.attentionStatus !== 'idle' ||
+          nonHiddenVisibleCount === 1
+        );
+      const spaceCollapsed = isSpaceCollapsed(entry);
+      const collapseKey = `space:${entry.canvasId}`;
+      const openSpaceLabel = t('topics.openSpace', { space: entry.title });
+
+      const hasLoadedTopics = Boolean(
+        entry.snapshot &&
+          (entry.snapshot.clusters.length > 0 ||
+            entry.snapshot.standaloneAgentIds.length > 0 ||
+            entry.snapshot.unclusteredNodeIds.length > 0),
+      );
+
+      return (
+        <div
+          key={entry.canvasId}
+          className={clsx('mb-1', entry.isHidden && 'opacity-70')}
+          data-testid={`topic-space-group-${entry.canvasId}`}
+        >
+          <TreeRowItem
+            depth={0}
+            role="treeitem"
+            aria-expanded={!spaceCollapsed}
+            data-testid={`topic-space-${entry.canvasId}`}
+            icon={
+              <SectionHeaderIcon
+                icon={<SpaceSectionIcon size={14} className="h-3.5! w-3.5!" />}
+                attentionStatus={entry.attentionStatus}
+              />
+            }
+            label={entry.title}
+            isCollapsible
+            isCollapsed={spaceCollapsed}
+            editable={entry.canWrite}
+            renameOnDoubleClick={false}
+            onRename={(nextName) =>
+              renameSpaceShortcutTarget(entry.canvasId, nextName)
+            }
+            onToggleCollapse={() =>
+              toggleCollapseKey(collapseKey, defaultCollapsed)
+            }
+            onClick={() => toggleCollapseKey(collapseKey, defaultCollapsed)}
+            trailing={
+              <>
+                {entry.isHidden && (
+                  <span className="bg-hover text-fg-subtle rounded px-1.5 py-0.5 text-[10px] select-none">
+                    {t('topics.hiddenBadge')}
+                  </span>
+                )}
+                <Button
+                  variant="ghost"
+                  iconOnly
+                  size="sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openSpaceInCanvas(entry.canvasId);
+                  }}
+                  className={clsx(SIDEBAR_ROW_ACTION_CLASS, 'max-md:opacity-100')}
+                  title={openSpaceLabel}
+                  aria-label={openSpaceLabel}
+                  data-testid={`topic-open-space-${entry.canvasId}`}
+                >
+                  <ArrowUpRight />
+                </Button>
+              </>
+            }
+            renderMenuItems={({ closeMenu, startRename }) => (
+              <>
+                <DropdownMenuItem
+                  icon={<ArrowUpRight />}
+                  onClick={() => {
+                    closeMenu();
+                    openSpaceInCanvas(entry.canvasId);
+                  }}
+                >
+                  {openSpaceLabel}
+                </DropdownMenuItem>
+                {entry.canWrite && (
+                  <DropdownMenuItem
+                    icon={<Pencil />}
+                    shortcut="F2"
+                    onClick={() => {
+                      closeMenu();
+                      startRename();
+                    }}
+                  >
+                    {t('spacePreview.rename')}
+                  </DropdownMenuItem>
+                )}
+                <div role="separator" className={MENU_SEPARATOR_CLASS} />
+                {entry.isHidden ? (
+                  <DropdownMenuItem
+                    icon={<Eye />}
+                    data-testid={`topic-unhide-space-${entry.canvasId}`}
+                    onClick={() => {
+                      closeMenu();
+                      unhideSpace(entry.canvasId);
+                    }}
+                  >
+                    {t('topics.unhideSpace')}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    icon={<EyeOff />}
+                    data-testid={`topic-hide-space-${entry.canvasId}`}
+                    onClick={() => {
+                      closeMenu();
+                      hideSpace(entry.canvasId);
+                    }}
+                  >
+                    {t('topics.hideSpace')}
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
+          />
+
+          {!spaceCollapsed && (
+            <div>
+              {entry.isLoaded && entry.snapshot ? (
+                hasLoadedTopics ? (
+                  <>
+                    {entry.snapshot.workingItems.map((item) =>
+                      item.kind === 'cluster' ? (
+                        renderSpaceSubSection(
+                          entry,
+                          item.cluster.id,
+                          item.cluster.title || t('topics.untitled'),
+                          item.cluster.nodeIds,
+                          item.cluster.attentionStatus,
+                          item.cluster,
+                        )
+                      ) : (
+                        <div
+                          key={`${entry.canvasId}:promoted:${item.nodeId}`}
+                          className="mb-0.5"
+                          data-testid={`topic-promoted-agent-${item.nodeId}`}
+                        >
+                          {renderSpaceNodeRow(entry, item.nodeId, 1)}
+                        </div>
+                      ),
+                    )}
+                    {renderSpaceSubSection(
+                      entry,
+                      'standalone-agents',
+                      t('topics.standaloneAgents'),
+                      entry.snapshot.idleStandaloneAgentIds,
+                      'idle',
+                    )}
+                    {entry.snapshot.instructionClusters.map((cluster) =>
+                      renderSpaceSubSection(
+                        entry,
+                        cluster.id,
+                        cluster.title || t('topics.untitled'),
+                        cluster.nodeIds,
+                        cluster.attentionStatus,
+                        cluster,
+                      ),
+                    )}
+                    {renderSpaceSubSection(
+                      entry,
+                      'unclustered',
+                      t('topics.unclustered'),
+                      entry.snapshot.unclusteredNodeIds,
+                    )}
+                  </>
+                ) : (
+                  <div className="text-fg-subtle py-1 pl-7 pr-3 text-xs select-none">
+                    {t('topics.empty')}
+                  </div>
+                )
+              ) : entry.remoteAgents.length > 0 ? (
+                entry.remoteAgents.map((agent) => {
+                  const isAgentSelected =
+                    activeTabCanvasId === entry.canvasId &&
+                    ((activeTabTarget?.kind === 'node' &&
+                      activeTabTarget.nodeId === agent.nodeId) ||
+                      ((activeTabTarget?.kind === 'chat' ||
+                        activeTabTarget?.kind === 'conversation') &&
+                        activeTabTarget.threadId === agent.threadId));
+                  return (
+                    <TreeRowItem
+                      key={`${entry.canvasId}:${agent.threadId}`}
+                      depth={1}
+                      role="treeitem"
+                      aria-selected={isAgentSelected}
+                      data-testid={`topic-remote-agent-${entry.canvasId}-${agent.nodeId}`}
+                      icon={
+                        <LayerNodeIcon
+                          node={{
+                            type: 'question',
+                            data: remoteAgentNodeData(agent),
+                          }}
+                        />
+                      }
+                      label={agent.title?.trim() || t('topics.untitled')}
+                      isSelected={isAgentSelected}
+                      onClick={() => {
+                        const tabId = openSpaceConversation(
+                          entry.canvasId,
+                          agent.nodeId,
+                          agent.threadId,
+                        );
+                        if (tabId) {
+                          usePreviewWorkspaceStore
+                            .getState()
+                            .requestChatOpen(tabId, 'bottom');
+                        }
+                        if (isMobileViewport()) {
+                          usePanelStore.getState().setLeftCollapsed(true);
+                        }
+                      }}
+                    />
+                  );
+                })
+              ) : (
+                <div className="text-fg-subtle py-1 pl-7 pr-3 text-xs select-none">
+                  {entry.isLoading ? t('topics.loadingSpace') : t('topics.empty')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    },
+    [
+      activeTabCanvasId,
+      activeTabTarget,
+      canvasId,
+      hideSpace,
+      isSpaceCollapsed,
+      nonHiddenVisibleCount,
+      openSpaceInCanvas,
+      renderSpaceNodeRow,
+      renderSpaceSubSection,
+      t,
+      toggleCollapseKey,
+      unhideSpace,
+    ],
+  );
+
+  const searchableCanvasIds = useMemo(
+    () =>
+      showHiddenSpaces
+        ? visibleSpaces.map((s) => s.canvasId)
+        : nonHiddenSpaceIds,
+    [nonHiddenSpaceIds, showHiddenSpaces, visibleSpaces],
+  );
+
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col overflow-hidden"
+      data-testid="canvas-topics-panel"
+    >
+      <div className="shrink-0 px-2 pb-1.5">
+        <CanvasSearchInput
+          closeOnUnmount={false}
+          workspaceCanvasIds={searchableCanvasIds}
+        />
+      </div>
+      {isSearchActive ? (
+        <CanvasSearchResults />
+      ) : visibleSpaces.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4">
+          <EmptyState message={t('topics.emptyWorkspace')} />
+          {hiddenSpacesCount > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setShowHiddenSpaces(true)}
+              data-testid="topics-toggle-hidden-spaces"
+              className="text-fg-muted text-xs"
+            >
+              <Eye size={13} className="mr-1.5" />
+              {t('topics.showHiddenSpaces', { count: hiddenSpacesCount })}
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div
+          ref={topicsTreeRef}
+          role="tree"
+          aria-label={t('topics.title')}
+          aria-multiselectable="true"
+          className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
+        >
+          {visibleSpaces.map(renderSpaceEntry)}
+          {hiddenSpacesCount > 0 && (
+            <div className="border-edge-default mt-1 border-t px-2 pt-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowHiddenSpaces(!showHiddenSpaces)}
+                data-testid="topics-toggle-hidden-spaces"
+                className="text-fg-muted flex w-full items-center justify-start gap-1.5 px-2 text-xs font-normal"
+              >
+                {showHiddenSpaces ? (
+                  <>
+                    <EyeOff size={13} className="shrink-0" />
+                    <span className="truncate">
+                      {t('topics.hideHiddenSpaces')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Eye size={13} className="shrink-0" />
+                    <span className="truncate">
+                      {t('topics.showHiddenSpaces', {
+                        count: hiddenSpacesCount,
+                      })}
+                    </span>
+                  </>
+                )}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

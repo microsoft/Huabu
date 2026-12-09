@@ -26,13 +26,19 @@ vi.mock('lottie-react', () => ({ default: () => null }));
 let container: HTMLDivElement;
 let root: Root;
 
-function SearchHarness({ previewFullscreen = false } = {}) {
+function SearchHarness({
+  previewFullscreen = false,
+  workspaceCanvasIds,
+}: {
+  previewFullscreen?: boolean;
+  workspaceCanvasIds?: readonly string[];
+} = {}) {
   useGlobalSearchHotkey();
   const isCollapsed = usePanelStore((s) => s.isLeftCollapsed);
   return (
     <>
       <div inert={isCollapsed}>
-        <CanvasSearchInput />
+        <CanvasSearchInput workspaceCanvasIds={workspaceCanvasIds} />
       </div>
       {previewFullscreen ? (
         <div data-canvas-panel="right" tabIndex={-1} />
@@ -162,7 +168,10 @@ describe('permanent Canvas search', () => {
 
     expect(document.activeElement).toBe(input());
     expect(usePreviewSearchStore.getState().isOpen).toBe(false);
-    expect(useSearchStore.getState().scope?.canvasId).toBe('canvas-1');
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'canvas',
+      canvasId: 'canvas-1',
+    });
   });
 
   it('Escape clears search and returns focus without unmounting the input', () => {
@@ -261,5 +270,27 @@ describe('permanent Canvas search', () => {
 
     expect(document.activeElement).toBe(container);
     expect(useSearchStore.getState().scope).toBeNull();
+  });
+
+  it('opens a Workspace-wide search scope in Studio mode when workspaceCanvasIds are provided', () => {
+    useCanvasStore.setState({ canvasId: '' });
+    usePanelStore.setState({ isStudio: true });
+
+    act(() =>
+      root.render(
+        <SearchHarness
+          previewFullscreen
+          workspaceCanvasIds={['space-a', 'space-b']}
+        />,
+      ),
+    );
+
+    pressFind();
+
+    expect(useSearchStore.getState().scope).toEqual({
+      kind: 'workspace',
+      canvasIds: ['space-a', 'space-b'],
+    });
+    usePanelStore.setState({ isStudio: false });
   });
 });

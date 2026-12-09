@@ -35,7 +35,7 @@ import {
 import useCanvasStore from '@/store/canvasStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
-import { deleteSpaceNodes } from '@/store/spaceDocumentStore';
+import { deleteSpaceNodes, useSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import {
@@ -300,11 +300,17 @@ export function TopicClusterActionMenuItems({
   onSelectAction,
 }: TopicClusterActionMenuItemsProps) {
   const { t } = useTranslation();
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
 
-  if (!canWrite || !canvasId || nodeIds.length === 0) {
+  if (
+    !canWrite ||
+    !canvasId ||
+    canvasId !== activeCanvasId ||
+    nodeIds.length === 0
+  ) {
     return null;
   }
 
@@ -346,25 +352,30 @@ export function BatchNodeActionMenuItems({
   onAfterDelete,
 }: BatchNodeActionMenuItemsProps) {
   const { t } = useTranslation();
-  const nodes = useCanvasStore((s) => s.nodes);
-  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const nodes = useSpaceNodes(canvasId);
 
   if (!canWrite || !canvasId || nodeIds.length === 0) {
     return null;
   }
 
   const deletableIds = filterDeletableSidebarNodeIds(nodes, nodeIds);
+  const canManageHierarchy = canvasId === activeCanvasId;
 
   return (
     <>
-      <TopicClusterActionMenuItems
-        nodeIds={nodeIds}
-        canvasId={canvasId}
-        canWrite={canWrite}
-        anchorElement={anchorElement}
-        onSelectAction={onSelectAction}
-      />
-      <div role="separator" className={MENU_SEPARATOR_CLASS} />
+      {canManageHierarchy && (
+        <>
+          <TopicClusterActionMenuItems
+            nodeIds={nodeIds}
+            canvasId={canvasId}
+            canWrite={canWrite}
+            anchorElement={anchorElement}
+            onSelectAction={onSelectAction}
+          />
+          <div role="separator" className={MENU_SEPARATOR_CLASS} />
+        </>
+      )}
       <DropdownMenuItem
         icon={<Trash2 />}
         className="text-danger-fg"
@@ -372,7 +383,7 @@ export function BatchNodeActionMenuItems({
         onClick={() => {
           if (deletableIds.length === 0) return;
           onSelectAction?.();
-          deleteNodes(deletableIds);
+          deleteSpaceNodes(canvasId, deletableIds);
           onAfterDelete?.();
         }}
       >

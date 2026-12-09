@@ -7,9 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
 import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
-import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  selectActiveTab,
+  usePreviewWorkspaceStore,
+} from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { registerAppNavigate } from '@/utils/appNavigation';
 import { readChatNodesDragData } from '@/utils/io/chatNodeDrop';
@@ -24,8 +29,19 @@ import type { Edge, Node } from '@xyflow/react';
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   remoteSpaces: [] as WorkspaceActiveAgentSpace[],
+  getCanvas: vi.fn(),
 }));
 
+vi.mock('@/api/canvas', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/canvas')>();
+  return {
+    ...actual,
+    getCanvas: (...args: unknown[]) => mocks.getCanvas(...args),
+  };
+});
+vi.mock('@/store/canvasSyncSubscription', () => ({
+  subscribeCanvasSync: () => () => {},
+}));
 vi.mock('@/components/Common/Loading', () => ({
   Loading: () => <div role="status" />,
 }));
@@ -55,15 +71,37 @@ describe('CanvasTopicsPanel', () => {
 
   beforeEach(() => {
     mocks.navigate.mockReset();
+    mocks.getCanvas.mockReset();
+    mocks.getCanvas.mockImplementation(async (id: string) => ({
+      id,
+      title: `Loaded ${id}`,
+      state: {
+        nodes: [],
+        edges: [],
+      },
+      version: 1,
+      basis: null,
+      contentPosition: null,
+      access: { read: true, write: true, admin: true },
+    }));
     registerAppNavigate(mocks.navigate);
     mocks.remoteSpaces = [];
     window.localStorage.removeItem('huabu:topics:otherSpacesIdleLimit');
+    window.localStorage.removeItem('huabu.hiddenSpaces.ws-1');
+    window.localStorage.removeItem('huabu.studioWorkspace.ws-1');
+    useSpaceDocumentStore.getState().resetAll();
+    useHiddenSpacesStore.setState({
+      workspaceScope: 'ws-1',
+      hiddenCanvasIds: [],
+      showHiddenSpaces: false,
+    });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     useWorkspaceStore.setState({
       workspaceId: 'ws-1',
       spaceTitles: {},
+      spaceSummaries: {},
     });
     usePreviewWorkspaceStore.setState({
       canvasId: 'space-1',
@@ -81,6 +119,7 @@ describe('CanvasTopicsPanel', () => {
 
   afterEach(() => {
     useSidebarSelectionStore.getState().clearSelection();
+    useSpaceDocumentStore.getState().resetAll();
     registerAppNavigate(null);
     act(() => root?.unmount());
     container?.remove();
@@ -1222,5 +1261,244 @@ describe('CanvasTopicsPanel', () => {
       );
     });
     expect(selectNodes).toHaveBeenLastCalledWith(['n2', 'n3'], false);
+  });
+
+  it('renders a Workspace-wide Space -> Topic tree in /studio, lazily loads expanded Spaces, and opens owner-scoped tabs', async () => {
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-beta',
+        title: 'Beta Space',
+        updatedAt: 200,
+        agents: [
+          {
+            nodeId: 'beta-q1',
+            threadId: 'beta-thread-1',
+            title: 'Needs Review',
+            status: 'approval',
+            lastActivityAt: 900,
+          },
+        ],
+      },
+    ];
+    mocks.getCanvas.mockImplementation(async (id: string) => {
+      if (id === 'space-alpha') {
+        return {
+          id: 'space-alpha',
+          title: 'Alpha Space',
+          state: {
+            nodes: [
+              {
+                id: 'alpha-frame',
+                type: 'frame',
+                position: { x: 0, y: 0 },
+                data: { label: 'Alpha Cluster' },
+              },
+              {
+                id: 'alpha-note-1',
+                type: 'note',
+                parentId: 'alpha-frame',
+                position: { x: 10, y: 10 },
+                data: { label: 'Alpha Spec', content: '# Spec' },
+              },
+            ],
+            edges: [],
+          },
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: { read: true, write: true, admin: true },
+        };
+      }
+      return {
+        id,
+        title: 'Beta Space',
+        state: {
+          nodes: [
+            {
+              id: 'beta-q1',
+              type: 'question',
+              position: { x: 0, y: 0 },
+              data: {
+                label: 'Needs Review',
+                threadId: 'beta-thread-1',
+                status: 'approval',
+              },
+            },
+          ],
+          edges: [],
+        },
+        version: 1,
+        basis: null,
+        contentPosition: null,
+        access: { read: true, write: true, admin: true },
+      };
+    });
+
+    usePanelStore.setState({
+      isStudio: true,
+      leftMode: 'topics',
+      isLeftCollapsed: false,
+      isRightCollapsed: false,
+      isPreviewFullscreen: true,
+    });
+    useCanvasStore.setState({
+      canvasId: '',
+      canvasTitle: '',
+      nodes: [],
+      edges: [],
+    });
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      spaceTitles: {
+        'space-alpha': 'Alpha Space',
+        'space-beta': 'Beta Space',
+      },
+      spaceSummaries: {
+        'space-alpha': { updatedAt: 500 },
+        'space-beta': { updatedAt: 200 },
+      },
+    });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', '');
+
+    await act(async () => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    // Space rows are ordered by attention priority: space-beta (approval) before idle space-alpha.
+    const spaceButtons = Array.from(
+      container?.querySelectorAll<HTMLElement>('[data-testid^="topic-space-space-"]') ??
+        [],
+    );
+    expect(spaceButtons.map((el) => el.dataset.testid)).toEqual([
+      'topic-space-space-beta',
+      'topic-space-space-alpha',
+    ]);
+
+    // Idle space-alpha starts collapsed and has not fetched its document yet; active space-beta auto-expanded.
+    expect(mocks.getCanvas).toHaveBeenCalledWith('space-beta');
+    expect(mocks.getCanvas).not.toHaveBeenCalledWith('space-alpha');
+    expect(
+      container?.querySelector('[data-testid="topic-node-alpha-note-1"]'),
+    ).toBeNull();
+
+    // Expanding space-alpha lazily loads its pooled Space document and renders its nested Topic nodes.
+    await act(async () => {
+      container
+        ?.querySelector<HTMLElement>('[data-testid="topic-space-space-alpha"]')
+        ?.click();
+    });
+    expect(mocks.getCanvas).toHaveBeenCalledWith('space-alpha');
+
+    const alphaNoteRow = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-node-alpha-note-1"]',
+    );
+    expect(alphaNoteRow?.textContent).toContain('Alpha Spec');
+
+    // Clicking the nested node opens an owner-scoped Studio tab without navigating away from /studio.
+    act(() => {
+      alphaNoteRow?.click();
+    });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    const activeTab = selectActiveTab(usePreviewWorkspaceStore.getState());
+    expect(activeTab?.target).toEqual({
+      kind: 'node',
+      canvasId: 'space-alpha',
+      nodeId: 'alpha-note-1',
+    });
+  });
+
+  it('hides and unhides Spaces per Workspace in Studio Topics with a toggleable hidden section', async () => {
+    usePanelStore.setState({
+      isStudio: true,
+      leftMode: 'topics',
+      isLeftCollapsed: false,
+      isRightCollapsed: false,
+      isPreviewFullscreen: true,
+    });
+    useCanvasStore.setState({
+      canvasId: '',
+      canvasTitle: '',
+      nodes: [],
+      edges: [],
+    });
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      spaceTitles: {
+        'space-a': 'Space A',
+        'space-b': 'Space B',
+      },
+      spaceSummaries: {
+        'space-a': { updatedAt: 200 },
+        'space-b': { updatedAt: 100 },
+      },
+    });
+
+    await act(async () => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    expect(
+      container?.querySelector('[data-testid="topic-space-space-b"]'),
+    ).not.toBeNull();
+    expect(
+      container?.querySelector('[data-testid="topics-toggle-hidden-spaces"]'),
+    ).toBeNull();
+
+    // Right-click Space B and select "Hide Space".
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>('[data-testid="topic-space-space-b"]')
+        ?.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+    });
+    const hideItem = document.querySelector<HTMLElement>(
+      '[data-testid="topic-hide-space-space-b"]',
+    );
+    expect(hideItem).not.toBeNull();
+    await act(async () => {
+      hideItem?.click();
+    });
+
+    // Space B disappears from the tree and the "Show hidden Spaces (1)" toggle appears.
+    expect(useHiddenSpacesStore.getState().hiddenCanvasIds).toEqual([
+      'space-b',
+    ]);
+    expect(
+      container?.querySelector('[data-testid="topic-space-space-b"]'),
+    ).toBeNull();
+    const toggleBtn = container?.querySelector<HTMLElement>(
+      '[data-testid="topics-toggle-hidden-spaces"]',
+    );
+    expect(toggleBtn?.textContent).toContain('1');
+
+    // Toggling "Show hidden Spaces" reveals Space B at the bottom with the Hidden badge.
+    act(() => {
+      toggleBtn?.click();
+    });
+    const revealedSpaceB = container?.querySelector<HTMLElement>(
+      '[data-testid="topic-space-space-b"]',
+    );
+    expect(revealedSpaceB).not.toBeNull();
+    expect(revealedSpaceB?.textContent).toContain('Hidden');
+
+    // Right-click Space B and select "Show Space" to unhide it.
+    act(() => {
+      revealedSpaceB?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+      );
+    });
+    const unhideItem = document.querySelector<HTMLElement>(
+      '[data-testid="topic-unhide-space-space-b"]',
+    );
+    expect(unhideItem).not.toBeNull();
+    act(() => {
+      unhideItem?.click();
+    });
+
+    expect(useHiddenSpacesStore.getState().hiddenCanvasIds).toEqual([]);
+    expect(
+      container?.querySelector('[data-testid="topics-toggle-hidden-spaces"]'),
+    ).toBeNull();
   });
 });
