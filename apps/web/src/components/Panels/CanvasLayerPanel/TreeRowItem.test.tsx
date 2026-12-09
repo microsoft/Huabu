@@ -70,6 +70,149 @@ describe('Layers row presentation', () => {
     ).toBe(true);
   });
 
+  it('renames on F2 of the focused row and no longer on a double-click', () => {
+    const onDoubleClick = vi.fn();
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          editable
+          onRename={vi.fn()}
+          onDoubleClick={onDoubleClick}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.getAttribute('aria-keyshortcuts')).toBe('F2');
+
+    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(onDoubleClick).toHaveBeenCalledOnce();
+    expect(container.querySelector('input')).toBeNull();
+
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    expect(container.querySelector('input')).not.toBeNull();
+  });
+
+  it.each(['Enter', 'Escape'])(
+    'hands focus back to the row when %s ends a rename, and not on blur',
+    async (key) => {
+      const onRename = vi.fn();
+      act(() =>
+        root.render(
+          <TreeRowItem
+            depth={0}
+            role="treeitem"
+            aria-selected={false}
+            tabIndex={-1}
+            icon={<span />}
+            label="Note"
+            editable
+            onRename={onRename}
+          />,
+        ),
+      );
+      const row = container.firstElementChild as HTMLElement;
+      const startRename = () =>
+        act(() =>
+          row.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+          ),
+        );
+      const settle = () =>
+        act(async () => {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
+
+      startRename();
+      const input = container.querySelector('input');
+      if (!input) throw new Error('Missing rename input');
+      act(() =>
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true }),
+        ),
+      );
+      await settle();
+      expect(container.querySelector('input')).toBeNull();
+      expect(document.activeElement).toBe(row);
+
+      // Blur (clicking elsewhere) commits but must not pull focus back.
+      (document.activeElement as HTMLElement).blur();
+      startRename();
+      const second = container.querySelector('input') as HTMLInputElement;
+      act(() =>
+        second.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
+      );
+      await settle();
+      expect(document.activeElement).not.toBe(row);
+    },
+  );
+
+  it('does not activate the row on a double-click inside its rename field', () => {
+    const onDoubleClick = vi.fn();
+    const onRename = vi.fn();
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          editable
+          onRename={onRename}
+          onDoubleClick={onDoubleClick}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    const input = container.querySelector('input');
+    if (!input) throw new Error('Missing rename input');
+
+    act(() =>
+      input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+    );
+    // Also when the event does reach the row (a selection in the label area).
+    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+
+    expect(onDoubleClick).not.toHaveBeenCalled();
+    expect(container.querySelector('input')).not.toBeNull();
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a row that is not editable', { editable: false }],
+    ['an external row', { editable: true, isExternal: true }],
+  ])('ignores F2 on %s', (_, props) => {
+    act(() =>
+      root.render(
+        <TreeRowItem
+          depth={0}
+          icon={<span />}
+          label="Note"
+          onRename={vi.fn()}
+          {...props}
+        />,
+      ),
+    );
+    const row = container.firstElementChild as HTMLElement;
+    expect(row.getAttribute('aria-keyshortcuts')).toBeNull();
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
+    expect(container.querySelector('input')).toBeNull();
+  });
+
   it.each([false, true])(
     'outlines only a collapsed Frame drop target (collapsed: %s)',
     (isCollapsed) => {
@@ -130,7 +273,11 @@ describe('Layers row presentation', () => {
     const row = container.firstElementChild;
     if (!row) throw new Error('Missing row');
     expect(container.querySelector('input')).toBeNull();
-    act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    act(() =>
+      row.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+      ),
+    );
     const input = renameInput();
     expect(document.activeElement).toBe(input);
     expect(input.getAttribute('aria-label')).toBe('Note');
@@ -198,7 +345,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       act(() => changeName('Renamed note'));
       act(() => {
@@ -232,7 +381,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       act(() => changeName('Rejected name'));
       await act(async () => {
@@ -245,7 +396,9 @@ describe('Layers row presentation', () => {
         'Note',
       );
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       expect(renameInput().value).toBe('Note');
     },
@@ -330,7 +483,9 @@ describe('Layers row presentation', () => {
       const row = container.firstElementChild;
       if (!row) throw new Error('Missing row');
       act(() =>
-        row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+        row.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+        ),
       );
       const input = container.querySelector('input');
       if (!input) throw new Error('Missing rename input');

@@ -8,7 +8,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
@@ -22,15 +22,11 @@ import {
   type TopicWorkingItem,
 } from '@huabu/shared';
 
-import { hasNodePreview } from '@/components/Nodes/previews';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
-import {
-  openPreviewNode,
-  openSpaceConversation,
-} from '@/store/previewWorkspace/actions';
+import { openSpaceConversation } from '@/store/previewWorkspace/actions';
 import {
   selectActiveNodeId,
   selectActiveTab,
@@ -38,6 +34,7 @@ import {
 } from '@/store/previewWorkspace/store';
 import { useSearchStore } from '@/store/searchStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import {
   resolveNodeListLabel,
@@ -49,21 +46,47 @@ import {
   parseSpaceRoute,
 } from '@/utils/spaceRoute';
 
+import { TopicNodeRow } from './TopicNodeRow';
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
 import { Button } from '../../Common/Button';
 import { EmptyState } from '../../Common/EmptyState';
 import { toast } from '../../Common/Toast';
 import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
+import { LayerFilterBar } from '../CanvasLayerPanel/LayerFilterBar';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
+import { nodeMatchesLayerFilters } from '../CanvasLayerPanel/missingNodeFilter';
+import { MissingNodesSummary } from '../CanvasLayerPanel/MissingNodesSummary';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
+import { computeRowSelection } from '../CanvasLayerPanel/rowSelection';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import { useLayerFilterModel } from '../CanvasLayerPanel/useLayerFilterModel';
+import {
+  useTreeKeyboardNav,
+  type TreeNavRow,
+} from '../CanvasLayerPanel/useTreeKeyboardNav';
 import { SidebarPanel } from '../SidebarPanel';
-import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
+import {
+  SIDEBAR_PANEL_CLASS,
+  SIDEBAR_ROW_ACTION_CLASS,
+  SIDEBAR_SEARCH_SLOT_CLASS,
+} from '../sidebarRowStyles';
 
+import type { DataSourceNodeLike } from '../CanvasLayerPanel/types';
 import type { Node } from '@xyflow/react';
 
 const SpaceSectionIcon = getNodeIcon('spacePreview');
+
+/** The attribute that carries a row's id, for keyboard navigation. */
+const TOPIC_ROW_ATTRIBUTE = 'data-topic-row-id';
+// Row ids carry their section so a node listed in two places stays distinct.
+const topicSectionRowId = (sectionId: string) => `section:${sectionId}`;
+const topicSectionIdOf = (rowId: string) =>
+  rowId.startsWith('section:') ? rowId.slice('section:'.length) : null;
+const topicNodeRowId = (sectionId: string | null, nodeId: string) =>
+  `node:${sectionId ?? ''}:${nodeId}`;
+const topicRemoteRowId = (canvasId: string, threadId: string) =>
+  `remote:${canvasId}:${threadId}`;
 
 interface CanvasTopicsPanelProps {
   isCollapsed?: boolean;
@@ -208,6 +231,8 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   });
   const isSearchActive = useSearchStore((s) => s.query.length > 0);
 
+  // The row a Shift-click range extends from.
+  const selectionAnchorRef = useRef<string | null>(null);
   const [collapsedSectionIds, setCollapsedSectionIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -285,7 +310,19 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     return { [latchedNode.nodeId]: latchedNode.status };
   }, [activePreviewNodeId, latchedNode]);
 
-  const snapshot = useMemo(() => {
+  // The chips and missing-file switch shared with Layers narrow the rows, not
+  // the grouping: topics are computed over every node, then rows that do not
+  // match drop out and so do the sections left empty.
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey,
+    setShowMissingOnly,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(nodes);
+  const unfilteredSnapshot = useMemo(() => {
     if (!isContentMounted) {
       return {
         clusters: [] as TopicCluster[],
@@ -297,8 +334,65 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
         unclusteredNodeIds: [] as string[],
       };
     }
-    return computeTopicClusters(nodes, edges, { sortStatusOverrides });
-  }, [edges, isContentMounted, nodes, sortStatusOverrides]);
+    // Sketches are left out of the topics unless the filter asks for them, so
+    // the grouping the filter narrows stays the default one.
+    return computeTopicClusters(nodes, edges, {
+      sortStatusOverrides,
+      includeSketches: selectedKeys.has('sketch') || showMissingOnly,
+    });
+  }, [
+    edges,
+    isContentMounted,
+    nodes,
+    selectedKeys,
+    showMissingOnly,
+    sortStatusOverrides,
+  ]);
+
+  const snapshot = useMemo(() => {
+    if (!isFilterActive) return unfilteredSnapshot;
+    const keep = (nodeId: string) => {
+      const node = nodeById.get(nodeId);
+      return Boolean(
+        node &&
+        nodeMatchesLayerFilters(
+          node as unknown as DataSourceNodeLike,
+          selectedKeys,
+          showMissingOnly,
+        ),
+      );
+    };
+    const narrow = (cluster: TopicCluster): TopicCluster => ({
+      ...cluster,
+      nodeIds: cluster.nodeIds.filter(keep),
+    });
+    const narrowed = (clusters: TopicCluster[]) =>
+      clusters.map(narrow).filter((cluster) => cluster.nodeIds.length > 0);
+    return {
+      ...unfilteredSnapshot,
+      clusters: narrowed(unfilteredSnapshot.clusters),
+      instructionClusters: narrowed(unfilteredSnapshot.instructionClusters),
+      workingItems: unfilteredSnapshot.workingItems.flatMap(
+        (item): TopicWorkingItem[] => {
+          if (item.kind === 'cluster') {
+            const cluster = narrow(item.cluster);
+            return cluster.nodeIds.length > 0 ? [{ ...item, cluster }] : [];
+          }
+          return keep(item.nodeId) ? [item] : [];
+        },
+      ),
+      idleStandaloneAgentIds:
+        unfilteredSnapshot.idleStandaloneAgentIds.filter(keep),
+      standaloneAgentIds: unfilteredSnapshot.standaloneAgentIds.filter(keep),
+      unclusteredNodeIds: unfilteredSnapshot.unclusteredNodeIds.filter(keep),
+    };
+  }, [
+    isFilterActive,
+    nodeById,
+    selectedKeys,
+    showMissingOnly,
+    unfilteredSnapshot,
+  ]);
 
   const remoteSpaces = useWorkspaceActiveAgents(
     canvasId || undefined,
@@ -307,6 +401,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const { otherSpaceItems, otherSpacesAttentionStatus } = useMemo(() => {
     const items: RemoteActiveAgentItem[] = [];
+    // Agents of other Spaces are not nodes here, so a node filter hides them.
+    if (isFilterActive) {
+      return {
+        otherSpaceItems: items,
+        otherSpacesAttentionStatus: 'idle' as TopicAttentionStatus,
+      };
+    }
     const seenKeys = new Set<string>();
     for (const space of remoteSpaces) {
       if (space.canvasId === canvasId) continue;
@@ -374,7 +475,13 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
     }
     return { otherSpaceItems: items, otherSpacesAttentionStatus: highest };
-  }, [activeRemoteKey, canvasId, latchedRemoteItem, remoteSpaces]);
+  }, [
+    activeRemoteKey,
+    canvasId,
+    isFilterActive,
+    latchedRemoteItem,
+    remoteSpaces,
+  ]);
 
   const toggleSection = useCallback((sectionId: string) => {
     setCollapsedSectionIds((prev) => {
@@ -398,7 +505,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
   );
 
   const activateNode = useCallback(
-    (node: Node, permanent: boolean) => {
+    (node: Node, permanent: boolean, fromPointer = true) => {
       if (node.type === 'question') {
         const preStatus = getTopicAgentAttentionStatus(node.data);
         if (preStatus !== 'idle') {
@@ -407,31 +514,22 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       }
 
       selectNodes([node.id], false);
+      selectionAnchorRef.current = node.id;
       if (rfInstance && canvasWrapper) {
         revealNodesOnCanvas(rfInstance, canvasWrapper, [node.id]);
       }
 
-      if (node.type === 'question') {
-        const threadId = node.data.threadId;
-        if (typeof threadId === 'string' && threadId) {
-          const tabId = openPreviewNode(node.id, {
-            transient: !permanent,
-            userInitiated: true,
-          });
-          if (tabId) {
-            usePreviewWorkspaceStore
-              .getState()
-              .requestChatOpen(tabId, 'bottom');
-          }
-        } else {
-          toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
-        }
-      } else if (hasNodePreview(node.type ?? '')) {
-        openPreviewNode(node.id, {
-          transient: !permanent,
-          userInitiated: true,
-        });
-      } else if (rfInstance) {
+      // A node with nothing to open is only focused; say so for an Agent
+      // without a conversation, and for any other node when the canvas shows.
+      // A single click previews without taking focus, so the row stays where
+      // F2 and the arrow keys reach it; a double-click moves into the Preview.
+      const opened = openNodePreview(node, {
+        transient: !permanent,
+        userInitiated: true,
+        notify: false,
+        preserveFocus: fromPointer && !permanent,
+      });
+      if (!opened && (node.type === 'question' || rfInstance)) {
         toast(t('layers.nodeFocusedNoPreview'), { tone: 'info' });
       }
 
@@ -460,29 +558,204 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     }
   }, []);
 
+  // The visible rows in the order they render, for keyboard navigation (the
+  // same hook as the Layers tree). Row ids carry their section so a node that
+  // shows in two places stays distinct; `renderSection`, `renderNodeRow` and
+  // `renderOtherSpacesSection` below use the same ids.
+  const keyboardModel = useMemo(() => {
+    const rows: TreeNavRow[] = [];
+    const activate = new Map<string, () => void>();
+    const nodeOfRow = new Map<string, string>();
+    if (isSearchActive || !isContentMounted) {
+      return { rows, activate, nodeOfRow };
+    }
+    const addSection = (sectionId: string, childCount: number) => {
+      const id = topicSectionRowId(sectionId);
+      const collapsed = collapsedSectionIds.has(sectionId);
+      rows.push({ id, parentId: null, collapsible: true, collapsed });
+      activate.set(id, () => toggleSection(sectionId));
+      return !collapsed && childCount > 0;
+    };
+    const addNodes = (sectionId: string | null, nodeIds: readonly string[]) => {
+      for (const nodeId of nodeIds) {
+        const node = nodeById.get(nodeId);
+        if (!node) continue;
+        const id = topicNodeRowId(sectionId, nodeId);
+        rows.push({
+          id,
+          parentId: sectionId === null ? null : topicSectionRowId(sectionId),
+          collapsible: false,
+          collapsed: false,
+        });
+        activate.set(id, () => activateNode(node, false, false));
+        nodeOfRow.set(id, nodeId);
+      }
+    };
+    if (otherSpaceItems.length > 0) {
+      if (addSection('other-spaces', otherSpaceItems.length)) {
+        for (const item of otherSpaceItems) {
+          const id = topicRemoteRowId(item.canvasId, item.agent.threadId);
+          rows.push({
+            id,
+            parentId: topicSectionRowId('other-spaces'),
+            collapsible: false,
+            collapsed: false,
+          });
+          activate.set(id, () => activateRemoteAgent(item));
+        }
+      }
+    }
+    for (const item of snapshot.workingItems) {
+      if (item.kind === 'cluster') {
+        if (item.cluster.nodeIds.length === 0) continue;
+        if (addSection(item.cluster.id, item.cluster.nodeIds.length)) {
+          addNodes(item.cluster.id, item.cluster.nodeIds);
+        }
+      } else {
+        addNodes(null, [item.nodeId]);
+      }
+    }
+    const sections: [string, readonly string[]][] = [
+      ['standalone-agents', snapshot.idleStandaloneAgentIds],
+      ...snapshot.instructionClusters.map(
+        (cluster): [string, readonly string[]] => [cluster.id, cluster.nodeIds],
+      ),
+      ['unclustered', snapshot.unclusteredNodeIds],
+    ];
+    for (const [sectionId, nodeIds] of sections) {
+      if (nodeIds.length === 0) continue;
+      if (addSection(sectionId, nodeIds.length)) addNodes(sectionId, nodeIds);
+    }
+    return { rows, activate, nodeOfRow };
+  }, [
+    activateNode,
+    activateRemoteAgent,
+    collapsedSectionIds,
+    isContentMounted,
+    isSearchActive,
+    nodeById,
+    otherSpaceItems,
+    snapshot,
+    toggleSection,
+  ]);
+  const sectionRows = keyboardModel.rows.filter((row) => row.collapsible);
+  const hasAnyExpandedSection = sectionRows.some((row) => !row.collapsed);
+  const toggleAllSections = useCallback(() => {
+    setCollapsedSectionIds(
+      hasAnyExpandedSection
+        ? new Set(
+            sectionRows
+              .map((row) => topicSectionIdOf(row.id))
+              .filter((id): id is string => id !== null),
+          )
+        : new Set(),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasAnyExpandedSection, keyboardModel]);
+  // Selecting several rows works as in Layers (`computeRowSelection`): the
+  // anchor is the row last clicked, and ranges run over the visible rows.
+  const selectWithModifier = useCallback(
+    (node: Node, event: React.MouseEvent) => {
+      event.stopPropagation();
+      const visibleIds = Array.from(new Set(keyboardModel.nodeOfRow.values()));
+      const { targetIds, nextAnchor } = computeRowSelection({
+        id: node.id,
+        shift: event.shiftKey,
+        multi: event.metaKey || event.ctrlKey,
+        anchor: selectionAnchorRef.current,
+        visibleIds,
+        currentSelected: useCanvasStore
+          .getState()
+          .nodes.filter((candidate) => candidate.selected)
+          .map((candidate) => candidate.id),
+      });
+      selectNodes(targetIds, false);
+      selectionAnchorRef.current = nextAnchor;
+      if (rfInstance && canvasWrapper && targetIds.length > 0) {
+        revealNodesOnCanvas(rfInstance, canvasWrapper, targetIds, 400);
+      }
+    },
+    [canvasWrapper, keyboardModel, rfInstance, selectNodes],
+  );
+  const treeRef = useRef<HTMLDivElement>(null);
+  const navigationState = useRef({ focusedId: null as string | null }).current;
+  const activateRow = useCallback(
+    (id: string) => keyboardModel.activate.get(id)?.(),
+    [keyboardModel],
+  );
+  const setSectionCollapsed = useCallback(
+    (rowId: string, collapsed: boolean) => {
+      const sectionId = topicSectionIdOf(rowId);
+      if (sectionId === null) return;
+      setCollapsedSectionIds((prev) => {
+        if (prev.has(sectionId) === collapsed) return prev;
+        const next = new Set(prev);
+        if (collapsed) next.add(sectionId);
+        else next.delete(sectionId);
+        return next;
+      });
+    },
+    [],
+  );
+  const isSelectedRow = useCallback(
+    (rowId: string) => {
+      const nodeId = keyboardModel.nodeOfRow.get(rowId);
+      return nodeId !== undefined && Boolean(nodeById.get(nodeId)?.selected);
+    },
+    [keyboardModel, nodeById],
+  );
+  const { setFocusedId, onRowKeyDown, tabIndexFor } = useTreeKeyboardNav({
+    rows: keyboardModel.rows,
+    containerRef: treeRef,
+    rowAttribute: TOPIC_ROW_ATTRIBUTE,
+    navigationState,
+    isPreferred: isSelectedRow,
+    onActivate: activateRow,
+    onSetCollapsed: setSectionCollapsed,
+  });
+  /** The props a section header or remote row needs for keyboard navigation. */
+  const rowNav = useCallback(
+    (rowId: string) => ({
+      [TOPIC_ROW_ATTRIBUTE]: rowId,
+      tabIndex: tabIndexFor(rowId),
+      onFocus: () => setFocusedId(rowId),
+      onKeyDown: (event: React.KeyboardEvent) => onRowKeyDown(rowId, event),
+    }),
+    [onRowKeyDown, setFocusedId, tabIndexFor],
+  );
+
   const renderNodeRow = useCallback(
-    (nodeId: string, depth: number) => {
+    (nodeId: string, depth: number, sectionId: string | null) => {
       const node = nodeById.get(nodeId);
       if (!node) return null;
-      const isSelected = Boolean(
-        node.selected || activePreviewNodeId === node.id,
-      );
+      // As in Layers, the selection alone decides, so what is highlighted is
+      // what Move and Delete act on.
+      const isSelected = Boolean(node.selected);
       return (
-        <TreeRowItem
+        <TopicNodeRow
           key={node.id}
+          node={node}
           depth={depth}
-          role="treeitem"
-          aria-selected={isSelected}
-          data-testid={`topic-node-${node.id}`}
-          icon={<LayerNodeIcon node={node} />}
           label={getNodeLabel(node)}
           isSelected={isSelected}
-          onClick={() => activateNode(node, false)}
-          onDoubleClick={() => activateNode(node, true)}
+          onActivate={activateNode}
+          onModifierSelect={selectWithModifier}
+          rowId={topicNodeRowId(sectionId, nodeId)}
+          tabIndex={tabIndexFor(topicNodeRowId(sectionId, nodeId))}
+          onRowFocus={setFocusedId}
+          onRowKeyDown={onRowKeyDown}
         />
       );
     },
-    [activateNode, activePreviewNodeId, getNodeLabel, nodeById],
+    [
+      activateNode,
+      getNodeLabel,
+      nodeById,
+      onRowKeyDown,
+      selectWithModifier,
+      setFocusedId,
+      tabIndexFor,
+    ],
   );
 
   const renderOtherSpacesSection = useCallback(() => {
@@ -510,6 +783,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           isCollapsed={isSectionCollapsed}
           onToggleCollapse={() => toggleSection(sectionId)}
           onClick={() => toggleSection(sectionId)}
+          {...rowNav(topicSectionRowId(sectionId))}
         />
         {!isSectionCollapsed &&
           otherSpaceItems.map((item) => {
@@ -538,6 +812,9 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                 label={item.agent.title?.trim() || t('topics.untitled')}
                 isSelected={isSelected}
                 onClick={() => activateRemoteAgent(item)}
+                {...rowNav(
+                  topicRemoteRowId(item.canvasId, item.agent.threadId),
+                )}
                 trailing={
                   <>
                     <span
@@ -567,6 +844,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
     collapsedSectionIds,
     otherSpaceItems,
     otherSpacesAttentionStatus,
+    rowNav,
     spaceTitles,
     t,
     toggleSection,
@@ -603,13 +881,14 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
             isCollapsed={isSectionCollapsed}
             onToggleCollapse={() => toggleSection(sectionId)}
             onClick={() => toggleSection(sectionId)}
+            {...rowNav(topicSectionRowId(sectionId))}
           />
           {!isSectionCollapsed &&
-            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1))}
+            nodeIds.map((nodeId) => renderNodeRow(nodeId, 1, sectionId))}
         </div>
       );
     },
-    [collapsedSectionIds, renderNodeRow, toggleSection],
+    [collapsedSectionIds, renderNodeRow, rowNav, toggleSection],
   );
 
   const hasAnyItems =
@@ -623,6 +902,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       isCollapsed={isCollapsed}
       onToggle={onToggle}
       title={t('topics.title')}
+      className={SIDEBAR_PANEL_CLASS}
       hideHeader
       iconCollapsed={<PanelLeftOpen size={16} />}
       iconExpanded={<PanelLeftClose size={16} />}
@@ -632,18 +912,50 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           className="flex h-full min-h-0 flex-col overflow-hidden"
           data-testid="canvas-topics-panel"
         >
-          <div className="shrink-0 px-2 pb-1.5">
+          <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
             <CanvasSearchInput closeOnUnmount={false} />
           </div>
+          <LayerFilterBar
+            availableKeys={availableKeys}
+            selectedKeys={selectedKeys}
+            onToggleKey={toggleKey}
+            hasAnyFrame={sectionRows.length > 0}
+            hasAnyExpandedFrame={hasAnyExpandedSection}
+            onToggleAllFrames={toggleAllSections}
+            isSearchActive={isSearchActive}
+            collapseAllTitles={{
+              collapse: t('topics.collapseAll'),
+              expand: t('topics.expandAll'),
+            }}
+          />
+          {missingNodeCount > 0 && (
+            <MissingNodesSummary
+              count={missingNodeCount}
+              isActive={showMissingOnly}
+              isDisabled={isSearchActive}
+              onToggle={() => setShowMissingOnly(!showMissingOnly)}
+              onClear={() => setShowMissingOnly(false)}
+            />
+          )}
           {isSearchActive ? (
             <CanvasSearchResults />
           ) : !hasAnyItems ? (
             <div className="flex flex-1 items-center justify-center px-4">
-              <EmptyState message={t('topics.empty')} />
+              <EmptyState
+                message={
+                  showMissingOnly
+                    ? t('topics.noMissingMatches')
+                    : isFilterActive
+                      ? t('topics.noMatches')
+                      : t('topics.empty')
+                }
+              />
             </div>
           ) : (
             <div
+              ref={treeRef}
               role="tree"
+              aria-multiselectable
               aria-label={t('topics.title')}
               className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
             >
@@ -662,7 +974,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
                     className="mb-1"
                     data-testid={`topic-promoted-agent-${item.nodeId}`}
                   >
-                    {renderNodeRow(item.nodeId, 0)}
+                    {renderNodeRow(item.nodeId, 0, null)}
                   </div>
                 ),
               )}

@@ -327,10 +327,25 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).toHaveBeenCalledOnce();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
     expect(mocks.openPreviewNode.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.revealNodesOnCanvas.mock.invocationCallOrder[0],
     );
+  });
+
+  it('keeps the Preview open on a double-click, and does nothing for a Frame', async () => {
+    await renderTree([item('note-1', 'note'), item('frame-1', 'frame')]);
+    mocks.openPreviewNode.mockClear();
+
+    doubleClick('note-1');
+    expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
+      transient: false,
+    });
+
+    mocks.openPreviewNode.mockClear();
+    doubleClick('frame-1');
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
   });
 
   it('opens Preview when Canvas is not mounted', async () => {
@@ -344,6 +359,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 
@@ -363,6 +379,34 @@ describe('CanvasLayerTree activation', () => {
     expect(row('note-1').getAttribute('aria-selected')).toBe('true');
     expect(row('note-1').querySelector('.bg-info-bg')).not.toBeNull();
     expect(row('note-1').querySelector('.ring-info.ring-1')).toBeNull();
+  });
+
+  it('moves into the editor of an open Note on Enter, but not on a click', async () => {
+    await renderTree([item('note-1', 'note')]);
+    act(() => {
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'note-1',
+      });
+    });
+    const focusRequest = () =>
+      usePreviewWorkspaceStore.getState().nodeFocusRequest;
+    expect(focusRequest()).toBeNull();
+
+    act(() => row('note-1').click());
+    expect(focusRequest()).toBeNull();
+
+    act(() =>
+      row('note-1').dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(focusRequest()).not.toBeNull();
   });
 
   it('activates the split group containing an already visible node and sets preview search intent', async () => {
@@ -455,6 +499,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('question-1', {
       transient: true,
       userInitiated: true,
+      preserveFocus: true,
     });
     expect(mocks.requestChatOpen).toHaveBeenCalledWith('tab-1', 'bottom');
 
@@ -487,6 +532,7 @@ describe('CanvasLayerTree activation', () => {
     expect(useCanvasStore.getState().collapsedFrameIds.size).toBe(0);
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 
@@ -584,10 +630,10 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     expect(container.querySelector('input')).toBeNull();
 
-    doubleClick('note-1');
+    pressF2('note-1');
     expect(container.querySelector('input')).not.toBeNull();
   });
 
@@ -602,7 +648,7 @@ describe('CanvasLayerTree activation', () => {
     ]);
     useCanvasStore.setState({ tryRename });
 
-    doubleClick('space-1');
+    pressF2('space-1');
     enterName('Plans');
     await act(async () => {});
 
@@ -623,7 +669,7 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     setSpaceAccess(false);
     enterName('Plans');
     await act(async () => {});
@@ -643,7 +689,7 @@ describe('CanvasLayerTree activation', () => {
       }),
     ]);
 
-    doubleClick('space-1');
+    pressF2('space-1');
     enterName('Taken');
     await act(async () => {});
 
@@ -652,6 +698,14 @@ describe('CanvasLayerTree activation', () => {
     });
   });
 });
+
+function pressF2(id: string) {
+  act(() => {
+    row(id).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+    );
+  });
+}
 
 function doubleClick(id: string) {
   act(() => {

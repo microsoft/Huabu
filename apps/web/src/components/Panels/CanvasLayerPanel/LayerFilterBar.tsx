@@ -34,7 +34,7 @@ interface LayerFilterBarProps {
    * default visibility policy, while Canvas search remains unrestricted.
    * Otherwise only nodes whose key is in this set survive the filter.
    */
-  selectedKeys: Set<LayerFilterKey>;
+  selectedKeys: ReadonlySet<LayerFilterKey>;
   onToggleKey: (key: LayerFilterKey) => void;
   /**
    * Whether the canvas currently contains at least one frame / group.
@@ -60,6 +60,11 @@ interface LayerFilterBarProps {
    * because they additionally feed `nodeTypes` to the search.
    */
   isSearchActive: boolean;
+  /**
+   * Tooltips of the collapse-all toggle for a tree whose groups are not
+   * Frames (the Topics sections); defaults to the Frame wording.
+   */
+  collapseAllTitles?: { collapse: string; expand: string };
 }
 
 /**
@@ -84,6 +89,7 @@ export const LayerFilterBar = ({
   hasAnyExpandedFrame,
   onToggleAllFrames,
   isSearchActive,
+  collapseAllTitles,
 }: LayerFilterBarProps) => {
   const { t } = useTranslation();
   const showChipRow = availableKeys.length >= 2;
@@ -115,8 +121,8 @@ export const LayerFilterBar = ({
   ).length;
   const CollapseAllIcon = hasAnyExpandedFrame ? ChevronsDownUp : ChevronsUpDown;
   const collapseAllTitle = hasAnyExpandedFrame
-    ? t('layers.collapseAllFrames')
-    : t('layers.expandAllFrames');
+    ? (collapseAllTitles?.collapse ?? t('layers.collapseAllFrames'))
+    : (collapseAllTitles?.expand ?? t('layers.expandAllFrames'));
 
   if (!showChipRow && !showCollapseAll) return null;
 
