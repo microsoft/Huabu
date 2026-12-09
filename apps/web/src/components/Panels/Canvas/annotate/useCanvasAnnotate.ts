@@ -228,6 +228,8 @@ export function useCanvasAnnotate({
         if (!beginCanvasGesture('annotate', event.pointerId, 'mouse', start)) {
           return 'pass';
         }
+        // A page still answering an earlier rectangle is no longer waited on.
+        generation.current += 1;
         sessionRef.current = {
           pointerId: event.pointerId,
           nodeId: annotatableNodeAt(event),
@@ -316,6 +318,14 @@ export function useCanvasAnnotate({
     cancel();
     setCapture(null);
   }, [cancel, scopeKey, setCapture]);
+
+  // Nor is one that answers after the Canvas is gone.
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   const dismiss = useCallback(() => setCapture(null), [setCapture]);
   return { recognizer, preview, capture, dismiss, cancel };

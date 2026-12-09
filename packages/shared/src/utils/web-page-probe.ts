@@ -107,11 +107,17 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
     }
     return el || document.body;
   }
+  // An id or class is written as CSS would read it back: \`md:text-lg\` and
+  // \`w-[200px]\` hold characters a selector gives another meaning.
+  function token(value) {
+    if (window.CSS && CSS.escape) return CSS.escape(value);
+    return value.replace(/[^a-zA-Z0-9_\\u00a0-\\uffff-]/g, '\\\\$&');
+  }
   function step(el) {
     var name = el.localName;
-    if (el.id) return name + '#' + el.id;
+    if (el.id) return name + '#' + token(el.id);
     var classes = (el.getAttribute('class') || '').replace(/^\\s+|\\s+$/g, '');
-    if (classes) return name + '.' + classes.split(/\\s+/).slice(0, 3).join('.');
+    if (classes) return name + '.' + classes.split(/\\s+/).slice(0, 3).map(token).join('.');
     var index = 1, same = 0, sibling = el.parentElement ? el.parentElement.firstElementChild : null;
     for (; sibling; sibling = sibling.nextElementSibling) {
       if (sibling.localName !== name) continue;
@@ -137,15 +143,26 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
   }
   function read(box) {
     var blocks = [], byElement = [];
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     var node;
     while ((node = walker.nextNode())) {
-      if (!tidy(node.nodeValue)) continue;
+      var el, at;
+      // White space between inline elements and a line break both keep the
+      // words around them apart, in a block that already has text.
+      if (node.nodeType === 1 ? node.localName === 'br' : !tidy(node.nodeValue)) {
+        at = byElement.indexOf(blockOf(node));
+        if (at >= 0) blocks[at].text += ' ';
+        continue;
+      }
+      if (node.nodeType === 1) continue;
+      // Text that is laid out but not shown is not on the page.
+      if (node.parentElement && getComputedStyle(node.parentElement).visibility !== 'visible') continue;
       var range = document.createRange();
       range.selectNodeContents(node);
       var rects = range.getClientRects();
       if (!rects.length) continue;
-      var el = blockOf(node), at = byElement.indexOf(el);
+      el = blockOf(node);
+      at = byElement.indexOf(el);
       if (at < 0) { at = blocks.length; byElement.push(el); blocks.push({ el: el, text: '', touched: false }); }
       blocks[at].text += node.nodeValue;
       if (blocks[at].touched) continue;
@@ -181,9 +198,11 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
     for (i = 0; i < canvases.length && i < copies.length; i++) {
       var image = document.createElement('img');
       try { image.setAttribute('src', canvases[i].toDataURL('image/png')); } catch (error) { continue; }
-      var rect = canvases[i].getBoundingClientRect();
+      // Its layout size, before any transform: the picture keeps the
+      // canvas's own transform and its ancestors', which then apply once.
+      var laid = getComputedStyle(canvases[i]);
       var style = canvases[i].getAttribute('style') || '';
-      image.setAttribute('style', style + ';width:' + rect.width + 'px;height:' + rect.height + 'px');
+      image.setAttribute('style', style + ';width:' + laid.width + ';height:' + laid.height);
       var names = canvases[i].getAttribute('class');
       if (names) image.setAttribute('class', names);
       if (canvases[i].id) image.setAttribute('id', canvases[i].id);

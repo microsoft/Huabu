@@ -13,6 +13,8 @@ import { useTranslation } from 'react-i18next';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { getWebPage, getWebReader } from '@/api/web';
 import { Button } from '@/components/Common/Button';
+import { resolveEffectiveCanvasTool } from '@/components/Panels/Canvas/canvasInputPolicy';
+import { useIsNotMouse } from '@/hooks/useInputMode';
 import { useToolStore } from '@/store/toolStore';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
@@ -72,9 +74,11 @@ export function WebReadingView({
   // would stall as soon as the pointer crossed the frame.
   // Nor while the Annotate tool is on: a rectangle is dragged over the page,
   // not inside it, so the page stays behind its shield.
+  // Touch and pen have no Annotate tool: with them the saved mouse choice
+  // does not apply, and the selected page takes the pointer as usual.
+  const isNotMouse = useIsNotMouse();
   const annotating = useToolStore(
-    (state) =>
-      state.mouseToolPreference === 'annotate' && !state.pendingNodeType,
+    (state) => resolveEffectiveCanvasTool(state, isNotMouse) === 'annotate',
   );
   const takesPointer =
     useParentPointerPressed() || annotating ? false : interactive;

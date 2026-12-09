@@ -305,3 +305,117 @@ test('a rectangle over a live page stages its text, its element and a picture of
     .toBeCloseTo(overNotes.y + 100, 0);
   await page.screenshot({ path: testInfo.outputPath('marks.png') });
 });
+
+test('the page probe reads what is shown: whole words, no hidden text, selectors that select', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  if (!canvasId) throw new Error('Missing Space');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+body{font-family:system-ui;margin:0;padding:20px}p{margin:0 0 16px;line-height:24px}
+</style></head><body>
+<p id="lines">First<br>Second <em>third</em> <strong>fourth</strong> un<b>split</b><span style="visibility:hidden"> secret</span></p>
+<p class="md:note w-[200px]">Styled words</p>
+<div style="transform:scale(.5);transform-origin:0 0;width:400px"><canvas id="scaled" width="400" height="100" style="display:block"></canvas></div>
+<script>
+var c = document.getElementById('scaled').getContext('2d');
+c.fillStyle = '#2e90ff'; c.fillRect(0, 0, 400, 100);
+</script>
+</body></html>`;
+  const src = await page.evaluate(
+    async ({ id, html }) => {
+      const artifactPath = '/src/api/artifact.ts';
+      const { uploadHtml } = (await import(
+        artifactPath
+      )) as typeof ArtifactModule;
+      return uploadHtml(
+        new File([html], 'probe.html', { type: 'text/html' }),
+        id,
+      );
+    },
+    { id: canvasId, html },
+  );
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: NODE_ID,
+              nodeType: 'web',
+              data: { label: 'Probe page', src },
+              position: { x: 60, y: 60 },
+              size: { width: 640, height: 420 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.evaluate(async () => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(
+      canvasPath
+    )) as typeof CanvasModule;
+    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 1 });
+  });
+  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
+  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
+  const frame = node.frameLocator('iframe');
+  const ask = (box: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }) =>
+    page.evaluate(
+      async ({ id, box }) => {
+        const probePath = '/src/components/Nodes/web/pageProbe.ts';
+        const { probePage } = (await import(probePath)) as typeof ProbeModule;
+        return probePage(id, box);
+      },
+      { id: NODE_ID, box },
+    );
+  // The frame's own coordinates: its viewport starts at the node's corner.
+  const origin = await node.locator('iframe').boundingBox();
+  if (!origin) throw new Error('Missing frame');
+  const inFrame = async (selector: string) => {
+    const box = await frame.locator(selector).boundingBox();
+    if (!box) throw new Error(`Missing ${selector}`);
+    return {
+      left: box.x - origin.x,
+      top: box.y - origin.y,
+      right: box.x - origin.x + box.width,
+      bottom: box.y - origin.y + box.height,
+    };
+  };
+  await expect
+    .poll(async () => (await ask(await inFrame('#lines')))?.text)
+    .toBe(
+      // A line break and the space between inline elements keep words apart;
+      // a word split across elements stays whole; hidden text is left out.
+      'First Second third fourth unsplit',
+    );
+
+  const styled = await ask(await inFrame('p.md\\:note'));
+  expect(styled?.text).toBe('Styled words');
+  expect(styled?.contextBefore).toBe('First Second third fourth unsplit');
+  // The reported path selects the element it names.
+  expect(styled?.element).toBe('body > p.md\\:note.w-\\[200px\\]');
+  await expect(frame.locator(styled?.element ?? 'none')).toHaveText(
+    'Styled words',
+  );
+
+  // A canvas inside a scaled element keeps its layout size in the document
+  // the picture is drawn from, so the scale applies once.
+  const drawn = await ask(await inFrame('#scaled'));
+  expect(drawn?.element).toBe('canvas#scaled');
+  expect(drawn?.html).toMatch(
+    /<img src="data:image\/png[^"]*" style="display:block;width:400px;height:100px" id="scaled">/,
+  );
+});
