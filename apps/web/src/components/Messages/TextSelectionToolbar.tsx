@@ -7,6 +7,7 @@ import { cn } from '@/components/Common/cn';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { Popover } from '@/components/Common/Popover';
 import { copyToClipboard } from '@/utils/io/clipboard';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 
 import { FragmentSelectionActions } from './AIMessage/FragmentSelectionActions';
 import { SelectionCommentAction } from './SelectionCommentAction';
@@ -45,7 +46,7 @@ export function TextSelectionToolbar({
   return (
     <Popover
       position={position}
-      referenceRect={selectionRect}
+      referenceRect={releaseAnchor(selectionRect)}
       placement="bottom-start"
       offset={{ x: 0, y: 8 }}
       boundary={boundary}

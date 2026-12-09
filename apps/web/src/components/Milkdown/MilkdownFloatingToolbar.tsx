@@ -61,6 +61,7 @@ import { Popover } from '@/components/Common/Popover';
 import { getAccentTokens } from '@/components/Nodes/design/accentTokens';
 import { useTrackAttention } from '@/hooks/useTrackAttention';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { MilkdownInstance, MilkdownTextRange } from './createMilkdown';
@@ -263,19 +264,26 @@ export function MilkdownFloatingToolbar({
     !disabled &&
     !hiddenByGlobalModal &&
     (mode === 'edit' || hasTextSelection);
+  // Opened where the mouse was released when that is on the selection, else
+  // centred under the selection itself.
+  const anchorRect = useMemo(
+    () => releaseAnchor(selectionRect ?? undefined) ?? null,
+    [selectionRect],
+  );
+  const anchoredToPointer = anchorRect !== selectionRect;
   const virtualSelectionReference = useMemo(() => {
-    if (!selectionRect) return null;
+    if (!anchorRect) return null;
     return {
-      getBoundingClientRect: () => selectionRect,
+      getBoundingClientRect: () => anchorRect,
     };
-  }, [selectionRect]);
+  }, [anchorRect]);
   const {
     refs: toolbarRefs,
     floatingStyles: toolbarStyles,
     isPositioned: toolbarPositioned,
   } = useFloating({
     open: toolbarOpen,
-    placement: 'bottom',
+    placement: anchoredToPointer ? 'bottom-start' : 'bottom',
     middleware: [
       offset(8),
       flip({ padding: 8, boundary: surfaceRef.current ?? undefined }),
