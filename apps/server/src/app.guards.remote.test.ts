@@ -6,10 +6,12 @@ import { afterAll, beforeAll, expect, inject, it, vi } from 'vitest';
 
 import { mountTestWorkspace } from './modules/storage/testing.js';
 
+import type { app as serverApp } from './app.js';
+
 const publicOrigin = 'https://huabu.example';
 const remoteAddress = '192.0.2.1';
 const member = { authorization: 'Bearer test-guard-owner' };
-let app: typeof import('./app.js').app;
+let app: typeof serverApp;
 let workspace: Awaited<ReturnType<typeof mountTestWorkspace>>;
 
 // Boot the actual app registration tree, including Bubble's nested routes. A
@@ -27,7 +29,6 @@ beforeAll(async () => {
   vi.stubEnv('HUABU_POSTGRES_URL', db.href);
   vi.stubEnv('HUABU_PUBLIC_ORIGIN', publicOrigin);
   vi.stubEnv('HUABU_ALLOWED_HOSTS', 'huabu-backend');
-  vi.stubEnv('HUABU_AGENTLET_DEVICE_ENROLLMENT', 'true');
   vi.stubEnv('HUABU_CONNECTION_TOKEN', 'guard-test-instance');
   vi.stubEnv('HUABU_BUBBLE_OWNER', 'owner');
   vi.stubEnv(
@@ -141,17 +142,41 @@ it('allows native Bearer requests through to authentication and keeps ambient wr
   ]) {
     expect((await post(headers)).json().code).toBe('NO_ORIGIN_NON_LOCAL');
   }
-  for (const route of [
-    '/api/rfs/w/work/space/services/reader/lease',
-    '/api/rfs/w/work/space/task/example/run/example/complete',
-  ]) {
-    const response = await app.inject({
+  const credentials = await app.inject({
+    method: 'POST',
+    url: '/api/acp/connection-credentials',
+    remoteAddress,
+    headers: member,
+    payload: {},
+  });
+  expect(credentials.statusCode).toBe(200);
+  const authorization = 'Bearer ' + credentials.json().token;
+  const state = await app.inject({ url: '/api/workspace', headers: member });
+  expect(state.statusCode).toBe(200);
+  const { workspaceId, worldCanvasId } = state.json();
+  expect(workspaceId).toBeTruthy();
+  expect(worldCanvasId).toBeTruthy();
+  const base = `/api/rfs/w/${workspaceId}/${worldCanvasId}`;
+  for (const [path, status, code] of [
+    ['/services/missing/lease', 404, 'service_not_found'],
+    ['/task/example/run/example/complete', 404, 'task_not_found'],
+  ] as const) {
+    const url = base + path;
+    const valid = await app.inject({
       method: 'POST',
-      url: route,
+      url,
+      remoteAddress,
+      headers: { authorization },
+    });
+    expect(valid.statusCode).toBe(status);
+    expect(valid.json().code).toBe(code);
+    const invalid = await app.inject({
+      method: 'POST',
+      url,
       remoteAddress,
       headers: { authorization: 'Bearer unknown' },
     });
-    expect(response.statusCode).toBe(401);
-    expect(response.json().code).toBe('IDENTITY_REQUIRED');
+    expect(invalid.statusCode).toBe(401);
+    expect(invalid.json().code).toBe('IDENTITY_REQUIRED');
   }
 });

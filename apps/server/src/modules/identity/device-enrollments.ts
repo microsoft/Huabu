@@ -68,18 +68,46 @@ interface Code {
   replaced_id: string | null;
 }
 
+/** Legacy admission consults the durable device history even on a loopback
+ * Bubble restarted without a public origin. This reader never creates tables. */
+export class DeviceEnrollmentHistory {
+  protected readonly pool: Pool;
+  constructor(url: string) {
+    this.pool = new Pool({ connectionString: url });
+    this.pool.on('error', () => {});
+  }
+
+  async tableExists(): Promise<boolean> {
+    const { rows } = await this.pool.query<{ present: boolean }>(
+      'SELECT to_regclass($1) IS NOT NULL AS present',
+      [enrollments],
+    );
+    return rows[0].present;
+  }
+
+  async hasDevice(id: string) {
+    return !!(
+      await this.pool.query(
+        `SELECT 1 FROM ${enrollments} WHERE agentlet_id=$1 LIMIT 1`,
+        [id],
+      )
+    ).rowCount;
+  }
+  close() {
+    return this.pool.end();
+  }
+}
+
 /** Postgres owns consumption, rotation, and revocation. A reserved code pins
  * its device/key before a separate immutable ownership write, so a process
  * restart can safely repeat that write before completing this generation. */
-export class DeviceEnrollments {
-  private readonly pool: Pool;
+export class DeviceEnrollments extends DeviceEnrollmentHistory {
   constructor(
     url: string,
     readonly origin: string,
     private readonly service: IdentityService,
   ) {
-    this.pool = new Pool({ connectionString: url });
-    this.pool.on('error', () => {});
+    super(url);
   }
 
   async initialize() {
@@ -137,10 +165,6 @@ export class DeviceEnrollments {
       DELETE FROM ${challenges} WHERE expires_at<=now();
     `);
   }
-  close() {
-    return this.pool.end();
-  }
-
   private async transaction<T>(
     work: (client: PoolClient) => Promise<T>,
   ): Promise<T> {
@@ -187,7 +211,12 @@ export class DeviceEnrollments {
           new Error('Too many outstanding enrollment codes'),
           { statusCode: 429 },
         );
-      return { code, expiresAt: result.rows[0].expires_at.toISOString() };
+      return {
+        code,
+        expiresAt: result.rows[0].expires_at.toISOString(),
+        origin: this.origin,
+        principalId,
+      };
     });
   }
 
@@ -488,14 +517,6 @@ export class DeviceEnrollments {
     return new Map(rows.map((row) => [row.agentlet_id, row.active_id]));
   }
 
-  async hasDevice(id: string) {
-    return !!(
-      await this.pool.query(
-        `SELECT 1 FROM ${enrollments} WHERE agentlet_id=$1 LIMIT 1`,
-        [id],
-      )
-    ).rowCount;
-  }
   async active(id: string) {
     return (
       await this.pool.query<

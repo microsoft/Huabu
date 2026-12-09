@@ -1,8 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { authenticateUserAgentlet } from './agent-credentials.js';
 import { resolveIdentityConfig } from './config.js';
-import { DeviceEnrollments } from './device-enrollments.js';
+import {
+  DeviceEnrollmentHistory,
+  DeviceEnrollments,
+} from './device-enrollments.js';
 import { createLocalIdentityService } from './local.js';
 import { openPostgresWorkspacePreferences } from './preferences.js';
 import { storageResourceDirectory } from './resources.js';
@@ -29,6 +33,7 @@ export function createIdentity(
   service: IdentityService;
   bubble?: FastifyPluginAsync;
   enrollments?: DeviceEnrollments;
+  authenticateAgentlet?: ReturnType<typeof authenticateUserAgentlet>;
 } {
   const config = resolveIdentityConfig(env);
   if (config.provider === 'local')
@@ -90,17 +95,31 @@ export function createIdentity(
         workspaceId,
       ),
   };
-  let enrollments: DeviceEnrollments | undefined;
-  if (env.HUABU_AGENTLET_DEVICE_ENROLLMENT === 'true') {
-    const origin = resolveConfiguredPublicOrigin(env);
-    if (!origin)
-      throw new Error('Device enrollment requires HUABU_PUBLIC_ORIGIN');
-    enrollments = new DeviceEnrollments(postgresUrl, origin, service);
-  }
+  const origin = resolveConfiguredPublicOrigin(env);
+  const enrollments = origin
+    ? new DeviceEnrollments(postgresUrl, origin, service)
+    : undefined;
+  // A fresh loopback installation needs no enrollment tables. If this
+  // single-writer deployment used to enroll devices, its v1 fence survives.
+  const history = enrollments ?? new DeviceEnrollmentHistory(postgresUrl);
+  let hasHistoryTable = true;
   return {
     service,
     enrollments,
-    bubble: async (app, options) =>
-      (await (opening ??= open())).plugin(app, options),
+    authenticateAgentlet: authenticateUserAgentlet(
+      service,
+      enrollments,
+      async (id) => hasHistoryTable && history.hasDevice(id),
+    ),
+    bubble: async (app, options) => {
+      if (!enrollments) {
+        app.addHook('onClose', () => history.close());
+        hasHistoryTable = await history.tableExists();
+        app.log.warn(
+          'Agentlet enrollment unavailable: HUABU_PUBLIC_ORIGIN is not configured',
+        );
+      }
+      await (await (opening ??= open())).plugin(app, options);
+    },
   };
 }

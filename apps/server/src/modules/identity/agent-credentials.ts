@@ -657,6 +657,8 @@ export function claimDeviceForEnrollment<T>(
 export function authenticateUserAgentlet(
   service: IdentityService,
   enrollments?: DeviceEnrollments,
+  /** A Bubble without an origin can still have history from a previous boot. */
+  hasDevice = (id: string) => enrollments?.hasDevice(id),
 ) {
   const admit = async (
     agentletId: string,
@@ -697,8 +699,7 @@ export function authenticateUserAgentlet(
       if (!(await readAgentCredential(token)))
         throw refusedDeviceCredential(token);
     }
-    if (enrollments && (await enrollments.hasDevice(agentletId)))
-      throw credentialRefused();
+    if (await hasDevice(agentletId)) throw credentialRefused();
     refuseIfRevoked();
     if (admission) admission.decided = true;
     return { metadata: { principalId: claims.principalId } };

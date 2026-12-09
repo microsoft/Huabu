@@ -24,6 +24,7 @@ export function buildDeploymentReadiness(input: {
   bindScope: 'loopback' | 'network';
   ownerAllowed: boolean;
   credentialStoreWritable: boolean;
+  deviceEnrollment?: DeploymentReadinessResponse['deviceEnrollment'];
   ownerPolicy?: DeploymentReadinessResponse['owner']['policy'];
   /** The Git commit this Server runs, or null when unknown. */
   revision?: string | null;
@@ -74,12 +75,17 @@ export function buildDeploymentReadiness(input: {
     transport: {
       status: 'operator-unverified',
     },
+    deviceEnrollment: input.deviceEnrollment ?? 'local-mode',
     issues,
     revision: input.revision ?? null,
   });
 }
 
-const deploymentRoutes: FastifyPluginAsync = async (app) => {
+const deploymentRoutes: FastifyPluginAsync<{
+  deviceEnrollment: NonNullable<
+    DeploymentReadinessResponse['deviceEnrollment']
+  >;
+}> = async (app, options) => {
   app.get<{ Reply: ApiResult<DeploymentReadinessResponse> }>(
     '/readiness',
     async (request) => {
@@ -87,6 +93,7 @@ const deploymentRoutes: FastifyPluginAsync = async (app) => {
       const writable = isSecretStoreWritable();
       return buildDeploymentReadiness({
         ...config,
+        deviceEnrollment: options.deviceEnrollment,
         ownerAllowed: isOwnerRequest(request),
         credentialStoreWritable: writable,
         revision: deployedSha(),

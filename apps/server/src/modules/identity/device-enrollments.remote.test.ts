@@ -70,11 +70,11 @@ beforeAll(async () => {
     structured: { kind: 'disk' },
     blobs: { kind: 'disk' },
   });
-  // The disabled production selection must leave the fresh enrollment schema untouched.
+  // A fresh Bubble without a public origin and a local host never enroll.
   const env = { HUABU_IDENTITY_PROVIDER: 'bubble', HUABU_POSTGRES_URL: url };
   expect(createIdentity(env).enrollments).toBeUndefined();
   expect(
-    createIdentity({ HUABU_AGENTLET_DEVICE_ENROLLMENT: 'true' }).enrollments,
+    createIdentity({ HUABU_PUBLIC_ORIGIN: origin }).enrollments,
   ).toBeUndefined();
   const off = Fastify();
   registerIdentity(off, { service, getConnectionToken });
@@ -262,6 +262,8 @@ it('recovers one code and refresh operation across lost responses and a fresh se
   });
   expect(issued.statusCode).toBe(200);
   expect(issued.headers['cache-control']).toBe('no-store');
+  // The response names the authenticated principal the code belongs to.
+  expect(issued.json().principalId).toBe('alice');
   const code = issued.json().code;
   expect(
     (
@@ -747,21 +749,20 @@ it.each(['agentlet', 'session'] as const)(
   },
 );
 
-it('mounts enrollment through the enabled Bubble identity configuration', async () => {
+it('retains the device history fence when a Bubble restarts without its public origin', async () => {
   // Bubble's other integration suites own their own grants and migrations.
   // This database lives only inside Vitest's disposable PostgreSQL container.
   await sql.query('CREATE DATABASE enrollment_bubble_test');
   const db = new URL(url);
   db.pathname = '/enrollment_bubble_test';
-  const identity = createIdentity({
+  const env = {
     HUABU_IDENTITY_PROVIDER: 'bubble',
     HUABU_POSTGRES_URL: db.href,
-    HUABU_PUBLIC_ORIGIN: origin,
-    HUABU_AGENTLET_DEVICE_ENROLLMENT: 'true',
     HUABU_BUBBLE_OWNER: 'enrollment-owner',
     HUABU_BUBBLE_AUTH:
       '[{"driver":"master-key","masterKey":"enrollment-test-only","defaultPrincipalId":"enrollment-owner"}]',
-  });
+  };
+  const identity = createIdentity({ ...env, HUABU_PUBLIC_ORIGIN: origin });
   const host = Fastify();
   if (!identity.bubble || !identity.enrollments)
     throw new Error('Expected enabled Bubble identity');
@@ -782,7 +783,9 @@ it('mounts enrollment through the enabled Bubble identity configuration', async 
       payload: redemption('bubble-device', code.json().code, keyPair()),
     });
     expect(response.statusCode).toBe(200);
-    const token = enrollmentTokensSchema.parse(response.json()).accessToken;
+    const tokens = enrollmentTokensSchema.parse(response.json());
+    const token = tokens.accessToken;
+    await identity.enrollments.revoke('enrollment-owner', tokens.enrollmentId);
     expect(
       (
         await host.inject({
@@ -793,6 +796,33 @@ it('mounts enrollment through the enabled Bubble identity configuration', async 
     ).toBe(401);
   } finally {
     await host.close();
+  }
+  const offline = createIdentity(env);
+  if (!offline.bubble || !offline.authenticateAgentlet)
+    throw new Error('Expected Bubble identity');
+  expect(offline.enrollments).toBeUndefined();
+  const restarted = Fastify();
+  registerIdentity(restarted, { ...offline, getConnectionToken });
+  restarted.register(offline.bubble, { prefix: '/bubble' });
+  try {
+    await restarted.ready();
+    const legacy = await openPersonalSettings(async () => {
+      useCaller({
+        member: true,
+        owner: true,
+        access: UNRESTRICTED_ACCESS,
+        principal: { principalId: 'enrollment-owner', kind: 'user' },
+      });
+      return ownDeviceCredential();
+    });
+    await expect(
+      offline.authenticateAgentlet('bubble-device', legacy),
+    ).rejects.toThrow();
+    await expect(
+      offline.authenticateAgentlet('legacy-bubble-device', legacy),
+    ).resolves.toBeTruthy();
+  } finally {
+    await restarted.close();
   }
 });
 

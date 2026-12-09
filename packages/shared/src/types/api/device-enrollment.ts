@@ -21,6 +21,16 @@ export const enrollmentCodeRequest = z.strictObject({
 export const enrollmentCodeResponse = z.object({
   code: bytes32,
   expiresAt: z.iso.datetime(),
+  /** The Server's public origin, which the redeeming device must use as its
+   * enrollment and socket host and name in every proof. A client reached
+   * through another allowed address learns from this that it cannot enroll
+   * there. */
+  origin: z.string(),
+  /** The principal the code was issued to, from the same authenticated
+   * request; only that principal's device can redeem it. A client that
+   * keeps a code across restarts records this to resume it only for the
+   * same signed-in person. */
+  principalId: z.string().min(1),
 });
 export const redeemEnrollmentRequest = z.strictObject({
   code: bytes32,

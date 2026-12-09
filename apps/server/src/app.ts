@@ -47,7 +47,6 @@ import externalNoteRoutes from './modules/canvas/external.route.js';
 import presenceRoutes from './modules/canvas/presence.route.js';
 import syncRoutes from './modules/canvas/sync.route.js';
 import {
-  authenticateUserAgentlet,
   connectedDeviceAccess,
   readDeviceAccess,
 } from './modules/identity/agent-credentials.js';
@@ -198,7 +197,14 @@ app.register(artifactRoute, { prefix: '/api/canvas' });
 app.register(llmRoutes, { prefix: '/api/llm' });
 app.register(integrationsRoutes, { prefix: '/api/integrations' });
 app.register(serviceRoutes, { prefix: '/api/services' });
-app.register(deploymentRoutes, { prefix: '/api/deployment' });
+app.register(deploymentRoutes, {
+  prefix: '/api/deployment',
+  deviceEnrollment: identity.enrollments
+    ? 'available'
+    : identity.bubble
+      ? 'public-origin-missing'
+      : 'local-mode',
+});
 app.register(canaryRedeployRoutes, {
   prefix: '/api/deployment/canary',
 });
@@ -252,13 +258,10 @@ const agentletGateway = mountAgenetes(app, {
   // handshake already established, so it reads no storage.
   canAccessAgentlet: (agentletId, requestedId) =>
     connectedDeviceAccess().canUse(agentletId, requestedId),
-  ...(identity.service.provider === 'bubble'
+  ...(identity.authenticateAgentlet
     ? {
         enableDeviceEnrollment: !!identity.enrollments,
-        authenticate: authenticateUserAgentlet(
-          identity.service,
-          identity.enrollments,
-        ),
+        authenticate: identity.authenticateAgentlet,
         supervise: false,
       }
     : {}),

@@ -253,7 +253,9 @@ it('bootstraps locally, survives restart, authenticates setup remote mode, and r
     expect(await start()).toMatchObject({
       bind: { scope: 'loopback' },
       credentials: { writable: true },
+      deviceEnrollment: 'local-mode',
     });
+    expect((await request('/api/agentlet/enrollments')).status).toBe(404);
     const first = await command();
     expect(first.source).toBe('managed');
     remoteDaemon = spawn(
