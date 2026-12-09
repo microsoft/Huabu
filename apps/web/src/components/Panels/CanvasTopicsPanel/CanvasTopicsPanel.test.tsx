@@ -23,6 +23,7 @@ import { useSidebarSelectionStore } from '../sidebarMultiSelection';
 
 import { CanvasTopicsPanel } from './index';
 
+import type * as CanvasApi from '@/api/canvas';
 import type { WorkspaceActiveAgentSpace } from '@huabu/shared';
 import type { Edge, Node } from '@xyflow/react';
 
@@ -33,7 +34,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/api/canvas', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/api/canvas')>();
+  const actual = await importOriginal<typeof CanvasApi>();
   return {
     ...actual,
     getCanvas: (...args: unknown[]) => mocks.getCanvas(...args),
@@ -1366,8 +1367,9 @@ describe('CanvasTopicsPanel', () => {
 
     // Space rows are ordered by attention priority: space-beta (approval) before idle space-alpha.
     const spaceButtons = Array.from(
-      container?.querySelectorAll<HTMLElement>('[data-testid^="topic-space-space-"]') ??
-        [],
+      container?.querySelectorAll<HTMLElement>(
+        '[data-testid^="topic-space-space-"]',
+      ) ?? [],
     );
     expect(spaceButtons.map((el) => el.dataset.testid)).toEqual([
       'topic-space-space-beta',

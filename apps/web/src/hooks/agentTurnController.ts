@@ -26,12 +26,6 @@ import { agentApi, type AgentStreamCallbacks } from '@/api/agent';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
 import {
-  getSpaceAgentChatContext,
-  getSpaceSnapshot,
-  saveSpaceForSubmission,
-  useSpaceDocumentStore,
-} from '@/store/spaceDocumentStore';
-import {
   selectThreadBinding,
   selectThreadIsLoading,
   selectThreadMessages,
@@ -60,6 +54,12 @@ import {
 } from '@/store/conversationTitleStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { usePanelStore } from '@/store/panelStore';
+import {
+  getSpaceAgentChatContext,
+  getSpaceSnapshot,
+  saveSpaceForSubmission,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { isPageUnloading, pageLifecycle } from '@/utils/pageLifecycle';
 
 import { readDisplayedInitialPreferences } from './acpSessionMetaCache';
@@ -951,7 +951,7 @@ export function captureAgentTurnSources(
   const pooledDoc = useSpaceDocumentStore.getState().documents[scope.canvasId];
   const isPooledSpace = Boolean(
     canvas.canvasId !== scope.canvasId &&
-      (isStudio || (pooledDoc && !pooledDoc.notFound)),
+    (isStudio || (pooledDoc && !pooledDoc.notFound)),
   );
   if (canvas.canvasId !== scope.canvasId && !isPooledSpace) {
     throw new ConversationIntegrityError('Source Canvas is no longer active');

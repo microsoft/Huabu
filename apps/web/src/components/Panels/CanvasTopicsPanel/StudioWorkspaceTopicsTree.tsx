@@ -2,13 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import {
-  ArrowUpRight,
-  Eye,
-  EyeOff,
-  FolderTree,
-  Pencil,
-} from 'lucide-react';
+import { ArrowUpRight, Eye, EyeOff, FolderTree, Pencil } from 'lucide-react';
 import React, {
   useCallback,
   useEffect,
@@ -508,11 +502,7 @@ export function StudioWorkspaceTopicsTree({
   );
 
   const isSubSectionCollapsed = useCallback(
-    (
-      spaceId: string,
-      sectionId: string,
-      defaultCollapsed = false,
-    ): boolean => {
+    (spaceId: string, sectionId: string, defaultCollapsed = false): boolean => {
       const key = `sub:${spaceId}:${sectionId}`;
       return collapseOverrides[key] ?? defaultCollapsed;
     },
@@ -533,11 +523,19 @@ export function StudioWorkspaceTopicsTree({
   const expandedPooledSpaceKey = useMemo(() => {
     if (!isContentMounted || isCollapsed) return '';
     return visibleSpaces
-      .filter((entry) => entry.canvasId !== canvasId && !isSpaceCollapsed(entry))
+      .filter(
+        (entry) => entry.canvasId !== canvasId && !isSpaceCollapsed(entry),
+      )
       .map((entry) => entry.canvasId)
       .sort()
       .join('\n');
-  }, [canvasId, isCollapsed, isContentMounted, isSpaceCollapsed, visibleSpaces]);
+  }, [
+    canvasId,
+    isCollapsed,
+    isContentMounted,
+    isSpaceCollapsed,
+    visibleSpaces,
+  ]);
 
   useEffect(() => {
     if (!expandedPooledSpaceKey) return;
@@ -742,9 +740,7 @@ export function StudioWorkspaceTopicsTree({
   const openSpaceInCanvas = useCallback(
     (targetCanvasId: string) => {
       navigate(buildSpacePath(targetCanvasId, 'canvas'), {
-        state: canvasId
-          ? { returnToSpace: canvasId, workspaceId }
-          : undefined,
+        state: canvasId ? { returnToSpace: canvasId, workspaceId } : undefined,
       });
       if (isMobileViewport()) {
         usePanelStore.getState().setLeftCollapsed(true);
@@ -776,7 +772,8 @@ export function StudioWorkspaceTopicsTree({
             : new Set<string>();
 
       const isSelected = selectedIdSet.has(node.id);
-      const isBatchSelected = explicitSet !== null && explicitSet.size > 1 && isSelected;
+      const isBatchSelected =
+        explicitSet !== null && explicitSet.size > 1 && isSelected;
       const canRename =
         node.type === 'spacePreview'
           ? canRenameSpacePreviewNode(node)
@@ -1060,12 +1057,7 @@ export function StudioWorkspaceTopicsTree({
         </div>
       );
     },
-    [
-      canvasId,
-      isSubSectionCollapsed,
-      renderSpaceNodeRow,
-      toggleCollapseKey,
-    ],
+    [canvasId, isSubSectionCollapsed, renderSpaceNodeRow, toggleCollapseKey],
   );
 
   const renderSpaceEntry = useCallback(
@@ -1084,9 +1076,9 @@ export function StudioWorkspaceTopicsTree({
 
       const hasLoadedTopics = Boolean(
         entry.snapshot &&
-          (entry.snapshot.clusters.length > 0 ||
-            entry.snapshot.standaloneAgentIds.length > 0 ||
-            entry.snapshot.unclusteredNodeIds.length > 0),
+        (entry.snapshot.clusters.length > 0 ||
+          entry.snapshot.standaloneAgentIds.length > 0 ||
+          entry.snapshot.unclusteredNodeIds.length > 0),
       );
 
       return (
@@ -1133,7 +1125,10 @@ export function StudioWorkspaceTopicsTree({
                     e.stopPropagation();
                     openSpaceInCanvas(entry.canvasId);
                   }}
-                  className={clsx(SIDEBAR_ROW_ACTION_CLASS, 'max-md:opacity-100')}
+                  className={clsx(
+                    SIDEBAR_ROW_ACTION_CLASS,
+                    'max-md:opacity-100',
+                  )}
                   title={openSpaceLabel}
                   aria-label={openSpaceLabel}
                   data-testid={`topic-open-space-${entry.canvasId}`}
@@ -1243,7 +1238,7 @@ export function StudioWorkspaceTopicsTree({
                     )}
                   </>
                 ) : (
-                  <div className="text-fg-subtle py-1 pl-7 pr-3 text-xs select-none">
+                  <div className="text-fg-subtle py-1 pr-3 pl-7 text-xs select-none">
                     {t('topics.empty')}
                   </div>
                 )
@@ -1292,8 +1287,10 @@ export function StudioWorkspaceTopicsTree({
                   );
                 })
               ) : (
-                <div className="text-fg-subtle py-1 pl-7 pr-3 text-xs select-none">
-                  {entry.isLoading ? t('topics.loadingSpace') : t('topics.empty')}
+                <div className="text-fg-subtle py-1 pr-3 pl-7 text-xs select-none">
+                  {entry.isLoading
+                    ? t('topics.loadingSpace')
+                    : t('topics.empty')}
                 </div>
               )}
             </div>

@@ -59,7 +59,11 @@ export function SpaceNavigationGuard() {
     const nextSpace = parseSpaceRoute(nextLocation.pathname);
     const nextIsStudio = isStudioPathname(nextLocation.pathname);
     // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space.
-    if (currentSpace && nextSpace && currentSpace.canvasId === nextSpace.canvasId) {
+    if (
+      currentSpace &&
+      nextSpace &&
+      currentSpace.canvasId === nextSpace.canvasId
+    ) {
       return false;
     }
     // Navigating between `/studio` and `/studio/:id` keeps Studio mounted; only

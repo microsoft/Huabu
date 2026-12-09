@@ -404,9 +404,8 @@ describe('node mention typeahead', () => {
     expect(toggleBtn).toBeDefined();
 
     act(() => toggleBtn?.click());
-    const options = container.querySelectorAll<HTMLButtonElement>(
-      '[role="option"]',
-    );
+    const options =
+      container.querySelectorAll<HTMLButtonElement>('[role="option"]');
     expect(options).toHaveLength(1);
     expect(options[0].textContent).toContain('Remote Spec');
     expect(options[0].textContent).toContain('Beta Space');

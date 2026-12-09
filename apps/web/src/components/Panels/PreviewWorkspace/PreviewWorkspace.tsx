@@ -446,9 +446,7 @@ export function PreviewWorkspace({
       if (!isStudio) return canvasId;
       const current = usePreviewWorkspaceStore.getState().workspace;
       const group =
-        (groupId
-          ? current.groups.find((g) => g.id === groupId)
-          : undefined) ??
+        (groupId ? current.groups.find((g) => g.id === groupId) : undefined) ??
         current.groups.find((g) => g.id === current.activeGroupId) ??
         current.groups[0];
       const activeTargetCanvasId = group?.activeTabId

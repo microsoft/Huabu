@@ -764,9 +764,7 @@ export function PdfPreviewCore({
           if (!node) return undefined;
           const threadId = conversationViewForNode(node, canvasId)
             ?.conversationOwner.threadId;
-          return threadId && !pendingForks[threadId]
-            ? threadId
-            : undefined;
+          return threadId && !pendingForks[threadId] ? threadId : undefined;
         },
       );
 
@@ -856,7 +854,11 @@ export function PdfPreviewCore({
   };
 
   const selectionCommentSource = useMemo(() => {
-    if (!pendingTextSelection || (!canvasId && !isStudio) || !buildCommentSource)
+    if (
+      !pendingTextSelection ||
+      (!canvasId && !isStudio) ||
+      !buildCommentSource
+    )
       return null;
     const pages = [...pendingTextSelection.rects.keys()]
       .sort((a, b) => a - b)

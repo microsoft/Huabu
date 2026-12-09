@@ -650,9 +650,9 @@ describe('panel collapse and cross-Space move cleanup', () => {
     const otherTabId = store().openPreviewTarget(node('other-note', OTHER));
     store().flush();
     expect(Object.keys(store().workspace.tabs)).toHaveLength(2);
-    expect(Object.keys(readStudioWorkspace('ws-alpha')?.tabs ?? {})).toHaveLength(
-      2,
-    );
+    expect(
+      Object.keys(readStudioWorkspace('ws-alpha')?.tabs ?? {}),
+    ).toHaveLength(2);
     // Canvas record for CANVAS remains untouched (only 1 tab).
     expect(Object.keys(readWorkspace(CANVAS)?.tabs ?? {})).toHaveLength(1);
 

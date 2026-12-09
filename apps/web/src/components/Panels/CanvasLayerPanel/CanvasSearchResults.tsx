@@ -254,8 +254,7 @@ export const CanvasSearchResults = (): React.JSX.Element => {
     }
     const previewState = usePreviewWorkspaceStore.getState?.();
     const activeTab = Object.values(previewState?.workspace?.tabs ?? {}).find(
-      (t) =>
-        t.target.kind === 'node' && t.target.nodeId === expandedNodeId,
+      (t) => t.target.kind === 'node' && t.target.nodeId === expandedNodeId,
     );
     const ownerId =
       activeTab?.target.kind === 'node'
@@ -375,7 +374,9 @@ export const CanvasSearchResults = (): React.JSX.Element => {
         row.match.field === 'conversation' ||
         (nodeType === 'question' && row.match.field === 'content')
       ) {
-        const scheduleForThread = (threadId: string | null): (() => void) | null => {
+        const scheduleForThread = (
+          threadId: string | null,
+        ): (() => void) | null => {
           if (!threadId || !query) return null;
           const effectiveCanvasId =
             targetCanvasId || useCanvasStore.getState().canvasId;
@@ -415,9 +416,7 @@ export const CanvasSearchResults = (): React.JSX.Element => {
                         (prompt) =>
                           prompt.textContent?.trim() === content.trim(),
                       );
-                      return prompts.length === 1
-                        ? (prompts[0] ?? null)
-                        : null;
+                      return prompts.length === 1 ? (prompts[0] ?? null) : null;
                     }
                   : undefined,
               onMatch: (range) => {
@@ -438,8 +437,8 @@ export const CanvasSearchResults = (): React.JSX.Element => {
 
         const needsAsyncSpaceLoad = Boolean(
           targetCanvasId &&
-            targetCanvasId !== activeCanvasId &&
-            !useSpaceDocumentStore.getState().documents[targetCanvasId],
+          targetCanvasId !== activeCanvasId &&
+          !useSpaceDocumentStore.getState().documents[targetCanvasId],
         );
 
         if (needsAsyncSpaceLoad && targetCanvasId) {
@@ -753,9 +752,7 @@ type VisibleRow =
     };
 
 function visibleRowKey(row: VisibleRow): string {
-  return row.kind === 'header'
-    ? `h:${row.group.groupKey}`
-    : `m:${row.row.key}`;
+  return row.kind === 'header' ? `h:${row.group.groupKey}` : `m:${row.row.key}`;
 }
 
 interface NodeHeaderItemProps {

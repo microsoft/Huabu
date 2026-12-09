@@ -46,9 +46,7 @@ export function ensureCanvasSearchScope(canvasId: string | null): void {
   s.open({ kind: 'canvas', canvasId });
 }
 
-export function ensureWorkspaceSearchScope(
-  canvasIds: readonly string[],
-): void {
+export function ensureWorkspaceSearchScope(canvasIds: readonly string[]): void {
   const s = useSearchStore.getState();
   if (s.scope?.kind === 'workspace') {
     const prev = s.scope.canvasIds;

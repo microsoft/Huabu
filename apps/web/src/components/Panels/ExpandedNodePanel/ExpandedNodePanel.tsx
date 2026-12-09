@@ -26,8 +26,8 @@ import { isNodeProperties } from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
 import { PDFNotesButton } from '@/components/Nodes/pdf/PDFNotesButton';
-import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { hasInPreviewSearch } from '@/components/Nodes/previewableNodeTypes';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { NodeProperties } from '@/components/Nodes/properties/NodeProperties';
 import { propertyTagOptions } from '@/components/Nodes/properties/propertyTagOptions';
 import { getNodeIcon } from '@/config/nodeIcons.ts';
@@ -655,7 +655,9 @@ export const ExpandedNodePanel = ({
             propertyTagOptions(getSpaceSnapshot(canvasId).nodes, name)
           }
           onSave={async (patch) => {
-            if (await commitSpaceNodeProperties(canvasId, expandedNodeId, patch))
+            if (
+              await commitSpaceNodeProperties(canvasId, expandedNodeId, patch)
+            )
               onCommit?.();
           }}
         />
@@ -775,7 +777,10 @@ export const ExpandedNodePanel = ({
                         onCommit: commitTitle,
                         onKeyboardEditEnd: onRenameKeyboardEnd,
                         onStart: () => {
-                          if (!isPrimaryCanvas || canStartEditing(expandedNodeId))
+                          if (
+                            !isPrimaryCanvas ||
+                            canStartEditing(expandedNodeId)
+                          )
                             setIsEditingTitle(true);
                         },
                         onCancel: () => {

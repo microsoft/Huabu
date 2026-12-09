@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 
 import {
   SpaceNavigation,
@@ -19,12 +19,11 @@ import {
 } from '@/components/Space/SpaceNavigation';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { parseSpaceRoute, type SpaceView } from '@/utils/spaceRoute';
 
 import { AppMenu } from './AppMenu.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
 import { Button } from '../../Common/Button';
-
-import type { SpaceView } from '@/utils/spaceRoute';
 
 interface CanvasHeaderProps {
   children?: React.ReactNode;
@@ -67,12 +66,17 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
   onSwitchSpaceView,
 }) => {
   const { t } = useTranslation();
-  const { canvasId: routeCanvasId } = useParams<{ canvasId: string }>();
+  const location = useLocation();
+  const routeCanvasId = parseSpaceRoute(location.pathname)?.canvasId ?? '';
   const storeCanvasId = useCanvasStore((s) => s.canvasId);
   const workspaceName = useWorkspaceStore((s) => s.workspaceName);
   const headerRef = useRef<HTMLElement>(null);
   const widthBoundaryRef = useRef<HTMLSpanElement>(null);
-  const hasBoundSpace = Boolean(routeCanvasId && storeCanvasId === routeCanvasId);
+  const hasBoundSpace = Boolean(
+    routeCanvasId
+      ? storeCanvasId === routeCanvasId
+      : Boolean(storeCanvasId && spaceView !== 'studio'),
+  );
   const nextSpaceView: SpaceView | undefined =
     spaceView === 'studio'
       ? 'canvas'

@@ -117,7 +117,9 @@ function usePreviewTabPresentation(
     target.canvasId ? s.documents[target.canvasId]?.title : undefined,
   );
   const primarySpaceTitle = useCanvasStore((s) =>
-    target.canvasId && s.canvasId === target.canvasId ? s.canvasTitle : undefined,
+    target.canvasId && s.canvasId === target.canvasId
+      ? s.canvasTitle
+      : undefined,
   );
   const node = useSpaceNode(
     target.kind === 'node' ? target.canvasId : null,

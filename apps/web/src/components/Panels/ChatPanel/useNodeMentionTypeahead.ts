@@ -95,7 +95,10 @@ export function useNodeMentionTypeahead({
 
   useEffect(() => {
     if (!open || !canvasId || activeCanvasId === canvasId) return;
-    if (!activeCanvasId && !useSpaceDocumentStore.getState().documents[canvasId]) {
+    if (
+      !activeCanvasId &&
+      !useSpaceDocumentStore.getState().documents[canvasId]
+    ) {
       return;
     }
     void ensureSpaceLoaded(canvasId);
@@ -108,13 +111,19 @@ export function useNodeMentionTypeahead({
   );
   const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
   const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
-  const hiddenCanvasIds = useHiddenSpacesStore((state) => state.hiddenCanvasIds);
+  const hiddenCanvasIds = useHiddenSpacesStore(
+    (state) => state.hiddenCanvasIds,
+  );
 
   const otherSpaceIds = useMemo(() => {
     if (!open || !canvasId) return [];
     const hiddenSet = new Set(hiddenCanvasIds);
     const candidateIds = new Set<string>();
-    if (activeCanvasId && activeCanvasId !== canvasId && !hiddenSet.has(activeCanvasId)) {
+    if (
+      activeCanvasId &&
+      activeCanvasId !== canvasId &&
+      !hiddenSet.has(activeCanvasId)
+    ) {
       candidateIds.add(activeCanvasId);
     }
     for (const id of Object.keys(pooledDocuments ?? {})) {
@@ -216,7 +225,8 @@ export function useNodeMentionTypeahead({
         : localMatches,
     [localMatches, otherSpaceMatches, otherSpacesExpanded],
   );
-  const hasOtherSpaces = otherSpaceIds.length > 0 || otherSpaceMatches.length > 0;
+  const hasOtherSpaces =
+    otherSpaceIds.length > 0 || otherSpaceMatches.length > 0;
   const activeIndex = Math.min(
     highlight.queryKey === queryKey ? highlight.index : 0,
     Math.max(0, matches.length - 1),

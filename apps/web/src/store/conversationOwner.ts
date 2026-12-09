@@ -138,9 +138,9 @@ export async function validateConversationView(
   const pooledDoc = useSpaceDocumentStore.getState().documents[owner.canvasId];
   const hasLivePooledCanvas = Boolean(
     active.canvasId !== owner.canvasId &&
-      pooledDoc &&
-      !pooledDoc.isLoading &&
-      !pooledDoc.notFound,
+    pooledDoc &&
+    !pooledDoc.isLoading &&
+    !pooledDoc.notFound,
   );
   if (
     observed?.error ||
@@ -158,7 +158,9 @@ export async function validateConversationView(
     return;
   }
   const targetNodes =
-    active.canvasId === owner.canvasId ? active.nodes : (pooledDoc?.nodes ?? []);
+    active.canvasId === owner.canvasId
+      ? active.nodes
+      : (pooledDoc?.nodes ?? []);
   const node = targetNodes.find((candidate) => candidate.id === owner.nodeId);
   // The server validates the owner again at admission, including offscreen Spaces.
   const hasLiveOwnerCanvas =
@@ -199,9 +201,7 @@ export function resolveConversationOwnerSource(
     useRemoteConversationOwnerStore.getState().entries[
       conversationOwnerKey(owner.canvasId, owner.nodeId, owner.threadId)
     ];
-  return entry?.owner?.nodeId === owner.nodeId
-    ? entry.owner.source
-    : undefined;
+  return entry?.owner?.nodeId === owner.nodeId ? entry.owner.source : undefined;
 }
 
 export function useConversationOwnerSource(view: AgentConversationView | null) {

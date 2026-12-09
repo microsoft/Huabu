@@ -208,7 +208,8 @@ export function openPreviewNode(
     userInitiated?: boolean;
   },
 ): string {
-  const targetCanvasId = options?.canvasId || useCanvasStore.getState().canvasId;
+  const targetCanvasId =
+    options?.canvasId || useCanvasStore.getState().canvasId;
   if (!targetCanvasId) return '';
   if (targetCanvasId !== useCanvasStore.getState().canvasId) {
     void ensureSpaceLoaded(targetCanvasId);
@@ -256,8 +257,7 @@ export function openPreviewNode(
 
 /** Keep the PDF visible while reusing its owned notes view. */
 export function openPdfNotes(pdfId: string, targetCanvasId?: string): string {
-  const resolvedCanvasId =
-    targetCanvasId || useCanvasStore.getState().canvasId;
+  const resolvedCanvasId = targetCanvasId || useCanvasStore.getState().canvasId;
   const space = getSpaceSnapshot(resolvedCanvasId);
   const pdf = space.nodes.find(
     (node) => node.id === pdfId && node.type === 'pdf',

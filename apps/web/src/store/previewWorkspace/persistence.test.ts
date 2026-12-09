@@ -487,7 +487,9 @@ describe('canvas index', () => {
     writeWorkspace('space-a', sampleWorkspace());
 
     const restoredStudio = readStudioWorkspace('ws-1');
-    expect(Object.values(restoredStudio?.tabs ?? {}).map((t) => t.target)).toEqual([
+    expect(
+      Object.values(restoredStudio?.tabs ?? {}).map((t) => t.target),
+    ).toEqual([
       { kind: 'node', canvasId: 'space-a', nodeId: 'note-1' },
       { kind: 'node', canvasId: 'space-b', nodeId: 'note-2' },
     ]);

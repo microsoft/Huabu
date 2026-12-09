@@ -419,7 +419,14 @@ export default function CanvasPage() {
     } else if (canvasId !== storeCanvasId) {
       void switchCanvas(canvasId);
     }
-  }, [canvasId, isStudioRoute, storeCanvasId, loadCanvas, switchCanvas, navigate]);
+  }, [
+    canvasId,
+    isStudioRoute,
+    storeCanvasId,
+    loadCanvas,
+    switchCanvas,
+    navigate,
+  ]);
 
   useEffect(() => {
     if (!canvasId && !isStudioRoute) return;

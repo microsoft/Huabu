@@ -55,7 +55,7 @@ function AttachmentSource({
         <img
           src={resolveArtifactUrl(
             attachment.url,
-            (attachment.originCanvasId ?? canvasId) ?? undefined,
+            attachment.originCanvasId ?? canvasId ?? undefined,
           )}
           alt={attachment.label ?? t('chat.attachedImageAlt')}
           className="h-4 w-4 shrink-0 rounded object-contain"
@@ -216,7 +216,9 @@ export const ChatContextSources = memo(function ChatContextSources({
   const adjacentNode = useMemo(() => {
     if (!adjacentNodeSourceId || !effectiveAdjacentCanvasId) return undefined;
     if (adjacentSpaceNodes.length > 0) {
-      return adjacentSpaceNodes.find((node) => node.id === adjacentNodeSourceId);
+      return adjacentSpaceNodes.find(
+        (node) => node.id === adjacentNodeSourceId,
+      );
     }
     return effectiveAdjacentCanvasId === activeCanvasId
       ? nodes.find((node) => node.id === adjacentNodeSourceId)
@@ -230,8 +232,8 @@ export const ChatContextSources = memo(function ChatContextSources({
   ]);
   const isCrossSpaceAdjacent = Boolean(
     effectiveAdjacentCanvasId &&
-      canvasId &&
-      effectiveAdjacentCanvasId !== canvasId,
+    canvasId &&
+    effectiveAdjacentCanvasId !== canvasId,
   );
   const baseAdjacentLabel =
     typeof adjacentNode?.data.label === 'string' && adjacentNode.data.label

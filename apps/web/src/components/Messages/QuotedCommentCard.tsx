@@ -122,7 +122,8 @@ function QuoteSourceButton({
         : 'Note';
   const showSpaceBadge =
     Boolean(spaceTitle?.trim()) &&
-    (isStudio || (Boolean(activeCanvasId) && source.canvasId !== activeCanvasId));
+    (isStudio ||
+      (Boolean(activeCanvasId) && source.canvasId !== activeCanvasId));
 
   return (
     <Button

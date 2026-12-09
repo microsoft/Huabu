@@ -52,7 +52,7 @@ export function PreviewCommentEditor({
     );
   const isCrossSpaceSelected = Boolean(
     target.destination?.canvasId &&
-      target.destination.canvasId !== capture.source.canvasId,
+    target.destination.canvasId !== capture.source.canvasId,
   );
   const selected = !isCrossSpaceSelected
     ? target.candidates.find(

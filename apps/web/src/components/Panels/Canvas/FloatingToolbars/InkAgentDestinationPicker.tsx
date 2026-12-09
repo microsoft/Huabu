@@ -50,8 +50,7 @@ export interface InkAgentConversationOption {
   disabledReason?: InkAgentDestinationIssue;
 }
 
-export interface InkAgentOtherSpaceConversationOption
-  extends InkAgentConversationOption {
+export interface InkAgentOtherSpaceConversationOption extends InkAgentConversationOption {
   canvasId: string;
   spaceTitle: string;
 }
@@ -143,8 +142,7 @@ export function InkAgentDestinationPicker({
   const label = continuing
     ? selectedOther
       ? `${selectedOther.title} · ${selectedOther.spaceTitle}`
-      : (selected?.title ??
-        t('toolbar.inkAgentPicker.unavailableConversation'))
+      : (selected?.title ?? t('toolbar.inkAgentPicker.unavailableConversation'))
     : unresolved
       ? t(
           loading
@@ -373,7 +371,8 @@ export function InkAgentDestinationPicker({
                   </span>
                 </Button>
                 {otherSpacesExpanded &&
-                  (otherSpacesLoading && otherSpaceConversations.length === 0 ? (
+                  (otherSpacesLoading &&
+                  otherSpaceConversations.length === 0 ? (
                     <p
                       role="status"
                       className="text-fg-muted px-3 py-2 text-xs"

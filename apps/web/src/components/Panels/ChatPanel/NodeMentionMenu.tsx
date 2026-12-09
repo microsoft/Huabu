@@ -83,8 +83,12 @@ export function NodeMentionMenu({
           style={{ height: mention.matches.length * ROW_HEIGHT }}
         >
           {indices.map((index) => {
-            const { node, label, canvasId: itemCanvasId, spaceTitle } =
-              mention.matches[index];
+            const {
+              node,
+              label,
+              canvasId: itemCanvasId,
+              spaceTitle,
+            } = mention.matches[index];
             const isOtherSpace = index >= mention.localMatchCount;
             const Icon = getNodeIcon(node.type, node.data);
             const typeKey =

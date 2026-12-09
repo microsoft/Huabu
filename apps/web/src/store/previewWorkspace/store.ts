@@ -104,10 +104,7 @@ function isNodeMovePending(canvasId: string, nodeId: string): boolean {
 function collapseIfWorkspaceEmptied(
   previousWorkspace: CanvasPreviewWorkspace,
   nextWorkspace: CanvasPreviewWorkspace,
-  state: Pick<
-    PreviewWorkspaceState,
-    'mode' | 'canvasId' | 'studioWorkspaceId'
-  >,
+  state: Pick<PreviewWorkspaceState, 'mode' | 'canvasId' | 'studioWorkspaceId'>,
   flush: () => void,
 ): void {
   if (
@@ -129,7 +126,11 @@ function collapseIfWorkspaceEmptied(
   }
   const wasCollapsed = panel.isRightCollapsed;
   panel.setRightCollapsed(true);
-  if (wasCollapsed && state.canvasId && readWorkspace(state.canvasId) !== null) {
+  if (
+    wasCollapsed &&
+    state.canvasId &&
+    readWorkspace(state.canvasId) !== null
+  ) {
     flush();
   }
 }
@@ -252,10 +253,7 @@ export type PreviewWorkspaceState = {
   ) => void;
   consumeChatOpenRequest: (tabId: string, nonce: number) => void;
   /** Drops tabs whose node no longer exists and repairs dangling ids. */
-  validate: (
-    liveNodeIds: ReadonlySet<string>,
-    targetCanvasId?: string,
-  ) => void;
+  validate: (liveNodeIds: ReadonlySet<string>, targetCanvasId?: string) => void;
   /**
    * Marks source-Space nodes as part of an in-flight cross-Space move so an
    * early `DELETE_NODES` SSE event closes Question tabs instead of converting
@@ -345,10 +343,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
         current.mode === 'studio' &&
         current.studioWorkspaceId === normalizedWorkspaceId
       ) {
-        if (
-          routeCanvasId !== undefined &&
-          current.canvasId !== routeCanvasId
-        ) {
+        if (routeCanvasId !== undefined && current.canvasId !== routeCanvasId) {
           set({ canvasId: routeCanvasId });
         }
         return;

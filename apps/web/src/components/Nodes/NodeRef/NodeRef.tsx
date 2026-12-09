@@ -83,9 +83,9 @@ export function NodeRef({
     previewCanvasId;
   const isCrossSpaceInCanvas = Boolean(
     !isStudio &&
-      ownerCanvasId &&
-      primaryCanvasId &&
-      ownerCanvasId !== primaryCanvasId,
+    ownerCanvasId &&
+    primaryCanvasId &&
+    ownerCanvasId !== primaryCanvasId,
   );
   const spaceNodes = useSpaceNodes(
     isStudio || isCrossSpaceInCanvas ? ownerCanvasId : null,

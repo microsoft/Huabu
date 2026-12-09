@@ -50,6 +50,7 @@ import useCanvasStore, {
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
 import { MD_BACKED_NODE_TYPES } from './canvasStore/save/nodeContentFields';
+import { NODE_CONTENT_KEYS } from './canvasStore/save/nodeContentFields';
 import {
   createNodeContentQueue,
   type NodeContentQueue,
@@ -60,7 +61,6 @@ import {
   commandsForServer,
   withClientIds,
 } from './canvasStore/sync/serverCommands';
-import { NODE_CONTENT_KEYS } from './canvasStore/save/nodeContentFields';
 import { subscribeCanvasSync } from './canvasSyncSubscription';
 import { invalidateConversationTitle } from './conversationTitleStore';
 import { hasDirtyDataPreviewSessions } from './dataPreviewDraftStore';
@@ -287,15 +287,24 @@ async function catchUpPooledContent(canvasId: string): Promise<void> {
     ) {
       const slice = nodeIds.slice(start, start + CONTENT_FETCH_CONCURRENCY);
       await Promise.all(
-        slice.map((nodeId) => runtime.queue.adoptRemoteContent(canvasId, nodeId)),
+        slice.map((nodeId) =>
+          runtime.queue.adoptRemoteContent(canvasId, nodeId),
+        ),
       );
     }
     const after = useSpaceDocumentStore.getState().documents[canvasId];
     if (after && !after.isLoading && after.contentPosition === since) {
-      setPooledDocument(canvasId, { ...after, contentPosition: answer.position });
+      setPooledDocument(canvasId, {
+        ...after,
+        contentPosition: answer.position,
+      });
     }
   } catch (error) {
-    console.warn('[spaceDocumentStore] content catch-up failed', canvasId, error);
+    console.warn(
+      '[spaceDocumentStore] content catch-up failed',
+      canvasId,
+      error,
+    );
   }
 }
 
@@ -332,7 +341,11 @@ function connectPooledSync(canvasId: string): void {
       if (conversationTitleThreadId) {
         invalidateConversationTitle(canvasId, conversationTitleThreadId);
       }
-      if (!nodeIds?.length || originPageId === CANVAS_PAGE_ID || doc.isLoading) {
+      if (
+        !nodeIds?.length ||
+        originPageId === CANVAS_PAGE_ID ||
+        doc.isLoading
+      ) {
         return;
       }
       void Promise.all(
@@ -415,17 +428,13 @@ function connectPooledSync(canvasId: string): void {
         edges: applied.edges as Edge[],
         version: toVersion,
       });
-      if (event.data.nodeContentRevisions) {
+      const revisions = event.data.nodeContentRevisions;
+      if (revisions) {
         const cleanUpdated = orderedNodes.filter(
-          (n) =>
-            Object.hasOwn(event.data.nodeContentRevisions!, n.id) &&
-            !unsavedIds.has(n.id),
+          (n) => Object.hasOwn(revisions, n.id) && !unsavedIds.has(n.id),
         );
         if (cleanUpdated.length > 0) {
-          runtime.queue.setBaselines(
-            cleanUpdated,
-            event.data.nodeContentRevisions,
-          );
+          runtime.queue.setBaselines(cleanUpdated, revisions);
         }
       }
       usePreviewWorkspaceStore
@@ -467,7 +476,11 @@ export async function ensureSpaceLoaded(
   if (!existing) {
     setPooledDocument(canvasId, defaultPooledDocument(canvasId));
   } else if (!options?.force) {
-    setPooledDocument(canvasId, { ...existing, isLoading: true, notFound: false });
+    setPooledDocument(canvasId, {
+      ...existing,
+      isLoading: true,
+      notFound: false,
+    });
   }
 
   let promise: Promise<void> | null = null;
@@ -500,15 +513,14 @@ export async function ensureSpaceLoaded(
       const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
       if (unsavedIds.size > 0) {
         const previousById = new Map(
-          (useSpaceDocumentStore.getState().documents[canvasId]?.nodes ?? []).map(
-            (n) => [n.id, n],
-          ),
+          (
+            useSpaceDocumentStore.getState().documents[canvasId]?.nodes ?? []
+          ).map((n) => [n.id, n]),
         );
-        loadedNodes = loadedNodes.map((n) =>
-          unsavedIds.has(n.id) && previousById.has(n.id)
-            ? previousById.get(n.id)!
-            : n,
-        );
+        loadedNodes = loadedNodes.map((n) => {
+          if (!unsavedIds.has(n.id)) return n;
+          return previousById.get(n.id) ?? n;
+        });
       }
 
       const title = response.title || 'Untitled';
@@ -542,7 +554,11 @@ export async function ensureSpaceLoaded(
 
       connectPooledSync(canvasId);
     } catch (error) {
-      console.error('[spaceDocumentStore] Failed to load Space:', canvasId, error);
+      console.error(
+        '[spaceDocumentStore] Failed to load Space:',
+        canvasId,
+        error,
+      );
       setPooledDocument(canvasId, (prev) => ({
         ...(prev ?? defaultPooledDocument(canvasId)),
         isLoading: false,
@@ -566,12 +582,14 @@ function useIsPrimarySpace(canvasId: string | null | undefined): boolean {
   );
   return Boolean(
     canvasId &&
-      (canvasId === activeCanvasId ||
-        (!activeCanvasId && !isStudio && !hasPooled)),
+    (canvasId === activeCanvasId ||
+      (!activeCanvasId && !isStudio && !hasPooled)),
   );
 }
 
-export function useEnsureSpaceLoaded(canvasId: string | null | undefined): void {
+export function useEnsureSpaceLoaded(
+  canvasId: string | null | undefined,
+): void {
   const isPrimary = useIsPrimarySpace(canvasId);
   useEffect(() => {
     if (!canvasId || isPrimary) return;
@@ -631,9 +649,7 @@ export function useSpaceEdges(
   return isPrimary ? primaryEdges : pooledEdges;
 }
 
-export function useSpaceCanWrite(
-  canvasId: string | null | undefined,
-): boolean {
+export function useSpaceCanWrite(canvasId: string | null | undefined): boolean {
   const isPrimary = useIsPrimarySpace(canvasId);
   useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
 
@@ -666,9 +682,7 @@ export function useSpaceIsLoading(
     isPrimary ? s.isLoading : false,
   );
   const pooledLoading = useSpaceDocumentStore((s) =>
-    !isPrimary && canvasId
-      ? (s.documents[canvasId]?.isLoading ?? true)
-      : false,
+    !isPrimary && canvasId ? (s.documents[canvasId]?.isLoading ?? true) : false,
   );
   if (!canvasId) return false;
   return isPrimary ? primaryLoading : pooledLoading;
@@ -747,7 +761,8 @@ function submitPooledCommands(
   const forServer = commandsForServer(
     commands,
     NODE_CONTENT_KEYS,
-    (nodeId) => doc.nodes.find((node) => node.id === nodeId)?.type === 'question',
+    (nodeId) =>
+      doc.nodes.find((node) => node.id === nodeId)?.type === 'question',
   );
   const prevIds = new Set(doc.nodes.map((n) => n.id));
   const { writeResult, commandResults, pendingEffects } = executeCanvasEdits(
@@ -1090,7 +1105,11 @@ export async function commitSpaceNodeProperties(
       }
       return true;
     } catch (error) {
-      console.error('[spaceDocumentStore] Property edit failed:', nodeId, error);
+      console.error(
+        '[spaceDocumentStore] Property edit failed:',
+        nodeId,
+        error,
+      );
       const retryable =
         submitted &&
         !(error instanceof CanvasConflictError) &&
@@ -1298,7 +1317,8 @@ export function setSpaceNodesEdgesRaw(
   if (
     primary &&
     (primary.canvasId === canvasId ||
-      (!primary.canvasId && !useSpaceDocumentStore.getState().documents[canvasId]))
+      (!primary.canvasId &&
+        !useSpaceDocumentStore.getState().documents[canvasId]))
   ) {
     primary._setStateRaw?.(next);
     return;
@@ -1306,7 +1326,11 @@ export function setSpaceNodesEdgesRaw(
   setPooledDocument(canvasId, (prev) =>
     prev
       ? { ...prev, nodes: next.nodes, edges: next.edges }
-      : { ...defaultPooledDocument(canvasId), nodes: next.nodes, edges: next.edges },
+      : {
+          ...defaultPooledDocument(canvasId),
+          nodes: next.nodes,
+          edges: next.edges,
+        },
   );
 }
 
@@ -1318,7 +1342,8 @@ export function getSpaceAgentChatContext(
   if (
     primary &&
     (primary.canvasId === canvasId ||
-      (!primary.canvasId && !useSpaceDocumentStore.getState().documents[canvasId]))
+      (!primary.canvasId &&
+        !useSpaceDocumentStore.getState().documents[canvasId]))
   ) {
     return primary.getAgentChatContext(selection);
   }
