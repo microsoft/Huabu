@@ -49,9 +49,11 @@ import {
   type PreviewTarget,
 } from './model';
 import {
+  readStudioWorkspace,
   readWorkspace,
   seedWorkspaceFromLegacyChat,
   readWorkspaceCollapsed,
+  writeStudioWorkspace,
   writeWorkspace,
 } from './persistence';
 import { previewTargetKey } from './scrollMemory';
@@ -102,7 +104,10 @@ function isNodeMovePending(canvasId: string, nodeId: string): boolean {
 function collapseIfWorkspaceEmptied(
   previousWorkspace: CanvasPreviewWorkspace,
   nextWorkspace: CanvasPreviewWorkspace,
-  canvasId: string,
+  state: Pick<
+    PreviewWorkspaceState,
+    'mode' | 'canvasId' | 'studioWorkspaceId'
+  >,
   flush: () => void,
 ): void {
   if (
@@ -112,15 +117,19 @@ function collapseIfWorkspaceEmptied(
     return;
   }
   const panel = usePanelStore.getState();
-  if (panel.isStudio) {
-    if (canvasId && readWorkspace(canvasId) !== null) {
+  if (state.mode === 'studio' || panel.isStudio) {
+    if (
+      state.mode === 'studio'
+        ? readStudioWorkspace(state.studioWorkspaceId || 'default') !== null
+        : state.canvasId && readWorkspace(state.canvasId) !== null
+    ) {
       flush();
     }
     return;
   }
   const wasCollapsed = panel.isRightCollapsed;
   panel.setRightCollapsed(true);
-  if (wasCollapsed && canvasId && readWorkspace(canvasId) !== null) {
+  if (wasCollapsed && state.canvasId && readWorkspace(state.canvasId) !== null) {
     flush();
   }
 }
@@ -165,7 +174,11 @@ function commitWorkspace(
 }
 
 export type PreviewWorkspaceState = {
-  /** Canvas whose layout is currently in memory; `''` before the first load. */
+  /** Storage scope currently mounted (`canvas` per-Space vs `studio` Workspace-wide). */
+  mode: 'canvas' | 'studio';
+  /** Active Workspace identifier while `mode === 'studio'`. */
+  studioWorkspaceId: string;
+  /** Canvas whose layout is currently in memory (or route Space hint in Studio); `''` before the first load. */
   canvasId: string;
   workspace: CanvasPreviewWorkspace;
   /** Explicit interaction in this Canvas visit; never persisted with the layout. */
@@ -195,7 +208,12 @@ export type PreviewWorkspaceState = {
    * predates the workspace does not present an empty right side.
    */
   loadForCanvas: (canvasId: string, legacy?: LegacyChatSeed) => void;
-  /** Writes the in-memory layout for the loaded Canvas. */
+  /**
+   * Loads the Workspace-wide Studio workbench layout, flushing any outgoing
+   * per-Canvas or Studio layout first.
+   */
+  loadForStudio: (workspaceId: string, routeCanvasId?: string) => void;
+  /** Writes the in-memory layout for the active scope. */
   flush: () => void;
 
   openPreviewTarget: (
@@ -234,7 +252,10 @@ export type PreviewWorkspaceState = {
   ) => void;
   consumeChatOpenRequest: (tabId: string, nonce: number) => void;
   /** Drops tabs whose node no longer exists and repairs dangling ids. */
-  validate: (liveNodeIds: ReadonlySet<string>) => void;
+  validate: (
+    liveNodeIds: ReadonlySet<string>,
+    targetCanvasId?: string,
+  ) => void;
   /**
    * Marks source-Space nodes as part of an in-flight cross-Space move so an
    * early `DELETE_NODES` SSE event closes Question tabs instead of converting
@@ -258,6 +279,8 @@ export type PreviewWorkspaceState = {
 
 export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
   (set, get) => ({
+    mode: 'canvas',
+    studioWorkspaceId: '',
     canvasId: '',
     workspace: createEmptyWorkspace(),
     readIntentByTab: {},
@@ -276,8 +299,17 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
 
     loadForCanvas: (canvasId, legacy) => {
       const current = get();
-      if (current.canvasId === canvasId) return;
-      if (current.canvasId) current.flush();
+      const panel = usePanelStore.getState();
+      // While Studio is mounted, loading a Space only hydrates the sidebar's
+      // route Space context and must not replace Studio's Workspace-level tabs.
+      if (current.mode === 'studio' && panel.isStudio) {
+        if (current.canvasId !== canvasId) {
+          set({ canvasId });
+        }
+        return;
+      }
+      if (current.mode === 'canvas' && current.canvasId === canvasId) return;
+      if (current.mode === 'studio' || current.canvasId) current.flush();
 
       const workspace =
         readWorkspace(canvasId) ??
@@ -285,6 +317,8 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
         createEmptyWorkspace();
 
       set({
+        mode: 'canvas',
+        studioWorkspaceId: '',
         canvasId,
         workspace,
         readIntentByTab: {},
@@ -295,7 +329,6 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       // Open or closed belongs to the Canvas, like its tabs. One that never
       // recorded a choice starts closed when it has nothing to show (every
       // new Canvas) and otherwise keeps the panel as the user has it.
-      const panel = usePanelStore.getState();
       if (!panel.isStudio) {
         panel.setRightCollapsed(
           readWorkspaceCollapsed(canvasId) ??
@@ -305,8 +338,48 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       }
     },
 
+    loadForStudio: (workspaceId, routeCanvasId) => {
+      const normalizedWorkspaceId = workspaceId || 'default';
+      const current = get();
+      if (
+        current.mode === 'studio' &&
+        current.studioWorkspaceId === normalizedWorkspaceId
+      ) {
+        if (
+          routeCanvasId !== undefined &&
+          current.canvasId !== routeCanvasId
+        ) {
+          set({ canvasId: routeCanvasId });
+        }
+        return;
+      }
+      if (current.mode === 'studio' || current.canvasId) {
+        current.flush();
+      }
+
+      const workspace =
+        readStudioWorkspace(normalizedWorkspaceId) ??
+        (routeCanvasId ? readWorkspace(routeCanvasId) : null) ??
+        createEmptyWorkspace();
+
+      set({
+        mode: 'studio',
+        studioWorkspaceId: normalizedWorkspaceId,
+        canvasId: routeCanvasId ?? current.canvasId,
+        workspace,
+        readIntentByTab: {},
+        nodeFocusRequest: null,
+        chatOpenRequest: null,
+      });
+      usePreviewSearchStore.getState().setPreferredSurface('preview');
+    },
+
     flush: () => {
-      const { canvasId, workspace } = get();
+      const { mode, studioWorkspaceId, canvasId, workspace } = get();
+      if (mode === 'studio') {
+        writeStudioWorkspace(studioWorkspaceId || 'default', workspace);
+        return;
+      }
       if (canvasId)
         writeWorkspace(
           canvasId,
@@ -415,28 +488,39 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
           : {},
       ),
 
-    validate: (liveNodeIds) => {
+    validate: (liveNodeIds, targetCanvasId) => {
       const state = get();
-      const { canvasId } = state;
+      const validatedCanvasId = targetCanvasId ?? state.canvasId;
       let { workspace } = state;
-      if (!canvasId) return;
+      if (!validatedCanvasId) return;
       for (const tab of Object.values(workspace.tabs)) {
-        if (tab.target.kind !== 'node' || liveNodeIds.has(tab.target.nodeId))
+        if (
+          tab.target.kind !== 'node' ||
+          tab.target.canvasId !== validatedCanvasId ||
+          liveNodeIds.has(tab.target.nodeId)
+        )
           continue;
-        if (isNodeMovePending(canvasId, tab.target.nodeId)) continue;
-        const owner = findObservedConversation(canvasId, tab.target.nodeId);
+        if (isNodeMovePending(validatedCanvasId, tab.target.nodeId)) continue;
+        const owner = findObservedConversation(
+          validatedCanvasId,
+          tab.target.nodeId,
+        );
         if (owner)
           workspace = replaceTabTarget(workspace, tab.id, {
             kind: 'conversation',
             ...owner,
           });
       }
-      const validated = validateWorkspace(workspace, canvasId, liveNodeIds);
+      const validated = validateWorkspace(
+        workspace,
+        validatedCanvasId,
+        liveNodeIds,
+      );
       set(commitWorkspace(state, validated));
       collapseIfWorkspaceEmptied(
         state.workspace,
         validated,
-        canvasId,
+        get(),
         get().flush,
       );
     },
@@ -449,17 +533,13 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
       if (!canvasId || movedSet.size === 0) return;
 
       const state = get();
-      if (state.canvasId === canvasId) {
+      if (state.mode === 'studio' || state.canvasId === canvasId) {
         const next = closeMovedNodeTabs(state.workspace, canvasId, movedSet);
-        if (next === state.workspace) return;
-        set(commitWorkspace(state, next, beforeTabRemoved));
-        collapseIfWorkspaceEmptied(
-          state.workspace,
-          next,
-          canvasId,
-          get().flush,
-        );
-        return;
+        if (next !== state.workspace) {
+          set(commitWorkspace(state, next, beforeTabRemoved));
+          collapseIfWorkspaceEmptied(state.workspace, next, get(), get().flush);
+        }
+        if (state.mode === 'canvas') return;
       }
 
       const persisted = readWorkspace(canvasId);
@@ -515,12 +595,14 @@ export function selectGroupOfTab(
 export function selectIsNodeOpen(
   state: PreviewWorkspaceState,
   nodeId: string,
+  canvasId?: string,
 ): boolean {
-  if (!state.canvasId) return false;
+  const targetCanvasId = canvasId ?? state.canvasId;
+  if (!targetCanvasId) return false;
   return (
     findTabByTarget(state.workspace, {
       kind: 'node',
-      canvasId: state.canvasId,
+      canvasId: targetCanvasId,
       nodeId,
     }) !== null
   );

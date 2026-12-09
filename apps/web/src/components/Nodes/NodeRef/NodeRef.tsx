@@ -6,11 +6,16 @@ import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/Common/Button';
 import { Tooltip } from '@/components/Common/Tooltip';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { useSpaceShortcutTarget } from '@/components/Nodes/spacePreview/useSpaceShortcutTarget';
 import { NODE_ICON } from '@/config/nodeIcons';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { ensureSpaceLoaded, useSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
@@ -61,10 +66,21 @@ export function NodeRef({
   strokeCount,
 }: NodeRefProps) {
   const { t } = useTranslation();
-  const nodes = useCanvasStore((s) => s.nodes);
+  const primaryNodes = useCanvasStore((s) => s.nodes);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
   const rfInstance = useCanvasStore((s) => s.rfInstance);
+  const isStudio = usePanelStore((s) => s.isStudio);
   const session = useOptionalChatSession();
+  const previewCanvasId = usePreviewCanvasId();
+  const ownerCanvasId = session?.ownerCanvasId || previewCanvasId;
+  const isRemoteInCanvas = Boolean(
+    !isStudio && session && session.ownerCanvasId !== session.canvasId,
+  );
+  const spaceNodes = useSpaceNodes(isStudio ? ownerCanvasId : null);
+  const nodes =
+    isStudio && ownerCanvasId && spaceNodes.length > 0
+      ? spaceNodes
+      : primaryNodes;
 
   // Resolve the effective node ID: explicit prop or attachment's originNodeId
   const resolvedNodeId = nodeId ?? attachment?.originNodeId;
@@ -108,7 +124,7 @@ export function NodeRef({
     : ((nodeData?.type ?? node?.type) as string) || 'note';
   const Icon = NODE_ICON[nodeType as CanvasNodeType] ?? NODE_ICON.note;
 
-  if (session && session.ownerCanvasId !== session.canvasId && resolvedNodeId) {
+  if (isRemoteInCanvas && session && resolvedNodeId) {
     return (
       <RemoteNodeRef
         canvasId={session.ownerCanvasId}
@@ -125,6 +141,27 @@ export function NodeRef({
   }
 
   const focusNode = (id: string) => {
+    if (isStudio && ownerCanvasId) {
+      if (node) {
+        openNodePreview(
+          {
+            id: node.id,
+            type: node.type,
+            data: (node.data ?? {}) as Record<string, unknown>,
+          },
+          ownerCanvasId,
+        );
+      } else {
+        void ensureSpaceLoaded(ownerCanvasId).then(() => {
+          openPreviewNode(id, {
+            canvasId: ownerCanvasId,
+            transient: false,
+            userInitiated: true,
+          });
+        });
+      }
+      return;
+    }
     selectNodes([id]);
     const { canvasWrapper } = useCanvasStore.getState();
     if (rfInstance && canvasWrapper) {

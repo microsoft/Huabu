@@ -22,6 +22,10 @@ import { toast } from '@/components/Common/Toast';
 import { TextSelectionToolbar } from '@/components/Messages/TextSelectionToolbar';
 import { FloatingDragHandle } from '@/components/Nodes/FloatingDragHandle';
 import { containNoteWheel } from '@/components/Nodes/note/noteScroll';
+import {
+  usePreviewCanvasId,
+  usePreviewCanWrite,
+} from '@/components/Nodes/PreviewSpaceContext';
 import { computeHighlightUpdate } from '@/handler/pdfHighlight/highlight';
 import { handleCanvasNavigationKey } from '@/hooks/shortcuts/handleCanvasNavigationKey';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
@@ -29,7 +33,7 @@ import {
   loadDefaultAgentBinding,
   toastConversationStartError,
 } from '@/store/acpProfilesStore';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import useCanvasStore from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
 import { usePanelStore } from '@/store/panelStore';
@@ -46,6 +50,7 @@ import {
   rememberPdfViewerMode,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { addSpaceNode, getSpaceSnapshot } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { setDragPayload } from '@/utils/io/dragDrop';
 import { pageLifecycle } from '@/utils/pageLifecycle';
@@ -210,8 +215,8 @@ export function PdfPreviewCore({
   onSetCover,
 }: PdfPreviewCoreProps) {
   const { t } = useTranslation();
-  const canvasId = useCanvasStore((s) => s.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const canvasId = usePreviewCanvasId();
+  const canWrite = usePreviewCanWrite();
   const canCapture = !embedded && canWrite && hasSource && !externalFailed;
 
   const canUseBrowserViewer =
@@ -697,14 +702,11 @@ export function PdfPreviewCore({
             const file = new File([capturedBlob], 'pdf-capture.png', {
               type: 'image/png',
             });
-            const activeCanvasState = useCanvasStore.getState();
-            if (
-              !activeCanvasState.canvasId ||
-              !selectCanWriteCanvas(activeCanvasState)
-            ) {
+            const spaceSnapshot = getSpaceSnapshot(canvasId);
+            if (!canvasId || !spaceSnapshot.canWrite) {
               throw new Error('Cannot upload capture in a read-only Space');
             }
-            const url = await uploadImage(file, activeCanvasState.canvasId);
+            const url = await uploadImage(file, canvasId);
 
             setPendingCapture((prev) => {
               if (!prev) return prev;
@@ -730,7 +732,7 @@ export function PdfPreviewCore({
 
       void doCapture();
     },
-    [],
+    [canvasId],
   );
 
   const handleSendToChat = useCallback(
@@ -738,12 +740,15 @@ export function PdfPreviewCore({
       if (!previewTarget || !canvasId) return;
 
       const chat = useChatStore.getState();
-      const canvas = useCanvasStore.getState();
+      const space = getSpaceSnapshot(canvasId);
+      const pendingForks =
+        typeof useCanvasStore.getState === 'function'
+          ? (useCanvasStore.getState().pendingForkThreadIds ?? {})
+          : {};
       const preview = usePreviewWorkspaceStore.getState();
       const workspaceId = useWorkspaceStore.getState().workspaceId;
       const isCurrent = () =>
         useWorkspaceStore.getState().workspaceId === workspaceId &&
-        useCanvasStore.getState().canvasId === canvasId &&
         usePreviewWorkspaceStore.getState().workspace === preview.workspace;
       if (!isCurrent()) return;
 
@@ -751,14 +756,14 @@ export function PdfPreviewCore({
         preview.workspace,
         previewTarget,
         (candidateNodeId) => {
-          if (canvas.isLoading) return undefined;
-          const node = canvas.nodes.find(
+          if (space.isLoading) return undefined;
+          const node = space.nodes.find(
             (candidate) => candidate.id === candidateNodeId,
           );
           if (!node) return undefined;
           const threadId = conversationViewForNode(node, canvasId)
             ?.conversationOwner.threadId;
-          return threadId && !canvas.pendingForkThreadIds[threadId]
+          return threadId && !pendingForks[threadId]
             ? threadId
             : undefined;
         },
@@ -874,9 +879,8 @@ export function PdfPreviewCore({
       dismissSelection();
       return;
     }
-    const state = useCanvasStore.getState();
-    if (!selectCanWriteCanvas(state)) return;
-    state.addNode({
+    if (!canWrite || !canvasId) return;
+    addSpaceNode(canvasId, {
       nodeType: 'note',
       data: {
         content: pendingTextSelection.text,
@@ -887,7 +891,15 @@ export function PdfPreviewCore({
       },
     });
     clearNativeSelection();
-  }, [clearNativeSelection, dismissSelection, nodeId, pendingTextSelection, t]);
+  }, [
+    canWrite,
+    canvasId,
+    clearNativeSelection,
+    dismissSelection,
+    nodeId,
+    pendingTextSelection,
+    t,
+  ]);
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Event boundary only; the labelled scroll viewport below owns focus and native interaction.

@@ -20,6 +20,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 
 import { PreviewRenderer } from './PreviewRenderer';
 import {
@@ -167,6 +168,7 @@ export function PreviewGroup({
   ) {
     setRenameRequest(null);
   }
+  const pooledDocuments = useSpaceDocumentStore((s) => s.documents);
   const retainableTabIds = useCanvasStore(
     useShallow((state) =>
       group.tabIds.flatMap((tabId) => {
@@ -180,7 +182,11 @@ export function PreviewGroup({
           return [tabId];
         if (tab.target.kind === 'url') return [];
         const nodeId = tab.target.nodeId;
-        const node = state.nodes.find((candidate) => candidate.id === nodeId);
+        const spaceNodes =
+          tab.target.canvasId === state.canvasId
+            ? state.nodes
+            : (pooledDocuments[tab.target.canvasId]?.nodes ?? []);
+        const node = spaceNodes.find((candidate) => candidate.id === nodeId);
         return node && canRetainPreviewNode(node) ? [tabId] : [];
       }),
     ),

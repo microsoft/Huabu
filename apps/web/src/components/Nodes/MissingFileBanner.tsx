@@ -5,9 +5,10 @@ import { Trash2 } from 'lucide-react';
 import { memo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import useCanvasStore from '@/store/canvasStore';
+import { deleteSpaceNodes } from '@/store/spaceDocumentStore';
 
 import { NodeNotice } from './NodeNotice';
+import { usePreviewCanvasId } from './PreviewSpaceContext';
 
 export { getMissingFileKind } from './missingFile';
 export type { MissingFileKind } from './missingFile';
@@ -25,14 +26,15 @@ export interface MissingFileBannerProps {
  */
 export const MissingFileBanner = memo(({ nodeId }: MissingFileBannerProps) => {
   const { t } = useTranslation();
-  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+  const canvasId = usePreviewCanvasId();
 
   const handleRemove = useCallback(
     (e: React.MouseEvent) => {
       e.stopPropagation();
-      deleteNodes([nodeId]);
+      if (!canvasId) return;
+      deleteSpaceNodes(canvasId, [nodeId]);
     },
-    [nodeId, deleteNodes],
+    [canvasId, nodeId],
   );
 
   return (

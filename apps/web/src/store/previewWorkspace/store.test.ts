@@ -14,6 +14,7 @@ import { createEmptyWorkspace, openTarget, type PreviewTarget } from './model';
 import { usePanelStore } from '../panelStore';
 import { useRemoteConversationOwnerStore } from '../remoteConversationOwner';
 import {
+  readStudioWorkspace,
   readWorkspace,
   readWorkspaceCollapsed,
   writeWorkspace,
@@ -22,6 +23,7 @@ import {
   selectActiveNodeId,
   selectActiveTab,
   selectGroupOfTab,
+  selectIsNodeOpen,
   usePreviewWorkspaceStore,
 } from './store';
 
@@ -629,5 +631,37 @@ describe('panel collapse and cross-Space move cleanup', () => {
     expect(usePanelStore.getState().isRightCollapsed).toBe(false);
     expect(readWorkspace(CANVAS)?.tabs).toEqual({});
     expect(readWorkspaceCollapsed(CANVAS)).toBe(true);
+  });
+
+  it('loads Workspace-level Studio persistence, seeds from seedCanvasId on first visit, and scopes validate per Space', () => {
+    // Seed Space CANVAS with a tab in Canvas mode first.
+    store().loadForCanvas(CANVAS);
+    store().openPreviewTarget(node('seed-note', CANVAS));
+
+    // Entering Studio for ws-alpha with seedCanvasId copies the seed layout into Studio persistence
+    // without coupling future cross-Space tabs back to CANVAS's Canvas layout.
+    store().loadForStudio('ws-alpha', CANVAS);
+    expect(store().mode).toBe('studio');
+    expect(store().studioWorkspaceId).toBe('ws-alpha');
+    expect(selectIsNodeOpen(store(), 'seed-note', CANVAS)).toBe(true);
+    expect(selectIsNodeOpen(store(), 'seed-note', OTHER)).toBe(false);
+
+    // Open a tab from Space OTHER in Studio and flush.
+    const otherTabId = store().openPreviewTarget(node('other-note', OTHER));
+    store().flush();
+    expect(Object.keys(store().workspace.tabs)).toHaveLength(2);
+    expect(Object.keys(readStudioWorkspace('ws-alpha')?.tabs ?? {})).toHaveLength(
+      2,
+    );
+    // Canvas record for CANVAS remains untouched (only 1 tab).
+    expect(Object.keys(readWorkspace(CANVAS)?.tabs ?? {})).toHaveLength(1);
+
+    // Validating Space CANVAS with an empty live set removes only CANVAS's missing node tab,
+    // leaving Space OTHER's node tab intact!
+    store().validate(new Set(), CANVAS);
+    expect(Object.keys(store().workspace.tabs)).toEqual([otherTabId]);
+    expect(store().workspace.tabs[otherTabId]?.target).toEqual(
+      node('other-note', OTHER),
+    );
   });
 });

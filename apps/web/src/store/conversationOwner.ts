@@ -9,6 +9,7 @@ import { projectAgentNodeEditableData } from '@huabu/shared/canvas-engine';
 import { acknowledgeAgentNodeResult, postCanvasExecute } from '@/api/canvas';
 import { rememberConversationAgentBinding } from '@/store/acpProfilesStore';
 import useCanvasStore, { awaitQuestionCreation } from '@/store/canvasStore';
+import { awaitSpaceNodeCreation } from '@/store/spaceDocumentStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import {
@@ -223,7 +224,10 @@ async function applyConversationOwnerPatch(
   patch: Record<string, unknown>,
 ): Promise<void> {
   const owner = view.conversationOwner;
-  await awaitQuestionCreation(owner.canvasId, owner.nodeId);
+  await Promise.all([
+    awaitQuestionCreation(owner.canvasId, owner.nodeId),
+    awaitSpaceNodeCreation(owner.canvasId, owner.nodeId),
+  ]);
   const editable = filterClientOwnedQuestionPatch(undefined, patch);
   if (!editable || Object.keys(editable).length !== Object.keys(patch).length) {
     throw new Error('Agent Node lifecycle and association are server-owned');
@@ -359,10 +363,16 @@ export async function saveConversationWorkingDirectoryOverride(
 export async function awaitConversationDraft(
   view: AgentConversationView,
 ): Promise<void> {
-  await awaitQuestionCreation(
-    view.conversationOwner.canvasId,
-    view.conversationOwner.nodeId,
-  );
+  await Promise.all([
+    awaitQuestionCreation(
+      view.conversationOwner.canvasId,
+      view.conversationOwner.nodeId,
+    ),
+    awaitSpaceNodeCreation(
+      view.conversationOwner.canvasId,
+      view.conversationOwner.nodeId,
+    ),
+  ]);
   await draftSaves.get(draftKey(view));
 }
 

@@ -2850,6 +2850,17 @@ export async function discardPendingSaves(canvasId: string): Promise<void> {
  *
  * Whatever is still queued or failed then would be lost.
  */
+const externalSaveDrains = new Set<() => Promise<void>>();
+
+export function registerExternalSaveDrain(
+  drain: () => Promise<void>,
+): () => void {
+  externalSaveDrains.add(drain);
+  return () => {
+    externalSaveDrains.delete(drain);
+  };
+}
+
 export async function savedBeforeLeaving(): Promise<boolean> {
   try {
     // The desktop close path: stop recordings, await imports and uploads,
@@ -2859,6 +2870,7 @@ export async function savedBeforeLeaving(): Promise<boolean> {
     const { canvasId } = useCanvasStore.getState();
     if (canvasId) await canvasEvents.flush(canvasId);
     else await drainPendingSaves();
+    await Promise.all([...externalSaveDrains].map((drain) => drain()));
     return true;
   } catch {
     return false;

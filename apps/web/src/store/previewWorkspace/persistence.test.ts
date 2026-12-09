@@ -14,8 +14,10 @@ import {
   MAX_PERSISTED_CANVASES,
   deleteWorkspace,
   readPersistedCanvasIndex,
+  readStudioWorkspace,
   readWorkspace,
   seedWorkspaceFromLegacyChat,
+  writeStudioWorkspace,
   writeWorkspace,
 } from './persistence';
 import {
@@ -466,6 +468,34 @@ describe('canvas index', () => {
     testStorage.storage.setItem('huabu.previewWorkspace.index', '{oops');
     writeWorkspace('c1', sampleWorkspace());
     expect(readPersistedCanvasIndex()).toEqual(['c1']);
+  });
+
+  it('persists cross-Space Studio tabs per Workspace separately from per-Space Canvas records', () => {
+    let studioWs = createEmptyWorkspace('g1');
+    studioWs = openTarget(studioWs, {
+      kind: 'node',
+      canvasId: 'space-a',
+      nodeId: 'note-1',
+    }).workspace;
+    studioWs = openTarget(studioWs, {
+      kind: 'node',
+      canvasId: 'space-b',
+      nodeId: 'note-2',
+    }).workspace;
+
+    writeStudioWorkspace('ws-1', studioWs);
+    writeWorkspace('space-a', sampleWorkspace());
+
+    const restoredStudio = readStudioWorkspace('ws-1');
+    expect(Object.values(restoredStudio?.tabs ?? {}).map((t) => t.target)).toEqual([
+      { kind: 'node', canvasId: 'space-a', nodeId: 'note-1' },
+      { kind: 'node', canvasId: 'space-b', nodeId: 'note-2' },
+    ]);
+    expect(
+      Object.values(readWorkspace('space-a')?.tabs ?? {}).every(
+        (t) => t.target.canvasId === CANVAS,
+      ),
+    ).toBe(true);
   });
 });
 

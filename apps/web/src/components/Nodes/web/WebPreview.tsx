@@ -18,7 +18,6 @@ import {
 
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
 import { openInNewWindow } from '../../../hooks/useElectron.ts';
-import useCanvasStore from '../../../store/canvasStore.ts';
 import { Loading } from '../../Common/Loading';
 import { getMissingFileKind } from '../MissingFileBanner';
 import { PreviewHeaderButton } from '../PreviewHeaderButton';
@@ -26,6 +25,7 @@ import { canIsolatePages, IsolatedPage, isolatedPageUrl } from './IsolatedPage';
 import { livePageSandboxFor } from './livePageSandbox';
 import { ReaderFrame } from './ReaderFrame';
 import { usePreviewHeaderSlot } from '../PreviewHeaderSlot';
+import { usePreviewCanvasId } from '../PreviewSpaceContext';
 
 import type { PreviewComponentProps } from '../note/NotePreview';
 
@@ -63,7 +63,7 @@ export const WebPreview = ({
 }: PreviewComponentProps) => {
   const { t } = useTranslation();
   const src = typeof data.src === 'string' ? data.src : '';
-  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = usePreviewCanvasId();
 
   // The reader artifact only exists after preprocessing has persisted it.
   // `data.content` is hydrated from the per-node .md frontmatter on read,

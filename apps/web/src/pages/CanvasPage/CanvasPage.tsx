@@ -11,7 +11,11 @@ import { SpaceActions } from '@/components/Space/SpaceActions';
 import { CenterArea } from '@/pages/CanvasPage/CenterArea.tsx';
 import { MainLayout } from '@/pages/CanvasPage/MainLayout.tsx';
 import { usePanelStore } from '@/store/panelStore';
-import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  selectActiveTab,
+  usePreviewWorkspaceStore,
+} from '@/store/previewWorkspace/store';
+import { ensureSpaceLoaded } from '@/store/spaceDocumentStore';
 import {
   activateNodeTarget,
   isLocateOnlyNavigation,
@@ -22,7 +26,7 @@ import { readNodeDeepLinkIntent } from '@/utils/nodeDeepLink';
 import {
   buildSpacePath,
   isMobileViewport,
-  parseSpaceRoute,
+  isStudioPathname,
   type SpaceView,
 } from '@/utils/spaceRoute';
 
@@ -37,6 +41,7 @@ import { useTurnNotices } from '../../hooks/useTurnNotices';
 import { useTrackCanvasAttention } from '../../store/canvasAttentionStore';
 import useStore from '../../store/canvasStore';
 import { useCanvasSyncStore } from '../../store/canvasSyncStore';
+import { useChatStore } from '../../store/chatStore';
 import { useGesturePreviewStore } from '../../store/gesturePreviewStore';
 import { openPreviewNode } from '../../store/previewWorkspace/actions';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
@@ -104,26 +109,41 @@ export default function CanvasPage() {
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
   useLayoutEffect(() => dismissMoveSuccessToasts, [canvasId, workspaceId]);
   const nodeCount = useStore((s) => s.nodes.length);
-  const spaceRoute = parseSpaceRoute(location.pathname);
-  const isStudioRoute = spaceRoute?.view === 'studio';
+  const isStudioRoute = isStudioPathname(location.pathname);
   const previousStudioRouteRef = useRef<boolean | null>(null);
 
   useLayoutEffect(() => {
     const previous = previousStudioRouteRef.current;
     const panel = usePanelStore.getState();
-    if (isStudioRoute && (previous !== true || !panel.isStudio)) {
-      panel.enterStudio({ openSidebar: !isMobileViewport() });
-    } else if (!isStudioRoute && (previous === true || panel.isStudio)) {
-      const hasOpenPreviews =
-        Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs).length >
-        0;
-      panel.exitStudio({ collapseRightIfEmpty: !hasOpenPreviews });
+    if (isStudioRoute) {
+      if (previous !== true || !panel.isStudio) {
+        panel.enterStudio({ openSidebar: !isMobileViewport() });
+      }
+      usePreviewWorkspaceStore
+        .getState()
+        .loadForStudio(workspaceId ?? '', canvasId ?? '');
+      for (const tab of Object.values(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      )) {
+        if (tab.target.kind === 'node' && tab.target.canvasId) {
+          void ensureSpaceLoaded(tab.target.canvasId);
+        }
+      }
+    } else if (previous === true || panel.isStudio) {
+      panel.exitStudio({ collapseRightIfEmpty: false });
+      if (canvasId) {
+        const chatThreadId = useChatStore.getState().threadMap[canvasId];
+        usePreviewWorkspaceStore
+          .getState()
+          .loadForCanvas(canvasId, { chatThreadId });
+      }
     }
     previousStudioRouteRef.current = isStudioRoute;
-  }, [isStudioRoute]);
+  }, [canvasId, isStudioRoute, workspaceId]);
 
   useEffect(
     () => () => {
+      usePreviewWorkspaceStore.getState().flush();
       if (usePanelStore.getState().isStudio) {
         usePanelStore.getState().exitStudio();
       }
@@ -133,8 +153,20 @@ export default function CanvasPage() {
 
   const handleSwitchSpaceView = useCallback(
     (targetView: SpaceView) => {
-      if (!canvasId) return;
-      navigate(buildSpacePath(canvasId, targetView));
+      if (targetView === 'studio') {
+        navigate(canvasId ? buildSpacePath(canvasId, 'studio') : '/studio');
+        return;
+      }
+      const activeTargetCanvasId = selectActiveTab(
+        usePreviewWorkspaceStore.getState(),
+      )?.target.canvasId;
+      const targetCanvasId =
+        activeTargetCanvasId || canvasId || useStore.getState().canvasId;
+      if (targetCanvasId) {
+        navigate(buildSpacePath(targetCanvasId, 'canvas'));
+      } else {
+        navigate('/spaces');
+      }
     },
     [canvasId, navigate],
   );
@@ -252,7 +284,6 @@ export default function CanvasPage() {
       });
     };
     if (isStudioRoute) {
-      if (previewCanvasId !== canvasId) return;
       const canvas = useStore.getState();
       if (canvas.canvasId !== canvasId) return;
       const nodesById = new Map(canvas.nodes.map((node) => [node.id, node]));
@@ -328,7 +359,7 @@ export default function CanvasPage() {
     if (
       !canvasId ||
       storeCanvasId !== canvasId ||
-      previewCanvasId !== canvasId ||
+      (!isStudioRoute && previewCanvasId !== canvasId) ||
       isLoading
     ) {
       return;
@@ -371,7 +402,9 @@ export default function CanvasPage() {
 
   useEffect(() => {
     if (!canvasId) {
-      navigate('/', { replace: true });
+      if (!isStudioRoute) {
+        navigate('/', { replace: true });
+      }
       return;
     }
 
@@ -386,10 +419,10 @@ export default function CanvasPage() {
     } else if (canvasId !== storeCanvasId) {
       void switchCanvas(canvasId);
     }
-  }, [canvasId, storeCanvasId, loadCanvas, switchCanvas, navigate]);
+  }, [canvasId, isStudioRoute, storeCanvasId, loadCanvas, switchCanvas, navigate]);
 
   useEffect(() => {
-    if (!canvasId) return;
+    if (!canvasId && !isStudioRoute) return;
     const refresh = () => void refreshSpaceTitles();
     refresh();
     window.addEventListener('focus', refresh);
@@ -398,7 +431,7 @@ export default function CanvasPage() {
       window.removeEventListener('focus', refresh);
       window.removeEventListener('workspace-changed', refresh);
     };
-  }, [canvasId, refreshSpaceTitles]);
+  }, [canvasId, isStudioRoute, refreshSpaceTitles]);
 
   // Only a newly created canvas may opt into its input-appropriate creation
   // tool (Note for mouse, Sketch for pen/finger).
@@ -442,7 +475,7 @@ export default function CanvasPage() {
   // actually sets `isLoading: true`). Showing the loading surface immediately
   // also avoids a half-rendered `MainLayout` of the previous canvas
   // flashing on click-through from the canvas list.
-  if (isLoading || (canvasId && storeCanvasId !== canvasId)) {
+  if (canvasId && (isLoading || storeCanvasId !== canvasId)) {
     return (
       <Loading
         defer
@@ -454,7 +487,7 @@ export default function CanvasPage() {
     );
   }
 
-  if (canvasNotFound) {
+  if (canvasId && canvasNotFound) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <div className="text-center">

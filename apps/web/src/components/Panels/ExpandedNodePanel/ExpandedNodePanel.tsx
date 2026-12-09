@@ -26,6 +26,7 @@ import { isNodeProperties } from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
 import { PDFNotesButton } from '@/components/Nodes/pdf/PDFNotesButton';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { hasInPreviewSearch } from '@/components/Nodes/previewableNodeTypes';
 import { NodeProperties } from '@/components/Nodes/properties/NodeProperties';
 import { propertyTagOptions } from '@/components/Nodes/properties/propertyTagOptions';
@@ -37,9 +38,15 @@ import {
   useEditLockHolder,
 } from '@/store/canvasPresence/editLock';
 import {
-  selectCanWriteCanvas,
-  commitNodeProperties,
-} from '@/store/canvasStore';
+  commitSpaceNodeProperties,
+  getSpaceSnapshot,
+  tryRenameSpaceNode,
+  updateSpaceNodeData,
+  useSpaceCanWrite,
+  useSpaceEdges,
+  useSpaceIsLoading,
+  useSpaceNodes,
+} from '@/store/spaceDocumentStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
 
 import {
@@ -77,6 +84,8 @@ import type { Node } from '@xyflow/react';
 /* ------------------------------------------------------------------ */
 
 type ExpandedNodePanelProps = {
+  /** Owning Space ID for this node preview; defaults to PreviewSpaceContext. */
+  canvasId?: string;
   /**
    * Node to show. Omitted by the single-panel layout, which falls back to
    * the focused group's active tab.
@@ -227,6 +236,7 @@ const ConnectedNodeMenu = ({
 };
 
 export const ExpandedNodePanel = ({
+  canvasId: canvasIdProp,
   nodeId,
   onClose,
   onCommit,
@@ -241,17 +251,24 @@ export const ExpandedNodePanel = ({
   hasFocusPriority = true,
 }: ExpandedNodePanelProps = {}) => {
   const { t } = useTranslation();
+  const contextCanvasId = usePreviewCanvasId();
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = canvasIdProp ?? contextCanvasId;
+  const isPrimaryCanvas = Boolean(canvasId && canvasId === activeCanvasId);
   // Canvas Store State
   const focusedGroupNodeId = usePreviewWorkspaceStore(selectActiveNodeId);
   const expandedNodeId = nodeId ?? focusedGroupNodeId;
   const closeExpandedCanvas = onClose ?? closeActivePreviewNode;
-  const nodes = useCanvasStore((s) => s.nodes);
-  const edges = useCanvasStore((s) => s.edges);
-  const canvasId = useCanvasStore((s) => s.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const nodes = useSpaceNodes(canvasId);
+  const edges = useSpaceEdges(canvasId);
+  const canWrite = useSpaceCanWrite(canvasId);
+  const isSpaceLoading = useSpaceIsLoading(canvasId);
   // One editor at a time: while another page is editing this node the
   // preview is read-only here and its title cannot be edited.
-  const editLockHolder = useEditLockHolder(expandedNodeId);
+  const primaryEditLockHolder = useEditLockHolder(
+    isPrimaryCanvas ? expandedNodeId : null,
+  );
+  const editLockHolder = isPrimaryCanvas ? primaryEditLockHolder : null;
   const editLockLabel = editLockHolder
     ? editLockHolder.displayName?.trim() ||
       editLockHolder.label.trim() ||
@@ -265,11 +282,6 @@ export const ExpandedNodePanel = ({
   const propertiesRegionId = useId();
   const propertiesRegionRef = useRef<HTMLDivElement>(null);
   const revealProperties = useRef(false);
-  const updateNodeData = useCanvasStore((s) => s.updateNodeData);
-  // Routed through `tryRename` so a sibling-label collision triggers the
-  // shared alert + revert flow (same path used by the layer tree and
-  // FrameNode's inline label editor).
-  const tryRename = useCanvasStore((s) => s.tryRename);
 
   const node = useMemo(() => {
     if (!expandedNodeId) return null;
@@ -359,13 +371,16 @@ export const ExpandedNodePanel = ({
     useState<ExpandedNodeDirection | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  const selectNeighbor = useCallback((nodeId: string) => {
-    setOpenNeighborDirection(null);
-    // Connected-node navigation browses, so it reuses the group's
-    // inspection slot rather than appending a tab (§9.2).
-    openPreviewNode(nodeId, { transient: true });
-    panelRef.current?.focus({ preventScroll: true });
-  }, []);
+  const selectNeighbor = useCallback(
+    (neighborId: string) => {
+      setOpenNeighborDirection(null);
+      // Connected-node navigation browses, so it reuses the group's
+      // inspection slot rather than appending a tab (§9.2).
+      openPreviewNode(neighborId, { canvasId, transient: true });
+      panelRef.current?.focus({ preventScroll: true });
+    },
+    [canvasId],
+  );
 
   // Shared by the arrow shortcuts and the touch swipe. Returns whether the
   // direction had anywhere to go, so callers can leave the input untouched.
@@ -399,10 +414,10 @@ export const ExpandedNodePanel = ({
 
   // If the node was removed while expanded, close the panel.
   useEffect(() => {
-    if (expandedNodeId && !node) {
+    if (expandedNodeId && !node && !isSpaceLoading) {
       closeExpandedCanvas();
     }
-  }, [closeExpandedCanvas, expandedNodeId, node]);
+  }, [closeExpandedCanvas, expandedNodeId, isSpaceLoading, node]);
 
   // Global Escape key handler.
   // Bubble phase (no capture flag) so child components (e.g. inline editor menus)
@@ -507,7 +522,8 @@ export const ExpandedNodePanel = ({
       return;
     handledRenameNonce.current = renameRequestNonce;
     onRenameRequestHandled?.(renameRequestNonce);
-    if (!canWrite || !canStartEditing(expandedNodeId)) return;
+    if (!canWrite || (isPrimaryCanvas && !canStartEditing(expandedNodeId)))
+      return;
     setDraftTitle(liveLabel);
     setIsEditingTitle(true);
   }, [
@@ -517,6 +533,7 @@ export const ExpandedNodePanel = ({
     liveLabel,
     onRenameRequestHandled,
     canWrite,
+    isPrimaryCanvas,
   ]);
 
   // Listen for text selection inside the panel and auto-attach as pending
@@ -573,7 +590,7 @@ export const ExpandedNodePanel = ({
     if (
       !canEditTitle ||
       !expandedNodeId ||
-      !selectCanWriteCanvas(useCanvasStore.getState())
+      !getSpaceSnapshot(canvasId).canWrite
     ) {
       setIsEditingTitle(false);
       setDraftTitle(liveLabel);
@@ -585,7 +602,7 @@ export const ExpandedNodePanel = ({
       setDraftTitle(liveLabel);
       return;
     }
-    void tryRename('node', expandedNodeId, next).then((ok) => {
+    void tryRenameSpaceNode(canvasId, expandedNodeId, next).then((ok) => {
       if (ok) onCommit?.();
       else setDraftTitle(liveLabel);
     });
@@ -635,10 +652,11 @@ export const ExpandedNodePanel = ({
           // page edits it they are read-only here, like its body and title.
           readOnly={!canWrite || editLockHolder !== null}
           tagOptions={(name) =>
-            propertyTagOptions(useCanvasStore.getState().nodes, name)
+            propertyTagOptions(getSpaceSnapshot(canvasId).nodes, name)
           }
           onSave={async (patch) => {
-            if (await commitNodeProperties(expandedNodeId, patch)) onCommit?.();
+            if (await commitSpaceNodeProperties(canvasId, expandedNodeId, patch))
+              onCommit?.();
           }}
         />
       </div>
@@ -757,7 +775,7 @@ export const ExpandedNodePanel = ({
                         onCommit: commitTitle,
                         onKeyboardEditEnd: onRenameKeyboardEnd,
                         onStart: () => {
-                          if (canStartEditing(expandedNodeId))
+                          if (!isPrimaryCanvas || canStartEditing(expandedNodeId))
                             setIsEditingTitle(true);
                         },
                         onCancel: () => {
@@ -834,7 +852,7 @@ export const ExpandedNodePanel = ({
       >
         <PreviewHeaderSlotContext.Provider value={headerSlotValue}>
           <NodePreviewContent
-            key={expandedNodeId}
+            key={`${canvasId}:${expandedNodeId}`}
             id={expandedNodeId ?? undefined}
             searchNodeId={previewNodeId}
             scrollViewKey={
@@ -853,9 +871,8 @@ export const ExpandedNodePanel = ({
             onDataChange={
               expandedNodeId && canWrite && !editLockHolder
                 ? (patch) => {
-                    if (!selectCanWriteCanvas(useCanvasStore.getState()))
-                      return;
-                    updateNodeData(expandedNodeId, patch);
+                    if (!getSpaceSnapshot(canvasId).canWrite) return;
+                    updateSpaceNodeData(canvasId, expandedNodeId, patch);
                     onCommit?.();
                   }
                 : undefined

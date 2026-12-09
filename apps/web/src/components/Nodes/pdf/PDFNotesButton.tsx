@@ -9,6 +9,7 @@ import { NODE_ICON } from '@/config/nodeIcons';
 import { openPdfNotes } from '@/store/previewWorkspace/actions';
 
 import { PreviewHeaderButton } from '../PreviewHeaderButton';
+import { usePreviewCanvasId } from '../PreviewSpaceContext';
 
 import type { MouseEvent } from 'react';
 
@@ -24,11 +25,12 @@ export function PDFNotesButton({
   noteNodeId?: string;
 }) {
   const { t } = useTranslation();
+  const previewCanvasId = usePreviewCanvasId();
   const label = t('node.pdfNotes');
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     try {
-      openPdfNotes(id);
+      openPdfNotes(id, surface === 'preview' ? previewCanvasId : undefined);
     } catch (error) {
       console.error('[PDF notes] Could not open notes', error);
       toast(error instanceof Error ? error.message : String(error), {

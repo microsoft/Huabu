@@ -173,7 +173,7 @@ export function OwnedConversationPreview({
               );
               navigate(`${url.pathname}${url.search}`, {
                 state: {
-                  returnToSpace: canvasId,
+                  ...(canvasId ? { returnToSpace: canvasId } : {}),
                   workspaceId: useWorkspaceStore.getState().workspaceId,
                 },
               });

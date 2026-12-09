@@ -23,8 +23,11 @@ import {
   setCachedDeviceTextFile,
 } from '@/api/deviceFileCache';
 import { Button } from '@/components/Common/Button';
+import {
+  usePreviewCanvasId,
+  usePreviewCanWrite,
+} from '@/components/Nodes/PreviewSpaceContext';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import {
   closePreviewFile,
@@ -113,8 +116,8 @@ export function FileReferencePreview({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   usePreviewScrollMemory(scrollContainerRef, isPdf ? undefined : scrollViewKey);
-  const canvasId = useCanvasStore((state) => state.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const canvasId = usePreviewCanvasId();
+  const canWrite = usePreviewCanWrite();
   const [view, setView] = useState<EditorView | null>(null);
   const [modeState, setModeState] = useState<{
     identity: string;

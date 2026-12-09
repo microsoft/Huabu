@@ -35,6 +35,7 @@ import {
 import useCanvasStore from '@/store/canvasStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { deleteSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import {
@@ -59,8 +60,12 @@ export function canNodeOpenInPreview(
   return hasNodePreview(node.type ?? '');
 }
 
-export function openNodeToSide(node: Pick<Node, 'id' | 'type' | 'data'>): void {
+export function openNodeToSide(
+  node: Pick<Node, 'id' | 'type' | 'data'>,
+  canvasId?: string,
+): void {
   const tabId = openPreviewNode(node.id, {
+    canvasId,
     transient: false,
     openToSide: true,
     userInitiated: true,
@@ -91,7 +96,7 @@ export function NodeActionMenuItems({
 }: NodeActionMenuItemsProps) {
   const { t } = useTranslation();
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
-  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
@@ -116,7 +121,8 @@ export function NodeActionMenuItems({
       ? canRenameSpacePreviewNode(node, canWrite && !isLocked)
       : canWrite && !isLocked);
 
-  const canManageHierarchy = canWrite && Boolean(canvasId);
+  const canManageHierarchy =
+    canWrite && Boolean(canvasId) && canvasId === activeCanvasId;
   const canDelete = canWrite && !isLocked;
 
   const hasManageGroup = canRename || canManageHierarchy || canDelete;
@@ -164,7 +170,7 @@ export function NodeActionMenuItems({
           icon={<Columns2 />}
           onClick={() => {
             onSelectAction?.();
-            openNodeToSide(node);
+            openNodeToSide(node, canvasId);
           }}
         >
           {t('preview.openToSide')}
@@ -268,7 +274,7 @@ export function NodeActionMenuItems({
           className="text-danger-fg"
           onClick={() => {
             onSelectAction?.();
-            deleteNodes([node.id]);
+            deleteSpaceNodes(canvasId, [node.id]);
           }}
         >
           {t('actions.delete')}

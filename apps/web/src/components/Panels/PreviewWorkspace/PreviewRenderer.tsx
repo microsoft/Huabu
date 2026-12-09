@@ -16,10 +16,13 @@
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { Spinner } from '@/components/Common/Spinner';
 import { FileReferencePreview } from '@/components/Nodes/fileReference/FileReferencePreview';
+import { PreviewSpaceProvider } from '@/components/Nodes/PreviewSpaceContext';
 import useCanvasStore from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
+import { useSpaceIsLoading, useSpaceNode } from '@/store/spaceDocumentStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
 
 import { ChatPanel } from '../ChatPanel';
@@ -47,13 +50,17 @@ export type ChatConnectionChangeHandler = (
  * yet — a node mints its thread on first open, so there is nothing to show
  * before that.
  */
-function questionSession(node: Node, canvasId: string): ChatSession | null {
-  const conversationView = conversationViewForNode(node, canvasId);
+function questionSession(
+  node: Node,
+  targetCanvasId: string,
+  activeCanvasId: string,
+): ChatSession | null {
+  const conversationView = conversationViewForNode(node, targetCanvasId);
   if (!conversationView) return null;
 
   return {
     threadId: conversationView.conversationOwner.threadId,
-    canvasId,
+    canvasId: activeCanvasId,
     ownerCanvasId: conversationView.conversationOwner.canvasId,
     conversationView,
   };
@@ -112,18 +119,21 @@ export function PreviewRenderer({
       onChatConnectionChange?.(tabId, targetKey, connection),
     [onChatConnectionChange, tabId, targetKey],
   );
-  const node = useCanvasStore((s) =>
-    target.kind === 'node'
-      ? s.nodes.find((n) => n.id === target.nodeId)
-      : undefined,
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const node = useSpaceNode(
+    target.kind === 'node' ? target.canvasId : null,
+    target.kind === 'node' ? target.nodeId : undefined,
   );
-  const adjacentNode = useCanvasStore((s) =>
-    adjacentNodeTarget
-      ? s.nodes.find((candidate) => candidate.id === adjacentNodeTarget.nodeId)
-      : undefined,
+  const isSpaceLoading = useSpaceIsLoading(
+    target.kind === 'node' ? target.canvasId : null,
+  );
+  const adjacentNode = useSpaceNode(
+    adjacentNodeTarget?.canvasId,
+    adjacentNodeTarget?.nodeId,
   );
   const adjacentNodeSourceId =
     adjacentNode &&
+    adjacentNodeTarget?.canvasId === target.canvasId &&
     !conversationViewForNode(adjacentNode, adjacentNodeTarget?.canvasId ?? '')
       ? adjacentNode.id
       : undefined;
@@ -137,58 +147,70 @@ export function PreviewRenderer({
         conversationView: null,
       };
     }
-    return node ? questionSession(node, target.canvasId) : null;
-  }, [target, node]);
+    return node ? questionSession(node, target.canvasId, activeCanvasId) : null;
+  }, [activeCanvasId, target, node]);
 
-  if (target.kind === 'url') return <UrlPreview url={target.url} />;
+  if (target.kind === 'url') {
+    return (
+      <PreviewSpaceProvider canvasId={target.canvasId}>
+        <UrlPreview url={target.url} />
+      </PreviewSpaceProvider>
+    );
+  }
 
   if (target.kind === 'file')
     return (
-      <div
-        tabIndex={-1}
-        data-search-scope="node"
-        data-search-node-id={targetKey}
-        className="bg-surface flex h-full w-full flex-col overflow-hidden"
-      >
-        <PreviewSearchBody
-          searchId={targetKey}
-          hasFocusPriority={hasFocusPriority}
-          requiresAdapter={isPdfDevicePath(target.path)}
+      <PreviewSpaceProvider canvasId={target.canvasId}>
+        <div
+          tabIndex={-1}
+          data-search-scope="node"
+          data-search-node-id={targetKey}
+          className="bg-surface flex h-full w-full flex-col overflow-hidden"
         >
-          <FileReferencePreview
-            searchNodeId={targetKey}
-            scrollViewKey={targetKey}
-            data={{
-              fileReference: {
-                agentletId: target.agentletId,
-                path: target.path,
-                ...(target.deviceName ? { deviceName: target.deviceName } : {}),
-              },
-            }}
-          />
-        </PreviewSearchBody>
-      </div>
+          <PreviewSearchBody
+            searchId={targetKey}
+            hasFocusPriority={hasFocusPriority}
+            requiresAdapter={isPdfDevicePath(target.path)}
+          >
+            <FileReferencePreview
+              searchNodeId={targetKey}
+              scrollViewKey={targetKey}
+              data={{
+                fileReference: {
+                  agentletId: target.agentletId,
+                  path: target.path,
+                  ...(target.deviceName
+                    ? { deviceName: target.deviceName }
+                    : {}),
+                },
+              }}
+            />
+          </PreviewSearchBody>
+        </div>
+      </PreviewSpaceProvider>
     );
 
   if (target.kind === 'conversation') {
     return (
-      <SpaceConversationPreview
-        target={target}
-        previewTabId={tabId}
-        isActive={isActive}
-        activationId={activationId}
-        onCommit={onCommit}
-        hideDuplicateTitle
-        titleEditorHost={titleEditorHost}
-        onConnectionChange={
-          onChatConnectionChange ? handleConnectionChange : undefined
-        }
-        renameRequestNonce={renameRequestNonce}
-        onRenameRequestHandled={onRenameRequestHandled}
-        onRenameKeyboardEnd={onRenameKeyboardEnd}
-        openPositionRequest={chatOpenRequest}
-        onOpenPositionHandled={onChatOpenRequestHandled}
-      />
+      <PreviewSpaceProvider canvasId={target.canvasId}>
+        <SpaceConversationPreview
+          target={target}
+          previewTabId={tabId}
+          isActive={isActive}
+          activationId={activationId}
+          onCommit={onCommit}
+          hideDuplicateTitle
+          titleEditorHost={titleEditorHost}
+          onConnectionChange={
+            onChatConnectionChange ? handleConnectionChange : undefined
+          }
+          renameRequestNonce={renameRequestNonce}
+          onRenameRequestHandled={onRenameRequestHandled}
+          onRenameKeyboardEnd={onRenameKeyboardEnd}
+          openPositionRequest={chatOpenRequest}
+          onOpenPositionHandled={onChatOpenRequestHandled}
+        />
+      </PreviewSpaceProvider>
     );
   }
 
@@ -197,24 +219,26 @@ export function PreviewRenderer({
       ? OwnedConversationPreview
       : ChatPanel;
     return (
-      <Conversation
-        session={session}
-        previewTabId={tabId}
-        isActive={isActive}
-        activationId={activationId}
-        adjacentNodeSourceId={adjacentNodeSourceId}
-        onCommit={onCommit}
-        hideDuplicateTitle
-        titleEditorHost={titleEditorHost}
-        onConnectionChange={
-          onChatConnectionChange ? handleConnectionChange : undefined
-        }
-        renameRequestNonce={renameRequestNonce}
-        onRenameRequestHandled={onRenameRequestHandled}
-        onRenameKeyboardEnd={onRenameKeyboardEnd}
-        openPositionRequest={chatOpenRequest}
-        onOpenPositionHandled={onChatOpenRequestHandled}
-      />
+      <PreviewSpaceProvider canvasId={target.canvasId}>
+        <Conversation
+          session={session}
+          previewTabId={tabId}
+          isActive={isActive}
+          activationId={activationId}
+          adjacentNodeSourceId={adjacentNodeSourceId}
+          onCommit={onCommit}
+          hideDuplicateTitle
+          titleEditorHost={titleEditorHost}
+          onConnectionChange={
+            onChatConnectionChange ? handleConnectionChange : undefined
+          }
+          renameRequestNonce={renameRequestNonce}
+          onRenameRequestHandled={onRenameRequestHandled}
+          onRenameKeyboardEnd={onRenameKeyboardEnd}
+          openPositionRequest={chatOpenRequest}
+          onOpenPositionHandled={onChatOpenRequestHandled}
+        />
+      </PreviewSpaceProvider>
     );
   }
 
@@ -223,6 +247,14 @@ export function PreviewRenderer({
   if (target.kind === 'chat') return null;
 
   if (!node) {
+    if (isSpaceLoading) {
+      return (
+        <div className="text-fg-muted flex h-full items-center justify-center gap-2 p-6 text-sm">
+          <Spinner size="sm" />
+          <span>{t('status.loadingProgress')}</span>
+        </div>
+      );
+    }
     // A tab can outlive its node when deletion arrives from elsewhere;
     // validation removes it, and this covers the frame in between.
     return (
@@ -233,19 +265,22 @@ export function PreviewRenderer({
   }
 
   return (
-    <ExpandedNodePanel
-      nodeId={node.id}
-      onClose={onClose}
-      onCommit={onCommit}
-      embedded
-      hideDuplicateTitle
-      titleEditorHost={titleEditorHost}
-      renameRequestNonce={renameRequestNonce}
-      onRenameRequestHandled={onRenameRequestHandled}
-      onRenameKeyboardEnd={onRenameKeyboardEnd}
-      hasFocusPriority={hasFocusPriority}
-      nodeFocusRequestNonce={nodeFocusRequestNonce}
-      onNodeFocusRequestHandled={onNodeFocusRequestHandled}
-    />
+    <PreviewSpaceProvider canvasId={target.canvasId}>
+      <ExpandedNodePanel
+        canvasId={target.canvasId}
+        nodeId={node.id}
+        onClose={onClose}
+        onCommit={onCommit}
+        embedded
+        hideDuplicateTitle
+        titleEditorHost={titleEditorHost}
+        renameRequestNonce={renameRequestNonce}
+        onRenameRequestHandled={onRenameRequestHandled}
+        onRenameKeyboardEnd={onRenameKeyboardEnd}
+        hasFocusPriority={hasFocusPriority}
+        nodeFocusRequestNonce={nodeFocusRequestNonce}
+        onNodeFocusRequestHandled={onNodeFocusRequestHandled}
+      />
+    </PreviewSpaceProvider>
   );
 }

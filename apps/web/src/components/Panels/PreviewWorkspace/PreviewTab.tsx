@@ -23,11 +23,19 @@ import { CANVAS_NODE_TYPES, OFFICE_FORMATS } from '@huabu/shared';
 
 import { getNodeIcon } from '@/config/nodeIcons';
 import { useConversationAttention } from '@/hooks/useConversationAttention';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import useCanvasStore from '@/store/canvasStore';
 import {
   getConversationTitle,
   useConversationTitleStore,
 } from '@/store/conversationTitleStore';
+import { usePanelStore } from '@/store/panelStore';
+import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  useSpaceCanWrite,
+  useSpaceDocumentStore,
+  useSpaceNode,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { deviceFileName } from '@/utils/deviceFile';
 
 import { AttentionDot } from '../../Common/AttentionDot';
@@ -76,6 +84,7 @@ type PreviewTabProps = {
 type PreviewTabPresentation = {
   node: Node | undefined;
   title: string;
+  spaceBadgeTitle?: string;
   accessibleName: string;
   tabDescription: string;
   typeLabel: string;
@@ -88,12 +97,45 @@ function usePreviewTabPresentation(
 ): PreviewTabPresentation {
   const { t } = useTranslation();
   const target = tab.target;
-  const node = useCanvasStore((s) =>
-    target.kind === 'node'
-      ? s.nodes.find((candidate) => candidate.id === target.nodeId)
-      : undefined,
+  const isStudio = usePanelStore((s) => s.isStudio);
+  const studioMode = usePreviewWorkspaceStore((s) => s.mode === 'studio');
+  const hasMultipleSpaces = usePreviewWorkspaceStore((s) => {
+    const seen = new Set<string>();
+    for (const candidate of Object.values(s.workspace.tabs)) {
+      if (candidate.target.canvasId) {
+        seen.add(candidate.target.canvasId);
+        if (seen.size > 1) return true;
+      }
+    }
+    return false;
+  });
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const rawSpaceTitle = useWorkspaceStore((s) =>
+    target.canvasId ? s.spaceTitles[target.canvasId] : undefined,
+  );
+  const pooledSpaceTitle = useSpaceDocumentStore((s) =>
+    target.canvasId ? s.documents[target.canvasId]?.title : undefined,
+  );
+  const primarySpaceTitle = useCanvasStore((s) =>
+    target.canvasId && s.canvasId === target.canvasId ? s.canvasTitle : undefined,
+  );
+  const node = useSpaceNode(
+    target.kind === 'node' ? target.canvasId : null,
+    target.kind === 'node' ? target.nodeId : undefined,
   );
   const isNode = target.kind === 'node';
+  const showSpaceContext =
+    Boolean(target.canvasId) &&
+    (isStudio ||
+      studioMode ||
+      hasMultipleSpaces ||
+      Boolean(activeCanvasId && target.canvasId !== activeCanvasId));
+  const resolvedSpaceTitle =
+    rawSpaceTitle?.trim() ||
+    pooledSpaceTitle?.trim() ||
+    primarySpaceTitle?.trim();
+  const spaceBadgeTitle =
+    showSpaceContext && resolvedSpaceTitle ? resolvedSpaceTitle : undefined;
   const chatTitle = useConversationTitleStore((state) => {
     if (target.kind !== 'chat' && target.kind !== 'conversation')
       return undefined;
@@ -151,6 +193,7 @@ function usePreviewTabPresentation(
   return {
     node,
     title,
+    spaceBadgeTitle,
     accessibleName,
     tabDescription:
       target.kind === 'url'
@@ -211,7 +254,7 @@ export function PreviewTab({
         : {},
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const canWrite = useSpaceCanWrite(tab.target.canvasId);
   const tabTriggerRef = useRef<HTMLDivElement | null>(null);
   const renameLabel = t(
     tab.target.kind === 'chat' ? 'chat.renameTitle' : 'node.rename',
@@ -237,6 +280,7 @@ export function PreviewTab({
   const {
     node,
     title,
+    spaceBadgeTitle,
     accessibleName,
     tabDescription,
     typeLabel,
@@ -261,6 +305,15 @@ export function PreviewTab({
               className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-relaxed opacity-80"
             >
               <span>{typeLabel}</span>
+              {spaceBadgeTitle && (
+                <>
+                  <span
+                    aria-hidden
+                    className="h-2.5 border-l border-current opacity-40"
+                  />
+                  <span>{spaceBadgeTitle}</span>
+                </>
+              )}
               {connectionDescription && (
                 <>
                   <span
@@ -397,6 +450,14 @@ export function PreviewTab({
               >
                 {title}
               </span>
+              {spaceBadgeTitle && (
+                <span
+                  data-testid="preview-tab-space"
+                  className="text-fg-subtle max-w-24 shrink truncate text-[11px] font-normal"
+                >
+                  {spaceBadgeTitle}
+                </span>
+              )}
               <span
                 ref={onTitleEditorHostChange}
                 data-preview-title-editor-tab-id={tab.id}

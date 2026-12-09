@@ -11,11 +11,14 @@ import {
 } from 'lucide-react';
 import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useParams } from 'react-router-dom';
 
 import {
   SpaceNavigation,
   SpaceReturnButton,
 } from '@/components/Space/SpaceNavigation';
+import useCanvasStore from '@/store/canvasStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { AppMenu } from './AppMenu.tsx';
 import { CanvasMenu } from './CanvasMenu.tsx';
@@ -64,8 +67,12 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
   onSwitchSpaceView,
 }) => {
   const { t } = useTranslation();
+  const { canvasId: routeCanvasId } = useParams<{ canvasId: string }>();
+  const storeCanvasId = useCanvasStore((s) => s.canvasId);
+  const workspaceName = useWorkspaceStore((s) => s.workspaceName);
   const headerRef = useRef<HTMLElement>(null);
   const widthBoundaryRef = useRef<HTMLSpanElement>(null);
+  const hasBoundSpace = Boolean(routeCanvasId && storeCanvasId === routeCanvasId);
   const nextSpaceView: SpaceView | undefined =
     spaceView === 'studio'
       ? 'canvas'
@@ -141,18 +148,23 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
               isCollapsed && !mobileBar ? 'shrink' : 'flex-1',
             )}
           >
-            {children ?? (
-              <SpaceNavigation
-                widthBoundary={
-                  isCollapsed && !mobileBar ? widthBoundaryRef : headerRef
-                }
-              >
-                <CanvasMenu
-                  spaceView={spaceView}
-                  onSwitchSpaceView={onSwitchSpaceView}
-                />
-              </SpaceNavigation>
-            )}
+            {children ??
+              (spaceView === 'studio' && !hasBoundSpace ? (
+                <span className="text-fg-default block truncate px-1.5 text-[15px] font-medium">
+                  {workspaceName || t('studio.title')}
+                </span>
+              ) : (
+                <SpaceNavigation
+                  widthBoundary={
+                    isCollapsed && !mobileBar ? widthBoundaryRef : headerRef
+                  }
+                >
+                  <CanvasMenu
+                    spaceView={spaceView}
+                    onSwitchSpaceView={onSwitchSpaceView}
+                  />
+                </SpaceNavigation>
+              ))}
           </div>
         </>
       )}
