@@ -66,7 +66,11 @@ import {
   type TreeNavRow,
 } from '../CanvasLayerPanel/useTreeKeyboardNav';
 import { SidebarPanel } from '../SidebarPanel';
-import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
+import {
+  SIDEBAR_PANEL_CLASS,
+  SIDEBAR_ROW_ACTION_CLASS,
+  SIDEBAR_SEARCH_SLOT_CLASS,
+} from '../sidebarRowStyles';
 
 import type { DataSourceNodeLike } from '../CanvasLayerPanel/types';
 import type { Node } from '@xyflow/react';
@@ -898,6 +902,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       isCollapsed={isCollapsed}
       onToggle={onToggle}
       title={t('topics.title')}
+      className={SIDEBAR_PANEL_CLASS}
       hideHeader
       iconCollapsed={<PanelLeftOpen size={16} />}
       iconExpanded={<PanelLeftClose size={16} />}
@@ -907,7 +912,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
           className="flex h-full min-h-0 flex-col overflow-hidden"
           data-testid="canvas-topics-panel"
         >
-          <div className="shrink-0 px-2 pb-1.5">
+          <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
             <CanvasSearchInput closeOnUnmount={false} />
           </div>
           <LayerFilterBar

@@ -37,6 +37,10 @@ import { useExternalImportsStore } from '../../../store/externalImportsStore';
 import { usePanelStore } from '../../../store/panelStore';
 import { useSearchStore } from '../../../store/searchStore';
 import { SidebarPanel } from '../SidebarPanel';
+import {
+  SIDEBAR_PANEL_CLASS,
+  SIDEBAR_SEARCH_SLOT_CLASS,
+} from '../sidebarRowStyles';
 
 import type { DataSourceNodeLike, DataSourceTreeItem } from './types';
 import type { ExternalNoteItem } from '@huabu/shared';
@@ -377,11 +381,11 @@ export const CanvasLayerPanel = ({
       onToggle={onToggle}
       iconCollapsed={<PanelLeftOpen size={16} />}
       iconExpanded={<PanelLeftClose size={16} />}
-      className="border-edge-default border-r"
+      className={SIDEBAR_PANEL_CLASS}
       hideHeader
     >
       <div className="flex h-full flex-col" data-search-scope="canvas">
-        <div className="bg-surface shrink-0 px-3 pb-1">
+        <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
           <CanvasSearchInput />
         </div>
         <LayerFilterBar

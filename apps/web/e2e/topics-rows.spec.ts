@@ -176,3 +176,43 @@ test('the Topics tree takes arrow keys and Enter', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect.poll(() => transientTabs(page)).toBeGreaterThan(0);
 });
+
+test('switching between Layers and Topics does not move the search box', async ({
+  page,
+}) => {
+  await openWithNote(page);
+  // Measured against the sidebar's own tab strip, since a narrow window
+  // slides the whole sidebar in.
+  const box = async () => {
+    const search = await page
+      .getByRole('textbox', { name: 'Search this Space' })
+      .boundingBox();
+    const tabs = await page.getByLabel('Sidebar views').boundingBox();
+    if (!search || !tabs) throw new Error('not laid out');
+    return {
+      left: search.x - tabs.x,
+      top: search.y - tabs.y,
+      width: search.width,
+      height: search.height,
+    };
+  };
+  // Let any slide-in settle before reading a position.
+  const settled = async () => {
+    let previous = await box();
+    for (let i = 0; i < 20; i += 1) {
+      await page.waitForTimeout(100);
+      const next = await box();
+      if (JSON.stringify(next) === JSON.stringify(previous)) return next;
+      previous = next;
+    }
+    return previous;
+  };
+  await expect(page.getByLabel('Sidebar views')).toBeVisible();
+  const layers = await settled();
+  await page
+    .getByLabel('Sidebar views')
+    .getByText('Topics', { exact: true })
+    .click();
+  await expect(page.getByRole('tree', { name: 'Topics' })).toBeVisible();
+  expect(await settled()).toEqual(layers);
+});
