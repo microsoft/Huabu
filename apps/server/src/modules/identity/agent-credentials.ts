@@ -14,7 +14,10 @@ import {
   requireProof,
 } from './enrollment-crypto.js';
 import { personalSettingsOwner } from './personal-settings.js';
-import { getConnectionToken } from '../../connection-token.js';
+import {
+  ensureConnectionTokenPersisted,
+  getConnectionToken,
+} from '../../connection-token.js';
 import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 import {
   credentialVersionSchema as version,
@@ -585,6 +588,9 @@ function refusedDeviceCredential(token: string): Error {
 }
 
 export async function ownDeviceCredential(): Promise<string> {
+  // The machine token, or a credential signed with it, goes to a device that
+  // reconnects after a restart.
+  await ensureConnectionTokenPersisted();
   const principalId = personalSettingsOwner();
   return principalId
     ? sign({ aud: 'device', principalId })
