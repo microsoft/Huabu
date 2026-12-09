@@ -139,8 +139,10 @@ describe('Layers row presentation', () => {
     expect(input.classList.contains('text-info-fg')).toBe(false);
     expect(input.classList.contains('bg-surface')).toBe(true);
     expect(input.classList.contains('border')).toBe(true);
+    // A 1px blue border (3:1 against the surface) and no ring.
     expect(input.classList.contains('focus:border-info')).toBe(true);
-    expect(input.classList.contains('focus:ring-info-light')).toBe(true);
+    expect(input.classList.contains('focus:ring-0')).toBe(true);
+    expect(input.classList.contains('focus:ring-2')).toBe(false);
     expect(
       container
         .querySelector('span.pointer-events-none')
