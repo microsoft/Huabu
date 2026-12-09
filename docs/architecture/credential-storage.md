@@ -63,7 +63,7 @@ The UI saves changed fields together: an unchanged endpoint and a blank key are 
 
 The encrypted file is versioned JSON whose values are Base64 representations of buffers returned by `safeStorage.encryptString()`; Base64 is transport encoding, while the security comes from the platform backend used by Electron.
 
-Windows uses DPAPI, macOS uses Keychain, and Linux requires Secret Service or KWallet. Electron startup fails closed when encryption is unavailable or Linux reports the insecure `basic_text` backend.
+Windows uses DPAPI, macOS uses Keychain, and Linux requires Secret Service or KWallet. Electron startup fails closed when encryption is unavailable or Linux reports the insecure `basic_text` backend. Startup does not touch the Keychain: the vault is decrypted only when it already holds credentials, and encrypted (with a round-trip check) only when one is saved, so a first launch with nothing to protect shows no password prompt. Before the first Keychain access of a session, macOS builds show a short native message (English or Chinese by system language) saying that saved keys are encrypted with a key kept in the Keychain entry "Huabu Safe Storage"; it is worded for a first read of saved credentials or a first save (`withFirstUseNotice`).
 
 Non-secret provider configuration remains in the `model-settings` server record (`llm-config.json` on Disk) and integration status is derived from the secure in-memory snapshot. Environment-variable fallbacks remain supported and are not migrated because they are deployment-owned configuration rather than UI-owned persisted values.
 
