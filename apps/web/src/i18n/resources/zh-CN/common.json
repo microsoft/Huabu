@@ -1274,7 +1274,6 @@
     "noMissingMatches": "没有符合当前筛选条件的缺失节点",
     "rowActions": "{{name}} 的操作",
     "openAndKeep": "打开并保留",
-    "locateOnCanvas": "在画布中定位",
     "renameRow": "重命名",
     "filterBy": "按{{label}}筛选",
     "stopFilteringBy": "停止按{{label}}筛选",

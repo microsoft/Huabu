@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { openNodePreview } from '@/utils/activateNodeTarget';
-import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import { Button } from '../../Common/Button';
 import { DropdownMenu, DropdownMenuItem } from '../../Common/DropdownMenu';
@@ -28,7 +27,7 @@ export interface NodeRowMenu {
 
 /**
  * The actions menu of a node row, the same in the Layers and Topics panels:
- * open and keep the Preview, locate on the canvas, rename, move to another
+ * open and keep the Preview, rename, move to another
  * Space, delete. A right-click or the menu key opens it, as does its "…"
  * button; acting on a row outside the selection selects that row first, and an
  * action on a selected row covers the whole selection.
@@ -59,7 +58,7 @@ export function useNodeRowMenu(
       .nodes.filter((n) => n.selected)
       .map((n) => n.id);
 
-  // Locate and Move need the Canvas, which Studio and fullscreen Preview unmount.
+  // Move needs the Canvas, which Studio and fullscreen Preview unmount.
   const canvasMounted = useCanvasStore((state) =>
     Boolean(state.rfInstance && state.canvasWrapper),
   );
@@ -70,14 +69,6 @@ export function useNodeRowMenu(
     event.stopPropagation();
     setOpen(false);
     action();
-  };
-
-  const locate = () => {
-    const state = useCanvasStore.getState();
-    const ids = selectedIds();
-    if (state.rfInstance && state.canvasWrapper && ids.length > 0) {
-      revealNodesOnCanvas(state.rfInstance, state.canvasWrapper, ids, 400);
-    }
   };
 
   const trailing = (
@@ -114,11 +105,6 @@ export function useNodeRowMenu(
         >
           {t('layers.openAndKeep')}
         </DropdownMenuItem>
-        {canvasMounted && (
-          <DropdownMenuItem onClick={run(locate)}>
-            {t('layers.locateOnCanvas')}
-          </DropdownMenuItem>
-        )}
         {options.canRename && (
           <DropdownMenuItem
             shortcut="F2"

@@ -133,7 +133,6 @@ for (const panel of ['Layers', 'Topics'] as const) {
     const menu = page.getByRole('menu');
     await expect(menu.getByRole('menuitem')).toContainText([
       'Open and keep',
-      'Locate on canvas',
       'Rename',
       'Move to another Space',
       'Delete',

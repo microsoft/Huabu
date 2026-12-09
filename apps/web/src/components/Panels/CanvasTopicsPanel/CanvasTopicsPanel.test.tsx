@@ -881,7 +881,6 @@ describe('CanvasTopicsPanel', () => {
 
     it('opens on right-click, selecting a row outside the selection', () => {
       openMenu('b');
-      expect(item('Locate on canvas')).toBeDefined();
       expect(item('Open and keep')).toBeDefined();
       expect(item('Rename')).toBeDefined();
       expect(item('Move to another Space')).toBeDefined();
@@ -925,7 +924,7 @@ describe('CanvasTopicsPanel', () => {
     });
   });
 
-  it('offers no Locate or Move when the Canvas is not mounted', () => {
+  it('offers no Move when the Canvas is not mounted', () => {
     useCanvasStore.setState({
       rfInstance: null,
       canvasWrapper: null,
@@ -954,7 +953,6 @@ describe('CanvasTopicsPanel', () => {
       document.querySelectorAll('[role="menuitem"]'),
     ).map((el) => el.textContent);
     expect(names).toContain('Delete');
-    expect(names).not.toContain('Locate on canvas');
     expect(names).not.toContain('Move to another Space');
   });
 

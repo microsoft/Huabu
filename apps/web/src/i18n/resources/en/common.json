@@ -1274,7 +1274,6 @@
     "noMissingMatches": "No missing nodes match the current filters",
     "rowActions": "Actions for {{name}}",
     "openAndKeep": "Open and keep",
-    "locateOnCanvas": "Locate on canvas",
     "renameRow": "Rename",
     "filterBy": "Filter by {{label}}",
     "stopFilteringBy": "Stop filtering by {{label}}",
