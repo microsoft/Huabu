@@ -671,6 +671,27 @@ it('closes both roles for replacement and proven reuse while preserving sibling 
     });
 });
 
+it('closes both roles immediately when the owner revokes with an uppercase enrollment ID', async () => {
+  const d = await enroll('mixed-case-revoke');
+  const live = await Promise.all([
+    connect(d, 'agentlet'),
+    connect(d, 'session'),
+  ]);
+  const revoked = await app.inject({
+    method: 'DELETE',
+    url: '/api/agentlet/enrollments/' + d.tokens.enrollmentId.toUpperCase(),
+    headers: alice,
+  });
+  expect(revoked.statusCode).toBe(204);
+  // Well inside the 30-second identity sweep, so only the revocation fence closes them.
+  await vi.waitFor(
+    () => expect(live.map((s) => s.readyState)).toEqual([3, 3]),
+    {
+      timeout: 1_000,
+    },
+  );
+});
+
 it.each(['agentlet', 'session'] as const)(
   'fences the %s hello before decision and before gateway registration',
   async (role) => {

@@ -454,19 +454,22 @@ export class DeviceEnrollments {
   }
 
   async revoke(owner: string, id: string) {
-    const result = await this.pool.query<{ agentlet_id: string }>(
+    const result = await this.pool.query<{ id: string; agentlet_id: string }>(
       `UPDATE ${enrollments} SET revoked_at=coalesce(revoked_at,clock_timestamp()),revoke_reason=coalesce(revoke_reason,'owner'),sealed_successor=NULL
-      WHERE id=$1 AND principal_id=$2 RETURNING agentlet_id`,
+      WHERE id=$1 AND principal_id=$2 RETURNING id,agentlet_id`,
       [id, owner],
     );
-    if (!result.rows[0])
+    const row = result.rows[0];
+    if (!row)
       throw Object.assign(new Error('Enrollment unavailable'), {
         statusCode: 404,
       });
+    // PostgreSQL matches any UUID spelling; the in-memory fence and socket
+    // metadata hold its canonical text, so fence with the stored ID.
     disconnectEnrollment(
       owner,
-      result.rows[0].agentlet_id,
-      id,
+      row.agentlet_id,
+      row.id,
       'Device enrollment revoked',
     );
   }
