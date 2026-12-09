@@ -203,12 +203,17 @@ export const TreeRowItem = React.memo(
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      // The field is about to unmount; hand focus back to the row so F2 and
+      // the arrow keys keep working. A blur commit leaves focus where it went.
+      const row = e.currentTarget.closest<HTMLElement>('[role="treeitem"]');
       if (e.key === 'Enter') {
         handleSave();
-      } else if (e.key === 'Escape') {
+      } else {
         setEditValue(label);
         setIsEditing(false);
       }
+      requestAnimationFrame(() => row?.focus({ preventScroll: true }));
     };
 
     const handleToggleCollapse = (e: React.MouseEvent) => {

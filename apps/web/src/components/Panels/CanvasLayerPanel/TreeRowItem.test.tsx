@@ -99,6 +99,58 @@ describe('Layers row presentation', () => {
     expect(container.querySelector('input')).not.toBeNull();
   });
 
+  it.each(['Enter', 'Escape'])(
+    'hands focus back to the row when %s ends a rename, and not on blur',
+    async (key) => {
+      const onRename = vi.fn();
+      act(() =>
+        root.render(
+          <TreeRowItem
+            depth={0}
+            role="treeitem"
+            aria-selected={false}
+            tabIndex={-1}
+            icon={<span />}
+            label="Note"
+            editable
+            onRename={onRename}
+          />,
+        ),
+      );
+      const row = container.firstElementChild as HTMLElement;
+      const startRename = () =>
+        act(() =>
+          row.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+          ),
+        );
+      const settle = () =>
+        act(async () => {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
+
+      startRename();
+      const input = container.querySelector('input');
+      if (!input) throw new Error('Missing rename input');
+      act(() =>
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', { key, bubbles: true }),
+        ),
+      );
+      await settle();
+      expect(container.querySelector('input')).toBeNull();
+      expect(document.activeElement).toBe(row);
+
+      // Blur (clicking elsewhere) commits but must not pull focus back.
+      (document.activeElement as HTMLElement).blur();
+      startRename();
+      const second = container.querySelector('input') as HTMLInputElement;
+      act(() => second.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+      await settle();
+      expect(document.activeElement).not.toBe(row);
+    },
+  );
+
   it('does not activate the row on a double-click inside its rename field', () => {
     const onDoubleClick = vi.fn();
     const onRename = vi.fn();

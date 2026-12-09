@@ -381,6 +381,34 @@ describe('CanvasLayerTree activation', () => {
     expect(row('note-1').querySelector('.ring-info.ring-1')).toBeNull();
   });
 
+  it('moves into the editor of an open Note on Enter, but not on a click', async () => {
+    await renderTree([item('note-1', 'note')]);
+    act(() => {
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'note-1',
+      });
+    });
+    const focusRequest = () =>
+      usePreviewWorkspaceStore.getState().nodeFocusRequest;
+    expect(focusRequest()).toBeNull();
+
+    act(() => row('note-1').click());
+    expect(focusRequest()).toBeNull();
+
+    act(() =>
+      row('note-1').dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(focusRequest()).not.toBeNull();
+  });
+
   it('activates the split group containing an already visible node and sets preview search intent', async () => {
     await renderTree([item('pdf-1', 'pdf'), item('pdf-2', 'pdf')]);
     act(() => {

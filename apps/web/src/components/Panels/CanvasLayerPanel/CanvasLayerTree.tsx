@@ -1037,6 +1037,11 @@ export const CanvasLayerTree = ({
         });
         if (visibleGroup?.activeTabId) {
           previewState.activateTab(visibleGroup.activeTabId);
+          // A click leaves focus on the row; Enter or Space moves into the
+          // editor of a Note that is already open.
+          if (!options?.fromPointer && node.type === 'note') {
+            previewState.requestNodeFocus(visibleGroup.activeTabId);
+          }
         }
         rememberPreviewedAgent({
           kind: 'node',
