@@ -68,7 +68,8 @@ export async function captureWebAnnotation(args: {
   };
   const result = await probePage(args.nodeId, box);
   if (!result?.html) return { kind: 'unavailable' };
-  const signature = `${fingerprint(result.html)}@${result.scrollX},${result.scrollY}/${result.width}x${result.height}/${result.dark}`;
+  // A picture belongs to the Space it was uploaded to.
+  const signature = `${args.canvasId}/${fingerprint(result.html)}@${result.scrollX},${result.scrollY}/${result.width}x${result.height}/${result.dark}`;
   let src = lastPicture.get(args.nodeId);
   if (src?.signature !== signature) {
     const picture = await drawPagePicture({

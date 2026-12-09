@@ -8,6 +8,7 @@ import { openNewCanvas, personEdits } from './helpers';
 import type * as ArtifactModule from '../src/api/artifact';
 import type * as QuestionModule from '../src/components/Nodes/question/questionCompose';
 import type * as ProbeModule from '../src/components/Nodes/web/pageProbe';
+import type * as ThumbnailModule from '../src/components/Nodes/web/pageThumbnail';
 import type * as CanvasModule from '../src/store/canvasStore';
 import type * as ChatModule from '../src/store/chatStore';
 import type * as ToolModule from '../src/store/toolStore';
@@ -415,7 +416,184 @@ c.fillStyle = '#2e90ff'; c.fillRect(0, 0, 400, 100);
   // the picture is drawn from, so the scale applies once.
   const drawn = await ask(await inFrame('#scaled'));
   expect(drawn?.element).toBe('canvas#scaled');
-  expect(drawn?.html).toMatch(
-    /<img src="data:image\/png[^"]*" style="display:block;width:400px;height:100px" id="scaled">/,
+  const picture =
+    /<img src="data:image\/png[^"]*" style="([^"]*)" id="scaled">/.exec(
+      drawn?.html ?? '',
+    )?.[1];
+  expect(picture).toContain('display:block;');
+  expect(picture).toMatch(/(^|;)width:400px;/);
+  expect(picture).toMatch(/(^|;)height:100px;/);
+});
+
+test('a scrolled page is pictured as shown: fixed and pinned elements, scripted rules, hidden canvases', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  if (!canvasId) throw new Error('Missing Space');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font-family:system-ui}
+.bar{position:fixed;top:0;left:0;right:0;height:40px;background:#123456;color:#fff}
+.pin{position:absolute;top:400px;left:300px;width:120px;height:40px;background:#e5484d}
+.card{margin:60px 20px 0;height:120px;background:#dddddd}
+canvas.scratch{display:none}
+main{height:1200px}
+</style></head><body>
+<div class="bar">Fixed bar</div><div class="pin">Pinned</div>
+<main><div class="card">One</div><div class="card">Two</div><canvas class="scratch" width="50" height="50"></canvas><p id="ruled">Ruled</p></main>
+<script>
+var sheet = document.styleSheets[0];
+sheet.insertRule('#ruled{margin:20px;padding:10px;background:#2e90ff;color:#fff}', sheet.cssRules.length);
+</script>
+</body></html>`;
+  const src = await page.evaluate(
+    async ({ id, html }) => {
+      const artifactPath = '/src/api/artifact.ts';
+      const { uploadHtml } = (await import(
+        artifactPath
+      )) as typeof ArtifactModule;
+      return uploadHtml(
+        new File([html], 'scrolled.html', { type: 'text/html' }),
+        id,
+      );
+    },
+    { id: canvasId, html },
   );
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: NODE_ID,
+              nodeType: 'web',
+              data: { label: 'Scrolled page', src },
+              position: { x: 60, y: 60 },
+              size: { width: 640, height: 420 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.evaluate(async () => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(
+      canvasPath
+    )) as typeof CanvasModule;
+    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 1 });
+  });
+  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
+  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
+  const frame = node.frameLocator('iframe');
+  await expect(frame.locator('#ruled')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async (id) => {
+        const probePath = '/src/components/Nodes/web/pageProbe.ts';
+        const { isPageProbeReady, scrollPageBy } = (await import(
+          probePath
+        )) as typeof ProbeModule;
+        if (!isPageProbeReady(id)) return false;
+        scrollPageBy(id, 0, 150);
+        return true;
+      }, NODE_ID),
+    )
+    .toBe(true);
+  await expect
+    .poll(() => frame.locator('body').evaluate(() => window.scrollY))
+    .toBeGreaterThanOrEqual(150);
+  const scrollY = await frame.locator('body').evaluate(() => window.scrollY);
+
+  const origin = await node.locator('iframe').boundingBox();
+  const second = await frame.locator('.card').nth(1).boundingBox();
+  if (!origin || !second) throw new Error('Missing boxes');
+  const pictured = await page.evaluate(
+    async ({ id, box }) => {
+      const probePath = '/src/components/Nodes/web/pageProbe.ts';
+      const picturePath = '/src/components/Nodes/web/pageThumbnail.ts';
+      const { probePage } = (await import(probePath)) as typeof ProbeModule;
+      const { drawPagePicture } = (await import(
+        picturePath
+      )) as typeof ThumbnailModule;
+      const result = await probePage(id, box);
+      if (!result) throw new Error('The page did not answer');
+      const blob = await drawPagePicture({
+        html: result.html,
+        width: result.width,
+        height: result.height,
+        dark: result.dark,
+        scroll: { x: result.scrollX, y: result.scrollY },
+      });
+      if (!blob) throw new Error('The page was not drawn');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      return {
+        element: result.element,
+        scrollY: result.scrollY,
+        png: btoa(binary),
+      };
+    },
+    {
+      id: NODE_ID,
+      box: {
+        left: second.x - origin.x + 10,
+        top: second.y - origin.y + 10,
+        right: second.x - origin.x + 200,
+        bottom: second.y - origin.y + 60,
+      },
+    },
+  );
+  expect(pictured.scrollY).toBe(scrollY);
+  // Two cards share their class; the path names the second.
+  expect(pictured.element).toBe('body > main > div.card:nth-of-type(2)');
+  await expect(frame.locator(pictured.element)).toHaveText('Two');
+
+  // The fixed bar is still at the top, the pinned box has moved up with the
+  // document, the rule a script inserted is applied, and the hidden canvas
+  // takes no room.
+  const differing = await page.evaluate(
+    async ({ stored, live }) => {
+      const load = (data: string) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve(image);
+          image.onerror = () => reject(new Error('load failed'));
+          image.src = `data:image/png;base64,${data}`;
+        });
+      const pixels = async (data: string) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 420;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Missing 2D context');
+        context.drawImage(await load(data), 0, 0, 640, 420);
+        return context.getImageData(0, 0, 640, 420).data;
+      };
+      const [a, b] = await Promise.all([pixels(stored), pixels(live)]);
+      let count = 0;
+      for (let index = 0; index < a.length; index += 4) {
+        if (
+          Math.abs(a[index] - b[index]) +
+            Math.abs(a[index + 1] - b[index + 1]) +
+            Math.abs(a[index + 2] - b[index + 2]) >
+          90
+        )
+          count += 1;
+      }
+      return count / (a.length / 4);
+    },
+    {
+      stored: pictured.png,
+      live: (
+        await node.locator('iframe').screenshot({ scale: 'css' })
+      ).toString('base64'),
+    },
+  );
+  expect(differing).toBeLessThan(0.01);
 });

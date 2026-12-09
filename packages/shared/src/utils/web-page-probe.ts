@@ -117,14 +117,20 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
     var name = el.localName;
     if (el.id) return name + '#' + token(el.id);
     var classes = (el.getAttribute('class') || '').replace(/^\\s+|\\s+$/g, '');
-    if (classes) return name + '.' + classes.split(/\\s+/).slice(0, 3).map(token).join('.');
-    var index = 1, same = 0, sibling = el.parentElement ? el.parentElement.firstElementChild : null;
+    var names = classes ? classes.split(/\\s+/).slice(0, 3) : [];
+    // Siblings the step would also match are told apart by their order, so
+    // the second of two cards is not reported as the first.
+    var index = 1, same = 0, alike = 0, sibling = el.parentElement ? el.parentElement.firstElementChild : null;
     for (; sibling; sibling = sibling.nextElementSibling) {
       if (sibling.localName !== name) continue;
       same++;
       if (sibling === el) index = same;
+      var shares = true;
+      for (var n = 0; n < names.length; n++) if (!sibling.classList.contains(names[n])) shares = false;
+      if (shares) alike++;
     }
-    return same > 1 ? name + ':nth-of-type(' + index + ')' : name;
+    var base = names.length ? name + '.' + names.map(token).join('.') : name;
+    return alike > 1 ? base + ':nth-of-type(' + index + ')' : base;
   }
   function pathOf(el) {
     var steps = [];
@@ -193,18 +199,48 @@ export const WEB_PAGE_PROBE_SCRIPT = `(function () {
   // The document as it stands: what scripts drew is kept, the scripts are
   // not, and what only the live page holds is written into the markup.
   function snapshot() {
-    var live = document.documentElement, clone = live.cloneNode(true), i;
+    var live = document.documentElement, clone = live.cloneNode(true), i, r, css;
+    // The picture is drawn from the document's top and moved by the scroll,
+    // which would carry off what is fixed to the viewport: it is moved back.
+    var sx = window.scrollX, sy = window.scrollY;
+    if (sx || sy) {
+      var every = live.querySelectorAll('*'), twins = clone.querySelectorAll('*');
+      for (i = 0; i < every.length && i < twins.length; i++) {
+        if (getComputedStyle(every[i]).position !== 'fixed') continue;
+        twins[i].setAttribute('style', (twins[i].getAttribute('style') || '') + ';translate:' + sx + 'px ' + sy + 'px');
+      }
+    }
+    // Rules a script added to a style sheet live in the sheet, not in its
+    // text, so each sheet is written out as it now reads.
+    var sheets = live.querySelectorAll('style'), written = clone.querySelectorAll('style');
+    for (i = 0; i < sheets.length && i < written.length; i++) {
+      try {
+        var rules = sheets[i].sheet && sheets[i].sheet.cssRules;
+        if (!rules) continue;
+        for (css = '', r = 0; r < rules.length; r++) css += rules[r].cssText + '\\n';
+        written[i].textContent = css;
+      } catch (error) {}
+    }
+    var adopted = document.adoptedStyleSheets || [];
+    for (i = 0; i < adopted.length; i++) {
+      try {
+        for (css = '', r = 0; r < adopted[i].cssRules.length; r++) css += adopted[i].cssRules[r].cssText + '\\n';
+        var extra = document.createElement('style');
+        extra.textContent = css;
+        (clone.querySelector('head') || clone).appendChild(extra);
+      } catch (error) {}
+    }
     var canvases = live.querySelectorAll('canvas'), copies = clone.querySelectorAll('canvas');
     for (i = 0; i < canvases.length && i < copies.length; i++) {
       var image = document.createElement('img');
       try { image.setAttribute('src', canvases[i].toDataURL('image/png')); } catch (error) { continue; }
-      // Its layout size, before any transform: the picture keeps the
-      // canvas's own transform and its ancestors', which then apply once.
-      var laid = getComputedStyle(canvases[i]);
-      var style = canvases[i].getAttribute('style') || '';
-      image.setAttribute('style', style + ';width:' + laid.width + ';height:' + laid.height);
-      var names = canvases[i].getAttribute('class');
-      if (names) image.setAttribute('class', names);
+      // The picture stands exactly where the canvas does: every computed
+      // property is carried over, since rules that select a canvas no longer
+      // apply to it. The size is the layout size, before any transform, so
+      // the canvas's own transform and its ancestors' apply once.
+      var computed = getComputedStyle(canvases[i]);
+      for (css = '', r = 0; r < computed.length; r++) css += computed[r] + ':' + computed.getPropertyValue(computed[r]) + ';';
+      image.setAttribute('style', css);
       if (canvases[i].id) image.setAttribute('id', canvases[i].id);
       copies[i].parentNode.replaceChild(image, copies[i]);
     }

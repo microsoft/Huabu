@@ -199,18 +199,24 @@ describe('pageToSvg', () => {
     expect(svg).toMatch(/<body[^>]*><div style="position:fixed/);
   });
 
-  it('moves a scrolled document instead of scrolling it', () => {
-    const page =
-      '<!doctype html><html style="color:red"><body><p>42</p></body></html>';
-    // What flows moves up and left by the scroll; the page's own style on
-    // the root is kept.
-    expect(pageToSvg(page, 420, 300, false, { x: 12, y: 150 })).toMatch(
-      /<html[^>]* style="color:red;margin:-150px 0 0 -12px"/,
+  it('draws a scrolled document from its top in a frame moved by the scroll', () => {
+    const page = '<!doctype html><html><body><p>42</p></body></html>';
+    const svg = pageToSvg(page, 420, 300, false, { x: 12, y: 150 }) ?? '';
+    // The frame keeps the viewport's size, so what is positioned against
+    // the initial viewport still is, and shows what lies past its edges.
+    expect(svg).toContain(
+      '<foreignObject x="-12" y="-150" width="420" height="300" overflow="visible">',
     );
-    // A page at its top is left as it is.
-    expect(pageToSvg(page, 420, 300, false, { x: 0, y: 0 })).toMatch(
-      /<html[^>]* style="color:red"/,
-    );
+    // The backdrops are fixed to the viewport, so they are moved back.
+    expect(
+      svg.match(
+        /position:fixed;inset:0;z-index:-\d+;background:inherit;pointer-events:none;translate:12px 150px/g,
+      ),
+    ).toHaveLength(2);
+    // A page at its top is drawn as before.
+    const still = pageToSvg(page, 420, 300, false, { x: 0, y: 0 }) ?? '';
+    expect(still).toContain('<foreignObject width="100%" height="100%">');
+    expect(still).not.toContain('translate');
   });
 });
 

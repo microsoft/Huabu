@@ -269,7 +269,20 @@ export function WebReadingView({
             data-web-interaction-shield
             onWheel={
               interactive && probed
-                ? (event) => scrollPageBy(nodeId, event.deltaX, event.deltaY)
+                ? (event) => {
+                    // A wheel may report lines or pages rather than pixels.
+                    const unit =
+                      event.deltaMode === 1
+                        ? 16
+                        : event.deltaMode === 2
+                          ? event.currentTarget.clientHeight
+                          : 1;
+                    scrollPageBy(
+                      nodeId,
+                      event.deltaX * unit,
+                      event.deltaY * unit,
+                    );
+                  }
                 : undefined
             }
           />

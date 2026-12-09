@@ -172,27 +172,30 @@ export function pageToSvg(
   // In a document, the root's background (or failing that the body's)
   // fills the whole viewport. Inside an image it would stop at the end of
   // the content, so a backdrop that inherits each one stands in for it.
+  // An image does not scroll, so a scrolled document is drawn from its top
+  // in a frame moved up and left by the scroll, which shows past its edges.
+  // The frame stays the size of the viewport, so what is positioned against
+  // the initial viewport still is. What is fixed to the viewport would be
+  // carried off with the frame: the page probe moves the page's own fixed
+  // elements back, and the backdrops are moved back here.
+  const scrolled = scroll.x !== 0 || scroll.y !== 0;
+  const back = scrolled ? `;translate:${scroll.x}px ${scroll.y}px` : '';
   const backdrop = (parent: Element, order: number) => {
     const fill = page.createElement('div');
     fill.setAttribute(
       'style',
-      `position:fixed;inset:0;z-index:${order};background:inherit;pointer-events:none`,
+      `position:fixed;inset:0;z-index:${order};background:inherit;pointer-events:none${back}`,
     );
     parent.prepend(fill);
   };
   if (page.body) backdrop(page.body, -2147483647);
   backdrop(page.documentElement, -2147483646);
-  // An image does not scroll, so a scrolled document is moved instead. The
-  // margin moves what flows and leaves what is fixed to the viewport, the
-  // backdrops included, where it is.
-  if (scroll.x || scroll.y)
-    page.documentElement.setAttribute(
-      'style',
-      `${page.documentElement.getAttribute('style') ?? ''};margin:${-scroll.y}px 0 0 ${-scroll.x}px`,
-    );
   const markup = new XMLSerializer().serializeToString(page.documentElement);
   if (!markup) return null;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`;
+  const frame = scrolled
+    ? `x="${-scroll.x}" y="${-scroll.y}" width="${width}" height="${height}" overflow="visible"`
+    : 'width="100%" height="100%"';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject ${frame}>${markup}</foreignObject></svg>`;
 }
 
 async function readSource(request: Page): Promise<string | null> {
