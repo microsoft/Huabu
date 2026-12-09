@@ -220,7 +220,7 @@ export const routes = {
   acpRuntimeConfig: '/acp/runtime-config',
   acpConnectionCommand: '/acp/connection-command',
   acpConnectionCredentialsReset: '/acp/connection-credentials/reset',
-  // Key-bound device enrollment; absent (404) unless the Server enables it.
+  // Bubble with a configured public origin serves these enrollment routes.
   agentletEnrollments: '/agentlet/enrollments',
   agentletEnrollment: (enrollmentId: string) =>
     `/agentlet/enrollments/${enc(enrollmentId)}`,
