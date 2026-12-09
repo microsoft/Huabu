@@ -16,10 +16,16 @@ export interface AgentProcessEvents {
   stderr: [line: string];
 }
 
+/** Lines of stderr kept to explain an unexpected exit. */
+const MAX_STDERR_LINES = 8;
+
 export class AgentProcess extends EventEmitter<AgentProcessEvents> {
   private process: ChildProcess | null = null;
   private processGroupId: number | null = null;
   private readonly options: AgentProcessOptions;
+  private readonly recentStderr: string[] = [];
+  private exitInfo: { code: number | null; signal: string | null } | null =
+    null;
 
   get pid(): number | undefined {
     return this.process?.pid ?? this.processGroupId ?? undefined;
@@ -102,6 +108,9 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
     if (stderr) {
       const rl = createInterface({ input: stderr });
       rl.on('line', (line) => {
+        this.recentStderr.push(line);
+        if (this.recentStderr.length > MAX_STDERR_LINES)
+          this.recentStderr.shift();
         this.emit('stderr', line);
       });
     }
@@ -112,8 +121,22 @@ export class AgentProcess extends EventEmitter<AgentProcessEvents> {
 
     this.process.on('exit', (code, signal) => {
       this.process = null;
+      this.exitInfo = { code, signal };
       this.emit('exit', code, signal);
     });
+  }
+
+  /**
+   * Why the process ended: exit code or signal plus the last stderr lines.
+   * Empty while it has not exited. Lets callers explain an early exit instead
+   * of reporting only that it happened.
+   */
+  describeExit(): string {
+    if (!this.exitInfo) return '';
+    const { code, signal } = this.exitInfo;
+    const how = signal ? `signal ${signal}` : `code ${code}`;
+    const tail = this.recentStderr.join('\n').trim();
+    return tail ? ` (${how}): ${tail}` : ` (${how})`;
   }
 
   /** Write a JSON message to agent stdin */
