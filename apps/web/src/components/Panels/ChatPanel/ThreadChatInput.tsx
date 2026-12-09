@@ -135,7 +135,7 @@ export function ThreadChatInput({
               {t('chat.queuePending')}
             </div>
           ) : null}
-          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-6">
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {turn.status !== 'pending' ? (
@@ -150,9 +150,9 @@ export function ThreadChatInput({
                     itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
-                  <div className="pointer-events-none absolute -top-5 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                  <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                     {/* One capsule: send it now, or take it out of the queue. */}
-                    <div className="bg-inverse flex items-center gap-1 rounded-xl px-2 py-0.5">
+                    <div className="bg-inverse flex items-center gap-0.5 rounded-lg px-1.5 py-px">
                       {turn.status === 'pending' &&
                       props.isStreaming &&
                       !stopping ? (
@@ -160,7 +160,7 @@ export function ThreadChatInput({
                           variant="ghost"
                           size="sm"
                           iconOnly
-                          className="text-fg-inverse enabled:hover:bg-fg-inverse/15 focus-visible:ring-fg-inverse rounded-lg focus-visible:ring-1"
+                          className="text-fg-inverse enabled:hover:bg-fg-inverse/15 focus-visible:ring-fg-inverse size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
                           title={t('chat.steerQueuedTurn')}
                           aria-label={t('chat.steerQueuedLabel')}
                           onClick={() => {
@@ -176,7 +176,7 @@ export function ThreadChatInput({
                         variant="ghost"
                         size="sm"
                         iconOnly
-                        className="text-fg-inverse enabled:hover:bg-fg-inverse/15 focus-visible:ring-fg-inverse rounded-lg focus-visible:ring-1"
+                        className="text-fg-inverse enabled:hover:bg-fg-inverse/15 focus-visible:ring-fg-inverse size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
                         title={t('chat.removeFromQueue')}
                         disabled={turn.status !== 'pending'}
                         onClick={() => {
