@@ -74,6 +74,7 @@ import {
 import {
   DesktopSecureSecretStore,
   isDesktopSecretId,
+  withFirstUseNotice,
 } from './secure-secrets.js';
 import { openServerFile } from './server-files.js';
 import {
@@ -258,12 +259,60 @@ let applicationUrl: string | null = null;
 let remoteServerOrigin: string | null = null;
 let localAgentManager: LocalAgentManager | null = null;
 
+/** Explanation shown before the first Keychain access, by language and use. */
+const KEYCHAIN_NOTICE = {
+  en: {
+    write: {
+      message: 'Huabu will save your keys',
+      detail:
+        'The API keys and sign-in credentials you enter are encrypted and stored on this Mac. The encryption key is kept in your macOS Keychain.',
+    },
+    read: {
+      message: 'Huabu will read the keys you saved',
+      detail:
+        'The API keys and sign-in credentials you saved are stored encrypted. The encryption key is kept in your macOS Keychain.',
+    },
+    button: 'Continue',
+  },
+  zh: {
+    write: {
+      message: 'Huabu 要保存你的密钥',
+      detail:
+        '你填写的 API Key 和登录凭据会加密后存放在这台电脑上，加密用的钥匙放在 macOS 钥匙串里。',
+    },
+    read: {
+      message: 'Huabu 要读取你保存过的密钥',
+      detail:
+        '你之前保存的 API Key 和登录凭据是加密存放的，加密用的钥匙在 macOS 钥匙串里。',
+    },
+    button: '继续',
+  },
+} as const;
+
+/**
+ * `safeStorage` with an explanation shown before the first Keychain access.
+ * The vault is read or written only when a credential exists or is being
+ * saved, so a launch with no saved credentials never reaches this.
+ */
+const keychainCodec = withFirstUseNotice(safeStorage, (use) => {
+  if (process.platform !== 'darwin') return;
+  const text = KEYCHAIN_NOTICE[app.getLocale().startsWith('zh') ? 'zh' : 'en'];
+  dialog.showMessageBoxSync({
+    type: 'info',
+    title: 'Huabu',
+    message: text[use].message,
+    detail: text[use].detail,
+    buttons: [text.button],
+    noLink: true,
+  });
+});
+
 function registerLocalAgent(origin: string): void {
   let secrets: DesktopSecureSecretStore | undefined;
   const getSecrets = (): DesktopSecureSecretStore =>
     (secrets ??= new DesktopSecureSecretStore(
       join(app.getPath('userData'), 'remote-agent'),
-      safeStorage,
+      keychainCodec,
     ));
   const key = createHash('sha256').update(origin).digest('hex');
   const bundleDir = IS_DEV
@@ -1427,16 +1476,8 @@ app.whenReady().then(async () => {
           'A Linux Secret Service or KWallet backend is required to protect credentials.',
         );
       }
-      const probe = `huabu-safe-storage-probe-${Date.now()}`;
-      if (
-        safeStorage.decryptString(safeStorage.encryptString(probe)) !== probe
-      ) {
-        throw new Error(
-          'Operating-system credential encryption verification failed.',
-        );
-      }
       const dataDir = join(app.getPath('userData'), 'data');
-      secureSecretStore = new DesktopSecureSecretStore(dataDir, safeStorage);
+      secureSecretStore = new DesktopSecureSecretStore(dataDir, keychainCodec);
     }
 
     // The local Server's Agentlet must inherit the login-shell PATH.

@@ -5,9 +5,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DesktopSecureSecretStore, isDesktopSecretId } from './secure-secrets';
+import {
+  DesktopSecureSecretStore,
+  isDesktopSecretId,
+  withFirstUseNotice,
+} from './secure-secrets';
 
 const directories: string[] = [];
 const codec = {
@@ -145,5 +149,38 @@ describe('isDesktopSecretId', () => {
         false,
       );
     }
+  });
+});
+
+describe('withFirstUseNotice', () => {
+  it('stays silent for an empty vault and announces once on first use', () => {
+    const notice = vi.fn();
+    const guarded = withFirstUseNotice(codec, notice);
+    const dataDir = createDataDir();
+
+    const store = new DesktopSecureSecretStore(dataDir, guarded);
+    expect(store.snapshot()).toEqual({});
+    expect(notice).not.toHaveBeenCalled();
+
+    store.set('llm:provider:openai:api-key', 'one');
+    store.set('integration:tavily:api-key', 'two');
+    expect(notice).toHaveBeenCalledTimes(1);
+    expect(notice).toHaveBeenCalledWith('write');
+  });
+
+  it('says it is a read when the first use decrypts what was saved', () => {
+    const dataDir = createDataDir();
+    new DesktopSecureSecretStore(dataDir, codec).set(
+      'llm:provider:openai:api-key',
+      'one',
+    );
+    const notice = vi.fn();
+
+    new DesktopSecureSecretStore(
+      dataDir,
+      withFirstUseNotice(codec, notice),
+    ).snapshot();
+
+    expect(notice).toHaveBeenCalledWith('read');
   });
 });
