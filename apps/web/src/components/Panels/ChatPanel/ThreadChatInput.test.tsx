@@ -156,10 +156,11 @@ describe('ThreadChatInput', () => {
     ).toBe('2');
     expect(container.textContent).not.toContain('chat.queueMemoryOnly');
     const row = container.querySelector('li');
-    // Each queued message carries its own status line above it.
-    expect(row?.querySelector('[role="status"]')?.textContent).toBe(
-      'chat.queuePending',
-    );
+    // The list has one heading; a message gets its own status only while sent.
+    expect(
+      container.querySelector('section > [role="status"]')?.textContent,
+    ).toBe('chat.queuePending');
+    expect(row?.querySelector('[role="status"]')).toBeNull();
     expect(container.textContent).not.toContain('chat.queueCount');
     const queue = container.querySelector('section');
     const changes = container.querySelector('[data-change-review]');
@@ -173,17 +174,18 @@ describe('ThreadChatInput', () => {
       container?.querySelector<HTMLButtonElement>(
         '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
       );
-    for (const [turnStatus, label] of [
-      ['sending', 'chat.queueSending'],
-      ['pending', 'chat.queuePending'],
-    ] as const) {
+    for (const turnStatus of ['sending', 'pending'] as const) {
       act(() =>
         chat.setQueuedTurnStatus(session.threadId, 'queued-1', turnStatus),
       );
       const itemStatus = row?.querySelector('[role="status"]');
-      expect(itemStatus?.textContent).toBe(label);
-      // The status line sits above the message; actions only while it waits.
-      expect(itemStatus?.closest('li')?.contains(message ?? null)).toBe(true);
+      expect(itemStatus?.textContent ?? null).toBe(
+        turnStatus === 'sending' ? 'chat.queueSending' : null,
+      );
+      expect(
+        container.querySelector('section > [role="status"]') === null,
+      ).toBe(turnStatus === 'sending');
+      // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
     // Once the turn being sent is in the conversation it is not listed twice.
@@ -230,7 +232,7 @@ describe('ThreadChatInput', () => {
     expect(changes?.nextElementSibling).toBe(input);
   });
 
-  it('shows a labelled send-now action on a queued message while a turn runs, without hovering', () => {
+  it('offers a labelled send-now action on each queued message while a turn runs, and lists the queued heading once', () => {
     const steer = vi
       .spyOn(turnController, 'steerAgentTurn')
       .mockResolvedValue(undefined);
@@ -276,12 +278,18 @@ describe('ThreadChatInput', () => {
         ),
       );
     render(false);
-    expect(container.textContent).not.toContain('chat.steerQueuedLabel');
+    expect(
+      container.querySelector('button[aria-label="chat.steerQueuedLabel"]'),
+    ).toBeNull();
     render(true);
-    const actions = [...container.querySelectorAll('button')].filter(
-      (button) => button.textContent === 'chat.steerQueuedLabel',
-    );
+    const actions = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="chat.steerQueuedLabel"]',
+      ),
+    ];
     expect(actions).toHaveLength(2);
+    // Two queued messages share one "queued" heading.
+    expect(container.textContent?.split('chat.queuePending').length).toBe(2);
     act(() => actions[1]?.click());
     // The chosen message moves to the head, marked as a steer.
     expect(

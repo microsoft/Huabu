@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { X } from 'lucide-react';
+import { CornerDownRight, X } from 'lucide-react';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -127,57 +127,66 @@ export function ThreadChatInput({
               </Button>
             </div>
           ) : null}
-          <ol className="-mx-2 max-h-60 space-y-2 overflow-y-auto overscroll-contain px-2">
+          {/* One heading for the whole list, not one status per message. */}
+          {!paused &&
+          !stopping &&
+          queuedMessages.some((turn) => turn.status === 'pending') ? (
+            <div className="text-fg-muted flex items-center" role="status">
+              {t('chat.queuePending')}
+            </div>
+          ) : null}
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
-                {/* Status on the left, what can be done with the message on
-                    the right: one quiet line above the message itself. */}
-                <div className="text-fg-muted mb-1 flex min-h-6 items-center justify-between gap-2">
-                  <span role="status">
-                    {turn.status !== 'pending'
-                      ? t('chat.queueSending')
-                      : paused || stopping
-                        ? null
-                        : t('chat.queuePending')}
-                  </span>
-                  {turn.status === 'pending' &&
-                  props.isStreaming &&
-                  !stopping ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-fg-muted hover:text-fg-default h-6 px-1.5 text-xs"
-                      title={t('chat.steerQueuedTurn')}
-                      onClick={() => {
-                        promoteQueuedTurnToSteer(threadId, turn.id);
-                        void steerAgentTurn(session, turn.id);
-                        props.onCommit?.();
-                      }}
-                    >
-                      {t('chat.steerQueuedLabel')}
-                    </Button>
-                  ) : null}
-                </div>
-                {/* Removing sits on the message itself, away from the main
-                    action, and shows on hover or focus. */}
+                {turn.status !== 'pending' ? (
+                  <div
+                    className="text-fg-muted mb-1 flex min-h-6 items-center"
+                    role="status"
+                  >
+                    {t('chat.queueSending')}
+                  </div>
+                ) : null}
+                {/* What can be done with the message shows on the message
+                    itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
-                  <div className="pointer-events-none absolute -top-2 -right-2 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      shape="pill"
-                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
-                      title={t('chat.removeFromQueue')}
-                      disabled={turn.status !== 'pending'}
-                      onClick={() => {
-                        removeQueuedTurn(threadId, turn.id);
-                        props.onCommit?.();
-                      }}
-                    >
-                      <X aria-hidden="true" />
-                    </Button>
+                  <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                    {/* One capsule: send it now, or take it out of the queue. */}
+                    <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
+                      {turn.status === 'pending' &&
+                      props.isStreaming &&
+                      !stopping ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
+                          title={t('chat.steerQueuedTurn')}
+                          aria-label={t('chat.steerQueuedLabel')}
+                          onClick={() => {
+                            promoteQueuedTurnToSteer(threadId, turn.id);
+                            void steerAgentTurn(session, turn.id);
+                            props.onCommit?.();
+                          }}
+                        >
+                          <CornerDownRight aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
+                        title={t('chat.removeFromQueue')}
+                        disabled={turn.status !== 'pending'}
+                        onClick={() => {
+                          removeQueuedTurn(threadId, turn.id);
+                          props.onCommit?.();
+                        }}
+                      >
+                        <X aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </li>
