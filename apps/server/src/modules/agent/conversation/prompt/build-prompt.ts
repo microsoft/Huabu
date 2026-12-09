@@ -472,8 +472,6 @@ export async function rebuildContextMessages(
 ): Promise<PiMessage[]> {
   const out: PiMessage[] = [];
   for (const turn of turns) {
-    // The agent never received this turn, so it is not part of its context.
-    if (turn.meta?.stopReason === NOT_STARTED_STOP_REASON) continue;
     out.push(...(await rebuildTurnMessages(turn, opts)));
   }
   return out;
@@ -494,6 +492,8 @@ export async function rebuildTurnMessages(
   turn: AgentTurn,
   opts: { canvasId: string | null },
 ): Promise<PiMessage[]> {
+  // The agent never received this turn, so it is not part of its context.
+  if (turn.meta?.stopReason === NOT_STARTED_STOP_REASON) return [];
   const out: PiMessage[] = [];
   const rendered = turn.request?.rendered;
   if (rendered && rendered.length > 0) {

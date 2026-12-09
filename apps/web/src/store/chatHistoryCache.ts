@@ -41,7 +41,14 @@ export function keepUnsentMessages(
   let lastTurn: string | undefined;
   for (const message of current) {
     if (message.historyTurnId) lastTurn = message.historyTurnId;
-    if (message.role === 'user' && message.delivery && !present.has(message.id))
+    // Only a send the server has no turn for: one history already names, such
+    // as a failed start, is dropped when a later turn replaces it.
+    if (
+      message.role === 'user' &&
+      message.delivery &&
+      !message.historyTurnId &&
+      !present.has(message.id)
+    )
       kept.push({ after: lastTurn, message });
   }
   if (kept.length === 0) return next;
