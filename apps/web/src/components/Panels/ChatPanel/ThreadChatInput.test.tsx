@@ -278,11 +278,15 @@ describe('ThreadChatInput', () => {
         ),
       );
     render(false);
-    expect(container.textContent).not.toContain('chat.steerQueuedLabel');
+    expect(
+      container.querySelector('button[aria-label="chat.steerQueuedLabel"]'),
+    ).toBeNull();
     render(true);
-    const actions = [...container.querySelectorAll('button')].filter(
-      (button) => button.textContent === 'chat.steerQueuedLabel',
-    );
+    const actions = [
+      ...container.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label="chat.steerQueuedLabel"]',
+      ),
+    ];
     expect(actions).toHaveLength(2);
     // Two queued messages share one "queued" heading.
     expect(container.textContent?.split('chat.queuePending').length).toBe(2);
