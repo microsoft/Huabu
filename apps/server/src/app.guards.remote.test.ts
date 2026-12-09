@@ -28,7 +28,7 @@ beforeAll(async () => {
   vi.stubEnv('HUABU_IDENTITY_PROVIDER', 'bubble');
   vi.stubEnv('HUABU_POSTGRES_URL', db.href);
   vi.stubEnv('HUABU_PUBLIC_ORIGIN', publicOrigin);
-  vi.stubEnv('HUABU_ALLOWED_HOSTS', 'huabu-backend');
+  vi.stubEnv('HUABU_ALLOWED_HOSTS', 'huabu-backend,2001:db8::11');
   vi.stubEnv('HUABU_CONNECTION_TOKEN', 'guard-test-instance');
   vi.stubEnv('HUABU_BUBBLE_OWNER', 'owner');
   vi.stubEnv(
@@ -77,6 +77,41 @@ it('checks Host before admission across Huabu, device, and Bubble HTTP routes', 
         .statusCode,
     ).toBe(200);
   }
+});
+
+it('admits an authenticated request addressed to a configured bare IPv6 alias', async () => {
+  const identity = (host: string) =>
+    app.inject({
+      url: '/api/identity',
+      remoteAddress,
+      headers: { ...member, host },
+    });
+  const unknown = await identity('[2001:db8::12]:3001');
+  expect(unknown.statusCode).toBe(403);
+  expect(unknown.json().code).toBe('INVALID_HOST');
+  const allowed = await identity('[2001:0db8:0:0:0:0:0:11]:3001');
+  expect(allowed.statusCode).toBe(200);
+  expect(allowed.json().principal.principalId).toBe('owner');
+});
+
+it('admits an authenticated write from the IPv6 alias through the Origin fallback', async () => {
+  const issue = (origin: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/agentlet/enrollment-codes',
+      remoteAddress,
+      headers: { ...member, host: 'huabu-backend:3001', origin },
+      payload: {},
+    });
+  const unknown = await issue('https://[2001:db8::12]:8443');
+  expect(unknown.statusCode).toBe(403);
+  expect(unknown.json().code).toBe('BAD_ORIGIN');
+  const allowed = await issue('https://[2001:db8::11]:8443');
+  expect(allowed.statusCode).toBe(200);
+  expect(allowed.json()).toMatchObject({
+    origin: publicOrigin,
+    principalId: 'owner',
+  });
 });
 
 it('checks browser signals before the Bearer exception on writes', async () => {
