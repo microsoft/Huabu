@@ -120,12 +120,19 @@ export function SpaceCommandCard({ part }: ToolPart<SpaceCommandsToolPart>) {
             before: '移至另一节点之前',
             after: '移至另一节点之后',
           }
-        : {
-            top: 'to front',
-            bottom: 'to back',
-            before: 'before another node',
-            after: 'after another node',
-          };
+        : i18n.language.startsWith('ru')
+          ? {
+              top: 'на передний план',
+              bottom: 'на задний план',
+              before: 'перед другим узлом',
+              after: 'после другого узла',
+            }
+          : {
+              top: 'to front',
+              bottom: 'to back',
+              before: 'before another node',
+              after: 'after another node',
+            };
       const detail =
         change.operation === 'aligned'
           ? alignDetails[(change.detail ?? '') as keyof typeof alignDetails]

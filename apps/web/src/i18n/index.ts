@@ -11,9 +11,10 @@ import {
 } from '@/utils/desktopStorage';
 
 import enCommon from './resources/en/common.json';
+import ruCommon from './resources/ru/common.json';
 import zhCNCommon from './resources/zh-CN/common.json';
 
-export const supportedLngs = ['en', 'zh-CN'] as const;
+export const supportedLngs = ['en', 'zh-CN', 'ru'] as const;
 export type SupportedLanguage = (typeof supportedLngs)[number];
 
 export const defaultNS = 'common';
@@ -32,6 +33,7 @@ void i18n
     resources: {
       en: { common: enCommon },
       'zh-CN': { common: zhCNCommon },
+      ru: { common: ruCommon },
     },
     fallbackLng: 'en',
     supportedLngs,
@@ -44,8 +46,12 @@ void i18n
       order: ['applicationPreference', 'navigator', 'htmlTag'],
       caches: desktop ? [] : ['localStorage'],
       lookupLocalStorage: 'huabu.language',
-      convertDetectedLanguage: (lng) =>
-        lng.toLowerCase().startsWith('zh') ? 'zh-CN' : lng,
+      convertDetectedLanguage: (lng) => {
+        const lower = lng.toLowerCase();
+        if (lower.startsWith('zh')) return 'zh-CN';
+        if (lower === 'ru' || lower.startsWith('ru-')) return 'ru';
+        return lng;
+      },
     },
     react: {
       useSuspense: false,
