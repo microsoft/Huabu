@@ -13,9 +13,11 @@ import { useTranslation } from 'react-i18next';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { getWebPage, getWebReader } from '@/api/web';
 import { Button } from '@/components/Common/Button';
+import { useToolStore } from '@/store/toolStore';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
 import { PAGE_RETRY_DELAYS_MS } from './livePages';
+import { attachPageFrame, carriesPageProbe, scrollPageBy } from './pageProbe';
 import { useParentPointerPressed } from './parentPointer';
 import { ReaderFrame } from './ReaderFrame';
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
@@ -68,7 +70,14 @@ export function WebReadingView({
   // The page takes the pointer only when it is the selected node, and never
   // while a gesture that began outside it is under way: a resize or a drag
   // would stall as soon as the pointer crossed the frame.
-  const takesPointer = useParentPointerPressed() ? false : interactive;
+  // Nor while the Annotate tool is on: a rectangle is dragged over the page,
+  // not inside it, so the page stays behind its shield.
+  const annotating = useToolStore(
+    (state) =>
+      state.mouseToolPreference === 'annotate' && !state.pendingNodeType,
+  );
+  const takesPointer =
+    useParentPointerPressed() || annotating ? false : interactive;
   const remoteHref = normalizeSafeLinkHref(src);
   const [page, setPage] = useState<{
     src: string;
@@ -172,6 +181,12 @@ export function WebReadingView({
 
   const pageSrc = page?.src;
   const snapshot = page?.snapshot;
+  // A page served with the probe can be asked what a rectangle covers.
+  const probed = !failed && carriesPageProbe(pageSrc);
+  useEffect(() => {
+    const frame = iframeRef.current;
+    return probed && frame ? attachPageFrame(nodeId, frame) : undefined;
+  }, [probed, nodeId, pageSrc, retryAttempt]);
 
   if (remoteHref && !reader) return <>{fallback}</>;
 
@@ -237,11 +252,22 @@ export function WebReadingView({
             {t(page ? 'node.noSource' : 'status.loading')}
           </div>
         )}
-        {!interactive && !failed ? (
+        {(!interactive || annotating) && !failed ? (
           <div
-            className="absolute inset-0"
+            // Under Annotate the selected page still scrolls, as a selected
+            // Note does: the wheel is passed on to it.
+            className={
+              interactive && probed
+                ? 'nowheel nopan absolute inset-0'
+                : 'absolute inset-0'
+            }
             aria-hidden="true"
             data-web-interaction-shield
+            onWheel={
+              interactive && probed
+                ? (event) => scrollPageBy(nodeId, event.deltaX, event.deltaY)
+                : undefined
+            }
           />
         ) : null}
       </div>

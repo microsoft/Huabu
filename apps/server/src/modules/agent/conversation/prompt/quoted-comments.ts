@@ -156,7 +156,11 @@ export function renderQuotedComments(
         '<quoted_comment>',
         ...(item.source?.kind === 'image'
           ? [
-              `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.${
+              `${
+                item.source.page
+                  ? `This comment points at part of a Web node's page on the Canvas. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" are a picture of the page as the user saw it, with what they pointed at; ${item.source.page.quotesText ? 'the quote below is the text inside the region, as the page reported it' : "the region covers no text, so the quote below is only the node's label"}. The node's own source is its HTML file, not the picture. The page may have changed since capture.`
+                  : `This comment points at an Image node on the Canvas, not at text. The visuals after this block that mention "${imageCommentVisualName(numbers[index] ?? 0)}" show what the user pointed at; the quote below is only the node's label. The node may have changed since capture.`
+              }${
                 item.source.region
                   ? options.canCropImages
                     ? " The image is scaled down to at most 1568px on its longest edge; to see the region at full resolution, download the captured image (the `captured_src` artifact key below, in the Space `canvas_id`) and crop the region from it with your tools, using the region below (fractions of the image's natural size)."
@@ -171,6 +175,16 @@ export function renderQuotedComments(
               item.source.region
                 ? `<region unit="fraction-of-image" x="${item.source.region.x}" y="${item.source.region.y}" width="${item.source.region.width}" height="${item.source.region.height}" />`
                 : '<region>whole image</region>',
+              ...(item.source.page
+                ? [
+                    `<page scroll_x="${item.source.page.scrollX}" scroll_y="${item.source.page.scrollY}" viewport_width="${item.source.page.width}" viewport_height="${item.source.page.height}" />`,
+                    ...(item.source.page.element
+                      ? [
+                          `<element>${escapeXmlText(item.source.page.element)}</element>`,
+                        ]
+                      : []),
+                  ]
+                : []),
               '</source>',
             ]
           : item.source?.kind === 'note'

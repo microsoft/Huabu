@@ -1,0 +1,307 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { expect, test } from '@playwright/test';
+
+import { openNewCanvas, personEdits } from './helpers';
+
+import type * as ArtifactModule from '../src/api/artifact';
+import type * as QuestionModule from '../src/components/Nodes/question/questionCompose';
+import type * as ProbeModule from '../src/components/Nodes/web/pageProbe';
+import type * as CanvasModule from '../src/store/canvasStore';
+import type * as ChatModule from '../src/store/chatStore';
+import type * as ToolModule from '../src/store/toolStore';
+
+const NODE_ID = 'node-annotate-web-page';
+const SCRIPTED =
+  'Figures cover the last seven days; this line was written by a script.';
+
+// A page as an Agent makes one: part of it is written and drawn by script,
+// and it is taller than its node.
+const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+body{font-family:system-ui;margin:0;padding:20px;background:#f6f7f9;color:#222}
+.grid{display:flex;gap:12px}.card{flex:1;background:#fff;border-radius:10px;padding:12px}
+.num{font-size:24px;font-weight:700}h2{margin:24px 0 8px}p{line-height:1.6;margin:0 0 12px}
+#chart{background:#fff;border-radius:10px;display:block}
+</style></head><body>
+<h1>Weekly board</h1>
+<div class="grid">
+<div class="card"><div>Visits</div><div class="num">12,480</div></div>
+<div class="card"><div>Sign-ups</div><div class="num">642</div></div>
+</div>
+<h2>Trend</h2>
+<canvas id="chart" width="560" height="160"></canvas>
+<h2 id="notes-title">Notes</h2>
+<p id="notes"></p>
+<p id="second">The sign-up entry moved up to the <strong>second screen</strong>, and the confirmation step now follows registration.</p>
+<p>The first screen keeps one sentence and one button.</p>
+<p>Mobile plays the demo on tap.</p>
+<p>The footer carries the policy links.</p>
+<script>
+document.getElementById('notes').textContent = ${JSON.stringify(SCRIPTED)};
+var ctx = document.getElementById('chart').getContext('2d');
+ctx.strokeStyle = '#2e90ff'; ctx.lineWidth = 3; ctx.beginPath();
+[[20,140],[130,110],[240,120],[350,70],[460,50],[540,20]].forEach(function(p,i){ i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]); });
+ctx.stroke();
+</script>
+</body></html>`;
+
+test.use({ hasTouch: false, isMobile: false });
+
+test('a rectangle over a live page stages its text, its element and a picture of the page as shown', async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  if (!canvasId) throw new Error('Missing Space');
+
+  const src = await page.evaluate(
+    async ({ id, html }) => {
+      const artifactPath = '/src/api/artifact.ts';
+      const { uploadHtml } = (await import(
+        artifactPath
+      )) as typeof ArtifactModule;
+      return uploadHtml(
+        new File([html], 'board.html', { type: 'text/html' }),
+        id,
+      );
+    },
+    { id: canvasId, html: PAGE },
+  );
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: NODE_ID,
+              nodeType: 'web',
+              data: { label: 'Weekly board', src },
+              position: { x: 60, y: 60 },
+              size: { width: 640, height: 420 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+
+  const destination = await page.evaluate(async (id) => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const questionPath = '/src/components/Nodes/question/questionCompose.ts';
+    const toolPath = '/src/store/toolStore.ts';
+    const { default: canvas, awaitQuestionCreation } = (await import(
+      canvasPath
+    )) as typeof CanvasModule;
+    const { createQuestionNode } = (await import(
+      questionPath
+    )) as typeof QuestionModule;
+    const { useToolStore } = (await import(toolPath)) as typeof ToolModule;
+    useToolStore.getState().setInputModePreference('mouse');
+    const created = createQuestionNode({
+      canvasId: id,
+      addNode: canvas.getState().addNode,
+      placementPoint: { x: 800, y: 60 },
+      binding: { kind: 'internal' },
+      mode: 'ask',
+      label: 'Reviewer',
+    });
+    await awaitQuestionCreation(id, created.nodeId);
+    const rf = canvas.getState().rfInstance;
+    if (!rf) throw new Error('Missing canvas instance');
+    await rf.setViewport({ x: 0, y: 0, zoom: 1 });
+    useToolStore.getState().chooseCanvasTool('annotate', false);
+    return created;
+  }, canvasId);
+
+  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
+  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
+  const frame = node.frameLocator('iframe');
+  await expect(frame.locator('#notes')).toHaveText(SCRIPTED);
+  const ready = () =>
+    page.evaluate(async (id) => {
+      const probePath = '/src/components/Nodes/web/pageProbe.ts';
+      const { isPageProbeReady } = (await import(
+        probePath
+      )) as typeof ProbeModule;
+      return isPageProbeReady(id);
+    }, NODE_ID);
+  await expect.poll(ready).toBe(true);
+
+  // A click selects the page, and the wheel then scrolls it, under the tool.
+  const nodeBox = await node.boundingBox();
+  if (!nodeBox) throw new Error('Missing node');
+  await page.mouse.click(nodeBox.x + 40, nodeBox.y + 40);
+  await page.mouse.move(nodeBox.x + 300, nodeBox.y + 200);
+  await page.mouse.wheel(0, 150);
+  const scrollY = () => frame.locator('body').evaluate(() => window.scrollY);
+  await expect.poll(scrollY).toBe(150);
+
+  const drag = async (box: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => {
+    await page.mouse.move(box.x, box.y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width, box.y + box.height, { steps: 6 });
+    await page.mouse.up();
+  };
+  const comment = async (text: string) => {
+    const input = page.getByRole('textbox', { name: 'Comment', exact: true });
+    await expect(input).toBeFocused();
+    await input.fill(text);
+    await input.press('Enter');
+    await expect(input).toHaveCount(0);
+  };
+  const staged = () =>
+    page.evaluate(async (id) => {
+      const chatPath = '/src/store/chatStore.ts';
+      const { useChatStore } = (await import(chatPath)) as typeof ChatModule;
+      return (
+        useChatStore.getState().threadsById[id]?.pendingQuotedComments ?? []
+      ).map(({ quote, contextBefore, contextAfter, source }) => ({
+        quote,
+        contextBefore,
+        contextAfter,
+        source,
+      }));
+    }, destination.threadId);
+
+  // Over a corner of the paragraph a script wrote: the whole paragraph is
+  // quoted, as the page shows it now.
+  const notes = await frame.locator('#notes').boundingBox();
+  if (!notes) throw new Error('Missing paragraph');
+  const overNotes = {
+    x: notes.x + 30,
+    y: notes.y + 4,
+    width: 120,
+    height: notes.height - 8,
+  };
+  await drag(overNotes);
+  await expect(page.getByRole('textbox', { name: 'Comment' })).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('form-open.png') });
+  await comment('Shorten this');
+
+  let comments = await staged();
+  expect(comments).toHaveLength(1);
+  expect(comments[0]).toMatchObject({
+    quote: SCRIPTED,
+    contextBefore: 'Notes',
+    source: { kind: 'image', nodeId: NODE_ID },
+  });
+  expect(comments[0]?.contextAfter).toContain('The sign-up entry moved up');
+  const first = comments[0]?.source;
+  if (first?.kind !== 'image' || !first.page || !first.region)
+    throw new Error('Expected a page picture');
+  expect(first.page).toMatchObject({
+    scrollY: 150,
+    width: 640,
+    height: 420,
+    element: 'p#notes',
+    quotesText: true,
+  });
+  expect(first.region.x).toBeCloseTo((overNotes.x - nodeBox.x) / 640, 2);
+  expect(first.region.y).toBeCloseTo((overNotes.y - nodeBox.y) / 420, 2);
+
+  // The mark stays on what was pointed at.
+  const mark = node.locator('[data-annotation-mark="staged"]');
+  await expect(mark).toHaveCount(1);
+  const markBox = await mark.boundingBox();
+  expect(markBox?.x).toBeCloseTo(overNotes.x, 0);
+  expect(markBox?.y).toBeCloseTo(overNotes.y, 0);
+
+  // The stored picture is the page as shown: scrolled, with what scripts
+  // wrote and drew.
+  const picture = await page.request.get(
+    `/api/canvas/${canvasId}/artifact/${first.src}`,
+  );
+  expect(picture.ok()).toBe(true);
+  expect(picture.headers()['content-type']).toContain('image/png');
+  const bytes = await picture.body();
+  await testInfo.attach('picture', { body: bytes, contentType: 'image/png' });
+  await node
+    .locator('iframe')
+    .screenshot({ path: testInfo.outputPath('live-page.png') });
+  const differing = await page.evaluate(
+    async ({ stored, live }) => {
+      const load = (data: string) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const image = new Image();
+          image.onload = () => resolve(image);
+          image.onerror = () => reject(new Error('load failed'));
+          image.src = `data:image/png;base64,${data}`;
+        });
+      const pixels = async (data: string) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 420;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Missing 2D context');
+        context.drawImage(await load(data), 0, 0, 640, 420);
+        return context.getImageData(0, 0, 640, 420).data;
+      };
+      const [a, b] = await Promise.all([pixels(stored), pixels(live)]);
+      let count = 0;
+      for (let index = 0; index < a.length; index += 4) {
+        if (
+          Math.abs(a[index] - b[index]) +
+            Math.abs(a[index + 1] - b[index + 1]) +
+            Math.abs(a[index + 2] - b[index + 2]) >
+          90
+        )
+          count += 1;
+      }
+      return count / (a.length / 4);
+    },
+    {
+      stored: bytes.toString('base64'),
+      live: (
+        await node.locator('iframe').screenshot({ scale: 'css' })
+      ).toString('base64'),
+    },
+  );
+  // The mark over the live page is in its screenshot and not in the picture.
+  expect(differing).toBeLessThan(0.04);
+
+  // Over the chart, which holds no text: the picture alone speaks, and it is
+  // the same picture, since the page has not changed.
+  const chart = await frame.locator('#chart').boundingBox();
+  if (!chart) throw new Error('Missing chart');
+  const visibleTop = Math.max(chart.y, nodeBox.y) + 6;
+  await drag({
+    x: chart.x + 60,
+    y: visibleTop,
+    width: 200,
+    height: chart.y + chart.height - visibleTop - 6,
+  });
+  await comment('Use bars');
+  comments = await staged();
+  expect(comments).toHaveLength(2);
+  expect(comments[1]).toMatchObject({
+    quote: 'Weekly board',
+    contextBefore: '',
+    source: { kind: 'image', nodeId: NODE_ID, src: first.src },
+  });
+  const second = comments[1]?.source;
+  if (second?.kind !== 'image') throw new Error('Expected a page picture');
+  expect(second.page).toMatchObject({
+    element: 'canvas#chart',
+    quotesText: false,
+  });
+  await expect(mark).toHaveCount(2);
+
+  // Scrolling the page moves the marks with what they point at.
+  await page.mouse.move(nodeBox.x + 300, nodeBox.y + 200);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(scrollY).toBe(50);
+  await expect
+    .poll(async () => (await mark.first().boundingBox())?.y)
+    .toBeCloseTo(overNotes.y + 100, 0);
+  await page.screenshot({ path: testInfo.outputPath('marks.png') });
+});

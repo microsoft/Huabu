@@ -40,6 +40,11 @@ vi.mock('lottie-react', () => ({ default: () => null }));
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
+// The marks of staged comments are drawn from the chat store, which this
+// test has no use for.
+vi.mock('@/components/Panels/Canvas/annotate/AnnotationMarks', () => ({
+  WebAnnotationMarks: () => null,
+}));
 vi.mock('@/hooks/useNodePresentation', () => ({
   useNodePresentation: () => mocks.presentation,
 }));

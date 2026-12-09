@@ -11,6 +11,7 @@ import {
   DropdownMenuLink,
 } from '@/components/Common/DropdownMenu';
 import { Loading } from '@/components/Common/Loading';
+import { WebAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
 import { openServerFileInDesktop } from '@/hooks/useElectron';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import {
@@ -372,6 +373,9 @@ export const WebNode = memo(
           ) : (
             overview
           )}
+          {isLocalPage && !missingFileKind ? (
+            <WebAnnotationMarks canvasId={canvasId} nodeId={id} />
+          ) : null}
         </div>
       </NodeWrapper>
     );

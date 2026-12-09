@@ -198,6 +198,20 @@ describe('pageToSvg', () => {
     expect(svg).toMatch(/<html[^>]*><div style="position:fixed/);
     expect(svg).toMatch(/<body[^>]*><div style="position:fixed/);
   });
+
+  it('moves a scrolled document instead of scrolling it', () => {
+    const page =
+      '<!doctype html><html style="color:red"><body><p>42</p></body></html>';
+    // What flows moves up and left by the scroll; the page's own style on
+    // the root is kept.
+    expect(pageToSvg(page, 420, 300, false, { x: 12, y: 150 })).toMatch(
+      /<html[^>]* style="color:red;margin:-150px 0 0 -12px"/,
+    );
+    // A page at its top is left as it is.
+    expect(pageToSvg(page, 420, 300, false, { x: 0, y: 0 })).toMatch(
+      /<html[^>]* style="color:red"/,
+    );
+  });
 });
 
 describe('requestThumbnail', () => {

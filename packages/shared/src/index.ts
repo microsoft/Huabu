@@ -21,3 +21,4 @@ export * from './llm/image-capabilities.js';
 export * from './llm/model-roles.js';
 export { isFileReference } from './utils/file-reference.js';
 export * from './utils/interactive-view-actions.js';
+export * from './utils/web-page-probe.js';

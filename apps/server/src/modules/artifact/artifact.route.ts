@@ -9,6 +9,7 @@ import {
   cloneArtifactBodySchema,
   createId,
   getArtifactQuerySchema,
+  injectWebPageProbe,
 } from '@huabu/shared';
 
 import { sandboxStoredDocument, sendBlob } from './send-blob.js';
@@ -142,7 +143,12 @@ const artifactRoute: FastifyPluginAsync = async (fastify) => {
     }
 
     const { canvasId, filename } = request.params;
-    const { check, download, filename: requestedFilename } = parsedQuery.data;
+    const {
+      check,
+      download,
+      filename: requestedFilename,
+      probe,
+    } = parsedQuery.data;
     const isCheck = check === 'true';
     const isDownload = download === '1' || download === 'true';
     const artifacts = space(canvasId).artifacts;
@@ -187,6 +193,22 @@ const artifactRoute: FastifyPluginAsync = async (fastify) => {
           .header('X-Content-Type-Options', 'nosniff')
           .send(html)
       );
+    }
+
+    // A stored page the application frames is served with the page probe,
+    // which answers for a document the application cannot read. Only a
+    // request that asks gets it: every other reader receives the file as
+    // stored.
+    if (probe === '1' && !isDownload && /\.html?$/i.test(safeName)) {
+      const buffer = await artifacts.read(safeName);
+      if (!buffer) {
+        return reply.code(404).send({ message: 'Artifact not found' });
+      }
+      sandboxStoredDocument(request, reply);
+      return reply
+        .header('Content-Type', 'text/html; charset=utf-8')
+        .header('X-Content-Type-Options', 'nosniff')
+        .send(injectWebPageProbe(buffer.toString('utf8')));
     }
 
     const contentDisposition = isDownload
