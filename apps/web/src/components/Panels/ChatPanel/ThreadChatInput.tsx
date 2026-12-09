@@ -135,7 +135,7 @@ export function ThreadChatInput({
               {t('chat.queuePending')}
             </div>
           ) : null}
-          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-7">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {turn.status !== 'pending' ? (
@@ -157,7 +157,7 @@ export function ThreadChatInput({
                       <Button
                         variant="ghost"
                         size="sm"
-                        className="bg-hover text-fg-muted hover:text-fg-default focus-visible:ring-info enabled:hover:bg-edge-default h-5 rounded-full px-2 text-xs focus-visible:ring-1"
+                        className="bg-hover text-fg-muted hover:text-fg-default focus-visible:ring-info enabled:hover:bg-edge-default h-6 rounded-full px-2 text-xs focus-visible:ring-1"
                         title={t('chat.steerQueuedTurn')}
                         onClick={() => {
                           promoteQueuedTurnToSteer(threadId, turn.id);
@@ -173,7 +173,7 @@ export function ThreadChatInput({
                       size="sm"
                       iconOnly
                       shape="pill"
-                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default size-5 focus-visible:ring-1"
+                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
                       title={t('chat.removeFromQueue')}
                       disabled={turn.status !== 'pending'}
                       onClick={() => {
