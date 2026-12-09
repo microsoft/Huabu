@@ -4,6 +4,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
+import { classifyAgentFailure } from './agentFailure';
 import { Button } from '../Common/Button';
 
 type StatusType = 'interrupted' | 'error';
@@ -38,6 +39,7 @@ export const StatusMessage = ({
 }: StatusMessageProps) => {
   const { t } = useTranslation();
   const config = STATUS_CONFIG[status];
+  const failure = status === 'error' ? classifyAgentFailure(detail) : null;
 
   return (
     <div className="flex justify-start">
@@ -45,7 +47,12 @@ export const StatusMessage = ({
         className={`my-2 flex w-full items-start gap-2 rounded-md py-[5px] pr-1 pl-3 text-xs leading-5 ${config.container}`}
       >
         <span className="min-w-0 flex-1 py-0.5 wrap-anywhere">
-          {detail || t(config.labelKey)}
+          {failure
+            ? t(`messages.agentFailure.${failure.kind}`, {
+                agent: failure.agent ?? 'Agent',
+                reason: failure.reason ? ` ${failure.reason}` : '',
+              })
+            : detail || t(config.labelKey)}
         </span>
         {onRetry && (
           <Button
