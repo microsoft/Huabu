@@ -74,7 +74,6 @@ import {
 import {
   DesktopSecureSecretStore,
   isDesktopSecretId,
-  withFirstUseNotice,
 } from './secure-secrets.js';
 import { openServerFile } from './server-files.js';
 import {
@@ -259,7 +258,7 @@ let applicationUrl: string | null = null;
 let remoteServerOrigin: string | null = null;
 let localAgentManager: LocalAgentManager | null = null;
 
-/** Explanation shown before the first Keychain access, by language and use. */
+/** Explanation shown before the Keychain is first used, by language and use. */
 const KEYCHAIN_NOTICE = {
   en: {
     write: {
@@ -289,31 +288,72 @@ const KEYCHAIN_NOTICE = {
   },
 } as const;
 
-/**
- * `safeStorage` with an explanation shown before the first Keychain access.
- * The vault is read or written only when a credential exists or is being
- * saved, so a launch with no saved credentials never reaches this.
- */
-const keychainCodec = withFirstUseNotice(safeStorage, (use) => {
-  if (process.platform !== 'darwin') return;
+type KeychainUse = 'read' | 'write';
+
+/** The explanation is shown once, ever; this file records that it was. */
+const keychainNoticeMarker = (): string =>
+  join(app.getPath('userData'), 'keychain-notice-shown');
+
+function keychainNoticePending(): boolean {
+  return process.platform === 'darwin' && !existsSync(keychainNoticeMarker());
+}
+
+function keychainNoticeOptions(use: KeychainUse): Electron.MessageBoxOptions {
   const text = KEYCHAIN_NOTICE[app.getLocale().startsWith('zh') ? 'zh' : 'en'];
-  dialog.showMessageBoxSync({
+  return {
     type: 'info',
     title: 'Huabu',
     message: text[use].message,
     detail: text[use].detail,
     buttons: [text.button],
     noLink: true,
-  });
-});
+  };
+}
+
+function markKeychainNoticeShown(): void {
+  try {
+    writeFileSync(keychainNoticeMarker(), '');
+  } catch (err) {
+    // Shown again next time rather than blocking what the user asked for.
+    console.warn('[desktop] could not record the Keychain notice', err);
+  }
+}
+
+let keychainNoticeInFlight: Promise<void> | null = null;
+
+/**
+ * Explain the Keychain prompt before it first appears. Asynchronous, so the
+ * caller can tell the Server to keep waiting while it is open.
+ */
+async function showKeychainNotice(use: KeychainUse): Promise<void> {
+  if (!keychainNoticePending()) return;
+  keychainNoticeInFlight ??= dialog
+    .showMessageBox(keychainNoticeOptions(use))
+    .then(markKeychainNoticeShown)
+    .finally(() => {
+      keychainNoticeInFlight = null;
+    });
+  await keychainNoticeInFlight;
+}
+
+function showKeychainNoticeSync(use: KeychainUse): void {
+  if (!keychainNoticePending()) return;
+  dialog.showMessageBoxSync(keychainNoticeOptions(use));
+  markKeychainNoticeShown();
+}
 
 function registerLocalAgent(origin: string): void {
   let secrets: DesktopSecureSecretStore | undefined;
-  const getSecrets = (): DesktopSecureSecretStore =>
-    (secrets ??= new DesktopSecureSecretStore(
-      join(app.getPath('userData'), 'remote-agent'),
-      keychainCodec,
-    ));
+  const getSecrets = (): DesktopSecureSecretStore => {
+    if (!secrets) {
+      showKeychainNoticeSync('write');
+      secrets = new DesktopSecureSecretStore(
+        join(app.getPath('userData'), 'remote-agent'),
+        safeStorage,
+      );
+    }
+    return secrets;
+  };
   const key = createHash('sha256').update(origin).digest('hex');
   const bundleDir = IS_DEV
     ? join(__dirname, '../../server/dist-bundle')
@@ -708,6 +748,9 @@ function buildServerEnv(port: number): NodeJS.ProcessEnv {
 
 async function startServer(port: number): Promise<void> {
   const serverEntry = resolveServerEntry();
+  // Reading saved credentials is the first use of the Keychain; explain it
+  // before the Server exists, so nothing is waiting on the user.
+  if (secureSecretStore?.hasEntries()) await showKeychainNotice('read');
   const secretSnapshot = secureSecretStore?.snapshot() ?? {};
 
   if (!existsSync(serverEntry)) {
@@ -752,22 +795,26 @@ async function startServer(port: number): Promise<void> {
       });
       return;
     }
-    try {
-      secureSecretStore.set(request.key, request.value as string | null);
-      child.postMessage({
-        type: 'secret:result',
-        requestId: request.requestId,
-        ok: true,
-      });
-    } catch (err) {
-      child.postMessage({
-        type: 'secret:result',
-        requestId: request.requestId,
-        ok: false,
-        error:
-          err instanceof Error ? err.message : 'Secure secret write failed',
-      });
-    }
+    const { key, requestId, value } = request;
+    void (async () => {
+      try {
+        if (keychainNoticePending()) {
+          // The Server gives a write 10 seconds; tell it a person is reading.
+          child.postMessage({ type: 'secret:pending', requestId });
+          await showKeychainNotice('write');
+        }
+        secureSecretStore?.set(key, value as string | null);
+        child.postMessage({ type: 'secret:result', requestId, ok: true });
+      } catch (err) {
+        child.postMessage({
+          type: 'secret:result',
+          requestId,
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Secure secret write failed',
+        });
+      }
+    })();
   });
   child.once('spawn', () => {
     child.postMessage({
@@ -1477,7 +1524,7 @@ app.whenReady().then(async () => {
         );
       }
       const dataDir = join(app.getPath('userData'), 'data');
-      secureSecretStore = new DesktopSecureSecretStore(dataDir, keychainCodec);
+      secureSecretStore = new DesktopSecureSecretStore(dataDir, safeStorage);
     }
 
     // The local Server's Agentlet must inherit the login-shell PATH.

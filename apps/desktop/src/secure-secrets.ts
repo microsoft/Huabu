@@ -44,37 +44,6 @@ export interface SafeStorageCodec {
   decryptString(value: Buffer): string;
 }
 
-/**
- * Run `notice` once, immediately before the first encrypt or decrypt, saying
- * which of the two it is.
- *
- * The OS credential store (macOS Keychain) prompts for the user's password the
- * first time `safeStorage` needs its key. Deferring to first real use keeps
- * that prompt away from a launch with nothing to protect, and lets the caller
- * explain it beforehand.
- */
-export function withFirstUseNotice(
-  codec: SafeStorageCodec,
-  notice: (use: 'read' | 'write') => void,
-): SafeStorageCodec {
-  let announced = false;
-  const announce = (use: 'read' | 'write'): void => {
-    if (announced) return;
-    announced = true;
-    notice(use);
-  };
-  return {
-    encryptString: (value) => {
-      announce('write');
-      return codec.encryptString(value);
-    },
-    decryptString: (value) => {
-      announce('read');
-      return codec.decryptString(value);
-    },
-  };
-}
-
 interface EncryptedSecretFile {
   version: 1;
   entries: Record<string, string>;
@@ -172,6 +141,11 @@ export class DesktopSecureSecretStore {
         'Refusing to write secure credentials before a clean load',
       );
     }
+  }
+
+  /** Whether anything is stored, so reading it will need the Keychain. */
+  hasEntries(): boolean {
+    return Object.keys(this.encrypted.entries).length > 0;
   }
 
   snapshot(): Record<string, string> {
