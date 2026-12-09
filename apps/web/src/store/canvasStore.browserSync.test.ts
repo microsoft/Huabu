@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   postCanvasExecute: vi.fn(),
   getCanvas: vi.fn(),
   putNodeContent: vi.fn(),
+  getNodeContent: vi.fn(),
   postCanvasEvents: vi.fn(),
 }));
 vi.mock('../api', async (actual) => ({
@@ -33,14 +34,21 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { dismissToast, toast } from '@/components/Common/Toast';
+import {
+  __resetHeightCommitSuspension,
+  resumeHeightCommits,
+  suspendHeightCommits,
+} from '@/components/Nodes/shared/height/commitSuspension';
 import { i18n } from '@/i18n';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
+  adoptRemoteNodeContent,
   drainPendingSaves,
   hasUnsavedCanvasEdits,
   requestCanvasResync,
+  requestMeasuredSizeCheck,
   resetCanvasSyncForTests,
   setCanvasSyncLineageForTests,
 } from './canvasStore';
@@ -434,33 +442,6 @@ describe('a gesture is one edit here as on the server', () => {
 });
 
 describe('a gesture the engine refuses tells the person once and leaves nothing', () => {
-  const OUTER = 'node-sync-outer';
-  const INNER = 'node-sync-inner';
-  const frame = (
-    id: string,
-    position: { x: number; y: number },
-    size: number,
-    data: Record<string, unknown> = {},
-    parentId?: string,
-  ): Node => ({
-    id,
-    type: 'frame',
-    position,
-    style: { width: size, height: size },
-    ...(parentId ? { parentId } : {}),
-    data: { type: 'frame', label: id, ...data },
-  });
-  const locked = (value: Node): Node => ({
-    ...value,
-    draggable: false,
-    data: { ...value.data, locked: true },
-  });
-  /** A Frame at (1100, 100) inside a locked Frame, and X outside both. */
-  const underLockedFrame = (inner: Record<string, unknown> = {}): Node[] => [
-    locked(frame(OUTER, { x: 1000, y: 0 }, 800)),
-    frame(INNER, { x: 100, y: 100 }, 600, inner, OUTER),
-    note(X, 0, 0),
-  ];
   function open(nodes: Node[]) {
     state()._setStateRaw({ nodes });
     server.reset(nodes, [], 1);
@@ -481,99 +462,7 @@ describe('a gesture the engine refuses tells the person once and leaves nothing'
     vi.setSystemTime(new Date(2030, 0, ++day));
   });
 
-  it('grouping a selection that contains a locked node', () => {
-    const nodes = open([
-      { ...locked(note(X, 0, 0)), selected: true },
-      { ...note(Y, 0, 300), selected: true },
-    ]);
-    state().frameSelectedNodes();
-    expectUntouched(nodes);
-    expect(hints()).toEqual([
-      [i18n.t('canvasGesture.lockedGroup'), { tone: 'warning' }],
-    ]);
-
-    // The key held down, or pressed again at once, is the same attempt.
-    state().frameSelectedNodes();
-    expect(toast).toHaveBeenCalledTimes(1);
-    // A later attempt is told again.
-    vi.advanceTimersByTime(2_000);
-    state().frameSelectedNodes();
-    expect(toast).toHaveBeenCalledTimes(2);
-    expectUntouched(nodes);
-  });
-
-  it('drawing a Frame around a locked node', () => {
-    const nodes = open([locked(note(X, 0, 0)), note(Y, 0, 300)]);
-    state().frameNodesInRect({ x: -50, y: -50, width: 500, height: 700 });
-    expectUntouched(nodes);
-    expect(hints()).toEqual([
-      [i18n.t('canvasGesture.lockedGroup'), { tone: 'warning' }],
-    ]);
-  });
-
-  it('dropping a node into a Frame inside a locked Frame puts it back where the drag began', () => {
-    const nodes = open(underLockedFrame());
-    // Cmd/Ctrl held: the drop may enter a nested Frame.
-    state().onNodeDragStart(
-      new MouseEvent('mousedown', { metaKey: true }),
-      node(X),
-      [node(X)],
-    );
-    const drop = { x: 1250, y: 250 };
-    state().onNodesChange([
-      { type: 'position', id: X, position: drop, dragging: true },
-    ]);
-    // A tick is not a gesture: nothing is said while the node is moving.
-    expect(toast).not.toHaveBeenCalled();
-    state().onNodesChange([
-      { type: 'position', id: X, position: drop, dragging: false },
-    ]);
-    state().onNodeDragStop(new MouseEvent('mouseup'), node(X), [node(X)]);
-
-    expect(node(X).position).toEqual({ x: 0, y: 0 });
-    expect(node(X).parentId).toBeUndefined();
-    expect(node(X).dragging).toBeFalsy();
-    expect(state().nodes.map(({ id }) => id)).toEqual(
-      nodes.map(({ id }) => id),
-    );
-    expect(own).toHaveLength(0);
-    expect(state().canUndo).toBe(false);
-    expect(canvasHistoryManager.canUndo).toBe(false);
-    expect(hasUnsavedCanvasEdits()).toBe(false);
-    expect(hints()).toEqual([
-      [i18n.t('canvasGesture.locked'), { tone: 'warning' }],
-    ]);
-
-    // The next drag is an ordinary one.
-    state().onNodeDragStart(new MouseEvent('mousedown'), node(X), [node(X)]);
-    state().onNodesChange([
-      { type: 'position', id: X, position: { x: 40, y: 0 }, dragging: false },
-    ]);
-    state().onNodeDragStop(new MouseEvent('mouseup'), node(X), [node(X)]);
-    expect(own).toHaveLength(1);
-    expect(commandsOf(own[0].request)).toEqual([moveCommand(X, 40)]);
-    expect(toast).toHaveBeenCalledTimes(1);
-  });
-
-  it('adding a node on a grid Frame inside a locked Frame', () => {
-    const nodes = open(underLockedFrame({ layoutMode: 'grid', gridCount: 2 }));
-    state().dispatchUiIntent({
-      type: 'ADD_NODES',
-      inputs: [
-        {
-          nodeType: 'note',
-          placementPoint: { x: 1300, y: 300 },
-          data: { label: 'New', content: '' },
-        },
-      ],
-    });
-    expectUntouched(nodes);
-    expect(hints()).toEqual([
-      [i18n.t('canvasGesture.locked'), { tone: 'warning' }],
-    ]);
-  });
-
-  it('uses the general wording when no lock is involved', () => {
+  it('tells the person when a whole gesture was refused', () => {
     const nodes = open([note(X, 0, 0), note(Y, 0, 300)]);
     state().executeCommands([
       accentCommand(X, 'red'),
@@ -590,7 +479,7 @@ describe('a gesture the engine refuses tells the person once and leaves nothing'
   });
 
   it('says nothing for a preview tick', () => {
-    const nodes = open([locked(note(X, 0, 0)), note(Y, 0, 300)]);
+    const nodes = open([note(X, 0, 0), note(Y, 0, 300)]);
     state().executeCommands(
       [
         {
@@ -1917,6 +1806,271 @@ describe('renderer-measured boxes', () => {
     server.reset(nodes, [], 1);
   }
 
+  describe('a Question card, whose box depends on its label', () => {
+    const question = (
+      label: string,
+      data: Record<string, unknown> = {},
+    ): Node => ({
+      id: TEXT,
+      type: 'question',
+      parentId: FRAME,
+      position: { x: 20, y: 60 },
+      style: { width: 200 },
+      data: { type: 'question', label, content: 'The question asked', ...data },
+    });
+    /** What the card's renderer measures; the stored box may say otherwise. */
+    const rendered = { width: 200, height: 340 };
+    /** The card is on screen: React Flow has mounted a renderer for it. */
+    const mount = () => {
+      const element = document.createElement('div');
+      element.className = 'react-flow__node';
+      element.dataset.id = TEXT;
+      Object.defineProperty(element, 'offsetWidth', {
+        get: () => rendered.width,
+      });
+      Object.defineProperty(element, 'offsetHeight', {
+        get: () => rendered.height,
+      });
+      document.body.append(element);
+      return element;
+    };
+    let mounted: HTMLElement;
+    beforeEach(() => {
+      rendered.width = 200;
+      rendered.height = 340;
+      mounted = mount();
+    });
+    afterEach(() => {
+      mounted.remove();
+      __resetHeightCommitSuspension();
+    });
+
+    it('reports a box measured for another label, without any earlier measurement', async () => {
+      const oldKey = measuredSizeKey(question('A long first title that wraps'));
+      seed(
+        question('Short', {
+          measuredSize: { width: 200, height: 340, measuredFor: oldKey },
+        }),
+      );
+      measure(200, 309);
+      expect(own).toHaveLength(1);
+      expect(commandsOf(own[0].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
+    });
+
+    it('reports again when a rename made the server ignore the first box of a new card', async () => {
+      rendered.height = 104;
+      seed(question('', { content: 'The question asked' }));
+      measure(200, 104);
+      expect(own).toHaveLength(1);
+      // The title arrives from another page while the box is on its way, so
+      // the server finds the box measured for a label the card no longer has.
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'A short title' } }],
+        },
+      ]);
+      await answer(0);
+      expect(serverNode(TEXT)?.data.measuredSize).toBeUndefined();
+      deliver(update, 'agent');
+      await vi.advanceTimersByTimeAsync(1_000);
+      // The card is as high as before, so nothing was measured again, and the
+      // page asks for the box to be filed under the new key.
+      expect(own.length).toBeGreaterThan(1);
+      await answer(own.length - 1);
+      expect(serverNode(TEXT)?.data.measuredSize).toMatchObject({
+        height: 104,
+        measuredFor: measuredSizeKey(serverNode(TEXT) as Node),
+      });
+    });
+
+    it('reports the box again when a rename arrives as fetched content, the card unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      // Another page or preprocessing renamed it: the page is told to fetch.
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      expect(node(TEXT).data.label).toBe('A title from preprocessing');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('leaves a card that is off screen to report when it comes back', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      // What the store keeps for it is the box of the old title.
+      expect(own).toHaveLength(1);
+      // Back on screen, its renderer measures the card afresh.
+      mounted = mount();
+      measure(200, 309);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 309)] },
+      ]);
+    });
+
+    it('checks a card that is mounted again at the size the store holds', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      mounted.remove();
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Back on screen at the same size: React Flow measures what the store
+      // holds, so it emits nothing, and the mount asks for the check.
+      mounted = mount();
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('checks a card renamed behind the page when the Space is loaded in place', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      // The renderers stay mounted through a refresh, so nothing is measured.
+      await state().loadCanvas(SPACE, { inPlace: true });
+      expect(node(TEXT).data.label).toBe('Renamed meanwhile');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('reports what its renderer measures, not the box a load took from the server', async () => {
+      const first = question('A long first title that wraps');
+      seed({
+        ...question('Short', {
+          measuredSize: {
+            width: 200,
+            height: 135,
+            measuredFor: measuredSizeKey(first),
+          },
+        }),
+        // The server mirrors a stored box to `measured`.
+        measured: { width: 200, height: 135 },
+      });
+      // The renderer shows one line, though the server holds two lines for
+      // the old title, and the load below hands that box to the node.
+      rendered.height = 104;
+      remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Renamed meanwhile' } }],
+        },
+      ]);
+      const loading = state().loadCanvas(SPACE, { inPlace: true });
+      // A load of a Space whose Frame header is stored in the old way first
+      // sends the migration, and loads again once it is answered.
+      await flush();
+      await answer(0);
+      await loading;
+      expect(node(TEXT).measured).toMatchObject({ height: 135 });
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 104)] },
+      ]);
+    });
+
+    it('waits for a resize to settle before it checks a card', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      // The card is renamed behind the page while the person resizes it: what
+      // the renderer shows is a preview, which the server would ignore.
+      suspendHeightCommits('node-resize');
+      api.getNodeContent.mockResolvedValue({
+        nodeId: TEXT,
+        type: 'question',
+        label: 'A title from preprocessing',
+        labelSource: 'auto',
+        content: 'The question asked',
+        rev: 'rev-fetched',
+      });
+      await adoptRemoteNodeContent(SPACE, [TEXT]);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+      // Released at the same width: no key changes, and nothing else asks.
+      resumeHeightCommits('node-resize');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+      expect(commandsOf(own[1].request)).toEqual([
+        { type: 'APPLY_MEASURED_SIZE', items: [item(200, 340)] },
+      ]);
+    });
+
+    it('says nothing when a card mounts and the store already holds its box', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      requestMeasuredSizeCheck(TEXT);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(1);
+    });
+
+    it('reports the box again when another page renames the card and the box is unchanged', async () => {
+      seed(question('First title'));
+      measure(200, 340);
+      await answer(0);
+      expect(own).toHaveLength(1);
+      const update = remote([
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: TEXT, patch: { label: 'Another title' } }],
+        },
+      ]);
+      expect(deliver(update, 'agent')).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(own).toHaveLength(2);
+    });
+  });
+
   it('reports the box once and the server lays the Frame out around it, without a whole-Space save', async () => {
     seed();
     measure(200, 340);
@@ -2934,5 +3088,75 @@ describe('a command batch marks no node as being processed on the page', () => {
     for (let index = 0; index < own.length; index++) await answer(index);
     await settle();
     expect(state().ingestionByNodeId).toEqual({});
+  });
+});
+
+describe("a value kept back for this page's own text", () => {
+  const MARKDOWN = '**bold** body';
+  const contentPatch = (id: string, content: string): CanvasCommand => ({
+    type: 'MERGE_NODE_DATA',
+    patches: [{ nodeId: id as `node-${string}`, patch: { content } }],
+  });
+  /** What `applyServerDeltas` says it skipped for the update. */
+  function skippedBy(
+    update: PostCanvasExecuteResponse,
+    source: 'ui' | 'agent',
+  ): string[] {
+    const current = state();
+    return current.applyServerDeltas(
+      update.deltas as Delta[],
+      update.toVersion,
+      update.pendingEffects as Parameters<typeof current.applyServerDeltas>[2],
+      false,
+      {
+        ...(update.operationId ? { operationId: update.operationId } : {}),
+        source,
+      },
+    );
+  }
+  /** X holds Markdown on the server and on this page. */
+  function seedMarkdown() {
+    const withBody = (n: Node): Node =>
+      n.id === X ? { ...n, data: { ...n.data, content: MARKDOWN } } : n;
+    server.reset(server.state.nodes.map(withBody), [], 1);
+    state()._setStateRaw({ nodes: state().nodes.map(withBody) });
+  }
+  const toText = (): CanvasCommand => ({
+    type: 'CHANGE_NODE_TYPE',
+    nodeId: X as `node-${string}`,
+    to: 'text',
+  });
+
+  it('is not reported for the echo of its own type change, which arrives while the rewritten body is unsaved', async () => {
+    seedMarkdown();
+    state().executeCommands([toText()]);
+    const update = commit(0);
+    own[0].resolve(update);
+    await flush();
+    expect(skippedBy(update, 'ui')).toEqual([]);
+  });
+
+  it('is not reported for its own echo when the person typed on meanwhile, and what was typed stays', async () => {
+    seedMarkdown();
+    state().executeCommands([toText()]);
+    state().updateNodeData(X, { content: 'bold body, and more' });
+    const update = commit(0);
+    own[0].resolve(update);
+    await flush();
+    expect(skippedBy(update, 'ui')).toEqual([]);
+    expect(node(X).data.content).toBe('bold body, and more');
+  });
+
+  it("is not reported when another writer's body is the one this page shows", async () => {
+    state().updateNodeData(Y, { content: 'Same text' });
+    const update = remote([contentPatch(Y, 'Same text')]);
+    expect(skippedBy(update, 'agent')).toEqual([]);
+  });
+
+  it("is still reported when another writer's body differs from the unsaved one", async () => {
+    state().updateNodeData(Y, { content: 'Typed here' });
+    const update = remote([contentPatch(Y, 'Written by the agent')]);
+    expect(skippedBy(update, 'agent')).toEqual([Y]);
+    expect(node(Y).data.content).toBe('Typed here');
   });
 });

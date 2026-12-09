@@ -222,7 +222,6 @@ function downloadMetadata(response: Response) {
   const type = response.headers.get(RFS_HEADERS.nodeType);
   const label = response.headers.get(RFS_HEADERS.nodeLabel);
   const src = response.headers.get(RFS_HEADERS.src);
-  const locked = response.headers.get(RFS_HEADERS.locked);
   const edges = response.headers.get(RFS_HEADERS.edges);
   const basis = response.headers.get(RFS_HEADERS.basis);
   const node =
@@ -232,7 +231,6 @@ function downloadMetadata(response: Response) {
           type,
           ...(label === null ? {} : { label: decodeURIComponent(label) }),
           ...(src === null ? {} : { src }),
-          ...(locked === null ? {} : { locked: locked === 'true' }),
           ...(edges === null ? {} : { edges: JSON.parse(edges) as unknown }),
         }
       : undefined;
@@ -548,6 +546,11 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         'Content-Type': source.contentType,
         ...(options.noStart ? { 'X-Huabu-Agent-Start': 'false' } : {}),
         ...(acceptedThread ? { 'X-Huabu-Event-Mode': 'all' } : {}),
+        // An Agent that is prompted learns from this whether its sender is
+        // still reading the answer here or has already left.
+        ...(path.startsWith('/agent')
+          ? { 'X-Huabu-Awaits-Answer': acceptedThread ? 'false' : 'true' }
+          : {}),
       },
       mutation: path !== '/query',
       correlate,
@@ -936,7 +939,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           `/agent/${segment(thread)}/prompt`,
           options,
           false,
-          false,
+          true,
           options.untilAccepted ? thread : undefined,
           true,
         ),

@@ -204,7 +204,7 @@ const ConnectedNodeMenu = ({
                 return (
                   <DropdownMenuItem
                     key={neighbor.id}
-                    icon={<NodeTypeIcon size={13} />}
+                    icon={<NodeTypeIcon size={14} />}
                     data-menu-initial-focus={
                       group.direction === focusDirection && index === 0
                         ? ''

@@ -95,6 +95,9 @@ import { anchorViewportCentre } from '@/utils/canvasViewport';
 import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
 
+import { AnnotateOverlay } from './annotate/AnnotateOverlay';
+import { useSyncOpenableConversations } from './annotate/annotationMarkStore';
+import { useCanvasAnnotate } from './annotate/useCanvasAnnotate';
 import { applyNodeGeometryPreviews } from './applyNodeGeometryPreview';
 import { UnseenEdgeTags } from './attention/UnseenEdgeTags.tsx';
 import { UnseenNodeMarks } from './attention/UnseenNodeMarks.tsx';
@@ -406,6 +409,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const nodes = useCanvasStore((state) => state.nodes);
   const edges = useCanvasStore((state) => state.edges);
   const canvasId = useCanvasStore((state) => state.canvasId);
+  useSyncOpenableConversations(canvasId, nodes);
   const minimapEnabled = useCanvasStore((state) => state.minimapEnabled);
   const pendingNodeType = useToolStore((state) => state.pendingNodeType);
   const toolIntent = useToolStore((state) => state.toolIntent);
@@ -520,8 +524,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const readToolPolicy = useCallback(() => {
     const pending = useToolStore.getState().pendingNodeType;
     const lasso = !pending && readTool() === 'lasso';
+    const annotate = !pending && readTool() === 'annotate';
     return {
-      explicitToolActive: Boolean(pending) || lasso,
+      explicitToolActive: Boolean(pending) || lasso || annotate,
       inkToolActive: pending === 'sketch' || lasso,
     };
   }, [readTool]);
@@ -735,6 +740,18 @@ const CanvasContent: React.FC<CanvasProps> = ({
     rfInstanceRef,
     inputMode,
     readInputPolicy: readLassoInputPolicy,
+  });
+
+  const {
+    recognizer: annotateRecognizer,
+    preview: annotatePreview,
+    capture: annotateCapture,
+    dismiss: dismissAnnotation,
+  } = useCanvasAnnotate({
+    wrapperRef,
+    scopeKey: canvasId,
+    readTool,
+    active: !pendingNodeType && !isNotMouse && tool === 'annotate',
   });
 
   // Sketch hover routing: hit-test the cursor against painted strokes so
@@ -1084,8 +1101,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
           isLassoStartTarget(event.target as Element | null) &&
           canDirectlyManipulateWithPointer(event.pointerType, ctx.inputMode),
       ),
+      annotateRecognizer,
     ];
-  }, [suppressNextPaneClick, readTool]);
+  }, [suppressNextPaneClick, readTool, annotateRecognizer]);
 
   // Handle click-to-place for note, text, and question.
   const handlePaneClick = useCallback(
@@ -1275,6 +1293,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
         pendingNodeType === 'audio' && 'canvas-pending-audio',
         pendingNodeType === 'question' && 'canvas-pending-question',
         tool === 'lasso' && !isStrokeMoving && 'canvas-lasso cursor-crosshair',
+        tool === 'annotate' &&
+          !pendingNodeType &&
+          'canvas-annotate cursor-crosshair',
         isStrokeMoving && 'cursor-grabbing',
       )}
       onContextMenu={(event) => {
@@ -1473,13 +1494,17 @@ const CanvasContent: React.FC<CanvasProps> = ({
             // Mouse Select has one app-owned rectangle path, including Shift.
             // Other tools and non-mouse routing retain their native key policy.
             selectionKeyCode={
-              !isNotMouse && tool === 'select' && !pendingNodeType
+              !isNotMouse &&
+              (tool === 'select' || tool === 'annotate') &&
+              !pendingNodeType
                 ? null
                 : 'Shift'
             }
             selectionMode={SelectionMode.Partial}
             onSelectionEnd={handleSelectionEnd}
-            nodesDraggable={!pendingNodeType && tool !== 'lasso'}
+            nodesDraggable={
+              !pendingNodeType && tool !== 'lasso' && tool !== 'annotate'
+            }
             nodeDragThreshold={dragActivationDistance}
             nodeClickDistance={dragActivationDistance}
             elementsSelectable={!pendingNodeType}
@@ -1509,7 +1534,11 @@ const CanvasContent: React.FC<CanvasProps> = ({
               wrapperRef={wrapperRef}
               rfInstanceRef={rfInstanceRef}
               inputMode={inputMode}
-              explicitToolActive={tool === 'lasso' || Boolean(pendingNodeType)}
+              explicitToolActive={
+                tool === 'lasso' ||
+                tool === 'annotate' ||
+                Boolean(pendingNodeType)
+              }
               inkToolActive={
                 pendingNodeType === 'sketch' ||
                 (!pendingNodeType && tool === 'lasso')
@@ -1543,7 +1572,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
               createPortal(
                 <div
                   data-canvas-main-toolbar
-                  className="react-flow__panel nodrag nopan pointer-events-auto absolute !bottom-[14px] !m-0 max-w-[calc(100%-24px)] -translate-x-1/2"
+                  className="react-flow__panel nodrag nopan pointer-events-auto absolute !bottom-4 !m-0 max-w-[calc(100%-24px)] -translate-x-1/2"
                   style={mainToolbarPosition}
                   onPointerDown={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
@@ -1559,7 +1588,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
             ) : (
               <Panel
                 position="bottom-center"
-                className="mb-[14px]!"
+                className="mb-4!"
                 style={mainToolbarPosition}
               >
                 <NodeToolbar activeTool={tool} onToolChange={setTool} />
@@ -1619,6 +1648,13 @@ const CanvasContent: React.FC<CanvasProps> = ({
         />
       )}
 
+      <AnnotateOverlay
+        wrapperRef={wrapperRef}
+        canvasId={canvasId}
+        preview={annotatePreview}
+        capture={annotateCapture}
+        onDismiss={dismissAnnotation}
+      />
       {lassoPreviewPath && (
         <svg
           className="pointer-events-none absolute inset-0 z-50 h-full w-full"

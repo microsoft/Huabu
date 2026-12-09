@@ -432,7 +432,6 @@ export function useCanvasShortcuts(
         if (
           selected.length === 1 &&
           selected[0].type === 'spacePreview' &&
-          !selected[0].data.locked &&
           !edges.some((edge) => edge.selected)
         ) {
           e.preventDefault();

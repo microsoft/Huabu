@@ -261,7 +261,6 @@ export type CanvasUiIntent =
       position?: 'before' | 'after';
     }
   | { type: 'DISSOLVE_FRAME'; frameId: string }
-  | { type: 'TOGGLE_NODE_LOCK'; nodeId: string }
   | {
       /**
        * Change a frame's layout mode and / or sizing policy. The
@@ -445,8 +444,6 @@ export function resolveUiIntent(
       return resolveReorderNodesRelative(intent, ui);
     case 'DISSOLVE_FRAME':
       return resolveDissolveFrame(intent, ui);
-    case 'TOGGLE_NODE_LOCK':
-      return resolveToggleNodeLock(intent, ui);
     case 'SET_FRAME_LAYOUT_MODE':
       return resolveSetFrameLayoutMode(intent, ui);
     case 'MOVE_NODES_INTO_FRAME':
@@ -734,27 +731,6 @@ function resolveDissolveFrame(
   };
 }
 
-function resolveToggleNodeLock(
-  intent: Extract<CanvasUiIntent, { type: 'TOGGLE_NODE_LOCK' }>,
-  ui: UiResolverState,
-): UiIntentResolution {
-  const node = ui.nodes.find((n) => n.id === intent.nodeId);
-  if (!node) {
-    return { commands: [], trace: [] };
-  }
-  return {
-    commands: [
-      {
-        type: 'SET_NODE_LOCKED',
-        items: [
-          { nodeId: intent.nodeId as CanvasNodeId, locked: !node.data?.locked },
-        ],
-      },
-    ],
-    trace: [],
-  };
-}
-
 export function canMoveNodesToParent(
   nodes: Node[],
   nodeIds: string[],
@@ -766,31 +742,21 @@ export function canMoveNodesToParent(
   if (
     moving.length === 0 ||
     moving.some(
-      (node) =>
-        !node ||
-        node.data.locked ||
-        (frameId !== null && !canParentNode(frame, node)),
+      (node) => !node || (frameId !== null && !canParentNode(frame, node)),
     )
   )
     return false;
   const destinationAncestors = new Set(
     frameId === null ? [] : [frameId, ...getAncestorIds(byId, frameId)],
   );
-  if (
-    [...destinationAncestors].some(
-      (id) => !byId.has(id) || byId.get(id)?.data.locked,
-    )
-  )
-    return false;
+  if ([...destinationAncestors].some((id) => !byId.has(id))) return false;
   const parentId = moving[0]?.parentId ?? null;
   return moving.every(
     (node) =>
       node !== undefined &&
       (node.parentId ?? null) === parentId &&
       !destinationAncestors.has(node.id) &&
-      !getAncestorIds(byId, node.id).some(
-        (id) => !byId.has(id) || byId.get(id)?.data.locked,
-      ),
+      !getAncestorIds(byId, node.id).some((id) => !byId.has(id)),
   );
 }
 

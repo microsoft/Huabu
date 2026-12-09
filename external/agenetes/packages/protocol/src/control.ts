@@ -32,6 +32,7 @@ export const CONTROL_MSGS = {
   SetConfigOption: 'set_config_option',
   AnswerPermission: 'answer_permission',
   SetContext: 'set_context',
+  Steer: 'steer',
 } as const;
 
 /**
@@ -46,6 +47,7 @@ export const controlMsgTypeSchema = z.enum([
   'set_config_option',
   'answer_permission',
   'set_context',
+  'steer',
 ]);
 
 /** A control-operation discriminant. */
@@ -105,6 +107,19 @@ export const setContextControlDataSchema = z.object({
   systemPrompt: z.string().optional(),
 });
 
+/**
+ * `steer` — deliver a user message into the turn that is running now,
+ * without starting a new one. `blocks` are driver-native content blocks
+ * (ACP content blocks for ACP workloads), like a turn's rendered input.
+ * Acknowledged `ok: true` only when the message joined the running turn;
+ * otherwise `ok: false` with `code: 'unsupported'` (the agent cannot take
+ * mid-turn input) or `'not_running'` (no turn to join), and nothing was sent
+ * to the agent.
+ */
+export const steerControlDataSchema = z.object({
+  blocks: z.array(z.unknown()).min(1),
+});
+
 // ── Envelope union ─────────────────────────────────────────────────────
 
 /**
@@ -129,6 +144,7 @@ export const controlMsgSchema = z.discriminatedUnion('type', [
     type: z.literal('set_context'),
     data: setContextControlDataSchema,
   }),
+  z.object({ type: z.literal('steer'), data: steerControlDataSchema }),
 ]);
 
 /** The `ControlMsg` union type, derived from the wire schema. */

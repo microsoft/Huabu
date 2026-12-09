@@ -123,6 +123,15 @@ describe('Agentlet-aware folder picking', () => {
     },
   );
 
+  it('rejects the local identity while that device is offline', () => {
+    expect(
+      isAgentletFolderPickerSupported('local', {
+        connectedDevices: [],
+        folderPickerAgentletId: 'local',
+      }),
+    ).toBe(false);
+  });
+
   it('supports a uniquely resolved legacy hostname', () => {
     expect(
       isAgentletFolderPickerSupported('same-host', {

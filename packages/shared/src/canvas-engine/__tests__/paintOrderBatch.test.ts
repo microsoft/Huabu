@@ -147,14 +147,13 @@ describe('a node reordered and then moved to another parent in one batch', () =>
   });
 });
 
-describe('a locked Column Frame stored without a reading order', () => {
-  it('is given its reading order by the read like any other', () => {
+describe('a Column Frame stored without a reading order', () => {
+  it('is given its reading order by the read', () => {
     const stored = [
       node('node-f', 'frame', {
         layoutMode: 'column',
         gridCount: 1,
         sizing: 'manual',
-        locked: true,
       }),
       node('node-a', 'text', { frameColumn: 0 }, 'node-f', 60),
       node('node-b', 'text', { frameColumn: 0 }, 'node-f', 200),
@@ -165,7 +164,5 @@ describe('a locked Column Frame stored without a reading order', () => {
     );
     expect(keys.every((key) => key !== undefined)).toBe(true);
     expect((keys[0] as string) < (keys[1] as string)).toBe(true);
-    // The Frame itself is as it was stored.
-    expect(read.find((n) => n.id === 'node-f')?.data.locked).toBe(true);
   });
 });

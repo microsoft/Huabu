@@ -132,7 +132,6 @@ describe('inspect_nodes / outline — dual-field coordinates', () => {
           layoutMode: 'column',
           gridCount: 1,
           layoutOrder: [['b', 'a']],
-          locked: true,
         },
       },
       {

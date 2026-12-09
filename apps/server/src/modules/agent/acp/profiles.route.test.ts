@@ -299,11 +299,10 @@ describe('ordinary Profile catalog routes', () => {
   });
   it.each([
     ['machine-a', 'machine-a'],
-    ['remote-machine-host', null],
-    ['disconnected', null],
+    ['disconnected', 'disconnected'],
     [null, null],
   ])(
-    'only exposes a connected exact local picker identity: %s',
+    'exposes the persisted local identity whether or not it is connected: %s',
     async (localId, expected) => {
       mocks.registry.listProfiles.mockReturnValue([]);
       mocks.pickerDeviceId.mockResolvedValue(localId);

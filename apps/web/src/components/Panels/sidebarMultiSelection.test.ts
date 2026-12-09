@@ -16,18 +16,31 @@ import type { Node } from '@xyflow/react';
 
 function makeNode(
   id: string,
-  options: { type?: string; parentId?: string; locked?: boolean } = {},
+  options: { type?: string; parentId?: string } = {},
 ): Node {
   return {
     id,
     type: options.type ?? 'note',
     parentId: options.parentId,
     position: { x: 0, y: 0 },
-    data: { label: id, ...(options.locked ? { locked: true } : {}) },
+    data: { label: id },
   };
 }
 
 describe('sidebarMultiSelection', () => {
+  it('selects only the clicked row and anchors on it without modifiers', () => {
+    expect(
+      resolveSidebarMultiSelection({
+        orderedVisibleIds: ['a', 'b', 'c'],
+        currentSelectedIds: ['a'],
+        anchorId: 'a',
+        clickedId: 'c',
+        shiftKey: false,
+        modKey: false,
+      }),
+    ).toEqual({ selectedIds: ['c'], anchorId: 'c' });
+  });
+
   it('toggles items and updates anchor on Cmd/Ctrl+Click', () => {
     const visible = ['a', 'b', 'c', 'd'];
 
@@ -117,25 +130,20 @@ describe('sidebarMultiSelection', () => {
     ).toEqual(['c']);
   });
 
-  it('filters out locked nodes and descendants of locked Frames for deletion', () => {
+  it('filters candidate IDs down to live Space nodes for deletion', () => {
     const nodes = [
-      makeNode('unlocked-root'),
-      makeNode('locked-note', { locked: true }),
-      makeNode('locked-frame', { type: 'frame', locked: true }),
-      makeNode('child-in-locked-frame', { parentId: 'locked-frame' }),
+      makeNode('root-note'),
       makeNode('open-frame', { type: 'frame' }),
       makeNode('child-in-open-frame', { parentId: 'open-frame' }),
     ];
 
     expect(
       filterDeletableSidebarNodeIds(nodes, [
-        'unlocked-root',
-        'locked-note',
-        'child-in-locked-frame',
+        'root-note',
         'child-in-open-frame',
         'missing-node',
       ]),
-    ).toEqual(['unlocked-root', 'child-in-open-frame']);
+    ).toEqual(['root-note', 'child-in-open-frame']);
   });
 
   it('prunes deleted Studio selection members and resets on Studio enter/exit', () => {

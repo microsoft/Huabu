@@ -248,6 +248,12 @@ export const SHORTCUTS: ShortcutDef[] = [
     section: SECTION.toolbar,
   },
   {
+    id: 'tool.annotate',
+    combo: { key: 'c' },
+    descriptionKey: 'shortcuts.items.annotateTool',
+    section: SECTION.toolbar,
+  },
+  {
     id: 'mode.frame',
     combo: { key: '3' },
     descriptionKey: 'shortcuts.items.frameMode',

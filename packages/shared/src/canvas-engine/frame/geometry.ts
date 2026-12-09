@@ -224,7 +224,6 @@ export function findBestFrameForNode(
   for (const candidate of nodes) {
     if (candidate.type !== 'frame') continue;
     if (candidate.id === nodeId) continue;
-    if (candidate.data?.locked) continue;
     if (descendantIds.has(candidate.id)) continue;
     // Ancestors remain eligible without the nested-entry modifier: moving
     // from an inner Frame onto an exposed ancestor surface is an upward exit,

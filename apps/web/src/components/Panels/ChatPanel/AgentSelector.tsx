@@ -23,11 +23,11 @@ import { useTranslation } from 'react-i18next';
 
 import { AgentIcon } from '@/components/Common/AgentIcon';
 import { Button } from '@/components/Common/Button';
-import { MENU_SURFACE_CLASS } from '@/components/Common/menuStyles';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
 import { resolveQuestionAgentPresentation } from '@/utils/questionAgentPresentation';
 
 import {
+  AGENT_MENU_SURFACE_CLASS,
   AgentMenuOptions,
   useAddAgentEditor,
   type AgentChoice,
@@ -183,7 +183,7 @@ export const AgentSelector = ({
         aria-expanded={editable ? isOpen : undefined}
         title={
           editable
-            ? t('chat.chooseAgent')
+            ? `${t('chat.chooseAgent')}: ${current.label}`
             : t('chat.agentLabel', { label: current.label })
         }
         className={cn(
@@ -196,7 +196,7 @@ export const AgentSelector = ({
         )}
       >
         <span className="flex shrink-0 items-center">{current.icon}</span>
-        <span className="min-w-0 flex-1 truncate text-left">
+        <span className="max-w-40 min-w-0 flex-1 truncate text-left">
           {current.label}
         </span>
       </button>
@@ -218,7 +218,7 @@ export const AgentSelector = ({
           onDismiss={handleDismiss}
           anchor="bottom-left"
           offset={{ x: 0, y: -4 }}
-          className={`${MENU_SURFACE_CLASS} flex max-h-[calc(100dvh-24px)] max-w-[min(20rem,calc(100vw-1rem))] flex-col overflow-y-auto overscroll-contain`}
+          className={`${AGENT_MENU_SURFACE_CLASS} flex max-h-[calc(100dvh-24px)] max-w-[min(20rem,calc(100vw-1rem))] min-w-48 flex-col overflow-y-auto overscroll-contain`}
         >
           <AgentMenuOptions
             heading={t('chat.agentHeading')}

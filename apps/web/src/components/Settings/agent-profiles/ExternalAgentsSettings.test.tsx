@@ -325,6 +325,130 @@ describe('ExternalAgentsSettings', () => {
     expect(onNavigationChange.mock.lastCall?.[0]).toBeNull();
   });
 
+  it.each([false, true])(
+    'returns focus to device actions from Reconnect (online before Back: %s)',
+    async (reconnected) => {
+      await renderSettings();
+      const actions = () =>
+        container?.querySelector<HTMLButtonElement>(
+          '[data-device-id="local"] button[aria-label="settings.deviceActions"]',
+        );
+      const reconnect = () =>
+        [...document.querySelectorAll('[role="menuitem"]')].find(
+          (item) => item.textContent === 'settings.localAgentReconnect',
+        ) as HTMLElement | undefined;
+      // An online device has nothing to reconnect.
+      await act(async () => actions()?.click());
+      expect(document.querySelector('[role="menu"]')).toBeTruthy();
+      expect(reconnect()).toBeUndefined();
+      await act(async () => actions()?.click());
+
+      const device = useAcpProfilesStore.getState().connectedDevices[0];
+      await act(async () =>
+        useAcpProfilesStore.setState({
+          connectedDevices: [],
+          knownDevices: [device],
+        }),
+      );
+      const row = container?.querySelector('[data-device-id="local"]');
+      expect(row?.textContent).toContain('settings.localAgentDisabled');
+      // Reconnect lives in the menu, not beside the status.
+      expect(row?.textContent).not.toContain('settings.localAgentReconnect');
+      await act(async () => actions()?.click());
+      expect(reconnect()).toBeTruthy();
+
+      await act(async () => reconnect()?.click());
+      // The usual command, introduced as one to run again on that device.
+      expect(container?.textContent).toContain('git clone');
+      expect(container?.textContent).toContain('settings.agentletCommandCopy');
+      expect(container?.textContent).toContain(
+        'settings.reconnectDeviceDescription',
+      );
+      expect(container?.textContent).not.toContain(
+        'settings.agentletHowToConnectDescription',
+      );
+      const navigation = onNavigationChange.mock.lastCall?.[0];
+      expect(navigation?.title).toBe('settings.reconnectDevice');
+
+      if (reconnected) {
+        await act(async () =>
+          useAcpProfilesStore.setState({ connectedDevices: [device] }),
+        );
+      }
+      await act(async () => navigation.onBack());
+      expect(document.activeElement).toBe(actions());
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(container?.textContent).not.toContain('git clone');
+    },
+  );
+
+  it.each(['opening', 'returning', 'missing'] as const)(
+    'restores Reconnect focus once across an animated visit (%s)',
+    async (timing) => {
+      vi.useFakeTimers();
+      vi.mocked(window.matchMedia).mockReturnValue({
+        ...window.matchMedia('(prefers-reduced-motion: reduce)'),
+        matches: false,
+      });
+      // Advance the real view-swap timer without Happy DOM's animation clock.
+      const animate = vi
+        .spyOn(Element.prototype, 'animate')
+        .mockImplementation(() => new Animation());
+      await renderSettings();
+      const device = useAcpProfilesStore.getState().connectedDevices[0];
+      const refresh = async (known = true, online = false) => {
+        apiMocks.list.mockResolvedValue({
+          profiles: [],
+          selectableProfileIds: [],
+          connectedDevices: online ? [device] : [],
+          knownDevices: known ? [device] : [],
+          agentlet: null,
+        });
+        await act(async () =>
+          useAcpProfilesStore.getState().refresh({ background: true }),
+        );
+      };
+      const actions = () =>
+        container?.querySelector<HTMLButtonElement>(
+          '[data-device-id="local"] button[aria-label="settings.deviceActions"]',
+        );
+      const finishExit = () => act(() => vi.advanceTimersByTimeAsync(110));
+
+      await refresh();
+      await act(async () => actions()?.click());
+      await click('settings.localAgentReconnect');
+      expect(actions()).toBeTruthy();
+      if (timing === 'opening') await refresh(true, true);
+      await finishExit();
+      expect(actions()).toBeNull();
+
+      await act(async () => onNavigationChange.mock.lastCall?.[0].onBack());
+      expect(actions()).toBeNull();
+      if (timing === 'returning') await refresh(true, true);
+      if (timing === 'missing') await refresh(false);
+      await finishExit();
+      expect(
+        animate.mock.calls.map(([, options]) =>
+          typeof options === 'object' ? options.duration : options,
+        ),
+      ).toEqual([110, 170, 110, 170]);
+
+      if (timing === 'missing') {
+        expect(actions()).toBeNull();
+        const connect = container?.querySelector<HTMLButtonElement>(
+          '[data-editor-trigger="connect-device"]',
+        );
+        connect?.focus();
+        await refresh();
+        expect(actions()).toBeTruthy();
+        expect(document.activeElement).toBe(connect);
+      } else {
+        expect(actions()).toBeTruthy();
+        expect(document.activeElement).toBe(actions());
+      }
+    },
+  );
+
   it('offers connection instructions even when no device is connected', async () => {
     await renderSettings();
     await act(async () =>

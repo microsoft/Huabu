@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { Copy, Loader2 } from 'lucide-react';
+import { Check, Copy, Loader2, X as XIcon } from 'lucide-react';
 import { memo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -160,17 +160,19 @@ function ActivityDisclosure({
     >
       <AssistantDisclosure
         icon={
-          active && variant === 'activity' ? (
+          variant !== 'activity' ? null : active ? (
             <Loader2 size={12} className="motion-safe:animate-spin" />
+          ) : status === 'completed' ? (
+            <Check size={12} className="text-fg-subtle" />
+          ) : status === 'error' ? (
+            <XIcon size={12} className="text-danger-fg" />
           ) : null
         }
         title={title}
         showHeader={grouped}
         collapsed={userCollapsed ?? !active}
         onCollapsedChange={setUserCollapsed}
-        bodyClassName={
-          grouped ? 'border-edge-default/40 ml-2 border-l pl-3' : ''
-        }
+        bodyClassName={grouped ? 'pl-5' : ''}
       >
         <div
           className="flex flex-col gap-1"

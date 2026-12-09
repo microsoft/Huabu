@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 
 import {
   createAbsolutePositionGetter,
+  getHeightPolicy,
   indexById,
   type NestableNode,
 } from '@huabu/shared/canvas-engine';
@@ -43,6 +44,7 @@ import { useMultiSelectModifierHeld } from '@/hooks/useMultiSelectModifier.ts';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import useCanvasStore, {
   clearNodeDuplicateGuard,
+  requestMeasuredSizeCheck,
 } from '@/store/canvasStore.ts';
 import { useConnectPortStore } from '@/store/connectPortStore.ts';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore.ts';
@@ -337,6 +339,14 @@ export const NodeWrapper = memo(
       type !== 'frame' &&
       type !== 'question' &&
       ingestion?.status === 'pending';
+
+    // A node whose size only its renderer knows is checked against the box
+    // stored for it each time it mounts: coming back into view emits no
+    // measurement when the card is the size the store already holds.
+    useEffect(() => {
+      if (getHeightPolicy(type).kind === 'content')
+        requestMeasuredSizeCheck(id);
+    }, [id, type]);
 
     const [hovered, setHovered] = useState(false);
     const [editing, setEditing] = useState(false);
@@ -658,7 +668,6 @@ export const NodeWrapper = memo(
     const showResizer =
       selected &&
       resizable &&
-      !data.locked &&
       selectedCount === 1 &&
       !isCollapsedToMark &&
       !isDragging &&
@@ -718,7 +727,6 @@ export const NodeWrapper = memo(
       (state) => state.structuredDropPreview?.nodeId === id,
     );
     const [toolbarGestureActive, setToolbarGestureActive] = useState(false);
-    const toolbarDragEnabled = !data.locked;
 
     return (
       <>
@@ -750,7 +758,6 @@ export const NodeWrapper = memo(
               toolbar={toolbar}
               actions={actions}
               overflow={overflow}
-              dragEnabled={toolbarDragEnabled}
               dragActive={toolbarGestureActive}
               onDragActiveChange={setToolbarGestureActive}
             />

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as turnController from '@/hooks/agentTurnController';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { selectThreadDraft, useChatStore } from '@/store/chatStore';
 
@@ -155,10 +156,10 @@ describe('ThreadChatInput', () => {
     ).toBe('2');
     expect(container.textContent).not.toContain('chat.queueMemoryOnly');
     const row = container.querySelector('li');
-    const status = container.querySelector('section > [role="status"]');
-    expect(status?.textContent).toBe('chat.queuePending');
-    expect(status?.nextElementSibling?.tagName).toBe('OL');
-    expect(row?.querySelector('[role="status"]')).toBeNull();
+    // Each queued message carries its own status line above it.
+    expect(row?.querySelector('[role="status"]')?.textContent).toBe(
+      'chat.queuePending',
+    );
     expect(container.textContent).not.toContain('chat.queueCount');
     const queue = container.querySelector('section');
     const changes = container.querySelector('[data-change-review]');
@@ -168,9 +169,10 @@ describe('ThreadChatInput', () => {
     expect(
       useChatStore.getState().threadsById[session.threadId].messages,
     ).toEqual([]);
-    const remove = container.querySelector<HTMLButtonElement>(
-      '[aria-label="chat.removeFromQueue"]',
-    );
+    const removeButton = () =>
+      container?.querySelector<HTMLButtonElement>(
+        '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      );
     for (const [turnStatus, label] of [
       ['sending', 'chat.queueSending'],
       ['pending', 'chat.queuePending'],
@@ -179,15 +181,10 @@ describe('ThreadChatInput', () => {
         chat.setQueuedTurnStatus(session.threadId, 'queued-1', turnStatus),
       );
       const itemStatus = row?.querySelector('[role="status"]');
-      if (turnStatus === 'pending') {
-        expect(itemStatus).toBeNull();
-      } else {
-        expect(itemStatus?.textContent).toBe(label);
-        expect(itemStatus?.nextElementSibling?.contains(message ?? null)).toBe(
-          true,
-        );
-      }
-      expect(remove?.disabled).toBe(turnStatus !== 'pending');
+      expect(itemStatus?.textContent).toBe(label);
+      // The status line sits above the message; actions only while it waits.
+      expect(itemStatus?.closest('li')?.contains(message ?? null)).toBe(true);
+      expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }
     // Once the turn being sent is in the conversation it is not listed twice.
     act(() => {
@@ -231,6 +228,73 @@ describe('ThreadChatInput', () => {
     expect(container.querySelector('section')).toBeNull();
     expect(container.firstElementChild).toBe(changes);
     expect(changes?.nextElementSibling).toBe(input);
+  });
+
+  it('shows a labelled send-now action on a queued message while a turn runs, without hovering', () => {
+    const steer = vi
+      .spyOn(turnController, 'steerAgentTurn')
+      .mockResolvedValue(undefined);
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    for (const id of ['queued-1', 'queued-2']) {
+      chat.enqueueTurn(session.threadId, {
+        id,
+        status: 'pending',
+        prepared: {
+          session,
+          inputKind: 'text',
+          content: `Message ${id}`,
+          mode: 'operate',
+          agentBinding: { kind: 'internal' },
+          settings: { modelId: null, reasoningEffort: null },
+          sources: {
+            canvasId: session.canvasId,
+            canvasContext: { selectedNodes: [] },
+          },
+        },
+      });
+    }
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = (isStreaming: boolean) =>
+      act(() =>
+        root?.render(
+          <ChatSessionProvider value={session}>
+            <ThreadChatInput
+              onSubmit={vi.fn()}
+              onStop={vi.fn()}
+              mode="operate"
+              isStreaming={isStreaming}
+            />
+          </ChatSessionProvider>,
+        ),
+      );
+    render(false);
+    expect(container.textContent).not.toContain('chat.steerQueuedLabel');
+    render(true);
+    const actions = [...container.querySelectorAll('button')].filter(
+      (button) => button.textContent === 'chat.steerQueuedLabel',
+    );
+    expect(actions).toHaveLength(2);
+    act(() => actions[1]?.click());
+    // The chosen message moves to the head, marked as a steer.
+    expect(
+      useChatStore
+        .getState()
+        .threadsById[
+          session.threadId
+        ].queuedTurns.map((turn) => [turn.id, turn.steer]),
+    ).toEqual([
+      ['queued-2', true],
+      ['queued-1', undefined],
+    ]);
+    expect(steer).toHaveBeenCalledWith(session, 'queued-2');
   });
 
   it('updates its thread draft without rerendering its parent', () => {
@@ -287,6 +351,7 @@ describe('ThreadChatInput', () => {
       expect.anything(),
       'ask',
       'thread-local draft',
+      undefined,
     );
   });
 });

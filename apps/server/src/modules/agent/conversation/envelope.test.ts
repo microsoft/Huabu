@@ -402,6 +402,61 @@ describe('buildChatEnvelope selection records', () => {
     },
   );
 
+  describe('an Image the turn comments on', () => {
+    const image = (id: string) => ({
+      id,
+      type: 'image' as const,
+      label: id,
+      src: `artifact-${id}.png`,
+    });
+    const comment = (nodeId: string, src: string) => ({
+      quote: 'Mockup',
+      comment: 'Look here',
+      contextBefore: '',
+      contextAfter: '',
+      source: {
+        kind: 'image' as const,
+        canvasId: 'space',
+        nodeId,
+        src,
+        region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+      },
+    });
+
+    it('is neither attached as selected nor folded into a snapshot', async () => {
+      rasterize.mockResolvedValue([]);
+      const envelope = await buildChatEnvelope({
+        content: 'compare',
+        canvasId: 'space',
+        logger,
+        selectedNodes: [image('image-1'), image('image-2')],
+        quotedComments: [comment('image-1', 'artifact-image-1.png')],
+      });
+      // The comment shows image-1; image-2 nobody commented on stays selected.
+      expect(rasterize).toHaveBeenCalledWith(
+        expect.objectContaining({ nodeIds: ['image-2'] }),
+        undefined,
+      );
+      expect(
+        envelope.focus.selection.imageAttachments.map((a) => a.originNodeId),
+      ).toEqual(['image-2']);
+    });
+
+    it('is still attached when the comment captured a different bitmap', async () => {
+      rasterize.mockResolvedValue([]);
+      const envelope = await buildChatEnvelope({
+        content: 'compare',
+        canvasId: 'space',
+        logger,
+        selectedNodes: [image('image-1')],
+        quotedComments: [comment('image-1', 'artifact-before-replacement.png')],
+      });
+      expect(
+        envelope.focus.selection.imageAttachments.map((a) => a.originNodeId),
+      ).toEqual(['image-1']);
+    });
+  });
+
   it('keeps every recursively selected partial Sketch in the snapshot KEEP-list', async () => {
     const envelope = await buildChatEnvelope({
       content: '',

@@ -889,6 +889,26 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
   });
 
+  it('reads as stopped while a Stop is unconfirmed', () => {
+    render({ isLoading: true, stopping: true });
+    expect(
+      container
+        .querySelector('[data-assistant]')
+        ?.getAttribute('data-streaming'),
+    ).not.toBe('true');
+    render({
+      messages: [{ id: 'send', role: 'user', content: 'Next' }],
+      isLoading: true,
+      stopping: true,
+    });
+    expect(container.querySelector('[data-thinking]')).toBeNull();
+    render({
+      messages: [{ id: 'send', role: 'user', content: 'Next' }],
+      isLoading: true,
+    });
+    expect(container.querySelector('[data-thinking]')).not.toBeNull();
+  });
+
   it('preserves rendering contracts and only marks the actual live assistant', () => {
     render({ isLoading: true });
     expect(

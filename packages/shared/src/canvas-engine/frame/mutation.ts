@@ -316,7 +316,7 @@ export type FrameNodesInRectResult = {
  *
  * - The frame is placed at the exact drawn rectangle (no auto-resize).
  * - Delegates to moveNodeIntoFrame for each absorbed node, so all existing
- *   validations (locked, nesting, cycles) are respected.
+ *   validations (nesting, cycles) are respected.
  */
 export function frameNodesInRect(
   nodes: NestableNode[],

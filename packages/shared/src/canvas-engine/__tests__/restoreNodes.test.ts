@@ -147,22 +147,6 @@ describe('RESTORE_NODES', () => {
     ).toMatchObject({ applied: false, reason: 'cycle' });
   });
 
-  it('admits a node under a locked Frame only as the member it was', () => {
-    const locked = node('f', 'frame', {
-      data: { type: 'frame', label: 'f', locked: true },
-    });
-    expect(
-      restore({ nodes: [node('n', 'note', { parentId: 'f' })] }, [locked])
-        .commandResults[0],
-    ).toMatchObject({ applied: false, reason: 'invalid-parent' });
-    expect(
-      restore(
-        { nodes: [node('n', 'note', { parentId: 'f', draggable: false })] },
-        [locked],
-      ).commandResults[0].applied,
-    ).toBe(true);
-  });
-
   it('refuses to insert an Agent Node', () => {
     const { commandResults } = restore({ nodes: [node('q', 'question')] }, []);
     expect(commandResults[0]).toMatchObject({

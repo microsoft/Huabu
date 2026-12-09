@@ -8,8 +8,8 @@
  * so this card carries no per-change actions.
  */
 
-import { Check, ChevronRight, Command } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Command, X as XIcon } from 'lucide-react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { NodeRef } from '@/components/Nodes/NodeRef/NodeRef';
@@ -20,14 +20,15 @@ import {
   type ToolPart,
 } from './helpers';
 import { Loading } from '../../../Common/Loading';
+import { AssistantDisclosure } from '../../AssistantDisclosure';
 
 import type { SpaceCommandsToolPart } from '@huabu/shared';
 
 export function SpaceCommandCard({ part }: ToolPart<SpaceCommandsToolPart>) {
   const { i18n, t } = useTranslation();
-  const [isCollapsed, setIsCollapsed] = useState(false);
   const toolResponse = part.data ?? null;
   const isExecuting = partIsExecuting(part);
+  const isError = part.status === 'failed' || toolResponse?.status === 'error';
 
   // Reconstruct display rows from the command list. Space state (and
   // revert) is owned by the sync broadcast + ChangeReviewCard, so these
@@ -198,85 +199,50 @@ export function SpaceCommandCard({ part }: ToolPart<SpaceCommandsToolPart>) {
     return translatedChangeLabel(change.label);
   };
 
-  const statusIcon = isExecuting ? (
+  const icon = isExecuting ? (
     <Loading layout="inline" size="xs" className="text-info-fg" />
+  ) : isError ? (
+    <XIcon size={12} className="text-danger-fg" />
   ) : (
-    <Check size={12} className="text-fg-muted" />
+    <Command size={12} className="text-fg-subtle" />
   );
 
   if (hasChanges) {
-    const title =
-      displayChanges.length === 1
-        ? t('messages.canvasChangeCount', { count: 1 })
-        : t('messages.canvasChangeCount', { count: displayChanges.length });
-
     if (displayChanges.length === 1) {
-      const change = displayChanges[0];
-      const content = renderChange(change);
       return (
-        <div className="flex justify-start">
-          <div className="w-full">
-            <div className="text-fg-muted hover:bg-hover flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors">
-              {statusIcon}
-              <Command size={12} className="text-fg-muted/60 shrink-0" />
-              <span className="flex-1 truncate">{content}</span>
-            </div>
-          </div>
-        </div>
+        <AssistantDisclosure
+          icon={icon}
+          title={renderChange(displayChanges[0])}
+        />
       );
     }
 
-    return (
-      <div className="flex justify-start">
-        <div className="w-full">
-          <div className="text-fg-muted hover:bg-hover flex w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-xs transition-colors">
-            {statusIcon}
-            <Command size={12} className="text-fg-muted/60 shrink-0" />
-            <button
-              type="button"
-              onClick={() => setIsCollapsed((prev) => !prev)}
-              className="flex flex-1 items-center gap-1 truncate text-left"
-            >
-              <span>{title}</span>
-              <ChevronRight
-                size={10}
-                className={`text-fg-muted/50 shrink-0 transition-transform ${!isCollapsed ? 'rotate-90' : ''}`}
-              />
-            </button>
-          </div>
+    const title = t('messages.canvasChangeCount', {
+      count: displayChanges.length,
+    });
 
-          {!isCollapsed && (
-            <div className="border-edge-default/40 ml-4 flex max-h-[24vh] flex-col gap-1 overflow-y-auto border-l py-1 pl-3">
-              {displayChanges.map((change) => {
-                return (
-                  <div
-                    key={change.id}
-                    className="text-fg-muted flex items-center gap-2 pr-2 text-xs"
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {renderChange(change)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+    return (
+      <AssistantDisclosure
+        icon={icon}
+        title={title}
+        defaultCollapsed={false}
+        bodyClassName="flex max-h-[24vh] flex-col gap-1 overflow-y-auto py-1 pl-9"
+      >
+        {displayChanges.map((change) => (
+          <div
+            key={change.id}
+            className="text-fg-muted flex items-center gap-2 pr-2 text-xs"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              {renderChange(change)}
+            </span>
+          </div>
+        ))}
+      </AssistantDisclosure>
     );
   }
 
   return (
-    <div className="flex justify-start">
-      <div className="w-full">
-        <div className="text-fg-muted hover:bg-hover flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors">
-          {statusIcon}
-          <Command size={12} className="text-fg-muted/60 shrink-0" />
-          <span className="flex-1 truncate">
-            {t('messages.canvasCommands')}
-          </span>
-        </div>
-      </div>
-    </div>
+    <AssistantDisclosure icon={icon} title={t('messages.canvasCommands')} />
   );
 }

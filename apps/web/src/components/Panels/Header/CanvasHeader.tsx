@@ -161,7 +161,7 @@ export const CanvasHeader: React.FC<CanvasHeaderProps> = ({
         className={clsx(
           'flex shrink-0 items-center gap-1 empty:hidden',
           vertical ? 'flex-col' : 'ml-1',
-          !vertical && !mobileBar && !isCollapsed && '-mr-[5px]',
+          !vertical && !mobileBar && !isCollapsed && '-mr-1',
         )}
       >
         {!vertical && <SpaceReturnButton />}

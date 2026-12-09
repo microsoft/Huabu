@@ -46,9 +46,6 @@ describe('REORDER_NODES_RELATIVE', () => {
     'different-target-parent',
     'selected-target',
     'descendant-target',
-    'locked-source',
-    'locked-parent',
-    'locked-ancestor',
   ])('rejects the whole reorder without commands or traces (%s)', (reason) => {
     const start = [
       node('outer', undefined, 'frame'),
@@ -61,17 +58,6 @@ describe('REORDER_NODES_RELATIVE', () => {
         reason === 'different-target-parent' ? undefined : 'frame',
       ),
     ];
-    const lockedId =
-      reason === 'locked-source'
-        ? 'a'
-        : reason === 'locked-parent'
-          ? 'frame'
-          : reason === 'locked-ancestor'
-            ? 'outer'
-            : null;
-    for (const item of start) {
-      if (item.id === lockedId) item.data.locked = true;
-    }
     const resolution = resolveUiIntent(
       {
         type: 'REORDER_NODES_RELATIVE',
@@ -178,7 +164,7 @@ describe('REORDER_NODES_RELATIVE', () => {
 });
 
 describe('REORDER_SELECTED_NODES', () => {
-  function shortcut(selected: string[], lockedId?: string) {
+  function shortcut(selected: string[]) {
     const nodes = [
       node('a'),
       node('b'),
@@ -187,7 +173,6 @@ describe('REORDER_SELECTED_NODES', () => {
     ].map((item) => ({
       ...item,
       selected: selected.includes(item.id),
-      data: { ...item.data, locked: item.id === lockedId },
     }));
     return resolveUiIntent(
       { type: 'REORDER_SELECTED_NODES', to: 'top' },
@@ -203,12 +188,8 @@ describe('REORDER_SELECTED_NODES', () => {
     ]);
   });
 
-  it.each([
-    ['a selection spanning containers', ['a', 'child'], undefined],
-    ['a locked layer', ['a', 'b'], 'b'],
-    ['a layer inside a locked Frame', ['child'], 'frame'],
-  ])('notifies instead of silently ignoring %s', (_, selected, lockedId) => {
-    expect(shortcut(selected, lockedId)).toEqual({
+  it('notifies instead of silently ignoring a selection spanning containers', () => {
+    expect(shortcut(['a', 'child'])).toEqual({
       commands: [],
       trace: [],
       rejectionKey: 'layers.invalidReorderSelection',

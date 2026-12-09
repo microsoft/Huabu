@@ -156,9 +156,6 @@ describe('MOVE_NODES_INTO_FRAME', () => {
   it.each([
     'missing-member',
     'mixed-parents',
-    'locked-target',
-    'locked-ancestor',
-    'locked-source',
     'cycle',
     'invalid-slot',
   ] as const)(
@@ -171,9 +168,6 @@ describe('MOVE_NODES_INTO_FRAME', () => {
         node('outer', 'frame'),
         node('target', 'frame', reason === 'cycle' ? 'a' : 'outer'),
       ];
-      if (reason === 'locked-target') start[4].data.locked = true;
-      if (reason === 'locked-ancestor') start[3].data.locked = true;
-      if (reason === 'locked-source') start[0].data.locked = true;
       const result = resolve(
         start,
         reason === 'missing-member' ? ['a', 'missing'] : ['a', 'b'],
@@ -308,9 +302,6 @@ describe('MOVE_NODES_OUT_OF_FRAME', () => {
     'missing-member',
     'mixed-parents',
     'already-root',
-    'locked-source',
-    'locked-ancestor',
-    'locked-member',
     'missing-slot',
     'nested-slot',
     'moving-slot',
@@ -323,9 +314,6 @@ describe('MOVE_NODES_OUT_OF_FRAME', () => {
       node('leaf', 'note', 'a'),
       node('target'),
     ];
-    if (reason === 'locked-source') start[1].data.locked = true;
-    if (reason === 'locked-ancestor') start[0].data.locked = true;
-    if (reason === 'locked-member') start[3].data.locked = true;
     if (reason === 'already-root') {
       delete start[2].parentId;
       delete start[3].parentId;

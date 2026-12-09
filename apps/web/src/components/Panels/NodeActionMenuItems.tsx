@@ -7,6 +7,7 @@ import {
   Columns2,
   Download,
   Link,
+  PanelRightOpen,
   Pencil,
   SquareArrowRightEnter,
   Trash2,
@@ -22,7 +23,6 @@ import { toast } from '@/components/Common/Toast';
 import { hasNodePreview } from '@/components/Nodes/previewableNodeTypes';
 import {
   canOpenSpacePreviewNode,
-  canRenameSpacePreviewNode,
   getSpacePreviewTargetId,
   openSpaceShortcutTarget,
 } from '@/components/Nodes/spacePreview/spaceShortcutActions';
@@ -36,6 +36,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import {
   canDownloadCanvasNode,
@@ -108,16 +109,10 @@ export function NodeActionMenuItems({
   const externalHref = getNodeExternalWebHref(node);
   const canDownload = canDownloadCanvasNode(node);
 
-  const isLocked = Boolean(node.data.locked);
-  const canRename =
-    surface === 'sidebar' &&
-    Boolean(onRequestRename) &&
-    (isSpaceShortcut
-      ? canRenameSpacePreviewNode(node, canWrite && !isLocked)
-      : canWrite && !isLocked);
+  const canRename = surface === 'sidebar' && Boolean(onRequestRename);
 
   const canManageHierarchy = canWrite && Boolean(canvasId);
-  const canDelete = canWrite && !isLocked;
+  const canDelete = canWrite;
 
   const hasManageGroup = canRename || canManageHierarchy || canDelete;
 
@@ -160,15 +155,26 @@ export function NodeActionMenuItems({
       )}
 
       {canOpenSide && (
-        <DropdownMenuItem
-          icon={<Columns2 />}
-          onClick={() => {
-            onSelectAction?.();
-            openNodeToSide(node);
-          }}
-        >
-          {t('preview.openToSide')}
-        </DropdownMenuItem>
+        <>
+          <DropdownMenuItem
+            icon={<PanelRightOpen />}
+            onClick={() => {
+              onSelectAction?.();
+              openNodePreview(node, { transient: false, userInitiated: true });
+            }}
+          >
+            {t('layers.openAndKeep')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            icon={<Columns2 />}
+            onClick={() => {
+              onSelectAction?.();
+              openNodeToSide(node);
+            }}
+          >
+            {t('preview.openToSide')}
+          </DropdownMenuItem>
+        </>
       )}
 
       {externalHref && (

@@ -119,11 +119,6 @@ export function PreviewCommentEditor({
         });
       }}
     >
-      {capture.source.kind === 'file-reference' ? (
-        <p className="text-fg-muted text-xs break-all">
-          {t('messages.commentCapturedFile')} · {capture.source.path}
-        </p>
-      ) : null}
       <DropdownMenu
         aria-label={t('messages.commentChooseDestination')}
         open={open}

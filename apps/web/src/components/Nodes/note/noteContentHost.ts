@@ -25,7 +25,8 @@ import { NODE_TYPOGRAPHY_STYLE } from '../design/nodeTypography';
  */
 export const NOTE_CONTENT_HOST_SCOPE_CLASS = 'huabu-note-content-host';
 export const NOTE_FIRST_BLOCK_CLASS = 'huabu-note-first-block';
-export const NOTE_CONTENT_HOST_CLASS = `${NOTE_CONTENT_HOST_SCOPE_CLASS} flex flex-col rounded`;
+// `relative` anchors the annotation marks, which scroll with the document.
+export const NOTE_CONTENT_HOST_CLASS = `${NOTE_CONTENT_HOST_SCOPE_CLASS} relative flex flex-col rounded`;
 export const NOTE_CONTENT_HOST_STYLE = {
   ...NODE_TYPOGRAPHY_STYLE,
   boxSizing: 'border-box',

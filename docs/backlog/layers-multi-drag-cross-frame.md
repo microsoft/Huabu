@@ -13,7 +13,7 @@ TODO: Support multi-selections spanning different source parents.
 
 - Define how a selection spanning different parents is normalized, including selections containing both a Frame and its descendants.
 - Preserve world-space geometry when changing parents and retain the relative order of the moved roots.
-- Reject descendant cycles, locked destination Frames, stale nodes, and invalid members without partially moving the group.
+- Reject descendant cycles, stale nodes, and invalid members without partially moving the group.
 - Apply structured Frame layout rules consistently for all moved nodes.
 - Keep the drop indicator consistent with the actual destination and cover mouse dragging, long-press touch dragging, cancellation, persistence, and one-step undo/redo.
 

@@ -206,6 +206,81 @@ describe('ACP durable history recovery', () => {
     expect(events.indexOf(hostEvent)).toBeLessThan(events.length - 1);
   });
 
+  it('lets host events still in flight land before the terminal event', async () => {
+    const { entry } = sessionEntry();
+    sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+    const handle = new AcpAgentHandle(spec, {
+      recovery: {
+        authorizeHistoryLoad: async () => ({ allowed: true, estimatedSize: 0 }),
+      },
+    });
+    const steered = {
+      type: 'user_steer' as const,
+      data: { content: 'Change course' },
+    };
+    let settled = false;
+    let delivered = false;
+    // The steer is only recorded once the host has settled.
+    const drainHostEvents = vi.fn(() => {
+      if (!settled || delivered) return [];
+      delivered = true;
+      return [steered];
+    });
+    const settleHostEvents = vi.fn(async () => {
+      await Promise.resolve();
+      settled = true;
+    });
+    const events: AgentStreamEvent[] = [];
+    for await (const event of handle.run(submission, {
+      overlay: emptyAcpOverlay(),
+      logger,
+      drainHostEvents,
+      settleHostEvents,
+    }))
+      events.push(event);
+    expect(settleHostEvents).toHaveBeenCalledOnce();
+    expect(events).toContainEqual(steered);
+    expect(events.indexOf(steered)).toBeLessThan(events.length - 1);
+    expect(events.at(-1)?.type).toBe('done');
+  });
+
+  it.each([
+    ['steer', 'cancelled', 'steered'],
+    ['steer', 'end_turn', 'end_turn'],
+    [undefined, 'cancelled', 'cancelled'],
+  ])(
+    'ends a turn interrupted for %s that the agent reported as %s with stopReason %s',
+    async (reason, agentReason, expected) => {
+      const { entry, prompt } = sessionEntry();
+      const controller = new AbortController();
+      // Interrupted while the prompt is in flight.
+      prompt.mockImplementation(async () => {
+        controller.abort(reason);
+        return { stopReason: agentReason };
+      });
+      sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+      const handle = new AcpAgentHandle(spec, {
+        recovery: {
+          authorizeHistoryLoad: async () => ({
+            allowed: true,
+            estimatedSize: 0,
+          }),
+        },
+      });
+      const events: AgentStreamEvent[] = [];
+      const run = handle.run(submission, {
+        overlay: emptyAcpOverlay(),
+        logger,
+        signal: controller.signal,
+      });
+      for await (const event of run) events.push(event);
+      const done = events.find((event) => event.type === 'done');
+      expect(done?.type === 'done' && done.data.meta?.stopReason).toBe(
+        expected,
+      );
+    },
+  );
+
   it('passes prompt-response usage to the existing state writer before completion', async () => {
     const { entry, prompt } = sessionEntry();
     const usage = { inputTokens: 3004, outputTokens: 74, totalTokens: 3078 };

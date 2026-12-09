@@ -155,7 +155,7 @@ export const CanvasSearchInput = ({
       />
       {isStreaming && (
         <Loader2
-          size={11}
+          size={12}
           className="text-fg-subtle shrink-0 animate-spin"
           aria-label={t('search.searching')}
         />
@@ -181,9 +181,9 @@ export const CanvasSearchInput = ({
           size="sm"
           title={`${t('search.clear')} (${formatShortcutById('search.close')})`}
           onClick={handleClear}
-          className="p-0.5!"
+          className="p-0.5! [&_svg]:h-3 [&_svg]:w-3"
         >
-          <X size={11} />
+          <X size={12} />
         </Button>
       )}
     </div>

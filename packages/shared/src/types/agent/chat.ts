@@ -16,6 +16,7 @@ export {
 } from '../api/chat-envelope.js';
 export type {
   ChatEnvelope,
+  ChatSenderAgent,
   InkRecognition,
   ResolvedSkill,
 } from '../api/chat-envelope.js';

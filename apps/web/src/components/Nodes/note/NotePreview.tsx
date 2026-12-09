@@ -781,7 +781,7 @@ export const NotePreview = ({
       </div>
       {showProvenanceChip ? (
         <div
-          className="bg-surface absolute bottom-3 left-1/2 z-20 flex w-fit -translate-x-1/2 items-center gap-1.5 rounded-md py-1 pr-1 pl-2.5 whitespace-nowrap shadow-[0_0_14px_rgba(0,0,0,0.12)]"
+          className="border-edge-default bg-surface shadow-bottom absolute bottom-3 left-1/2 z-20 flex w-fit -translate-x-1/2 items-center gap-1.5 rounded-md border py-1 pr-1 pl-2.5 whitespace-nowrap"
           role="status"
           aria-label={t('node.aiPendingEditsAria', {
             count: totalPending,

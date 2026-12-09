@@ -357,12 +357,6 @@ export interface BaseNodeData {
    */
   labelSource?: LabelSource;
   /**
-   * When true the node is locked: it cannot be moved, resized, or repositioned
-   * by auto-layout. For frame nodes, locking also prevents children from being
-   * added, removed, or repositioned.
-   */
-  locked?: boolean;
-  /**
    * Visual style. `accent` is supported on every node type and is the
    * single source of color (drives border + fill + text tint via
    * `accentTokens`). Font fields apply only to text-bearing nodes

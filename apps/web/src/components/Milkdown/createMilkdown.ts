@@ -288,6 +288,42 @@ export interface MilkdownTextRange {
   to: number;
 }
 
+/**
+ * The Markdown reference of an image node, `![caption](src)`, or null for any
+ * other node. A quoted passage carries its images this way so the Agent gets
+ * the artifact path where the image sits in the text.
+ */
+function imageReference(node: ProseNode): string | null {
+  if (node.type.name !== 'image' && node.type.name !== 'image-block') {
+    return null;
+  }
+  const src = String(node.attrs.src ?? '');
+  if (!src) return null;
+  const caption = String(node.attrs.alt ?? node.attrs.caption ?? '').replace(
+    /[[\]\n]/g,
+    ' ',
+  );
+  return `![${caption}](${src})`;
+}
+
+const IMAGE_OPEN = '\uE000';
+const IMAGE_CLOSE = '\uE001';
+
+/**
+ * Text read from the document with its images marked between private-use
+ * characters, as a quotation: the images become their Markdown references and
+ * literal image syntax in the text is escaped, so only a real image is read
+ * as one later.
+ */
+function quotationText(raw: string): string {
+  return raw
+    .split(new RegExp(`(${IMAGE_OPEN}[^${IMAGE_CLOSE}]*${IMAGE_CLOSE})`))
+    .map((part, index) =>
+      index % 2 ? part.slice(1, -1) : part.replace(/!\[/g, '!\\['),
+    )
+    .join('');
+}
+
 export interface MilkdownTextSelection {
   range: MilkdownTextRange;
   text: string;
@@ -2790,14 +2826,21 @@ export async function createMilkdown(
       let result: MilkdownTextSelection | null = null;
       crepe.editor.action((ctx) => {
         const { selection, doc } = ctx.get(editorViewCtx).state;
-        if (selection.empty || selection instanceof NodeSelection) return;
-        const leafText = (node: ProseNode) =>
-          node.type.name === 'hardbreak' ? '\n' : '';
-        const text = doc.textBetween(
-          selection.from,
-          selection.to,
-          '\n\n',
-          leafText,
+        // A picked image is a quotable passage of its own; any other node
+        // selection (a table, a code block) is not.
+        if (
+          selection.empty ||
+          (selection instanceof NodeSelection &&
+            !imageReference(selection.node))
+        )
+          return;
+        const leafText = (node: ProseNode) => {
+          if (node.type.name === 'hardbreak') return '\n';
+          const image = imageReference(node);
+          return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
+        };
+        const text = quotationText(
+          doc.textBetween(selection.from, selection.to, '\n\n', leafText),
         );
         if (!text.trim()) return;
         const slice = doc.slice(selection.from, selection.to, true);
@@ -2808,17 +2851,21 @@ export async function createMilkdown(
           range: { from: selection.from, to: selection.to },
           text,
           markdown,
-          contextBefore: doc.textBetween(
-            Math.max(0, selection.from - 40),
-            selection.from,
-            ' ',
-            leafText,
+          contextBefore: quotationText(
+            doc.textBetween(
+              Math.max(0, selection.from - 40),
+              selection.from,
+              ' ',
+              leafText,
+            ),
           ),
-          contextAfter: doc.textBetween(
-            selection.to,
-            Math.min(doc.content.size, selection.to + 40),
-            ' ',
-            leafText,
+          contextAfter: quotationText(
+            doc.textBetween(
+              selection.to,
+              Math.min(doc.content.size, selection.to + 40),
+              ' ',
+              leafText,
+            ),
           ),
         };
       });

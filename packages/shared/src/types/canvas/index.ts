@@ -140,7 +140,6 @@ export type {
   CanvasNodeDataMergePatch,
   CanvasNodeParentUpdate,
   CanvasNodeGeometryUpdate,
-  CanvasNodeLockUpdate,
   CanvasNodeMeasuredHeightUpdate,
   CanvasNodeMeasuredSizeUpdate,
   CanvasRestoredEdge,

@@ -296,6 +296,10 @@ for (const mode of ['mouse', 'touch'] as const) {
         .click();
       await page.locator('.ink-agent-destination-trigger').click();
       const menu = page.getByRole('menu', { name: 'Comment destination' });
+      // The menu opens on Continue; a new conversation is on the New tab.
+      await menu
+        .getByRole('menuitemradio', { name: 'New', exact: true })
+        .click();
       await expect(
         menu.getByRole('menuitem', { name: 'Chat Built-In Pi', exact: true }),
       ).toBeVisible();
