@@ -135,7 +135,7 @@ export function ThreadChatInput({
               {t('chat.queuePending')}
             </div>
           ) : null}
-          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-7">
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {turn.status !== 'pending' ? (
@@ -150,7 +150,7 @@ export function ThreadChatInput({
                     itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
-                  <div className="pointer-events-none absolute right-0 bottom-full z-10 mb-0.5 flex items-center gap-1 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                  <div className="pointer-events-none absolute -top-4 -right-1 z-10 flex items-center gap-1 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                     {turn.status === 'pending' &&
                     props.isStreaming &&
                     !stopping ? (
