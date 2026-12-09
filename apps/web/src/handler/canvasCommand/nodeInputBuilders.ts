@@ -162,7 +162,16 @@ function showImportPlaceholder(
   });
   void dimensions.then((natural) => {
     const measured = natural && rectFor(natural);
-    if (measured) update(id, measured);
+    if (!measured) return;
+    // Once the user has dragged the card its position is theirs; only the
+    // size still follows the file.
+    const moved = useImportPlaceholderStore
+      .getState()
+      .placeholders.find((item) => item.id === id)?.moved;
+    update(
+      id,
+      moved ? { width: measured.width, height: measured.height } : measured,
+    );
   });
   return id;
 }
@@ -233,9 +242,27 @@ export async function importFilesAsNodes(
           return input;
         }),
       );
-      const inputs = results.flatMap((result) =>
-        result.status === 'fulfilled' ? [result.value] : [],
-      );
+      // A card may have been dragged or removed while its file uploaded:
+      // the node goes where the card is now, and a removed card has none.
+      const cardOf = (index: number) => {
+        const id = placeholderIds[index];
+        return id
+          ? useImportPlaceholderStore
+              .getState()
+              .placeholders.find((item) => item.id === id)
+          : undefined;
+      };
+      const inputs = results.flatMap((result, index) => {
+        if (result.status !== 'fulfilled') return [];
+        if (!placeholderIds[index]) return [result.value];
+        const card = cardOf(index);
+        if (!card) return [];
+        return [
+          card.moved
+            ? { ...result.value, placementPoint: { x: card.x, y: card.y } }
+            : result.value,
+        ];
+      });
       if (inputs.length) addNodes(inputs);
       // The nodes and the cards change in one render: a card that succeeded
       // gives way to its node, a card that failed stays and offers a retry.
@@ -247,10 +274,12 @@ export async function importFilesAsNodes(
         placeholders.update(id, {
           error: failureMessage(result.reason),
           retry: () => {
+            // Retry where the card is, which may not be where it was dropped.
+            const card = cardOf(index);
             placeholders.remove(id);
             void importFilesAsNodes(
               [file],
-              position,
+              card?.moved ? { x: card.x, y: card.y } : position,
               origin,
               canvasId,
               addNodes,

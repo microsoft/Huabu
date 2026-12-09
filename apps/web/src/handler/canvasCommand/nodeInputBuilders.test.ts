@@ -286,6 +286,85 @@ describe('file import lifecycle', () => {
     ]);
   });
 
+  it('puts the node where a dragged card is, and none for a removed card', async () => {
+    const pending: Array<(value: string) => void> = [];
+    vi.mocked(uploadPdf).mockImplementation(
+      () => new Promise((resolve) => pending.push(resolve)),
+    );
+    const store = useImportPlaceholderStore;
+    const cards = () => store.getState().placeholders;
+    const addNodes = vi.fn();
+    const drop = (name: string) =>
+      importFilesAsNodes(
+        [new File(['pdf'], name, { type: 'application/pdf' })],
+        { x: 10, y: 20 },
+        { type: 'user-uploaded' },
+        'space',
+        addNodes,
+      );
+
+    const dragged = drop('dragged.pdf');
+    store.getState().applyNodeChanges([
+      {
+        id: cards()[0].id,
+        type: 'position',
+        position: { x: 300, y: 150 },
+        dragging: false,
+      },
+    ]);
+    pending[0]('dragged-artifact.pdf');
+    await dragged;
+    expect(addNodes).toHaveBeenCalledWith([
+      expect.objectContaining({
+        placementPoint: { x: 300, y: 150 },
+        data: expect.objectContaining({ src: 'dragged-artifact.pdf' }),
+      }),
+    ]);
+
+    addNodes.mockClear();
+    const removed = drop('removed.pdf');
+    store
+      .getState()
+      .applyNodeChanges([
+        { id: cards()[0].id, type: 'select', selected: true },
+      ]);
+    expect(store.getState().removeSelected('space')).toBe(1);
+    pending[1]('removed-artifact.pdf');
+    await removed;
+    expect(addNodes).not.toHaveBeenCalled();
+    expect(cards()).toEqual([]);
+  });
+
+  it('retries a failed card where it was dragged to', async () => {
+    vi.mocked(uploadPdf)
+      .mockRejectedValueOnce(new Error('Upload offline'))
+      .mockResolvedValueOnce('artifact.pdf');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = useImportPlaceholderStore;
+    const cards = () => store.getState().placeholders;
+    const addNodes = vi.fn();
+    await importFilesAsNodes(
+      [new File(['pdf'], 'document.pdf', { type: 'application/pdf' })],
+      { x: 10, y: 20 },
+      { type: 'user-uploaded' },
+      'space',
+      addNodes,
+    );
+    store.getState().applyNodeChanges([
+      {
+        id: cards()[0].id,
+        type: 'position',
+        position: { x: 80, y: 90 },
+        dragging: false,
+      },
+    ]);
+    cards()[0].retry?.();
+    await vi.waitFor(() => expect(cards()).toEqual([]));
+    expect(addNodes).toHaveBeenCalledWith([
+      expect.objectContaining({ placementPoint: { x: 80, y: 90 } }),
+    ]);
+  });
+
   it('shows no card for a file it cannot import or for a note', async () => {
     const addNodes = vi.fn();
     await importFilesAsNodes(
