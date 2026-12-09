@@ -195,25 +195,15 @@ function historyItemsToMessages(
   });
 }
 
-/**
- * `latest` is whether `turns` ends the conversation: only then can its last
- * turn still be the newest. An older page always has later turns after it.
- */
 function historyTurnsToMessages(
   turns: AgentHistoryDisplayTurn[],
-  latest = true,
 ): ChatMessage[] {
-  return turns.flatMap((turn, index) =>
-    // An attempt the Agent never received matters only until something is
-    // sent after it; a later turn replaces it.
-    (!latest || index < turns.length - 1) &&
-    turn.messages.some((m) => m.role === 'user' && m.notDelivered)
-      ? []
-      : historyItemsToMessages(
-          turn.id,
-          turn.messages,
-          turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
-        ),
+  return turns.flatMap((turn) =>
+    historyItemsToMessages(
+      turn.id,
+      turn.messages,
+      turn.active === true ? (turn.activeMessageStart ?? 0) : undefined,
+    ),
   );
 }
 
@@ -316,7 +306,7 @@ async function fetchLatestHistoryWindow(
     pages.unshift({
       before,
       limit,
-      messageIds: historyTurnsToMessages(older.turns, false).map((m) => m.id),
+      messageIds: historyTurnsToMessages(older.turns).map((m) => m.id),
       loaded: true,
     });
     turns = [...older.turns, ...turns];
@@ -752,7 +742,7 @@ export function useChatHistory(
         )
           return;
         const state = useChatStore.getState();
-        const messages = historyTurnsToMessages(response.turns, false);
+        const messages = historyTurnsToMessages(response.turns);
         state.setHistoryPages(threadId, [
           {
             before: requestedBefore,
@@ -822,7 +812,7 @@ export function useChatHistory(
         .fetchHistoryPage(threadId, ownerCanvasId, page.limit, page.before)
         .then((response) => {
           if (!isCurrentPage()) return;
-          const messages = historyTurnsToMessages(response.turns, !page.before);
+          const messages = historyTurnsToMessages(response.turns);
           const ids = new Set(messages.map((message) => message.id));
           if (page.messageIds.some((id) => !ids.has(id))) {
             staleCursor.current = threadId;
