@@ -277,11 +277,18 @@ async function reduce(
   return null;
 }
 
-// Decoding blocks the event loop, so one image is reduced at a time.
+// Decoding blocks the event loop, so one image is reduced at a time, and the
+// loop gets a turn before each so that timers and sockets are still served when
+// a turn carries several large images.
 let queue: Promise<unknown> = Promise.resolve();
+const yieldToEventLoop = () =>
+  new Promise<void>((resolve) => setImmediate(resolve));
 function serialized<T>(work: () => Promise<T>): Promise<T> {
-  const run = queue.then(work, work);
-  queue = run.catch(() => undefined);
+  const run = queue.then(yieldToEventLoop).then(work);
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
   return run;
 }
 

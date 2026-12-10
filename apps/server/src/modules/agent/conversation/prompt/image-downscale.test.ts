@@ -137,6 +137,23 @@ describe('downscaleForVision and the renderer', () => {
   });
 });
 
+describe('downscaleForVision and the event loop', () => {
+  it('lets the event loop run before each reduction it queues', async () => {
+    const turns = vi.spyOn(globalThis, 'setImmediate');
+    try {
+      // Different images, so neither is answered from the cache or by the other.
+      await Promise.all([
+        downscaleForVision(noiseJpeg(703, 509, 90), 'image/jpeg', FOUR_MB),
+        downscaleForVision(noiseJpeg(709, 521, 90), 'image/jpeg', FOUR_MB),
+        downscaleForVision(noiseJpeg(719, 523, 90), 'image/jpeg', FOUR_MB),
+      ]);
+      expect(turns.mock.calls.length).toBeGreaterThanOrEqual(3);
+    } finally {
+      turns.mockRestore();
+    }
+  });
+});
+
 describe('downscaleForVision under concurrency', () => {
   it('waits for a reduction already under way instead of repeating it', async () => {
     const photo = noiseJpeg(1600, 1200, 90);
