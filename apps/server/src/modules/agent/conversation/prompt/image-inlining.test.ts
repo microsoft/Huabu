@@ -109,6 +109,16 @@ describe('resolveImageUrl above the inline cap', () => {
     }
   });
 
+  it('shrinks a big image whose media type is written in another case', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    const resolved = await resolveImageUrl(dataUrl(photo, 'image/JPEG'), null);
+    expect(resolved).toMatchObject({
+      kind: 'inline',
+      mimeType: 'image/jpeg',
+      downscaledFrom: { width: 2400, height: 1800 },
+    });
+  });
+
   it('sends an image within the cap exactly as it is', async () => {
     const resolved = await resolveImageUrl(
       `data:image/png;base64,${TINY_PNG_B64}`,
@@ -174,6 +184,26 @@ describe('resolveImageUrl reading from a URL', () => {
       sizeBytes: 10 * 1024 * 1024,
     });
     expect(read).toBe(false);
+  });
+
+  it('reads and shrinks a big image whose Content-Type carries parameters and spaces', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    fetchImage.mockResolvedValue(
+      new Response(new Uint8Array(photo), {
+        headers: {
+          'content-type': 'image/JPEG ; charset=binary',
+          'content-length': String(photo.length),
+        },
+      }),
+    );
+
+    const resolved = await resolveImageUrl('https://example.com/odd.jpg', null);
+
+    expect(resolved).toMatchObject({
+      kind: 'inline',
+      mimeType: 'image/jpeg',
+      downscaledFrom: { width: 2400, height: 1800 },
+    });
   });
 
   it('still reads a PNG or JPEG past the cap, to shrink it', async () => {

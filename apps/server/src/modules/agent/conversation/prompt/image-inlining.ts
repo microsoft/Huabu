@@ -36,6 +36,11 @@ import { outboundFetch } from '../../../security/outbound.js';
  */
 export const MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024;
 
+/** The media type without parameters and in lower case, which is how the type checks compare it. */
+function baseMimeType(mimeType: string): string {
+  return mimeType.split(';')[0].trim().toLowerCase();
+}
+
 /**
  * Largest image read in order to shrink it. An image above the inline cap is
  * reduced to fit rather than left out, which needs its bytes; beyond this it is
@@ -110,7 +115,7 @@ async function fit(
   if (sizeBytes <= maxBytes) return { kind: 'inline', data, mimeType };
   const reduced = await downscaleForVision(
     Buffer.from(data, 'base64'),
-    mimeType,
+    baseMimeType(mimeType),
     maxBytes,
   );
   if (!reduced)
@@ -137,10 +142,12 @@ export async function resolveImageUrl(
   const maxBytes = options.maxBytes ?? MAX_INLINE_IMAGE_BYTES;
   // Bytes are read up to this, so an image over `maxBytes` can be shrunk, but
   // only a type that can be shrunk is worth reading further for.
-  const readLimitFor = (mimeType: string) =>
-    mimeType === 'image/png' || mimeType === 'image/jpeg'
+  const readLimitFor = (mimeType: string) => {
+    const base = baseMimeType(mimeType);
+    return base === 'image/png' || base === 'image/jpeg'
       ? Math.max(maxBytes, MAX_DOWNSCALE_SOURCE_BYTES)
       : maxBytes;
+  };
   // Canvas-scoped artifacts + already-baked data: URLs go through the
   // shared helper. It returns the input unchanged for unrelated URLs
   // (external http(s), bare paths, etc.).
@@ -204,7 +211,7 @@ export async function resolveImageUrl(
       // present, and stream-read otherwise so we can stop reading the
       // moment the cap is exceeded — without this, `arrayBuffer()`
       // happily buffers the whole response regardless of size.
-      const readLimit = readLimitFor(contentType.split(';')[0].trim());
+      const readLimit = readLimitFor(contentType);
       const declaredSize = Number(res.headers.get('content-length') ?? '');
       if (Number.isFinite(declaredSize) && declaredSize > readLimit) {
         return {
