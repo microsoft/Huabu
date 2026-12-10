@@ -495,6 +495,53 @@ describe('renderEnvelopeMessages', () => {
     );
   });
 
+  it('preserves origin and cross-Space attributes on web and URL-only pdf attachments', async () => {
+    const { messages } = await renderEnvelopeMessages(
+      makeEnvelope({
+        text: 'compare these sources',
+        attachments: [
+          {
+            type: 'web',
+            source: 'selection',
+            label: 'Docs page',
+            url: 'https://example.com/docs',
+            content: 'Extracted reader markdown',
+            originNodeId: 'web-node-1',
+            originCanvasId: 'space-other',
+          },
+          {
+            type: 'web',
+            source: 'selection',
+            label: 'Unextracted link',
+            url: 'https://example.com/raw',
+            originNodeId: 'web-node-2',
+            originCanvasId: 'space-other',
+          },
+          {
+            type: 'pdf',
+            source: 'selection',
+            label: 'Spec PDF',
+            url: 'https://example.com/spec.pdf',
+            originNodeId: 'pdf-node-1',
+            originCanvasId: 'space-other',
+          },
+        ],
+      }),
+      { ...NO_CANVAS, canvasId: 'space-current' },
+    );
+
+    const flat = textOf(messages[0].content);
+    expect(flat).toContain(
+      '<attachment type="web" name="Docs page" origin="web-node-1" space="space-other" url="https://example.com/docs">',
+    );
+    expect(flat).toContain(
+      '<attachment type="web" name="Unextracted link" origin="web-node-2" space="space-other" url="https://example.com/raw" />',
+    );
+    expect(flat).toContain(
+      '<attachment type="pdf" name="Spec PDF" origin="pdf-node-1" space="space-other" url="https://example.com/spec.pdf" />',
+    );
+  });
+
   it('places the sketch-raster hint with the selection visuals', async () => {
     const { messages } = await renderEnvelopeMessages(
       makeEnvelope({
