@@ -1539,6 +1539,11 @@
     "detailsLoadFailed": "Could not load details.",
     "listLabel": "Conversation messages",
     "generationInterrupted": "Generation interrupted",
+    "agentFailure": {
+      "exitedEarly": "{{agent}} exited right after starting, so your message was not delivered.{{reason}}",
+      "startFailed": "{{agent}} did not start, so your message was not delivered.{{reason}}",
+      "capacity": "Too many agents are running on this device. Stop one and try again."
+    },
     "somethingWentWrong": "Something went wrong",
     "inkRequest": "Ink request",
     "selectionRequest": "Selection request",

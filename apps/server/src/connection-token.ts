@@ -41,6 +41,9 @@ import type {
 let generatedToken: string | null = null;
 let activeToken: string | null = null;
 let activeSource: ConnectionTokenSource | null = null;
+/** Whether the managed token is in the SecretStore, not only in memory. */
+let managedTokenPersisted = false;
+let persistingManagedToken: Promise<void> | null = null;
 
 function getGeneratedToken(): string {
   generatedToken ??= randomBytes(32).toString('hex');
@@ -75,14 +78,38 @@ export async function initializeConnectionToken(): Promise<void> {
       activeToken = environment;
       activeSource = 'environment';
     } else {
+      // A generated token stays in memory until something outside this process
+      // is given it (see `ensureConnectionTokenPersisted`): until then no one
+      // holds it, so a restart can mint another without breaking anything.
       const stored = getPersistedSecret(SECRET_IDS.managedConnectionToken);
-      const token = stored ?? getGeneratedToken();
-      if (!stored) await setSecret(SECRET_IDS.managedConnectionToken, token);
-      activeToken = token;
+      activeToken = stored ?? getGeneratedToken();
       activeSource = 'managed';
+      managedTokenPersisted = stored !== null;
     }
   }
   getDaemonAuth().setDaemonToken(getConnectionToken());
+}
+
+/**
+ * Persist a generated managed token before it is handed to anything that
+ * outlives this process (a copied connection command, a device credential), so
+ * that it still works after a restart. A no-op for an environment token, one
+ * already stored, and once done. A failed write rejects and is retried by the
+ * next call; the token is not given out until it is stored.
+ */
+export async function ensureConnectionTokenPersisted(): Promise<void> {
+  if (activeSource !== 'managed' || !activeToken || managedTokenPersisted)
+    return;
+  const token = activeToken;
+  persistingManagedToken ??= (async () => {
+    try {
+      await setSecret(SECRET_IDS.managedConnectionToken, token);
+      managedTokenPersisted = true;
+    } finally {
+      persistingManagedToken = null;
+    }
+  })();
+  await persistingManagedToken;
 }
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -115,6 +142,7 @@ export async function buildAgentletConnectionCommand(
     source: activeSource ?? 'generated',
   },
 ): Promise<AgentletConnectionCommandResponse> {
+  await ensureConnectionTokenPersisted();
   let normalizedOrigin: string;
   try {
     const browserOrigin = normalizePublicOrigin(request.origin);
@@ -172,4 +200,6 @@ export function _resetConnectionTokenForTests(): void {
   generatedToken = null;
   activeToken = null;
   activeSource = null;
+  managedTokenPersisted = false;
+  persistingManagedToken = null;
 }

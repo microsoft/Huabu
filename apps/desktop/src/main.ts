@@ -258,12 +258,126 @@ let applicationUrl: string | null = null;
 let remoteServerOrigin: string | null = null;
 let localAgentManager: LocalAgentManager | null = null;
 
+/** Explanation shown before the Keychain is first used, by language and use. */
+const KEYCHAIN_NOTICE = {
+  en: {
+    write: {
+      message: 'Huabu will save your keys',
+      detail:
+        'The API keys and sign-in credentials you enter are encrypted and stored on this Mac. The encryption key is kept in your macOS Keychain.',
+    },
+    read: {
+      message: 'Huabu will read the keys you saved',
+      detail:
+        'The API keys and sign-in credentials you saved are stored encrypted. The encryption key is kept in your macOS Keychain.',
+    },
+    button: 'Continue',
+  },
+  zh: {
+    write: {
+      message: 'Huabu 要保存你的密钥',
+      detail:
+        '你填写的 API Key 和登录凭据会加密后存放在这台电脑上，加密用的钥匙放在 macOS 钥匙串里。',
+    },
+    read: {
+      message: 'Huabu 要读取你保存过的密钥',
+      detail:
+        '你之前保存的 API Key 和登录凭据是加密存放的，加密用的钥匙在 macOS 钥匙串里。',
+    },
+    button: '继续',
+  },
+} as const;
+
+type KeychainUse = 'read' | 'write';
+
+/**
+ * Whether the OS can protect credentials, asked only where the answer can be
+ * "no": Linux, where Secret Service may be missing or fall back to plain text.
+ * On macOS `isEncryptionAvailable()` itself reads the Keychain, which shows its
+ * password prompt on every launch; macOS and Windows always have a store, and
+ * `encryptString` / `decryptString` throw when it is unavailable, so a use
+ * still fails closed.
+ */
+function linuxCredentialProtection(): 'unavailable' | 'basic_text' | null {
+  if (process.platform !== 'linux') return null;
+  if (!safeStorage.isEncryptionAvailable()) return 'unavailable';
+  return safeStorage.getSelectedStorageBackend() === 'basic_text'
+    ? 'basic_text'
+    : null;
+}
+
+/** The explanation is shown once, ever; this file records that it was. */
+const keychainNoticeMarker = (): string =>
+  join(app.getPath('userData'), 'keychain-notice-shown');
+
+function keychainNoticePending(): boolean {
+  return process.platform === 'darwin' && !existsSync(keychainNoticeMarker());
+}
+
+function keychainNoticeOptions(use: KeychainUse): Electron.MessageBoxOptions {
+  const text = KEYCHAIN_NOTICE[app.getLocale().startsWith('zh') ? 'zh' : 'en'];
+  return {
+    type: 'info',
+    title: 'Huabu',
+    message: text[use].message,
+    detail: text[use].detail,
+    buttons: [text.button],
+    noLink: true,
+  };
+}
+
+function markKeychainNoticeShown(): void {
+  try {
+    writeFileSync(keychainNoticeMarker(), '');
+  } catch (err) {
+    // Shown again next time rather than blocking what the user asked for.
+    console.warn('[desktop] could not record the Keychain notice', err);
+  }
+}
+
+/** Whether this run has already read or written through the Keychain. */
+let keychainUsedThisRun = false;
+
+let keychainNoticeInFlight: Promise<void> | null = null;
+
+/**
+ * Explain the Keychain prompt before it first appears. Asynchronous, so the
+ * caller can tell the Server to keep waiting while it is open.
+ */
+async function showKeychainNotice(use: KeychainUse): Promise<void> {
+  if (!keychainNoticePending()) return;
+  keychainNoticeInFlight ??= dialog
+    .showMessageBox(keychainNoticeOptions(use))
+    .then(markKeychainNoticeShown)
+    .finally(() => {
+      keychainNoticeInFlight = null;
+    });
+  await keychainNoticeInFlight;
+}
+
+function showKeychainNoticeSync(use: KeychainUse): void {
+  if (!keychainNoticePending()) return;
+  dialog.showMessageBoxSync(keychainNoticeOptions(use));
+  markKeychainNoticeShown();
+}
+
 function registerLocalAgent(origin: string): void {
   let secrets: DesktopSecureSecretStore | undefined;
   const getSecrets = (): DesktopSecureSecretStore =>
     (secrets ??= new DesktopSecureSecretStore(
       join(app.getPath('userData'), 'remote-agent'),
-      safeStorage,
+      {
+        // Explain the Keychain when it is about to be used, not when the vault
+        // is opened: an empty vault is opened (and read) without touching it.
+        encryptString: (value) => {
+          showKeychainNoticeSync('write');
+          return safeStorage.encryptString(value);
+        },
+        decryptString: (value) => {
+          showKeychainNoticeSync('read');
+          return safeStorage.decryptString(value);
+        },
+      },
     ));
   const key = createHash('sha256').update(origin).digest('hex');
   const bundleDir = IS_DEV
@@ -275,11 +389,7 @@ function registerLocalAgent(origin: string): void {
   const loadRuntime = (): Promise<typeof DesktopAgentRuntime> =>
     import(pathToFileURL(runtimePath).href);
   const requireEncryption = (): void => {
-    if (
-      !safeStorage.isEncryptionAvailable() ||
-      (process.platform === 'linux' &&
-        safeStorage.getSelectedStorageBackend() === 'basic_text')
-    ) {
+    if (linuxCredentialProtection() !== null) {
       throw new Error(
         'Operating-system credential encryption is required to connect local Agents.',
       );
@@ -659,7 +769,11 @@ function buildServerEnv(port: number): NodeJS.ProcessEnv {
 
 async function startServer(port: number): Promise<void> {
   const serverEntry = resolveServerEntry();
+  // Reading saved credentials is the first use of the Keychain; explain it
+  // before the Server exists, so nothing is waiting on the user.
+  if (secureSecretStore?.hasEntries()) await showKeychainNotice('read');
   const secretSnapshot = secureSecretStore?.snapshot() ?? {};
+  if (secureSecretStore?.hasEntries()) keychainUsedThisRun = true;
 
   if (!existsSync(serverEntry)) {
     await dialog.showErrorBox(
@@ -703,22 +817,29 @@ async function startServer(port: number): Promise<void> {
       });
       return;
     }
-    try {
-      secureSecretStore.set(request.key, request.value as string | null);
-      child.postMessage({
-        type: 'secret:result',
-        requestId: request.requestId,
-        ok: true,
-      });
-    } catch (err) {
-      child.postMessage({
-        type: 'secret:result',
-        requestId: request.requestId,
-        ok: false,
-        error:
-          err instanceof Error ? err.message : 'Secure secret write failed',
-      });
-    }
+    const { key, requestId, value } = request;
+    void (async () => {
+      try {
+        if (process.platform === 'darwin' && !keychainUsedThisRun) {
+          // The first use this run can wait on the Keychain's password prompt,
+          // with or without our explanation before it, and the Server gives a
+          // write 10 seconds: tell it a person is answering.
+          child.postMessage({ type: 'secret:pending', requestId });
+          await showKeychainNotice('write');
+        }
+        secureSecretStore?.set(key, value as string | null);
+        keychainUsedThisRun = true;
+        child.postMessage({ type: 'secret:result', requestId, ok: true });
+      } catch (err) {
+        child.postMessage({
+          type: 'secret:result',
+          requestId,
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Secure secret write failed',
+        });
+      }
+    })();
   });
   child.once('spawn', () => {
     child.postMessage({
@@ -1414,25 +1535,15 @@ app.whenReady().then(async () => {
       );
     }
     if (!external && !requestedRemoteOrigin) {
-      if (!safeStorage.isEncryptionAvailable()) {
+      const unprotected = linuxCredentialProtection();
+      if (unprotected === 'unavailable') {
         throw new Error(
           'Operating-system credential encryption is unavailable.',
         );
       }
-      if (
-        process.platform === 'linux' &&
-        safeStorage.getSelectedStorageBackend() === 'basic_text'
-      ) {
+      if (unprotected === 'basic_text') {
         throw new Error(
           'A Linux Secret Service or KWallet backend is required to protect credentials.',
-        );
-      }
-      const probe = `huabu-safe-storage-probe-${Date.now()}`;
-      if (
-        safeStorage.decryptString(safeStorage.encryptString(probe)) !== probe
-      ) {
-        throw new Error(
-          'Operating-system credential encryption verification failed.',
         );
       }
       const dataDir = join(app.getPath('userData'), 'data');

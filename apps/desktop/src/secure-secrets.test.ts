@@ -147,3 +147,28 @@ describe('isDesktopSecretId', () => {
     }
   });
 });
+
+describe('DesktopSecureSecretStore.hasEntries', () => {
+  it('is false until a credential is stored, and does not need the codec to say so', () => {
+    const dataDir = createDataDir();
+    const untouched = {
+      encryptString: () => {
+        throw new Error('codec must not be used');
+      },
+      decryptString: () => {
+        throw new Error('codec must not be used');
+      },
+    };
+    expect(new DesktopSecureSecretStore(dataDir, untouched).hasEntries()).toBe(
+      false,
+    );
+
+    new DesktopSecureSecretStore(dataDir, codec).set(
+      'llm:provider:openai:api-key',
+      'one',
+    );
+    expect(new DesktopSecureSecretStore(dataDir, untouched).hasEntries()).toBe(
+      true,
+    );
+  });
+});

@@ -107,8 +107,18 @@ export interface SessionSpec {
 
 // ─── agentlet/hello (Request/Response) ────────────────────────────────────────
 
+/** Proof for one challenged socket. Both the signed tunnel credential and the
+ * P-256 signature (64 P1363 bytes, unpadded base64url) are mandatory. */
+export interface AgentletHelloAuth {
+  scheme: 'es256-p256-v1';
+  accessToken: string;
+  signature: string;
+}
+
 /** Parameters sent by the agentlet in the agentlet/hello request */
 export interface AgentletHelloParams {
+  /** Present only on a server-challenged auth=v2 connection. */
+  auth?: AgentletHelloAuth;
   /** Self-chosen agentlet identifier (should match query param `id`) */
   agentletId: string;
   /** Full agentlet adapter profile */
@@ -126,6 +136,8 @@ export interface AgentletHelloResult {
 
 /** Parameters sent by the agentlet in the agent/hello request */
 export interface AgentHelloParams {
+  /** Present only on a server-challenged auth=v2 connection. */
+  auth?: AgentletHelloAuth;
   /** ACP session identifier — primary routing key */
   sessionId: string;
   /** All session metadata */

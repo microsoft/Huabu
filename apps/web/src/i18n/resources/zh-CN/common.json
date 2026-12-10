@@ -1539,6 +1539,11 @@
     "detailsLoadFailed": "无法加载详情。",
     "listLabel": "对话消息",
     "generationInterrupted": "生成已中断",
+    "agentFailure": {
+      "exitedEarly": "{{agent}} 启动后立即退出，消息没有送达。{{reason}}",
+      "startFailed": "{{agent}} 没能启动，消息没有送达。{{reason}}",
+      "capacity": "这台设备上运行的 agent 已达上限，请先停止一个。"
+    },
     "somethingWentWrong": "出了点问题",
     "inkRequest": "笔迹请求",
     "selectionRequest": "选区请求",

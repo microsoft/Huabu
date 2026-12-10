@@ -34,7 +34,7 @@ export class LiveAgentletConnection implements AgentletConnection {
   readonly sessionId: string;
   readonly agentletId: string;
   readonly role: AgentletConnectionRole;
-  readonly metadata: Record<string, unknown>;
+  metadata: Record<string, unknown>;
   readonly connectedAt: Date;
 
   private ws: WebSocket | null;
@@ -169,6 +169,7 @@ export class LiveAgentletConnection implements AgentletConnection {
   handleReconnect(
     ws: WebSocket,
     profiles?: {
+      metadata?: Record<string, unknown>;
       sessionProfile?: SessionProfile;
       agentletProfile?: AgentletProfile;
     },
@@ -177,6 +178,7 @@ export class LiveAgentletConnection implements AgentletConnection {
       this.ws.close(1000, 'replaced_by_reconnection');
     }
     this.ws = ws;
+    if (profiles?.metadata) this.metadata = profiles.metadata;
     this.currentStatus = 'connected';
     if (profiles?.sessionProfile) {
       this.currentSessionProfile = profiles.sessionProfile;

@@ -569,6 +569,23 @@ describe('rebuildContextMessages', () => {
     expect(out[1].role).toBe('assistant');
   });
 
+  it('leaves out a turn the agent never received', async () => {
+    const received = makeTurn(makeEnvelope({ text: 'hi' }), [
+      { type: 'text', data: { content: 'sure' } },
+    ]);
+    const notStarted: AgentTurn = {
+      ...makeTurn(makeEnvelope({ text: 'lost' }), [
+        { type: 'error', data: { error: 'could not start' } },
+      ]),
+      meta: { stopReason: 'not_started' },
+    };
+
+    const out = await rebuildContextMessages([received, notStarted], NO_CANVAS);
+
+    expect(out.map((message) => message.content)).not.toContain('lost');
+    expect(out).toHaveLength(2);
+  });
+
   it('omits the neighbourhood when replaying a record written before `rendered`', async () => {
     const neighbourhood: NodeNeighbourhoodContext = {
       layers: [

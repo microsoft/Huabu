@@ -36,6 +36,10 @@ export const deploymentReadinessResponseSchema = z.object({
     writable: z.boolean(),
     reason: z.enum(['available', 'secret-key-required']),
   }),
+  /** Availability of device enrollment at startup; older servers omit this field. */
+  deviceEnrollment: z
+    .enum(['available', 'local-mode', 'public-origin-missing'])
+    .optional(),
   transport: z.object({
     status: z.literal('operator-unverified'),
   }),

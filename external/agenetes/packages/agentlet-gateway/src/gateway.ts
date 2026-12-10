@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import {
   AgentletMethods,
   AgentMethods,
@@ -297,6 +299,32 @@ export class AgentletGateway {
     const queryRole = url.searchParams.get('role');
     const queryId = url.searchParams.get('id') ?? '';
 
+    const mode = url.searchParams.get('auth');
+    if (
+      mode !== null &&
+      (mode !== 'v2' ||
+        !this.options.enableDeviceEnrollment ||
+        url.searchParams.has('token'))
+    ) {
+      ws.on('error', () => {});
+      this.rejectAuthentication(
+        ws,
+        1,
+        new Error('Unsupported Agentlet authentication'),
+      );
+      return;
+    }
+    const nonce =
+      mode === 'v2' ? randomBytes(32).toString('base64url') : undefined;
+    if (nonce)
+      ws.send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: ServerMethods.CHALLENGE,
+          params: { nonce },
+        }),
+      );
+
     const handshakeTimer = setTimeout(() => {
       if (handshakeComplete) return;
       this.sendError(ws, 1, {
@@ -331,6 +359,14 @@ export class AgentletGateway {
           return;
         }
         const hello = message;
+        if ((hello.params.auth !== undefined) !== (nonce !== undefined)) {
+          this.rejectAuthentication(
+            ws,
+            hello.id,
+            new Error('Hello authentication mode mismatch'),
+          );
+          return;
+        }
         clearTimeout(handshakeTimer);
         handshakeComplete = true;
         if (hello.method === AgentletMethods.HELLO) {
@@ -341,7 +377,7 @@ export class AgentletGateway {
             );
             return;
           }
-          await this.handleAgentletHello(ws, token, queryId, hello);
+          await this.handleAgentletHello(ws, token, queryId, hello, nonce);
         } else if (hello.method === AgentMethods.HELLO) {
           if (queryRole && queryRole !== 'session') {
             ws.close(
@@ -350,7 +386,7 @@ export class AgentletGateway {
             );
             return;
           }
-          await this.handleSessionHello(ws, token, hello);
+          await this.handleSessionHello(ws, token, hello, nonce);
         } else {
           ws.close(4004, 'Expected agentlet/hello or agent/hello');
         }
@@ -407,6 +443,7 @@ export class AgentletGateway {
     token: string,
     queryId: string,
     message: HelloRequest,
+    nonce?: string,
   ): Promise<void> {
     const params = message.params as unknown as AgentletHelloParams;
     if (!params.agentletId || !params.agentletProfile) {
@@ -428,7 +465,13 @@ export class AgentletGateway {
 
     let auth;
     try {
-      auth = await this.options.authenticateAgentlet(params.agentletId, token);
+      auth = nonce
+        ? await this.options.authenticateAgentlet(params.agentletId, '', {
+            nonce,
+            role: 'agentlet',
+            auth: params.auth,
+          })
+        : await this.options.authenticateAgentlet(params.agentletId, token);
     } catch (error) {
       this.rejectAuthentication(ws, message.id, error);
       return;
@@ -447,6 +490,7 @@ export class AgentletGateway {
       }
       this.rejectPendingRequests(params.agentletId);
       existing.handleReconnect(ws, {
+        metadata: auth.metadata ?? {},
         agentletProfile: params.agentletProfile,
       });
       this.sendResult(ws, message.id, {
@@ -493,6 +537,7 @@ export class AgentletGateway {
     ws: WebSocket,
     token: string,
     message: HelloRequest,
+    nonce?: string,
   ): Promise<void> {
     const params = message.params as unknown as AgentHelloParams;
     const agentletId = params.sessionProfile?.agentletId;
@@ -507,7 +552,14 @@ export class AgentletGateway {
 
     let auth;
     try {
-      auth = await this.options.authenticateAgentlet(agentletId, token);
+      auth = nonce
+        ? await this.options.authenticateAgentlet(agentletId, '', {
+            nonce,
+            role: 'session',
+            sessionId: params.sessionId,
+            auth: params.auth,
+          })
+        : await this.options.authenticateAgentlet(agentletId, token);
     } catch (error) {
       this.rejectAuthentication(ws, message.id, error);
       return;
@@ -522,6 +574,7 @@ export class AgentletGateway {
     const existing = sessions.get(params.sessionId);
     if (existing) {
       existing.handleReconnect(ws, {
+        metadata: auth.metadata ?? {},
         sessionProfile: params.sessionProfile,
       });
       this.sendResult(ws, message.id, {

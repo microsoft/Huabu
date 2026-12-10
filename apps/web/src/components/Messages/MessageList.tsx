@@ -19,7 +19,10 @@ import { Loading } from '@/components/Common/Loading';
 import { ThinkingIndicator } from '@/components/Common/ThinkingIndicator';
 import { ToastCard } from '@/components/Common/Toast';
 import { hashSearchSource } from '@/hooks/useSearchSource';
-import { historyMessageIds } from '@/store/chatHistoryCache';
+import {
+  historyMessageIds,
+  supersededFailedStarts,
+} from '@/store/chatHistoryCache';
 import {
   captureMessageListScrollAnchor,
   readMessageListScrollBookmark,
@@ -192,6 +195,10 @@ function VirtualMessageList({
   const fillingLatest = useRef(false);
   const byId = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
+  );
+  const superseded = useMemo(
+    () => supersededFailedStarts(messages),
     [messages],
   );
   const currentMessages = useRef(byId);
@@ -1132,7 +1139,8 @@ function VirtualMessageList({
         data-chat-opened-turn={opensMarkedTurn ? '' : undefined}
         className={`flow-root pb-1 ${CONTENT_INSET}`}
       >
-        {message.role === 'user' ? (
+        {message.role === 'user' && superseded.has(id) ? null : message.role ===
+          'user' ? (
           <>
             <UserMessage
               content={message.content}
@@ -1149,7 +1157,7 @@ function VirtualMessageList({
             {message.delivery === 'undelivered' ? (
               <StatusMessage
                 status="error"
-                detail={t('chat.sendNotDelivered')}
+                detail={message.deliveryError || t('chat.sendNotDelivered')}
                 onRetry={onRetry && (() => onRetry(message))}
               />
             ) : null}

@@ -47,7 +47,6 @@ import externalNoteRoutes from './modules/canvas/external.route.js';
 import presenceRoutes from './modules/canvas/presence.route.js';
 import syncRoutes from './modules/canvas/sync.route.js';
 import {
-  authenticateUserAgentlet,
   connectedDeviceAccess,
   readDeviceAccess,
 } from './modules/identity/agent-credentials.js';
@@ -64,8 +63,8 @@ import canaryRedeployRoutes from './modules/security/canary-redeploy.route.js';
 import { createCorsOptions } from './modules/security/cors.js';
 import deploymentRoutes from './modules/security/deployment.route.js';
 import {
-  hostGuardPlugin,
-  originGuardPlugin,
+  registerHostGuard,
+  registerOriginGuard,
   resolveAllowedHostnames,
 } from './modules/security/index.js';
 import { resolveConfiguredPublicOrigin } from './modules/security/public-origin.js';
@@ -132,8 +131,8 @@ app.register(cors, createCorsOptions(allowedHostnames));
 // Registered before identity admission so misaddressed requests fail fast with
 // a clear 403 instead of an auth challenge. Order matters:
 //   hostGuard → originGuard → identity → workspace guard → Space access → routes.
-app.register(hostGuardPlugin);
-app.register(originGuardPlugin);
+registerHostGuard(app);
+registerOriginGuard(app);
 
 // Bound request admission independently from authentication. The limiter keys
 // the direct TCP peer and deliberately ignores forwarding headers; supported
@@ -154,6 +153,7 @@ app.register(multipart, {
 // Identity is selected once; a failed Bubble lookup never becomes local access.
 const identity = createIdentity(getDeploymentEnvironment());
 registerIdentity(app, {
+  enrollments: identity.enrollments,
   service: identity.service,
   getConnectionToken,
   isCurrentReachback,
@@ -197,7 +197,14 @@ app.register(artifactRoute, { prefix: '/api/canvas' });
 app.register(llmRoutes, { prefix: '/api/llm' });
 app.register(integrationsRoutes, { prefix: '/api/integrations' });
 app.register(serviceRoutes, { prefix: '/api/services' });
-app.register(deploymentRoutes, { prefix: '/api/deployment' });
+app.register(deploymentRoutes, {
+  prefix: '/api/deployment',
+  deviceEnrollment: identity.enrollments
+    ? 'available'
+    : identity.bubble
+      ? 'public-origin-missing'
+      : 'local-mode',
+});
 app.register(canaryRedeployRoutes, {
   prefix: '/api/deployment/canary',
 });
@@ -251,9 +258,10 @@ const agentletGateway = mountAgenetes(app, {
   // handshake already established, so it reads no storage.
   canAccessAgentlet: (agentletId, requestedId) =>
     connectedDeviceAccess().canUse(agentletId, requestedId),
-  ...(identity.service.provider === 'bubble'
+  ...(identity.authenticateAgentlet
     ? {
-        authenticate: authenticateUserAgentlet(identity.service),
+        enableDeviceEnrollment: !!identity.enrollments,
+        authenticate: identity.authenticateAgentlet,
         supervise: false,
       }
     : {}),

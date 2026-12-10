@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { get as httpGet } from 'node:http';
+import { get as httpGet, request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -63,6 +63,37 @@ function get(url, headers, timeout = 5000) {
   });
 }
 
+function post(url, headers, body) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = httpRequest(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('error', reject);
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode,
+            body: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+      },
+    );
+    request.on('error', reject);
+    request.end(payload);
+  });
+}
+
 const user = docker([
   'image',
   'inspect',
@@ -73,6 +104,7 @@ const user = docker([
 assert.equal(user, 'node', 'The runtime must use the unprivileged Node user');
 docker(['volume', 'create', volume]);
 let previousCiphertext;
+let previousToken;
 try {
   for (let boot = 1; boot <= 2; boot++) {
     const port = await unusedPort();
@@ -97,6 +129,10 @@ try {
       'HUABU_BASIC_AUTH_USER=container-test',
       '--env',
       'HUABU_IDENTITY_PROVIDER=local',
+      // A command needs a Home directory; a fresh container has none chosen,
+      // and workspace settings cannot be changed from outside localhost.
+      '--env',
+      'HUABU_WORKSPACE=/home/huabu-data/workspace',
       '--env',
       `HUABU_PUBLIC_ORIGIN=http://${publicHost}`,
       image,
@@ -132,6 +168,27 @@ try {
     const asset = await get(new URL(script, origin), headers);
     assert.equal(asset.status, 200);
     assert.match(asset.contentType, /javascript/iu);
+    // The connection token is stored when it is first handed out, so ask for a
+    // connection command: that is what a replacement has to keep working.
+    const publicOrigin = `http://${publicHost}`;
+    const owner = { ...headers, origin: publicOrigin };
+    const command = await post(`${origin}/api/acp/connection-command`, owner, {
+      origin: publicOrigin,
+      shell: 'posix',
+      format: 'env-file',
+    });
+    assert.equal(command.status, 200, command.body);
+    const token = /HUABU_CONNECTION_TOKEN=\S*?([0-9a-f]{64})/u.exec(
+      JSON.parse(command.body).content ?? '',
+    )?.[1];
+    assert.ok(token, 'The connection command must carry the token');
+    if (previousToken)
+      assert.equal(
+        token,
+        previousToken,
+        'Replacement must keep the connection token',
+      );
+    previousToken = token;
     const ciphertext = docker([
       'exec',
       name,

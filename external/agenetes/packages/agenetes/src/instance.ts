@@ -15,6 +15,7 @@
 
 import {
   AGENT_STREAM_EVENTS,
+  NOT_STARTED_STOP_REASON,
   agentSubmissionSchema,
   workloadSpecSchema,
 } from '@agenetes/protocol';
@@ -674,6 +675,7 @@ export function createAgenetesInstance(
     async function* loggingRun(
       source: AsyncGenerator<AgentStreamEvent, unknown>,
       start: TurnStartLogEntry,
+      signal: AbortSignal | undefined,
     ): AsyncGenerator<AgentStreamEvent, unknown> {
       const seqStart = start.seq;
       // Fold Tier-2 from the LIVE Tier-1 stream, not from the run's return
@@ -684,7 +686,34 @@ export function createAgenetesInstance(
       let completed = false;
       activeRuns.add(threadIdentityKey({ namespace, threadId }));
       try {
-        let step = await source.next();
+        let step: IteratorResult<AgentStreamEvent, unknown>;
+        try {
+          step = await source.next();
+        } catch (error) {
+          // A run that throws before emitting anything left no turn behind:
+          // the submission is on record with nothing to show for it. Keep the
+          // failure on that record so history can say the agent never got it.
+          if (signal?.aborted) throw error;
+          const event: AgentStreamEvent = {
+            type: AGENT_STREAM_EVENTS.Error,
+            data: {
+              error: error instanceof Error ? error.message : String(error),
+            },
+          };
+          await eventLog.append(namespace, threadId, event);
+          folder.fold(event);
+          await turnStore.append(namespace, threadId, {
+            turn: {
+              request: start.request,
+              transcript: folder.result(),
+              meta: { stopReason: NOT_STARTED_STOP_REASON },
+            },
+            seqStart,
+            seqEnd: await eventLog.maxSeq(namespace, threadId),
+          });
+          completed = true;
+          throw error;
+        }
         while (!step.done) {
           await drainReports(threadIdentityKey({ namespace, threadId }));
           const event = step.value;
@@ -739,7 +768,11 @@ export function createAgenetesInstance(
                   c: unknown,
                 ) => AsyncGenerator<AgentStreamEvent, unknown>
               )(submission, ctx);
-              return yield* loggingRun(source, boundary);
+              return yield* loggingRun(
+                source,
+                boundary,
+                (ctx as { signal?: AbortSignal } | undefined)?.signal,
+              );
             })();
           };
         }

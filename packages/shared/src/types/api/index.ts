@@ -49,3 +49,4 @@ export * from './identity.js';
 export * from './agent-node.js';
 export * from './service-package.js';
 export * from './device-files.js';
+export * from './device-enrollment.js';

@@ -24,8 +24,18 @@ const parentPort = (
 const secrets = new Map<string, string>();
 const pending = new Map<
   string,
-  { resolve: () => void; reject: (error: Error) => void }
+  {
+    resolve: () => void;
+    reject: (error: Error) => void;
+    /** Wait this long from now instead, as Electron main asked. */
+    extend: (ms: number) => void;
+  }
 >();
+
+/** A write times out this fast unless Electron main says it is waiting on the user. */
+const WRITE_TIMEOUT_MS = 10_000;
+/** How long Electron main may hold a write while it explains the Keychain prompt. */
+const USER_WAIT_TIMEOUT_MS = 5 * 60_000;
 let ready = !enabled;
 let resolveReady: (() => void) | null = null;
 const readyPromise = enabled
@@ -68,6 +78,13 @@ if (enabled) {
         ready = true;
         resolveReady?.();
         resolveReady = null;
+        return;
+      }
+      if (
+        record.type === 'secret:pending' &&
+        typeof record.requestId === 'string'
+      ) {
+        pending.get(record.requestId)?.extend(USER_WAIT_TIMEOUT_MS);
         return;
       }
     }
@@ -119,10 +136,15 @@ export async function setDesktopSecret(
   }
   const requestId = randomUUID();
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(requestId);
-      reject(new Error('Timed out writing secure credential'));
-    }, 10_000);
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        pending.delete(requestId);
+        reject(new Error('Timed out writing secure credential'));
+      }, ms);
+    };
+    wait(WRITE_TIMEOUT_MS);
     pending.set(requestId, {
       resolve: () => {
         clearTimeout(timer);
@@ -132,6 +154,7 @@ export async function setDesktopSecret(
         clearTimeout(timer);
         reject(error);
       },
+      extend: wait,
     });
     parentPort.postMessage({
       type: 'secret:mutate',
