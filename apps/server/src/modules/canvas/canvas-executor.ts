@@ -82,6 +82,8 @@ import {
   MD_BACKED_NODE_TYPES,
   NODE_CONTENT_KEYS,
   TEXT_BEARING_NODE_TYPES,
+  getHeightPolicy,
+  measuredBoxFromHint,
   type CanvasChangeRecord,
   type CanvasEdge,
   type CanvasNode,
@@ -187,38 +189,54 @@ export function hydrateCanvasNodes(
   records: ReadonlyMap<string, NodeSnapshot>,
   nodes: readonly CanvasNode[],
 ): CanvasNode[] {
-  return nodes.map((node) => {
-    const nodeId = typeof node.id === 'string' ? node.id : '';
-    if (!nodeId) return { ...node };
-    const nodeType = typeof node.type === 'string' ? node.type : '';
-    if (!MD_BACKED_NODE_TYPES.has(nodeType)) return { ...node };
+  return nodes.map((node) => withReportedBox(hydrateCanvasNode(records, node)));
+}
 
-    const content = records.get(nodeId)?.record ?? null;
-    if (!content) return { ...node };
+/**
+ * A renderer-sized node whose stored box is still valid carries it as
+ * `measured`, whatever wrote the node without one (an older move, an import).
+ * The stored box is the truth; layout reads `measured`.
+ */
+function withReportedBox(node: CanvasNode): CanvasNode {
+  if (node.measured?.height) return node;
+  if (getHeightPolicy(String(node.type)).kind !== 'content') return node;
+  const box = measuredBoxFromHint(node);
+  return box ? { ...node, measured: box } : node;
+}
 
-    const data: Record<string, unknown> = { ...(node.data ?? {}) };
-    if (TEXT_BEARING_NODE_TYPES.has(nodeType)) {
-      data['content'] = content.content;
-    }
-    if (typeof content.src === 'string' && content.src.length > 0) {
-      data['src'] = content.src;
-    }
-    if (content.label != null && data['label'] == null) {
-      data['label'] = content.label;
-    }
-    if (content['summary'] != null) data['summary'] = content['summary'];
-    if (content['keywords'] != null) data['keywords'] = content['keywords'];
-    if (content['provenance'] != null)
-      data['provenance'] = content['provenance'];
-    for (const key of ['properties', 'propertyDisplayKeys', 'dataSchema']) {
-      if (content[key] !== undefined) data[key] = content[key];
-      else delete data[key];
-    }
-    if (content['labelSource'] != null) {
-      data['labelSource'] = content['labelSource'];
-    }
-    return { ...node, data };
-  });
+function hydrateCanvasNode(
+  records: ReadonlyMap<string, NodeSnapshot>,
+  node: CanvasNode,
+): CanvasNode {
+  const nodeId = typeof node.id === 'string' ? node.id : '';
+  if (!nodeId) return { ...node };
+  const nodeType = typeof node.type === 'string' ? node.type : '';
+  if (!MD_BACKED_NODE_TYPES.has(nodeType)) return { ...node };
+
+  const content = records.get(nodeId)?.record ?? null;
+  if (!content) return { ...node };
+
+  const data: Record<string, unknown> = { ...(node.data ?? {}) };
+  if (TEXT_BEARING_NODE_TYPES.has(nodeType)) {
+    data['content'] = content.content;
+  }
+  if (typeof content.src === 'string' && content.src.length > 0) {
+    data['src'] = content.src;
+  }
+  if (content.label != null && data['label'] == null) {
+    data['label'] = content.label;
+  }
+  if (content['summary'] != null) data['summary'] = content['summary'];
+  if (content['keywords'] != null) data['keywords'] = content['keywords'];
+  if (content['provenance'] != null) data['provenance'] = content['provenance'];
+  for (const key of ['properties', 'propertyDisplayKeys', 'dataSchema']) {
+    if (content[key] !== undefined) data[key] = content[key];
+    else delete data[key];
+  }
+  if (content['labelSource'] != null) {
+    data['labelSource'] = content['labelSource'];
+  }
+  return { ...node, data };
 }
 
 /**

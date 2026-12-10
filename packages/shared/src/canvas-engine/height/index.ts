@@ -44,6 +44,7 @@ export {
   HEIGHT_LAYOUT_VERSION,
   autoHeightKey,
   estimatedSizeKey,
+  measuredBoxFromHint,
   measuredSizeKey,
   readAutoHeightHint,
   readMeasuredSizeHint,
