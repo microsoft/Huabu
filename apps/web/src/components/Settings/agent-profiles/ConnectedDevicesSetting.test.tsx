@@ -880,6 +880,83 @@ describe('enrolled devices', () => {
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
     );
 
+  it('refreshes enrollment after connecting or replacing a connection while Settings stays open', async () => {
+    const device = {
+      agentletId: 'lab',
+      displayName: 'Lab',
+      version: '1',
+      connectedAt: '2026-12-08T10:00:00.000Z',
+      profileCount: 0,
+    };
+    let resolveFirst!: (list: EnrollmentList) => void;
+    const first = new Promise<EnrollmentList>((resolve) => {
+      resolveFirst = resolve;
+    });
+    enrollmentApi.listDeviceEnrollments
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.replacement, active)]);
+    const render = () =>
+      act(async () => root.render(<ConnectedDevicesSetting />));
+    await render();
+    connectedDevices = [device];
+    await render();
+    expect((await menuItems('lab')).map((item) => item.textContent)).toContain(
+      'settings.revokeDeviceAccess',
+    );
+    await act(async () => resolveFirst([]));
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.current);
+    connectedDevices = [{ ...device, displayName: 'Renamed' }];
+    await render();
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(2);
+    connectedDevices = [{ ...device, connectedAt: '2026-12-08T10:05:00.000Z' }];
+    await render();
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.replacement);
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the confirmed revocation when an older list finishes and accepts a later re-enrollment', async () => {
+    const store = useDeviceEnrollmentStore.getState();
+    let resolveOlder!: (list: EnrollmentList) => void;
+    const older = new Promise<EnrollmentList>((resolve) => {
+      resolveOlder = resolve;
+    });
+    const current = entry('lab', ids.current, active);
+    enrollmentApi.listDeviceEnrollments
+      .mockReturnValueOnce(older)
+      .mockResolvedValueOnce([current])
+      .mockResolvedValueOnce([entry('lab', ids.current, revoked)]);
+    const delayed = store.load();
+    expect(await store.revoke('lab', ids.current)).toEqual({
+      outcome: 'revoked',
+    });
+    resolveOlder([current]);
+    await delayed;
+    expect(useDeviceEnrollmentStore.getState().devices.get('lab')?.status).toBe(
+      'revoked',
+    );
+    enrollmentApi.listDeviceEnrollments.mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    await store.load();
+    expect(useDeviceEnrollmentStore.getState().error).toBe('offline');
+    enrollmentApi.listDeviceEnrollments.mockResolvedValueOnce([
+      entry('lab', ids.replacement, active),
+    ]);
+    await store.load();
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.replacement);
+    expect(useDeviceEnrollmentStore.getState().error).toBeNull();
+  });
+
   it('lists an offline device with no Profile and reports revocation only once a recheck confirms it', async () => {
     enrollmentApi.listDeviceEnrollments
       .mockResolvedValueOnce([

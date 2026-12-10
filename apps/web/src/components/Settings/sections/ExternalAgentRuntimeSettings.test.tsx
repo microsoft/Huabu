@@ -855,6 +855,53 @@ describe('ExternalAgentRuntimeSettings', () => {
     expect(desktopZh).toContain('无法重新连接使用自定义 --agentlet-id');
   });
 
+  it('gates expanded reusable reconnect options during lookup, failure and retry', async () => {
+    const device = { agentletId: 'lab', displayName: 'Lab' };
+    let rejectInitial!: (error: Error) => void;
+    const initial = new Promise<unknown[] | null>((_, reject) => {
+      rejectInitial = reject;
+    });
+    listEnrollments.mockReturnValueOnce(initial);
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    const copyFile = () => maybeButton('settings.agentletEnvFileCopy');
+    expect(copyFile()).toBeUndefined();
+    await act(async () => rejectInitial(new Error('Lookup failed')));
+    expect(copyFile()).toBeUndefined();
+    listEnrollments.mockResolvedValueOnce(null);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(copyFile()).toBeDefined(); // v1-only Server
+    let rejectRefresh!: (error: Error) => void;
+    const refresh = new Promise<unknown[]>((_, reject) => {
+      rejectRefresh = reject;
+    });
+    listEnrollments.mockReturnValueOnce(refresh);
+    await act(async () => {
+      void useDeviceEnrollmentStore.getState().load();
+    });
+    expect(copyFile()).toBeUndefined();
+    await act(async () => rejectRefresh(new Error('Refresh failed')));
+    expect(copyFile()).toBeUndefined();
+    listEnrollments.mockResolvedValueOnce([]);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(copyFile()).toBeDefined(); // This ID has no history.
+    listEnrollments.mockResolvedValueOnce([
+      {
+        agentletId: 'lab',
+        enrollmentId: 'old',
+        active: false,
+        revokedAt: '2026-12-08T10:05:00.000Z',
+      },
+    ]);
+    await act(async () => useDeviceEnrollmentStore.getState().load());
+    expect(copyFile()).toBeUndefined(); // Even revoked history fences reusable reconnects.
+    expect(createConnectionCommand).not.toHaveBeenCalled();
+  });
+
   it('offers the reusable file for a new device in enrollment mode', async () => {
     listEnrollments.mockResolvedValue([]);
     await act(async () => root.render(<AgentConnectionSettings />));

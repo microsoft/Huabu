@@ -49,7 +49,8 @@ interface DeviceEnrollmentState {
   loading: boolean;
   /** The last load failure, shown until a later load succeeds. */
   error: string | null;
-  load: () => Promise<void>;
+  /** Join the current list read unless a connection change requires a fresh snapshot. */
+  load: (options?: { fresh?: boolean }) => Promise<void>;
   /**
    * Revoke `enrollmentId`, the generation the owner confirmed, if it is still
    * the device's active one, and report what a fresh list then shows. A
@@ -81,50 +82,57 @@ export function summarizeEnrollments(
   return devices;
 }
 
-let loading: Promise<void> | null = null;
+export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>((set) => {
+  let pending: Promise<Map<string, DeviceEnrollment>> | null = null;
 
-export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
-  (set) => ({
-    available: undefined,
-    devices: new Map(),
-    loading: false,
-    error: null,
-    load: () => {
-      // Join a load already in flight.
-      loading ??= (async () => {
-        set({ loading: true });
-        try {
-          const list = await listDeviceEnrollments();
-          set({
-            available: list !== null,
-            devices: list ? summarizeEnrollments(list) : new Map(),
-            error: null,
-          });
-        } catch (error) {
+  // Only the most recently started GET can publish state. A revocation always
+  // starts its own reads on either side of the DELETE.
+  function readDevices(requireEnrollmentList = false) {
+    const request = listDeviceEnrollments()
+      .then((list) => {
+        if (requireEnrollmentList && list === null)
+          throw new Error('The list of enrolled devices is unavailable');
+        const devices = summarizeEnrollments(list ?? []);
+        if (pending === request)
+          set({ devices, available: list !== null, error: null });
+        return devices;
+      })
+      .catch((error: unknown) => {
+        if (pending === request)
           set({
             error:
               error instanceof Error
                 ? error.message
                 : 'Failed to load enrolled devices',
           });
-        } finally {
+        throw error;
+      })
+      .finally(() => {
+        if (pending === request) {
+          pending = null;
           set({ loading: false });
-          loading = null;
         }
-      })();
-      return loading;
+      });
+    pending = request;
+    set({ loading: true });
+    return request;
+  }
+
+  return {
+    available: undefined,
+    devices: new Map(),
+    loading: false,
+    error: null,
+    load: async (options) => {
+      try {
+        await (pending && !options?.fresh ? pending : readDevices());
+      } catch {
+        // readDevices exposes the error for retry in Settings.
+      }
     },
     revoke: async (agentletId, enrollmentId) => {
-      // Only a successful list read is authoritative; a missing list (404)
-      // says nothing about this device.
-      const read = async () => {
-        const list = await listDeviceEnrollments();
-        if (list === null)
-          throw new Error('The list of enrolled devices is unavailable');
-        const devices = summarizeEnrollments(list);
-        set({ devices, error: null, available: true });
-        return devices.get(agentletId)?.activeEnrollmentId;
-      };
+      const read = async () =>
+        (await readDevices(true)).get(agentletId)?.activeEnrollmentId;
       // The cached list may be stale: the device may have enrolled again.
       // A failure here rejects before anything was sent.
       const current = await read();
@@ -142,13 +150,7 @@ export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
       let after: string | undefined;
       try {
         after = await read();
-      } catch (error) {
-        set({
-          error:
-            error instanceof Error
-              ? error.message
-              : 'Failed to load enrolled devices',
-        });
+      } catch {
         return { outcome: 'unverified' };
       }
       if (after === current)
@@ -160,5 +162,5 @@ export const useDeviceEnrollmentStore = create<DeviceEnrollmentState>(
         ? { outcome: 'replaced', enrollmentId: after }
         : { outcome: 'revoked' };
     },
-  }),
-);
+  };
+});

@@ -424,9 +424,13 @@ export function AgentConnectionSettings({
   // Where the Server enrolls devices, the command carries a one-time code
   // and the device keeps a key-bound credential instead of a reusable one.
   const enrollment = useDeviceEnrollmentStore((state) => state.available);
+  const metadataReady = useDeviceEnrollmentStore(
+    (state) =>
+      state.available !== undefined && !state.loading && state.error === null,
+  );
   // Until the first answer, the command kind is unknown; never guess it.
   const enrollmentError = useDeviceEnrollmentStore((state) =>
-    state.available === undefined && !state.loading ? state.error : null,
+    state.loading ? null : state.error,
   );
   useEffect(() => {
     const { available, load } = useDeviceEnrollmentStore.getState();
@@ -444,14 +448,16 @@ export function AgentConnectionSettings({
   // the Server refuses it for an ID with enrollment history.
   // Huabu Desktop needs no source checkout, command or terminal.
   const desktopTarget = enrollment === true && target === 'desktop';
-  const legacyAllowed = useDeviceEnrollmentStore(
-    (state) => !agentletIdHasEnrollment(state.devices, device?.agentletId),
+  const hasEnrollment = useDeviceEnrollmentStore((state) =>
+    agentletIdHasEnrollment(state.devices, agentletId),
   );
+  const legacyAllowed =
+    metadataReady && (enrollment === false || !hasEnrollment);
   // No source checkout or terminal step applies when this choice offers no
   // command: Desktop, or another platform for an ID with enrollment history.
   const noCommand =
     desktopTarget ||
-    (enrollment === true && target === 'other' && !legacyAllowed);
+    (enrollment === true && target === 'other' && hasEnrollment);
 
   const copyConnection = useCallback(
     async (format: ConnectionCopyFormat, enroll = false) => {
@@ -641,7 +647,7 @@ export function AgentConnectionSettings({
                   )}
                 </>
               ) : target === 'other' ? (
-                legacyAllowed ? (
+                !hasEnrollment ? (
                   <>
                     <p className="text-fg-muted mt-2">
                       {t('settings.enrollmentTargetOtherLegacy')}
@@ -667,7 +673,7 @@ export function AgentConnectionSettings({
                         size="field"
                         className="shrink-0 whitespace-nowrap"
                         onClick={() => void copyConnection('command')}
-                        disabled={copying !== null || enrollment === undefined}
+                        disabled={copying !== null || !legacyAllowed}
                       >
                         {copying === 'command'
                           ? t('settings.agentletCommandCopying')
@@ -705,7 +711,7 @@ export function AgentConnectionSettings({
                   size="field"
                   className="shrink-0 whitespace-nowrap"
                   onClick={() => void copyConnection('command')}
-                  disabled={copying !== null || enrollment === undefined}
+                  disabled={copying !== null || !legacyAllowed}
                 >
                   {copying === 'command'
                     ? t('settings.agentletCommandCopying')

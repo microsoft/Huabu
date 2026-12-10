@@ -84,9 +84,20 @@ export function ConnectedDevicesSetting({
   const confirmRevokeRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
+  // The same ID can re-enroll between profile refreshes. Ignore display-only
+  // changes and list order, but reload when a connection is added or replaced.
+  const connections = JSON.stringify(
+    connectedDevices
+      .map(({ agentletId, connectedAt }) => [agentletId, connectedAt])
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+  const previousConnections = useRef(connections);
   useEffect(() => {
-    void loadEnrollments();
-  }, [loadEnrollments]);
+    void loadEnrollments({
+      fresh: previousConnections.current !== connections,
+    });
+    previousConnections.current = connections;
+  }, [connections, loadEnrollments]);
 
   /** Close the confirmation and return focus to that device's actions. */
   const closeRevoke = (agentletId: string) => {
