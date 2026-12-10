@@ -87,7 +87,7 @@ function DesktopTabItem({
         rounded && active && 'z-10 rounded-t-xl',
         rounded &&
           !active &&
-          'after:bg-edge-default after:absolute after:top-1/2 after:right-0 after:h-4 after:w-px after:-translate-y-1/2',
+          'after:bg-edge-default after:absolute after:top-1/2 after:right-0 after:h-4 after:w-px after:-translate-y-1/2 has-[+_*_[aria-selected=true]]:after:hidden',
       )}
     >
       {rounded && active ? (

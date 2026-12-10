@@ -380,6 +380,12 @@ try {
           const segment = tab.parentElement;
           return {
             active: tab.getAttribute('aria-selected') === 'true',
+            nextActive:
+              segment.nextElementSibling
+                ?.querySelector('[role="tab"]')
+                ?.getAttribute('aria-selected') === 'true',
+            separator: getComputedStyle(segment, '::after').display,
+            border: getComputedStyle(segment).borderRightColor,
             radius: getComputedStyle(segment).borderTopRightRadius,
             corners: Array.from(
               segment.querySelectorAll(':scope > span[aria-hidden]'),
@@ -415,6 +421,8 @@ try {
       for (const tab of chrome.tabs) {
         assert.equal(tab.radius, tab.active ? '12px' : '0px');
         assert.equal(tab.corners.length, tab.active ? 2 : 0);
+        assert.equal(tab.border, 'rgba(0, 0, 0, 0)');
+        if (tab.nextActive) assert.equal(tab.separator, 'none');
         for (const corner of tab.corners) {
           assert.ok(corner.mask.startsWith('radial-gradient('));
           assert.equal(corner.bottom, tab.bottom);
