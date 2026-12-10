@@ -1053,6 +1053,11 @@ export function PdfPreviewCore({
                     }
                     className={clsx(
                       'flex flex-col items-center',
+                      // Pages centre at their own width, but the error
+                      // message has none: stretch it across the document.
+                      // (Matched by attribute because Tailwind reads the
+                      // underscores in the library's class name as spaces.)
+                      '[&>[class*=message--error]]:self-stretch',
                       pageGapClassName,
                     )}
                   >

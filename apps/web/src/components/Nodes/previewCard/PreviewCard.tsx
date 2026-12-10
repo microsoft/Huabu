@@ -213,6 +213,8 @@ function PreviewFallback({
           variant="ghost"
           tone="neutral"
           className="preview-card__fallback-button nodrag nopan"
+          // Named here because a short box hides both lines of text.
+          aria-label={t('messages.retry')}
           onKeyDown={handleCanvasNavigationKey}
           onDoubleClick={(event) => event.stopPropagation()}
           onClick={(event) => {
