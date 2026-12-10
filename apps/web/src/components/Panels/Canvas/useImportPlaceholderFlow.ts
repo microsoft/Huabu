@@ -1,12 +1,15 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { SNAP_THRESHOLD_SCREEN_PX } from '@/config/canvas';
-import { buildCandidateIndex, computeSnap } from '@/handler/snap/snapEngine';
+import {
+  beginSnapSession,
+  computeSnapForRect,
+  endSnapSession,
+} from '@/handler/snap/snapSession';
 import useCanvasStore from '@/store/canvasStore';
-import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import {
   isImportPlaceholderId,
   useImportPlaceholderStore,
@@ -14,7 +17,6 @@ import {
 
 import { useImportPlaceholderNodes } from './importPlaceholderNodes';
 
-import type { SnapIndex } from '@/handler/snap/types';
 import type { NestableNode } from '@huabu/shared/canvas-engine';
 import type {
   Node,
@@ -51,9 +53,17 @@ export function useImportPlaceholderFlow<T extends Node>(
     [nodes, cards],
   );
 
-  // A drag of one card alone snaps to the stored nodes like a node does; a
-  // card that travels with nodes follows them and leaves snapping to theirs.
+  // A drag of one card alone opens the snap session a node drag opens, with
+  // the card as its only member: it snaps to the stored nodes, Alt toggles
+  // snapping while it lasts, and a second finger cannot take the canvas
+  // over. A card that travels with nodes joins their session instead.
   const soloSnap = useRef<SoloSnap>(null);
+  useEffect(
+    () => () => {
+      if (soloSnap.current) endSnapSession();
+    },
+    [],
+  );
 
   const { onNodesChange, onNodeDragStart, onNodeDrag, onNodeDragStop } = store;
 
@@ -100,15 +110,12 @@ export function useImportPlaceholderFlow<T extends Node>(
         return;
       }
       if (dragged.length !== 1) return;
-      soloSnap.current = {
-        id: dragged[0].id,
-        index: buildCandidateIndex(
-          useCanvasStore.getState().nodes as NestableNode[],
-          new Set(),
-          undefined,
-        ),
-        bypass: 'altKey' in event && event.altKey,
-      };
+      soloSnap.current = { id: dragged[0].id };
+      beginSnapSession({
+        nodes: useCanvasStore.getState().nodes as NestableNode[],
+        gestureIds: new Set([dragged[0].id]),
+        altPressed: 'altKey' in event && event.altKey,
+      });
     },
     [onNodeDragStart],
   );
@@ -125,7 +132,7 @@ export function useImportPlaceholderFlow<T extends Node>(
     (event, node, dragged) => {
       if (soloSnap.current) {
         soloSnap.current = null;
-        useGesturePreviewStore.getState().clearSnapGuides();
+        endSnapSession();
       }
       const real = dragged.filter((item) => !isImportPlaceholderId(item.id));
       if (real.length) onNodeDragStop(event, primaryOf(node, real), real);
@@ -175,8 +182,6 @@ function nodeSnapShift(changes: NodeChange[]): { x: number; y: number } | null {
 
 interface SoloSnap {
   id: string;
-  index: SnapIndex;
-  bypass: boolean;
   /** Where the last drag tick left the card after snapping. */
   last?: { x: number; y: number };
 }
@@ -193,22 +198,16 @@ function snapCardChange(change: NodeChange, solo: SoloSnap): NodeChange {
     .getState()
     .placeholders.find((item) => item.id === solo.id);
   if (!card) return change;
-  const zoom = useCanvasStore.getState().rfInstance?.getZoom() ?? 1;
-  const result = computeSnap(
+  const result = computeSnapForRect(
     {
       x: change.position.x,
       y: change.position.y,
       w: card.width,
       h: card.height,
     },
-    solo.index,
-    {
-      thresholdFlow: SNAP_THRESHOLD_SCREEN_PX / Math.max(zoom, 0.0001),
-      bypass: solo.bypass,
-      enableEqualSpacing: true,
-    },
+    { x: 'both', y: 'both' },
+    useCanvasStore.getState().rfInstance?.getZoom() ?? 1,
   );
-  useGesturePreviewStore.getState().setSnapGuides(result.guides);
   solo.last = {
     x: change.position.x + result.deltaX,
     y: change.position.y + result.deltaY,

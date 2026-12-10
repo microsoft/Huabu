@@ -254,13 +254,15 @@ export async function importFilesAsNodes(
       };
       const inputs = results.flatMap((result, index) => {
         if (result.status !== 'fulfilled') return [];
-        if (!placeholderIds[index]) return [result.value];
         const card = cardOf(index);
-        if (!card) return [];
+        if (placeholderIds[index] && !card) return [];
+        const input = card?.moved
+          ? { ...result.value, placementPoint: { x: card.x, y: card.y } }
+          : result.value;
+        // A node placed around the viewport centre keeps the slot its card
+        // was shown in, whatever became of the files before it.
         return [
-          card.moved
-            ? { ...result.value, placementPoint: { x: card.x, y: card.y } }
-            : result.value,
+          input.placementPoint ? input : { ...input, fallbackSlot: index },
         ];
       });
       if (inputs.length) addNodes(inputs);

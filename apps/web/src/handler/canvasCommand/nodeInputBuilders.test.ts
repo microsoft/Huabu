@@ -335,6 +335,33 @@ describe('file import lifecycle', () => {
     expect(cards()).toEqual([]);
   });
 
+  it('keeps each centred node in the slot of its card when an earlier file fails', async () => {
+    vi.mocked(uploadPdf)
+      .mockRejectedValueOnce(new Error('Upload offline'))
+      .mockResolvedValueOnce('second.pdf');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const addNodes = vi.fn();
+    // No placement point: a picker import, placed around the viewport centre.
+    await importFilesAsNodes(
+      [
+        new File(['pdf'], 'first.pdf', { type: 'application/pdf' }),
+        new File(['pdf'], 'second.pdf', { type: 'application/pdf' }),
+      ],
+      undefined,
+      { type: 'user-uploaded' },
+      'space',
+      addNodes,
+    );
+    // The second file keeps slot 1; ranking the survivors would give it 0.
+    expect(addNodes).toHaveBeenCalledWith([
+      expect.objectContaining({
+        fallbackSlot: 1,
+        data: expect.objectContaining({ src: 'second.pdf' }),
+      }),
+    ]);
+    expect(addNodes.mock.calls[0][0][0].placementPoint).toBeUndefined();
+  });
+
   it('retries a failed card where it was dragged to', async () => {
     vi.mocked(uploadPdf)
       .mockRejectedValueOnce(new Error('Upload offline'))

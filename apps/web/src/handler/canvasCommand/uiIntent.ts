@@ -93,6 +93,14 @@ export interface AddNodeInput {
    */
   placementPoint?: Point;
   /**
+   * Which stagger slot a node without `placementPoint` takes around the
+   * viewport centre. Omitted, it is the node's rank among the batch's
+   * fallback-placed inputs. An import sets it so each node keeps the slot
+   * its upload card was shown in when other files of the batch fail, are
+   * removed, or were dragged elsewhere.
+   */
+  fallbackSlot?: number;
+  /**
    * Create-time selection hint, passed straight through to the
    * `CREATE_NODES` input. `false` never selects (e.g. sketch draw, so a
    * freshly drawn stroke does not steal selection and interrupt drawing);
