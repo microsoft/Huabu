@@ -87,6 +87,18 @@ describe('quotedImageParts', () => {
     expect(parts.filter((part) => part.type === 'image')).toHaveLength(2);
   });
 
+  it('says when a quoted image was shrunk to fit, so the model knows detail may be missing', async () => {
+    resolve.mockResolvedValue({
+      ...inline(10),
+      downscaledFrom: { width: 4000, height: 3000, sizeBytes: 9 * 1024 * 1024 },
+    });
+    const parts = await quotedImageParts([comment(`![](${A})`)], 'space');
+    const texts = parts.flatMap((part) =>
+      part.type === 'text' ? [part.text] : [],
+    );
+    expect(texts.join('\n')).toContain('scaled_from="4000x3000, 9.0 MB"');
+  });
+
   it('stops attaching once the turn budget is spent and says how many were left', async () => {
     const big = Math.floor(MAX_QUOTED_IMAGE_BYTES * 0.6);
     resolve.mockResolvedValue(inline(big));
