@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildDaemonChildEnv,
+  buildEnrolledDaemonChildEnv,
   buildHuabuBootstrapEnv,
   resolveRuntimeArtifacts,
 } from '../src/bootstrap.js';
@@ -310,4 +311,125 @@ describe('device-local runtime bootstrap', () => {
       expect(result.argv.slice(-2)).toEqual(['--max-agents', '4']);
     },
   );
+
+  it('launches an enrolled device with its code only in env and no token', async () => {
+    const repoRoot = root();
+    mkdirSync(join(repoRoot, 'packages/client-runtime/dist'), {
+      recursive: true,
+    });
+    mkdirSync(join(repoRoot, 'external/agentlet/packages/local/dist'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(repoRoot, 'packages/client-runtime/dist/service-sdk.js'),
+      'export {};',
+    );
+    const output = join(repoRoot, 'child.json');
+    writeFileSync(
+      join(repoRoot, 'external/agentlet/packages/local/dist/index.js'),
+      `require('node:fs').writeFileSync(${JSON.stringify(output)}, JSON.stringify({argv:process.argv.slice(2),token:process.env.AGENTLET_TOKEN,code:process.env.AGENTLET_ENROLLMENT_CODE,huabuCode:process.env.HUABU_ENROLLMENT_CODE})); process.exit(0);`,
+    );
+    // A leftover connection token in the checkout's dotenv is ignored.
+    writeFileSync(
+      join(repoRoot, '.env'),
+      'HUABU_CONNECTION_TOKEN=stale-token\n',
+    );
+    vi.stubEnv('HUABU_PUBLIC_ORIGIN', 'https://HOST.test/');
+    vi.stubEnv('HUABU_ENROLLMENT_CODE', 'one-time-code');
+    expect(
+      await runDaemon(['--device-auth', '--agentlet-id', 'dev-1'], repoRoot),
+    ).toBe(0);
+    const result = JSON.parse(readFileSync(output, 'utf8'));
+    expect(result.token).toBeUndefined();
+    expect(result.huabuCode).toBeUndefined();
+    expect(result.code).toBe('one-time-code');
+    expect(result.argv.slice(0, 5)).toEqual([
+      'daemon',
+      '--server',
+      'wss://host.test/api/acp/agent',
+      '--enrollment-url',
+      'https://host.test/api/agentlet',
+    ]);
+    expect(result.argv).not.toContain('one-time-code');
+    expect(result.argv).not.toContain('--device-auth');
+    expect(result.argv.slice(-2)).toEqual(['--agentlet-id', 'dev-1']);
+  });
+
+  it('restarts an enrolled device without a code or token', () => {
+    expect(
+      readConnectionConfig({
+        repoRoot: root(),
+        deviceAuth: true,
+        inherited: { HUABU_PUBLIC_ORIGIN: 'https://host.test' },
+      }),
+    ).toEqual({ origin: 'https://host.test', deviceAuth: true });
+    expect(
+      buildEnrolledDaemonChildEnv(
+        { PATH: '/tools', AGENTLET_TOKEN: 'old', HUABU_ENROLLMENT_CODE: 'c' },
+        undefined,
+      ),
+    ).toEqual({ PATH: '/tools' });
+  });
+
+  describe('enrollment code binding', () => {
+    const code = 'one-time-code';
+    function checkout(dotenv?: string) {
+      const repoRoot = root();
+      if (dotenv) writeFileSync(join(repoRoot, '.env'), dotenv);
+      return repoRoot;
+    }
+
+    it('ignores a code left in the shell when an explicit file configures the connection', () => {
+      const repoRoot = checkout();
+      const file = join(repoRoot, 'saved.env');
+      writeFileSync(
+        file,
+        'HUABU_PUBLIC_ORIGIN=https://saved.example\nHUABU_CONNECTION_TOKEN=saved-token\n',
+      );
+      const inherited = {
+        HUABU_PUBLIC_ORIGIN: 'https://other.example',
+        HUABU_ENROLLMENT_CODE: code,
+      };
+      expect(
+        readConnectionConfig({ repoRoot, envFile: file, inherited }),
+      ).toEqual({ origin: 'https://saved.example', token: 'saved-token' });
+      expect(
+        readConnectionConfig({
+          repoRoot,
+          envFile: file,
+          inherited,
+          deviceAuth: true,
+        }),
+      ).toEqual({ origin: 'https://saved.example', deviceAuth: true });
+    });
+
+    it('refuses a code whose origin comes from another configuration, before any request', () => {
+      const repoRoot = checkout('HUABU_PUBLIC_ORIGIN=https://dotenv.example\n');
+      expect(() =>
+        readConnectionConfig({
+          repoRoot,
+          inherited: { HUABU_ENROLLMENT_CODE: code },
+        }),
+      ).toThrow('must be set together with HUABU_PUBLIC_ORIGIN');
+    });
+
+    it('uses the code with the origin set beside it', () => {
+      const repoRoot = checkout(
+        'HUABU_PUBLIC_ORIGIN=https://dotenv.example\nHUABU_CONNECTION_TOKEN=stale\n',
+      );
+      expect(
+        readConnectionConfig({
+          repoRoot,
+          inherited: {
+            HUABU_PUBLIC_ORIGIN: 'https://HOST.example/',
+            HUABU_ENROLLMENT_CODE: code,
+          },
+        }),
+      ).toEqual({
+        origin: 'https://host.example',
+        deviceAuth: true,
+        enrollmentCode: code,
+      });
+    });
+  });
 });
