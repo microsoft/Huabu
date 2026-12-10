@@ -1,7 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ViewportPortal } from '@xyflow/react';
 import { RefreshCw, X } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -16,8 +15,9 @@ import {
   type ImportPlaceholder,
 } from '@/store/importPlaceholderStore';
 
-/** Above every node, so a card dropped onto a frame is not hidden by it. */
-const PLACEHOLDER_Z_INDEX = 2_000_000_000;
+import type { ImportPlaceholderNodeType } from './importPlaceholderNodes';
+import type { NodeProps } from '@xyflow/react';
+
 /** Below this height a card has room for one row only (an audio node). */
 const COMPACT_MAX_HEIGHT = 120;
 
@@ -97,26 +97,25 @@ function FailedContent({ item }: { item: ImportPlaceholder }) {
   );
 }
 
-function ImportPlaceholderCard({ item }: { item: ImportPlaceholder }) {
+/**
+ * A card for a file that is still uploading into this Space, drawn as a
+ * React Flow node so it is selected and dragged exactly like one. It has no
+ * `NodeWrapper`: no toolbar, resize grips or ports, which need a stored node.
+ */
+export const ImportPlaceholderNode = memo(function ImportPlaceholderNode({
+  data: item,
+}: NodeProps<ImportPlaceholderNodeType>) {
   return (
     <div
       data-import-placeholder={item.error ? 'failed' : 'uploading'}
+      data-canvas-grounding-exclude
       role="status"
-      // The viewport ignores the pointer; only a failed card needs it, for
-      // its buttons. An uploading card lets a pan or a click pass through.
       className={cn(
-        'nodrag nopan absolute overflow-hidden',
-        item.error
-          ? 'pointer-events-auto'
-          : 'bg-surface border-edge-default border',
+        'h-full w-full overflow-hidden',
+        !item.error && 'bg-surface border-edge-default border',
       )}
       style={{
-        left: item.x,
-        top: item.y,
-        width: item.width,
-        height: item.height,
         borderRadius: nodeMetricsForSize(item.width, item.height).radius,
-        zIndex: PLACEHOLDER_Z_INDEX,
       }}
     >
       {item.error ? (
@@ -128,25 +127,5 @@ function ImportPlaceholderCard({ item }: { item: ImportPlaceholder }) {
         />
       )}
     </div>
-  );
-}
-
-/** Cards for files that are still uploading into this Space. */
-export const ImportPlaceholderLayer = memo(function ImportPlaceholderLayer({
-  canvasId,
-}: {
-  canvasId: string | undefined;
-}) {
-  const placeholders = useImportPlaceholderStore((s) => s.placeholders);
-  const visible = placeholders.filter((item) => item.canvasId === canvasId);
-  if (visible.length === 0) return null;
-  return (
-    <ViewportPortal>
-      <div data-canvas-grounding-exclude className="contents">
-        {visible.map((item) => (
-          <ImportPlaceholderCard key={item.id} item={item} />
-        ))}
-      </div>
-    </ViewportPortal>
   );
 });

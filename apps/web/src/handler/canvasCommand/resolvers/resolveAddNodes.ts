@@ -281,7 +281,11 @@ export default function resolveAddNodes(
   let staggerIndex = 0;
   const created = intent.inputs.map((input) => {
     const usesFallback = !input.placementPoint;
-    const item = materializeAddNode(input, ui, staggerIndex);
+    const item = materializeAddNode(
+      input,
+      ui,
+      input.fallbackSlot ?? staggerIndex,
+    );
     if (usesFallback) staggerIndex += 1;
     return item;
   });
