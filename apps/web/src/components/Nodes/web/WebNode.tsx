@@ -334,7 +334,7 @@ export const WebNode = memo(
       >
         <div className="relative h-full w-full rounded-[inherit]">
           {missingFileKind ? (
-            <MissingFileBanner nodeId={id} />
+            <MissingFileBanner nodeId={id} name={data?.label} />
           ) : showReading || still ? (
             // One list, so the still image is the same element whether it
             // stands alone or covers the page loading beneath it.

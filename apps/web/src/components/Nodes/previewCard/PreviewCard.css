@@ -240,14 +240,81 @@
   flex-shrink: 0;
 }
 
-.preview-card__error {
+/* Fills the cover's box when the preview could not be made. The box itself
+   stays part of the node — it can be pressed, dragged and opened like the
+   cover it replaces; only the icon and line in its middle are the button. */
+.preview-card__fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--card-body, 18px);
+  line-height: 1.4;
+}
+
+/* The two layers share one place, so the swap moves nothing. */
+.preview-card__fallback .preview-card__fallback-button {
+  display: grid;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.preview-card__fallback-button > * {
+  grid-area: 1 / 1;
+}
+
+.preview-card__fallback-layer {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--card-gap);
-  margin-top: var(--card-gap);
-  font-size: var(--card-meta);
-  line-height: var(--card-meta-line);
+  justify-content: center;
+  gap: 0.625rem;
+  min-width: 0;
+  padding: 0.75rem 1rem;
+  text-align: center;
+  transition: opacity 140ms ease;
+}
+
+/* Stated here because a button sizes the icons inside it. */
+.preview-card__fallback .preview-card__fallback-layer svg {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+
+.preview-card__fallback-layer[data-layer='retry'] {
+  opacity: 0;
+}
+
+.preview-card__fallback:hover
+  .preview-card__fallback-button
+  [data-layer='failed'],
+.preview-card__fallback-button:focus-visible [data-layer='failed'] {
+  opacity: 0;
+}
+
+.preview-card__fallback:hover
+  .preview-card__fallback-button
+  [data-layer='retry'],
+.preview-card__fallback-button:focus-visible [data-layer='retry'] {
+  opacity: 1;
+}
+
+/* A touch screen has no hover, so the button shows what a tap will do. */
+@media (hover: none) {
+  .preview-card__fallback-button [data-layer='failed'] {
+    opacity: 0;
+  }
+
+  .preview-card__fallback-button [data-layer='retry'] {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-card__fallback-layer {
+    transition: none;
+  }
 }
 
 .preview-card__title {

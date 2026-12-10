@@ -296,7 +296,7 @@ export const TextNode = memo(
               height: missingBodyBox.height,
             }}
           >
-            <MissingFileBanner nodeId={id} />
+            <MissingFileBanner nodeId={id} name={data?.label} />
           </div>
         ) : (
           <TextNodeBody

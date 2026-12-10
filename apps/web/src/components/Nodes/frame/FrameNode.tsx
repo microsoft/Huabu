@@ -498,7 +498,7 @@ export const FrameNode = memo(
         allowOverflow
       >
         {isContentMissing ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative h-full w-full">
             <FrameZoomHeader id={id}>{frameHeader}</FrameZoomHeader>

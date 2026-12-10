@@ -54,7 +54,7 @@ for (const nodeType of ['pdf', 'web']) {
     );
     expect(response.ok(), await response.text()).toBe(true);
     const node = page.locator(`.react-flow__node-${nodeType}`);
-    const retry = node.locator('.preview-card__error button');
+    const retry = node.locator('.preview-card__fallback button:visible');
     await expect(retry).toBeVisible();
     await node.locator('.preview-card__title').click();
     await expect(node).toHaveClass(/selected/);

@@ -101,7 +101,7 @@ export const VideoNode = memo(
         keepAspectRatio={true}
       >
         {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <InlineVideoSurface
             key={`${canvasId}:${data.src}`}

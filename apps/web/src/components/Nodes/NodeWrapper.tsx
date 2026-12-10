@@ -3,7 +3,6 @@
 
 import { useInternalNode, useViewport, useStore } from '@xyflow/react';
 import clsx from 'clsx';
-import { FileWarning, FolderOpen, RefreshCw } from 'lucide-react';
 import React, {
   memo,
   forwardRef,
@@ -24,7 +23,6 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { getNodeContent, revealCanvasNodesFolder } from '@/api/canvas.ts';
-import { Button } from '@/components/Common/Button.tsx';
 import { cn } from '@/components/Common/cn.ts';
 import { Loading } from '@/components/Common/Loading';
 import { toast } from '@/components/Common/Toast';
@@ -59,6 +57,7 @@ import {
   nodeLayoutBorderInset,
 } from './design/nodeBoundary';
 import { nodeMetricsForSize } from './design/nodeDesign';
+import { DuplicateFilesNotice } from './DuplicateFilesNotice';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
 import { FrameSurface } from './frame/FrameSurface.tsx';
 import { useFrameSuppressed } from './frame/FrameZoomContext';
@@ -931,54 +930,16 @@ export const NodeWrapper = memo(
           {/* Duplicate-sidecar warning: more than one `.md` on disk claims
               this node's id. Server-set hint (`data.contentDuplicate`);
               the node still renders off the last-scanned file, but writes
-              are refused until the user removes the extra file on disk.
-              Rendered as a full-cover overlay (occupying the whole node)
-              so the warning is unmissable and the now-uneditable body is
-              hidden behind it. Lists the colliding filenames so the user
-              can decide which one to keep, and offers an "Open folder"
-              shortcut. No Remove button: the fix is to delete the
-              duplicate file in the folder, not the node. */}
+              are refused until the user removes the extra file on disk. */}
           {data.contentDuplicate && !frameSuppressed && (
-            <div className="border-warning-light bg-surface absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 overflow-hidden rounded-md border border-dashed p-3 text-center">
-              <FileWarning className="text-warning-fg h-7 w-7 shrink-0" />
-              <div className="text-fg-default text-sm font-medium">
-                Duplicate files on disk
-              </div>
-              <div className="text-fg-subtle max-w-[32ch] text-xs">
-                More than one file represents this node, so editing is disabled.
-                Keep one and delete the rest, then reload.
-              </div>
-              {Array.isArray(data.duplicateFiles) &&
-                data.duplicateFiles.length > 0 && (
-                  <ul className="border-edge-default bg-bg-default text-fg-muted max-h-20 w-full max-w-[36ch] overflow-auto rounded border px-2 py-1 text-left text-[11px] leading-relaxed">
-                    {data.duplicateFiles.map((file) => (
-                      <li key={file} className="truncate" title={file}>
-                        {file}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  tone="neutral"
-                  onClick={handleOpenDuplicateFolder}
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Open folder
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  tone="neutral"
-                  onClick={handleRefreshDuplicate}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                  Refresh
-                </Button>
-              </div>
-            </div>
+            <DuplicateFilesNotice
+              name={typeof data.label === 'string' ? data.label : undefined}
+              files={
+                Array.isArray(data.duplicateFiles) ? data.duplicateFiles : []
+              }
+              onOpenFolder={handleOpenDuplicateFolder}
+              onRefresh={handleRefreshDuplicate}
+            />
           )}
 
           <div

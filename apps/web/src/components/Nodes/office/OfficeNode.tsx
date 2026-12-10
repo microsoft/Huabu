@@ -167,7 +167,7 @@ export const OfficeNode = memo(
         )}
       >
         {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative flex h-full w-full flex-col overflow-hidden rounded-[inherit]">
             <div className="h-full w-full" data-office-content="">

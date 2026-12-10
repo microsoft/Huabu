@@ -93,9 +93,10 @@ const METADATA_TEXT = {
   lineHeight: NODE_TYPOGRAPHY.metadata.lineHeight,
 } as const;
 
+/** The name is the node's title, set at the size other cards title at. */
 const NAME_TEXT = {
-  fontSize: NODE_TYPOGRAPHY.body.size,
-  lineHeight: NODE_TYPOGRAPHY.body.lineHeight,
+  fontSize: NODE_TYPOGRAPHY.cardTitle.size,
+  lineHeight: NODE_TYPOGRAPHY.cardTitle.lineHeight,
 } as const;
 
 const LIVE_BARS = Array.from({ length: BAR_COUNT }, (_, i) => i);
@@ -552,7 +553,7 @@ export const AudioNode = memo(
         className={missingFileKind ? undefined : 'bg-surface'}
       >
         {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div
             className="flex h-full w-full items-center"

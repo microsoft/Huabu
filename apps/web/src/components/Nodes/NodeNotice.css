@@ -25,3 +25,113 @@
     display: none;
   }
 }
+
+/* The mark of work in progress: an icon that stays still in a turning ring. */
+.node-notice__busy {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.node-notice__busy::before {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--edge-default);
+  border-top-color: var(--fg-muted);
+  border-radius: 9999px;
+  content: '';
+  animation: node-notice-turn 0.9s linear infinite;
+}
+
+@keyframes node-notice-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/*
+ * The status line and the actions share one place. The line shows by
+ * default; the actions take over while the pointer or the keyboard focus is
+ * inside the notice. Both stay in the layout, so the swap moves nothing.
+ */
+.node-notice__swap {
+  display: grid;
+  min-height: 2.75rem;
+  max-width: 100%;
+  align-items: center;
+  justify-items: center;
+}
+
+.node-notice__swap > * {
+  grid-area: 1 / 1;
+}
+
+.node-notice__status,
+.node-notice__actions {
+  transition:
+    opacity 140ms ease,
+    transform 140ms ease;
+}
+
+.node-notice__actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.node-notice__full .node-notice__actions {
+  transform: translateY(3px);
+}
+
+/* In the column the actions stand alone under the name, so they are drawn
+   larger than a button's own icon size. */
+.node-notice__full .node-notice__actions svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.node-notice:hover .node-notice__actions,
+.node-notice:focus-within .node-notice__actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.node-notice--actionable:hover .node-notice__status,
+.node-notice--actionable:focus-within .node-notice__status {
+  opacity: 0;
+  transform: translateY(-3px);
+}
+
+/* A touch screen has no hover: keep the line and show the actions under it. */
+@media (hover: none) {
+  .node-notice__swap {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .node-notice__actions,
+  .node-notice__full .node-notice__actions {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .node-notice--actionable:hover .node-notice__status,
+  .node-notice--actionable:focus-within .node-notice__status {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node-notice__status,
+  .node-notice__actions {
+    transition: none;
+  }
+
+  .node-notice__busy::before {
+    animation-duration: 2.4s;
+  }
+}
