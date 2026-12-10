@@ -4,6 +4,8 @@
 import { parseArtifactRef } from '@huabu/shared';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
+import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
+
 import {
   QUOTED_BLOCK_SEPARATOR,
   blocksTouching,
@@ -148,6 +150,64 @@ export function noteImageUnder(
   return best ? { image: best.image, src: best.src } : null;
 }
 
+/**
+ * Whether a screen point is on a line of text in a Note's document: inside a
+ * box some run of text is drawn in, not merely near one. The blank beside a
+ * picture and the gap between paragraphs are not text.
+ */
+export function noteTextAt(
+  nodeElement: Element,
+  point: { x: number; y: number },
+): boolean {
+  const viewport = nodeElement.querySelector('[data-note-content-viewport]');
+  const blocks = noteBlockElements(nodeElement);
+  if (!viewport || !blocks) return false;
+  const inside = (box: Box) =>
+    point.x >= box.left &&
+    point.x <= box.right &&
+    point.y >= box.top &&
+    point.y <= box.bottom;
+  if (!inside(boxOf(viewport))) return false;
+  const block = blocks.find((candidate) => inside(boxOf(candidate)));
+  if (!block) return false;
+  const walker = block.ownerDocument.createTreeWalker(
+    block,
+    NodeFilter.SHOW_TEXT,
+  );
+  const range = block.ownerDocument.createRange();
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (!node.nodeValue?.trim()) continue;
+    range.selectNodeContents(node);
+    for (const rect of range.getClientRects()) if (inside(rect)) return true;
+  }
+  return false;
+}
+
+/** A screen point moved to the nearest place inside a box. */
+const clampInto = (point: { x: number; y: number }, box: Box) => ({
+  x: Math.min(Math.max(point.x, box.left + 1), box.right - 1),
+  y: Math.min(Math.max(point.y, box.top + 1), box.bottom - 1),
+});
+
+/**
+ * The boxes of the passage between two points of a Note's document, for
+ * showing it while it is dragged over. Empty when the Note's editor is not
+ * mounted or the points are one place.
+ */
+export function noteTextRects(
+  nodeElement: Element,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): Box[] {
+  const viewport = nodeElement.querySelector('[data-note-content-viewport]');
+  const editor = milkdownInstanceIn(nodeElement);
+  if (!viewport || !editor) return [];
+  const visible = boxOf(viewport);
+  return editor
+    .getRangeRectsAtPoints(start, clampInto(end, visible))
+    .flatMap((rect) => intersection(rect, visible) ?? []);
+}
+
 export function captureNoteAnnotation(args: {
   canvasId: string;
   nodeId: string;
@@ -159,6 +219,11 @@ export function captureNoteAnnotation(args: {
   area: Box;
   /** Where the gesture began; a rectangle that begins on a picture is about it. */
   start?: { x: number; y: number };
+  /**
+   * Where the gesture ended. A gesture that begins on text quotes the
+   * passage from there to here, as a selection of it would.
+   */
+  end?: { x: number; y: number };
 }): AnnotationOutcome {
   const blocks = noteBlockElements(args.nodeElement);
   if (!blocks) return { kind: 'zoom-in' };
@@ -180,6 +245,44 @@ export function captureNoteAnnotation(args: {
       image: picture.image,
       visible: boxOf(viewport),
     });
+  }
+  if (args.start && args.end && noteTextAt(args.nodeElement, args.start)) {
+    // The Note's own editor quotes the passage, so it reads exactly as it
+    // would had it been selected in the expanded Note: text as written,
+    // pictures inside it kept, the same context on either side.
+    const visible = boxOf(viewport);
+    const passage = milkdownInstanceIn(args.nodeElement)?.getTextRangeAtPoints(
+      args.start,
+      clampInto(args.end, visible),
+    );
+    if (!passage) return { kind: 'unavailable' };
+    const shown = passage.rects.flatMap(
+      (rect) => intersection(rect, visible) ?? [],
+    );
+    const last = shown[shown.length - 1];
+    return {
+      kind: 'captured',
+      capture: {
+        nodeId: args.nodeId,
+        position: last
+          ? {
+              x: Math.min(...shown.map((rect) => rect.left)),
+              y: Math.max(...shown.map((rect) => rect.bottom)),
+            }
+          : { x: args.start.x, y: args.start.y },
+        quote: {
+          quote: passage.text,
+          contextBefore: passage.contextBefore,
+          contextAfter: passage.contextAfter,
+          source: {
+            kind: 'note',
+            canvasId: args.canvasId,
+            nodeId: args.nodeId,
+            snapshotRevision: nodeRevisionOf({ content: args.content }),
+          },
+        },
+      },
+    };
   }
   const picked = blocksTouching(
     blocks.map(boxOf),

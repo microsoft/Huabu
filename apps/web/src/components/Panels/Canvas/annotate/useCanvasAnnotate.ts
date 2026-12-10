@@ -21,6 +21,8 @@ import {
 import {
   captureImageAnnotation,
   captureNoteAnnotation,
+  noteTextAt,
+  noteTextRects,
   type AnnotationOutcome,
 } from './annotationCapture';
 import { boxBetween, isClickSized, type Box } from './annotationGeometry';
@@ -38,9 +40,16 @@ interface AnnotateSession {
   nodeId: string | null;
   start: { x: number; y: number };
   cursor: { x: number; y: number };
+  /**
+   * The press landed on text in a Note: the gesture picks the passage from
+   * there to the pointer, as dragging over text does, not a rectangle.
+   */
+  overText: boolean;
 }
 
 const ANNOTATABLE = new Set(['image', 'note', 'web']);
+/** How far the pointer may move over text and still be clicking. */
+const CLICK_SLOP_PX = 4;
 /** Nodes a press passes through to reach what they are drawn over. */
 const SEE_THROUGH = new Set(['sketch', 'frame']);
 
@@ -65,16 +74,18 @@ function annotatableNodeAt(event: PointerEvent): string | null {
   return hit && hitType && ANNOTATABLE.has(hitType) ? hit : null;
 }
 
+const nodeElementOf = (nodeId: string) =>
+  document.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
+
 function captureAt(
   nodeId: string,
   area: Box,
   start: { x: number; y: number },
+  end: { x: number; y: number } | undefined,
 ): AnnotationOutcome {
   const { nodes, canvasId } = useCanvasStore.getState();
   const node = nodes.find((entry) => entry.id === nodeId);
-  const nodeElement = document.querySelector(
-    `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
-  );
+  const nodeElement = nodeElementOf(nodeId);
   if (!node || !nodeElement || !canvasId) return { kind: 'unavailable' };
   const data = node.data as { label?: string; content?: string; src?: string };
   if (node.type === 'note') {
@@ -86,6 +97,7 @@ function captureAt(
       content: data.content ?? '',
       area,
       start,
+      end,
     });
   }
   if (node.type === 'image' && data.src) {
@@ -123,7 +135,8 @@ export function useCanvasAnnotate({
   active: boolean;
 }) {
   const { t } = useTranslation();
-  const [preview, setPreview] = useState<Box | null>(null);
+  // The rectangle in progress, or the lines of the passage being picked.
+  const [preview, setPreview] = useState<Box | Box[] | null>(null);
   // The open form's annotation is shared so its node can mark what it points at.
   const capture = usePendingAnnotation((state) => state.capture);
   const setCapture = usePendingAnnotation((state) => state.set);
@@ -148,10 +161,15 @@ export function useCanvasAnnotate({
       const area = boxBetween(session.start, session.cursor);
       const canvas = useCanvasStore.getState();
       const owner = canvas.nodes.find((node) => node.id === session.nodeId);
-      if (
-        isClickSized(area) &&
-        (owner?.type === 'note' || owner?.type === 'web')
-      ) {
+      // A passage is picked along a line as well as across lines, so it is
+      // a click only when the pointer has barely moved.
+      const clicked = session.overText
+        ? Math.hypot(
+            session.cursor.x - session.start.x,
+            session.cursor.y - session.start.y,
+          ) < CLICK_SLOP_PX
+        : isClickSized(area);
+      if (clicked && (owner?.type === 'note' || owner?.type === 'web')) {
         // A Note or a page is pointed at with a rectangle. A click selects
         // it, as it does under Select, so it can be scrolled into place
         // without leaving the tool.
@@ -198,7 +216,14 @@ export function useCanvasAnnotate({
           });
         return;
       }
-      report(captureAt(session.nodeId, area, session.start));
+      report(
+        captureAt(
+          session.nodeId,
+          area,
+          session.start,
+          session.overText ? session.cursor : undefined,
+        ),
+      );
     },
     [setCapture, t, wrapperRef],
   );
@@ -229,11 +254,18 @@ export function useCanvasAnnotate({
         }
         // A page still answering an earlier rectangle is no longer waited on.
         generation.current += 1;
+        const nodeId = annotatableNodeAt(event);
+        const nodeElement = nodeId ? nodeElementOf(nodeId) : null;
         sessionRef.current = {
           pointerId: event.pointerId,
-          nodeId: annotatableNodeAt(event),
+          nodeId,
           start,
           cursor: start,
+          overText:
+            !!nodeElement &&
+            useCanvasStore.getState().nodes.find((node) => node.id === nodeId)
+              ?.type === 'note' &&
+            noteTextAt(nodeElement, start),
         };
         suppressClick();
         ctx.wrapper.setPointerCapture(event.pointerId);
@@ -253,6 +285,14 @@ export function useCanvasAnnotate({
         }
         session.cursor = { x: event.clientX, y: event.clientY };
         if (!session.nodeId) return;
+        if (session.overText) {
+          const nodeElement = nodeElementOf(session.nodeId);
+          const lines = nodeElement
+            ? noteTextRects(nodeElement, session.start, session.cursor)
+            : [];
+          setPreview(lines.length ? lines : null);
+          return;
+        }
         const box = boxBetween(session.start, session.cursor);
         setPreview(isClickSized(box) ? null : box);
       },

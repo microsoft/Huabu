@@ -20,26 +20,36 @@ export function AnnotateOverlay({
 }: {
   wrapperRef: RefObject<HTMLDivElement | null>;
   canvasId: string | null;
-  /** The rectangle in progress, in screen coordinates. */
-  preview: Box | null;
+  /**
+   * The rectangle in progress, or the lines of the passage being picked, in
+   * screen coordinates.
+   */
+  preview: Box | Box[] | null;
   capture: AnnotationCapture | null;
   onDismiss: () => void;
 }) {
   const bounds = preview ? wrapperRef.current?.getBoundingClientRect() : null;
   return (
     <>
-      {preview && bounds ? (
-        <div
-          data-annotate-preview=""
-          className="border-info bg-canvas-overlay-subtle pointer-events-none absolute z-50 rounded-xs border-2"
-          style={{
-            left: preview.left - bounds.left,
-            top: preview.top - bounds.top,
-            width: preview.right - preview.left,
-            height: preview.bottom - preview.top,
-          }}
-        />
-      ) : null}
+      {preview && bounds
+        ? (Array.isArray(preview) ? preview : [preview]).map((box, index) => (
+            <div
+              key={index}
+              data-annotate-preview={Array.isArray(preview) ? 'text' : ''}
+              className={
+                Array.isArray(preview)
+                  ? 'bg-info/30 pointer-events-none absolute z-50'
+                  : 'border-info bg-canvas-overlay-subtle pointer-events-none absolute z-50 rounded-xs border-2'
+              }
+              style={{
+                left: box.left - bounds.left,
+                top: box.top - bounds.top,
+                width: box.right - box.left,
+                height: box.bottom - box.top,
+              }}
+            />
+          ))
+        : null}
       {capture && canvasId ? (
         <DocumentCommentEditor
           // A new gesture is a new form, even at the same place.

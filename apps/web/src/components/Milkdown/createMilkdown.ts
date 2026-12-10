@@ -332,6 +332,63 @@ export interface MilkdownTextSelection {
   contextAfter: string;
 }
 
+/**
+ * The stretch of the document between two viewport points, in document
+ * positions, with the boxes it is drawn in, line by line. Null when the
+ * points are not two different places in the document.
+ */
+function rangeAtPoints(
+  view: EditorView,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): { from: number; to: number; rects: DOMRect[] } | null {
+  const first = view.posAtCoords({ left: start.x, top: start.y });
+  const second = view.posAtCoords({ left: end.x, top: end.y });
+  if (!first || !second || first.pos === second.pos) return null;
+  const from = Math.min(first.pos, second.pos);
+  const to = Math.max(first.pos, second.pos);
+  const range = view.dom.ownerDocument.createRange();
+  const head = view.domAtPos(from);
+  const tail = view.domAtPos(to);
+  range.setStart(head.node, head.offset);
+  range.setEnd(tail.node, tail.offset);
+  return { from, to, rects: [...range.getClientRects()] };
+}
+
+/**
+ * A passage of the document as a comment quotes it: its text with pictures
+ * kept as references and blocks kept apart, its Markdown, and up to 40
+ * characters on either side. Null for a passage with nothing to quote. One
+ * definition, so a passage is quoted the same however it was picked.
+ */
+function quotePassage(
+  ctx: Ctx,
+  from: number,
+  to: number,
+): MilkdownTextSelection | null {
+  const { doc } = ctx.get(editorViewCtx).state;
+  const leafText = (node: ProseNode) => {
+    if (node.type.name === 'hardbreak') return '\n';
+    const image = imageReference(node);
+    return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
+  };
+  const text = quotationText(doc.textBetween(from, to, '\n\n', leafText));
+  if (!text.trim()) return null;
+  const slice = doc.slice(from, to, true);
+  const markdown = ctx.get(serializerCtx)(doc.type.create(null, slice.content));
+  return {
+    range: { from, to },
+    text,
+    markdown,
+    contextBefore: quotationText(
+      doc.textBetween(Math.max(0, from - 40), from, ' ', leafText),
+    ),
+    contextAfter: quotationText(
+      doc.textBetween(to, Math.min(doc.content.size, to + 40), ' ', leafText),
+    ),
+  };
+}
+
 export interface MilkdownLinkState {
   href: string;
   range: MilkdownTextRange;
@@ -400,6 +457,20 @@ export interface MilkdownInstance {
   getSelectionText(): string | null;
   /** Capture selected text and nearby context, preserving block separators. */
   getTextSelection(): MilkdownTextSelection | null;
+  /**
+   * The passage between two viewport points, quoted as a selection of it
+   * would be, with the boxes it is drawn in. Null when the points are not
+   * two different places in the document, or hold nothing to quote.
+   */
+  getTextRangeAtPoints(
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+  ): (MilkdownTextSelection & { rects: DOMRect[] }) | null;
+  /** The boxes alone, for showing the passage while it is being pointed at. */
+  getRangeRectsAtPoints(
+    start: { x: number; y: number },
+    end: { x: number; y: number },
+  ): DOMRect[];
   /** Active link under the current selection or cursor. */
   getActiveLink(): MilkdownLinkState | null;
   /** Capture one whole link or unlinked selected text, without moving selection. */
@@ -2825,7 +2896,7 @@ export async function createMilkdown(
     getTextSelection: () => {
       let result: MilkdownTextSelection | null = null;
       crepe.editor.action((ctx) => {
-        const { selection, doc } = ctx.get(editorViewCtx).state;
+        const { selection } = ctx.get(editorViewCtx).state;
         // A picked image is a quotable passage of its own; any other node
         // selection (a table, a code block) is not.
         if (
@@ -2834,40 +2905,23 @@ export async function createMilkdown(
             !imageReference(selection.node))
         )
           return;
-        const leafText = (node: ProseNode) => {
-          if (node.type.name === 'hardbreak') return '\n';
-          const image = imageReference(node);
-          return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
-        };
-        const text = quotationText(
-          doc.textBetween(selection.from, selection.to, '\n\n', leafText),
-        );
-        if (!text.trim()) return;
-        const slice = doc.slice(selection.from, selection.to, true);
-        const markdown = ctx.get(serializerCtx)(
-          doc.type.create(null, slice.content),
-        );
-        result = {
-          range: { from: selection.from, to: selection.to },
-          text,
-          markdown,
-          contextBefore: quotationText(
-            doc.textBetween(
-              Math.max(0, selection.from - 40),
-              selection.from,
-              ' ',
-              leafText,
-            ),
-          ),
-          contextAfter: quotationText(
-            doc.textBetween(
-              selection.to,
-              Math.min(doc.content.size, selection.to + 40),
-              ' ',
-              leafText,
-            ),
-          ),
-        };
+        result = quotePassage(ctx, selection.from, selection.to);
+      });
+      return result;
+    },
+    getRangeRectsAtPoints: (start, end) => {
+      let rects: DOMRect[] = [];
+      crepe.editor.action((ctx) => {
+        rects = rangeAtPoints(ctx.get(editorViewCtx), start, end)?.rects ?? [];
+      });
+      return rects;
+    },
+    getTextRangeAtPoints: (start, end) => {
+      let result: (MilkdownTextSelection & { rects: DOMRect[] }) | null = null;
+      crepe.editor.action((ctx) => {
+        const range = rangeAtPoints(ctx.get(editorViewCtx), start, end);
+        const passage = range && quotePassage(ctx, range.from, range.to);
+        if (range && passage) result = { ...passage, rects: range.rects };
       });
       return result;
     },
