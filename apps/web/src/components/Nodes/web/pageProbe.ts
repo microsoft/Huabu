@@ -164,7 +164,8 @@ export function withPageProbe(dataUrl: string): string | null {
   if (/charset\s*=\s*"?(utf-?16|utf-?32|ucs-?2|ucs-?4|unicode)/i.test(header))
     return null;
   const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
-  if (!/;base64$/i.test(header)) {
+  // White space is allowed around the marker: `data:text/html; base64,`.
+  if (!/;\s*base64\s*$/i.test(header)) {
     if (/^(%ff%fe|%fe%ff)/i.test(payload)) return null;
     return `data:${header},${payload}${encodeURIComponent(probe)}${fragment}`;
   }

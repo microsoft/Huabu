@@ -271,6 +271,16 @@ describe('withPageProbe', () => {
     expect(atob(framed?.slice(prefix.length) ?? '')).toBe(`${bytes}${probe}`);
   });
 
+  it('reads the base64 marker with the white space a header may carry', () => {
+    const page = '<h1>Hello</h1>';
+    for (const header of ['text/html; base64', 'text/html;base64 ']) {
+      const framed = withPageProbe(`data:${header},${btoa(page)}`);
+      expect(atob(framed?.slice(`data:${header},`.length) ?? '')).toBe(
+        `${page}${probe}`,
+      );
+    }
+  });
+
   it('leaves a fragment after the payload', () => {
     const page = encodeURIComponent('<p id="target">Here</p>');
     expect(withPageProbe(`data:text/html,${page}#target`)).toBe(
