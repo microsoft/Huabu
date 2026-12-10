@@ -322,6 +322,20 @@ describe('enrollment copy text', () => {
     expiresAt: '2026-12-08T10:10:00.000Z',
     origin: 'https://public.huabu.example',
   };
+  it('awaits managed-token storage before returning a one-time enrollment command', async () => {
+    mocks.getPersistedSecret.mockReturnValue(null);
+    await initializeConnectionToken();
+    mocks.setSecret.mockRejectedValueOnce(new Error('write failed'));
+    await expect(
+      buildAgentletConnectionCommand(request, credential),
+    ).rejects.toThrow('write failed');
+    const result = await buildAgentletConnectionCommand(request, credential);
+    expect(mocks.setSecret).toHaveBeenCalledTimes(2);
+    expect(result.expiresAt).toBe(credential.expiresAt);
+    expect(result.content).toContain('HUABU_ENROLLMENT_CODE');
+    expect(result.content).not.toContain(getConnectionToken());
+  });
+
   it.skipIf(process.platform === 'win32')(
     'carries only the one-time code under the public origin and keeps the device ID in a real POSIX shell',
     async () => {
