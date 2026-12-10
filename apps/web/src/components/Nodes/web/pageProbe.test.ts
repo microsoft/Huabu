@@ -291,6 +291,18 @@ describe('withPageProbe', () => {
     expect([...probe].every((char) => char.charCodeAt(0) < 128)).toBe(true);
   });
 
+  it('leaves alone a page in an encoding where ASCII does not read as itself', () => {
+    // "<p>" in UTF-16, little endian, after its byte order mark.
+    const utf16 = '\xff\xfe<\x00p\x00>\x00';
+    expect(withPageProbe(`data:text/html;base64,${btoa(utf16)}`)).toBeNull();
+    expect(withPageProbe('data:text/html,%FF%FE%3C%00p%00%3E%00')).toBeNull();
+    expect(withPageProbe('data:text/html,%fe%ff%00%3C%00p%00%3E')).toBeNull();
+    expect(
+      withPageProbe(`data:text/html;charset=UTF-16LE;base64,${btoa('<\x00')}`),
+    ).toBeNull();
+    expect(withPageProbe('data:text/html;charset=utf-16,%3C%00')).toBeNull();
+  });
+
   it('leaves alone what is not an HTML page or cannot be read', () => {
     expect(withPageProbe('data:image/png;base64,AAAA')).toBeNull();
     expect(withPageProbe('data:text/html')).toBeNull();

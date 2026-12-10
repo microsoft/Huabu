@@ -149,6 +149,9 @@ export function carriesPageProbe(pageSrc: string | undefined): boolean {
  * The page is not decoded: the probe is plain ASCII, so it is appended to the
  * payload in the payload's own form, and the page keeps its declared
  * encoding and its bytes. A fragment stays a fragment, after the payload.
+ * That holds for every encoding in which ASCII reads as itself; a page in
+ * UTF-16 or UTF-32, named by its header or by a byte order mark, is left as
+ * it is, since ASCII bytes appended to it would read as other characters.
  */
 export function withPageProbe(dataUrl: string): string | null {
   const comma = dataUrl.indexOf(',');
@@ -158,11 +161,17 @@ export function withPageProbe(dataUrl: string): string | null {
   const hash = dataUrl.indexOf('#', comma);
   const payload = dataUrl.slice(comma + 1, hash < 0 ? undefined : hash);
   const fragment = hash < 0 ? '' : dataUrl.slice(hash);
+  if (/charset\s*=\s*"?(utf-?16|utf-?32|ucs-?2|ucs-?4|unicode)/i.test(header))
+    return null;
   const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
-  if (!/;base64$/i.test(header))
+  if (!/;base64$/i.test(header)) {
+    if (/^(%ff%fe|%fe%ff)/i.test(payload)) return null;
     return `data:${header},${payload}${encodeURIComponent(probe)}${fragment}`;
+  }
   try {
-    return `data:${header},${btoa(atob(decodeURIComponent(payload)) + probe)}${fragment}`;
+    const bytes = atob(decodeURIComponent(payload));
+    if (/^(\xff\xfe|\xfe\xff)/.test(bytes)) return null;
+    return `data:${header},${btoa(bytes + probe)}${fragment}`;
   } catch {
     return null;
   }
