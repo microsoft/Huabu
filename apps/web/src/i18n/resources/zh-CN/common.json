@@ -1687,6 +1687,12 @@
     "commandOperationAligned": "已对齐节点：{{count}} 个（{{detail}}）",
     "commandOperationDistributed": "已分散排列节点：{{count}} 个",
     "commandOperationReordered": "已调整节点层级：{{count}} 个（{{detail}}）",
+    "commandReorderDetail": {
+      "top": "移至最前",
+      "bottom": "移至最后",
+      "before": "移至另一节点之前",
+      "after": "移至另一节点之后"
+    },
     "commandOperationEdgeStyle": "已更新连接样式：{{count}} 条",
     "failed": "失败",
     "match_one": "{{count}} 个匹配项",

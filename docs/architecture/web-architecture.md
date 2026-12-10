@@ -486,7 +486,9 @@ The web app uses [`i18next`](../../apps/web/src/i18n/index.ts) with
 - Date/number formatting should use `i18n.language` rather than the implicit
   browser default when the formatted value is part of translated UI.
 
-`i18next-icu` is intentionally not part of the baseline. Use i18next's built-in plural suffixes (`key_one`, `key_other`) for simple counts, and keep the same keys in every locale for the parity check, including identical Chinese translations for the singular and plural entries; add ICU only if the product starts relying on complex plural/select/date message patterns.
+`i18next-icu` is intentionally not part of the baseline. Use i18next's built-in plural suffixes (`key_one`, `key_other`) for simple counts; add ICU only if the product starts relying on complex plural/select/date message patterns.
+
+The parity check (`pnpm run check:i18n`) compares every locale with `en`. Non-plural keys must match exactly. Each plural group (keys sharing a base with an `en` `_other` entry) must contain the union of the suffixes `en` uses and the target language's CLDR categories from `Intl.PluralRules`: `zh-CN` keeps `_one` and `_other`, with identical Chinese translations for both, and `ru` needs `_one`, `_few`, `_many` and `_other`.
 
 ---
 
