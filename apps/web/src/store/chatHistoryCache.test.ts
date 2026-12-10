@@ -371,6 +371,16 @@ describe('superseded failed starts', () => {
     expect(supersededFailedStarts(messages)).toEqual(new Set(['a:0', 'b:0']));
   });
 
+  it('keeps a failure when only a status row follows it', () => {
+    const status: ChatMessage = {
+      id: 'status',
+      role: 'status',
+      status: 'error',
+      detail: 'Could not save the Canvas',
+    };
+    expect(supersededFailedStarts([failed('a'), status]).size).toBe(0);
+  });
+
   it('never hides a send that only the page knows about', () => {
     const local: ChatMessage = {
       id: 'local',
