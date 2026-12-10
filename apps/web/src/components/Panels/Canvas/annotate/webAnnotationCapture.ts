@@ -131,8 +131,3 @@ export async function captureWebAnnotation(args: {
     },
   };
 }
-
-/** Test seam: forget the stored pictures. */
-export function resetWebAnnotationPictures(): void {
-  lastPicture.clear();
-}

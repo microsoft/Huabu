@@ -39,13 +39,6 @@ export interface WebPageProbeBox {
   bottom: number;
 }
 
-export interface WebPageProbeRequest {
-  type: typeof WEB_PAGE_PROBE_REQUEST;
-  id: string;
-  /** Absent to ask about the whole viewport. */
-  box?: WebPageProbeBox;
-}
-
 export interface WebPageProbeResult {
   type: typeof WEB_PAGE_PROBE_RESULT;
   id: string;
@@ -66,12 +59,6 @@ export interface WebPageProbeResult {
   height: number;
   /** Whether the page is shown in the dark colour scheme. */
   dark: boolean;
-}
-
-export interface WebPageScrolled {
-  type: typeof WEB_PAGE_SCROLLED;
-  scrollX: number;
-  scrollY: number;
 }
 
 /**

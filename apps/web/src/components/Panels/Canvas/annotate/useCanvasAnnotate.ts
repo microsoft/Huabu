@@ -128,7 +128,7 @@ export function useCanvasAnnotate({
   const capture = usePendingAnnotation((state) => state.capture);
   const setCapture = usePendingAnnotation((state) => state.set);
   const sessionRef = useRef<AnnotateSession | null>(null);
-  // Counts gestures and cancellations: a page that answers after either is
+  // Counts presses and cancellations: a page that answers after either is
   // answering a rectangle nobody is waiting on.
   const generation = useRef(0);
   const suppressClick = useAreaSelectionClickGuard(wrapperRef, scopeKey);
@@ -138,7 +138,6 @@ export function useCanvasAnnotate({
       const session = sessionRef.current;
       if (!session) return;
       sessionRef.current = null;
-      generation.current += 1;
       endCanvasGesture(session.pointerId);
       const wrapper = wrapperRef.current;
       if (wrapper?.hasPointerCapture(session.pointerId)) {

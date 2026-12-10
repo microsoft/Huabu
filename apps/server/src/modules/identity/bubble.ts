@@ -20,6 +20,7 @@ import {
   identityPrincipalSchema,
 } from '@huabu/shared';
 
+import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 import { getLogger } from '../../utils/logger.js';
 import { getProcessWorkspaceHandle, getWorkspaceHandle } from '../workspace.js';
 import {
@@ -34,7 +35,6 @@ import {
   chooseRequestWorkspace,
   selectRequestWorkspace,
 } from './workspace-selection.js';
-import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 
 import type { WorkspacePreferences } from './preferences.js';
 import type {

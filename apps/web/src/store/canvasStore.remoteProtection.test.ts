@@ -39,13 +39,13 @@ import { copyToClipboard } from '@/utils/io/clipboard';
 
 import { useAcpThreadChangesStore } from './acpThreadChangesStore';
 import { canvasHistoryManager } from './canvasHistoryManager';
+import { CanvasConflictError } from '../api/canvas';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
   adoptRemoteNodeContent,
   resetCanvasSyncForTests,
 } from './canvasStore';
 import { useCanvasSyncStore } from './canvasSyncStore';
-import { CanvasConflictError } from '../api/canvas';
 
 import type * as apiModule from '../api';
 import type * as canvasApiModule from '../api/canvas';

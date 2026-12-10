@@ -12,6 +12,7 @@ import type * as ThumbnailModule from '../src/components/Nodes/web/pageThumbnail
 import type * as CanvasModule from '../src/store/canvasStore';
 import type * as ChatModule from '../src/store/chatStore';
 import type * as ToolModule from '../src/store/toolStore';
+import type { Page } from '@playwright/test';
 
 const NODE_ID = 'node-annotate-web-page';
 const SCRIPTED =
@@ -47,17 +48,16 @@ ctx.stroke();
 </script>
 </body></html>`;
 
-test.use({ hasTouch: false, isMobile: false });
-
-test('a rectangle over a live page stages its text, its element and a picture of the page as shown', async ({
-  page,
-}, testInfo) => {
+/**
+ * A page stored in a new Space as a Web node, live at 100% zoom, with its
+ * probe started.
+ */
+async function openStoredPage(page: Page, html: string, label: string) {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openNewCanvas(page);
   await page.keyboard.press('Escape');
   const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
   if (!canvasId) throw new Error('Missing Space');
-
   const src = await page.evaluate(
     async ({ id, html }) => {
       const artifactPath = '/src/api/artifact.ts';
@@ -65,11 +65,11 @@ test('a rectangle over a live page stages its text, its element and a picture of
         artifactPath
       )) as typeof ArtifactModule;
       return uploadHtml(
-        new File([html], 'board.html', { type: 'text/html' }),
+        new File([html], 'page.html', { type: 'text/html' }),
         id,
       );
     },
-    { id: canvasId, html: PAGE },
+    { id: canvasId, html },
   );
   const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
     data: {
@@ -80,7 +80,7 @@ test('a rectangle over a live page stages its text, its element and a picture of
             {
               id: NODE_ID,
               nodeType: 'web',
-              data: { label: 'Weekly board', src },
+              data: { label, src },
               position: { x: 60, y: 60 },
               size: { width: 640, height: 420 },
             },
@@ -90,6 +90,39 @@ test('a rectangle over a live page stages its text, its element and a picture of
     },
   });
   expect(response.ok(), await response.text()).toBe(true);
+  await page.evaluate(async () => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(
+      canvasPath
+    )) as typeof CanvasModule;
+    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 1 });
+  });
+  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
+  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(async (id) => {
+        const probePath = '/src/components/Nodes/web/pageProbe.ts';
+        const { isPageProbeReady } = (await import(
+          probePath
+        )) as typeof ProbeModule;
+        return isPageProbeReady(id);
+      }, NODE_ID),
+    )
+    .toBe(true);
+  return { canvasId, node, frame: node.frameLocator('iframe') };
+}
+
+test.use({ hasTouch: false, isMobile: false });
+
+test('a rectangle over a live page stages its text, its element and a picture of the page as shown', async ({
+  page,
+}, testInfo) => {
+  const { canvasId, node, frame } = await openStoredPage(
+    page,
+    PAGE,
+    'Weekly board',
+  );
 
   const destination = await page.evaluate(async (id) => {
     const canvasPath = '/src/store/canvasStore.ts';
@@ -112,26 +145,11 @@ test('a rectangle over a live page stages its text, its element and a picture of
       label: 'Reviewer',
     });
     await awaitQuestionCreation(id, created.nodeId);
-    const rf = canvas.getState().rfInstance;
-    if (!rf) throw new Error('Missing canvas instance');
-    await rf.setViewport({ x: 0, y: 0, zoom: 1 });
     useToolStore.getState().chooseCanvasTool('annotate', false);
     return created;
   }, canvasId);
 
-  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
-  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
-  const frame = node.frameLocator('iframe');
   await expect(frame.locator('#notes')).toHaveText(SCRIPTED);
-  const ready = () =>
-    page.evaluate(async (id) => {
-      const probePath = '/src/components/Nodes/web/pageProbe.ts';
-      const { isPageProbeReady } = (await import(
-        probePath
-      )) as typeof ProbeModule;
-      return isPageProbeReady(id);
-    }, NODE_ID);
-  await expect.poll(ready).toBe(true);
 
   // A click selects the page, and the wheel then scrolls it, under the tool.
   const nodeBox = await node.boundingBox();
@@ -310,11 +328,6 @@ test('a rectangle over a live page stages its text, its element and a picture of
 test('the page probe reads what is shown: whole words, no hidden text, selectors that select', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await openNewCanvas(page);
-  await page.keyboard.press('Escape');
-  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
-  if (!canvasId) throw new Error('Missing Space');
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{font-family:system-ui;margin:0;padding:20px}p{margin:0 0 16px;line-height:24px}
 </style></head><body>
@@ -326,48 +339,7 @@ var c = document.getElementById('scaled').getContext('2d');
 c.fillStyle = '#2e90ff'; c.fillRect(0, 0, 400, 100);
 </script>
 </body></html>`;
-  const src = await page.evaluate(
-    async ({ id, html }) => {
-      const artifactPath = '/src/api/artifact.ts';
-      const { uploadHtml } = (await import(
-        artifactPath
-      )) as typeof ArtifactModule;
-      return uploadHtml(
-        new File([html], 'probe.html', { type: 'text/html' }),
-        id,
-      );
-    },
-    { id: canvasId, html },
-  );
-  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
-    data: {
-      edits: personEdits([
-        {
-          type: 'CREATE_NODES',
-          nodes: [
-            {
-              id: NODE_ID,
-              nodeType: 'web',
-              data: { label: 'Probe page', src },
-              position: { x: 60, y: 60 },
-              size: { width: 640, height: 420 },
-            },
-          ],
-        },
-      ]),
-    },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-  await page.evaluate(async () => {
-    const canvasPath = '/src/store/canvasStore.ts';
-    const { default: canvas } = (await import(
-      canvasPath
-    )) as typeof CanvasModule;
-    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 1 });
-  });
-  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
-  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
-  const frame = node.frameLocator('iframe');
+  const { node, frame } = await openStoredPage(page, html, 'Probe page');
   const ask = (box: {
     left: number;
     top: number;
@@ -428,11 +400,6 @@ c.fillStyle = '#2e90ff'; c.fillRect(0, 0, 400, 100);
 test('a scrolled page is pictured as shown: fixed and pinned elements, scripted rules, hidden canvases', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await openNewCanvas(page);
-  await page.keyboard.press('Escape');
-  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
-  if (!canvasId) throw new Error('Missing Space');
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
 body{margin:0;font-family:system-ui}
 .bar{position:fixed;top:0;left:50%;translate:-50% 0;width:300px;height:40px;background:#123456;color:#fff}
@@ -451,48 +418,7 @@ var sheet = document.styleSheets[0];
 sheet.insertRule('#ruled{margin:20px;padding:10px;background:#2e90ff;color:#fff}', sheet.cssRules.length);
 </script>
 </body></html>`;
-  const src = await page.evaluate(
-    async ({ id, html }) => {
-      const artifactPath = '/src/api/artifact.ts';
-      const { uploadHtml } = (await import(
-        artifactPath
-      )) as typeof ArtifactModule;
-      return uploadHtml(
-        new File([html], 'scrolled.html', { type: 'text/html' }),
-        id,
-      );
-    },
-    { id: canvasId, html },
-  );
-  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
-    data: {
-      edits: personEdits([
-        {
-          type: 'CREATE_NODES',
-          nodes: [
-            {
-              id: NODE_ID,
-              nodeType: 'web',
-              data: { label: 'Scrolled page', src },
-              position: { x: 60, y: 60 },
-              size: { width: 640, height: 420 },
-            },
-          ],
-        },
-      ]),
-    },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-  await page.evaluate(async () => {
-    const canvasPath = '/src/store/canvasStore.ts';
-    const { default: canvas } = (await import(
-      canvasPath
-    )) as typeof CanvasModule;
-    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 1 });
-  });
-  const node = page.locator(`.react-flow__node[data-id="${NODE_ID}"]`);
-  await expect(node.locator('[data-web-reading] iframe')).toBeVisible();
-  const frame = node.frameLocator('iframe');
+  const { node, frame } = await openStoredPage(page, html, 'Scrolled page');
   await expect(frame.locator('#ruled')).toBeVisible();
   await expect
     .poll(() =>
