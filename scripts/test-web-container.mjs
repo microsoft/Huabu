@@ -129,6 +129,10 @@ try {
       'HUABU_BASIC_AUTH_USER=container-test',
       '--env',
       'HUABU_IDENTITY_PROVIDER=local',
+      // A command needs a Home directory; a fresh container has none chosen,
+      // and workspace settings cannot be changed from outside localhost.
+      '--env',
+      'HUABU_WORKSPACE=/home/huabu-data/workspace',
       '--env',
       `HUABU_PUBLIC_ORIGIN=http://${publicHost}`,
       image,
@@ -167,19 +171,7 @@ try {
     // The connection token is stored when it is first handed out, so ask for a
     // connection command: that is what a replacement has to keep working.
     const publicOrigin = `http://${publicHost}`;
-    // A command needs a Workspace, and a fresh container has none chosen.
-    docker(['exec', name, 'mkdir', '-p', '/tmp/smoke-workspace']);
     const owner = { ...headers, origin: publicOrigin };
-    const workspace = await post(`${origin}/api/workspaces`, owner, {
-      path: '/tmp/smoke-workspace',
-    });
-    assert.ok([200, 201].includes(workspace.status), workspace.body);
-    const activated = await post(
-      `${origin}/api/workspaces/${JSON.parse(workspace.body).workspaceId}/activate`,
-      owner,
-      {},
-    );
-    assert.equal(activated.status, 200, activated.body);
     const command = await post(`${origin}/api/acp/connection-command`, owner, {
       origin: publicOrigin,
       shell: 'posix',
