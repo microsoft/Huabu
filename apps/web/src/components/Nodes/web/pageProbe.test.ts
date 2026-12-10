@@ -252,29 +252,49 @@ describe('usePageScroll', () => {
 
 describe('withPageProbe', () => {
   const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
-  const read = (url: string | null) =>
-    url === null ? null : decodeURIComponent(url.slice(url.indexOf(',') + 1));
 
-  it('adds the probe to a percent-encoded page', () => {
-    const page = '<p>Caf\u00e9 100%</p>';
-    expect(
-      read(withPageProbe(`data:text/html,${encodeURIComponent(page)}`)),
-    ).toBe(`${page}${probe}`);
+  it('appends the probe to a percent-encoded page without decoding it', () => {
+    const page = encodeURIComponent('<p>Caf\u00e9 100%</p>');
+    expect(withPageProbe(`data:text/html,${page}`)).toBe(
+      `data:text/html,${page}${encodeURIComponent(probe)}`,
+    );
   });
 
-  it('adds the probe to a base64 page, read as UTF-8', () => {
-    const page = '<p>\u9875\u9762</p>';
-    const bytes = new TextEncoder().encode(page);
-    const base64 = btoa(String.fromCharCode(...bytes));
+  it('keeps the bytes and the declared encoding of a base64 page', () => {
+    // "<p>Caf\u00e9</p>" in windows-1252: the accented letter is one byte.
+    const bytes = '<p>Caf\xe9</p>';
+    const framed = withPageProbe(
+      `data:text/html;charset=windows-1252;base64,${btoa(bytes)}`,
+    );
+    const prefix = 'data:text/html;charset=windows-1252;base64,';
+    expect(framed?.startsWith(prefix)).toBe(true);
+    expect(atob(framed?.slice(prefix.length) ?? '')).toBe(`${bytes}${probe}`);
+  });
+
+  it('leaves a fragment after the payload', () => {
+    const page = encodeURIComponent('<p id="target">Here</p>');
+    expect(withPageProbe(`data:text/html,${page}#target`)).toBe(
+      `data:text/html,${page}${encodeURIComponent(probe)}#target`,
+    );
+    const framed = withPageProbe(
+      `data:text/html;base64,${btoa('<p id="target">Here</p>')}#target`,
+    );
+    expect(framed?.endsWith('#target')).toBe(true);
     expect(
-      read(withPageProbe(`data:text/html;charset=utf-8;base64,${base64}`)),
-    ).toBe(`${page}${probe}`);
+      atob(
+        framed?.slice('data:text/html;base64,'.length, -'#target'.length) ?? '',
+      ),
+    ).toBe(`<p id="target">Here</p>${probe}`);
+  });
+
+  it('is plain ASCII, so it reads the same in any encoding a page declares', () => {
+    expect([...probe].every((char) => char.charCodeAt(0) < 128)).toBe(true);
   });
 
   it('leaves alone what is not an HTML page or cannot be read', () => {
     expect(withPageProbe('data:image/png;base64,AAAA')).toBeNull();
     expect(withPageProbe('data:text/html')).toBeNull();
-    expect(withPageProbe('data:text/html,%E0%A4%A')).toBeNull();
+    expect(withPageProbe('data:text/html;base64,***')).toBeNull();
     expect(withPageProbe('https://example.test/page.html')).toBeNull();
   });
 });

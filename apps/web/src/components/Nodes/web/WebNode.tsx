@@ -373,9 +373,13 @@ export const WebNode = memo(
           ) : (
             overview
           )}
-          {missingFileKind ? null : (
+          {/* A stored page's marks also sit on its still image, which is the
+              same page from its top. Another site's are places in its reader
+              view, and mean nothing over the summary card that stands in for
+              it when the node is too small to read. */}
+          {!missingFileKind && (isLocalPage || showReading) ? (
             <WebAnnotationMarks canvasId={canvasId} nodeId={id} />
-          )}
+          ) : null}
         </div>
       </NodeWrapper>
     );

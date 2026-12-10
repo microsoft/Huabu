@@ -142,25 +142,27 @@ export function carriesPageProbe(pageSrc: string | undefined): boolean {
 }
 
 /**
- * A `data:` page with the page probe added, or null when the address cannot
- * be read as HTML. The Server never sees such a page, so the application adds
+ * A `data:` page with the page probe added, or null when the address is not
+ * an HTML page. The Server never sees such a page, so the application adds
  * the probe itself before it frames it.
+ *
+ * The page is not decoded: the probe is plain ASCII, so it is appended to the
+ * payload in the payload's own form, and the page keeps its declared
+ * encoding and its bytes. A fragment stays a fragment, after the payload.
  */
 export function withPageProbe(dataUrl: string): string | null {
   const comma = dataUrl.indexOf(',');
   if (!dataUrl.startsWith('data:') || comma < 0) return null;
   const header = dataUrl.slice(5, comma);
   if (!/^text\/html\b/i.test(header)) return null;
+  const hash = dataUrl.indexOf('#', comma);
+  const payload = dataUrl.slice(comma + 1, hash < 0 ? undefined : hash);
+  const fragment = hash < 0 ? '' : dataUrl.slice(hash);
+  const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
+  if (!/;base64$/i.test(header))
+    return `data:${header},${payload}${encodeURIComponent(probe)}${fragment}`;
   try {
-    const body = dataUrl.slice(comma + 1);
-    const html = /;base64$/i.test(header)
-      ? new TextDecoder().decode(
-          Uint8Array.from(atob(body), (char) => char.charCodeAt(0)),
-        )
-      : decodeURIComponent(body);
-    return `data:text/html;charset=utf-8,${encodeURIComponent(
-      `${html}<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`,
-    )}`;
+    return `data:${header},${btoa(atob(decodeURIComponent(payload)) + probe)}${fragment}`;
   } catch {
     return null;
   }

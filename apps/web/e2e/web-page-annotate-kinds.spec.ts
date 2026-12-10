@@ -15,6 +15,8 @@ import {
   staged,
 } from './webPageAnnotate';
 
+import type * as CanvasModule from '../src/store/canvasStore';
+
 test.use({ hasTouch: false, isMobile: false });
 
 const paragraphs = Array.from(
@@ -106,6 +108,18 @@ test("another site's reader view is annotated where the node has scrolled it to"
   await expect
     .poll(async () => (await mark.boundingBox())?.y)
     .toBeCloseTo(over.y + 60, 0);
+
+  // Too small to read, the node shows its summary card, which the marks of
+  // a place in the reader view have nothing to do with.
+  await page.evaluate(async () => {
+    const canvasPath = '/src/store/canvasStore.ts';
+    const { default: canvas } = (await import(
+      canvasPath
+    )) as typeof CanvasModule;
+    await canvas.getState().rfInstance?.setViewport({ x: 0, y: 0, zoom: 0.4 });
+  });
+  await expect(reader).toHaveCount(0);
+  await expect(mark).toHaveCount(0);
 });
 
 test('a page that is its own address is given the probe before it is framed', async ({
