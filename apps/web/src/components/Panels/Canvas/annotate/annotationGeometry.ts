@@ -115,9 +115,6 @@ export function blocksTouching(
 
 const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-/** Separator between the blocks of one quotation. */
-export const QUOTED_BLOCK_SEPARATOR = '\n\n';
-
 /** Neighbouring text captured with a quotation, to tell equal blocks apart. */
 export interface QuoteContext {
   before: string;
@@ -129,7 +126,7 @@ type BlockRun = { start: number; end: number };
 /**
  * The run of blocks a quotation refers to. Candidates are the consecutive
  * blocks whose text is the quotation; a quotation that starts or ends partway
- * through a block (its blocks are joined by {@link QUOTED_BLOCK_SEPARATOR});
+ * through a block (its blocks are joined by blank lines);
  * and failing both, a block containing it. When the same text occurs more than
  * once, the run whose neighbours match `context` wins, otherwise the first.
  * Whitespace differences are ignored. Null when the quotation is no longer in

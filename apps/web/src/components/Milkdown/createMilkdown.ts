@@ -344,15 +344,101 @@ function rangeAtPoints(
 ): { from: number; to: number; rects: DOMRect[] } | null {
   const first = view.posAtCoords({ left: start.x, top: start.y });
   const second = view.posAtCoords({ left: end.x, top: end.y });
-  if (!first || !second || first.pos === second.pos) return null;
-  const from = Math.min(first.pos, second.pos);
-  const to = Math.max(first.pos, second.pos);
+  if (!first || !second) return null;
+  let from = Math.min(first.pos, second.pos);
+  let to = Math.max(first.pos, second.pos);
+  // A point on a picture means the picture: the position under it is one
+  // side of the picture or the other, which would leave a picture the
+  // pointer is resting on out of the passage.
+  for (const point of [start, end]) {
+    const picture = pictureSpanAt(view, point);
+    if (!picture) continue;
+    from = Math.min(from, picture.from);
+    to = Math.max(to, picture.to);
+  }
+  if (from === to) return null;
   const range = view.dom.ownerDocument.createRange();
   const head = view.domAtPos(from);
   const tail = view.domAtPos(to);
   range.setStart(head.node, head.offset);
   range.setEnd(tail.node, tail.offset);
   return { from, to, rects: [...range.getClientRects()] };
+}
+
+/** The document positions around the picture a viewport point is on. */
+function pictureSpanAt(
+  view: EditorView,
+  point: { x: number; y: number },
+): { from: number; to: number } | null {
+  for (const image of view.dom.querySelectorAll('img')) {
+    const box = image.getBoundingClientRect();
+    if (
+      point.x >= box.left &&
+      point.x <= box.right &&
+      point.y >= box.top &&
+      point.y <= box.bottom
+    ) {
+      const span = pictureSpanOf(view, image);
+      if (span) return span;
+    }
+  }
+  return null;
+}
+
+/** The document positions around a picture, from the element it is drawn as. */
+function pictureSpanOf(
+  view: EditorView,
+  image: Element,
+): { from: number; to: number } | null {
+  let at: number;
+  try {
+    at = view.posAtDOM(image, 0);
+  } catch {
+    return null;
+  }
+  const { doc } = view.state;
+  // The position is at the picture or just inside it, by how it is drawn.
+  for (const pos of [at, at - 1]) {
+    const node = pos >= 0 && pos <= doc.content.size ? doc.nodeAt(pos) : null;
+    if (node && imageReference(node))
+      return { from: pos, to: pos + node.nodeSize };
+  }
+  const inside = doc.resolve(Math.min(at, doc.content.size));
+  for (let depth = inside.depth; depth > 0; depth -= 1) {
+    if (imageReference(inside.node(depth)))
+      return { from: inside.before(depth), to: inside.after(depth) };
+  }
+  return null;
+}
+
+/**
+ * The document positions from the start of one rendered block to the end of
+ * another, pictures in either included. Null when either is not this
+ * document's.
+ */
+function spanOfElements(
+  view: EditorView,
+  first: Element,
+  last: Element,
+): { from: number; to: number } | null {
+  if (!view.dom.contains(first) || !view.dom.contains(last)) return null;
+  let from: number;
+  let to: number;
+  try {
+    from = view.posAtDOM(first, 0);
+    to = view.posAtDOM(last, last.childNodes.length, 1);
+  } catch {
+    return null;
+  }
+  for (const block of [first, last]) {
+    for (const image of block.querySelectorAll('img')) {
+      const picture = pictureSpanOf(view, image);
+      if (!picture) continue;
+      from = Math.min(from, picture.from);
+      to = Math.max(to, picture.to);
+    }
+  }
+  return from < to ? { from, to } : null;
 }
 
 /**
@@ -466,6 +552,14 @@ export interface MilkdownInstance {
     start: { x: number; y: number },
     end: { x: number; y: number },
   ): (MilkdownTextSelection & { rects: DOMRect[] }) | null;
+  /**
+   * The passage from the start of one rendered block of this document to
+   * the end of another, quoted the same way.
+   */
+  getTextRangeOfElements(
+    first: Element,
+    last: Element,
+  ): MilkdownTextSelection | null;
   /** The boxes alone, for showing the passage while it is being pointed at. */
   getRangeRectsAtPoints(
     start: { x: number; y: number },
@@ -2906,6 +3000,14 @@ export async function createMilkdown(
         )
           return;
         result = quotePassage(ctx, selection.from, selection.to);
+      });
+      return result;
+    },
+    getTextRangeOfElements: (first, last) => {
+      let result: MilkdownTextSelection | null = null;
+      crepe.editor.action((ctx) => {
+        const span = spanOfElements(ctx.get(editorViewCtx), first, last);
+        if (span) result = quotePassage(ctx, span.from, span.to);
       });
       return result;
     },

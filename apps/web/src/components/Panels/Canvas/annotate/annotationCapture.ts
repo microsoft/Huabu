@@ -7,7 +7,6 @@ import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
 
 import {
-  QUOTED_BLOCK_SEPARATOR,
   blocksTouching,
   containedImageBox,
   intersection,
@@ -33,9 +32,6 @@ export type AnnotationOutcome =
   /** The Note shows only its title at this zoom. */
   | { kind: 'zoom-in' }
   | { kind: 'unavailable' };
-
-/** Neighbouring text kept on each side of a quoted passage. */
-const CONTEXT_CHARS = 80;
 
 /** How far past the end of a line a press still counts as on it. */
 const TEXT_SLOP_PX = 4;
@@ -416,12 +412,8 @@ export function captureNoteAnnotation(args: {
       },
     };
   }
-  const picked = blocksTouching(
-    blocks.map(boxOf),
-    args.area,
-    boxOf(viewport),
-  ).filter((index) => noteBlockText(blocks[index]));
-  if (picked.length === 0) {
+  const touched = blocksTouching(blocks.map(boxOf), args.area, boxOf(viewport));
+  if (!touched.some((index) => noteBlockText(blocks[index]))) {
     // A rectangle that starts beside a picture, on the blank part of its
     // line, still points at the picture it covers.
     const covered = noteImageUnder(
@@ -442,26 +434,25 @@ export function captureNoteAnnotation(args: {
       visible: boxOf(viewport),
     });
   }
-  const first = picked[0];
-  const last = picked[picked.length - 1];
-  const lastBox = boxOf(blocks[last]);
+  // The blocks touched, from the first to the last, quoted by the Note's own
+  // editor like any passage: a picture among them, or at either end, is part
+  // of what was pointed at and is quoted with the text.
+  const first = touched[0];
+  const last = touched[touched.length - 1];
+  const passage = milkdownInstanceIn(args.nodeElement)?.getTextRangeOfElements(
+    blocks[first],
+    blocks[last],
+  );
+  if (!passage) return { kind: 'unavailable' };
   return {
     kind: 'captured',
     capture: {
       nodeId: args.nodeId,
-      position: { x: boxOf(blocks[first]).left, y: lastBox.bottom },
+      position: { x: boxOf(blocks[first]).left, y: boxOf(blocks[last]).bottom },
       quote: {
-        quote: picked
-          .map((index) => noteBlockText(blocks[index]))
-          .join(QUOTED_BLOCK_SEPARATOR),
-        contextBefore:
-          first > 0
-            ? noteBlockText(blocks[first - 1]).slice(-CONTEXT_CHARS)
-            : '',
-        contextAfter:
-          last + 1 < blocks.length
-            ? noteBlockText(blocks[last + 1]).slice(0, CONTEXT_CHARS)
-            : '',
+        quote: passage.text,
+        contextBefore: passage.contextBefore,
+        contextAfter: passage.contextAfter,
         source: {
           kind: 'note',
           canvasId: args.canvasId,

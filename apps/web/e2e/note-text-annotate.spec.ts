@@ -165,6 +165,37 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   expect(quote).toMatch(/Second paragraph$/);
   expect(comments[1]?.source).toMatchObject({ kind: 'note', nodeId: NOTE_ID });
 
+  // Released on the picture itself: the picture is part of the passage,
+  // whichever half of it the pointer came to rest on.
+  const image = await note.locator('.ProseMirror img[src]').boundingBox();
+  if (!image) throw new Error('Missing picture');
+  await dragBetween(page, from.start, {
+    x: image.x + image.width * 0.25,
+    y: image.y + image.height * 0.25,
+  });
+  await comment(page, 'And this picture?');
+  comments = await staged(page, destination.threadId);
+  expect(comments).toHaveLength(3);
+  expect(comments[2]?.quote.startsWith('epsilon zeta.')).toBe(true);
+  expect(comments[2]?.quote).toContain(picture);
+
+  // A rectangle begun in the margin, over the first paragraph and the
+  // picture under it: blocks are quoted, and the picture is one of them.
+  const firstBox = await first.boundingBox();
+  if (!firstBox) throw new Error('Missing paragraph');
+  await dragBetween(
+    page,
+    { x: firstBox.x - 8, y: firstBox.y + 2 },
+    { x: image.x + image.width * 0.5, y: image.y + image.height * 0.5 },
+  );
+  await comment(page, 'Both of these');
+  comments = await staged(page, destination.threadId);
+  expect(comments).toHaveLength(4);
+  expect(
+    comments[3]?.quote.startsWith('Alpha beta gamma delta epsilon zeta.'),
+  ).toBe(true);
+  expect(comments[3]?.quote).toContain(picture);
+
   // Between two lines of a paragraph: the leading belongs to the nearer
   // line, so the press is on text and picks a passage, not the block.
   const long = note.locator('.ProseMirror p', { hasText: 'A long paragraph' });
@@ -190,8 +221,8 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   );
   await comment(page, 'Shorter');
   comments = await staged(page, destination.threadId);
-  expect(comments).toHaveLength(3);
-  const picked = comments[2]?.quote ?? '';
+  expect(comments).toHaveLength(5);
+  const picked = comments[4]?.quote ?? '';
   expect(picked.length).toBeGreaterThan(3);
   expect(picked.length).toBeLessThan(whole.length / 2);
   expect(whole).toContain(picked);
