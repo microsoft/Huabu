@@ -78,7 +78,7 @@ export function keepUnsentMessages(
 
 /**
  * Ids of the undelivered attempts history names that a later message has
- * replaced. The Agent never received them, so once something is sent after
+ * replaced. The Agent never received them, so once a message is sent after
  * them they stop being shown. They stay in the cache and its pages, which keeps
  * both in step with the turns the Server holds.
  */
@@ -96,7 +96,9 @@ export function supersededFailedStarts(
       message.historyTurnId
     )
       ids.add(message.id);
-    later = true;
+    // Only a later send replaces it: a status row after it, such as a failed
+    // retry that never got as far as sending, does not.
+    if (message?.role === 'user') later = true;
   }
   return ids;
 }
