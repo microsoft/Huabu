@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { FileWarning, type LucideIcon } from 'lucide-react';
+import { useId } from 'react';
 
 import { Button } from '@/components/Common/Button';
 import { cn } from '@/components/Common/cn';
@@ -70,6 +71,7 @@ export function NodeNotice({
   actions = [],
   className,
 }: NodeNoticeProps) {
+  const detailId = useId();
   // Without a name the status is the only thing to say, so it is the title.
   const title = name || status;
   const line = name ? status : undefined;
@@ -116,14 +118,27 @@ export function NodeNotice({
       )}
       style={{ containerType: 'size' }}
       title={detail}
+      aria-describedby={detail ? detailId : undefined}
     >
+      {detail && (
+        // The tooltip needs a pointer; this gives the same explanation to
+        // assistive technology.
+        <span id={detailId} className="sr-only">
+          {detail}
+        </span>
+      )}
       <div className="node-notice__compact h-full w-full min-w-0 items-center gap-2.5 overflow-hidden px-4">
         {mark(BusyIcon ? 'h-9 w-9' : 'h-6 w-6')}
-        <span className="text-fg-default min-w-0 truncate" style={NAME_TEXT}>
+        <span
+          className="text-fg-default min-w-0 shrink-[2] truncate"
+          style={NAME_TEXT}
+        >
           {title}
         </span>
         {line && (
-          <span className="text-fg-subtle shrink-0" style={STATUS_TEXT}>
+          // The status gives way before the actions do: on a narrow node
+          // it truncates, and the buttons at the end stay reachable.
+          <span className="text-fg-subtle min-w-0 truncate" style={STATUS_TEXT}>
             · {line}
           </span>
         )}

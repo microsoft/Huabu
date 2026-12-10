@@ -248,6 +248,7 @@
   inset: 0;
   display: grid;
   place-items: center;
+  container-type: size;
   font-size: var(--card-body, 18px);
   line-height: 1.4;
 }
@@ -276,10 +277,24 @@
   transition: opacity 140ms ease;
 }
 
-/* Stated here because a button sizes the icons inside it. */
+/* Stated here because a button sizes the icons inside it. The icon gives
+   way to a small box — a short card, or any card zoomed far out, where the
+   card is drawn at a few dozen pixels. */
 .preview-card__fallback .preview-card__fallback-layer svg {
-  width: 2.5rem;
-  height: 2.5rem;
+  width: min(2.5rem, 45cqmin);
+  height: min(2.5rem, 45cqmin);
+}
+
+/* Too short for an icon and a line: the icon alone says it. */
+@container (max-height: 110px) {
+  .preview-card__fallback-layer {
+    gap: 0;
+    padding: 0;
+  }
+
+  .preview-card__fallback-layer > span {
+    display: none;
+  }
 }
 
 .preview-card__fallback-layer[data-layer='retry'] {

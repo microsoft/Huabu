@@ -41,6 +41,11 @@ describe('<NodeNotice>', () => {
       detail: 'Failed to save file',
     });
     expect(full.textContent).toBe('report.pdfUpload failed');
+    const notice = full.closest('.node-notice');
+    const describedBy = notice?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy)?.textContent).toBe(
+      'Failed to save file',
+    );
     expect(full.closest('.node-notice')?.getAttribute('title')).toBe(
       'Failed to save file',
     );
