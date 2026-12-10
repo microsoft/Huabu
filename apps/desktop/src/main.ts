@@ -290,6 +290,22 @@ const KEYCHAIN_NOTICE = {
 
 type KeychainUse = 'read' | 'write';
 
+/**
+ * Whether the OS can protect credentials, asked only where the answer can be
+ * "no": Linux, where Secret Service may be missing or fall back to plain text.
+ * On macOS `isEncryptionAvailable()` itself reads the Keychain, which shows its
+ * password prompt on every launch; macOS and Windows always have a store, and
+ * `encryptString` / `decryptString` throw when it is unavailable, so a use
+ * still fails closed.
+ */
+function linuxCredentialProtection(): 'unavailable' | 'basic_text' | null {
+  if (process.platform !== 'linux') return null;
+  if (!safeStorage.isEncryptionAvailable()) return 'unavailable';
+  return safeStorage.getSelectedStorageBackend() === 'basic_text'
+    ? 'basic_text'
+    : null;
+}
+
 /** The explanation is shown once, ever; this file records that it was. */
 const keychainNoticeMarker = (): string =>
   join(app.getPath('userData'), 'keychain-notice-shown');
@@ -370,11 +386,7 @@ function registerLocalAgent(origin: string): void {
   const loadRuntime = (): Promise<typeof DesktopAgentRuntime> =>
     import(pathToFileURL(runtimePath).href);
   const requireEncryption = (): void => {
-    if (
-      !safeStorage.isEncryptionAvailable() ||
-      (process.platform === 'linux' &&
-        safeStorage.getSelectedStorageBackend() === 'basic_text')
-    ) {
+    if (linuxCredentialProtection() !== null) {
       throw new Error(
         'Operating-system credential encryption is required to connect local Agents.',
       );
@@ -1516,15 +1528,13 @@ app.whenReady().then(async () => {
       );
     }
     if (!external && !requestedRemoteOrigin) {
-      if (!safeStorage.isEncryptionAvailable()) {
+      const unprotected = linuxCredentialProtection();
+      if (unprotected === 'unavailable') {
         throw new Error(
           'Operating-system credential encryption is unavailable.',
         );
       }
-      if (
-        process.platform === 'linux' &&
-        safeStorage.getSelectedStorageBackend() === 'basic_text'
-      ) {
+      if (unprotected === 'basic_text') {
         throw new Error(
           'A Linux Secret Service or KWallet backend is required to protect credentials.',
         );
