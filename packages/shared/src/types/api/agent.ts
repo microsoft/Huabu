@@ -391,6 +391,25 @@ export const quotedCommentSchema = z.object({
          * Absent when the comment refers to the whole image.
          */
         region: imageRegionSchema.optional(),
+        /**
+         * Present when the bitmap is a picture of a Web node's live page,
+         * taken for this comment: `nodeId` is then the Web node, `region` is
+         * measured in that picture, and `quote` is the text the region covers
+         * when `quotesText` is set, else the page's title.
+         */
+        page: z
+          .object({
+            /** Where the picture's top-left corner was in the document. */
+            scrollX: z.number().min(0),
+            scrollY: z.number().min(0),
+            /** Layout size of the pictured viewport, in CSS pixels. */
+            width: z.number().positive(),
+            height: z.number().positive(),
+            /** Selector path of the element that holds what the region covers. */
+            element: z.string().max(300).optional(),
+            quotesText: z.boolean(),
+          })
+          .optional(),
       }),
       z
         .strictObject({

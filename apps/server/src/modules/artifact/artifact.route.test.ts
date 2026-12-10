@@ -477,4 +477,63 @@ describe('artifact route', () => {
 
     await app.close();
   });
+
+  it('adds the page probe to a stored page only when asked', async () => {
+    const app = await buildApp();
+    const page = Buffer.from(
+      '<!doctype html><html><body><p>Hello</p></body></html>',
+    );
+    const { payload, headers } = multipartBody('page.html', 'text/html', page);
+    const upload = await app.inject({
+      method: 'POST',
+      url: '/canvas/c1/artifact/html',
+      payload,
+      headers,
+    });
+    expect(upload.statusCode).toBe(200);
+    const { uri } = upload.json() as { uri: string };
+
+    const stored = await app.inject({
+      method: 'GET',
+      url: `/canvas/c1/artifact/${uri}`,
+    });
+    expect(stored.rawPayload).toEqual(page);
+
+    const framed = await app.inject({
+      method: 'GET',
+      url: `/canvas/c1/artifact/${uri}?probe=1`,
+    });
+    expect(framed.statusCode).toBe(200);
+    expect(framed.headers['content-type']).toBe('text/html; charset=utf-8');
+    // Still an opaque origin: the probe adds no privilege.
+    expect(framed.headers['content-security-policy']).toContain('sandbox');
+    expect(framed.body).toContain(
+      '<p>Hello</p></body></html><script data-huabu-page-probe>',
+    );
+    expect(framed.body.endsWith('</script>')).toBe(true);
+
+    // A download is the file as stored, whatever else is asked.
+    const download = await app.inject({
+      method: 'GET',
+      url: `/canvas/c1/artifact/${uri}?probe=1&download=1`,
+    });
+    expect(download.rawPayload).toEqual(page);
+
+    // Only a page takes the probe.
+    const png = Buffer.from('0123456789');
+    const image = multipartBody('shot.png', 'image/png', png);
+    const uploaded = await app.inject({
+      method: 'POST',
+      url: '/canvas/c1/artifact/image',
+      payload: image.payload,
+      headers: image.headers,
+    });
+    const other = await app.inject({
+      method: 'GET',
+      url: `/canvas/c1/artifact/${(uploaded.json() as { uri: string }).uri}?probe=1`,
+    });
+    expect(other.rawPayload).toEqual(png);
+
+    await app.close();
+  });
 });

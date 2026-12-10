@@ -34,6 +34,11 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
+// The marks of staged comments are drawn from the chat store, which this
+// test has no use for.
+vi.mock('@/components/Panels/Canvas/annotate/AnnotationMarks', () => ({
+  WebAnnotationMarks: () => null,
+}));
 vi.mock('@/components/Nodes/web/usePageThumbnail', () => ({
   // No still image exists for the page, so the card is what stands in.
   usePageThumbnail: () => ({ url: null, unavailable: true }),

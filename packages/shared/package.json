@@ -45,6 +45,10 @@
     "./interactive-view-actions": {
       "types": "./src/utils/interactive-view-actions.ts",
       "import": "./src/utils/interactive-view-actions.ts"
+    },
+    "./web-page-probe": {
+      "types": "./src/utils/web-page-probe.ts",
+      "import": "./src/utils/web-page-probe.ts"
     }
   },
   "files": [

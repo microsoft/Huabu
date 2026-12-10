@@ -198,6 +198,26 @@ describe('pageToSvg', () => {
     expect(svg).toMatch(/<html[^>]*><div style="position:fixed/);
     expect(svg).toMatch(/<body[^>]*><div style="position:fixed/);
   });
+
+  it('draws a scrolled document from its top in a frame moved by the scroll', () => {
+    const page = '<!doctype html><html><body><p>42</p></body></html>';
+    const svg = pageToSvg(page, 420, 300, false, { x: 12, y: 150 }) ?? '';
+    // The frame keeps the viewport's size, so what is positioned against
+    // the initial viewport still is, and shows what lies past its edges.
+    expect(svg).toContain(
+      '<foreignObject x="-12" y="-150" width="420" height="300" overflow="visible">',
+    );
+    // The backdrops are fixed to the viewport, so they are moved back.
+    expect(
+      svg.match(
+        /position:fixed;inset:0;z-index:-\d+;background:inherit;pointer-events:none;translate:12px 150px/g,
+      ),
+    ).toHaveLength(2);
+    // A page at its top is drawn as before.
+    const still = pageToSvg(page, 420, 300, false, { x: 0, y: 0 }) ?? '';
+    expect(still).toContain('<foreignObject width="100%" height="100%">');
+    expect(still).not.toContain('translate');
+  });
 });
 
 describe('requestThumbnail', () => {

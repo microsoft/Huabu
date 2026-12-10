@@ -48,5 +48,10 @@ export const getArtifactQuerySchema = z.object({
    * are sanitized and the stored artifact's canonical extension is enforced.
    */
   filename: z.string().max(500).optional(),
+  /**
+   * Serve a stored `.html` page with the page probe added (`'1'`), for the
+   * application's own frames. See `utils/web-page-probe.ts`.
+   */
+  probe: z.enum(['1']).optional(),
 });
 export type GetArtifactQuery = z.infer<typeof getArtifactQuerySchema>;
