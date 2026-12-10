@@ -99,7 +99,7 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
               nodeType: 'note',
               data: {
                 label: 'Plan',
-                content: `Alpha beta gamma delta epsilon zeta.\n\n![](${picture})\n\nSecond paragraph with more words in it.`,
+                content: `Alpha beta gamma delta epsilon zeta.\n\n![](${picture})\n\nSecond paragraph with more words in it.\n\nA long paragraph that wraps onto a second line, so that there is leading between its two lines to press on and the press counts as on the nearer line.`,
               },
               position: { x: 80, y: 80 },
               // Tall enough to show the whole document once the picture
@@ -114,7 +114,9 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   expect(response.ok(), await response.text()).toBe(true);
   const note = page.locator(`.react-flow__node[data-id="${NOTE_ID}"]`);
   const first = note.locator('.ProseMirror p', { hasText: 'Alpha' });
-  const second = note.locator('.ProseMirror p', { hasText: 'Second' });
+  const second = note.locator('.ProseMirror p', {
+    hasText: 'Second paragraph',
+  });
   await expect(note.locator('.ProseMirror img[src]')).toHaveJSProperty(
     'complete',
     true,
@@ -140,6 +142,16 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   });
   expect(comments[0]?.contextAfter).toContain('epsilon zeta.');
 
+  // The Note marks the words quoted, not the paragraph they are in.
+  const mark = note.locator('[data-annotation-mark="staged"]');
+  await expect(mark).toHaveCount(1);
+  const marked = await mark.boundingBox();
+  expect(marked?.x).toBeCloseTo(words.start.x - 1, 0);
+  expect((marked?.x ?? 0) + (marked?.width ?? 0)).toBeCloseTo(
+    words.end.x + 1,
+    0,
+  );
+
   // Across the picture, into the next paragraph: the picture is quoted too.
   const from = await textBox(first, 'epsilon', 'epsilon');
   const to = await textBox(second, 'Second', 'paragraph');
@@ -153,8 +165,34 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   expect(quote).toMatch(/Second paragraph$/);
   expect(comments[1]?.source).toMatchObject({ kind: 'note', nodeId: NOTE_ID });
 
-  // The Note marks what each comment quotes.
-  await expect(note.locator('[data-annotation-mark="staged"]')).not.toHaveCount(
-    0,
+  // Between two lines of a paragraph: the leading belongs to the nearer
+  // line, so the press is on text and picks a passage, not the block.
+  const long = note.locator('.ProseMirror p', { hasText: 'A long paragraph' });
+  const whole = (await long.innerText()).trim();
+  const leading = await long.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const lines = [...range.getClientRects()];
+    const first = lines[0];
+    const second = lines.find((line) => line.top > first.top + 2);
+    if (!second) throw new Error('The paragraph did not wrap');
+    return {
+      x: first.left + 40,
+      // Just under the first line's letters, above the second's.
+      y: first.bottom + Math.max(1, (second.top - first.bottom) / 2),
+      between: second.top - first.bottom,
+    };
+  });
+  await dragBetween(
+    page,
+    { x: leading.x, y: leading.y },
+    { x: leading.x + 150, y: leading.y },
   );
+  await comment(page, 'Shorter');
+  comments = await staged(page, destination.threadId);
+  expect(comments).toHaveLength(3);
+  const picked = comments[2]?.quote ?? '';
+  expect(picked.length).toBeGreaterThan(3);
+  expect(picked.length).toBeLessThan(whole.length / 2);
+  expect(whole).toContain(picked);
 });

@@ -37,6 +37,9 @@ export type AnnotationOutcome =
 /** Neighbouring text kept on each side of a quoted passage. */
 const CONTEXT_CHARS = 80;
 
+/** How far past the end of a line a press still counts as on it. */
+const TEXT_SLOP_PX = 4;
+
 const boxOf = (element: Element): Box => {
   const rect = element.getBoundingClientRect();
   return {
@@ -170,17 +173,146 @@ export function noteTextAt(
   if (!inside(boxOf(viewport))) return false;
   const block = blocks.find((candidate) => inside(boxOf(candidate)));
   if (!block) return false;
+  // The line of the block nearest the point, top to bottom: the leading
+  // between two lines belongs to the nearer one, so a press there is still
+  // on the paragraph's text. The point must then be within that line's
+  // length, which leaves the blank after a short last line out.
   const walker = block.ownerDocument.createTreeWalker(
     block,
     NodeFilter.SHOW_TEXT,
   );
   const range = block.ownerDocument.createRange();
+  let nearest: { distance: number; rect: DOMRect }[] = [];
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.nodeValue?.trim()) continue;
     range.selectNodeContents(node);
-    for (const rect of range.getClientRects()) if (inside(rect)) return true;
+    for (const rect of range.getClientRects()) {
+      const distance =
+        point.y < rect.top
+          ? rect.top - point.y
+          : point.y > rect.bottom
+            ? point.y - rect.bottom
+            : 0;
+      if (!nearest.length || distance < nearest[0].distance)
+        nearest = [{ distance, rect }];
+      else if (distance === nearest[0].distance)
+        nearest.push({ distance, rect });
+    }
   }
-  return false;
+  return nearest.some(
+    ({ rect }) =>
+      point.x >= rect.left - TEXT_SLOP_PX &&
+      point.x <= rect.right + TEXT_SLOP_PX,
+  );
+}
+
+/**
+ * The boxes a quoted passage is drawn in, when it is part of the blocks it
+ * lies in: the tail of the first, the head of the last and all of those
+ * between. Null when the quotation is whole blocks, which are marked as
+ * blocks, or when its text cannot be found in them.
+ */
+export function notePassageRects(
+  blocks: readonly HTMLElement[],
+  run: { start: number; end: number },
+  quote: string,
+  contextBefore: string,
+): DOMRect[] | null {
+  const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const lying = blocks
+    .slice(run.start, run.end + 1)
+    .filter((block) => noteBlockText(block));
+  const segments = quote
+    .split(/\n{2,}/)
+    .map(collapse)
+    .filter(Boolean);
+  if (!lying.length || !segments.length) return null;
+  if (
+    collapse(lying.map(noteBlockText).join(' ')) ===
+    collapse(segments.join(' '))
+  )
+    return null;
+  const rects: DOMRect[] = [];
+  for (const [index, block] of lying.entries()) {
+    const single = lying.length === 1;
+    // One block holds the whole passage; otherwise the first holds its
+    // start, the last its end, and those between are quoted whole.
+    const segment = single
+      ? segments.join(' ')
+      : index === 0
+        ? segments[0]
+        : index === lying.length - 1
+          ? segments[segments.length - 1]
+          : null;
+    const range = block.ownerDocument.createRange();
+    if (segment === null) range.selectNodeContents(block);
+    else {
+      const found = rangeOfText(
+        block,
+        segment,
+        single ? 'any' : index === 0 ? 'end' : 'start',
+        single ? collapse(contextBefore) : '',
+      );
+      if (!found) return null;
+      range.setStart(found.start.node, found.start.offset);
+      range.setEnd(found.end.node, found.end.offset);
+    }
+    rects.push(...range.getClientRects());
+  }
+  return rects.length ? rects : null;
+}
+
+/**
+ * Where a stretch of text lies in a block's text nodes, ignoring differences
+ * of white space: anywhere, at the block's end or at its start. Among equal
+ * stretches the one that follows `before` wins.
+ */
+function rangeOfText(
+  block: HTMLElement,
+  target: string,
+  where: 'any' | 'start' | 'end',
+  before: string,
+) {
+  // The block's text with white space collapsed, and where each character
+  // of it came from.
+  let flat = '';
+  const places: { node: Node; offset: number }[] = [];
+  const walker = block.ownerDocument.createTreeWalker(
+    block,
+    NodeFilter.SHOW_TEXT,
+  );
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? '';
+    for (let offset = 0; offset < text.length; offset += 1) {
+      const space = /\s/.test(text[offset]);
+      if (space && (flat === '' || flat.endsWith(' '))) continue;
+      flat += space ? ' ' : text[offset];
+      places.push({ node, offset });
+    }
+  }
+  const trimmed = flat.trimEnd();
+  let at = -1;
+  if (where === 'start') at = trimmed.startsWith(target) ? 0 : -1;
+  else if (where === 'end')
+    at = trimmed.endsWith(target) ? trimmed.length - target.length : -1;
+  else {
+    const tail = before.slice(-12);
+    for (
+      let next = trimmed.indexOf(target);
+      next >= 0;
+      next = trimmed.indexOf(target, next + 1)
+    ) {
+      if (at < 0) at = next;
+      if (tail && trimmed.slice(0, next).trimEnd().endsWith(tail.trimEnd())) {
+        at = next;
+        break;
+      }
+    }
+  }
+  const first = places[at];
+  const last = places[at + target.length - 1];
+  if (at < 0 || !first || !last) return null;
+  return { start: first, end: { node: last.node, offset: last.offset + 1 } };
 }
 
 /** A screen point moved to the nearest place inside a box. */
