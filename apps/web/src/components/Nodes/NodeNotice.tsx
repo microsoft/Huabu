@@ -66,6 +66,8 @@ export function NodeNotice({
             tone={action.tone ?? 'neutral'}
             iconOnly
             title={action.label}
+            // A press on an action is that action, never a node drag.
+            className="nodrag nopan"
             onClick={action.onClick}
           >
             <action.icon />
@@ -94,6 +96,7 @@ export function NodeNotice({
               size="sm"
               variant="outline"
               tone={action.tone ?? 'neutral'}
+              className="nodrag nopan"
               onClick={action.onClick}
             >
               <action.icon />

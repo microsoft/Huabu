@@ -32,6 +32,7 @@ import {
 const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
   en: 'English',
   'zh-CN': '简体中文',
+  ru: 'Русский',
 };
 
 const LANGUAGE_OPTIONS = supportedLngs.map((lng) => ({

@@ -25,6 +25,7 @@ import {
 } from './build-prompt.js';
 import { renderConversationTitleSection } from './conversation-title.js';
 import { INTERNAL_PROFILE } from './profile.js';
+import { dataUrl, noiseJpeg } from '../../../../test-support/images.js';
 import { renderExternalAgentInputs } from '../../acp/preprocessor.js';
 import { createChatSubmission } from '../../agenetes/handle.js';
 import { buildAgentNodePreview } from '../../node-ref.js';
@@ -438,6 +439,35 @@ describe('renderEnvelopeMessages', () => {
     expect(flat.indexOf('the quick brown fox')).toBeLessThan(
       flat.indexOf('<user_request>'),
     );
+  });
+
+  it('says an attached image was shrunk to fit, and sends the shrunk one', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    const { messages } = await renderEnvelopeMessages(
+      makeEnvelope({
+        text: 'what is in this photo?',
+        attachments: [
+          {
+            type: 'image',
+            source: 'upload',
+            label: 'holiday',
+            url: dataUrl(photo, 'image/jpeg'),
+          },
+        ],
+      }),
+      NO_CANVAS,
+    );
+
+    const content = messages[0].content;
+    const images = Array.isArray(content)
+      ? content.filter((part) => part.type === 'image')
+      : [];
+    expect(images).toHaveLength(1);
+    expect(
+      Buffer.from((images[0] as { data: string }).data, 'base64').length,
+    ).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // The model is told how big the picture was, so it knows detail may be missing.
+    expect(textOf(content)).toContain('scaled_from="2400x1800, ');
   });
 
   it('renders a source-only attachment as a node reference', async () => {

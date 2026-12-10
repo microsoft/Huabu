@@ -33,7 +33,11 @@
 
 import path from 'node:path';
 
-import { resolveImageUrl, MAX_INLINE_IMAGE_BYTES } from './image-inlining.js';
+import {
+  resolveImageUrl,
+  MAX_INLINE_IMAGE_BYTES,
+  scaledFromAttribute,
+} from './image-inlining.js';
 import { escapeXmlAttr, escapeXmlText } from './node-element.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { isRasterizableImageMime } from '../../../../utils/mime.js';
@@ -103,21 +107,9 @@ export async function buildAttachmentParts(
 
     switch (att.type) {
       case 'image': {
-        // Caption the image with its source node ids so the model can
-        // follow up via `inspect_nodes` / `get_canvas_outline` for
-        // surrounding context (parent frame, position, neighbours).
-        // Without this the image part is opaque — the model sees
-        // pixels but does not know which canvas nodes they came from.
-        if (originIds.length > 0) {
-          parts.push({
-            type: 'text',
-            text: `<attachment type="image" name="${escapeXmlAttr(label)}"${originAttr} />`,
-          });
-        }
         // Resolve image URL to base64 for vision
-        if (att.url) {
-          const resolved = await resolveImageUrl(att.url, canvasId).catch(
-            (cause: unknown) => {
+        const resolved = att.url
+          ? await resolveImageUrl(att.url, canvasId).catch((cause: unknown) => {
               const requiredIds = originIds.filter((nodeId) =>
                 missingImageNodeIds.has(nodeId),
               );
@@ -125,8 +117,23 @@ export async function buildAttachmentParts(
                 throw new InkVisualPreparationError(requiredIds, { cause });
               }
               throw cause;
-            },
-          );
+            })
+          : undefined;
+        // Caption the image with its source node ids so the model can
+        // follow up via `inspect_nodes` / `get_canvas_outline` for
+        // surrounding context (parent frame, position, neighbours).
+        // Without this the image part is opaque — the model sees
+        // pixels but does not know which canvas nodes they came from.
+        // An image that was shrunk to fit says what it was, so the model
+        // knows detail may be missing and where the original is.
+        const scaled = resolved ? scaledFromAttribute(resolved) : '';
+        if (originIds.length > 0 || scaled) {
+          parts.push({
+            type: 'text',
+            text: `<attachment type="image" name="${escapeXmlAttr(label)}"${originAttr}${scaled} />`,
+          });
+        }
+        if (resolved) {
           if (resolved.kind === 'inline') {
             parts.push({
               type: 'image',

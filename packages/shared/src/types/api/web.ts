@@ -20,6 +20,15 @@ export const webLookupQuerySchema = z
   .strict();
 export type WebLookupQuery = z.infer<typeof webLookupQuerySchema>;
 
+/**
+ * Querystring of a route that serves a page to the application's frames:
+ * `probe=1` asks for the page probe to be added (`utils/web-page-probe.ts`).
+ */
+export const pageProbeQuerySchema = z.object({
+  probe: z.enum(['1']).optional(),
+});
+export type PageProbeQuery = z.infer<typeof pageProbeQuerySchema>;
+
 export interface WebPreviewResponse {
   url: string;
   /** Display label for the node (mirrors `NodeContent.label` on the server). */

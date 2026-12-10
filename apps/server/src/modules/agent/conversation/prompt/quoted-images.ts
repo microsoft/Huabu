@@ -8,7 +8,7 @@ import {
 } from '@huabu/shared';
 
 import { buildAttachmentParts } from './attachments.js';
-import { resolveImageUrl } from './image-inlining.js';
+import { resolveImageUrl, scaledFromAttribute } from './image-inlining.js';
 import { escapeXmlAttr, escapeXmlText } from './node-element.js';
 
 import type { ContentPart } from './attachments.js';
@@ -90,7 +90,7 @@ export async function quotedImageParts(
       budget -= size;
       parts.push({
         type: 'text',
-        text: `<attachment type="image" name="${escapeXmlAttr(name)}" />`,
+        text: `<attachment type="image" name="${escapeXmlAttr(name)}"${scaledFromAttribute(resolved)} />`,
       });
       parts.push({
         type: 'image',

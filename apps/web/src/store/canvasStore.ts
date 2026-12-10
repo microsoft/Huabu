@@ -125,12 +125,13 @@ import {
 } from '@/utils/spaceHierarchy';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
+import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import { canStartEditing } from './canvasPresence/editLock';
 import { pageIsEditing } from './canvasPresence/localEditing';
 import { useIdentityStore } from './identityStore';
+import { useImportPlaceholderStore } from './importPlaceholderStore';
 import { useWorkspaceStore } from './workspaceStore';
-import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { ApiError } from '../api/_client';
 import { agentApi } from '../api/agent';
 import { cloneArtifactToCanvas, resolveArtifactUrl } from '../api/artifact';
@@ -4330,6 +4331,10 @@ const useCanvasStore = create<RFState>()(
       get()._setStateRaw({
         nodes: stripLegacyNodeLocks(orderedNodes as Node[]),
         edges: applied.edges as Edge[],
+        // The raw setter does not follow the history; an update can have
+        // added an entry above, and the undo buttons read these.
+        canUndo: canvasHistoryManager.canUndo,
+        canRedo: canvasHistoryManager.canRedo,
       });
       adoptVersion(toVersion);
 
@@ -6424,7 +6429,14 @@ const useCanvasStore = create<RFState>()(
     },
 
     selectNodes: (ids, multiSelect = false) => {
-      get().dispatchUiIntent({
+      const state = get();
+      // Upload cards are selected next to the nodes but live outside this
+      // store; replacing the selection replaces theirs too.
+      if (!multiSelect)
+        useImportPlaceholderStore
+          .getState()
+          .setAllSelected(state.canvasId, false);
+      state.dispatchUiIntent({
         type: 'SELECT_NODES',
         nodeIds: ids,
         mode: multiSelect ? 'toggle' : 'replace',

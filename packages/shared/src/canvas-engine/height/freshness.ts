@@ -165,3 +165,21 @@ export function readMeasuredSizeHint(node: Node): MeasuredSizeHint | undefined {
     ? { width, height, measuredFor }
     : undefined;
 }
+
+/**
+ * The box a node should carry as `measured` when none is live: the stored
+ * renderer-reported box, but only if it was measured for exactly this
+ * node's content and authored width (see {@link measuredSizeKey}).
+ *
+ * `data.measuredSize` is the persisted truth; `measured` is derived from it
+ * wherever a node is built without a live box (create, move, paste, restore,
+ * load), through this one function.
+ */
+export function measuredBoxFromHint(
+  node: Node,
+): { width: number; height: number } | undefined {
+  const hint = readMeasuredSizeHint(node);
+  return hint && hint.measuredFor === measuredSizeKey(node)
+    ? { width: hint.width, height: hint.height }
+    : undefined;
+}
