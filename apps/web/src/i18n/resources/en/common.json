@@ -1571,7 +1571,7 @@
     "commentChooseDestination": "Choose an existing conversation",
     "commentSelectionUnavailable": "The text selection is no longer available. Select the passage again.",
     "annotateZoomIn": "Zoom in until the Note shows its text, or the page is live, then annotate it.",
-    "annotateUnavailable": "Nothing to annotate here. Point at an image, at text in a Note, or at a page made in this Space.",
+    "annotateUnavailable": "Nothing to annotate here. Point at an image, at text in a Note, or at a web page that shows its content.",
     "commentDestinationLoading": "Loading conversation…",
     "commentDestinationUnavailable": "This conversation is unavailable. Choose another destination.",
     "commentTemporaryDestination": "Your last comment was added to a temporary chat. Choose a destination for this comment.",
@@ -1687,6 +1687,12 @@
     "commandOperationAligned": "Aligned nodes: {{count}} ({{detail}})",
     "commandOperationDistributed": "Spread nodes apart: {{count}}",
     "commandOperationReordered": "Reordered nodes: {{count}} ({{detail}})",
+    "commandReorderDetail": {
+      "top": "to front",
+      "bottom": "to back",
+      "before": "before another node",
+      "after": "after another node"
+    },
     "commandOperationEdgeStyle": "Updated connection styles: {{count}}",
     "failed": "Failed",
     "match_one": "{{count}} match",

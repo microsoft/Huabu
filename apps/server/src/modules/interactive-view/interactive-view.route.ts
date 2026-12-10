@@ -7,6 +7,8 @@ import {
   interactiveViewBindingParamsSchema,
   interactiveViewInvokeRequestSchema,
   interactiveViewResourceParamsSchema,
+  injectWebPageProbe,
+  pageProbeQuerySchema,
   replaceInteractiveViewDataNodeRequestSchema,
   replaceInteractiveViewStateRequestSchema,
   type ApiResult,
@@ -16,6 +18,7 @@ import {
   type InteractiveViewInvokeResponse,
   type InteractiveViewResource,
   type InteractiveViewRuntimeSnapshot,
+  type PageProbeQuery,
   type ReplaceInteractiveViewDataNodeRequest,
   type ReplaceInteractiveViewDataNodeResponse,
   type ReplaceInteractiveViewStateRequest,
@@ -30,7 +33,7 @@ import { resolveProfileSnapshot } from '../agent/acp/profile-snapshot.js';
 import { agenetes, EXTERNAL_DRIVER_KIND } from '../agent/agenetes/drivers.js';
 import { AgentThreadResolutionError } from '../agent/agent-thread-resolver.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
-import { sendBlob } from '../artifact/send-blob.js';
+import { sandboxStoredDocument, sendBlob } from '../artifact/send-blob.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
 import {
   getRequestIdentity,
@@ -139,11 +142,13 @@ function buildInvokeGuards(
 const interactiveViewRoutes: FastifyPluginAsync = async (app) => {
   app.get<{
     Params: { canvasId: string; nodeId: string };
+    Querystring: PageProbeQuery;
   }>('/:canvasId/:nodeId/renderer', async (request, reply) => {
     const params = interactiveViewResourceParamsSchema.safeParse(
       request.params,
     );
-    if (!params.success) {
+    const query = pageProbeQuerySchema.safeParse(request.query ?? {});
+    if (!params.success || !query.success) {
       return reply.code(400).send({
         message: 'Invalid Interactive View renderer identity',
         code: 'validation_failed',
@@ -174,6 +179,24 @@ const interactiveViewRoutes: FastifyPluginAsync = async (app) => {
           "frame-ancestors 'self'",
         ].join('; '),
       );
+      // The application's frames ask for the page probe, which answers
+      // for a document they cannot read. It is an inline script that talks
+      // only to its parent window, so the renderer's policy admits it and
+      // it gains nothing the renderer lacks.
+      if (query.data.probe === '1') {
+        const renderer = await artifacts.read(resource.rendererArtifact);
+        if (!renderer) {
+          return reply.code(404).send({
+            message: 'Interactive View renderer artifact does not exist',
+            code: 'renderer_not_found',
+          });
+        }
+        sandboxStoredDocument(request, reply);
+        return reply
+          .header('Content-Type', 'text/html; charset=utf-8')
+          .header('X-Content-Type-Options', 'nosniff')
+          .send(injectWebPageProbe(renderer.toString('utf8')));
+      }
       const sent = await sendBlob(
         request,
         reply,

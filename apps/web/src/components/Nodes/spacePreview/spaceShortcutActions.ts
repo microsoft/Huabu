@@ -23,6 +23,29 @@ export type SpaceShortcutTargetStatus =
   | 'missing'
   | 'error';
 
+export function resolveSpaceShortcutStatusFromFlags(
+  trimmedTargetId: string,
+  flags: {
+    exists: boolean;
+    isReady: boolean;
+    isSyncing: boolean;
+    spaceTitlesStatus: ReturnType<
+      typeof useWorkspaceStore.getState
+    >['spaceTitlesStatus'];
+  },
+): SpaceShortcutTargetStatus {
+  if (!trimmedTargetId) return 'missing';
+  if (!flags.isReady || flags.isSyncing) return 'loading';
+  if (flags.exists) return 'ready';
+  if (
+    flags.spaceTitlesStatus === 'idle' ||
+    flags.spaceTitlesStatus === 'loading'
+  ) {
+    return 'loading';
+  }
+  return flags.spaceTitlesStatus === 'error' ? 'error' : 'missing';
+}
+
 export function resolveSpaceShortcutTargetStatus(
   targetCanvasId: string,
   workspace: Pick<
@@ -31,16 +54,12 @@ export function resolveSpaceShortcutTargetStatus(
   > = useWorkspaceStore.getState(),
 ): SpaceShortcutTargetStatus {
   const trimmed = targetCanvasId.trim();
-  if (!trimmed) return 'missing';
-  if (!workspace.isReady || workspace.isSyncing) return 'loading';
-  if (Object.hasOwn(workspace.spaceTitles, trimmed)) return 'ready';
-  if (
-    workspace.spaceTitlesStatus === 'idle' ||
-    workspace.spaceTitlesStatus === 'loading'
-  ) {
-    return 'loading';
-  }
-  return workspace.spaceTitlesStatus === 'error' ? 'error' : 'missing';
+  return resolveSpaceShortcutStatusFromFlags(trimmed, {
+    exists: Boolean(trimmed) && Object.hasOwn(workspace.spaceTitles, trimmed),
+    isReady: workspace.isReady,
+    isSyncing: workspace.isSyncing,
+    spaceTitlesStatus: workspace.spaceTitlesStatus,
+  });
 }
 
 export function getSpacePreviewTargetId(

@@ -8,7 +8,7 @@ import { useWorkspaceStore } from '@/store/workspaceStore';
 import { resolveSpaceTitle } from '@/utils/spaceHierarchy';
 
 import {
-  resolveSpaceShortcutTargetStatus,
+  resolveSpaceShortcutStatusFromFlags,
   type SpaceShortcutTargetStatus,
 } from './spaceShortcutActions';
 
@@ -26,14 +26,18 @@ export function useSpaceShortcutTarget(
   targetCanvasId = '',
 ): SpaceShortcutTarget {
   const { t } = useTranslation();
-  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
-  const title = Object.hasOwn(spaceTitles, targetCanvasId)
-    ? spaceTitles[targetCanvasId]
-    : null;
-  const exists = Object.hasOwn(spaceTitles, targetCanvasId);
+  const trimmedId = targetCanvasId.trim();
+  const title = useWorkspaceStore((state) =>
+    trimmedId && Object.hasOwn(state.spaceTitles, trimmedId)
+      ? state.spaceTitles[trimmedId]
+      : null,
+  );
+  const exists = useWorkspaceStore((state) =>
+    Boolean(trimmedId && Object.hasOwn(state.spaceTitles, trimmedId)),
+  );
   const summary = useWorkspaceStore((state) =>
-    Object.hasOwn(state.spaceSummaries, targetCanvasId)
-      ? state.spaceSummaries[targetCanvasId]
+    trimmedId && Object.hasOwn(state.spaceSummaries, trimmedId)
+      ? state.spaceSummaries[trimmedId]
       : undefined,
   );
   const metadataStatus = useWorkspaceStore((state) => state.spaceTitlesStatus);
@@ -44,10 +48,10 @@ export function useSpaceShortcutTarget(
   const refresh = useWorkspaceStore((state) => state.refreshSpaceTitles);
 
   useEffect(() => {
-    if (targetCanvasId && available && metadataStatus === 'idle') {
+    if (trimmedId && available && metadataStatus === 'idle') {
       void refresh();
     }
-  }, [targetCanvasId, available, metadataStatus, refresh]);
+  }, [trimmedId, available, metadataStatus, refresh]);
 
   const retry = useCallback(() => {
     void refresh();
@@ -57,10 +61,10 @@ export function useSpaceShortcutTarget(
     title: resolveSpaceTitle(title, t('spacePreview.untitledSpace')),
     nodeCount: available && exists ? summary?.nodeCount : undefined,
     updatedAt: available && exists ? summary?.updatedAt : undefined,
-    status: resolveSpaceShortcutTargetStatus(targetCanvasId, {
+    status: resolveSpaceShortcutStatusFromFlags(trimmedId, {
+      exists,
       isReady,
       isSyncing,
-      spaceTitles,
       spaceTitlesStatus: metadataStatus,
     }),
     error,

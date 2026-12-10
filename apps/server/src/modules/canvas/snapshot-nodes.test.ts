@@ -1,11 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { Resvg } from '@resvg/resvg-wasm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   bundledResvgWasmPath,
   clusterToSvg,
+  ensureResvgReady,
   filterSketchStrokes,
   renderInkOcrRaster,
   snapshotNodesToArtifacts,
@@ -599,5 +601,58 @@ describe('filterSketchStrokes', () => {
     const node = threeStrokeSketch();
     filterSketchStrokes(node, new Set(['b']));
     expect(strokeIds(node)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('the renderer after a snapshot', () => {
+  // Its WebAssembly memory, which holds any image embedded in the SVG, is
+  // released only by free(); a render that does not leaks its input for good.
+  beforeEach(() => {
+    storage.readNode.mockReset();
+    storage.readArtifact.mockReset();
+    storage.headArtifact.mockReset();
+    storage.putArtifact.mockReset();
+  });
+
+  it('is freed after a sketch cluster is rendered', async () => {
+    const freed = vi.spyOn(Resvg.prototype, 'free');
+    try {
+      await snapshotNodesToArtifacts(
+        { canvasId: 'test', nodeIds: ['memory-sketch'] },
+        [makeSketch({ id: 'memory-sketch', x: 0, y: 0, w: 120, h: 80 })],
+      );
+      expect(storage.putArtifact).toHaveBeenCalledTimes(1);
+      expect(freed).toHaveBeenCalledTimes(1);
+    } finally {
+      freed.mockRestore();
+    }
+  });
+
+  it('is freed after an image is shrunk', async () => {
+    await ensureResvgReady();
+    const source = new Resvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#336699"/></svg>',
+    );
+    const drawn = source.render();
+    const wide = Buffer.from(drawn.asPng());
+    drawn.free();
+    source.free();
+    storage.readNode.mockResolvedValue({ record: { src: 'wide.png' } });
+    storage.readArtifact.mockImplementation(async (name: string) =>
+      name === 'wide.png' ? wide : null,
+    );
+
+    const freed = vi.spyOn(Resvg.prototype, 'free');
+    try {
+      const out = await snapshotNodesToArtifacts(
+        { canvasId: 'test', nodeIds: ['memory-image'], maxPixels: 256 },
+        [makeImageNode({ id: 'memory-image', x: 0, y: 0, w: 600, h: 400 })],
+      );
+      // The longest edge was cut to the cap, so the resize path really ran.
+      expect(out[0].src).toBe('wide-resized-256.png');
+      expect(freed).toHaveBeenCalledTimes(1);
+    } finally {
+      freed.mockRestore();
+    }
   });
 });

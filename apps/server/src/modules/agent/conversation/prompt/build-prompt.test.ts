@@ -25,6 +25,7 @@ import {
 } from './build-prompt.js';
 import { renderConversationTitleSection } from './conversation-title.js';
 import { INTERNAL_PROFILE } from './profile.js';
+import { dataUrl, noiseJpeg } from '../../../../test-support/images.js';
 import { renderExternalAgentInputs } from '../../acp/preprocessor.js';
 import { createChatSubmission } from '../../agenetes/handle.js';
 import { buildAgentNodePreview } from '../../node-ref.js';
@@ -440,6 +441,35 @@ describe('renderEnvelopeMessages', () => {
     );
   });
 
+  it('says an attached image was shrunk to fit, and sends the shrunk one', async () => {
+    const photo = noiseJpeg(2400, 1800);
+    const { messages } = await renderEnvelopeMessages(
+      makeEnvelope({
+        text: 'what is in this photo?',
+        attachments: [
+          {
+            type: 'image',
+            source: 'upload',
+            label: 'holiday',
+            url: dataUrl(photo, 'image/jpeg'),
+          },
+        ],
+      }),
+      NO_CANVAS,
+    );
+
+    const content = messages[0].content;
+    const images = Array.isArray(content)
+      ? content.filter((part) => part.type === 'image')
+      : [];
+    expect(images).toHaveLength(1);
+    expect(
+      Buffer.from((images[0] as { data: string }).data, 'base64').length,
+    ).toBeLessThanOrEqual(4 * 1024 * 1024);
+    // The model is told how big the picture was, so it knows detail may be missing.
+    expect(textOf(content)).toContain('scaled_from="2400x1800, ');
+  });
+
   it('renders a source-only attachment as a node reference', async () => {
     const { messages } = await renderEnvelopeMessages(
       makeEnvelope({
@@ -462,6 +492,53 @@ describe('renderEnvelopeMessages', () => {
     );
     expect(flat.indexOf('origin="node-adjacent"')).toBeLessThan(
       flat.indexOf('<user_request>'),
+    );
+  });
+
+  it('preserves origin and cross-Space attributes on web and URL-only pdf attachments', async () => {
+    const { messages } = await renderEnvelopeMessages(
+      makeEnvelope({
+        text: 'compare these sources',
+        attachments: [
+          {
+            type: 'web',
+            source: 'selection',
+            label: 'Docs page',
+            url: 'https://example.com/docs',
+            content: 'Extracted reader markdown',
+            originNodeId: 'web-node-1',
+            originCanvasId: 'space-other',
+          },
+          {
+            type: 'web',
+            source: 'selection',
+            label: 'Unextracted link',
+            url: 'https://example.com/raw',
+            originNodeId: 'web-node-2',
+            originCanvasId: 'space-other',
+          },
+          {
+            type: 'pdf',
+            source: 'selection',
+            label: 'Spec PDF',
+            url: 'https://example.com/spec.pdf',
+            originNodeId: 'pdf-node-1',
+            originCanvasId: 'space-other',
+          },
+        ],
+      }),
+      { ...NO_CANVAS, canvasId: 'space-current' },
+    );
+
+    const flat = textOf(messages[0].content);
+    expect(flat).toContain(
+      '<attachment type="web" name="Docs page" origin="web-node-1" space="space-other" url="https://example.com/docs">',
+    );
+    expect(flat).toContain(
+      '<attachment type="web" name="Unextracted link" origin="web-node-2" space="space-other" url="https://example.com/raw" />',
+    );
+    expect(flat).toContain(
+      '<attachment type="pdf" name="Spec PDF" origin="pdf-node-1" space="space-other" url="https://example.com/spec.pdf" />',
     );
   });
 

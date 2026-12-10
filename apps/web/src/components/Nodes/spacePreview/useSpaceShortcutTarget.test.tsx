@@ -211,17 +211,32 @@ describe('useSpaceShortcutTarget', () => {
     expect(listCanvases).toHaveBeenCalledTimes(2);
   });
 
-  it('renders shared title updates without starting another request', async () => {
+  it('renders shared title updates without starting another request or rerendering unrelated targets', async () => {
+    let targetRenders = 0;
+    function CountedTarget({ id }: { id: string }) {
+      targetRenders += 1;
+      targets.set(id, useSpaceShortcutTarget(id));
+      return null;
+    }
+
     useWorkspaceStore.setState({
-      spaceTitles: { target: 'Before' },
+      spaceTitles: { target: 'Before', other: 'Other Space' },
       spaceTitlesStatus: 'ready',
     });
-    await act(async () => root.render(<Target id="target" />));
+    await act(async () => root.render(<CountedTarget id="target" />));
+    const rendersAfterMount = targetRenders;
+
+    act(() =>
+      useWorkspaceStore.getState().setSpaceTitle('other', 'Other Renamed'),
+    );
+    expect(targetRenders).toBe(rendersAfterMount);
+
     act(() => useWorkspaceStore.getState().setSpaceTitle('target', 'Renamed'));
     expect(targets.get('target')).toMatchObject({
       title: 'Renamed',
       status: 'ready',
     });
+    expect(targetRenders).toBe(rendersAfterMount + 1);
     expect(listCanvases).not.toHaveBeenCalled();
   });
 

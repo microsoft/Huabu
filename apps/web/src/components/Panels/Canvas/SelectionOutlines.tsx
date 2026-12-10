@@ -20,6 +20,7 @@ import {
 } from '@/store/nodeCollapseStore';
 
 import { applyNodeGeometryPreviews } from './applyNodeGeometryPreview';
+import { useImportPlaceholderNodes } from './importPlaceholderNodes';
 import { SelectionOutline } from './selectionChrome/SelectionOutline';
 import { useRenderedNodeGeometry } from './useRenderedNodeGeometry';
 import { selectionOutlineRadius } from '../../Nodes/design/nodeSelectionGeometry';
@@ -188,6 +189,7 @@ function SelectionOutlineForNode({
  */
 export const SelectionOutlines = () => {
   const nodes = useCanvasStore((s) => s.nodes);
+  const canvasId = useCanvasStore((s) => s.canvasId);
   const nodeGeometryPreviews = useGesturePreviewStore(
     (state) => state.nodeGeometryPreviews,
   );
@@ -247,9 +249,18 @@ export const SelectionOutlines = () => {
       applyNodeGeometryPreviews(nodes as CanvasNode[], nodeGeometryPreviews),
     [nodeGeometryPreviews, nodes],
   );
+  // Upload cards are React Flow nodes outside the store; they get the same
+  // selected, dragging and hover outline as any node.
+  const cards = useImportPlaceholderNodes(canvasId);
   const outlinedNodes = useMemo(
-    () => selectOutlinedNodes(previewNodes, hoveredNodeId),
-    [previewNodes, hoveredNodeId],
+    () =>
+      selectOutlinedNodes(
+        cards.length
+          ? [...previewNodes, ...(cards as unknown as CanvasNode[])]
+          : previewNodes,
+        hoveredNodeId,
+      ),
+    [previewNodes, cards, hoveredNodeId],
   );
 
   if (outlinedNodes.length === 0 || !domNode) return null;

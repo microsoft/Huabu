@@ -262,6 +262,7 @@ export {
   estimatedSizeKey,
   estimateNodeTextBox,
   estimateTextBoxHeight,
+  measuredBoxFromHint,
   measuredSizeKey,
   quantizeHeight,
   readAutoHeightHint,
