@@ -5,6 +5,7 @@ import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 
 import {
+  WEB_PAGE_PROBE_QUERY,
   interactiveViewDefinitionV1Schema,
   webLookupQuerySchema,
 } from '@huabu/shared';
@@ -368,11 +369,15 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
     // browser can request directly. The artifact route serves the file
     // with its original Content-Type so the iframe gets a real HTML
     // document. Same-origin URLs are always embeddable.
+    // A page the Space stores is framed with the page probe, so the
+    // application can ask it what a rectangle covers. An archive runs no
+    // scripts, so it has none.
+    const snapshot = isMhtmlArtifactKey(src);
     const payload: WebPageResponse = {
-      src: `/api/canvas/${encodeURIComponent(canvasId)}/artifact/${encodeURIComponent(src)}`,
+      src: `/api/canvas/${encodeURIComponent(canvasId)}/artifact/${encodeURIComponent(src)}${snapshot ? '' : `?${WEB_PAGE_PROBE_QUERY}=1`}`,
       kind: 'html',
       embeddable: true,
-      ...(isMhtmlArtifactKey(src) ? { snapshot: true } : {}),
+      ...(snapshot ? { snapshot: true } : {}),
     };
     return reply.send(payload);
   });
