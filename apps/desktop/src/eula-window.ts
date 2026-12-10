@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 
 import { EULA_VERSION } from './eula-consent.js';
+import { WINDOWS_TITLE_BAR_OVERLAY } from './title-bar.js';
 
 import type { DesktopEulaDocument } from '@huabu/shared/desktop-eula' with {
   'resolution-mode': 'import',
@@ -46,14 +47,20 @@ async function openEula(
   const expectedUrl = pathToFileURL(htmlPath).href;
   return new Promise<boolean>((resolve, reject) => {
     const window = new BrowserWindow({
-      width: 820,
-      height: 720,
-      minWidth: 540,
-      minHeight: 420,
+      width: 1000,
+      height: 760,
+      minWidth: 640,
+      minHeight: 480,
       show: false,
       title: 'Huabu End-User License Agreement',
       autoHideMenuBar: true,
       modal: true,
+      ...(process.platform === 'win32'
+        ? {
+            titleBarStyle: 'hidden',
+            titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY,
+          }
+        : {}),
       ...(parent ? { parent } : {}),
       webPreferences: {
         preload: join(__dirname, 'eula-preload.js'),

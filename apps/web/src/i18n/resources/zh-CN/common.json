@@ -369,7 +369,7 @@
     },
     "language": "语言",
     "languageDescription": "选择界面的显示语言。",
-    "eula": "最终用户许可协议",
+    "eula": "最终用户协议",
     "eulaDescription": "查看 Huabu 打包应用的许可条款。",
     "viewEula": "查看协议",
     "webSearch": "网页搜索 (Tavily)",

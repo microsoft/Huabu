@@ -23,3 +23,9 @@
  * anywhere else in the codebase.
  */
 export const TITLE_BAR_HEIGHT = 36;
+
+export const WINDOWS_TITLE_BAR_OVERLAY = {
+  color: '#ffffff',
+  symbolColor: '#191919',
+  height: TITLE_BAR_HEIGHT,
+};

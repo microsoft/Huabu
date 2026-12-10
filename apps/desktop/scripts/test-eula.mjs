@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-/* global window */
+/* global window, getComputedStyle */
 
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -68,11 +68,76 @@ try {
     return page;
   };
   let page = await prompt();
+  const dialog = await page.getByRole('dialog').boundingBox();
+  const viewport = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  assert.ok(Math.abs(dialog.x) < 1, 'The agreement must reach the left edge.');
+  assert.ok(
+    Math.abs(dialog.x + dialog.width - viewport.width) < 1,
+    'The agreement must reach the right edge.',
+  );
+  assert.ok(
+    Math.abs(dialog.y + dialog.height - viewport.height) < 1,
+    'The agreement must reach the bottom edge.',
+  );
+  if (process.platform === 'win32') {
+    const chrome = await page.locator('header').boundingBox();
+    const overlayHeight = await page.evaluate(
+      () => window.navigator.windowControlsOverlay.getTitlebarAreaRect().height,
+    );
+    assert.ok(chrome.height > 0);
+    assert.equal(chrome.height, overlayHeight);
+    assert.ok(Math.abs(dialog.y - chrome.y - chrome.height) < 1);
+    const rail = await page.locator('aside').boundingBox();
+    const railCaption = await page.locator('header > div').boundingBox();
+    assert.equal(railCaption.x, rail.x);
+    assert.equal(railCaption.width, rail.width);
+    assert.equal(railCaption.y + railCaption.height, rail.y);
+    assert.deepEqual(
+      await page.locator('header > div, aside').evaluateAll((elements) =>
+        elements.map((element) => {
+          const style = getComputedStyle(element);
+          return {
+            background: style.backgroundColor,
+            border: style.borderRightColor,
+            borderWidth: style.borderRightWidth,
+          };
+        }),
+      ),
+      Array(2).fill(
+        await page.locator('aside').evaluate((element) => {
+          const style = getComputedStyle(element);
+          return {
+            background: style.backgroundColor,
+            border: style.borderRightColor,
+            borderWidth: style.borderRightWidth,
+          };
+        }),
+      ),
+    );
+    assert.equal(
+      await page
+        .locator('header')
+        .evaluate((element) => getComputedStyle(element).webkitAppRegion),
+      'drag',
+    );
+  } else {
+    assert.ok(Math.abs(dialog.y) < 1, 'The agreement must reach the top edge.');
+  }
   const canonical = await readFile(
     join(desktop, 'packaging', 'EULA.txt'),
     'utf8',
   );
-  assert.equal(await page.locator('pre').textContent(), canonical);
+  const displayedParagraphs = await page
+    .getByRole('region', { name: 'Full license agreement' })
+    .locator('article > *')
+    .allTextContents();
+  assert.deepEqual(
+    displayedParagraphs,
+    canonical.trim().split(/\r?\n\s*\r?\n/),
+  );
   const isolated = await page.evaluate(() => ({
     node: typeof window.require,
     generalBridge: typeof window.electronBridge,
@@ -93,7 +158,7 @@ try {
   );
 
   page = await prompt();
-  await page.getByRole('button', { name: 'I Agree', exact: true }).click();
+  await page.getByRole('button', { name: 'Agree', exact: true }).click();
   assert.equal(
     await electron.evaluate(() => globalThis.eulaTest.result()),
     true,
@@ -118,7 +183,7 @@ try {
     }),
   );
   page = await prompt();
-  await page.getByRole('button', { name: 'I Agree', exact: true }).click();
+  await page.getByRole('button', { name: 'Agree', exact: true }).click();
   assert.equal(
     await electron.evaluate(() => globalThis.eulaTest.result()),
     true,
@@ -127,6 +192,26 @@ try {
   assert.notEqual(renewed, accepted);
 
   page = await prompt(true);
+  const closeGaps = await page
+    .getByRole('button', { name: 'Close', exact: true })
+    .evaluate((button) => {
+      const footer = button.closest('footer');
+      const style = getComputedStyle(footer);
+      const outer = footer.getBoundingClientRect();
+      const inner = button.getBoundingClientRect();
+      return {
+        right: outer.right - parseFloat(style.paddingRight) - inner.right,
+        bottom: outer.bottom - parseFloat(style.paddingBottom) - inner.bottom,
+      };
+    });
+  assert.ok(
+    Math.abs(closeGaps.right) < 1,
+    'Close must align to the right inset.',
+  );
+  assert.ok(
+    Math.abs(closeGaps.bottom) < 1,
+    'Close must align to the bottom inset.',
+  );
   const rejected = await page.evaluate(async () => {
     try {
       await window.huabuEula.respond('agree');

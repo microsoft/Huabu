@@ -85,7 +85,7 @@ import {
   type BasicAuthCredentials,
 } from './server-target.js';
 import { ensureShellPath } from './shell-path.js';
-import { TITLE_BAR_HEIGHT } from './title-bar.js';
+import { WINDOWS_TITLE_BAR_OVERLAY } from './title-bar.js';
 import { registerUpdaterIpc, startAutoUpdateChecks } from './updater.js';
 import { guardSession, sendLaunchToken } from './web-guards.js';
 
@@ -1293,11 +1293,7 @@ function createWindow(url: string): void {
     process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden' as const,
-          titleBarOverlay: {
-            color: '#ffffff',
-            symbolColor: '#191919',
-            height: TITLE_BAR_HEIGHT,
-          },
+          titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY,
         }
       : process.platform === 'darwin'
         ? {

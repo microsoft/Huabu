@@ -160,27 +160,6 @@ export const GeneralSettings: React.FC = () => {
         />
       </SettingRow>
       <TurnNoticeSettings />
-      {eula ? (
-        <SettingRow
-          title={t('settings.eula')}
-          description={t('settings.eulaDescription')}
-        >
-          <Button
-            variant="outline"
-            size="field"
-            onClick={() => {
-              void eula.open().catch((error: unknown) => {
-                console.error('[settings] Could not open EULA:', error);
-                toast(error instanceof Error ? error.message : String(error), {
-                  tone: 'danger',
-                });
-              });
-            }}
-          >
-            {t('settings.viewEula')}
-          </Button>
-        </SettingRow>
-      ) : null}
       {updaterAvailable && (
         <SettingRow
           title={t('update.check')}
@@ -227,6 +206,27 @@ export const GeneralSettings: React.FC = () => {
           ariaLabel={t('settings.inputMode')}
         />
       </SettingRow>
+      {eula ? (
+        <SettingRow
+          title={t('settings.eula')}
+          description={t('settings.eulaDescription')}
+        >
+          <Button
+            variant="outline"
+            size="field"
+            onClick={() => {
+              void eula.open().catch((error: unknown) => {
+                console.error('[settings] Could not open EULA:', error);
+                toast(error instanceof Error ? error.message : String(error), {
+                  tone: 'danger',
+                });
+              });
+            }}
+          >
+            {t('settings.viewEula')}
+          </Button>
+        </SettingRow>
+      ) : null}
     </>
   );
 };

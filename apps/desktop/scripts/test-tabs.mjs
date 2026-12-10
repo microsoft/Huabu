@@ -138,6 +138,31 @@ async function launch(remote = false) {
     'loading desktop Shell',
   );
   await shell.waitForFunction(() => Boolean(window.electronBridge?.tabs));
+  if (process.platform === 'win32') {
+    await shell.getByRole('tab', { name: /首页|Home/ }).waitFor();
+    const chrome = await shell.getByRole('tablist').evaluate((element) => {
+      const strip = element.parentElement;
+      const style = getComputedStyle(strip);
+      return {
+        left: element.getBoundingClientRect().left,
+        border: style.borderBottomWidth,
+        tabRadius: getComputedStyle(
+          element.querySelector('[data-desktop-tab-id="home"]'),
+        ).borderTopRightRadius,
+      };
+    });
+    assert.equal(chrome.left, 0, 'Home must meet the left window edge.');
+    assert.equal(
+      chrome.tabRadius,
+      '12px',
+      'Windows tabs must have rounded tops.',
+    );
+    assert.equal(
+      chrome.border,
+      '0px',
+      'Native captions must not break a strip border.',
+    );
+  }
   await electron
     .evaluate(({ app, BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows())
@@ -351,6 +376,20 @@ try {
       return {
         height: strip.getBoundingClientRect().height,
         controls,
+        tabs: Array.from(strip.querySelectorAll('[role="tab"]')).map((tab) => {
+          const segment = tab.parentElement;
+          return {
+            active: tab.getAttribute('aria-selected') === 'true',
+            radius: getComputedStyle(segment).borderTopRightRadius,
+            corners: Array.from(
+              segment.querySelectorAll(':scope > span[aria-hidden]'),
+            ).map((corner) => ({
+              mask: getComputedStyle(corner).maskImage,
+              bottom: corner.getBoundingClientRect().bottom,
+            })),
+            bottom: segment.getBoundingClientRect().bottom,
+          };
+        }),
         titles: Array.from(strip.querySelectorAll('[role="tab"]'))
           .filter((tab) => !tab.querySelector('svg'))
           .map((tab) => ({
@@ -372,6 +411,16 @@ try {
       36,
       'The title strip must retain its existing height',
     );
+    if (process.platform === 'win32') {
+      for (const tab of chrome.tabs) {
+        assert.equal(tab.radius, tab.active ? '12px' : '0px');
+        assert.equal(tab.corners.length, tab.active ? 2 : 0);
+        for (const corner of tab.corners) {
+          assert.ok(corner.mask.startsWith('radial-gradient('));
+          assert.equal(corner.bottom, tab.bottom);
+        }
+      }
+    }
     assert.ok(
       chrome.controls.length >= 4,
       'The persistent chrome icons must be present',
@@ -403,11 +452,12 @@ try {
       );
     }
     for (const control of chrome.controls) {
-      assert.equal(control.width, 16, `${control.label} must use a 16px icon`);
-      assert.equal(control.height, 16, `${control.label} must use a 16px icon`);
+      const iconSize = 16;
+      assert.equal(control.width, iconSize, `${control.label} icon width`);
+      assert.equal(control.height, iconSize, `${control.label} icon height`);
       assert.ok(
         control.targetWidth >= 28 && control.targetHeight >= 28,
-        `${control.label} must have at least a 28px click target`,
+        `${control.label} must have at least a 28px click target: ${JSON.stringify(control)}`,
       );
     }
     for (const title of chrome.titles) {

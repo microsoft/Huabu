@@ -42,6 +42,7 @@ const NEW_DESKTOP_TAB_ID = 'new-tab';
 const horizontalDrag: Modifier = ({ transform }) => ({ ...transform, y: 0 });
 
 function DesktopTabItem({
+  rounded,
   tab,
   active,
   disabled,
@@ -49,6 +50,7 @@ function DesktopTabItem({
   onClose,
   onKeyDown,
 }: {
+  rounded?: boolean;
   tab: DesktopTab;
   active: boolean;
   disabled: boolean;
@@ -81,8 +83,25 @@ function DesktopTabItem({
         tab.id !== 'home' && 'pr-1',
         active ? 'bg-bg-default' : !disabled && 'hover:bg-hover',
         isDragging && 'opacity-30',
+        rounded && 'relative mt-1 border-transparent',
+        rounded && active && 'z-10 rounded-t-xl',
+        rounded &&
+          !active &&
+          'after:bg-edge-default after:absolute after:top-1/2 after:right-0 after:h-4 after:w-px after:-translate-y-1/2',
       )}
     >
+      {rounded && active ? (
+        <>
+          <span
+            aria-hidden
+            className="bg-bg-default pointer-events-none absolute bottom-0 -left-2 size-2 [mask-image:radial-gradient(circle_at_top_left,transparent_8px,currentColor_8px)]"
+          />
+          <span
+            aria-hidden
+            className="bg-bg-default pointer-events-none absolute -right-2 bottom-0 size-2 [mask-image:radial-gradient(circle_at_top_right,transparent_8px,currentColor_8px)]"
+          />
+        </>
+      ) : null}
       <Button
         ref={setActivatorNodeRef}
         {...(tab.id === 'home' ? {} : attributes)}
@@ -101,7 +120,7 @@ function DesktopTabItem({
         iconOnly={tab.id === 'home'}
         aria-disabled={disabled}
         className={cn(
-          'h-full touch-none rounded-none enabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
+          'touch-none self-stretch rounded-none enabled:hover:bg-transparent aria-disabled:cursor-not-allowed aria-disabled:opacity-50',
           tab.id === 'home'
             ? 'w-10'
             : 'max-w-48 gap-1.5 px-3 text-[13px] leading-5 font-normal',
@@ -352,11 +371,19 @@ export default function DesktopTabShell() {
       }}
     >
       <div
-        className="bg-surface border-edge-default text-fg-default flex items-center border-b pr-2"
+        className={cn(
+          'bg-surface text-fg-default flex items-center pr-2',
+          bridge.platform !== 'win32' && 'border-edge-default border-b',
+        )}
         style={
           {
             height: bridge.titleBarHeight,
-            paddingLeft: bridge.platform === 'darwin' && !fullScreen ? 76 : 8,
+            paddingLeft:
+              bridge.platform === 'darwin' && !fullScreen
+                ? 76
+                : bridge.platform === 'win32'
+                  ? 0
+                  : 8,
             paddingRight: bridge.platform === 'win32' ? 138 : 8,
             WebkitAppRegion: 'drag',
           } as CSSProperties
@@ -366,7 +393,11 @@ export default function DesktopTabShell() {
           ref={tabList}
           role="tablist"
           aria-label={t('desktopTabs.label')}
-          className="flex h-full min-w-0 items-stretch overflow-x-auto"
+          data-no-scrollbar={bridge.platform === 'win32' ? '' : undefined}
+          className={cn(
+            'flex h-full min-w-0 items-stretch overflow-x-auto',
+            bridge.platform === 'win32' && 'pr-2',
+          )}
           style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
         >
           <SortableContext
@@ -378,6 +409,7 @@ export default function DesktopTabShell() {
             {orderedTabs.map((tab, index) => (
               <DesktopTabItem
                 key={tab.id}
+                rounded={bridge.platform === 'win32'}
                 tab={tab}
                 active={tab.id === snapshot?.activeId}
                 disabled={!!snapshot?.busy || !!pendingMove}
@@ -484,7 +516,10 @@ export default function DesktopTabShell() {
           {draggedTab && (
             <div
               data-testid="desktop-tab-drag-overlay"
-              className="bg-bg-default text-fg-default border-edge-default flex h-full items-center border-r pr-1 text-[13px] leading-5 font-normal shadow-md"
+              className={cn(
+                'bg-bg-default text-fg-default border-edge-default flex h-full items-center border-r pr-1 text-[13px] leading-5 font-normal shadow-md',
+                bridge.platform === 'win32' && 'rounded-t-xl',
+              )}
             >
               <span className="min-w-0 flex-1 truncate px-3">
                 {draggedTab.id === NEW_DESKTOP_TAB_ID
