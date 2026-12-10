@@ -4096,8 +4096,17 @@ const useCanvasStore = create<RFState>()(
         // renderer measured; the server lays out from the reported boxes.
         setNodes: (nodes) => set({ nodes }),
         forgetNodeContent: nodeContentQueue.forgetNode,
-        validatePreviewNodes: (liveNodeIds) =>
-          usePreviewWorkspaceStore.getState().validate(liveNodeIds),
+        validatePreviewNodes: (liveNodeIds) => {
+          const preview = usePreviewWorkspaceStore.getState();
+          // This page deleted these nodes itself, so an Agent node's tab
+          // closes with it. A deletion arriving from elsewhere keeps the
+          // transcript open instead (see `validate`).
+          preview.closeRemovedNodeTabs(
+            state.canvasId,
+            pendingEffects.deletedNodeIds,
+          );
+          preview.validate(liveNodeIds);
+        },
       });
       return { refused: false };
     },

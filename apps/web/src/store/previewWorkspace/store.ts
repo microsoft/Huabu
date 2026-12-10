@@ -26,7 +26,7 @@ import { usePreviewSearchStore } from '../previewSearchStore';
 import { findObservedConversation } from '../remoteConversationOwner';
 import {
   activateTab,
-  closeMovedNodeTabs,
+  closeNodeTabs,
   closeTab,
   closeTabs,
   closeEmptyGroup,
@@ -245,13 +245,14 @@ export type PreviewWorkspaceState = {
     nodeIds: Iterable<string>,
   ) => () => void;
   /**
-   * Closes source-Space node and conversation tabs belonging to nodes moved to
-   * another Space, updating either the active in-memory workspace or the
-   * persisted record when the user switched Spaces while the move finished.
+   * Closes the node and conversation tabs of nodes this page removed from a
+   * Space, by deleting them or by moving them to another Space. Updates the
+   * in-memory workspace, or the persisted record when the user switched
+   * Spaces before the removal finished.
    */
-  closeMovedSourceNodes: (
+  closeRemovedNodeTabs: (
     canvasId: string,
-    movedNodeIds: Iterable<string>,
+    nodeIds: Iterable<string>,
     beforeTabRemoved?: BeforePreviewTabRemoved,
   ) => void;
 };
@@ -444,13 +445,13 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
     markPendingNodeMove: (canvasId, nodeIds) =>
       trackPendingMovedNodes(canvasId, nodeIds),
 
-    closeMovedSourceNodes: (canvasId, movedNodeIds, beforeTabRemoved) => {
-      const movedSet = new Set(Array.from(movedNodeIds).filter(Boolean));
-      if (!canvasId || movedSet.size === 0) return;
+    closeRemovedNodeTabs: (canvasId, nodeIds, beforeTabRemoved) => {
+      const removedSet = new Set(Array.from(nodeIds).filter(Boolean));
+      if (!canvasId || removedSet.size === 0) return;
 
       const state = get();
       if (state.canvasId === canvasId) {
-        const next = closeMovedNodeTabs(state.workspace, canvasId, movedSet);
+        const next = closeNodeTabs(state.workspace, canvasId, removedSet);
         if (next === state.workspace) return;
         set(commitWorkspace(state, next, beforeTabRemoved));
         collapseIfWorkspaceEmptied(
@@ -464,7 +465,7 @@ export const usePreviewWorkspaceStore = create<PreviewWorkspaceState>(
 
       const persisted = readWorkspace(canvasId);
       if (!persisted) return;
-      const next = closeMovedNodeTabs(persisted, canvasId, movedSet);
+      const next = closeNodeTabs(persisted, canvasId, removedSet);
       if (next === persisted) return;
       const nextCollapsed =
         Object.keys(next.tabs).length === 0
