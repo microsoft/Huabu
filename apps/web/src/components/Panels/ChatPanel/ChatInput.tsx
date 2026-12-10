@@ -580,11 +580,16 @@ export const ChatInput = ({
         </div>
 
         {/* Agent and context usage sit below the input box. */}
-        <div className="mt-1 flex items-center justify-between gap-3 px-[7px]">
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden">
+        {/* The row lines up with the input box's outer edges: each control's
+            own horizontal padding hangs outside so the avatar and the usage
+            label, not their hover surfaces, meet the box's left and right. */}
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <div className="-ml-1.5 flex min-w-0 flex-1 items-center overflow-hidden">
             {agentSelectorSlot}
           </div>
-          <span className="inline-flex shrink-0 items-center">
+          <span
+            className={`inline-flex shrink-0 items-center ${sessionUsage ? '-mr-2.5' : ''}`}
+          >
             {sessionUsage ? (
               <SessionUsage
                 key={JSON.stringify([canvasId, threadId])}
