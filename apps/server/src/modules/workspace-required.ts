@@ -26,6 +26,8 @@ export function registerWorkspaceRequiredGuard(app: FastifyInstance): void {
       !isWorkspaceConfigured() &&
       url.startsWith('/api') &&
       !publicSkillBootstrap &&
+      // Device enrollment and renewal use installation-level identity stores.
+      !request.routeOptions.url?.startsWith('/api/agentlet/') &&
       !url.startsWith('/api/workspace') &&
       !url.startsWith('/api/deployment') &&
       // Signing in and out must work before a Workspace exists: a Bubble

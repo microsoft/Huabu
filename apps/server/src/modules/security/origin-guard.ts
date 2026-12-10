@@ -22,22 +22,15 @@
  *      We reuse {@link resolveAllowedHostnames} so the canonical public
  *      origin and optional additional aliases drive Host guard, CORS, and
  *      this check.
- *   3. **Loopback peer fallback** — non-browser callers (curl, native
- *      apps, CI scripts) routinely emit neither header. For a local
- *      developer tool we allow them *only* when the TCP peer is a
- *      loopback address. We deliberately read
- *      `request.socket.remoteAddress` (the real TCP peer) instead of
- *      `request.ip`, because `request.ip` becomes attacker-controllable
- *      via `X-Forwarded-For` if Fastify's `trustProxy` is ever
- *      enabled. Non-loopback callers without any origin signal are
- *      rejected; they should pin themselves to the deployment by
- *      adding the proper `Origin` header.
+ *   3. Without browser signals, accept the direct loopback TCP peer or
+ *      an explicit Bearer header without cookies. RFS and Service SDK
+ *      clients use this form; the route still authenticates the token.
  */
 
 import { resolveAllowedHostnames } from './host-guard.js';
 import { isLoopbackRequest } from './peer.js';
 
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -60,15 +53,13 @@ function extractHostname(origin: string): string | null {
   if (origin === 'null') return null;
   try {
     const url = new URL(origin);
-    // URL.hostname returns IPv6 literals without brackets; the allowlist
-    // stores them with brackets to match the Host-header canonical form.
-    return url.hostname.includes(':') ? `[${url.hostname}]` : url.hostname;
+    return url.hostname;
   } catch {
     return null;
   }
 }
 
-export const originGuardPlugin: FastifyPluginAsync = async (app) => {
+export function registerOriginGuard(app: FastifyInstance): void {
   const allowed = resolveAllowedHostnames();
   app.addHook('onRequest', async (request, reply) => {
     if (SAFE_METHODS.has(request.method)) return;
@@ -102,19 +93,24 @@ export const originGuardPlugin: FastifyPluginAsync = async (app) => {
       });
     }
 
-    // ─ Layer 3: Non-browser caller — must be loopback. ──────────────
-    if (isLoopbackRequest(request)) return;
+    // ─ Layer 3: Caller without browser signals. ──────────────
+    if (
+      isLoopbackRequest(request) ||
+      (request.headers.cookie === undefined &&
+        /^Bearer +\S+$/i.test(request.headers.authorization ?? ''))
+    )
+      return;
 
     return reply.status(403).send({
       message:
         'Write rejected: no Sec-Fetch-Site or Origin header and request did not originate from loopback.',
       code: 'NO_ORIGIN_NON_LOCAL',
       details: {
-        hint: 'Browser callers must send Origin; non-browser callers must connect via 127.0.0.1 or [::1].',
+        hint: 'Send an allowed Origin, use a cookie-free Bearer credential, or connect over loopback.',
       },
     });
   });
   app.log.info(
-    '[security] Cross-origin write guard active (Sec-Fetch-Site → Origin → loopback fallback)',
+    '[security] Cross-origin write guard active (Sec-Fetch-Site → Origin → loopback or cookie-free Bearer)',
   );
-};
+}

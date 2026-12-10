@@ -16,16 +16,32 @@
  * `HUABU_ALLOWED_HOSTS`.
  */
 
+import { isIPv6 } from 'node:net';
+import { domainToASCII } from 'node:url';
+
 import {
   InvalidPublicOriginError,
   resolveConfiguredPublicOrigin,
 } from './public-origin.js';
 import { getDeploymentEnvironment } from '../../security/deployment-settings.js';
 
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 
 /** Hostnames always accepted, even when `HUABU_ALLOWED_HOSTS` is empty. */
 const BUILTIN_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'] as const;
+
+/** Match URL.hostname's bracketed, compressed IPv6 form on both sides of
+ * the allowlist. Configuration accepts bare addresses as well as brackets. */
+function normalizeHostname(hostname: string): string {
+  const address = hostname.replace(/^\[(.*)\]$/, '$1');
+  if (isIPv6(address)) {
+    // The URL host parser returns an empty string for a scoped address,
+    // which therefore keeps the existing lowercase comparison.
+    const canonical = domainToASCII(`[${address}]`);
+    if (canonical) return canonical;
+  }
+  return hostname.toLowerCase();
+}
 
 /**
  * Extract the hostname portion of an HTTP `Host` header.
@@ -36,13 +52,12 @@ const BUILTIN_HOSTNAMES = ['localhost', '127.0.0.1', '[::1]'] as const;
  */
 function extractHostname(host: string | undefined): string | null {
   if (!host) return null;
-  const lower = host.toLowerCase();
-  if (lower.startsWith('[')) {
-    const end = lower.indexOf(']');
-    return end === -1 ? null : lower.slice(0, end + 1);
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    return end === -1 ? null : normalizeHostname(host.slice(0, end + 1));
   }
-  const colon = lower.indexOf(':');
-  return colon === -1 ? lower : lower.slice(0, colon);
+  const colon = host.indexOf(':');
+  return (colon === -1 ? host : host.slice(0, colon)).toLowerCase();
 }
 
 /**
@@ -55,7 +70,7 @@ export function resolveAllowedHostnames(
 ): Set<string> {
   const extra = (env.HUABU_ALLOWED_HOSTS ?? '')
     .split(',')
-    .map((s) => s.trim().toLowerCase())
+    .map((s) => normalizeHostname(s.trim()))
     .filter(Boolean);
   let publicOrigin: string | undefined;
   try {
@@ -77,7 +92,7 @@ export function resolveAllowedHostnames(
   ]);
 }
 
-export const hostGuardPlugin: FastifyPluginAsync = async (app) => {
+export function registerHostGuard(app: FastifyInstance): void {
   const allowed = resolveAllowedHostnames();
   app.addHook('onRequest', async (request, reply) => {
     // CORS preflight must always pass — the actual request is checked.
@@ -97,4 +112,4 @@ export const hostGuardPlugin: FastifyPluginAsync = async (app) => {
   app.log.info(
     `[security] Host allowlist active: [${[...allowed].join(', ')}]`,
   );
-};
+}
