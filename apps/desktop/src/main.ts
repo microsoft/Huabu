@@ -335,6 +335,9 @@ function markKeychainNoticeShown(): void {
   }
 }
 
+/** Whether this run has already read or written through the Keychain. */
+let keychainUsedThisRun = false;
+
 let keychainNoticeInFlight: Promise<void> | null = null;
 
 /**
@@ -770,6 +773,7 @@ async function startServer(port: number): Promise<void> {
   // before the Server exists, so nothing is waiting on the user.
   if (secureSecretStore?.hasEntries()) await showKeychainNotice('read');
   const secretSnapshot = secureSecretStore?.snapshot() ?? {};
+  if (secureSecretStore?.hasEntries()) keychainUsedThisRun = true;
 
   if (!existsSync(serverEntry)) {
     await dialog.showErrorBox(
@@ -816,12 +820,15 @@ async function startServer(port: number): Promise<void> {
     const { key, requestId, value } = request;
     void (async () => {
       try {
-        if (keychainNoticePending()) {
-          // The Server gives a write 10 seconds; tell it a person is reading.
+        if (process.platform === 'darwin' && !keychainUsedThisRun) {
+          // The first use this run can wait on the Keychain's password prompt,
+          // with or without our explanation before it, and the Server gives a
+          // write 10 seconds: tell it a person is answering.
           child.postMessage({ type: 'secret:pending', requestId });
           await showKeychainNotice('write');
         }
         secureSecretStore?.set(key, value as string | null);
+        keychainUsedThisRun = true;
         child.postMessage({ type: 'secret:result', requestId, ok: true });
       } catch (err) {
         child.postMessage({
