@@ -21,7 +21,10 @@ import {
 import { Button } from '@/components/Common/Button';
 import { PdfPreviewCore } from '@/components/Nodes/pdf/PdfPreviewCore';
 import { PDFZoomControls } from '@/components/Nodes/pdf/PDFZoomControls';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import {
+  usePreviewCanvasId,
+  usePreviewCanWrite,
+} from '@/components/Nodes/PreviewSpaceContext';
 import { deviceFileName } from '@/utils/deviceFile';
 import {
   downloadDeviceFile,
@@ -58,8 +61,8 @@ export function DevicePdfPreview({
   const { t } = useTranslation();
   const { agentletId, path } = reference;
   const fileIdentity = `${agentletId}\0${path}`;
-  const canvasId = useCanvasStore((state) => state.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const canvasId = usePreviewCanvasId();
+  const canWrite = usePreviewCanWrite();
 
   const [refreshState, setRefreshState] = useState<{
     identity: string;

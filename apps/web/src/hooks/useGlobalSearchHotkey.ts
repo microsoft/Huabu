@@ -138,7 +138,9 @@ function canRouteToNodeScope(resolved: ResolvedNodeScope | null): boolean {
 }
 
 function focusCanvasSearchInput(canvasId: string): void {
-  ensureCanvasSearchScope(canvasId);
+  if (canvasId && !usePanelStore.getState().isStudio) {
+    ensureCanvasSearchScope(canvasId);
+  }
   usePanelStore.getState().requestFocusCanvasSearch();
 }
 
@@ -184,7 +186,8 @@ export function useGlobalSearchHotkey(): void {
       if (!matchesShortcut(e, 'search.open')) return;
 
       const canvasId = useCanvasStore.getState().canvasId;
-      if (!canvasId) return;
+      const isStudio = usePanelStore.getState().isStudio;
+      if (!canvasId && !isStudio) return;
 
       const active = document.activeElement;
       if (

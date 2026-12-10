@@ -5,7 +5,6 @@ import { Download } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
-import useCanvasStore from '@/store/canvasStore';
 import {
   canDownloadMediaSource,
   triggerMediaDownload,
@@ -15,12 +14,13 @@ import { VideoPlayer } from './VideoPlayer';
 import { getMissingFileKind } from '../MissingFileBanner';
 import { PreviewHeaderButton } from '../PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '../PreviewHeaderSlot';
+import { usePreviewCanvasId } from '../PreviewSpaceContext';
 
 import type { PreviewComponentProps } from '../note/NotePreview';
 
 export const VideoPreview = ({ data }: PreviewComponentProps) => {
   const { t } = useTranslation();
-  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = usePreviewCanvasId();
   const { el: headerSlotEl } = usePreviewHeaderSlot();
   const src = typeof data.src === 'string' ? data.src : '';
   const rawLabel = typeof data.label === 'string' ? data.label : undefined;

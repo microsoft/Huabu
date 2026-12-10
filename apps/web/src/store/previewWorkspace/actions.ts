@@ -13,14 +13,19 @@ import {
   loadDefaultAgentBinding,
   toastConversationStartError,
 } from '../acpProfilesStore';
-import { selectCanWriteCanvas } from '../canvasStore';
 import useCanvasStore from '../canvasStore';
 import { rememberPreviewedAgent } from '../commentDestinationMemory';
 import { createConversation } from '../conversationPreparation';
 import { usePanelStore } from '../panelStore';
 import { usePreviewSearchStore } from '../previewSearchStore';
+import {
+  addSpaceNode,
+  ensureSpaceLoaded,
+  executeSpaceCommands,
+  getSpaceSnapshot,
+} from '../spaceDocumentStore';
 import { useWorkspaceStore } from '../workspaceStore';
-import { findTabByTarget, groupOfTab, normalizePreviewTarget } from './model';
+import { groupOfTab, normalizePreviewTarget } from './model';
 import { previewTargetKey } from './scrollMemory';
 import { selectActiveTab, usePreviewWorkspaceStore } from './store';
 
@@ -31,14 +36,12 @@ export function addFileReferenceNode(
   reference: FileReference,
   label: string,
 ): string {
-  const canvas = useCanvasStore.getState();
+  const space = getSpaceSnapshot(canvasId);
   if (!isFileReference(reference)) throw new Error(t('files.invalidReference'));
-  if (canvas.canvasId !== canvasId || canvas.isLoading)
-    throw new Error(t('files.spaceChanged'));
-  if (!selectCanWriteCanvas(canvas))
-    throw new Error(t('files.creationReadOnly'));
+  if (!canvasId || space.isLoading) throw new Error(t('files.spaceChanged'));
+  if (!space.canWrite) throw new Error(t('files.creationReadOnly'));
   const id = createId('node');
-  canvas.addNode({
+  addSpaceNode(canvasId, {
     id,
     nodeType: 'fileReference',
     data: {
@@ -48,10 +51,7 @@ export function addFileReferenceNode(
     },
     size: { width: 400, height: 180 },
   });
-  if (
-    useCanvasStore.getState().canvasId !== canvasId ||
-    !useCanvasStore.getState().nodes.some((node) => node.id === id)
-  )
+  if (!getSpaceSnapshot(canvasId).nodes.some((node) => node.id === id))
     throw new Error(t('files.creationFailed'));
   return id;
 }
@@ -61,11 +61,10 @@ export function openFileReference(
   reference: FileReference,
   label: string,
 ): string {
-  const canvas = useCanvasStore.getState();
+  const space = getSpaceSnapshot(canvasId);
   if (!isFileReference(reference)) throw new Error(t('files.invalidReference'));
-  if (canvas.canvasId !== canvasId || canvas.isLoading)
-    throw new Error(t('files.spaceChanged'));
-  const matches = canvas.nodes.filter(
+  if (!canvasId || space.isLoading) throw new Error(t('files.spaceChanged'));
+  const matches = space.nodes.filter(
     (node) =>
       node.type === 'fileReference' &&
       isFileReference(node.data.fileReference) &&
@@ -97,6 +96,7 @@ export function openFileReference(
       .transferTarget(previewTargetKey(fileTarget), nodeId);
   }
   const tabId = openPreviewNode(nodeId, {
+    canvasId,
     transient: false,
     focusEditor: false,
   });
@@ -124,13 +124,12 @@ export async function openConversationThread(
   threadId: string,
 ): Promise<string> {
   const preview = usePreviewWorkspaceStore.getState();
-  const canvas = useCanvasStore.getState();
-  const node =
-    canvas.canvasId === canvasId
-      ? canvas.nodes.find(
-          (item) => item.type === 'question' && item.data.threadId === threadId,
-        )
-      : undefined;
+  const space = getSpaceSnapshot(canvasId);
+  const node = !space.isLoading
+    ? space.nodes.find(
+        (item) => item.type === 'question' && item.data.threadId === threadId,
+      )
+    : undefined;
   const existing = findConversationTab(canvasId, threadId, node?.id);
   if (existing) {
     usePanelStore.getState().requestOpenRightPanel();
@@ -138,10 +137,14 @@ export async function openConversationThread(
     return existing.id;
   }
   if (node) return openSpaceConversation(canvasId, node.id, threadId);
-  if (canvas.canvasId !== canvasId || canvas.isLoading) {
+  if (space.isLoading) {
     try {
       const owner = await getAgentConversationOwner(canvasId, threadId);
-      if (usePreviewWorkspaceStore.getState().canvasId !== preview.canvasId)
+      const current = usePreviewWorkspaceStore.getState();
+      if (
+        current.mode !== preview.mode ||
+        (current.mode === 'canvas' && current.canvasId !== preview.canvasId)
+      )
         throw new Error(
           'The active Space changed while opening the conversation',
         );
@@ -156,7 +159,11 @@ export async function openConversationThread(
         throw error;
     }
   }
-  if (usePreviewWorkspaceStore.getState().canvasId !== preview.canvasId)
+  const current = usePreviewWorkspaceStore.getState();
+  if (
+    current.mode !== preview.mode ||
+    (current.mode === 'canvas' && current.canvasId !== preview.canvasId)
+  )
     throw new Error('The active Space changed while opening the conversation');
   usePanelStore.getState().requestOpenRightPanel();
   return usePreviewWorkspaceStore
@@ -192,6 +199,7 @@ export function openSpaceConversation(
 export function openPreviewNode(
   nodeId: string,
   options?: {
+    canvasId?: string;
     transient?: boolean;
     focusEditor?: boolean;
     markReadIntent?: boolean;
@@ -207,12 +215,17 @@ export function openPreviewNode(
     preserveFocus?: boolean;
   },
 ): string {
-  const canvas = useCanvasStore.getState();
+  const targetCanvasId =
+    options?.canvasId || useCanvasStore.getState().canvasId;
+  if (!targetCanvasId) return '';
+  if (targetCanvasId !== useCanvasStore.getState().canvasId) {
+    void ensureSpaceLoaded(targetCanvasId);
+  }
   usePanelStore.getState().requestOpenRightPanel();
   const tabId = usePreviewWorkspaceStore.getState().openPreviewTarget(
     {
       kind: 'node',
-      canvasId: canvas.canvasId,
+      canvasId: targetCanvasId,
       nodeId,
     },
     {
@@ -222,9 +235,15 @@ export function openPreviewNode(
       groupId: options?.groupId,
     },
   );
-  const openedNode = canvas.nodes.find((node) => node.id === nodeId);
+  const openedNode = getSpaceSnapshot(targetCanvasId).nodes.find(
+    (node) => node.id === nodeId,
+  );
   if (tabId && options?.userInitiated) {
-    rememberPreviewedAgent({ kind: 'node', canvasId: canvas.canvasId, nodeId });
+    rememberPreviewedAgent({
+      kind: 'node',
+      canvasId: targetCanvasId,
+      nodeId,
+    });
   }
   if (tabId && options?.focusEditor === false) {
     usePreviewSearchStore.getState().setPreferredSurface('canvas');
@@ -254,24 +273,23 @@ export function openPreviewNode(
 }
 
 /** Keep the PDF visible while reusing its owned notes view. */
-export function openPdfNotes(pdfId: string): string {
-  const canvas = useCanvasStore.getState();
-  const pdf = canvas.nodes.find(
+export function openPdfNotes(pdfId: string, targetCanvasId?: string): string {
+  const resolvedCanvasId = targetCanvasId || useCanvasStore.getState().canvasId;
+  const space = getSpaceSnapshot(resolvedCanvasId);
+  const pdf = space.nodes.find(
     (node) => node.id === pdfId && node.type === 'pdf',
   );
   if (!pdf) throw new Error('PDF not found');
   let noteId =
     typeof pdf.data.noteNodeId === 'string' ? pdf.data.noteNodeId : undefined;
   if (!noteId) {
-    if (!selectCanWriteCanvas(canvas))
-      throw new Error(t('node.pdfNotesReadOnly'));
-    canvas.executeCommands(
-      [{ type: 'INITIALIZE_PDF_NOTE', nodeId: pdfId as CanvasNodeId }],
-      'ui',
+    if (!space.canWrite) throw new Error(t('node.pdfNotesReadOnly'));
+    executeSpaceCommands(resolvedCanvasId, [
+      { type: 'INITIALIZE_PDF_NOTE', nodeId: pdfId as CanvasNodeId },
+    ]);
+    const updatedPdf = getSpaceSnapshot(resolvedCanvasId).nodes.find(
+      (node) => node.id === pdfId,
     );
-    const updatedPdf = useCanvasStore
-      .getState()
-      .nodes.find((node) => node.id === pdfId);
     noteId =
       typeof updatedPdf?.data.noteNodeId === 'string'
         ? updatedPdf.data.noteNodeId
@@ -279,28 +297,40 @@ export function openPdfNotes(pdfId: string): string {
   }
   if (
     !noteId ||
-    !useCanvasStore
-      .getState()
-      .nodes.some((node) => node.id === noteId && node.type === 'note')
+    !getSpaceSnapshot(resolvedCanvasId).nodes.some(
+      (node) => node.id === noteId && node.type === 'note',
+    )
   )
     throw new Error('PDF note is unavailable');
   const sourceTab = openPreviewNode(pdfId, {
+    canvasId: resolvedCanvasId,
     transient: false,
     focusEditor: false,
   });
   const preview = usePreviewWorkspaceStore.getState();
   const groupId = groupOfTab(preview.workspace, sourceTab)?.id;
   return openPreviewNode(noteId, {
+    canvasId: resolvedCanvasId,
     transient: false,
     openToSide: true,
     groupId,
   });
 }
 
+function resolveDefaultOwnerCanvasId(
+  preview = usePreviewWorkspaceStore.getState(),
+): string {
+  return (
+    selectActiveTab(preview)?.target.canvasId ||
+    preview.canvasId ||
+    useCanvasStore.getState().canvasId
+  );
+}
+
 /** Opens the most recently used Chat, creating one when none exists. */
-export async function openChat(): Promise<string> {
+export async function openChat(targetCanvasId?: string): Promise<string> {
   const preview = usePreviewWorkspaceStore.getState();
-  const canvasId = preview.canvasId || useCanvasStore.getState().canvasId;
+  const canvasId = targetCanvasId || resolveDefaultOwnerCanvasId(preview);
   if (!canvasId) return '';
 
   const recentChat = Object.values(preview.workspace.tabs)
@@ -308,7 +338,8 @@ export async function openChat(): Promise<string> {
       (tab) => tab.target.kind === 'chat' && tab.target.canvasId === canvasId,
     )
     .sort((a, b) => b.lastActiveSeq - a.lastActiveSeq)[0];
-  if (recentChat?.target.kind !== 'chat') return openNewChat();
+  if (recentChat?.target.kind !== 'chat')
+    return openNewChat(undefined, canvasId);
   const threadId = recentChat.target.threadId;
 
   usePanelStore.getState().requestOpenRightPanel();
@@ -318,22 +349,27 @@ export async function openChat(): Promise<string> {
 }
 
 /** Creates a Chat only after defaults load, without stealing a changed UI. */
-export async function openNewChat(groupId?: string): Promise<string> {
+export async function openNewChat(
+  groupId?: string,
+  targetCanvasId?: string,
+): Promise<string> {
   const initial = usePreviewWorkspaceStore.getState();
-  const canvasId = initial.canvasId || useCanvasStore.getState().canvasId;
+  const canvasId = targetCanvasId || resolveDefaultOwnerCanvasId(initial);
   if (!canvasId) return '';
   // Space ids are scoped to a Workspace, so the same id after a Workspace
   // switch names a different Space.
   const workspaceId = useWorkspaceStore.getState().workspaceId;
   const inInitialSpace = () =>
     useWorkspaceStore.getState().workspaceId === workspaceId &&
-    useCanvasStore.getState().canvasId === canvasId;
+    (usePanelStore.getState().isStudio ||
+      useCanvasStore.getState().canvasId === canvasId);
   try {
     return await pageLifecycle.run('updating', async () => {
       const binding = await loadDefaultAgentBinding();
       const preview = usePreviewWorkspaceStore.getState();
       if (
         !inInitialSpace() ||
+        preview.mode !== initial.mode ||
         preview.canvasId !== initial.canvasId ||
         preview.workspace !== initial.workspace
       ) {
@@ -356,7 +392,7 @@ export async function openNewChat(groupId?: string): Promise<string> {
     // A missing Agent offers setup. The toast outlives this call, so its retry
     // opens the requested Chat only while the same Space is still open.
     toastConversationStartError(error, () => {
-      if (inInitialSpace()) void openNewChat(groupId);
+      if (inInitialSpace()) void openNewChat(groupId, canvasId);
     });
     return '';
   }
@@ -367,30 +403,32 @@ export function openPreviewUrl(
   href: string,
   sourceNodeId?: string,
   sourceThreadId?: string,
+  sourceCanvasId?: string,
 ): string {
   const preview = usePreviewWorkspaceStore.getState();
-  const canvasId = preview.canvasId;
+  const source = sourceNodeId
+    ? Object.values(preview.workspace.tabs).find(
+        (tab) =>
+          tab.target.kind === 'node' &&
+          tab.target.nodeId === sourceNodeId &&
+          (!sourceCanvasId || tab.target.canvasId === sourceCanvasId),
+      )
+    : sourceThreadId
+      ? Object.values(preview.workspace.tabs).find(
+          (tab) =>
+            (tab.target.kind === 'chat' ||
+              tab.target.kind === 'conversation') &&
+            tab.target.threadId === sourceThreadId &&
+            (!sourceCanvasId || tab.target.canvasId === sourceCanvasId),
+        )
+      : undefined;
+  const canvasId =
+    sourceCanvasId ||
+    source?.target.canvasId ||
+    resolveDefaultOwnerCanvasId(preview);
   if (!canvasId) return '';
   const target = normalizePreviewTarget({ kind: 'url', canvasId, url: href });
   if (!target) return '';
-  const source = sourceNodeId
-    ? findTabByTarget(preview.workspace, {
-        kind: 'node',
-        canvasId,
-        nodeId: sourceNodeId,
-      })
-    : sourceThreadId
-      ? (findTabByTarget(preview.workspace, {
-          kind: 'chat',
-          canvasId,
-          threadId: sourceThreadId,
-        }) ??
-        Object.values(preview.workspace.tabs).find(
-          (tab) =>
-            tab.target.kind === 'conversation' &&
-            tab.target.threadId === sourceThreadId,
-        ))
-      : null;
   const groupId = source
     ? groupOfTab(preview.workspace, source.id)?.id
     : undefined;
@@ -413,17 +451,13 @@ export function openPreviewFile(
     path: string;
     deviceName?: string;
   },
-  source?: { threadId?: string; nodeId?: string },
+  source?: { canvasId?: string; threadId?: string; nodeId?: string },
 ): string {
   const preview = usePreviewWorkspaceStore.getState();
-  const canvasId = preview.canvasId;
-  if (!canvasId) return '';
-  const target = normalizePreviewTarget({ kind: 'file', canvasId, ...file });
-  if (!target) return '';
   const sourceTab = source
     ? Object.values(preview.workspace.tabs).find(
         ({ target: open }) =>
-          open.canvasId === canvasId &&
+          (!source.canvasId || open.canvasId === source.canvasId) &&
           ((!!source.threadId &&
             (open.kind === 'chat' || open.kind === 'conversation') &&
             open.threadId === source.threadId) ||
@@ -432,6 +466,13 @@ export function openPreviewFile(
               open.nodeId === source.nodeId)),
       )
     : undefined;
+  const canvasId =
+    source?.canvasId ||
+    sourceTab?.target.canvasId ||
+    resolveDefaultOwnerCanvasId(preview);
+  if (!canvasId) return '';
+  const target = normalizePreviewTarget({ kind: 'file', canvasId, ...file });
+  if (!target) return '';
   if (sourceTab) preview.promoteTab(sourceTab.id);
   usePanelStore.getState().requestOpenRightPanel();
   const tabId = preview.openPreviewTarget(target, {
@@ -450,19 +491,24 @@ export function openPreviewFile(
  * Close the node-free Preview of a device file. Once a reference node shows
  * the same file, the two tabs would only duplicate each other.
  */
-export function closePreviewFile(file: {
-  agentletId: string;
-  path: string;
-}): void {
+export function closePreviewFile(
+  file: {
+    agentletId: string;
+    path: string;
+  },
+  targetCanvasId?: string,
+): void {
   const preview = usePreviewWorkspaceStore.getState();
-  const canvasId = preview.canvasId;
-  if (!canvasId) return;
-  const tab = findTabByTarget(preview.workspace, {
-    kind: 'file',
-    canvasId,
-    ...file,
-  });
-  if (tab) preview.closeTab(tab.id);
+  const matches = Object.values(preview.workspace.tabs).filter(
+    (tab) =>
+      tab.target.kind === 'file' &&
+      tab.target.agentletId === file.agentletId &&
+      tab.target.path === file.path &&
+      (!targetCanvasId || tab.target.canvasId === targetCanvasId),
+  );
+  for (const tab of matches) {
+    preview.closeTab(tab.id);
+  }
 }
 
 export function closeActivePreviewNode(): void {

@@ -15,6 +15,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewFile } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
@@ -100,7 +101,10 @@ function SourceQuoteLine(props: QuoteLineProps & { source: OpenableSource }) {
   const { source } = props;
   const onOpen = useOpenQuoteSource(source);
   const title = useSourceTitle(source);
-  const origin =
+  const spaceTitle = useWorkspaceStore((s) => s.spaceTitles[source.canvasId]);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const isStudio = usePanelStore((s) => s.isStudio);
+  const baseOrigin =
     source.kind === 'pdf'
       ? `${title ?? 'PDF'} · ${source.pages.join(', ')}`
       : source.kind === 'file-reference'
@@ -108,6 +112,15 @@ function SourceQuoteLine(props: QuoteLineProps & { source: OpenableSource }) {
           ? `${source.path} · PDF ${source.pages.join(', ')}`
           : source.path
         : title;
+  const showSpaceBadge =
+    Boolean(spaceTitle?.trim()) &&
+    (isStudio ||
+      (Boolean(activeCanvasId) && source.canvasId !== activeCanvasId));
+  const origin = showSpaceBadge
+    ? baseOrigin
+      ? `${baseOrigin} · ${spaceTitle!.trim()}`
+      : spaceTitle!.trim()
+    : baseOrigin;
   return <QuoteLine {...props} onOpen={onOpen} origin={origin} />;
 }
 
@@ -285,12 +298,20 @@ function RegionThumb({
  * source in another Space, or one that was deleted, has none.
  */
 function useSourceTitle(source: OpenableSource): string | undefined {
-  return useCanvasStore((state) => {
+  const primaryLabel = useCanvasStore((state) => {
     if (!source.nodeId || state.canvasId !== source.canvasId) return undefined;
     const label = state.nodes.find((node) => node.id === source.nodeId)?.data
       .label;
     return typeof label === 'string' && label.trim() ? label.trim() : undefined;
   });
+  const pooledLabel = useSpaceDocumentStore((state) => {
+    if (!source.nodeId) return undefined;
+    const label = state.documents[source.canvasId]?.nodes.find(
+      (node) => node.id === source.nodeId,
+    )?.data.label;
+    return typeof label === 'string' && label.trim() ? label.trim() : undefined;
+  });
+  return primaryLabel ?? pooledLabel;
 }
 
 /** Opens a quotation's source: a device file, or a node in its own Space. */
@@ -298,6 +319,7 @@ function useOpenQuoteSource(source: OpenableSource): () => void {
   const navigate = useNavigate();
   return () => {
     const canvasId = useCanvasStore.getState().canvasId;
+    const studioActive = usePanelStore.getState().isStudio;
     if (source.kind === 'file-reference' && !source.nodeId) {
       // Captured from the file browser: the file lives on a device, not
       // in any Space, so it reopens here whichever Space it came from.
@@ -306,7 +328,7 @@ function useOpenQuoteSource(source: OpenableSource): () => void {
     }
     const nodeId = source.nodeId;
     if (!nodeId) return;
-    if (source.canvasId !== canvasId) {
+    if (!studioActive && source.canvasId !== canvasId) {
       const url = new URL(
         buildNodeDeepLink(window.location.origin, source.canvasId, nodeId),
       );

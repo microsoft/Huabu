@@ -37,6 +37,15 @@ export function parseSpaceRoute(
   }
 }
 
+/**
+ * Matches both Workspace-wide `/studio` and Space-hinted `/studio/:canvasId`.
+ */
+export function isStudioPathname(pathname: string | null | undefined): boolean {
+  if (!pathname) return false;
+  if (pathname === '/studio' || pathname === '/studio/') return true;
+  return parseSpaceRoute(pathname)?.view === 'studio';
+}
+
 export function isMobileViewport(): boolean {
   if (typeof window === 'undefined') return false;
   if (typeof window.innerWidth === 'number' && window.innerWidth > 0) {

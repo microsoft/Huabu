@@ -12,6 +12,10 @@ import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  ensureSpaceLoaded,
+  getSpaceSnapshot,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { appNavigate } from '@/utils/appNavigation';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
@@ -92,6 +96,7 @@ export function activateNodeTarget(
 }
 
 export interface OpenNodePreviewOptions {
+  canvasId?: string;
   /** Open a reusable inspection tab rather than a permanent one. */
   transient?: boolean;
   markReadIntent?: boolean;
@@ -113,11 +118,22 @@ export function openNodePreview(
   node: { id: string; type?: string; data: Record<string, unknown> },
   options: OpenNodePreviewOptions = {},
 ): boolean {
+  if (node.type === 'spacePreview') {
+    const targetCanvasId = getSpacePreviewTargetId(node);
+    if (targetCanvasId) {
+      return openSpaceShortcutTarget({
+        targetCanvasId,
+        entryNodeId: node.id,
+        ...(options.canvasId ? { sourceCanvasId: options.canvasId } : {}),
+      });
+    }
+  }
   const isQuestion = node.type === 'question';
   const hasThread =
     typeof node.data.threadId === 'string' && node.data.threadId.length > 0;
   if (isQuestion ? hasThread : hasNodePreview(node.type ?? '')) {
     const tabId = openPreviewNode(node.id, {
+      ...(options.canvasId ? { canvasId: options.canvasId } : {}),
       transient: options.transient ?? false,
       ...(options.markReadIntent === undefined
         ? {}
@@ -151,13 +167,44 @@ export function openNodeReference(
 ): boolean {
   const loadedCanvasId = useCanvasStore.getState().canvasId;
   const targetCanvasId = reference.canvasId ?? sourceCanvasId ?? loadedCanvasId;
-  if (targetCanvasId === loadedCanvasId) {
+  const inStudio = usePanelStore.getState().isStudio;
+  if (targetCanvasId && targetCanvasId === loadedCanvasId) {
     // In Studio (Canvas unmounted), open the target in Preview so following an
     // in-document `#node-...` link surfaces the referenced node directly.
-    const inStudio = usePanelStore.getState().isStudio;
     activateNodeTarget(reference.nodeId, { openPreview: inStudio });
     return true;
   }
+  if (inStudio && targetCanvasId) {
+    const normalizedId = reference.nodeId.startsWith(DOUBLED_PREFIX)
+      ? reference.nodeId.slice('node-'.length)
+      : reference.nodeId;
+    const resolveAndOpen = () => {
+      const snap = getSpaceSnapshot(targetCanvasId);
+      const targetNode =
+        snap.nodes.find((candidate) => candidate.id === reference.nodeId) ??
+        snap.nodes.find((candidate) => candidate.id === normalizedId);
+      if (!targetNode) {
+        toast(i18n.t('canvasPage.nodeTargetUnavailable'), { tone: 'warning' });
+        return;
+      }
+      openNodePreview(
+        {
+          id: targetNode.id,
+          type: targetNode.type,
+          data: (targetNode.data ?? {}) as Record<string, unknown>,
+        },
+        { canvasId: targetCanvasId, markReadIntent: false },
+      );
+    };
+    const currentSnap = getSpaceSnapshot(targetCanvasId);
+    if (!currentSnap.isLoading && currentSnap.nodes.length > 0) {
+      resolveAndOpen();
+    } else {
+      void ensureSpaceLoaded(targetCanvasId).then(resolveAndOpen);
+    }
+    return true;
+  }
+  if (!targetCanvasId) return false;
   const url = new URL(
     buildNodeDeepLink(window.location.origin, targetCanvasId, reference.nodeId),
   );

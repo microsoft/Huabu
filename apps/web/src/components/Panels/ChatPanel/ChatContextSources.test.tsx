@@ -19,6 +19,8 @@ import {
 } from '@/store/chatStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { usePanelStore } from '@/store/panelStore';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { ChatContextSources } from './ChatContextSources';
 
@@ -68,11 +70,13 @@ function setNodes(nodes: Node[]) {
 function render({
   owner = session,
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   onCommit = vi.fn(),
   onActionComplete = vi.fn(),
 }: {
   owner?: ChatSession;
   adjacentNodeSourceId?: string;
+  adjacentNodeSourceCanvasId?: string;
   onCommit?: () => void;
   onActionComplete?: () => void;
 } = {}) {
@@ -82,6 +86,7 @@ function render({
         <ChatSessionProvider value={owner}>
           <ChatContextSources
             adjacentNodeSourceId={adjacentNodeSourceId}
+            adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}
             onActionComplete={onActionComplete}
           />
@@ -587,5 +592,55 @@ describe('ChatContextSources', () => {
       usePanelStore.setState({ isStudio: false });
     });
     expect(container.textContent).toContain('1 selected node');
+  });
+
+  it('offers and attaches a cross-Space adjacent node candidate with originCanvasId', () => {
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      spaceTitles: { 'space-other': 'Research Space' },
+    });
+    useSpaceDocumentStore.setState({
+      documents: {
+        'space-other': {
+          canvasId: 'space-other',
+          title: 'Research Space',
+          nodes: [
+            node('remote-adj', {
+              data: { label: 'Cross Note', content: 'External body' },
+            }),
+          ],
+          edges: [],
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: null,
+          isLoading: false,
+          notFound: false,
+        },
+      },
+    });
+
+    render({
+      adjacentNodeSourceId: 'remote-adj',
+      adjacentNodeSourceCanvasId: 'space-other',
+    });
+
+    const addBtn = button('Add Cross Note (Research Space)');
+    expect(addBtn.textContent).toBe('Cross Note (Research Space)');
+    act(() => addBtn.click());
+    expect(
+      selectThreadPendingAttachments(useChatStore.getState(), session.threadId),
+    ).toEqual([
+      {
+        type: 'text',
+        source: 'selection',
+        originNodeId: 'remote-adj',
+        originCanvasId: 'space-other',
+        label: 'Cross Note (Research Space)',
+        content: 'External body',
+      },
+    ]);
+
+    useSpaceDocumentStore.getState().resetAll();
   });
 });

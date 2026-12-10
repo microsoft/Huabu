@@ -1,0 +1,1427 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import deepEqual from 'fast-deep-equal';
+import { t } from 'i18next';
+import { useEffect } from 'react';
+import { create } from 'zustand';
+
+import {
+  stripLegacyPortalTopology,
+  type AgentChatContext,
+  type CanvasAccess,
+  type CanvasCommand,
+  type CanvasContentPosition,
+} from '@huabu/shared';
+import {
+  applyDeltas,
+  applySharedPostEffectsFromWriteResult,
+  executeCanvasEdits,
+  hasValidNodeProperties,
+  normalizeTreeOrder,
+  replacedNodeType,
+  type CanvasChangeRecord,
+  type Delta,
+  type NestableNode,
+} from '@huabu/shared/canvas-engine';
+
+import { ApiError } from '@/api/_client';
+import {
+  CanvasConflictError,
+  NodeDuplicateFilesError,
+  getCanvas,
+  postCanvasExecute,
+} from '@/api/canvas';
+import { getCanvasContentChanges } from '@/api/canvasSync';
+import { toast } from '@/components/Common/Toast';
+import {
+  resolveUiIntent,
+  type AddNodeInput,
+  type UiResolverState,
+} from '@/handler/canvasCommand/uiIntent';
+import { pageLifecycle } from '@/utils/pageLifecycle';
+
+import { useAcpThreadChangesStore } from './acpThreadChangesStore';
+import * as canvasStoreModule from './canvasStore';
+import useCanvasStore, {
+  type AgentSourceSelection,
+  type NodeMetadataPatch,
+} from './canvasStore';
+import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
+import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
+import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
+import { MD_BACKED_NODE_TYPES } from './canvasStore/save/nodeContentFields';
+import { NODE_CONTENT_KEYS } from './canvasStore/save/nodeContentFields';
+import {
+  createNodeContentQueue,
+  type NodeContentQueue,
+  type RemoteContentOutcome,
+} from './canvasStore/save/nodeContentQueue';
+import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
+import {
+  commandsForServer,
+  withClientIds,
+} from './canvasStore/sync/serverCommands';
+import { subscribeCanvasSync } from './canvasSyncSubscription';
+import { invalidateConversationTitle } from './conversationTitleStore';
+import { hasDirtyDataPreviewSessions } from './dataPreviewDraftStore';
+import { useIdentityStore } from './identityStore';
+import { usePanelStore } from './panelStore';
+import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
+import { usePreviewWorkspaceStore } from './previewWorkspace/store';
+import { useWorkspaceStore } from './workspaceStore';
+
+import type { Edge, Node } from '@xyflow/react';
+
+const NODE_CONTENT_DEBOUNCE_MS = 500;
+const CONTENT_FETCH_CONCURRENCY = 4;
+const EMPTY_NODES: readonly Node[] = [];
+const EMPTY_EDGES: readonly Edge[] = [];
+
+export interface PooledSpaceDocument {
+  canvasId: string;
+  title: string;
+  nodes: Node[];
+  edges: Edge[];
+  version: number;
+  basis: string | null;
+  contentPosition: CanvasContentPosition | null;
+  access: CanvasAccess | null;
+  isLoading: boolean;
+  notFound: boolean;
+}
+
+interface SpaceDocumentStoreState {
+  documents: Record<string, PooledSpaceDocument>;
+  resetAll: () => void;
+}
+
+interface PooledSpaceRuntime {
+  canvasId: string;
+  queue: NodeContentQueue;
+  unsubscribeSync: (() => void) | null;
+  loadPromise: Promise<void> | null;
+  executeChain: Promise<void>;
+  ownOperationIds: Set<string>;
+}
+
+const runtimes = new Map<string, PooledSpaceRuntime>();
+
+function getPrimaryCanvasState():
+  | ReturnType<typeof useCanvasStore.getState>
+  | undefined {
+  return typeof useCanvasStore.getState === 'function'
+    ? useCanvasStore.getState()
+    : undefined;
+}
+
+function readPrimaryCanWrite(
+  state: ReturnType<typeof useCanvasStore.getState> | undefined,
+): boolean {
+  if (!state) return false;
+  if (
+    'selectCanWriteCanvas' in canvasStoreModule &&
+    typeof canvasStoreModule.selectCanWriteCanvas === 'function'
+  ) {
+    return canvasStoreModule.selectCanWriteCanvas(state);
+  }
+  return true;
+}
+
+export function canWriteSpaceAccess(
+  canvasId: string,
+  access: CanvasAccess | null | undefined,
+): boolean {
+  if (!canvasId) return false;
+  if (access !== null && access !== undefined) {
+    return access.write;
+  }
+  return useIdentityStore.getState().identity?.provider !== 'bubble';
+}
+
+export const useSpaceDocumentStore = create<SpaceDocumentStoreState>((set) => ({
+  documents: {},
+  resetAll: () => {
+    for (const runtime of runtimes.values()) {
+      runtime.unsubscribeSync?.();
+      runtime.unsubscribeSync = null;
+    }
+    runtimes.clear();
+    set({ documents: {} });
+  },
+}));
+
+function setPooledDocument(
+  canvasId: string,
+  updater:
+    | PooledSpaceDocument
+    | ((prev: PooledSpaceDocument | undefined) => PooledSpaceDocument),
+): PooledSpaceDocument {
+  const prev = useSpaceDocumentStore.getState().documents[canvasId];
+  const next = typeof updater === 'function' ? updater(prev) : updater;
+  useSpaceDocumentStore.setState((state) => ({
+    documents: {
+      ...state.documents,
+      [canvasId]: next,
+    },
+  }));
+  return next;
+}
+
+function defaultPooledDocument(canvasId: string): PooledSpaceDocument {
+  return {
+    canvasId,
+    title: '',
+    nodes: [],
+    edges: [],
+    version: 0,
+    basis: null,
+    contentPosition: null,
+    access: null,
+    isLoading: true,
+    notFound: false,
+  };
+}
+
+function updatePooledNodes(
+  canvasId: string,
+  nextNodes: Node[],
+  options?: { raw?: boolean; nextEdges?: Edge[] },
+): void {
+  const runtime = getOrCreateRuntime(canvasId);
+  const prevDoc =
+    useSpaceDocumentStore.getState().documents[canvasId] ??
+    defaultPooledDocument(canvasId);
+  const prevNodes = prevDoc.nodes;
+  setPooledDocument(canvasId, {
+    ...prevDoc,
+    nodes: nextNodes,
+    ...(options?.nextEdges ? { edges: options.nextEdges } : {}),
+  });
+  if (!options?.raw && !prevDoc.isLoading && prevNodes !== nextNodes) {
+    const nextIds = new Set(nextNodes.map((n) => n.id));
+    for (const node of prevNodes) {
+      if (!nextIds.has(node.id)) {
+        runtime.queue.forgetNode(node.id);
+      }
+    }
+    runtime.queue.scheduleChanges(canvasId, prevNodes, nextNodes);
+  }
+}
+
+function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
+  const existing = runtimes.get(canvasId);
+  if (existing) return existing;
+
+  const queue = createNodeContentQueue({
+    delayMs: NODE_CONTENT_DEBOUNCE_MS,
+    pageId: CANVAS_PAGE_ID,
+    getState: () => {
+      const doc =
+        useSpaceDocumentStore.getState().documents[canvasId] ??
+        defaultPooledDocument(canvasId);
+      return {
+        canvasId,
+        isLoading: doc.isLoading,
+        nodes: doc.nodes,
+        _setStateRaw: ({ nodes }) => {
+          updatePooledNodes(canvasId, nodes, { raw: true });
+        },
+        patchNodeSilent: (nodeId, patch) => {
+          const current =
+            useSpaceDocumentStore.getState().documents[canvasId] ??
+            defaultPooledDocument(canvasId);
+          updatePooledNodes(
+            canvasId,
+            current.nodes.map((n) =>
+              n.id === nodeId
+                ? { ...n, data: { ...(n.data ?? {}), ...patch } }
+                : n,
+            ),
+            { raw: true },
+          );
+        },
+      };
+    },
+  });
+
+  const runtime: PooledSpaceRuntime = {
+    canvasId,
+    queue,
+    unsubscribeSync: null,
+    loadPromise: null,
+    executeChain: Promise.resolve(),
+    ownOperationIds: new Set<string>(),
+  };
+  runtimes.set(canvasId, runtime);
+  return runtime;
+}
+
+async function catchUpPooledContent(canvasId: string): Promise<void> {
+  const runtime = runtimes.get(canvasId);
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (
+    !runtime ||
+    !doc ||
+    doc.isLoading ||
+    !doc.contentPosition ||
+    useCanvasStore.getState().canvasId === canvasId
+  ) {
+    return;
+  }
+  const since = doc.contentPosition;
+  try {
+    const answer = await getCanvasContentChanges(canvasId, since);
+    const current = useSpaceDocumentStore.getState().documents[canvasId];
+    if (!current || current.isLoading || current.contentPosition !== since) {
+      return;
+    }
+    let nodeIds = answer.changedNodeIds ?? [];
+    if (answer.reset) {
+      nodeIds = current.nodes
+        .filter((node) => MD_BACKED_NODE_TYPES.has(node.type ?? ''))
+        .map((node) => node.id);
+    }
+    for (
+      let start = 0;
+      start < nodeIds.length;
+      start += CONTENT_FETCH_CONCURRENCY
+    ) {
+      const slice = nodeIds.slice(start, start + CONTENT_FETCH_CONCURRENCY);
+      await Promise.all(
+        slice.map((nodeId) =>
+          runtime.queue.adoptRemoteContent(canvasId, nodeId),
+        ),
+      );
+    }
+    const after = useSpaceDocumentStore.getState().documents[canvasId];
+    if (after && !after.isLoading && after.contentPosition === since) {
+      setPooledDocument(canvasId, {
+        ...after,
+        contentPosition: answer.position,
+      });
+    }
+  } catch (error) {
+    console.warn(
+      '[spaceDocumentStore] content catch-up failed',
+      canvasId,
+      error,
+    );
+  }
+}
+
+function connectPooledSync(canvasId: string): void {
+  if (getPrimaryCanvasState()?.canvasId === canvasId) return;
+  const runtime = getOrCreateRuntime(canvasId);
+  if (runtime.unsubscribeSync) return;
+
+  runtime.unsubscribeSync = subscribeCanvasSync(canvasId, (event) => {
+    if (getPrimaryCanvasState()?.canvasId === canvasId) return;
+    const doc = useSpaceDocumentStore.getState().documents[canvasId];
+    if (!doc) return;
+
+    if (event.type === 'snapshot') {
+      if (doc.isLoading) return;
+      if (event.data.version !== doc.version) {
+        void ensureSpaceLoaded(canvasId, { force: true });
+        return;
+      }
+      void catchUpPooledContent(canvasId);
+      return;
+    }
+
+    if (event.type === 'invalidate') {
+      const {
+        nodeIds,
+        originPageId,
+        reviewThreadId,
+        conversationTitleThreadId,
+      } = event.data;
+      if (reviewThreadId) {
+        void useAcpThreadChangesStore.getState().load(canvasId, reviewThreadId);
+      }
+      if (conversationTitleThreadId) {
+        invalidateConversationTitle(canvasId, conversationTitleThreadId);
+      }
+      if (
+        !nodeIds?.length ||
+        originPageId === CANVAS_PAGE_ID ||
+        doc.isLoading
+      ) {
+        return;
+      }
+      void Promise.all(
+        nodeIds.map((nodeId) =>
+          runtime.queue.adoptRemoteContent(canvasId, nodeId),
+        ),
+      );
+      return;
+    }
+
+    if (event.type !== 'update') return;
+    const { fromVersion, toVersion, deltas } = event.data;
+
+    for (const delta of deltas as Delta[]) {
+      if (
+        delta.type === 'REPLACE_NODE' &&
+        replacedNodeType(delta) === 'question' &&
+        delta.prev.data?.label !== delta.next.data?.label
+      ) {
+        const threadId =
+          delta.next.data?.threadId ??
+          (
+            doc.nodes.find((n) => n.id === delta.next.id)?.data as
+              | { threadId?: unknown }
+              | undefined
+          )?.threadId;
+        if (typeof threadId === 'string') {
+          invalidateConversationTitle(canvasId, threadId);
+        }
+      }
+    }
+
+    if (
+      event.data.title !== undefined &&
+      toVersion > doc.version &&
+      event.data.title !== null
+    ) {
+      useWorkspaceStore.getState().setSpaceTitle(canvasId, event.data.title);
+    }
+
+    if (
+      event.data.operationId &&
+      runtime.ownOperationIds.delete(event.data.operationId)
+    ) {
+      setPooledDocument(canvasId, (prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, toVersion),
+              ...(event.data.title ? { title: event.data.title } : {}),
+            }
+          : defaultPooledDocument(canvasId),
+      );
+      return;
+    }
+
+    if (fromVersion === doc.version) {
+      const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
+      const rows = (deltas as Delta[]).filter((delta) => {
+        if (delta.type === 'REPLACE_NODE' && unsavedIds.has(delta.next.id)) {
+          return false;
+        }
+        return true;
+      });
+      const applied = applyDeltas(
+        { nodes: doc.nodes as NestableNode[], edges: doc.edges },
+        rows,
+      );
+      const orderedNodes = normalizeNodeHeights(
+        normalizeTreeOrder(applied.nodes as NestableNode[]) as Node[],
+      );
+      const nextTitle =
+        event.data.title !== undefined && event.data.title !== null
+          ? event.data.title
+          : doc.title;
+      setPooledDocument(canvasId, {
+        ...doc,
+        title: nextTitle,
+        nodes: orderedNodes,
+        edges: applied.edges as Edge[],
+        version: toVersion,
+      });
+      const revisions = event.data.nodeContentRevisions;
+      if (revisions) {
+        const cleanUpdated = orderedNodes.filter(
+          (n) => Object.hasOwn(revisions, n.id) && !unsavedIds.has(n.id),
+        );
+        if (cleanUpdated.length > 0) {
+          runtime.queue.setBaselines(cleanUpdated, revisions);
+        }
+      }
+      usePreviewWorkspaceStore
+        .getState()
+        .validate(new Set(orderedNodes.map((n) => n.id)), canvasId);
+    } else if (toVersion > doc.version) {
+      void ensureSpaceLoaded(canvasId, { force: true });
+    }
+
+    if (event.data.threadId && Array.isArray(event.data.changes)) {
+      useAcpThreadChangesStore
+        .getState()
+        .replaceFromBroadcast(
+          event.data.threadId,
+          event.data.changes as CanvasChangeRecord[],
+          [],
+          canvasId,
+        );
+    }
+  });
+}
+
+export async function ensureSpaceLoaded(
+  canvasId: string,
+  options?: { force?: boolean },
+): Promise<void> {
+  if (!canvasId || getPrimaryCanvasState()?.canvasId === canvasId) return;
+
+  const runtime = getOrCreateRuntime(canvasId);
+  const existing = useSpaceDocumentStore.getState().documents[canvasId];
+  if (existing && !existing.isLoading && !options?.force) {
+    connectPooledSync(canvasId);
+    return;
+  }
+  if (runtime.loadPromise && !options?.force) {
+    return runtime.loadPromise;
+  }
+
+  if (!existing) {
+    setPooledDocument(canvasId, defaultPooledDocument(canvasId));
+  } else if (!options?.force) {
+    setPooledDocument(canvasId, {
+      ...existing,
+      isLoading: true,
+      notFound: false,
+    });
+  }
+
+  let promise: Promise<void> | null = null;
+  promise = (async () => {
+    try {
+      const response = await getCanvas(canvasId);
+      if (getPrimaryCanvasState()?.canvasId === canvasId) return;
+      if (!response) {
+        setPooledDocument(canvasId, (prev) => ({
+          ...(prev ?? defaultPooledDocument(canvasId)),
+          isLoading: false,
+          notFound: true,
+        }));
+        return;
+      }
+
+      const state = response.state as {
+        nodes?: Node[];
+        edges?: Edge[];
+      };
+      const topology = stripLegacyPortalTopology(
+        state.nodes ?? [],
+        state.edges ?? [],
+      );
+      let loadedNodes = normalizeNodeHeights(
+        normalizeTreeOrder(
+          reconcileQuestionStatus(
+            stripLegacyNodeLocks(topology.nodes),
+          ) as NestableNode[],
+        ) as Node[],
+      );
+      const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
+      if (unsavedIds.size > 0) {
+        const previousById = new Map(
+          (
+            useSpaceDocumentStore.getState().documents[canvasId]?.nodes ?? []
+          ).map((n) => [n.id, n]),
+        );
+        loadedNodes = loadedNodes.map((n) => {
+          if (!unsavedIds.has(n.id)) return n;
+          return previousById.get(n.id) ?? n;
+        });
+      }
+
+      const title = response.title || 'Untitled';
+      useWorkspaceStore.getState().setSpaceTitle(canvasId, title);
+
+      setPooledDocument(canvasId, {
+        canvasId,
+        title,
+        nodes: loadedNodes,
+        edges: topology.edges,
+        version: response.version,
+        basis: response.basis ?? null,
+        contentPosition: response.contentPosition ?? null,
+        access: response.access ?? null,
+        isLoading: false,
+        notFound: false,
+      });
+
+      const cleanNodes =
+        unsavedIds.size > 0
+          ? loadedNodes.filter((n) => !unsavedIds.has(n.id))
+          : loadedNodes;
+      runtime.queue.setBaselines(cleanNodes, response.nodeContentRevisions);
+      if (unsavedIds.size === 0) {
+        runtime.queue.clearUnsavedStatus(loadedNodes.map((n) => n.id));
+      }
+
+      usePreviewWorkspaceStore
+        .getState()
+        .validate(new Set(loadedNodes.map((n) => n.id)), canvasId);
+
+      connectPooledSync(canvasId);
+    } catch (error) {
+      console.error(
+        '[spaceDocumentStore] Failed to load Space:',
+        canvasId,
+        error,
+      );
+      setPooledDocument(canvasId, (prev) => ({
+        ...(prev ?? defaultPooledDocument(canvasId)),
+        isLoading: false,
+      }));
+    } finally {
+      if (runtime.loadPromise === promise) {
+        runtime.loadPromise = null;
+      }
+    }
+  })();
+
+  runtime.loadPromise = promise;
+  return promise;
+}
+
+function useIsPrimarySpace(canvasId: string | null | undefined): boolean {
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const isStudio = usePanelStore((s) => s.isStudio);
+  const hasPooled = useSpaceDocumentStore((s) =>
+    Boolean(canvasId && s.documents[canvasId]),
+  );
+  return Boolean(
+    canvasId &&
+    (canvasId === activeCanvasId ||
+      (!activeCanvasId && !isStudio && !hasPooled)),
+  );
+}
+
+export function useEnsureSpaceLoaded(
+  canvasId: string | null | undefined,
+): void {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEffect(() => {
+    if (!canvasId || isPrimary) return;
+    void ensureSpaceLoaded(canvasId);
+  }, [canvasId, isPrimary]);
+}
+
+export function useSpaceNode(
+  canvasId: string | null | undefined,
+  nodeId: string | undefined,
+): Node | undefined {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
+
+  const primaryNode = useCanvasStore((s) =>
+    isPrimary && nodeId ? s.nodes.find((n) => n.id === nodeId) : undefined,
+  );
+  const pooledNode = useSpaceDocumentStore((s) =>
+    !isPrimary && canvasId && nodeId
+      ? s.documents[canvasId]?.nodes.find((n) => n.id === nodeId)
+      : undefined,
+  );
+  return isPrimary ? primaryNode : pooledNode;
+}
+
+export function useSpaceNodes(
+  canvasId: string | null | undefined,
+): readonly Node[] {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
+
+  const primaryNodes = useCanvasStore((s) =>
+    isPrimary ? s.nodes : EMPTY_NODES,
+  );
+  const pooledNodes = useSpaceDocumentStore((s) =>
+    !isPrimary && canvasId
+      ? (s.documents[canvasId]?.nodes ?? EMPTY_NODES)
+      : EMPTY_NODES,
+  );
+  return isPrimary ? primaryNodes : pooledNodes;
+}
+
+export function useSpaceEdges(
+  canvasId: string | null | undefined,
+): readonly Edge[] {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
+
+  const primaryEdges = useCanvasStore((s) =>
+    isPrimary ? s.edges : EMPTY_EDGES,
+  );
+  const pooledEdges = useSpaceDocumentStore((s) =>
+    !isPrimary && canvasId
+      ? (s.documents[canvasId]?.edges ?? EMPTY_EDGES)
+      : EMPTY_EDGES,
+  );
+  return isPrimary ? primaryEdges : pooledEdges;
+}
+
+export function useSpaceCanWrite(canvasId: string | null | undefined): boolean {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
+
+  const primaryCanWrite = useCanvasStore((s) =>
+    isPrimary
+      ? 'selectCanWriteCanvas' in canvasStoreModule &&
+        typeof canvasStoreModule.selectCanWriteCanvas === 'function'
+        ? canvasStoreModule.selectCanWriteCanvas(s)
+        : true
+      : false,
+  );
+  const pooledAccess = useSpaceDocumentStore((s) =>
+    !isPrimary && canvasId ? s.documents[canvasId]?.access : undefined,
+  );
+  const identityProvider = useIdentityStore((s) => s.identity?.provider);
+  void identityProvider;
+
+  if (!canvasId) return false;
+  if (isPrimary) return primaryCanWrite;
+  return canWriteSpaceAccess(canvasId, pooledAccess);
+}
+
+export function useSpaceIsLoading(
+  canvasId: string | null | undefined,
+): boolean {
+  const isPrimary = useIsPrimarySpace(canvasId);
+  useEnsureSpaceLoaded(!isPrimary ? canvasId : null);
+
+  const primaryLoading = useCanvasStore((s) =>
+    isPrimary ? s.isLoading : false,
+  );
+  const pooledLoading = useSpaceDocumentStore((s) =>
+    !isPrimary && canvasId ? (s.documents[canvasId]?.isLoading ?? true) : false,
+  );
+  if (!canvasId) return false;
+  return isPrimary ? primaryLoading : pooledLoading;
+}
+
+export function getSpaceSnapshot(canvasId: string | null | undefined): {
+  canvasId: string;
+  title: string;
+  nodes: readonly Node[];
+  edges: readonly Edge[];
+  canWrite: boolean;
+  isLoading: boolean;
+  notFound: boolean;
+} {
+  if (!canvasId) {
+    return {
+      canvasId: '',
+      title: '',
+      nodes: EMPTY_NODES,
+      edges: EMPTY_EDGES,
+      canWrite: false,
+      isLoading: false,
+      notFound: false,
+    };
+  }
+  const primary = getPrimaryCanvasState();
+  if (
+    primary &&
+    (primary.canvasId === canvasId ||
+      (!primary.canvasId &&
+        !useSpaceDocumentStore.getState().documents[canvasId]))
+  ) {
+    return {
+      canvasId,
+      title: primary.canvasTitle ?? '',
+      nodes: primary.nodes ?? EMPTY_NODES,
+      edges: primary.edges ?? EMPTY_EDGES,
+      canWrite: readPrimaryCanWrite(primary),
+      isLoading: Boolean(primary.isLoading),
+      notFound: Boolean(primary.canvasNotFound),
+    };
+  }
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc) {
+    return {
+      canvasId,
+      title: useWorkspaceStore.getState().spaceTitles[canvasId] ?? '',
+      nodes: EMPTY_NODES,
+      edges: EMPTY_EDGES,
+      canWrite: canWriteSpaceAccess(canvasId, undefined),
+      isLoading: true,
+      notFound: false,
+    };
+  }
+  return {
+    canvasId,
+    title: doc.title,
+    nodes: doc.nodes,
+    edges: doc.edges,
+    canWrite: canWriteSpaceAccess(canvasId, doc.access),
+    isLoading: doc.isLoading,
+    notFound: doc.notFound,
+  };
+}
+
+function submitPooledCommands(
+  canvasId: string,
+  inputCommands: readonly CanvasCommand[],
+): void {
+  if (inputCommands.length === 0) return;
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return;
+
+  const runtime = getOrCreateRuntime(canvasId);
+  const commands = withClientIds([...inputCommands]);
+  const forServer = commandsForServer(
+    commands,
+    NODE_CONTENT_KEYS,
+    (nodeId) =>
+      doc.nodes.find((node) => node.id === nodeId)?.type === 'question',
+  );
+  const prevIds = new Set(doc.nodes.map((n) => n.id));
+  const { writeResult, commandResults, pendingEffects } = executeCanvasEdits(
+    { source: 'ui', edits: [{ commands }] },
+    { nodes: doc.nodes as NestableNode[], edges: doc.edges, canvasId },
+  );
+  if (!commandResults.some((r) => r.applied)) return;
+  const sharedOut = applySharedPostEffectsFromWriteResult(writeResult);
+  const nextNodes = normalizeNodeHeights(
+    normalizeTreeOrder(writeResult.nodes as NestableNode[]) as Node[],
+  );
+  const createdNodes = nextNodes.filter((n) => !prevIds.has(n.id));
+  if (createdNodes.length > 0) {
+    runtime.queue.prepareServerCreatedNodes(createdNodes);
+  }
+  updatePooledNodes(canvasId, nextNodes, {
+    raw: true,
+    nextEdges: sharedOut.edges as Edge[],
+  });
+  for (const deletedId of pendingEffects.deletedNodeIds) {
+    runtime.queue.forgetNode(deletedId);
+  }
+  usePreviewWorkspaceStore
+    .getState()
+    .validate(new Set(nextNodes.map((n) => n.id)), canvasId);
+
+  if (forServer.commands.length === 0) return;
+
+  const operationId = crypto.randomUUID();
+  runtime.ownOperationIds.add(operationId);
+  runtime.executeChain = runtime.executeChain
+    .then(async () => {
+      const latest = useSpaceDocumentStore.getState().documents[canvasId];
+      const response = await postCanvasExecute(canvasId, {
+        operationId,
+        originator: { tabId: CANVAS_PAGE_ID },
+        edits: [
+          {
+            commands: forServer.commands,
+            ...(latest?.basis ? { basis: latest.basis } : {}),
+          },
+        ],
+      });
+      setPooledDocument(canvasId, (prev) =>
+        prev
+          ? {
+              ...prev,
+              version: Math.max(prev.version, response.toVersion),
+              basis: response.basis ?? prev.basis,
+            }
+          : defaultPooledDocument(canvasId),
+      );
+    })
+    .catch((error) => {
+      runtime.ownOperationIds.delete(operationId);
+      console.error(
+        '[spaceDocumentStore] Failed to execute Space commands:',
+        canvasId,
+        error,
+      );
+      void ensureSpaceLoaded(canvasId, { force: true });
+    });
+}
+
+export function updateSpaceNodeData(
+  canvasId: string,
+  nodeId: string,
+  patch: Record<string, unknown>,
+): void {
+  if (!canvasId || !nodeId) return;
+  const primary = getPrimaryCanvasState();
+  if (primary?.canvasId === canvasId) {
+    primary.updateNodeData(nodeId, patch);
+    return;
+  }
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return;
+  const nextNodes = doc.nodes.map((node) =>
+    node.id === nodeId
+      ? {
+          ...node,
+          data: {
+            ...(node.data ?? {}),
+            ...patch,
+          },
+        }
+      : node,
+  );
+  updatePooledNodes(canvasId, nextNodes);
+}
+
+export function patchSpaceNodeSilent(
+  canvasId: string,
+  nodeId: string,
+  patch: Record<string, unknown>,
+): void {
+  if (!canvasId || !nodeId) return;
+  const primary = getPrimaryCanvasState();
+  if (primary?.canvasId === canvasId) {
+    primary.patchNodeSilent(nodeId, patch);
+    return;
+  }
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc) return;
+  updatePooledNodes(
+    canvasId,
+    doc.nodes.map((node) =>
+      node.id === nodeId
+        ? { ...node, data: { ...(node.data ?? {}), ...patch } }
+        : node,
+    ),
+    { raw: true },
+  );
+}
+
+export function endSpaceNodeEditing(canvasId: string, nodeId: string): void {
+  if (!canvasId || !nodeId) return;
+  if (getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'endNodeEditing' in canvasStoreModule &&
+      typeof canvasStoreModule.endNodeEditing === 'function'
+    ) {
+      canvasStoreModule.endNodeEditing(nodeId);
+    }
+    return;
+  }
+  const runtime = runtimes.get(canvasId);
+  if (runtime) {
+    runtime.queue.markEditingEnded(canvasId, nodeId);
+  }
+}
+
+export function flushSpaceNodeContent(
+  canvasId: string,
+  nodeId: string,
+): Promise<void> {
+  if (!canvasId || !nodeId) return Promise.resolve();
+  if (getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'flushNodeContent' in canvasStoreModule &&
+      typeof canvasStoreModule.flushNodeContent === 'function'
+    ) {
+      return canvasStoreModule.flushNodeContent(nodeId);
+    }
+    return Promise.resolve();
+  }
+  const runtime = runtimes.get(canvasId);
+  if (!runtime) return Promise.resolve();
+  const inFlight = runtime.queue.whenInFlightSaved(nodeId);
+  if (inFlight.onlyInFlight) return inFlight.done;
+  if (!runtime.queue.hasUnsaved(nodeId)) return Promise.resolve();
+  return runtime.queue
+    .flushNow(canvasId, nodeId, { source: 'auto' })
+    .catch(() => undefined);
+}
+
+export async function tryRenameSpaceNode(
+  canvasId: string,
+  nodeId: string,
+  nextName: string,
+): Promise<boolean> {
+  if (!canvasId || !nodeId) return false;
+  const primary = getPrimaryCanvasState();
+  if (primary?.canvasId === canvasId) {
+    return primary.tryRename('node', nodeId, nextName);
+  }
+
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc || doc.isLoading || !canWriteSpaceAccess(canvasId, doc.access)) {
+    return false;
+  }
+  const target = doc.nodes.find((n) => n.id === nodeId);
+  if (!target) return false;
+
+  const trimmed = nextName.trim();
+  if (!trimmed) return false;
+
+  const normalize = (s: string) => s.normalize('NFC').toLowerCase();
+  const currentLabel =
+    typeof target.data?.['label'] === 'string'
+      ? (target.data['label'] as string)
+      : '';
+  const currentLabelSource = (
+    target.data as Record<string, unknown> | undefined
+  )?.['labelSource'];
+  const currentPendingInkIntentLabel = (
+    target.data as Record<string, unknown> | undefined
+  )?.['pendingInkIntentLabel'];
+
+  const runtime = getOrCreateRuntime(canvasId);
+
+  if (normalize(currentLabel) === normalize(trimmed)) {
+    if (currentLabel !== trimmed || currentPendingInkIntentLabel === true) {
+      updateSpaceNodeData(canvasId, nodeId, {
+        label: trimmed,
+        labelSource: 'user',
+        pendingInkIntentLabel: false,
+      });
+      try {
+        await runtime.queue.flushNow(canvasId, nodeId, { source: 'user' });
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const collision = doc.nodes.find((n) => {
+    if (n.id === nodeId) return false;
+    const label = n.data?.['label'];
+    return typeof label === 'string' && normalize(label) === normalize(trimmed);
+  });
+  if (collision) {
+    toast(
+      `Name "${trimmed}" is already used by another node on this canvas. Choose a different name.`,
+      { tone: 'warning', duration: 5000 },
+    );
+    return false;
+  }
+
+  updateSpaceNodeData(canvasId, nodeId, {
+    label: trimmed,
+    labelSource: 'user',
+    pendingInkIntentLabel: false,
+  });
+  try {
+    await runtime.queue.flushNow(canvasId, nodeId, { source: 'user' });
+    return true;
+  } catch (err) {
+    if (
+      err instanceof CanvasConflictError &&
+      err.code === 'NODE_LABEL_CONFLICT'
+    ) {
+      const latest = useSpaceDocumentStore.getState().documents[canvasId];
+      if (latest) {
+        updatePooledNodes(
+          canvasId,
+          latest.nodes.map((n) => {
+            if (n.id !== nodeId) return n;
+            const {
+              labelSource: _omitted,
+              pendingInkIntentLabel: _pendingOmitted,
+              ...rest
+            } = (n.data ?? {}) as Record<string, unknown>;
+            return {
+              ...n,
+              data: {
+                ...rest,
+                label: currentLabel,
+                ...(currentLabelSource !== undefined
+                  ? { labelSource: currentLabelSource }
+                  : {}),
+                ...(currentPendingInkIntentLabel !== undefined
+                  ? { pendingInkIntentLabel: currentPendingInkIntentLabel }
+                  : {}),
+              },
+            };
+          }),
+          { raw: true },
+        );
+      }
+      const taken = err.conflictWith ?? trimmed;
+      toast(
+        `Name "${taken}" is already used by another node on this canvas. Choose a different name.`,
+        { tone: 'warning', duration: 5000 },
+      );
+      return false;
+    }
+    console.error('[spaceDocumentStore] Failed to rename node:', err);
+    return false;
+  }
+}
+
+export async function commitSpaceNodeProperties(
+  canvasId: string,
+  nodeId: string,
+  patch: Pick<NodeMetadataPatch, 'properties' | 'propertyDisplayKeys'>,
+): Promise<boolean> {
+  if (!canvasId || !nodeId) return false;
+  if (getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'commitNodeProperties' in canvasStoreModule &&
+      typeof canvasStoreModule.commitNodeProperties === 'function'
+    ) {
+      return canvasStoreModule.commitNodeProperties(nodeId, patch);
+    }
+    return Promise.resolve(false);
+  }
+
+  const workspaceId = useWorkspaceStore.getState().workspaceId;
+  const initialDoc = useSpaceDocumentStore.getState().documents[canvasId];
+  const original = initialDoc?.nodes.find((n) => n.id === nodeId);
+  const runtime = getOrCreateRuntime(canvasId);
+  let pending = false;
+
+  const attempt = async (): Promise<boolean> => {
+    if (pending) return false;
+    pending = true;
+    let submitted = false;
+    try {
+      const doc = useSpaceDocumentStore.getState().documents[canvasId];
+      const node = doc?.nodes.find((item) => item.id === nodeId);
+      if (
+        !doc ||
+        doc.isLoading ||
+        useWorkspaceStore.getState().workspaceId !== workspaceId ||
+        !node ||
+        !original ||
+        !canWriteSpaceAccess(canvasId, doc.access)
+      ) {
+        throw new Error(t('node.propertiesRetryUnavailable'));
+      }
+      const currentProperties = node.data.properties as
+        | Record<string, unknown>
+        | undefined;
+      const originalProperties = original.data.properties as
+        | Record<string, unknown>
+        | undefined;
+      if (
+        Object.keys(patch.properties ?? {}).some(
+          (key) =>
+            !deepEqual(currentProperties?.[key], originalProperties?.[key]),
+        ) ||
+        (patch.propertyDisplayKeys &&
+          !deepEqual(
+            node.data.propertyDisplayKeys,
+            original.data.propertyDisplayKeys,
+          ))
+      ) {
+        throw new Error(t('node.propertiesRetryUnavailable'));
+      }
+      if (!hasValidNodeProperties(patch, true)) {
+        throw new Error('Invalid node properties');
+      }
+      submitted = true;
+      await runtime.queue.commitProperties(canvasId, nodeId, patch);
+      if (useWorkspaceStore.getState().workspaceId !== workspaceId) {
+        submitted = false;
+        throw new Error(t('node.propertiesRetryUnavailable'));
+      }
+      return true;
+    } catch (error) {
+      console.error(
+        '[spaceDocumentStore] Property edit failed:',
+        nodeId,
+        error,
+      );
+      const retryable =
+        submitted &&
+        !(error instanceof CanvasConflictError) &&
+        !(error instanceof NodeDuplicateFilesError) &&
+        !(
+          error instanceof ApiError &&
+          error.status >= 400 &&
+          error.status < 500
+        );
+      toast(
+        submitted
+          ? t('node.propertiesSaveFailed')
+          : error instanceof Error
+            ? error.message
+            : String(error),
+        {
+          tone: 'danger',
+          duration: 0,
+          dismissible: true,
+          ...(retryable
+            ? {
+                action: {
+                  label: t('messages.retry'),
+                  onClick: () => {
+                    void attempt();
+                  },
+                },
+              }
+            : {}),
+        },
+      );
+      return false;
+    } finally {
+      pending = false;
+    }
+  };
+
+  return attempt();
+}
+
+export function executeSpaceCommands(
+  canvasId: string,
+  commands: readonly CanvasCommand[],
+): void {
+  if (!canvasId || commands.length === 0) return;
+  const primary = getPrimaryCanvasState();
+  if (primary?.canvasId === canvasId) {
+    primary.executeCommands([...commands], 'ui');
+    return;
+  }
+  submitPooledCommands(canvasId, commands);
+}
+
+export function deleteSpaceNodes(canvasId: string, nodeIds: string[]): void {
+  if (!canvasId || nodeIds.length === 0) return;
+  const primary = getPrimaryCanvasState();
+  if (primary && (primary.canvasId === canvasId || !primary.canvasId)) {
+    if (
+      primary.canvasId === canvasId ||
+      !useSpaceDocumentStore.getState().documents[canvasId]
+    ) {
+      primary.deleteNodes?.(nodeIds);
+      return;
+    }
+  }
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return;
+  const uiState: UiResolverState = {
+    nodes: doc.nodes,
+    edges: doc.edges,
+  };
+  const execution = resolveUiIntent({ type: 'DELETE_NODES', nodeIds }, uiState);
+  if (execution.rejectionKey) {
+    toast(t(execution.rejectionKey), { tone: 'warning' });
+    return;
+  }
+  submitPooledCommands(canvasId, execution.commands);
+}
+
+export function addSpaceNode(
+  canvasId: string,
+  input: AddNodeInput,
+): string | undefined {
+  if (!canvasId) return undefined;
+  const primary = getPrimaryCanvasState();
+  if (primary && (primary.canvasId === canvasId || !primary.canvasId)) {
+    if (
+      primary.canvasId === canvasId ||
+      !useSpaceDocumentStore.getState().documents[canvasId]
+    ) {
+      const prevLen = primary.nodes?.length ?? 0;
+      primary.addNode?.(input);
+      if (input.id) return input.id;
+      const nextNodes = getPrimaryCanvasState()?.nodes ?? [];
+      return nextNodes.length > prevLen
+        ? nextNodes[nextNodes.length - 1]?.id
+        : `node-${crypto.randomUUID()}`;
+    }
+  }
+  const id = input.id ?? `node-${crypto.randomUUID()}`;
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return undefined;
+  const uiState: UiResolverState = {
+    nodes: doc.nodes,
+    edges: doc.edges,
+  };
+  const execution = resolveUiIntent(
+    {
+      type: 'ADD_NODES',
+      inputs: [{ ...input, id }],
+    },
+    uiState,
+  );
+  if (execution.rejectionKey) {
+    toast(t(execution.rejectionKey), { tone: 'warning' });
+    return undefined;
+  }
+  submitPooledCommands(canvasId, execution.commands);
+  return id;
+}
+
+export function adoptSpaceRemoteNodeContent(
+  canvasId: string,
+  nodeIds: readonly string[],
+): Promise<RemoteContentOutcome[]> {
+  if (!canvasId || nodeIds.length === 0) return Promise.resolve([]);
+  const runtime = runtimes.get(canvasId);
+  if (getPrimaryCanvasState()?.canvasId === canvasId || !runtime) {
+    if (
+      'adoptRemoteNodeContent' in canvasStoreModule &&
+      typeof canvasStoreModule.adoptRemoteNodeContent === 'function'
+    ) {
+      return canvasStoreModule.adoptRemoteNodeContent(canvasId, nodeIds);
+    }
+    return Promise.resolve([]);
+  }
+  return Promise.all(
+    nodeIds.map((nodeId) => runtime.queue.adoptRemoteContent(canvasId, nodeId)),
+  );
+}
+
+export function hasUnsavedPooledSpaceEdits(): boolean {
+  const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
+  for (const [canvasId, runtime] of runtimes.entries()) {
+    if (canvasId === primaryCanvasId) continue;
+    if (
+      runtime.queue.hasUnsavedContent(canvasId) ||
+      hasDirtyDataPreviewSessions(canvasId)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function awaitSpaceNodeCreation(
+  canvasId: string,
+  _nodeId: string,
+): Promise<void> {
+  if (!canvasId || getPrimaryCanvasState()?.canvasId === canvasId) return;
+  const runtime = runtimes.get(canvasId);
+  if (runtime) {
+    await runtime.executeChain;
+  }
+}
+
+export async function drainPooledSpaceSaves(): Promise<void> {
+  const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
+  const flushes: Promise<unknown>[] = [];
+  for (const [canvasId, runtime] of runtimes.entries()) {
+    if (canvasId === primaryCanvasId) continue;
+    flushes.push(runtime.queue.flushAll(), runtime.executeChain);
+  }
+  await Promise.all(flushes);
+}
+
+export async function saveSpaceForSubmission(canvasId: string): Promise<void> {
+  if (!canvasId) return;
+  const runtime = runtimes.get(canvasId);
+  if (!runtime || getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'saveCanvasForSubmission' in canvasStoreModule &&
+      typeof canvasStoreModule.saveCanvasForSubmission === 'function'
+    ) {
+      await canvasStoreModule.saveCanvasForSubmission(canvasId);
+    }
+    return;
+  }
+  try {
+    await Promise.all([runtime.queue.flushAll(), runtime.executeChain]);
+  } catch (error) {
+    if ('CanvasSubmissionSaveError' in canvasStoreModule) {
+      throw new canvasStoreModule.CanvasSubmissionSaveError(canvasId, error);
+    }
+    throw error;
+  }
+}
+
+export function setSpaceNodesEdgesRaw(
+  canvasId: string,
+  next: { nodes: Node[]; edges: Edge[] },
+): void {
+  if (!canvasId) return;
+  const primary = getPrimaryCanvasState();
+  if (
+    primary &&
+    (primary.canvasId === canvasId ||
+      (!primary.canvasId &&
+        !useSpaceDocumentStore.getState().documents[canvasId]))
+  ) {
+    primary._setStateRaw?.(next);
+    return;
+  }
+  setPooledDocument(canvasId, (prev) =>
+    prev
+      ? { ...prev, nodes: next.nodes, edges: next.edges }
+      : {
+          ...defaultPooledDocument(canvasId),
+          nodes: next.nodes,
+          edges: next.edges,
+        },
+  );
+}
+
+export function getSpaceAgentChatContext(
+  canvasId: string,
+  selection: AgentSourceSelection,
+): AgentChatContext {
+  const primary = getPrimaryCanvasState();
+  if (
+    primary &&
+    (primary.canvasId === canvasId ||
+      (!primary.canvasId &&
+        !useSpaceDocumentStore.getState().documents[canvasId]))
+  ) {
+    return primary.getAgentChatContext(selection);
+  }
+  const snap = getSpaceSnapshot(canvasId);
+  if (
+    'buildAgentChatContextForNodes' in canvasStoreModule &&
+    typeof canvasStoreModule.buildAgentChatContextForNodes === 'function'
+  ) {
+    return canvasStoreModule.buildAgentChatContextForNodes(
+      [...snap.nodes],
+      selection,
+    );
+  }
+  return { selectedNodes: [] };
+}
+
+// Disconnect duplicate sync stream whenever a pooled Space becomes the primary
+// Canvas, after flushing any pending pooled content saves for that Space.
+if (
+  typeof useCanvasStore.getState === 'function' &&
+  typeof useCanvasStore.subscribe === 'function'
+) {
+  let previousPrimaryCanvasId = useCanvasStore.getState()?.canvasId ?? null;
+  useCanvasStore.subscribe((state) => {
+    const nextCanvasId = state?.canvasId ?? null;
+    if (nextCanvasId === previousPrimaryCanvasId) return;
+    previousPrimaryCanvasId = nextCanvasId;
+    const runtime = nextCanvasId ? runtimes.get(nextCanvasId) : undefined;
+    if (runtime) {
+      runtime.unsubscribeSync?.();
+      runtime.unsubscribeSync = null;
+      void runtime.queue.flushAll();
+    }
+  });
+}
+
+let previousWorkspaceId =
+  typeof useWorkspaceStore.getState === 'function'
+    ? (useWorkspaceStore.getState()?.workspaceId ?? null)
+    : null;
+if (typeof useWorkspaceStore.subscribe === 'function') {
+  useWorkspaceStore.subscribe((state) => {
+    if (state.workspaceId === previousWorkspaceId) return;
+    previousWorkspaceId = state.workspaceId;
+    useSpaceDocumentStore.getState().resetAll();
+  });
+}
+
+registerPooledSpaceSaveBridge({
+  hasUnsavedEdits: hasUnsavedPooledSpaceEdits,
+  drainSaves: drainPooledSpaceSaves,
+  getNodes: (canvasId) => getSpaceSnapshot(canvasId).nodes,
+  adoptRemoteNodeContent: adoptSpaceRemoteNodeContent,
+});
+
+if (
+  'registerExternalSaveDrain' in canvasStoreModule &&
+  typeof canvasStoreModule.registerExternalSaveDrain === 'function'
+) {
+  canvasStoreModule.registerExternalSaveDrain(drainPooledSpaceSaves);
+}
+
+pageLifecycle.register('pooledSpaces', {
+  flush: async () => {
+    await drainPooledSpaceSaves();
+  },
+});
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', () => {
+    const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
+    for (const [canvasId, runtime] of runtimes.entries()) {
+      if (canvasId === primaryCanvasId) continue;
+      runtime.queue.flushAllKeepalive();
+    }
+  });
+}

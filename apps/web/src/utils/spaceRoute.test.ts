@@ -7,6 +7,7 @@ import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 
 import {
   buildSpacePath,
+  isStudioPathname,
   parseSpaceRoute,
   resolveEffectiveSpaceView,
 } from './spaceRoute';
@@ -24,6 +25,14 @@ describe('spaceRoute', () => {
     expect(parseSpaceRoute('/spaces')).toBeNull();
     expect(parseSpaceRoute('/canvas/a/extra')).toBeNull();
     expect(parseSpaceRoute('/studio/')).toBeNull();
+  });
+
+  it('supports unbound /studio alongside /studio/:id via isStudioPathname', () => {
+    expect(isStudioPathname('/studio')).toBe(true);
+    expect(isStudioPathname('/studio/')).toBe(true);
+    expect(isStudioPathname('/studio/space-2')).toBe(true);
+    expect(isStudioPathname('/canvas/space-2')).toBe(false);
+    expect(isStudioPathname('/spaces')).toBe(false);
   });
 
   it('builds encoded Space paths for both views', () => {

@@ -8,8 +8,14 @@ import {
   selectThreadPendingAttachments,
   useChatStore,
 } from '@/store/chatStore';
+import {
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
+
+import { buildSpaceNodeChatAttachment } from './crossSpaceAttachment';
 
 export const HUABU_CHAT_NODES_MIME = 'application/x-huabu-chat-nodes';
 
@@ -63,6 +69,7 @@ export function readChatNodesDragData(
 export interface AttachNodesToChatParams {
   threadId: string;
   canvasId: string;
+  sourceCanvasId?: string;
   nodeIds: readonly string[];
   anchorNodeId?: string;
   onCommit?: () => void;
@@ -71,29 +78,54 @@ export interface AttachNodesToChatParams {
 /**
  * Attach one or more live Space nodes as explicit pending composer sources on
  * `threadId`, matching `@mention` and adjacent-preview `+` attachment chips.
+ * Supports both same-Space references and cross-Space snapshot attachments.
  */
 export function attachNodesToChatThread({
   threadId,
   canvasId,
+  sourceCanvasId,
   nodeIds,
   anchorNodeId,
   onCommit,
 }: AttachNodesToChatParams): number {
-  const canvas = useCanvasStore.getState();
-  if (!threadId || !canvasId || canvas.canvasId !== canvasId) return 0;
+  const effectiveSourceCanvasId = sourceCanvasId || canvasId;
+  if (!threadId || !canvasId || !effectiveSourceCanvasId) return 0;
 
-  const nodeById = new Map(canvas.nodes.map((node) => [node.id, node]));
+  const primary = useCanvasStore.getState();
+  const hasPooled = Boolean(
+    useSpaceDocumentStore.getState().documents[effectiveSourceCanvasId],
+  );
+  const sourceNodes =
+    primary.canvasId === effectiveSourceCanvasId ||
+    (!primary.canvasId && !hasPooled)
+      ? primary.nodes
+      : getSpaceSnapshot(effectiveSourceCanvasId).nodes;
+  if (sourceNodes.length === 0) return 0;
+
+  const isCrossSpace = effectiveSourceCanvasId !== canvasId;
+  const nodeById = new Map(sourceNodes.map((node) => [node.id, node]));
   const spaceTitles = useWorkspaceStore.getState().spaceTitles;
   const chat = useChatStore.getState();
-  const existingNodeIds = new Set(
+  const existingKeys = new Set(
     selectThreadPendingAttachments(chat, threadId)
-      .filter((att) => !att.content && !att.url && Boolean(att.originNodeId))
-      .map((att) => att.originNodeId as string),
+      .filter(
+        (att) =>
+          Boolean(att.originNodeId) &&
+          (Boolean(att.originCanvasId) || (!att.content && !att.url)),
+      )
+      .map(
+        (att) =>
+          `${att.originCanvasId || canvasId}:${att.originNodeId as string}`,
+      ),
   );
 
   let attachedCount = 0;
   for (const nodeId of nodeIds) {
-    if (!nodeId || nodeId === anchorNodeId || existingNodeIds.has(nodeId)) {
+    if (
+      !nodeId ||
+      (!isCrossSpace && nodeId === anchorNodeId) ||
+      existingKeys.has(`${effectiveSourceCanvasId}:${nodeId}`)
+    ) {
       continue;
     }
     const node = nodeById.get(nodeId);
@@ -105,13 +137,20 @@ export function attachNodesToChatThread({
         i18next.t('spacePreview.untitledSpace', 'Untitled Space'),
       ).trim() || i18next.t('node.untitled', 'Untitled');
 
-    chat.addPendingAttachment(threadId, {
-      type: 'text',
-      source: 'selection',
-      originNodeId: node.id,
-      label,
-    });
-    existingNodeIds.add(node.id);
+    if (isCrossSpace) {
+      chat.addPendingAttachment(
+        threadId,
+        buildSpaceNodeChatAttachment(node, effectiveSourceCanvasId, canvasId),
+      );
+    } else {
+      chat.addPendingAttachment(threadId, {
+        type: 'text',
+        source: 'selection',
+        originNodeId: node.id,
+        label,
+      });
+    }
+    existingKeys.add(`${effectiveSourceCanvasId}:${node.id}`);
     attachedCount += 1;
   }
 
@@ -148,7 +187,8 @@ export function findChatDropTargetAtPoint(
     typeof document === 'undefined' ||
     typeof document.elementFromPoint !== 'function' ||
     !Number.isFinite(clientX) ||
-    !Number.isFinite(clientY)
+    !Number.isFinite(clientY) ||
+    !sourceCanvasId
   ) {
     return null;
   }
@@ -159,7 +199,7 @@ export function findChatDropTargetAtPoint(
   if (!surface) return null;
   const threadId = surface.getAttribute('data-chat-drop-thread-id') ?? '';
   const canvasId = surface.getAttribute('data-chat-drop-canvas-id') ?? '';
-  if (!threadId || !canvasId || canvasId !== sourceCanvasId) return null;
+  if (!threadId || !canvasId) return null;
   const anchorNodeId =
     surface.getAttribute('data-chat-drop-anchor-node-id') || undefined;
   return { surface, threadId, canvasId, anchorNodeId };
@@ -225,6 +265,7 @@ export function dropNodesOnChatAtPoint(
   attachNodesToChatThread({
     threadId: target.threadId,
     canvasId: target.canvasId,
+    sourceCanvasId,
     nodeIds,
     anchorNodeId: target.anchorNodeId,
   });

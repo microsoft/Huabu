@@ -35,6 +35,7 @@ import {
 import useCanvasStore from '@/store/canvasStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { deleteSpaceNodes, useSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { openNodePreview } from '@/utils/activateNodeTarget';
 import { copyToClipboard } from '@/utils/io/clipboard';
@@ -60,8 +61,12 @@ export function canNodeOpenInPreview(
   return hasNodePreview(node.type ?? '');
 }
 
-export function openNodeToSide(node: Pick<Node, 'id' | 'type' | 'data'>): void {
+export function openNodeToSide(
+  node: Pick<Node, 'id' | 'type' | 'data'>,
+  canvasId?: string,
+): void {
   const tabId = openPreviewNode(node.id, {
+    canvasId,
     transient: false,
     openToSide: true,
     userInitiated: true,
@@ -92,7 +97,7 @@ export function NodeActionMenuItems({
 }: NodeActionMenuItemsProps) {
   const { t } = useTranslation();
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
-  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
@@ -111,7 +116,8 @@ export function NodeActionMenuItems({
 
   const canRename = surface === 'sidebar' && Boolean(onRequestRename);
 
-  const canManageHierarchy = canWrite && Boolean(canvasId);
+  const canManageHierarchy =
+    canWrite && Boolean(canvasId) && canvasId === activeCanvasId;
   const canDelete = canWrite;
 
   const hasManageGroup = canRename || canManageHierarchy || canDelete;
@@ -160,7 +166,11 @@ export function NodeActionMenuItems({
             icon={<PanelRightOpen />}
             onClick={() => {
               onSelectAction?.();
-              openNodePreview(node, { transient: false, userInitiated: true });
+              openNodePreview(node, {
+                canvasId,
+                transient: false,
+                userInitiated: true,
+              });
             }}
           >
             {t('layers.openAndKeep')}
@@ -169,7 +179,7 @@ export function NodeActionMenuItems({
             icon={<Columns2 />}
             onClick={() => {
               onSelectAction?.();
-              openNodeToSide(node);
+              openNodeToSide(node, canvasId);
             }}
           >
             {t('preview.openToSide')}
@@ -274,7 +284,7 @@ export function NodeActionMenuItems({
           className="text-danger-fg"
           onClick={() => {
             onSelectAction?.();
-            deleteNodes([node.id]);
+            deleteSpaceNodes(canvasId, [node.id]);
           }}
         >
           {t('actions.delete')}
@@ -300,11 +310,17 @@ export function TopicClusterActionMenuItems({
   onSelectAction,
 }: TopicClusterActionMenuItemsProps) {
   const { t } = useTranslation();
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
 
-  if (!canWrite || !canvasId || nodeIds.length === 0) {
+  if (
+    !canWrite ||
+    !canvasId ||
+    canvasId !== activeCanvasId ||
+    nodeIds.length === 0
+  ) {
     return null;
   }
 
@@ -346,25 +362,30 @@ export function BatchNodeActionMenuItems({
   onAfterDelete,
 }: BatchNodeActionMenuItemsProps) {
   const { t } = useTranslation();
-  const nodes = useCanvasStore((s) => s.nodes);
-  const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const nodes = useSpaceNodes(canvasId);
 
   if (!canWrite || !canvasId || nodeIds.length === 0) {
     return null;
   }
 
   const deletableIds = filterDeletableSidebarNodeIds(nodes, nodeIds);
+  const canManageHierarchy = canvasId === activeCanvasId;
 
   return (
     <>
-      <TopicClusterActionMenuItems
-        nodeIds={nodeIds}
-        canvasId={canvasId}
-        canWrite={canWrite}
-        anchorElement={anchorElement}
-        onSelectAction={onSelectAction}
-      />
-      <div role="separator" className={MENU_SEPARATOR_CLASS} />
+      {canManageHierarchy && (
+        <>
+          <TopicClusterActionMenuItems
+            nodeIds={nodeIds}
+            canvasId={canvasId}
+            canWrite={canWrite}
+            anchorElement={anchorElement}
+            onSelectAction={onSelectAction}
+          />
+          <div role="separator" className={MENU_SEPARATOR_CLASS} />
+        </>
+      )}
       <DropdownMenuItem
         icon={<Trash2 />}
         className="text-danger-fg"
@@ -372,7 +393,7 @@ export function BatchNodeActionMenuItems({
         onClick={() => {
           if (deletableIds.length === 0) return;
           onSelectAction?.();
-          deleteNodes(deletableIds);
+          deleteSpaceNodes(canvasId, deletableIds);
           onAfterDelete?.();
         }}
       >

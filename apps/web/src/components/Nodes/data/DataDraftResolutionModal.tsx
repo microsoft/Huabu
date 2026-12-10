@@ -25,6 +25,7 @@ import {
 } from '@/store/dataPreviewDraftStore';
 import { findTabByTarget } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { getSpaceSnapshot } from '@/store/spaceDocumentStore';
 
 import { saveDataPreviewDraft } from './dataPreviewDraftActions';
 
@@ -152,7 +153,17 @@ function resolveNodeDisplayLabel(
   entry: DirtyDataPreviewDraftEntry,
   fallbackLabel: string,
 ): string {
-  const canvasState = useCanvasStore.getState();
+  const space = entry.canvasId ? getSpaceSnapshot(entry.canvasId) : null;
+  if (space && Array.isArray(space.nodes)) {
+    const matched = space.nodes.find((node) => node.id === entry.nodeId);
+    const label =
+      typeof matched?.data?.label === 'string' ? matched.data.label.trim() : '';
+    if (label) return label;
+  }
+  const canvasState =
+    typeof useCanvasStore.getState === 'function'
+      ? useCanvasStore.getState()
+      : undefined;
   if (
     canvasState?.canvasId === entry.canvasId &&
     Array.isArray(canvasState.nodes)

@@ -38,7 +38,7 @@ import type { CanvasNode } from '@huabu/shared/canvas-engine';
 const NODE_REFERENCE =
   /^(parentId|noteNodeId|nodeIds?|frameIds?|edgeIds?|selectedNodeIds|originNodeIds|sourceNodeId|targetNodeId|anchorNodeId|rootNodeId|parentEntryNodeId|createdNodeIds|deletedNodeIds)$/;
 const SPACE_REFERENCE =
-  /^(canvasId|canvasIdSnapshot|spaceId|targetCanvasId|sourceCanvasId|parentSpaceId)$/;
+  /^(canvasId|canvasIdSnapshot|spaceId|targetCanvasId|sourceCanvasId|originCanvasId|parentSpaceId)$/;
 const THREAD_REFERENCE =
   /^(threadIds?|ownerThreadId|rootThreadId|parentThreadId|targetThreadId)$/;
 const REFERENCE_TOOLS = new Set([

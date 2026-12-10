@@ -60,6 +60,7 @@ import {
   parseSpaceRoute,
 } from '@/utils/spaceRoute';
 
+import { StudioWorkspaceTopicsTree } from './StudioWorkspaceTopicsTree';
 import { TopicNodeRow } from './TopicNodeRow';
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
 import { Button } from '../../Common/Button';
@@ -629,7 +630,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
 
   const remoteSpaces = useWorkspaceActiveAgents(
     canvasId || undefined,
-    Boolean(isContentMounted && !isCollapsed && canvasId),
+    Boolean(!isStudio && isContentMounted && !isCollapsed && canvasId),
   );
 
   const reconciledMruState = reconcileTopicMruState(mruState, {
@@ -1785,100 +1786,107 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       iconExpanded={<PanelLeftClose size={16} />}
     >
       {isContentMounted ? (
-        <div
-          className="flex h-full min-h-0 flex-col overflow-hidden"
-          data-testid="canvas-topics-panel"
-        >
-          <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
-            <CanvasSearchInput closeOnUnmount={false} />
-          </div>
-          <LayerFilterBar
-            availableKeys={availableKeys}
-            selectedKeys={selectedKeys}
-            onToggleKey={toggleKey}
-            hasAnyFrame={sectionRows.length > 0}
-            hasAnyExpandedFrame={hasAnyExpandedSection}
-            onToggleAllFrames={toggleAllSections}
-            isSearchActive={isSearchActive}
-            collapseAllTitles={{
-              collapse: t('topics.collapseAll'),
-              expand: t('topics.expandAll'),
-            }}
+        isStudio ? (
+          <StudioWorkspaceTopicsTree
+            isCollapsed={isCollapsed}
+            isContentMounted={isContentMounted}
           />
-          {missingNodeCount > 0 && (
-            <MissingNodesSummary
-              count={missingNodeCount}
-              isActive={showMissingOnly}
-              isDisabled={isSearchActive}
-              onToggle={() => setShowMissingOnly(!showMissingOnly)}
-              onClear={() => setShowMissingOnly(false)}
+        ) : (
+          <div
+            className="flex h-full min-h-0 flex-col overflow-hidden"
+            data-testid="canvas-topics-panel"
+          >
+            <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
+              <CanvasSearchInput closeOnUnmount={false} />
+            </div>
+            <LayerFilterBar
+              availableKeys={availableKeys}
+              selectedKeys={selectedKeys}
+              onToggleKey={toggleKey}
+              hasAnyFrame={sectionRows.length > 0}
+              hasAnyExpandedFrame={hasAnyExpandedSection}
+              onToggleAllFrames={toggleAllSections}
+              isSearchActive={isSearchActive}
+              collapseAllTitles={{
+                collapse: t('topics.collapseAll'),
+                expand: t('topics.expandAll'),
+              }}
             />
-          )}
-          {isSearchActive ? (
-            <CanvasSearchResults />
-          ) : !hasAnyItems ? (
-            <div className="flex flex-1 items-center justify-center px-4">
-              <EmptyState
-                message={
-                  showMissingOnly
-                    ? t('topics.noMissingMatches')
-                    : isFilterActive
-                      ? t('topics.noMatches')
-                      : t('topics.empty')
-                }
+            {missingNodeCount > 0 && (
+              <MissingNodesSummary
+                count={missingNodeCount}
+                isActive={showMissingOnly}
+                isDisabled={isSearchActive}
+                onToggle={() => setShowMissingOnly(!showMissingOnly)}
+                onClear={() => setShowMissingOnly(false)}
               />
-            </div>
-          ) : (
-            <div
-              ref={treeRef}
-              role="tree"
-              aria-label={t('topics.title')}
-              aria-multiselectable="true"
-              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
-            >
-              {renderOtherSpacesSection()}
-              {snapshot.workingItems.map((item) =>
-                item.kind === 'cluster' ? (
+            )}
+            {isSearchActive ? (
+              <CanvasSearchResults />
+            ) : !hasAnyItems ? (
+              <div className="flex flex-1 items-center justify-center px-4">
+                <EmptyState
+                  message={
+                    showMissingOnly
+                      ? t('topics.noMissingMatches')
+                      : isFilterActive
+                        ? t('topics.noMatches')
+                        : t('topics.empty')
+                  }
+                />
+              </div>
+            ) : (
+              <div
+                ref={treeRef}
+                role="tree"
+                aria-label={t('topics.title')}
+                aria-multiselectable="true"
+                className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-1"
+              >
+                {renderOtherSpacesSection()}
+                {snapshot.workingItems.map((item) =>
+                  item.kind === 'cluster' ? (
+                    renderSection(
+                      item.cluster.id,
+                      item.cluster.title || t('topics.untitled'),
+                      item.cluster.nodeIds,
+                      item.cluster.attentionStatus,
+                      item.cluster,
+                    )
+                  ) : (
+                    <div
+                      key={`promoted:${item.nodeId}`}
+                      className="mb-1"
+                      data-testid={`topic-promoted-agent-${item.nodeId}`}
+                    >
+                      {renderNodeRow(item.nodeId, 0, null)}
+                    </div>
+                  ),
+                )}
+                {renderSection(
+                  'standalone-agents',
+                  t('topics.standaloneAgents'),
+                  snapshot.idleStandaloneAgentIds,
+                  'idle',
+                )}
+                {snapshot.instructionClusters.map((cluster) =>
                   renderSection(
-                    item.cluster.id,
-                    item.cluster.title || t('topics.untitled'),
-                    item.cluster.nodeIds,
-                    item.cluster.attentionStatus,
-                    item.cluster,
-                  )
-                ) : (
-                  <div
-                    key={`promoted:${item.nodeId}`}
-                    className="mb-1"
-                    data-testid={`topic-promoted-agent-${item.nodeId}`}
-                  >
-                    {renderNodeRow(item.nodeId, 0, null)}
-                  </div>
-                ),
-              )}
-              {renderSection(
-                'standalone-agents',
-                t('topics.standaloneAgents'),
-                snapshot.idleStandaloneAgentIds,
-                'idle',
-              )}
-              {snapshot.instructionClusters.map((cluster) =>
-                renderSection(
-                  cluster.id,
-                  cluster.title || t('topics.untitled'),
-                  cluster.nodeIds,
-                  cluster.attentionStatus,
-                  cluster,
-                ),
-              )}
-              {renderSection(
-                'unclustered',
-                t('topics.unclustered'),
-                snapshot.unclusteredNodeIds,
-              )}
-            </div>
-          )}
-        </div>
+                    cluster.id,
+                    cluster.title || t('topics.untitled'),
+                    cluster.nodeIds,
+                    cluster.attentionStatus,
+                    cluster,
+                  ),
+                )}
+                {renderSection(
+                  'unclustered',
+                  t('topics.unclustered'),
+                  snapshot.unclusteredNodeIds,
+                )}
+              </div>
+            )}
+          </div>
+        )
       ) : null}
     </SidebarPanel>
   );

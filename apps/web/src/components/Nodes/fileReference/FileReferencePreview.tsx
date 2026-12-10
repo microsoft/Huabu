@@ -23,8 +23,12 @@ import {
   setCachedDeviceTextFile,
 } from '@/api/deviceFileCache';
 import { Button } from '@/components/Common/Button';
+import {
+  usePreviewCanvasId,
+  usePreviewCanWrite,
+} from '@/components/Nodes/PreviewSpaceContext';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
-import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
 import {
@@ -110,8 +114,9 @@ export function FileReferencePreview({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   usePreviewScrollMemory(scrollContainerRef, isPdf ? undefined : scrollViewKey);
-  const canvasId = useCanvasStore((state) => state.canvasId);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const canvasId = usePreviewCanvasId();
+  const canWrite = usePreviewCanWrite();
+  const isStudio = usePanelStore((s) => s.isStudio);
   const [view, setView] = useState<EditorView | null>(null);
   const [modeState, setModeState] = useState<{
     identity: string;
@@ -338,7 +343,7 @@ export function FileReferencePreview({
       data-search-unavailable={isSearchUnavailable ? '' : undefined}
       className="flex h-full min-h-0 flex-col"
     >
-      {canvasId && agentletId ? (
+      {(canvasId || isStudio) && agentletId ? (
         <div className="contents" data-search-exclude>
           <Suspense fallback={null}>
             <CommentActions

@@ -23,10 +23,7 @@ import { agentApi } from '@/api/agent';
 import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
-import useCanvasStore, {
-  saveCanvasForSubmission,
-  type AgentSourceSelection,
-} from '@/store/canvasStore';
+import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
 import {
   selectThreadBinding,
   selectThreadIsLoading,
@@ -56,6 +53,12 @@ import {
 } from '@/store/conversationTitleStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { usePanelStore } from '@/store/panelStore';
+import {
+  getSpaceAgentChatContext,
+  getSpaceSnapshot,
+  saveSpaceForSubmission,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { isPageUnloading, pageLifecycle } from '@/utils/pageLifecycle';
 
 import { readDisplayedInitialPreferences } from './acpSessionMetaCache';
@@ -772,13 +775,21 @@ export function captureAgentTurnSources(
   if (!scope.includeCanvasSelection) {
     return { canvasId: scope.canvasId, canvasContext: { selectedNodes: [] } };
   }
-  if (canvas.canvasId !== scope.canvasId) {
+  const isStudio = usePanelStore.getState().isStudio;
+  const pooledDoc = useSpaceDocumentStore.getState().documents[scope.canvasId];
+  const isPooledSpace = Boolean(
+    canvas.canvasId !== scope.canvasId &&
+    (isStudio || (pooledDoc && !pooledDoc.notFound)),
+  );
+  if (canvas.canvasId !== scope.canvasId && !isPooledSpace) {
     throw new ConversationIntegrityError('Source Canvas is no longer active');
   }
-  const isStudio = usePanelStore.getState().isStudio;
+  if (isPooledSpace && getSpaceSnapshot(scope.canvasId).notFound) {
+    throw new ConversationIntegrityError('Source Canvas is no longer active');
+  }
   const captured =
     selection ??
-    (isStudio
+    (isStudio || isPooledSpace
       ? { nodeIds: [], strokeSelection: {} }
       : {
           nodeIds: canvas.nodes
@@ -789,7 +800,7 @@ export function captureAgentTurnSources(
         });
   return {
     canvasId: scope.canvasId,
-    canvasContext: canvas.getAgentChatContext({
+    canvasContext: getSpaceAgentChatContext(scope.canvasId, {
       ...captured,
       excludeNodeIds: [
         ...(captured.excludeNodeIds ?? []),
@@ -1152,7 +1163,7 @@ async function executePreparedAgentTurn(
       if (callbacks.canDispatch?.() === false) return;
       if (requestScope.includeCanvasSelection && requestScope.canvasId) {
         await waitForPreparation(
-          saveCanvasForSubmission(requestScope.canvasId),
+          saveSpaceForSubmission(requestScope.canvasId),
           streamClaim.signal,
         );
       }

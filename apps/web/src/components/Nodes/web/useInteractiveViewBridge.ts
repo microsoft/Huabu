@@ -13,8 +13,13 @@ import {
   getInteractiveViewRuntime,
   invokeInteractiveViewAction,
 } from '@/api/interactiveView';
-import useCanvasStore, { adoptRemoteNodeContent } from '@/store/canvasStore';
+import * as canvasStoreModule from '@/store/canvasStore';
 import { subscribeCanvasSync } from '@/store/canvasSyncSubscription';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  adoptPooledRemoteNodeContent,
+  getPooledSpaceNodes,
+} from '@/store/pooledSpaceSaveBridge';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
@@ -30,6 +35,8 @@ import type {
   InteractiveViewResource,
 } from '@huabu/shared';
 import type { RefObject } from 'react';
+
+const useCanvasStore = canvasStoreModule.default;
 
 const MAX_RECENT_REQUESTS = 200;
 const MAX_REQUESTS_PER_SECOND = 20;
@@ -369,6 +376,11 @@ export function useInteractiveViewBridge(input: {
         }
 
         const canvas = useCanvasStore.getState();
+        const isPrimaryCanvas =
+          canvas.canvasId === undefined || canvas.canvasId === canvasId;
+        const spaceNodes = isPrimaryCanvas
+          ? canvas.nodes
+          : getPooledSpaceNodes(canvasId);
         const snapshot = grant.bindingId
           ? dataRef.current[grant.bindingId]
           : undefined;
@@ -400,7 +412,7 @@ export function useInteractiveViewBridge(input: {
               return;
             }
           }
-          const targetNode = canvas.nodes.find(
+          const targetNode = spaceNodes.find(
             (node) => node.id === targetNodeId,
           );
           if (!targetNode) {
@@ -413,14 +425,19 @@ export function useInteractiveViewBridge(input: {
             });
             return;
           }
-          canvas.selectNodes([targetNode.id], false);
-          if (canvas.rfInstance && canvas.canvasWrapper) {
-            revealNodesOnCanvas(
-              canvas.rfInstance,
-              canvas.canvasWrapper,
-              [targetNode.id],
-              400,
-            );
+          if (isPrimaryCanvas) {
+            canvas.selectNodes([targetNode.id], false);
+            if (canvas.rfInstance && canvas.canvasWrapper) {
+              revealNodesOnCanvas(
+                canvas.rfInstance,
+                canvas.canvasWrapper,
+                [targetNode.id],
+                400,
+              );
+            }
+          }
+          if (!isPrimaryCanvas || usePanelStore.getState().isStudio) {
+            openPreviewNode(targetNode.id, { canvasId, transient: false });
           }
           postOutcome(port, {
             type: 'huabu.view.outcome',
@@ -453,12 +470,12 @@ export function useInteractiveViewBridge(input: {
             return;
           }
           const targetNode = requestedThreadId
-            ? canvas.nodes.find(
+            ? spaceNodes.find(
                 (node) =>
                   (node.data as { threadId?: string }).threadId ===
                   requestedThreadId,
               )
-            : canvas.nodes.find((node) => node.id === requestedNodeId);
+            : spaceNodes.find((node) => node.id === requestedNodeId);
           const resolvedThreadId =
             requestedThreadId ??
             (targetNode?.data as { threadId?: string } | undefined)?.threadId;
@@ -495,15 +512,19 @@ export function useInteractiveViewBridge(input: {
             return;
           }
 
-          canvas.selectNodes([targetNode.id], false);
-          openPreviewNode(targetNode.id);
-          if (canvas.rfInstance && canvas.canvasWrapper) {
-            revealNodesOnCanvas(
-              canvas.rfInstance,
-              canvas.canvasWrapper,
-              [targetNode.id],
-              400,
-            );
+          if (isPrimaryCanvas) {
+            canvas.selectNodes([targetNode.id], false);
+            openPreviewNode(targetNode.id);
+            if (canvas.rfInstance && canvas.canvasWrapper) {
+              revealNodesOnCanvas(
+                canvas.rfInstance,
+                canvas.canvasWrapper,
+                [targetNode.id],
+                400,
+              );
+            }
+          } else {
+            openPreviewNode(targetNode.id, { canvasId });
           }
           postOutcome(port, {
             type: 'huabu.view.outcome',
@@ -543,9 +564,20 @@ export function useInteractiveViewBridge(input: {
             port.postMessage(update);
           }
           if (invoked.mutatedNodeIds && invoked.mutatedNodeIds.length > 0) {
-            void adoptRemoteNodeContent(canvasId, invoked.mutatedNodeIds).catch(
-              () => undefined,
-            );
+            const currentCanvas = useCanvasStore.getState();
+            const isPrimary =
+              currentCanvas.canvasId === undefined ||
+              currentCanvas.canvasId === canvasId;
+            void (
+              isPrimary
+                ? Promise.resolve(
+                    canvasStoreModule.adoptRemoteNodeContent?.(
+                      canvasId,
+                      invoked.mutatedNodeIds,
+                    ),
+                  )
+                : adoptPooledRemoteNodeContent(canvasId, invoked.mutatedNodeIds)
+            ).catch(() => undefined);
           }
           postOutcome(port, {
             type: 'huabu.view.outcome',

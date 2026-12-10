@@ -23,6 +23,11 @@ import { conversationViewForNode } from '@/store/conversationOwner';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import type { ChatSession } from '@/hooks/useChatSession';
 import type {
@@ -68,10 +73,7 @@ function findVisibleDestinationTabId(
   nodeId?: string,
 ): string | undefined {
   const preview = usePreviewWorkspaceStore.getState();
-  if (
-    preview.canvasId !== canvasId ||
-    usePanelStore.getState().isRightCollapsed
-  ) {
+  if (usePanelStore.getState().isRightCollapsed) {
     return undefined;
   }
   for (const group of preview.workspace.groups) {
@@ -99,16 +101,37 @@ function isValidDestinationOwner(
   const canvas = useCanvasStore.getState();
   if (destination.kind === 'agent') {
     const { canvasId, nodeId, threadId } = destination.view.conversationOwner;
-    return (
-      isCommentScopeCurrent(canvasId, scope) &&
-      canvas.nodes.some(
-        (node) =>
-          node.type === 'question' &&
-          node.id === nodeId &&
-          node.data.threadId === threadId,
-      ) &&
-      !canvas.pendingForkThreadIds[threadId]
-    );
+    if (canvas.pendingForkThreadIds[threadId]) return false;
+    if (
+      scope !== useCommentDestinationMemory.getState().scope ||
+      useWorkspaceStore.getState().isSyncing
+    ) {
+      return false;
+    }
+    if (canvas.canvasId === canvasId) {
+      return (
+        !canvas.isLoading &&
+        canvas.nodes.some(
+          (node) =>
+            node.type === 'question' &&
+            node.id === nodeId &&
+            node.data.threadId === threadId,
+        )
+      );
+    }
+    const pooledDoc = useSpaceDocumentStore.getState().documents[canvasId];
+    if (pooledDoc && !pooledDoc.isLoading) {
+      return (
+        !pooledDoc.notFound &&
+        pooledDoc.nodes.some(
+          (node) =>
+            node.type === 'question' &&
+            node.id === nodeId &&
+            node.data.threadId === threadId,
+        )
+      );
+    }
+    return true;
   }
   const { canvasId, threadId } = destination;
   return (
@@ -125,6 +148,8 @@ function openCommentDestination(
   if (destination.kind === 'agent') {
     const { canvasId, nodeId, threadId } = destination.view.conversationOwner;
     const preview = usePreviewWorkspaceStore.getState();
+    const isStudio = usePanelStore.getState().isStudio;
+    const activeCanvasId = useCanvasStore.getState().canvasId;
     const existingConversation = Object.values(preview.workspace.tabs).find(
       ({ target }) =>
         target.canvasId === canvasId &&
@@ -137,8 +162,15 @@ function openCommentDestination(
       preview.activateTab(existingConversation.id);
       rememberPreviewedAgent({ kind: 'node', canvasId, nodeId });
       tabId = existingConversation.id;
+    } else if (!isStudio && activeCanvasId && canvasId !== activeCanvasId) {
+      usePanelStore.getState().requestOpenRightPanel();
+      tabId = preview.openPreviewTarget(
+        { kind: 'conversation', canvasId, nodeId, threadId },
+        { transient: false },
+      );
     } else {
       tabId = openPreviewNode(nodeId, {
+        canvasId,
         transient: false,
         focusEditor: false,
         userInitiated: true,
@@ -292,12 +324,13 @@ export function resolveChatSessionForThread(
   threadId: string,
 ): ChatSession {
   const canvas = useCanvasStore.getState();
-  const questionNode =
+  const nodes =
     canvas.canvasId === canvasId
-      ? canvas.nodes.find(
-          (node) => node.type === 'question' && node.data.threadId === threadId,
-        )
-      : undefined;
+      ? canvas.nodes
+      : getSpaceSnapshot(canvasId).nodes;
+  const questionNode = nodes.find(
+    (node) => node.type === 'question' && node.data.threadId === threadId,
+  );
   const view =
     questionNode && questionNode.type === 'question'
       ? conversationViewForNode(questionNode, canvasId)

@@ -23,8 +23,12 @@ import {
   requestDataDraftResolution,
   UnsavedDataDraftError,
 } from '@/store/dataPreviewDraftStore';
+import {
+  drainPooledSpaceSaves,
+  hasUnsavedPooledSpaceEdits,
+} from '@/store/pooledSpaceSaveBridge';
 import { desktopNavigation } from '@/utils/desktopNavigation';
-import { parseSpaceRoute } from '@/utils/spaceRoute';
+import { isStudioPathname, parseSpaceRoute } from '@/utils/spaceRoute';
 
 import { settleDepartures } from './spaceDeparture';
 
@@ -49,19 +53,31 @@ export function SpaceNavigationGuard() {
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (desktopNavigation(tabs?.context, nextLocation) !== null) return true;
     const currentSpace = parseSpaceRoute(currentLocation.pathname);
-    if (!currentSpace) return false;
+    const currentIsStudio = isStudioPathname(currentLocation.pathname);
+    if (!currentSpace && !currentIsStudio) return false;
+    if (currentLocation.pathname === nextLocation.pathname) return false;
     const nextSpace = parseSpaceRoute(nextLocation.pathname);
-    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space;
-    // any other pathname change (leaving the Space or query-only updates inside
-    // `/canvas/:id` handled as before when pathname differs) drains saves.
-    return (
-      currentLocation.pathname !== nextLocation.pathname &&
-      currentSpace.canvasId !== nextSpace?.canvasId
-    );
+    const nextIsStudio = isStudioPathname(nextLocation.pathname);
+    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space.
+    if (
+      currentSpace &&
+      nextSpace &&
+      currentSpace.canvasId === nextSpace.canvasId
+    ) {
+      return false;
+    }
+    // Navigating between `/studio` and `/studio/:id` keeps Studio mounted; only
+    // block if leaving an active primary `currentSpace.canvasId` for a different one.
+    if (!currentSpace && currentIsStudio) {
+      return !nextIsStudio && hasUnsavedPooledSpaceEdits();
+    }
+    return true;
   });
   // Off a Space: whoever asked to leave it may go on.
   useEffect(() => {
-    if (!parseSpaceRoute(pathname)) settleDepartures(true);
+    if (!parseSpaceRoute(pathname) && !isStudioPathname(pathname)) {
+      settleDepartures(true);
+    }
   }, [pathname]);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
@@ -116,7 +132,10 @@ export function SpaceNavigationGuard() {
         if (canvasId && hasDirtyDataPreviewSessions(canvasId)) {
           throw new UnsavedDataDraftError(canvasId);
         }
-        await drainPendingSaves(canvasId);
+        if (canvasId) {
+          await drainPendingSaves(canvasId);
+        }
+        await drainPooledSpaceSaves();
         saved = true;
       } catch (error) {
         console.error('Space navigation blocked by unsaved changes:', error);

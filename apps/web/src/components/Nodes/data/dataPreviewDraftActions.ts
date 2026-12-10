@@ -10,11 +10,11 @@ import {
   putNodeContent,
 } from '@/api/canvas';
 import { i18n } from '@/i18n';
-import * as canvasStoreModule from '@/store/canvasStore';
 import {
   dataPreviewDraftKey,
   useDataPreviewDraftStore,
 } from '@/store/dataPreviewDraftStore';
+import { adoptSpaceRemoteNodeContent } from '@/store/spaceDocumentStore';
 
 export type SaveDataPreviewDraftResult =
   | { ok: true; formatted: string }
@@ -72,14 +72,9 @@ export async function saveDataPreviewDraft(
       content: validation.formatted,
       expectRev: expectRevision,
     });
-    if (
-      'adoptRemoteNodeContent' in canvasStoreModule &&
-      typeof canvasStoreModule.adoptRemoteNodeContent === 'function'
-    ) {
-      await canvasStoreModule
-        .adoptRemoteNodeContent(canvasId, [nodeId])
-        .catch(() => undefined);
-    }
+    await adoptSpaceRemoteNodeContent(canvasId, [nodeId]).catch(
+      () => undefined,
+    );
     useDataPreviewDraftStore.getState().clearSession(key);
     return { ok: true, formatted: validation.formatted };
   } catch (error) {

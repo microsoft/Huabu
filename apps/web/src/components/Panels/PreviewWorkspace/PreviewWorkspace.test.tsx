@@ -48,6 +48,7 @@ import {
   previewTargetKey,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { PreviewTabDragOverlay } from './PreviewTab';
@@ -2404,6 +2405,60 @@ describe('right panel host', () => {
       expect(addNode.mock.calls[0][0].selectOnCreate).toBe(false);
     } finally {
       addNode.mockRestore();
+    }
+  });
+
+  it('renders cross-Space tabs simultaneously in Studio with owner Space badges', () => {
+    const SPACE_B = 'canvas-2';
+    useCanvasStore.setState({
+      canvasId: CANVAS_ID,
+      canvasTitle: 'Space Alpha',
+      nodes: [canvasNode('alpha-note', 'Alpha Note')],
+    });
+    useSpaceDocumentStore.setState({
+      documents: {
+        [SPACE_B]: {
+          canvasId: SPACE_B,
+          title: 'Space Beta',
+          nodes: [canvasNode('beta-note', 'Beta Note')],
+          edges: [],
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: null,
+          isLoading: false,
+          notFound: false,
+        },
+      },
+    });
+    store().openPreviewTarget({
+      kind: 'node',
+      canvasId: CANVAS_ID,
+      nodeId: 'alpha-note',
+    });
+    store().openPreviewTarget({
+      kind: 'node',
+      canvasId: SPACE_B,
+      nodeId: 'beta-note',
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      act(() => root?.render(<PreviewWorkspace isFullscreen isStudio />));
+
+      const spaceBadges = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="preview-tab-space"]',
+        ),
+      ).map((el) => el.textContent);
+      expect(spaceBadges).toEqual(['Space Alpha', 'Space Beta']);
+      expect(activeTabName()).toBe('Beta Note (note)');
+      expect(mountedNodeId()).toBe('beta-note');
+    } finally {
+      useSpaceDocumentStore.getState().resetAll();
     }
   });
 });

@@ -17,8 +17,8 @@ import {
   type PreviewCommentCapture,
 } from '@/components/Messages/PreviewCommentEditor';
 import { useTrackAttention } from '@/hooks/useTrackAttention';
-import useCanvasStore from '@/store/canvasStore';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
+import { addSpaceNode } from '@/store/spaceDocumentStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { pressAnchor, releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
@@ -189,7 +189,9 @@ export function FileCommentActions({
                 await copyToClipboard(next.selection.text);
               }}
               onCopied={clearSelection}
+              saveAsNoteDisabled={!canvasId}
               onSaveAsNote={() => {
+                if (!canvasId) return;
                 const next = readSelection();
                 if (!next) {
                   toast(t('messages.commentSelectionUnavailable'), {
@@ -198,7 +200,7 @@ export function FileCommentActions({
                   setSelection(null);
                   return;
                 }
-                useCanvasStore.getState().addNode({
+                addSpaceNode(canvasId, {
                   nodeType: 'note',
                   data: {
                     content: next.selection.text,

@@ -156,7 +156,10 @@ export function enterQuestionConversation(
     .getState()
     .makeThreadMetadataEphemeral(view.conversationOwner.threadId);
   initializeQuestionBinding(view, binding, false);
-  const tabId = openPreviewNode(view.presentationAnchor.nodeId, options);
+  const tabId = openPreviewNode(view.presentationAnchor.nodeId, {
+    ...options,
+    canvasId: view.presentationAnchor.canvasId,
+  });
   if (tabId) {
     usePreviewWorkspaceStore.getState().requestChatOpen(tabId, openPosition);
   }
@@ -173,7 +176,10 @@ export function enterQuestionCompose(
   options?: { transient?: boolean; groupId?: string },
 ): void {
   initializeQuestionBinding(view, binding, true);
-  openPreviewNode(view.presentationAnchor.nodeId, options);
+  openPreviewNode(view.presentationAnchor.nodeId, {
+    ...options,
+    canvasId: view.presentationAnchor.canvasId,
+  });
   usePanelStore
     .getState()
     .requestFocusChatInput(view.conversationOwner.threadId);
@@ -207,11 +213,12 @@ export async function createQuestionNodeAndCompose(opts: {
   onCreated?: (created: { nodeId: CanvasNodeId; threadId: string }) => void;
 }): Promise<void> {
   const canvasId = opts.canvasId ?? useCanvasStore.getState().canvasId;
+  const initialStoreCanvasId = useCanvasStore.getState().canvasId;
   const workspace = usePreviewWorkspaceStore.getState().workspace;
   const workspaceId = useWorkspaceStore.getState().workspaceId;
   const isCurrent = (attempt: { retry: boolean }) =>
     useWorkspaceStore.getState().workspaceId === workspaceId &&
-    useCanvasStore.getState().canvasId === canvasId &&
+    useCanvasStore.getState().canvasId === initialStoreCanvasId &&
     usePreviewWorkspaceStore.getState().workspace === workspace &&
     opts.isCurrent?.(attempt) !== false;
 

@@ -150,7 +150,14 @@ export const usePanelStore = create<PanelState>()(
       requestFocusCanvasSearch: () =>
         set((s) => ({
           isLeftCollapsed: false,
-          leftMode: s.leftMode === 'topics' ? 'topics' : 'layers',
+          leftMode:
+            s.leftMode === 'topics'
+              ? 'topics'
+              : s.leftMode === 'layers'
+                ? 'layers'
+                : s.isStudio
+                  ? 'topics'
+                  : 'layers',
           focusCanvasSearchRequest: (s.focusCanvasSearchRequest ?? 0) + 1,
         })),
 

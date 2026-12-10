@@ -88,10 +88,18 @@ export async function buildAttachmentParts(
         : [];
     // Origin node ids surface as an XML `origin` attribute so the model
     // can follow up via inspect_nodes() / read() for surrounding context.
+    // Cross-Space snapshots additionally advertise `space="..."` so the
+    // model knows the node lives in another Space rather than the current one.
+    const isCrossSpace = Boolean(
+      att.originCanvasId && canvasId && att.originCanvasId !== canvasId,
+    );
+    const spaceAttr = isCrossSpace
+      ? ` space="${escapeXmlAttr(att.originCanvasId!)}"`
+      : '';
     const originAttr =
-      originIds.length === 0
+      (originIds.length === 0
         ? ''
-        : ` origin="${escapeXmlAttr(originIds.join(', '))}"`;
+        : ` origin="${escapeXmlAttr(originIds.join(', '))}"`) + spaceAttr;
 
     switch (att.type) {
       case 'image': {
