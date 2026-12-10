@@ -42,7 +42,7 @@ const modeUpdate = {
 
 describe('ACP session metadata routing', () => {
   it('invalidates only the owning canvas title and never displays raw ACP metadata while awaiting the backend', async () => {
-    const value = { title: 'Backend title', source: 'generated' as const };
+    const value = { title: 'Backend title', source: 'agent' as const };
     useConversationTitleStore.setState({
       entries: Object.fromEntries(
         ['canvas-1', 'canvas-2'].map((canvasId) => [
@@ -98,6 +98,60 @@ describe('ACP session metadata routing', () => {
     );
     expect(queryConversationTitles).not.toHaveBeenCalled();
     expect(useConversationTitleStore.getState().entries).toEqual({});
+  });
+
+  it('invalidates the conversation title when internal set_conversation_title completes', async () => {
+    vi.mocked(queryConversationTitles).mockResolvedValueOnce({
+      titles: {
+        'thread-1': { title: 'Agent self-title', source: 'agent' },
+      },
+    });
+    handleStreamEvent(
+      {
+        type: 'tool_call',
+        data: {
+          toolCallId: 'call-title-1',
+          title: 'set_conversation_title',
+          status: 'in_progress',
+          internalToolName: 'set_conversation_title',
+        },
+      },
+      {
+        threadId: 'thread-1',
+        assistantId: 'assistant-1',
+        titleCanvasId: 'canvas-1',
+      },
+    );
+    expect(queryConversationTitles).not.toHaveBeenCalled();
+
+    handleStreamEvent(
+      {
+        type: 'tool_call_update',
+        data: {
+          toolCallId: 'call-title-1',
+          status: 'completed',
+          rawOutput: {
+            tool: 'set_conversation_title',
+            status: 'success',
+            data: { title: 'Agent self-title', updated: true },
+          },
+        },
+      },
+      {
+        threadId: 'thread-1',
+        assistantId: 'assistant-1',
+        titleCanvasId: 'canvas-1',
+      },
+    );
+    expect(queryConversationTitles).toHaveBeenCalledExactlyOnceWith({
+      canvasId: 'canvas-1',
+      threadIds: ['thread-1'],
+    });
+    await refreshConversationTitles('canvas-1', ['thread-1']);
+    expect(getConversationTitle('canvas-1', 'thread-1')).toEqual({
+      title: 'Agent self-title',
+      source: 'agent',
+    });
   });
 
   it('dispatches updates only to the sink registered for the owning thread', () => {

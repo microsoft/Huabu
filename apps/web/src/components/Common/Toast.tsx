@@ -55,6 +55,12 @@ export interface ToastItem {
    * stay clean (no × needed).
    */
   dismissible?: boolean;
+  /**
+   * Optional lifecycle callback invoked once when the toast is removed
+   * (whether by auto-dismiss timeout, × close button, action click, or
+   * programmatic `dismissToast`).
+   */
+  onDismiss?: () => void;
 }
 
 // ─── Global toast state ────────────────────────────────────────────────
@@ -79,6 +85,7 @@ export function toast(
     action?: ToastAction;
     secondaryAction?: ToastAction;
     dismissible?: boolean;
+    onDismiss?: () => void;
   },
 ): string {
   const id = `toast-${++_nextId}`;
@@ -89,8 +96,11 @@ export function toast(
 
 /** Dismiss a single toast by id. */
 export function dismissToast(id: string) {
+  const dismissed = _toasts.find((t) => t.id === id);
+  if (!dismissed) return;
   _toasts = _toasts.filter((t) => t.id !== id);
   emit();
+  dismissed.onDismiss?.();
 }
 
 // ─── React component ──────────────────────────────────────────────────

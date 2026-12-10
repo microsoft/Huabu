@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "exports": {
     "./desktop-tabs": {
-      "types": "./src/types/desktop-tabs.ts"
+      "types": "./src/types/desktop-tabs.ts",
+      "import": "./src/types/desktop-tabs.ts"
     },
     "./service-package": {
       "types": "./src/types/api/service-package.ts",
@@ -32,6 +33,22 @@
     "./agent-working-directory": {
       "types": "./src/utils/agent-working-directory.ts",
       "import": "./src/utils/agent-working-directory.ts"
+    },
+    "./connection-shell": {
+      "types": "./src/utils/connection-shell.ts",
+      "import": "./src/utils/connection-shell.ts"
+    },
+    "./data-node-validation": {
+      "types": "./src/utils/data-node-validation.ts",
+      "import": "./src/utils/data-node-validation.ts"
+    },
+    "./interactive-view-actions": {
+      "types": "./src/utils/interactive-view-actions.ts",
+      "import": "./src/utils/interactive-view-actions.ts"
+    },
+    "./web-page-probe": {
+      "types": "./src/utils/web-page-probe.ts",
+      "import": "./src/utils/web-page-probe.ts"
     }
   },
   "files": [

@@ -11,6 +11,7 @@ export const AGENT_NODE_OWNED_DATA_KEYS = [
   'invocationToken',
   'lastActivityAt',
   'viewed',
+  'awaitingApproval',
   'threadId',
   'conversationTitleSource',
 ] as const;

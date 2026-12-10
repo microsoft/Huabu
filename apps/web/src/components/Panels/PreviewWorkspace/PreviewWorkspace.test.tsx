@@ -28,15 +28,25 @@ import {
   rememberMessageListScrollPosition,
   restoreMessageListScrollPosition,
 } from '@/components/Messages/messageListScroll';
+import { useBrowserPdfBlobUrl } from '@/components/Nodes/pdf/browserPdfViewer';
 import useCanvasStore from '@/store/canvasStore';
 import * as canvasModule from '@/store/canvasStore';
 import { useChatStore } from '@/store/chatStore';
 import {
+  dataPreviewDraftKey,
+  useDataPreviewDraftStore,
+} from '@/store/dataPreviewDraftStore';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
+import {
+  openFileReference,
   openPreviewNode,
   openPreviewUrl,
 } from '@/store/previewWorkspace/actions';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
-import { messageListViewKey } from '@/store/previewWorkspace/scrollMemory';
+import {
+  messageListViewKey,
+  previewTargetKey,
+} from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
@@ -131,6 +141,21 @@ vi.mock('../ChatPanel', () => ({
   ),
 }));
 
+const browserPdfTestBlob = new Blob(['%PDF-1.7'], {
+  type: 'application/pdf',
+});
+
+function MockBrowserPdfPreview({ id }: { id: string }) {
+  const blobUrl = useBrowserPdfBlobUrl(browserPdfTestBlob, true);
+  return (
+    <div data-preview-node-id={id}>
+      {blobUrl ? (
+        <iframe title={id} data-preview-pdf-id={id} src={blobUrl} />
+      ) : null}
+    </div>
+  );
+}
+
 vi.mock('../../Nodes/NodePreviewContent', () => ({
   NodePreviewContent: ({
     id,
@@ -138,12 +163,15 @@ vi.mock('../../Nodes/NodePreviewContent', () => ({
   }: {
     id?: string;
     focusRequestNonce?: number;
-  }) => (
-    <div
-      data-preview-node-id={id}
-      data-focus-request-nonce={focusRequestNonce}
-    />
-  ),
+  }) =>
+    id?.startsWith('browser-pdf-') ? (
+      <MockBrowserPdfPreview id={id} />
+    ) : (
+      <div
+        data-preview-node-id={id}
+        data-focus-request-nonce={focusRequestNonce}
+      />
+    ),
 }));
 
 const CANVAS_ID = 'canvas-1';
@@ -206,6 +234,7 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  useDataPreviewDraftStore.getState().reset();
   useCanvasStore.setState({
     nodes: [],
     canvasId: '',
@@ -1481,6 +1510,62 @@ describe('tab batch close menu', () => {
     expect(store().workspace.groups).toHaveLength(1);
     expect(onCollapse).toHaveBeenCalledOnce();
   });
+
+  it('prompts before closing a tab or batch containing a dirty Data Node draft', async () => {
+    const dataTab = openNode('data-1');
+    const noteTab = openNode('note-1');
+    const draftKey = dataPreviewDraftKey(CANVAS_ID, 'data-1')!;
+    useDataPreviewDraftStore.getState().setSession(draftKey, {
+      draftText: '{"dirty":true}',
+      baselineText: '{"dirty":false}',
+      baseRev: 'rev-1',
+      activeSchema: null,
+      saveError: null,
+      conflict: null,
+    });
+
+    render([
+      canvasNode('data-1', 'Config Data', 'data'),
+      canvasNode('note-1', 'Notes', 'note'),
+    ]);
+
+    // Closing via batch menu "Close other tabs" on noteTab intercepts because data-1 is dirty
+    await openMenu(noteTab);
+    await act(async () => menuItem('Close other tabs')?.click());
+
+    // Tab was NOT closed yet; dirty dataTab was activated and discard modal appeared
+    expect(store().workspace.tabs[dataTab]).toBeDefined();
+    expect(store().workspace.groups[0].activeTabId).toBe(dataTab);
+    const keepBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="preview-workspace-keep-editing"]',
+    );
+    expect(keepBtn).not.toBeNull();
+    await act(async () => keepBtn?.click());
+    expect(
+      document.querySelector('[data-testid="preview-workspace-keep-editing"]'),
+    ).toBeNull();
+    expect(
+      useDataPreviewDraftStore.getState().sessions[draftKey],
+    ).toBeDefined();
+
+    // Direct tab close button also prompts, and confirming Discard clears draft & closes tab
+    const closeDataBtn = container?.querySelector<HTMLButtonElement>(
+      `[data-preview-tab-id="${dataTab}"] button[aria-label^="Close "]`,
+    );
+    expect(closeDataBtn).not.toBeNull();
+    await act(async () => closeDataBtn?.click());
+
+    const discardBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="preview-workspace-discard-changes"]',
+    );
+    expect(discardBtn).not.toBeNull();
+    await act(async () => discardBtn?.click());
+
+    expect(store().workspace.tabs[dataTab]).toBeUndefined();
+    expect(
+      useDataPreviewDraftStore.getState().sessions[draftKey],
+    ).toBeUndefined();
+  });
 });
 
 describe('split', () => {
@@ -1702,6 +1787,92 @@ describe('split', () => {
     expect(
       container?.querySelectorAll('[data-preview-active="false"]'),
     ).toHaveLength(2);
+  });
+
+  it('retains browser-mode PDF iframes and unrevoked blob URLs across multi-tab switches under StrictMode, and revokes on close', async () => {
+    const createdUrls: string[] = [];
+    const revokedUrls: string[] = [];
+    const createObjectURLSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation(() => {
+        const next = `blob:http://localhost/workspace-pdf-${createdUrls.length + 1}`;
+        createdUrls.push(next);
+        return next;
+      });
+    const revokeObjectURLSpy = vi
+      .spyOn(URL, 'revokeObjectURL')
+      .mockImplementation((url) => {
+        revokedUrls.push(url);
+      });
+
+    try {
+      const nodes = [
+        canvasNode('browser-pdf-1', 'Paper.pdf', 'pdf'),
+        canvasNode('note-1', 'Note 1'),
+        canvasNode('note-2', 'Note 2'),
+        canvasNode('note-3', 'Note 3'),
+      ];
+      useCanvasStore.setState({ nodes, canvasId: CANVAS_ID });
+      const pdfTabId = openNode('browser-pdf-1');
+
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          <StrictMode>
+            <PreviewWorkspace />
+          </StrictMode>,
+        );
+      });
+
+      const initialIframe = container.querySelector<HTMLIFrameElement>(
+        'iframe[data-preview-pdf-id="browser-pdf-1"]',
+      );
+      expect(initialIframe).not.toBeNull();
+      const activeBlobUrl = initialIframe?.getAttribute('src');
+      expect(activeBlobUrl).toBeTruthy();
+      expect(revokedUrls).not.toContain(activeBlobUrl);
+
+      // Switch across 3 non-PDF tabs (`note-1 -> note-2 -> note-3`): ordinary
+      // warm retention only keeps 1 recent non-PDF tab, yet `browser-pdf-1`
+      // stays mounted with its exact iframe DOM node and unrevoked blob URL.
+      for (const noteId of ['note-1', 'note-2', 'note-3']) {
+        await act(async () => {
+          openNode(noteId);
+        });
+        expect(
+          container.querySelector(
+            'iframe[data-preview-pdf-id="browser-pdf-1"]',
+          ),
+        ).toBe(initialIframe);
+        expect(revokedUrls).not.toContain(activeBlobUrl);
+      }
+
+      // Return to `browser-pdf-1`: exact same iframe element and src remain active.
+      await act(async () => {
+        store().activateTab(pdfTabId);
+      });
+      expect(
+        container.querySelector(
+          '[data-preview-active="true"] iframe[data-preview-pdf-id="browser-pdf-1"]',
+        ),
+      ).toBe(initialIframe);
+      expect(initialIframe?.getAttribute('src')).toBe(activeBlobUrl);
+      expect(revokedUrls).not.toContain(activeBlobUrl);
+
+      // Switch away and close the inactive PDF tab: immediately revokes its blob URL.
+      await act(async () => {
+        openNode('note-3');
+      });
+      await act(async () => {
+        store().closeTab(pdfTabId);
+      });
+      expect(revokedUrls).toContain(activeBlobUrl);
+    } finally {
+      createObjectURLSpy.mockRestore();
+      revokeObjectURLSpy.mockRestore();
+    }
   });
 
   it('renders one visual divider between split groups', () => {
@@ -2101,5 +2272,56 @@ describe('right panel host', () => {
     );
     expect(enterToggle?.getAttribute('aria-label')).toBe('Fullscreen');
     expect(enterToggle?.querySelector('.lucide-maximize')).not.toBeNull();
+  });
+
+  it('mounts InPreviewSearchBar for node-free file tabs and transfers open search state on openFileReference', () => {
+    const fileTarget = {
+      kind: 'file' as const,
+      canvasId: CANVAS_ID,
+      agentletId: 'dev-1',
+      path: '/docs/spec.md',
+    };
+    const fileKey = previewTargetKey(fileTarget);
+    store().openPreviewTarget(fileTarget, { transient: true });
+    usePreviewSearchStore.getState().open(fileKey);
+    usePreviewSearchStore.getState().setQuery('architecture');
+
+    render([
+      {
+        id: 'existing-file-ref',
+        type: 'fileReference',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'spec.md',
+          fileReference: { agentletId: 'dev-1', path: '/docs/spec.md' },
+        },
+      },
+    ]);
+
+    const groupEl = container?.querySelector(
+      '[data-preview-group-id="g1"] [data-preview-active="true"]',
+    );
+    expect(
+      groupEl
+        ?.querySelector('[data-search-scope="node"]')
+        ?.getAttribute('data-search-node-id'),
+    ).toBe(fileKey);
+    expect(groupEl?.querySelector('input')?.value).toBe('architecture');
+
+    // Promoting via Add to Space ("openFileReference") migrates the active search session to the fileReference nodeId.
+    act(() => {
+      openFileReference(
+        CANVAS_ID,
+        { agentletId: 'dev-1', path: '/docs/spec.md' },
+        'spec.md',
+      );
+    });
+
+    expect(usePreviewSearchStore.getState()).toMatchObject({
+      nodeId: 'existing-file-ref',
+      query: 'architecture',
+      isOpen: true,
+    });
+    usePreviewSearchStore.getState().close();
   });
 });

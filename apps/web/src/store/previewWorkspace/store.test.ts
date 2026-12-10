@@ -13,7 +13,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEmptyWorkspace, openTarget, type PreviewTarget } from './model';
 import { usePanelStore } from '../panelStore';
 import { useRemoteConversationOwnerStore } from '../remoteConversationOwner';
-import { readWorkspace, writeWorkspace } from './persistence';
+import {
+  readWorkspace,
+  readWorkspaceCollapsed,
+  writeWorkspace,
+} from './persistence';
 import {
   selectActiveNodeId,
   selectActiveTab,
@@ -535,5 +539,95 @@ describe('selectors', () => {
 
   it('reports no group for a tab that is not open', () => {
     expect(selectGroupOfTab(store(), 'missing')).toBeNull();
+  });
+});
+
+describe('panel collapse and cross-Space move cleanup', () => {
+  beforeEach(() => {
+    store().loadForCanvas(CANVAS);
+    usePanelStore.setState({
+      isRightCollapsed: false,
+      isPreviewFullscreen: false,
+    });
+  });
+
+  it('collapses the right panel and exits fullscreen when validation removes the final tab', () => {
+    store().openPreviewTarget(node('only-node'));
+    usePanelStore.setState({
+      isRightCollapsed: false,
+      isPreviewFullscreen: true,
+    });
+
+    store().validate(new Set());
+
+    expect(store().workspace.tabs).toEqual({});
+    expect(usePanelStore.getState()).toMatchObject({
+      isRightCollapsed: true,
+      isPreviewFullscreen: false,
+    });
+  });
+
+  it('keeps the panel open when validation leaves surviving tabs or workspace was already empty', () => {
+    store().validate(new Set());
+    expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+
+    store().openPreviewTarget(node('deleted'));
+    const chatTab = store().openPreviewTarget(chat('thread-1'));
+    store().validate(new Set());
+    expect(Object.keys(store().workspace.tabs)).toEqual([chatTab]);
+    expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+  });
+
+  it('suppresses deleted-Question conversation conversion only while a cross-Space move is pending', () => {
+    useRemoteConversationOwnerStore.setState({
+      entries: {
+        known: {
+          lastKnownOwner: {
+            canvasId: CANVAS,
+            nodeId: 'question-1',
+            threadId: 'thread-q1',
+            spaceTitle: 'Source',
+            source: {
+              hasAuthoredContent: true,
+              agentBinding: { kind: 'internal' },
+            },
+          },
+        },
+      },
+    });
+
+    store().openPreviewTarget(node('question-1'));
+    const release = store().markPendingNodeMove(CANVAS, ['question-1']);
+    store().validate(new Set());
+    release();
+
+    expect(store().workspace.tabs).toEqual({});
+    expect(usePanelStore.getState().isRightCollapsed).toBe(true);
+
+    usePanelStore.setState({ isRightCollapsed: false });
+    const localTab = store().openPreviewTarget(node('question-1'));
+    store().validate(new Set());
+    expect(store().workspace.tabs[localTab]?.target).toEqual({
+      kind: 'conversation',
+      canvasId: CANVAS,
+      nodeId: 'question-1',
+      threadId: 'thread-q1',
+    });
+    expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+  });
+
+  it('cleans up persisted layout and marks it collapsed when the source Space left memory before completion', () => {
+    store().openPreviewTarget(node('moved-a'));
+    store().loadForCanvas(OTHER);
+    usePanelStore.setState({ isRightCollapsed: false });
+    const otherTab = store().openPreviewTarget(node('other-node', OTHER));
+
+    store().closeMovedSourceNodes(CANVAS, ['moved-a']);
+
+    expect(store().canvasId).toBe(OTHER);
+    expect(Object.keys(store().workspace.tabs)).toEqual([otherTab]);
+    expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+    expect(readWorkspace(CANVAS)?.tabs).toEqual({});
+    expect(readWorkspaceCollapsed(CANVAS)).toBe(true);
   });
 });

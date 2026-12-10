@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe('conversation title API', () => {
   it('sends the shared batch body to the query endpoint', async () => {
     const payload = {
-      titles: { thread: { title: 'Topic', source: 'generated' } },
+      titles: { thread: { title: 'Topic', source: 'agent' } },
     };
     const fetch = vi
       .fn()

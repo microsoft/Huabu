@@ -9,8 +9,6 @@ import { useNavigate } from 'react-router-dom';
 
 import { SPACE_SHORTCUT_SIZE } from '@huabu/shared/canvas-engine';
 
-import { ApiError } from '@/api/_client';
-import { renameSpace } from '@/api/spaceCard';
 import { Button } from '@/components/Common/Button';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { toast } from '@/components/Common/Toast';
@@ -24,6 +22,7 @@ import {
   getElectronBridge,
   requireDesktopTabSuccess,
 } from '@/hooks/useElectron';
+import { resolvePreferredSpaceView } from '@/hooks/usePreferredSpacePath';
 import { useTextAutoSize } from '@/hooks/useTextAutoSize';
 import useCanvasStore from '@/store/canvasStore';
 import { useIdentityStore } from '@/store/identityStore';
@@ -33,8 +32,14 @@ import {
   FONT_FAMILY_CSS,
   getQuestionFontOpts,
 } from '@/utils/node/nodeFontConfig';
+import { buildSpacePath } from '@/utils/spaceRoute';
 
 import { SpaceAgentActivity } from './SpaceAgentActivity';
+import {
+  renameSpaceTitle,
+  resolveSpaceRenameAccess,
+  SPACE_RENAME_ERROR_KEY,
+} from './spaceRename';
 import {
   OPEN_SPACE_SHORTCUT_EVENT,
   RENAME_SPACE_SHORTCUT_EVENT,
@@ -107,12 +112,13 @@ export const SpacePreviewNode = memo(
     const bubble = useIdentityStore(
       (state) => state.identity?.provider === 'bubble',
     );
-    const canManage =
-      snapshot?.status === 'ready'
-        ? (snapshot.access?.manage ?? !bubble)
-        : !bubble;
-    const canRename =
-      canOpen && canManage && !data.locked && data.targetCanvasId !== worldId;
+    const canRename = resolveSpaceRenameAccess({
+      targetStatus,
+      snapshot,
+      bubble,
+      targetCanvasId: data.targetCanvasId,
+      worldId,
+    });
     useEffect(() => {
       if (!canRename) {
         cancelled.current = true;
@@ -146,29 +152,17 @@ export const SpacePreviewNode = memo(
       setSaving(true);
       setRenameError(null);
       try {
-        const result = await renameSpace(data.targetCanvasId, {
+        const result = await renameSpaceTitle(
+          data.targetCanvasId,
           title,
-          expectedTitle: expectedTitle.current,
-        });
-        const current = useWorkspaceStore.getState();
-        if (current.workspaceId !== workspaceId || current.isSyncing) return;
-        current.setSpaceTitle(data.targetCanvasId, result.title);
-        void current.refreshSpaceTitles([data.targetCanvasId]);
-        refreshSpaceCardActivity();
-        cancelled.current = true;
-        setEditing(false);
-      } catch (error) {
-        setRenameError(
-          t(
-            error instanceof ApiError && error.code === 'CANVAS_TITLE_CONFLICT'
-              ? 'spacePreview.nameConflict'
-              : error instanceof ApiError &&
-                  error.code === 'SPACE_TITLE_CHANGED'
-                ? 'spacePreview.nameChanged'
-                : 'spacePreview.renameFailed',
-          ),
+          expectedTitle.current,
         );
-        refreshSpaceCardActivity();
+        if (result.ok) {
+          cancelled.current = true;
+          setEditing(false);
+        } else {
+          setRenameError(t(SPACE_RENAME_ERROR_KEY[result.reason]));
+        }
       } finally {
         savingRef.current = false;
         setSaving(false);
@@ -180,9 +174,15 @@ export const SpacePreviewNode = memo(
         const state = isChildEntry
           ? undefined
           : { returnToSpace: canvasId, workspaceId };
+        const preferredView = resolvePreferredSpaceView(data.targetCanvasId);
         if (openIn === 'current-tab' && tabs) {
           void tabs
-            .open({ canvasId: data.targetCanvasId, openIn, state })
+            .open({
+              canvasId: data.targetCanvasId,
+              ...(preferredView === 'studio' ? { spaceView: 'studio' } : {}),
+              openIn,
+              state,
+            })
             .then((result) => {
               if (!result.ok && result.cancelled) return;
               requireDesktopTabSuccess(result);
@@ -195,7 +195,7 @@ export const SpacePreviewNode = memo(
             });
           return;
         }
-        const path = `/canvas/${encodeURIComponent(data.targetCanvasId)}`;
+        const path = buildSpacePath(data.targetCanvasId, preferredView);
         if (isChildEntry) navigate(path);
         else navigate(path, { state });
       },

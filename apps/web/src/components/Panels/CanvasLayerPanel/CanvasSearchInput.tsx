@@ -25,6 +25,7 @@ import { TextInput } from '../../Common/TextInput';
 
 interface CanvasSearchInputProps {
   inputRef?: React.RefObject<HTMLInputElement>;
+  closeOnUnmount?: boolean;
 }
 
 const searchShortcutKeys = getShortcutKeys('search.open');
@@ -45,6 +46,7 @@ export function ensureCanvasSearchScope(canvasId: string | null): void {
 
 export const CanvasSearchInput = ({
   inputRef: externalRef,
+  closeOnUnmount = true,
 }: CanvasSearchInputProps): React.JSX.Element => {
   const { t } = useTranslation();
   const localRef = useRef<HTMLInputElement>(null);
@@ -73,17 +75,18 @@ export const CanvasSearchInput = ({
   useEffect(() => {
     if (focusRequest === null || isLeftCollapsed) return;
     const input = inputRef.current;
-    if (!input) return;
+    if (!input || input.closest('.hidden')) return;
     input.focus({ preventScroll: true });
     input.select();
     usePanelStore.setState({ focusCanvasSearchRequest: null });
   }, [focusRequest, isLeftCollapsed, inputRef]);
 
   useEffect(() => {
+    if (!closeOnUnmount) return;
     return () => {
       useSearchStore.getState().close();
     };
-  }, []);
+  }, [closeOnUnmount]);
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -144,7 +147,7 @@ export const CanvasSearchInput = ({
         onKeyDown={handleKeyDown}
         placeholder={t('layers.searchPlaceholder')}
         spellCheck={false}
-        className="placeholder:text-fg-muted min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-1 text-sm font-normal placeholder:text-xs focus:ring-0"
+        className="placeholder:text-fg-muted min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-1 text-sm font-normal placeholder:text-xs focus:ring-0 max-md:text-base"
         data-canvas-search-input="true"
         data-search-scope="canvas"
         aria-label={t('layers.searchAria')}
@@ -152,7 +155,7 @@ export const CanvasSearchInput = ({
       />
       {isStreaming && (
         <Loader2
-          size={11}
+          size={12}
           className="text-fg-subtle shrink-0 animate-spin"
           aria-label={t('search.searching')}
         />
@@ -178,9 +181,9 @@ export const CanvasSearchInput = ({
           size="sm"
           title={`${t('search.clear')} (${formatShortcutById('search.close')})`}
           onClick={handleClear}
-          className="p-0.5!"
+          className="p-0.5! [&_svg]:h-3 [&_svg]:w-3"
         >
-          <X size={11} />
+          <X size={12} />
         </Button>
       )}
     </div>

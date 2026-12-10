@@ -3,7 +3,11 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { executeCanvasCommands, measuredSizeKey } from '../index.js';
+import {
+  estimatedSizeKey,
+  executeCanvasCommands,
+  measuredSizeKey,
+} from '../index.js';
 
 import type {
   CanvasCommand,
@@ -120,6 +124,38 @@ describe('APPLY_MEASURED_SIZE', () => {
     expect(writeResult.nodes).toBe(nodes);
   });
 
+  it('ignores a measurement taken before a Question was renamed', () => {
+    const question = (label: string) =>
+      text('q', {
+        type: 'question',
+        data: { type: 'question', label, content: 'The question asked' },
+      });
+    const stale = measuredSizeKey(question('A long first title that wraps'));
+    const { commandResults } = report(
+      [question('Short')],
+      [{ nodeId: 'q', width: 200, height: 135, measuredFor: stale }],
+    );
+    expect(commandResults[0]).toMatchObject({
+      applied: false,
+      reason: 'no-op',
+    });
+  });
+
+  it('keys a Text node by its content alone, and a Question by what it shows', () => {
+    const labelled = (type: string, label: string) =>
+      text('n', { type, data: { type, label, content: 'same' } });
+    expect(measuredSizeKey(labelled('text', 'one'))).toBe(
+      measuredSizeKey(labelled('text', 'two')),
+    );
+    expect(measuredSizeKey(labelled('question', 'one'))).not.toBe(
+      measuredSizeKey(labelled('question', 'two')),
+    );
+    // Surrounding whitespace is not shown.
+    expect(measuredSizeKey(labelled('question', 'one'))).toBe(
+      measuredSizeKey(labelled('question', ' one ')),
+    );
+  });
+
   it('ignores a measurement taken at another authored width', () => {
     const stale = measuredSizeKey(text('t'));
     const { commandResults } = report(
@@ -179,6 +215,82 @@ describe('APPLY_MEASURED_SIZE', () => {
             measuredFor: measuredSizeKey(node),
           },
         ],
+      ).commandResults[0].applied,
+    ).toBe(false);
+  });
+
+  it('stores an estimate as a footprint that is not a measurement', () => {
+    const node = text('t');
+    const key = measuredSizeKey(node);
+    const { writeResult } = report(
+      [node],
+      [
+        {
+          nodeId: 't',
+          width: 200,
+          height: 120,
+          measuredFor: key,
+          estimated: true,
+        },
+      ],
+      'system',
+    );
+
+    expect(writeResult.nodes[0]).toMatchObject({
+      measured: { width: 200, height: 120 },
+      data: {
+        measuredSize: {
+          width: 200,
+          height: 120,
+          measuredFor: estimatedSizeKey(node),
+        },
+      },
+    });
+    expect(estimatedSizeKey(node)).not.toBe(key);
+  });
+
+  it('lets a measurement replace an estimate, and not the reverse', () => {
+    const node = text('t');
+    const key = measuredSizeKey(node);
+    const estimate = {
+      nodeId: 't',
+      width: 200,
+      height: 120,
+      measuredFor: key,
+      estimated: true,
+    };
+    const estimated = report([node], [estimate], 'system').writeResult.nodes;
+
+    const measured = report(estimated, [
+      { nodeId: 't', width: 200, height: 84, measuredFor: key },
+    ]);
+    expect(measured.commandResults[0].applied).toBe(true);
+    expect(measured.writeResult.nodes[0]).toMatchObject({
+      measured: { width: 200, height: 84 },
+      data: { measuredSize: { height: 84, measuredFor: key } },
+    });
+
+    expect(
+      report(measured.writeResult.nodes, [estimate], 'system').commandResults[0]
+        .applied,
+    ).toBe(false);
+  });
+
+  it('ignores an estimate made for other content', () => {
+    const node = text('t');
+    expect(
+      report(
+        [node],
+        [
+          {
+            nodeId: 't',
+            width: 200,
+            height: 120,
+            measuredFor: measuredSizeKey(text('t', { style: { width: 320 } })),
+            estimated: true,
+          },
+        ],
+        'system',
       ).commandResults[0].applied,
     ).toBe(false);
   });

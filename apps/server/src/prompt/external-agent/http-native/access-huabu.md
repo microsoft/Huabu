@@ -1,6 +1,6 @@
 # Accessing this Huabu Space
 
-You are working with a **Huabu** Space, an infinite visual surface of notes, images, PDFs, sketches, questions, frames, and links. You do not see the Space directly. Use plain HTTP (`curl`, `wget`, `Invoke-RestMethod`, Python, or Node `fetch`) with the pre-injected environment, and prefer direct `query`, `download`, `upload`, and `execute` operations for deterministic reads and edits; they work without an internal model provider:
+You are working with a **Huabu** Space, an infinite visual surface of notes, JSON data nodes, images, PDFs, sketches, questions, frames, and links. You do not see the Space directly. Use plain HTTP (`curl`, `wget`, `Invoke-RestMethod`, Python, or Node `fetch`) with the pre-injected environment, and prefer direct `query`, `download`, `upload`, and `execute` operations for deterministic reads and edits; they work without an internal model provider:
 
 - `HUABU_RFS_URL` — Space base URL, with no trailing slash.
 - `HUABU_RFS_TOKEN` — bearer credential (`AUTH="Authorization: Bearer $HUABU_RFS_TOKEN"`).
@@ -11,7 +11,7 @@ You are working with a **Huabu** Space, an infinite visual surface of notes, ima
 Huabu separates bounded graph/geometry operations (`query`, `execute`) from out-of-band file bytes (`download`, `upload`):
 
 - **Coordinates:** x increases right and y increases downward. `position` is a node's top-left corner in **parent-local** coordinates (relative to its parent frame, or world coordinates at root); query results also include read-only `absolutePosition` in world coordinates.
-- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement), and re-query after mutations when exact final geometry matters. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
+- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement). Put new content beside the node it answers or derives from, else the group it joins, else the selection, else this conversation's Question node. `execute` reports `overlaps` (nodes you placed that now cover a sibling) and `unmeasured` (height unknown: give that Note a fixed height). Clear overlaps: shift what a grown node covers; a new node displaces an existing one only if it relates to the anchor more closely. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
 - **Live operation contracts:** Fetch `/capabilities` once for protocol limits, permissions, execution semantics, and supported types, then load the schema only for the operation you are about to use rather than guessing fields:
 
 ```bash
@@ -29,7 +29,7 @@ Re-fetch the relevant capability when validation fails. Validation and transport
 
 Send one bounded query object to `POST query`. Inspect responses report `count`, `total`, and `truncated`; search responses report `count` and `truncated`—narrow predicates or raise `limit` within the advertised maximum when truncated. Every response also returns `basis` (a Space read-version token for `POST execute`):
 
-- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`).
+- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`; a node an Agent made or changed includes `agentSources`, the conversations that did, latest first).
 - `GET_SPACE_OUTLINE` — whole-Space orientation, bounding box, and clusters when no anchor is known.
 - `INSPECT_EDGES` — edge endpoints and complete visual style.
 - `SEARCH` — bounded literal search across labels, metadata, node bodies, and question threads.
@@ -54,7 +54,7 @@ curl -fsS -H "$AUTH" "$HUABU_RFS_URL/download/sketch-raster-abc123.png" -o /tmp/
 
 ### Download
 
-Pass a URL-encoded `<nodeId>` (from `<node id="...">`, `<note id="...">`, or `INSPECT_NODES`) or `<artifactKey>` (from `X-Huabu-Src`, snapshot `src`, or inline Note images) to `GET /download/<id>`. Downloading a `<nodeId>` fetches that node's text/Markdown record plus `X-Huabu-Node-*`, `X-Huabu-Src`, `X-Huabu-Basis`, and `ETag` headers (pass `X-Huabu-Src` to a second `download` when you need a PDF/media node's raw binary file). Always write bodies to a file rather than stdout, and send `If-None-Match` (using `ETag`, `INSPECT_NODES.rev`, or a Space Skill Note's `rev`) staged to a temporary file so `304 Not Modified` never overwrites a cached file:
+Pass a URL-encoded `<nodeId>` (from `<node id="...">`, `<note id="...">`, `<data id="...">`, or `INSPECT_NODES`) or `<artifactKey>` (from `X-Huabu-Src`, snapshot `src`, or inline Note images) to `GET /download/<id>`. Downloading a `<nodeId>` fetches that node's text/Markdown record (including `dataSchema` frontmatter and JSON body for `data` nodes) plus `X-Huabu-Node-*`, `X-Huabu-Src`, `X-Huabu-Basis`, and `ETag` headers (pass `X-Huabu-Src` to a second `download` when you need a PDF/media node's raw binary file). Always write bodies to a file rather than stdout, and send `If-None-Match` (using `ETag`, `INSPECT_NODES.rev`, or a Space Skill Note's `rev`) staged to a temporary file so `304 Not Modified` never overwrites a cached file:
 
 ```bash
 STATUS="$(curl -sS -H "$AUTH" -H 'If-None-Match: "3d7e"' \
@@ -84,9 +84,9 @@ curl -fsS -H "$AUTH" -H "Content-Type: application/json" \
   --data-binary @/tmp/huabu-execute.json "$HUABU_RFS_URL/execute"
 ```
 
-- `CREATE_NODES` — create nodes (`note`/`text`/`question` take authored body in `data.content` without YAML frontmatter; media nodes take `data.src`; `position` required).
+- `CREATE_NODES` — create nodes (`note`/`text`/`question` take authored body in `data.content` without YAML frontmatter; `data` takes JSON in `data.content` plus optional `data.dataSchema` without secrets; media nodes take `data.src`; `position` required).
 - `INITIALIZE_PDF_NOTE` — create or reuse a PDF's linked hidden Note (`results[].nodes[0].nodeId`), then read/edit that Note by its own ID.
-- `MERGE_NODE_DATA` — patch node fields (`patch.content` takes Markdown body only, stripped of downloaded `---` frontmatter, and requires unquoted `ETag` in `expectRev`; `properties` and `propertyDisplayKeys` need no `expectRev`—keep them in a separate patch entry from `content`).
+- `MERGE_NODE_DATA` — patch node fields (`patch.content` takes Markdown or JSON body only, stripped of downloaded `---` frontmatter, and requires unquoted `ETag` in `expectRev`; `patch.dataSchema` updates or clears a Data Node's schema and requires `expectRev`; `properties` and `propertyDisplayKeys` need no `expectRev`—keep them in a separate patch entry from `content` or `dataSchema`).
 - `DELETE_NODES` — delete nodes by ID (incident edges are removed automatically).
 - `SET_NODE_GEOMETRY` — move or resize nodes in parent-local coordinates (`size.height: "auto"` fits a `note` to its text).
 - `SET_NODE_PARENT` — move nodes into a Frame, or to root with `parentId: null`.
@@ -136,17 +136,22 @@ For `parentId`, `style`, or `properties` fields fetch `GET capabilities/commands
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation:
 
-- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+An Agent Node the user selected, mentioned (`@`) or connected, started or not, is the Agent they mean: talk to it, and create one only when none fits.
+
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then `POST /agent/<threadId>/prompt` with actual prompt bytes (set `X-Huabu-Event-Mode: all` and read until `event: accepted` for asynchronous handoff). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
+- **Create an Agent Node:** Fetch `GET /agent/profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; `text/plain` without `profileId` requires a `default: true` Profile). Send `POST /agent` as `application/json` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `X-Huabu-Agent-Start: false` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 
 ```bash
-curl -fsS -H "$AUTH" "$HUABU_RFS_URL/agent/profiles"
+curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" "$HUABU_RFS_URL/agent/profiles"
 curl -N -H "$AUTH" -H "Content-Type: application/json" \
   -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
   --data-binary '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}' \
   "$HUABU_RFS_URL/agent"
-curl -N -H "$AUTH" -H "Content-Type: text/plain" --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
+curl -N -H "$AUTH" -H "Content-Type: text/plain" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
+  --data-binary @./follow-up.txt "$HUABU_RFS_URL/agent/thread-123/prompt"
 ```
+
+To hear back from an Agent you start, ask it in plain words, hand over with `X-Huabu-Agent-Start: false` then an `X-Huabu-Event-Mode: all`, `X-Huabu-Awaits-Answer: false` prompt closed after `accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent-Start`), SSE framing, and `event: accepted` handoff rules, load `GET skill/agents`.
 
@@ -155,7 +160,7 @@ For full `POST /agent` JSON options (`additionalInitialPreamble`, `X-Huabu-Agent
 Load an authenticated focused guide only when the task requires it (`curl -fsS -H "$AUTH" "$HUABU_RFS_URL/skill/<id>"`):
 
 - `GET skill/layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes.
+- `GET skill/pages` — how to author static or interactive HTML pages for a `web` node, including Data Node form bindings, Space/Agent capabilities, and `MessagePort` actions.
 - `GET skill/agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `event: accepted` asynchronous handoff semantics.
 - `GET skill/services` — configured provider Service discovery (`/services`), Package archive download (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory `POST /services/<id>/lease`. Never print, persist, or pass leased credentials via argv or shell env.
 - `GET skill/tasks` — durable long-horizon Tasks and Runs.
-- `GET skill/interactive-views` — durable sandboxed HTML Views with Host-owned state, bindings, navigation, and Agent actions.

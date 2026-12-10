@@ -8,22 +8,30 @@ import type { Namespace } from '@agenetes/protocol';
 interface TurnLease {
   released: Promise<void>;
   resolveReleased: () => void;
+  excludeControls: boolean;
 }
 
 const activeThreads = new Map<string, TurnLease>();
+const activeSessionControls = new Map<string, Set<() => void>>();
 
 /**
  * Acquire exclusive execution for one live thread.
  *
- * Returns an idempotent release callback, or `null` when another turn is
- * already running.
+ * Move also excludes ACP session controls for the thread. Returns an
+ * idempotent release callback, or `null` when admission is busy.
  */
 export function acquireAgentTurn(
   threadId: string,
   namespace?: Namespace,
+  { excludeControls = false }: { excludeControls?: boolean } = {},
 ): (() => void) | null {
   const key = threadIdentityKey({ threadId, namespace });
-  if (activeThreads.has(key)) return null;
+  if (
+    activeThreads.has(key) ||
+    (excludeControls && activeSessionControls.has(key))
+  ) {
+    return null;
+  }
 
   let resolveReleased: (() => void) | undefined;
   const lease: TurnLease = {
@@ -31,6 +39,7 @@ export function acquireAgentTurn(
       resolveReleased = resolve;
     }),
     resolveReleased: () => resolveReleased?.(),
+    excludeControls,
   };
   activeThreads.set(key, lease);
 
@@ -43,6 +52,25 @@ export function acquireAgentTurn(
     }
     lease.resolveReleased();
   };
+}
+
+/** Allow session controls to share a live thread until Move reserves it. */
+export function acquireAgentSessionControl(
+  threadId: string,
+  namespace: Namespace,
+): (() => void) | null {
+  const key = threadIdentityKey({ threadId, namespace });
+  if (activeThreads.get(key)?.excludeControls) return null;
+
+  const controls = activeSessionControls.get(key) ?? new Set<() => void>();
+  const release = () => {
+    if (controls.delete(release) && controls.size === 0) {
+      activeSessionControls.delete(key);
+    }
+  };
+  controls.add(release);
+  activeSessionControls.set(key, controls);
+  return release;
 }
 
 /**

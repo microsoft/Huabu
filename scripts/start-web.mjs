@@ -27,6 +27,11 @@ process.env.HUABU_REPO_ROOT = repoRoot;
 // variables retain higher precedence because dotenv does not override them.
 dotenv.config({ path: path.join(repoRoot, '.env') });
 
+// Non-interactive launchers may omit the bin directory used to start Node.
+process.env.PATH = [path.dirname(process.execPath), process.env.PATH]
+  .filter(Boolean)
+  .join(path.delimiter);
+
 // Server bundles built before they recorded their own revision read the
 // running commit from here; a current bundle ignores it in favour of the
 // revision recorded at build time (`deployedSha()`), because this checkout's

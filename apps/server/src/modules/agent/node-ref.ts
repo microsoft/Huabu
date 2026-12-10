@@ -36,6 +36,7 @@ import { toSafeFilename } from '../../utils/naming.js';
 
 import type {
   CanvasNodeType,
+  DataNodeSchemaV1,
   WireNodeRef,
   FrameLayoutDescription,
   NodeProperties,
@@ -84,10 +85,11 @@ export interface AgentNodePreview extends AgentNodeRef {
   /** Raw body excerpt (`content[:120]`); ≤ ~120 chars. */
   preview?: string;
   /**
-   * Revision token over the node's authored content (`content` / `src`),
-   * matching the `ETag` an RFS download returns. Lets the model compare "the
-   * rev I read earlier" against "the rev shown this turn" and re-read only when
-   * they differ. Absent for nodes with no authored body (e.g. frames).
+   * Revision token over the node's authored content (`content` / `src` /
+   * Data Node `dataSchema`), matching the `ETag` an RFS download returns.
+   * Lets the model compare "the rev I read earlier" against "the rev shown
+   * this turn" and re-read only when they differ. Absent for nodes with no
+   * authored body (e.g. frames).
    */
   rev?: string;
 }
@@ -159,6 +161,8 @@ export interface NodeRefInput {
 export interface NodePreviewInput extends NodeRefInput {
   properties?: NodeProperties;
   propertyDisplayKeys?: string[];
+  /** Stored Data Node schema (hashed into `rev`, omitted from preview wire). */
+  dataSchema?: DataNodeSchemaV1;
   /** Frontmatter `summary` from `nodes/<file>.md`, when available. */
   summary?: string;
   /** Inline node body text (markdown / plain text). */
@@ -244,9 +248,10 @@ function flattenPreview(raw: string): string {
 
 /**
  * Revision token for a preview input, over its authored content
- * (`content` / `src`) — the SAME `nodeRevision` the RFS `ETag` uses.
- * Returns `undefined` when the input carries no body/src to hash (e.g. a
- * frame, or a ref built from metadata only), so the caller omits `rev`.
+ * (`content` / `src` / Data Node `dataSchema`) — the SAME `nodeRevision` the
+ * RFS `ETag` uses. Returns `undefined` when the input carries no authored
+ * payload to hash (e.g. a frame, or a ref built from metadata only), so the
+ * caller omits `rev`.
  *
  * `content` must be the canonical body (on-disk `nodes/<label>.md` for note
  * nodes, inline `data.content` for text-on-canvas nodes) — the same value the
@@ -256,7 +261,12 @@ function flattenPreview(raw: string): string {
 function revisionOfPreviewInput(input: NodePreviewInput): string | undefined {
   // Custom properties are not part of the revision, so they do not give a
   // node one.
-  if (typeof input.content !== 'string' && typeof input.src !== 'string') {
+  const hasDataSchema = input.type === 'data' && input.dataSchema != null;
+  if (
+    typeof input.content !== 'string' &&
+    typeof input.src !== 'string' &&
+    !hasDataSchema
+  ) {
     return undefined;
   }
   return nodeRevisionOf(input);

@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import {
+  buildSetupInteractiveView,
   extractConfigProfile,
   loadKit,
   parseConfiguration,
@@ -17,48 +18,86 @@ import {
   validateConfiguration,
 } from '../scripts/install.mjs';
 
-function configurationTable(values, confirmedByUser = true) {
-  return [
-    '| Field | Value |',
-    '| --- | --- |',
-    ...Object.entries({ ...values, confirmedByUser }).map(
-      ([field, value]) => `| \`${field}\` | ${value ?? ''} |`,
-    ),
-  ].join('\n');
+function configurationJson(values = {}, confirmedByUser = true) {
+  return `${JSON.stringify(
+    {
+      schemaVersion: 1,
+      values: {
+        codebasePath: '',
+        fixingProfileId: '',
+        coordinatorProfileId: '',
+        repository: '',
+        worktreeRoot: '',
+        developmentBaseRef: 'origin/main',
+        pullRequestBase: 'main',
+        ...values,
+      },
+      confirmedByUser,
+    },
+    null,
+    2,
+  )}\n`;
 }
 
-test('portable package links resolve and Prompt bodies fit native UTF-8 budgets', async () => {
+test('portable package links resolve, HTML/JSON assets stay portable, and Prompt bodies fit native UTF-8 budgets', async () => {
   const kit = await loadKit();
   for (const [file, content] of Object.entries(kit.content)) {
-    if (!file.endsWith('.md')) continue;
-    for (const [, target] of content.matchAll(/\[[^\]]+]\((\.\/[^)#]+)\)/g)) {
-      await access(new URL(`../${target}`, import.meta.url));
+    if (file.endsWith('.md')) {
+      for (const [, target] of content.matchAll(/\[[^\]]+]\((\.\/[^)#]+)\)/g)) {
+        await access(new URL(`../${target}`, import.meta.url));
+      }
     }
     if (file.startsWith('assets/')) {
       assert.doesNotMatch(
         content,
         /\/home\/|\/Users\/|microsoft\/Huabu|origin\/alpha|pnpm|node-[0-9a-f]{8}/,
       );
-      assert(
-        Buffer.byteLength(content) < 10 * 1024,
-        `${file} exceeds a Prompt Note budget`,
-      );
+      if (file.endsWith('.md') || file.endsWith('.json')) {
+        assert(
+          Buffer.byteLength(content) < 10 * 1024,
+          `${file} exceeds a Prompt asset budget`,
+        );
+      }
     }
   }
-  const promptFiles = [
-    'common-policy',
-    'issue-frame-layout',
-    'coordinator-prompt',
-    'configuration',
-  ];
-  const promptBytes = promptFiles.reduce(
-    (total, file) =>
-      total + Buffer.byteLength(kit.content[`assets/${file}.md`]),
-    0,
+  assert(
+    Buffer.byteLength(kit.content['assets/setup-form.html']) < 64 * 1024,
+    'setup-form.html stays lightweight and self-contained',
   );
+  assert.match(kit.content['assets/setup-form.html'], /配置完成/);
+  assert.match(kit.content['assets/setup-form.html'], /huabu\.view\.intent/);
+
+  const promptBytes =
+    ['common-policy', 'issue-frame-layout', 'coordinator-prompt'].reduce(
+      (total, file) =>
+        total + Buffer.byteLength(kit.content[`assets/${file}.md`]),
+      0,
+    ) + Buffer.byteLength(kit.content['assets/configuration.json']);
   assert(promptBytes < 28 * 1024, 'Leave room for rendered Prompt wrappers');
   assert.equal(kit.content['assets/execution-note-contract.md'], undefined);
+  assert.equal(kit.content['assets/configuration.md'], undefined);
+  assert.equal(kit.content['assets/setup-instructions.txt'], undefined);
   assert.equal(kit.content['kit.json'], undefined);
+
+  const view = buildSetupInteractiveView({
+    configurationId: 'node-config',
+    coordinatorPromptId: 'node-prompt',
+  });
+  assert.equal(view.bindings[0].bindingId, 'config');
+  assert.equal(view.bindings[0].source.nodeId, 'node-config');
+  const createAction = view.actions.find(
+    (action) => action.actionId === 'create-coordinator',
+  );
+  assert.deepEqual(createAction, {
+    actionId: 'create-coordinator',
+    kind: 'agent.create',
+    params: {
+      start: false,
+      label: 'Issue Tracker Coordinator',
+      connectFromNodeIds: ['node-prompt'],
+    },
+  });
+
   const skill = kit.content['SKILL.md'];
   const folderName = new URL('../', import.meta.url).pathname
     .split('/')
@@ -68,11 +107,14 @@ test('portable package links resolve and Prompt bodies fit native UTF-8 budgets'
   assert.match(skill, new RegExp(`^---\\nname: ${folderName}\\n`));
   assert.match(skill, /Use when/);
   assert.match(skill, /Do not use/);
-  assert.match(skill, /## Step 1\. Lay out Space content/);
-  assert.match(skill, /## Step 2\. Fill in configuration on the Space/);
+  assert.match(skill, /## Step 1\. Lay out Space content and Setup Form/);
   assert.match(
     skill,
-    /## Step 3\. Finalize installation and create Coordinator/,
+    /## Step 2\. Configure and generate Coordinator in the Setup Form/,
+  );
+  assert.match(
+    skill,
+    /## Step 3\. Optional CLI validation \/ headless finalization/,
   );
   assert.match(skill, /HUABU_RFS_ENTRY/);
   assert.match(skill, /single Fixing Agent node/i);
@@ -103,7 +145,7 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
   const kit = await loadKit();
   const validate = (value) =>
     validateConfiguration(
-      configurationTable(value.values, value.confirmedByUser),
+      configurationJson(value.values, value.confirmedByUser),
       kit.configurationSchema,
       [
         { id: 'external-test', alias: 'A project Agent' },
@@ -111,7 +153,7 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
       ],
     );
   const missing = validateConfiguration(
-    kit.content['assets/configuration.md'],
+    kit.content['assets/configuration.json'],
     kit.configurationSchema,
     [],
   );
@@ -127,9 +169,9 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
     values: {
       codebasePath: 'D:\\projects\\example',
       fixingProfileId: 'external-test',
-      coordinatorProfileId: null,
-      repository: null,
-      worktreeRoot: null,
+      coordinatorProfileId: '',
+      repository: '',
+      worktreeRoot: '',
       developmentBaseRef: 'origin/main',
       pullRequestBase: 'main',
     },
@@ -146,7 +188,7 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
     pullRequestBase: 'main',
   });
   assert.equal(
-    extractConfigProfile(configurationTable(minimalConfig.values)),
+    extractConfigProfile(configurationJson(minimalConfig.values)),
     'external-test',
   );
 
@@ -166,7 +208,7 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
   };
   assert.deepEqual(validate(config), []);
   assert.equal(
-    extractConfigProfile(configurationTable(values)),
+    extractConfigProfile(configurationJson(values)),
     'coordinator-only',
   );
   assert.match(
@@ -203,20 +245,19 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
   );
 });
 
-test('Markdown configuration rejects ambiguous rows and preserves authored path values', async () => {
+test('JSON configuration rejects malformed shapes or unknown fields and preserves authored path values', async () => {
   const { configurationSchema } = await loadKit();
   const values = {
     codebasePath: 'D:\\projects\\example',
     fixingProfileId: 'external-test',
-    repository: null,
-    worktreeRoot: '/projects/with\\|pipe',
+    repository: '',
+    worktreeRoot: '/projects/with|pipe',
   };
-  const content = `# Issue Tracker Configuration\n\n${configurationTable(values)}`;
-  assert.deepEqual(parseConfiguration(content), {
-    schemaVersion: 1,
-    values: { ...values, worktreeRoot: '/projects/with|pipe' },
-    confirmedByUser: true,
-  });
+  const content = configurationJson(values, true);
+  assert.deepEqual(
+    parseConfiguration(content).values.worktreeRoot,
+    '/projects/with|pipe',
+  );
   assert.deepEqual(
     validateConfiguration(content, configurationSchema, [
       { id: 'external-test' },
@@ -224,19 +265,16 @@ test('Markdown configuration rejects ambiguous rows and preserves authored path 
     [],
   );
   const invalid = [
+    ['| Field | Value |\n| --- | --- |', /Expected valid JSON configuration/],
     [
-      content + '\n| `fixingProfileId` | other |',
-      /Duplicate configuration field/,
+      '{"schemaVersion":2,"values":{},"confirmedByUser":true}',
+      /schemaVersion: 1/,
     ],
-    [content.replace('true', 'yes'), /confirmedByUser must be true or false/],
-    [content.replace('Field | Value', 'Name | Value'), /Field and Value/],
-    [content.replace('--- | ---', '-- | ---'), /Field and Value/],
-    [content + '\n| extra | value | extra |', /Field and Value/],
+    ['{"schemaVersion":1,"values":[],"confirmedByUser":true}', /values object/],
     [
-      content + '\n' + configurationTable(values),
-      /Duplicate configuration field/,
+      '{"schemaVersion":1,"values":{},"confirmedByUser":"yes"}',
+      /boolean confirmedByUser/,
     ],
-    ['```json\n{"values":{}}\n```', /Markdown table/],
   ];
   for (const [body, message] of invalid) {
     assert.throws(() => parseConfiguration(body), message);
@@ -247,17 +285,18 @@ test('Markdown configuration rejects ambiguous rows and preserves authored path 
   }
   assert.match(
     validateConfiguration(
-      configurationTable({ ...values, typo: 'unexpected' }),
+      configurationJson({ ...values, typo: 'unexpected' }),
       configurationSchema,
       [{ id: 'external-test' }],
     ).join('\n'),
     /unknown configuration field/,
   );
-  const blankConfirmation = configurationTable(values).replace('true', '');
   assert.match(
-    validateConfiguration(blankConfirmation, configurationSchema, []).join(
-      '\n',
-    ),
+    validateConfiguration(
+      configurationJson(values, false),
+      configurationSchema,
+      [{ id: 'external-test' }],
+    ).join('\n'),
     /UNVERIFIED user confirmation/,
   );
 });

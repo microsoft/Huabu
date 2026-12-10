@@ -53,6 +53,7 @@ export interface RfsActions {
   profiles: () => Promise<void>;
   create: (options: InputOptions) => Promise<void>;
   prompt: (thread: string, options: InputOptions) => Promise<void>;
+  title: (title?: string) => Promise<void>;
   services: () => Promise<void>;
   serviceSkill: (id: string) => Promise<void>;
   serviceManifest: (id: string) => Promise<void>;
@@ -266,6 +267,15 @@ export function createRfsProgram(
   prompt.action((thread: string) =>
     actions.prompt(thread, prompt.opts<InputOptions>()),
   );
+  const title = guide(
+    agent
+      .command('title [title]')
+      .description(
+        'Read the current conversation title, or set a new one when [title] is given',
+      ),
+    'agents',
+  );
+  title.action((nextTitle: string | undefined) => actions.title(nextTitle));
 
   const service = guide(
     program

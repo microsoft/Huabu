@@ -1,21 +1,33 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act } from 'react';
+import { Activity, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { DevicePdfLoadError } from '@/api/device-files';
+import {
+  clearDeviceFileCache,
+  getCachedDeviceTextFile,
+} from '@/api/deviceFileCache';
+import { usePreviewSearchStore } from '@/store/previewSearchStore';
+
 import { FileReferencePreview } from './FileReferencePreview';
 
+import type * as DeviceFilesApi from '@/api/device-files';
 import type { MilkdownPreviewProps } from '@/components/Milkdown/MilkdownPreview';
+import type * as NodeDownloadModule from '@/utils/io/nodeDownload';
 import type { FileReadResult } from '@huabu/shared';
 import type * as ReactI18next from 'react-i18next';
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
+  loadBytes: vi.fn(),
+  triggerDownload: vi.fn(),
   viewer: vi.fn(),
   markdown: vi.fn(),
-  t: (key: string) => key,
+  t: (key: string, options?: Record<string, unknown>) =>
+    options?.limitMiB !== undefined ? `${key}:${options.limitMiB}` : key,
 }));
 vi.mock('@/components/Milkdown/MilkdownPreview', () => ({
   MilkdownPreview: (props: MilkdownPreviewProps) => {
@@ -23,7 +35,15 @@ vi.mock('@/components/Milkdown/MilkdownPreview', () => ({
     return <article>{props.markdown}</article>;
   },
 }));
-vi.mock('@/api/device-files', () => ({ readDeviceFile: mocks.read }));
+vi.mock('@/api/device-files', async (original) => ({
+  ...(await original<typeof DeviceFilesApi>()),
+  readDeviceFile: mocks.read,
+  loadDeviceFileBytes: mocks.loadBytes,
+}));
+vi.mock('@/utils/io/nodeDownload', async (original) => ({
+  ...(await original<typeof NodeDownloadModule>()),
+  triggerBlobDownload: mocks.triggerDownload,
+}));
 vi.mock('react-i18next', async (original) => ({
   ...(await original<typeof ReactI18next>()),
   useTranslation: () => ({ t: mocks.t }),
@@ -52,6 +72,8 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  clearDeviceFileCache();
+  usePreviewSearchStore.getState().close();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
   document.body.append(host);
@@ -101,12 +123,26 @@ it('reads source into a plain-text readonly viewer and never exceeds 256 KiB acr
   });
 });
 
-it('keeps stale text visibly errored until manual refresh and drops the continuation cursor', async () => {
+it('keeps stale text visibly errored until manual refresh, drops the continuation cursor, and does not repopulate cache on Activity reactivation', async () => {
   mocks.read
     .mockResolvedValueOnce(result('\\documentclass{article}'))
     .mockRejectedValueOnce(new Error('File changed'))
     .mockResolvedValueOnce({ ...result('replacement'), nextCursor: undefined });
-  await open();
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () => {
+    await vi.waitFor(() => expect(host.querySelector('pre')).not.toBeNull());
+  });
+  expect(getCachedDeviceTextFile('remote-device', '/source.tex')).toBeDefined();
+
   await act(async () => button('files.readMore').click());
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     'File changed',
@@ -115,9 +151,44 @@ it('keeps stale text visibly errored until manual refresh and drops the continua
   expect(host.querySelector('pre')?.textContent).toBe(
     '\\documentclass{article}',
   );
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex'),
+  ).toBeUndefined();
+
+  // Reactivating the retained tab via Activity must NOT write the invalidated prefix/cursor back into cache.
+  await act(async () =>
+    root.render(
+      <Activity mode="hidden">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="node-reference"
+          data={{ fileReference: reference }}
+        />
+      </Activity>,
+    ),
+  );
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex'),
+  ).toBeUndefined();
+  expect(host.querySelector('pre')?.textContent).toBe(
+    '\\documentclass{article}',
+  );
+
   await act(async () => button('files.refresh').click());
   expect(mocks.read.mock.calls.at(-1)?.[1]).toEqual({ path: '/source.tex' });
   expect(host.querySelector('pre')?.textContent).toBe('replacement');
+  expect(
+    getCachedDeviceTextFile('remote-device', '/source.tex')?.result.text,
+  ).toBe('replacement');
 });
 
 it('offers isolated reading for complete Markdown and keeps source actions in source mode', async () => {
@@ -324,4 +395,211 @@ it('handles empty frontmatter, frontmatter-only files, and unterminated opening 
   expect(
     host.querySelector('section[aria-label="files.frontmatter"]'),
   ).toBeNull();
+});
+
+it('downloads the full original file from the preview toolbar via fs-read-bytes even when preview text is capped at 256 KiB', async () => {
+  mocks.read.mockResolvedValueOnce(result('\\documentclass{article}'));
+  const fullBytes = new TextEncoder().encode('complete-file-bytes-400k');
+  mocks.loadBytes.mockResolvedValueOnce({
+    bytes: fullBytes,
+    size: fullBytes.length,
+    contentVersion: 'a'.repeat(64),
+    path: '/source.tex',
+  });
+  await open();
+
+  await act(async () => button('files.download').click());
+  await vi.waitFor(() => expect(mocks.triggerDownload).toHaveBeenCalledOnce());
+  expect(mocks.loadBytes).toHaveBeenCalledWith(
+    'remote-device',
+    '/source.tex',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(mocks.triggerDownload.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
+  expect(mocks.triggerDownload.mock.calls[0]?.[1]).toBe('source.tex');
+
+  mocks.loadBytes.mockRejectedValueOnce(
+    new DevicePdfLoadError('too_large', 'Too large'),
+  );
+  await act(async () => button('files.download').click());
+  await vi.waitFor(() =>
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'files.downloadTooLarge:32',
+    ),
+  );
+});
+
+it('preserves Source mode and loaded content across Activity hide/show without refetching, and re-reads on manual Refresh', async () => {
+  mocks.read
+    .mockResolvedValueOnce({
+      ...result('# Initial Markdown'),
+      path: '/README.md',
+      nextCursor: undefined,
+    })
+    .mockResolvedValueOnce({
+      ...result('# Updated Markdown'),
+      path: '/README.md',
+      nextCursor: undefined,
+    });
+
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(host.querySelector('article')?.textContent).toBe(
+        '# Initial Markdown',
+      ),
+    );
+  });
+  await act(async () => button('files.source').click());
+  expect(host.querySelector('pre')?.textContent).toBe('# Initial Markdown');
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+
+  await act(async () =>
+    root.render(
+      <Activity mode="hidden">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+  await act(async () =>
+    root.render(
+      <Activity mode="visible">
+        <FileReferencePreview
+          id="markdown"
+          data={{ fileReference: { ...reference, path: '/README.md' } }}
+        />
+      </Activity>,
+    ),
+  );
+
+  // Source mode and loaded content remain intact with zero extra RPCs.
+  expect(mocks.read).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('article')).toBeNull();
+  expect(host.querySelector('pre')?.textContent).toBe('# Initial Markdown');
+
+  await act(async () => button('files.refresh').click());
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(host.querySelector('pre')?.textContent).toBe('# Updated Markdown'),
+    );
+  });
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+});
+
+it('hydrates expanded Read more content from the in-memory cache across cold remounts without caching errors', async () => {
+  mocks.read.mockResolvedValueOnce(result('chunk-1\n')).mockResolvedValueOnce({
+    ...result('chunk-2'),
+    nextCursor: undefined,
+  });
+
+  await open();
+  await act(async () => button('files.readMore').click());
+  expect(host.querySelector('pre')?.textContent).toBe('chunk-1\nchunk-2');
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+
+  // Cold unmount (e.g., 3+ tab eviction or Add to Space handoff) then remount:
+  await act(async () => root.render(null));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        id="promoted-node"
+        data={{ fileReference: reference }}
+      />,
+    ),
+  );
+  expect(host.querySelector('pre')?.textContent).toBe('chunk-1\nchunk-2');
+  expect(mocks.read).toHaveBeenCalledTimes(2);
+
+  // Failed reads on another file must never be cached.
+  mocks.read
+    .mockRejectedValueOnce(new Error('Device offline'))
+    .mockResolvedValueOnce({
+      ...result('recovered'),
+      path: '/offline.ts',
+      nextCursor: undefined,
+    });
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        data={{ fileReference: { ...reference, path: '/offline.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Device offline',
+    ),
+  );
+  await act(async () => root.render(null));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        data={{ fileReference: { ...reference, path: '/offline.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('pre')?.textContent).toBe('recovered'),
+  );
+});
+
+it('forwards searchNodeId to node-free source previews, excludes toolbar chrome, and closes active search on unrecoverable load failure', async () => {
+  mocks.read.mockResolvedValueOnce({
+    ...result('export const value = 42;'),
+    path: '/index.ts',
+    nextCursor: undefined,
+  });
+
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        searchNodeId="file:canvas-1:remote-device:/index.ts"
+        data={{ fileReference: { ...reference, path: '/index.ts' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('pre')?.textContent).toBe(
+      'export const value = 42;',
+    ),
+  );
+  expect(mocks.viewer.mock.calls.at(-1)?.[0]).toMatchObject({
+    searchNodeId: 'file:canvas-1:remote-device:/index.ts',
+    readOnly: true,
+    plainText: true,
+  });
+  expect(host.querySelector('[data-search-exclude]')?.textContent).toContain(
+    '/index.ts',
+  );
+  expect(host.querySelector('[data-search-unavailable]')).toBeNull();
+
+  // Binary / unsupported load failure with no text marks preview unavailable for Find and closes any open Find session for that target.
+  usePreviewSearchStore
+    .getState()
+    .open('file:canvas-1:remote-device:/archive.bin');
+  mocks.read.mockRejectedValueOnce(new Error('Binary file is not UTF-8'));
+  await act(async () =>
+    root.render(
+      <FileReferencePreview
+        searchNodeId="file:canvas-1:remote-device:/archive.bin"
+        data={{ fileReference: { ...reference, path: '/archive.bin' } }}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-search-unavailable]')).not.toBeNull(),
+  );
+  expect(usePreviewSearchStore.getState().isOpen).toBe(false);
 });

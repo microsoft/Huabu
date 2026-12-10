@@ -156,6 +156,7 @@ export function useCanvasPointerRouter(
         owner === 'mouse-marquee' ||
         owner === 'frame-selection-drag' ||
         owner === 'lasso' ||
+        owner === 'annotate' ||
         owner === 'note-content' ||
         owner === 'ink-sigil'
       ) {

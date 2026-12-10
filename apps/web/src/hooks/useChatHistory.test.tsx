@@ -33,6 +33,8 @@ import {
   hasAgentStreamClaim,
 } from './agentStreamCoordinator';
 import * as turnController from './agentTurnController';
+import { claimSteerFromResponse } from './agentTurnSteer';
+import { handleStreamEvent as mockedHandleStreamEvent } from './useAgentStream';
 import { useChatHistory, type ChatHistoryWindow } from './useChatHistory';
 
 import type { ChatSession } from './useChatSession';
@@ -351,6 +353,34 @@ describe('bounded history refill and completion', () => {
         .getState()
         .threadsById[THREAD_ID]?.messages.map((message) => message.id),
     ).toEqual(['old:0', 'old:1', 'other:0', 'other:1', 'latest:1']);
+  });
+
+  it('shows a retried first load as loading before it reports failing again', async () => {
+    vi.useFakeTimers();
+    seedStore(false);
+    useChatStore.getState().setMessages(THREAD_ID, []);
+    useChatStore.getState().setHistoryLoaded(THREAD_ID, false);
+    apiMocks.fetchHistoryPage.mockRejectedValue(new Error('offline'));
+    function FirstLoad() {
+      latestHistory = useChatHistory(SESSION, noopSetIsLoading);
+      return null;
+    }
+    container = document.createElement('div');
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<FirstLoad />);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const error = () =>
+      useChatStore.getState().threadsById[THREAD_ID]?.historyError;
+    // The first failure is reported at once.
+    expect(error()).toBe('offline');
+
+    await act(async () => latestHistory.retryHistory());
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(2);
+    expect(error()).toBeFalsy();
+    await act(async () => vi.advanceTimersByTimeAsync(400));
+    expect(error()).toBe('offline');
   });
 
   it('deduplicates page refills and reuses the original page size and cursor', async () => {
@@ -799,6 +829,170 @@ describe('bounded history refill and completion', () => {
     },
   );
 
+  it('shows a message steered into the running turn once when reconnecting to it', async () => {
+    seedStore(false);
+    const row = (index: number) => ({
+      id: `running:${index}`,
+      historyTurnId: 'running',
+      historyTurnActive: true,
+    });
+    // History already holds the turn, steered message included.
+    useChatStore.getState().setMessages(THREAD_ID, [
+      { ...row(0), role: 'user', content: 'Write poems' },
+      {
+        ...row(1),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem one.' }],
+      },
+      { ...row(2), role: 'user', content: 'Make them about mountains' },
+      {
+        ...row(3),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem two.' }],
+      },
+    ]);
+    apiMocks.fetchHistoryPage.mockResolvedValue({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: 'running',
+          active: true,
+          messages: [
+            { role: 'user', content: 'Write poems' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem one.' }] },
+            { role: 'user', content: 'Make them about mountains' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem two.' }] },
+          ],
+        },
+      ],
+      hasMore: false,
+    });
+    // This file stubs the stream handler; the replay needs the real one.
+    vi.mocked(mockedHandleStreamEvent).mockImplementation(
+      turnController.handleStreamEvent,
+    );
+    try {
+      // The replay brings the whole turn back, the steered message with it.
+      apiMocks.reconnectStream.mockImplementationOnce(
+        async (_threadId, _canvasId, callbacks) => {
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem one.' },
+          });
+          callbacks.onEvent({
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
+          });
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem two.' },
+          });
+          return new Promise<AgentStreamAttachResult>(() => {});
+        },
+      );
+      await renderHarness();
+      await vi.waitFor(() =>
+        expect(apiMocks.reconnectStream).toHaveBeenCalled(),
+      );
+      const shown = useChatStore
+        .getState()
+        .threadsById[
+          THREAD_ID
+        ].messages.map((message) => (message.role === 'assistant' ? `assistant:${message.segments.map((segment) => ('text' in segment ? segment.text : '')).join('')}` : `${message.role}:${'content' in message ? message.content : ''}`));
+      expect(shown).toEqual([
+        'user:Write poems',
+        'assistant:Poem one.',
+        'user:Make them about mountains',
+        'assistant:Poem two.',
+      ]);
+    } finally {
+      vi.mocked(mockedHandleStreamEvent).mockReset();
+    }
+  });
+
+  it('shows a steered message after reconnecting even when its response had displayed it before', async () => {
+    seedStore(false);
+    // The steer response had shown it; the rows are rebuilt from the replay.
+    claimSteerFromResponse(THREAD_ID, 'Make them about mountains');
+    const row = (index: number) => ({
+      id: `running:${index}`,
+      historyTurnId: 'running',
+      historyTurnActive: true,
+    });
+    // History already holds the turn, steered message included.
+    useChatStore.getState().setMessages(THREAD_ID, [
+      { ...row(0), role: 'user', content: 'Write poems' },
+      {
+        ...row(1),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem one.' }],
+      },
+      { ...row(2), role: 'user', content: 'Make them about mountains' },
+      {
+        ...row(3),
+        role: 'assistant',
+        segments: [{ kind: 'text', text: 'Poem two.' }],
+      },
+    ]);
+    apiMocks.fetchHistoryPage.mockResolvedValue({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: 'running',
+          active: true,
+          messages: [
+            { role: 'user', content: 'Write poems' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem one.' }] },
+            { role: 'user', content: 'Make them about mountains' },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Poem two.' }] },
+          ],
+        },
+      ],
+      hasMore: false,
+    });
+    // This file stubs the stream handler; the replay needs the real one.
+    vi.mocked(mockedHandleStreamEvent).mockImplementation(
+      turnController.handleStreamEvent,
+    );
+    try {
+      // The replay brings the whole turn back, the steered message with it.
+      apiMocks.reconnectStream.mockImplementationOnce(
+        async (_threadId, _canvasId, callbacks) => {
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem one.' },
+          });
+          callbacks.onEvent({
+            type: 'user_steer',
+            data: { content: 'Make them about mountains' },
+          });
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Poem two.' },
+          });
+          return new Promise<AgentStreamAttachResult>(() => {});
+        },
+      );
+      await renderHarness();
+      await vi.waitFor(() =>
+        expect(apiMocks.reconnectStream).toHaveBeenCalled(),
+      );
+      const shown = useChatStore
+        .getState()
+        .threadsById[
+          THREAD_ID
+        ].messages.map((message) => (message.role === 'assistant' ? `assistant:${message.segments.map((segment) => ('text' in segment ? segment.text : '')).join('')}` : `${message.role}:${'content' in message ? message.content : ''}`));
+      expect(shown).toEqual([
+        'user:Write poems',
+        'assistant:Poem one.',
+        'user:Make them about mountains',
+        'assistant:Poem two.',
+      ]);
+    } finally {
+      vi.mocked(mockedHandleStreamEvent).mockReset();
+    }
+  });
+
   it('bounds persistence retries, retains stopped messages, and permits manual retry', async () => {
     vi.useFakeTimers();
     seedStore(false);
@@ -1008,6 +1202,125 @@ describe('bounded history refill and completion', () => {
         .getState()
         .threadsById[THREAD_ID]?.messages.map((message) => message.id),
     ).toEqual(['completed:0', 'completed:1']);
+  });
+
+  it('settles an unresolved send on retry instead of refusing the reload', async () => {
+    seedPages();
+    useChatStore.getState().addMessage(THREAD_ID, {
+      id: 'live-user',
+      role: 'user',
+      content: 'New question',
+    });
+    useChatStore.getState().addMessage(THREAD_ID, {
+      id: 'live-answer',
+      role: 'assistant',
+      segments: [{ kind: 'text', text: 'New answer' }],
+    });
+    apiMocks.fetchHistoryPage.mockRejectedValueOnce(new Error('offline'));
+    await renderHarness();
+    await act(async () =>
+      useChatStore.getState().markTurnCompleted(THREAD_ID, 'live-answer'),
+    );
+    expect(latestHistory.historyPageError).toBe(
+      'Failed to refresh conversation history',
+    );
+    apiMocks.fetchHistoryPage.mockResolvedValue({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: 'latest',
+          messages: [
+            {
+              role: 'assistant',
+              parts: [{ kind: 'text', text: 'Latest answer' }],
+            },
+          ],
+        },
+      ],
+      hasMore: false,
+    });
+    const unresolved = vi
+      .spyOn(turnController, 'hasUnreconciledAgentTurn')
+      .mockReturnValue(true);
+    const reconcile = vi
+      .spyOn(turnController, 'reconcileAgentTurnAfterReconnect')
+      .mockImplementation(async () => {
+        unresolved.mockReturnValue(false);
+      });
+    try {
+      await act(async () => latestHistory.retryHistory());
+      await vi.waitFor(() => expect(reconcile).toHaveBeenCalledOnce());
+      expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
+      expect(latestHistory.historyPageError).toBeUndefined();
+      await vi.waitFor(() =>
+        expect(
+          useChatStore
+            .getState()
+            .threadsById[THREAD_ID]?.messages.map((message) => message.id),
+        ).toEqual(['latest:0']),
+      );
+    } finally {
+      unresolved.mockRestore();
+      reconcile.mockRestore();
+    }
+  });
+
+  it('settles an unresolved send when the network returns, not while offline', async () => {
+    seedPages();
+    await renderHarness();
+    const unresolved = vi
+      .spyOn(turnController, 'hasUnreconciledAgentTurn')
+      .mockReturnValue(true);
+    const reconcile = vi
+      .spyOn(turnController, 'reconcileAgentTurnAfterReconnect')
+      .mockImplementation(async () => {
+        unresolved.mockReturnValue(false);
+      });
+    const online = vi.spyOn(navigator, 'onLine', 'get');
+    try {
+      online.mockReturnValue(false);
+      await act(async () => window.dispatchEvent(new Event('online')));
+      expect(apiMocks.reconnectStream).not.toHaveBeenCalled();
+
+      online.mockReturnValue(true);
+      await act(async () => window.dispatchEvent(new Event('online')));
+      await vi.waitFor(() => expect(reconcile).toHaveBeenCalledOnce());
+      expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
+    } finally {
+      online.mockRestore();
+      unresolved.mockRestore();
+      reconcile.mockRestore();
+    }
+  });
+
+  it('does not restart an attachment that is already settling an unresolved send', async () => {
+    seedPages();
+    await renderHarness();
+    const unresolved = vi
+      .spyOn(turnController, 'hasUnreconciledAgentTurn')
+      .mockReturnValue(true);
+    let finish!: (value: AgentStreamAttachResult) => void;
+    apiMocks.reconnectStream.mockImplementation(
+      async () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    try {
+      await act(async () => window.dispatchEvent(new Event('online')));
+      await vi.waitFor(() =>
+        expect(apiMocks.reconnectStream).toHaveBeenCalledOnce(),
+      );
+      // Still in flight: neither the network event nor Retry may restart it.
+      await act(async () => window.dispatchEvent(new Event('online')));
+      await act(async () => latestHistory.retryHistory());
+      await act(async () => window.dispatchEvent(new Event('online')));
+      expect(apiMocks.reconnectStream).toHaveBeenCalledOnce();
+    } finally {
+      unresolved.mockReturnValue(false);
+      await act(async () => finish?.({ status: 'aborted' }));
+      unresolved.mockRestore();
+    }
   });
 
   it('does not re-check a reconciled turn when a later send fails before acceptance', async () => {
@@ -1964,7 +2277,7 @@ describe('useChatHistory paging', () => {
         threadsById: {},
       });
       const value = title
-        ? { title, source: 'generated' as const }
+        ? { title, source: 'agent' as const }
         : { title: null, source: null };
       useConversationTitleStore.setState({
         entries: {

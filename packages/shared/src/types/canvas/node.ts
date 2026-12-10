@@ -17,7 +17,11 @@ import type { AgentIcon } from '../api/agent-profile.js';
 import type { NodeProperties } from '../api/canvas.js';
 import type { FileReference } from '../api/device-files.js';
 import type { InkResourceBinding } from '../api/ink-sigil.js';
-import type { InteractiveViewDefinitionV1 } from '../api/interactive-view.js';
+import type {
+  DataNodeSchemaV1,
+  InteractiveViewDefinitionInputV1,
+  InteractiveViewDefinitionV1,
+} from '../api/interactive-view.js';
 
 // ==================== Basic Node Types ====================
 
@@ -29,6 +33,7 @@ import type { InteractiveViewDefinitionV1 } from '../api/interactive-view.js';
 export const CANVAS_NODE_TYPES = [
   'note',
   'text',
+  'data',
   'image',
   'pdf',
   'office',
@@ -52,11 +57,13 @@ export type CanvasNodeType = (typeof CANVAS_NODE_TYPES)[number];
 export const AGENT_CREATABLE_NODE_TYPES = [
   'note',
   'text',
+  'data',
   'web',
   'image',
   'pdf',
   'office',
   'video',
+  'audio',
   'frame',
   'question',
 ] as const;
@@ -82,6 +89,25 @@ export type NodeOrigin =
    * nothing produces it today.
    */
   | { type: 'sketch-recognized' };
+
+/**
+ * One conversation whose Agent made or changed a node. Kept on the node
+ * (`data.agentSources`), written by the server with the Agent's write.
+ */
+export interface NodeAgentSource {
+  /** The conversation (ACP thread) the Agent wrote from. */
+  threadId: string;
+  /** `create` when that Agent made the node, `update` when it changed it. */
+  kind: 'create' | 'update';
+  /** When it last touched the node, in epoch milliseconds. */
+  at: number;
+  /**
+   * The turn of the conversation that touch was made in: the opaque id the
+   * conversation's history gives that turn. Absent when the server could not
+   * tell, and on sources written before turns were recorded.
+   */
+  turn?: string;
+}
 
 /** All possible values of `NodeOrigin['type']`. */
 export type NodeOriginType = NodeOrigin['type'];
@@ -315,6 +341,11 @@ export interface BaseNodeData {
   noteNodeId?: string;
   /** Node origin/source */
   origin?: NodeOrigin;
+  /**
+   * The conversations whose Agents made or changed this node, the latest
+   * first. Server-written; see `canvas-engine/agentSources.ts`.
+   */
+  agentSources?: NodeAgentSource[];
   /** Display label */
   label?: string;
   /**
@@ -325,12 +356,6 @@ export interface BaseNodeData {
    * Absent means the label was generated at node creation time (treated like 'auto').
    */
   labelSource?: LabelSource;
-  /**
-   * When true the node is locked: it cannot be moved, resized, or repositioned
-   * by auto-layout. For frame nodes, locking also prevents children from being
-   * added, removed, or repositioned.
-   */
-  locked?: boolean;
   /**
    * Visual style. `accent` is supported on every node type and is the
    * single source of color (drives border + fill + text tint via
@@ -541,12 +566,22 @@ export interface TextNodeData extends BaseNodeData {
   style?: NodeStyle;
 }
 
+/** Structured JSON Data node: canonical JSON body plus optional bounded schema. */
+export interface DataNodeData extends BaseNodeData {
+  type: 'data';
+  content: string;
+  dataSchema?: DataNodeSchemaV1;
+  style?: NodeStyle;
+}
+
 /** Web page node: URL-based content that can be ingested */
 export interface WebNodeData extends BaseNodeData {
   type: 'web';
   src: string;
   /** Host-validated capability bridge definition for a local HTML artifact. */
-  interactiveView?: InteractiveViewDefinitionV1;
+  interactiveView?:
+    | InteractiveViewDefinitionV1
+    | InteractiveViewDefinitionInputV1;
   /** Optional Agent-defined discovery hint scoped to the owning Canvas. */
   viewKey?: string;
 }
@@ -609,7 +644,7 @@ export interface ImageNodeData extends BaseNodeData {
   src: string;
 }
 
-/** Audio node: audio content (typically recorded in-canvas) */
+/** Audio node: audio content, recorded in-canvas or created from a `src` */
 export interface AudioNodeData extends BaseNodeData {
   type: 'audio';
   src: string;
@@ -790,11 +825,29 @@ export function getQuestionNodeStatus(data: unknown): QuestionNodeStatus {
     : 'idle';
 }
 
+/**
+ * Whether the node's running turn is stopped at a permission request the
+ * person has not answered. The Server records it on the node, so a page
+ * that is not streaming the conversation sees it too.
+ */
+export function questionNodeAwaitsApproval(data: unknown): boolean {
+  return (
+    getQuestionNodeStatus(data) === 'running' &&
+    (data as { awaitingApproval?: unknown }).awaitingApproval === true
+  );
+}
+
 /** Question node: AI interaction medium embedded on canvas. */
 export interface QuestionNodeData extends BaseNodeData {
   type: 'question';
-  /** Naming provenance only; the canonical node label remains the title value. */
-  conversationTitleSource?: 'user' | 'generated' | 'acp' | 'fallback' | null;
+  /** Naming provenance only; the canonical node label remains the title value. Legacy `'generated'` normalizes to `'agent'` on read. */
+  conversationTitleSource?:
+    | 'user'
+    | 'agent'
+    | 'generated'
+    | 'acp'
+    | 'fallback'
+    | null;
   /** Server acknowledgement of a canonical execution record; never demoted. */
   bindingState?: AgentNodeBindingState;
   /** Server-owned identity of the current or most recent admitted prompt. */
@@ -821,6 +874,12 @@ export interface QuestionNodeData extends BaseNodeData {
   pendingInkIntentLabel?: boolean;
   /** Whether the user has viewed the completed response in the chat panel. */
   viewed?: boolean;
+  /**
+   * Set by the Server while the running turn waits for the person to
+   * answer a permission request. Meaningful only while `status` is
+   * `'running'`; read it through `questionNodeAwaitsApproval`.
+   */
+  awaitingApproval?: boolean;
   /**
    * Agent dispatch binding for this question, chosen via the inline
    * agent selector in the chat panel and written on the first send.
@@ -862,6 +921,7 @@ export type NodeData =
   | FileReferenceNodeData
   | NoteNodeData
   | TextNodeData
+  | DataNodeData
   | WebNodeData
   | PdfNodeData
   | OfficeNodeData
@@ -881,6 +941,10 @@ export function isNoteNode(data: NodeData): data is NoteNodeData {
 
 export function isTextNode(data: NodeData): data is TextNodeData {
   return data.type === 'text';
+}
+
+export function isDataNode(data: NodeData): data is DataNodeData {
+  return data.type === 'data';
 }
 
 export function isMediaNode(

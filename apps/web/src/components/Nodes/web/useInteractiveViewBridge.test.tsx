@@ -5,31 +5,55 @@ import { act, createElement, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '@/api/_client';
+
 const mocks = vi.hoisted(() => ({
   getRuntime: vi.fn(),
-  replaceState: vi.fn(),
-  submitAction: vi.fn(),
+  invokeAction: vi.fn(),
+  adoptRemoteNodeContent: vi.fn(),
+  selectNodes: vi.fn(),
+  openPreviewNode: vi.fn(),
+  canvasNodes: [] as Array<Record<string, unknown>>,
+  syncListener: null as ((event: unknown) => void) | null,
 }));
 
 vi.mock('@/api/interactiveView', () => ({
   getInteractiveViewRuntime: mocks.getRuntime,
-  replaceInteractiveViewState: mocks.replaceState,
-  submitInteractiveViewAction: mocks.submitAction,
+  invokeInteractiveViewAction: mocks.invokeAction,
 }));
 
 vi.mock('@/utils/canvasViewport', () => ({
   revealNodesOnCanvas: vi.fn(),
 }));
 
+vi.mock('@/store/previewWorkspace/actions', () => ({
+  openPreviewNode: mocks.openPreviewNode,
+}));
+
 vi.mock('@/store/canvasStore', () => ({
   default: Object.assign(vi.fn(), {
     subscribe: () => () => {},
     getState: () => ({
-      nodes: [],
-      selectNodes: vi.fn(),
+      nodes: mocks.canvasNodes,
+      selectNodes: mocks.selectNodes,
       rfInstance: null,
     }),
   }),
+  adoptRemoteNodeContent: mocks.adoptRemoteNodeContent,
+}));
+
+vi.mock('@/store/canvasSyncSubscription', () => ({
+  subscribeCanvasSync: (
+    _canvasId: string,
+    listener: (event: unknown) => void,
+  ) => {
+    mocks.syncListener = listener;
+    return () => {
+      if (mocks.syncListener === listener) {
+        mocks.syncListener = null;
+      }
+    };
+  },
 }));
 
 vi.mock('@/store/chatStore', () => ({
@@ -132,8 +156,9 @@ describe('useInteractiveViewBridge', () => {
     FakeMessageChannel.latest = null;
     iframeRef.current = { contentWindow } as unknown as HTMLIFrameElement;
     vi.stubGlobal('MessageChannel', FakeMessageChannel);
+    mocks.canvasNodes = [];
     mocks.getRuntime.mockResolvedValue(runtime);
-    mocks.submitAction.mockResolvedValue({ accepted: true });
+    mocks.invokeAction.mockResolvedValue({ result: { accepted: true } });
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -189,12 +214,10 @@ describe('useInteractiveViewBridge', () => {
       channel?.port1.dispatch(intent);
       await Promise.resolve();
     });
-    expect(mocks.submitAction).toHaveBeenCalledWith(
-      'canvas-a',
-      'node-view',
-      'submit',
-      { input: { approved: true } },
-    );
+    expect(mocks.invokeAction).toHaveBeenCalledWith('canvas-a', 'node-view', {
+      actionId: 'submit',
+      input: { approved: true },
+    });
     expect(channel?.port1.sent).toContainEqual(
       expect.objectContaining({
         type: 'huabu.view.outcome',
@@ -231,10 +254,9 @@ describe('useInteractiveViewBridge', () => {
       requestId: 'request-oversized',
       input: { value: 'x'.repeat(65_537) },
     });
-    expect(mocks.submitAction).not.toHaveBeenCalledWith(
+    expect(mocks.invokeAction).not.toHaveBeenCalledWith(
       'canvas-a',
       'node-view',
-      'submit',
       expect.objectContaining({
         input: expect.objectContaining({ value: expect.any(String) }),
       }),
@@ -379,4 +401,303 @@ describe('useInteractiveViewBridge', () => {
       expect(onBootstrapError).not.toHaveBeenCalled();
     },
   );
+
+  it('dispatches data.replace with CAS revision, handles 409 conflicts, and refreshes on CanvasSync invalidate', async () => {
+    const formRuntime = {
+      resource: {
+        nodeId: 'node-view',
+        rendererArtifact: 'form.html',
+        revision: 'view-rev-1',
+        definition: {
+          protocolVersion: 1,
+          state: { schema: { type: 'null' }, value: null },
+          bindings: [
+            {
+              bindingId: 'cfg',
+              source: { kind: 'data-node', nodeId: 'node-data-1' },
+            },
+          ],
+          actions: [
+            {
+              actionId: 'save-cfg',
+              kind: 'data.replace',
+              bindingId: 'cfg',
+            },
+          ],
+        },
+      },
+      data: {
+        cfg: {
+          revision: 'rev-1',
+          value: {
+            status: 'ready',
+            nodeId: 'node-data-1',
+            label: 'Config',
+            value: { repo: 'microsoft/Huabu' },
+            schema: {
+              type: 'object',
+              properties: { repo: { type: 'string' } },
+              required: ['repo'],
+              additionalProperties: false,
+            },
+          },
+          references: { nodeIds: ['node-data-1'], threadIds: [] },
+        },
+      },
+    } as const;
+
+    mocks.getRuntime.mockResolvedValue(formRuntime);
+    mocks.adoptRemoteNodeContent.mockResolvedValue(undefined);
+    const updatedSnapshot = {
+      revision: 'rev-2',
+      value: {
+        status: 'ready',
+        nodeId: 'node-data-1',
+        label: 'Config',
+        value: { repo: 'microsoft/Next' },
+        schema: formRuntime.data.cfg.value.schema,
+      },
+      references: { nodeIds: ['node-data-1'], threadIds: [] },
+    };
+    mocks.invokeAction.mockResolvedValueOnce({
+      data: { cfg: updatedSnapshot },
+      mutatedNodeIds: ['node-data-1'],
+      result: {
+        bindingId: 'cfg',
+        nodeId: 'node-data-1',
+        revision: 'rev-2',
+        value: updatedSnapshot.value,
+      },
+    });
+
+    function Harness() {
+      const bridge = useInteractiveViewBridge({
+        enabled: true,
+        canvasId: 'canvas-a',
+        nodeId: 'node-view',
+        iframeRef,
+      });
+      useEffect(() => {
+        void bridge.connect();
+      }, [bridge]);
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+
+    const channel = FakeMessageChannel.latest;
+    expect(channel?.port1.sent).toContainEqual(
+      expect.objectContaining({
+        type: 'huabu.view.bootstrap',
+        actions: [
+          { actionId: 'save-cfg', kind: 'data.replace', bindingId: 'cfg' },
+        ],
+      }),
+    );
+
+    await act(async () => {
+      channel?.port1.dispatch({
+        type: 'huabu.view.intent',
+        protocolVersion: 1,
+        nodeId: 'node-view',
+        requestId: 'req-save-1',
+        actionId: 'save-cfg',
+        input: {
+          revision: 'rev-1',
+          value: { repo: 'microsoft/Next' },
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(mocks.invokeAction).toHaveBeenCalledWith('canvas-a', 'node-view', {
+      actionId: 'save-cfg',
+      input: {
+        revision: 'rev-1',
+        value: { repo: 'microsoft/Next' },
+      },
+    });
+    expect(mocks.adoptRemoteNodeContent).toHaveBeenCalledWith('canvas-a', [
+      'node-data-1',
+    ]);
+    expect(channel?.port1.sent).toContainEqual(
+      expect.objectContaining({
+        type: 'huabu.view.outcome',
+        requestId: 'req-save-1',
+        status: 'success',
+        data: expect.objectContaining({
+          cfg: expect.objectContaining({ revision: 'rev-2' }),
+        }),
+      }),
+    );
+
+    // 409 conflict preserves server currentRevision + currentValue in outcome.details
+    mocks.invokeAction.mockRejectedValueOnce(
+      new ApiError(
+        409,
+        {
+          code: 'data_node_conflict',
+          message: 'Revision mismatch',
+          details: {
+            currentRevision: 'rev-3',
+            currentValue: { repo: 'microsoft/Remote' },
+          },
+        },
+        'Revision mismatch',
+      ),
+    );
+
+    await act(async () => {
+      channel?.port1.dispatch({
+        type: 'huabu.view.intent',
+        protocolVersion: 1,
+        nodeId: 'node-view',
+        requestId: 'req-save-conflict',
+        actionId: 'save-cfg',
+        input: {
+          revision: 'rev-1',
+          value: { repo: 'microsoft/Stale' },
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(channel?.port1.sent).toContainEqual(
+      expect.objectContaining({
+        type: 'huabu.view.outcome',
+        requestId: 'req-save-conflict',
+        status: 'conflict',
+        code: 'data_node_conflict',
+        details: {
+          currentRevision: 'rev-3',
+          currentValue: { repo: 'microsoft/Remote' },
+        },
+      }),
+    );
+
+    // Live CanvasSync invalidate for bound data-node triggers runtime refresh
+    mocks.getRuntime.mockResolvedValueOnce({
+      ...formRuntime,
+      data: {
+        cfg: {
+          revision: 'rev-4',
+          value: {
+            ...formRuntime.data.cfg.value,
+            value: { repo: 'microsoft/AgentUpdated' },
+          },
+        },
+      },
+    });
+    await act(async () => {
+      mocks.syncListener?.({
+        type: 'invalidate',
+        data: {
+          canvasId: 'canvas-a',
+          nodeIds: ['node-data-1'],
+        },
+      });
+      await Promise.resolve();
+    });
+    expect(channel?.port1.sent).toContainEqual(
+      expect.objectContaining({
+        type: 'huabu.view.data',
+        data: expect.objectContaining({
+          cfg: expect.objectContaining({ revision: 'rev-4' }),
+        }),
+      }),
+    );
+  });
+
+  it('supports Space-scoped navigation.open-node and navigation.open-thread with optional params locking', async () => {
+    mocks.canvasNodes = [
+      { id: 'node-note-1', type: 'note', data: { label: 'Spec' } },
+      {
+        id: 'node-agent-1',
+        type: 'question',
+        data: { label: 'Agent 1', threadId: 'thread-agent-1' },
+      },
+    ];
+    mocks.getRuntime.mockResolvedValue({
+      resource: {
+        nodeId: 'node-view',
+        rendererArtifact: 'nav.html',
+        revision: 'view-rev-1',
+        definition: {
+          protocolVersion: 1,
+          state: { schema: { type: 'null' }, value: null },
+          bindings: [],
+          actions: [
+            { actionId: 'open-any-node', kind: 'navigation.open-node' },
+            {
+              actionId: 'open-locked-node',
+              kind: 'navigation.open-node',
+              params: { nodeId: 'node-note-1' },
+            },
+            { actionId: 'open-any-thread', kind: 'navigation.open-thread' },
+          ],
+        },
+      },
+      data: {},
+    });
+
+    function Harness() {
+      const bridge = useInteractiveViewBridge({
+        enabled: true,
+        canvasId: 'canvas-a',
+        nodeId: 'node-view',
+        iframeRef,
+      });
+      useEffect(() => {
+        void bridge.connect();
+      }, [bridge]);
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+      await Promise.resolve();
+    });
+
+    const channel = FakeMessageChannel.latest;
+
+    // 1. Dynamic Space-scoped open-thread by nodeId
+    await act(async () => {
+      channel?.port1.dispatch({
+        type: 'huabu.view.intent',
+        protocolVersion: 1,
+        nodeId: 'node-view',
+        requestId: 'nav-1',
+        actionId: 'open-any-thread',
+        input: { nodeId: 'node-agent-1' },
+      });
+      await Promise.resolve();
+    });
+    expect(mocks.selectNodes).toHaveBeenCalledWith(['node-agent-1'], false);
+    expect(mocks.openPreviewNode).toHaveBeenCalledWith('node-agent-1');
+    expect(channel?.port1.sent).toContainEqual(
+      expect.objectContaining({
+        type: 'huabu.view.outcome',
+        requestId: 'nav-1',
+        status: 'success',
+        result: { threadId: 'thread-agent-1', nodeId: 'node-agent-1' },
+      }),
+    );
+
+    // 2. Locked params.nodeId overrides untrusted HTML input
+    await act(async () => {
+      channel?.port1.dispatch({
+        type: 'huabu.view.intent',
+        protocolVersion: 1,
+        nodeId: 'node-view',
+        requestId: 'nav-2',
+        actionId: 'open-locked-node',
+        input: { nodeId: 'node-agent-1' },
+      });
+      await Promise.resolve();
+    });
+    expect(mocks.selectNodes).toHaveBeenLastCalledWith(['node-note-1'], false);
+  });
 });

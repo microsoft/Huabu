@@ -73,6 +73,9 @@ vi.mock('../../workspace/paths.js', () => ({
   }),
 }));
 
+vi.mock('../agent-thread.service.js', () => ({
+  agentThreadService: { permissionAnswered: vi.fn(async () => {}) },
+}));
 vi.mock('../agenetes/index.js', () => ({
   agenetes: {
     // Every read costs at least a macrotask, the way a networked structured

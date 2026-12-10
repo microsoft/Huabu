@@ -52,6 +52,7 @@ const tools = [
   'complete_task_run',
   'generate_image',
   'report_ink_intent',
+  'set_conversation_title',
 ] as const;
 const states = [
   'editor',
@@ -241,6 +242,8 @@ for (const kind of ['disk', 'sqlite'] as const) {
           };
         case 'report_ink_intent':
           return { text: 'Interpretation written by tool' };
+        case 'set_conversation_title':
+          return { title: 'Conversation title written by tool' };
       }
     };
 
@@ -292,7 +295,9 @@ for (const kind of ['disk', 'sqlite'] as const) {
         const before = await snapshot();
         const context = {
           canvasId: SPACE_ID,
-          ...(name === 'report_ink_intent' ? { threadId: INK_THREAD_ID } : {}),
+          ...(name === 'report_ink_intent' || name === 'set_conversation_title'
+            ? { threadId: INK_THREAD_ID }
+            : {}),
         };
         const operation = () => executeTool(name, argumentsFor(name), context);
         const result = state === 'local' ? operation() : resumed(operation);
@@ -360,6 +365,16 @@ for (const kind of ['disk', 'sqlite'] as const) {
               (await opened.storage.space(SPACE_ID).nodes.read(INK_NODE_ID))
                 ?.record.label,
             ).toBe('Interpretation written by tool');
+            break;
+          case 'set_conversation_title':
+            expect(output).toEqual({
+              title: 'Conversation title written by tool',
+              updated: true,
+            });
+            expect(
+              (await opened.storage.space(SPACE_ID).nodes.read(INK_NODE_ID))
+                ?.record.label,
+            ).toBe('Conversation title written by tool');
             break;
         }
       },

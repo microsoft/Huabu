@@ -54,7 +54,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { initWasm, Resvg } from '@resvg/resvg-wasm';
+import { initWasm, Resvg, type ResvgRenderOptions } from '@resvg/resvg-wasm';
 import getStrokeImport from 'perfect-freehand';
 
 import {
@@ -248,7 +248,7 @@ export function bundledResvgWasmPath(
   );
 }
 
-async function ensureResvgReady(): Promise<void> {
+export async function ensureResvgReady(): Promise<void> {
   if (wasmInitPromise) return wasmInitPromise;
   wasmInitPromise = (async () => {
     // Try dev path first (resolves through node_modules), fall back to
@@ -658,13 +658,32 @@ function clusterByFrame(entries: SnapshotEntry[]): SnapshotEntry[][] {
   return out;
 }
 
+/**
+ * Renders `svg` to a PNG and frees what the renderer holds. The `Resvg`
+ * constructor does not register for finalization, so its WebAssembly memory,
+ * which includes any image embedded in the SVG, is released only by `free()`;
+ * without it every render leaks the size of its input for good.
+ */
+function renderPng(svg: string, options: ResvgRenderOptions): Buffer {
+  const resvg = new Resvg(svg, options);
+  try {
+    const rendered = resvg.render();
+    try {
+      return Buffer.from(rendered.asPng());
+    } finally {
+      rendered.free();
+    }
+  } finally {
+    resvg.free();
+  }
+}
+
 async function renderClusterPng(svg: string, width: number): Promise<Buffer> {
   await ensureResvgReady();
-  const resvg = new Resvg(svg, {
+  return renderPng(svg, {
     fitTo: { mode: 'width', value: width },
     background: '#ffffff',
   });
-  return Buffer.from(resvg.render().asPng());
 }
 
 export async function renderInkOcrRaster(
@@ -782,7 +801,7 @@ function readJpegDimensions(
   return null;
 }
 
-function readImageDimensions(
+export function readImageDimensions(
   buf: Buffer,
   mimeType: string,
 ): { width: number; height: number } | null {
@@ -821,12 +840,11 @@ async function resampleImageBytes(
     `<image x="0" y="0" width="${origWidth}" height="${origHeight}" ` +
     `preserveAspectRatio="none" href="${href}" />` +
     `</svg>`;
-  const resvg = new Resvg(svg, {
-    fitTo: { mode: 'width', value: newW },
-    background: 'rgba(0,0,0,0)',
-  });
   return {
-    png: Buffer.from(resvg.render().asPng()),
+    png: renderPng(svg, {
+      fitTo: { mode: 'width', value: newW },
+      background: 'rgba(0,0,0,0)',
+    }),
     width: newW,
     height: newH,
   };

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   moveSelectionBodySchema,
   moveSelectionErrorCodeSchema,
+  moveSelectionErrorDetailsSchema,
   moveSelectionResponseSchema,
 } from './space-move.js';
 
@@ -72,6 +73,68 @@ describe('moveSelectionBodySchema', () => {
         selectedNodeIds: ['node-a'],
         destination: { kind: 'existing', canvasId: 'canvas-b' },
         expectedSourceVersion: 7,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts optional closure and resolution flags', () => {
+    expect(
+      moveSelectionBodySchema.parse({
+        selectedNodeIds: ['node-a'],
+        destination: { kind: 'new', title: 'Child Space', asChild: true },
+        createSourcePreview: true,
+        expectedSourceVersion: 3,
+        expectedMovedNodeIds: ['node-a', 'node-b'],
+        acceptPendingChanges: true,
+        includeLinkedPdfOwners: true,
+        allowMissingArtifacts: true,
+      }),
+    ).toMatchObject({
+      expectedMovedNodeIds: ['node-a', 'node-b'],
+      acceptPendingChanges: true,
+      includeLinkedPdfOwners: true,
+      allowMissingArtifacts: true,
+    });
+  });
+});
+
+describe('moveSelectionErrorDetailsSchema', () => {
+  it('accepts bounded resolution and blocking details and rejects empty resolution payloads', () => {
+    expect(
+      moveSelectionErrorDetailsSchema.safeParse({
+        kind: 'resolution_required',
+        pendingChanges: {
+          changeCount: 2,
+          affectedNodes: [
+            { nodeId: 'node-q', label: 'Agent 1', nodeType: 'question' },
+          ],
+        },
+        linkedPdfNotes: [
+          {
+            noteNode: { nodeId: 'node-n', label: 'Notes', nodeType: 'note' },
+            pdfNode: { nodeId: 'node-p', label: 'Paper', nodeType: 'pdf' },
+          },
+        ],
+        missingArtifacts: {
+          affectedNodes: [
+            { nodeId: 'node-i', label: 'Image', nodeType: 'image' },
+          ],
+        },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      moveSelectionErrorDetailsSchema.safeParse({
+        kind: 'blocked',
+        blockingNodes: [
+          { nodeId: 'node-q', label: 'Running Agent', nodeType: 'question' },
+        ],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      moveSelectionErrorDetailsSchema.safeParse({
+        kind: 'resolution_required',
       }).success,
     ).toBe(false);
   });

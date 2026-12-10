@@ -33,6 +33,43 @@ export const NODE_READING_THRESHOLDS = {
   exitHeight: 300,
 } as const;
 
+export type NodeReadingThresholds = Record<
+  keyof typeof NODE_READING_THRESHOLDS,
+  number
+>;
+
+/**
+ * A page stored in the Space is a view the Space made, not a site to visit:
+ * it stays live at any size at which its content can still be made out.
+ */
+export const LOCAL_PAGE_READING_THRESHOLDS: NodeReadingThresholds = {
+  enterWidth: 120,
+  enterHeight: 120,
+  exitWidth: 100,
+  exitHeight: 100,
+};
+
+/**
+ * A remote site's reader view lays out at the node's size and scales with the
+ * Canvas, so it needs no minimum browser window; it is text, which wants
+ * enough of the screen to be read. Kept above the default Web node width, so
+ * a link just pasted stays a card at 100%.
+ */
+export const REMOTE_PAGE_READING_THRESHOLDS: NodeReadingThresholds = {
+  enterWidth: 480,
+  enterHeight: 320,
+  exitWidth: 400,
+  exitHeight: 260,
+};
+
+/**
+ * Live pages stored in the Space that one Canvas viewport keeps mounted at
+ * once. They share one process, so each costs little, but each holds a frame
+ * and a page's whole DOM. A remote site shows a reader view instead and is
+ * not budgeted: its threshold already bounds how many fit on a screen.
+ */
+export const MAX_LIVE_LOCAL_PAGES = 12;
+
 /** Zoom selects far content; screen dimensions independently gate reading. */
 export function resolveNodePresentation(
   zoom: number,
@@ -41,7 +78,18 @@ export function resolveNodePresentation(
   previous: NodePresentationMode = 'overview',
   readingEnabled = true,
   nodeType?: string,
+  threshold: NodeReadingThresholds = NODE_READING_THRESHOLDS,
+  /** Let screen size alone decide reading, whatever the viewport zoom. */
+  readingAtAnyZoom = false,
 ): NodePresentationMode {
+  const reading =
+    readingEnabled &&
+    (previous === 'reading'
+      ? screenWidth >= threshold.exitWidth &&
+        screenHeight >= threshold.exitHeight
+      : screenWidth >= threshold.enterWidth &&
+        screenHeight >= threshold.enterHeight);
+  if (reading && readingAtAnyZoom) return 'reading';
   const minimalZoom =
     SEMANTIC_ZOOM_CONFIG.minimalZoomByType[nodeType ?? ''] ??
     SEMANTIC_ZOOM_CONFIG.minimalZoom;
@@ -51,14 +99,6 @@ export function resolveNodePresentation(
   ) {
     return 'minimal';
   }
-  if (!readingEnabled) return 'overview';
-  const threshold = NODE_READING_THRESHOLDS;
-  const reading =
-    previous === 'reading'
-      ? screenWidth >= threshold.exitWidth &&
-        screenHeight >= threshold.exitHeight
-      : screenWidth >= threshold.enterWidth &&
-        screenHeight >= threshold.enterHeight;
   return reading ? 'reading' : 'overview';
 }
 

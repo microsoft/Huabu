@@ -298,12 +298,10 @@ describe('SET_FRAME_LAYOUT cells', () => {
       it.each([
         'missing-anchor',
         'foreign-anchor',
-        'locked',
         'duplicate',
         'mixed-fields',
       ])('rejects %s without partial writes', (reason) => {
         const nodes = initial();
-        if (reason === 'locked') nodes[2].data.locked = true;
         nodes.push({
           id: 'foreign',
           type: 'text',

@@ -60,8 +60,9 @@ for (const [size, radius] of [
       const shell = page.locator(
         `.react-flow__node-${type} .semantic-lod-node`,
       );
-      // Space shortcuts retain their compact content height, not the requested square.
-      const shellRadius = type === 'spacePreview' ? 12 : radius;
+      // Space shortcuts and Audio keep their own compact height, not the requested square.
+      const shellRadius =
+        type === 'spacePreview' || type === 'audio' ? 12 : radius;
       await expect(shell).toHaveCSS(
         'border-top-left-radius',
         `${shellRadius}px`,

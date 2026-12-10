@@ -10,9 +10,13 @@ import { useIdentityStore } from '@/store/identityStore';
 import { GeneralSettings } from './GeneralSettings';
 
 import type { SupportedLanguage } from '@/i18n';
+import type * as SpaceRouteModule from '@/utils/spaceRoute';
 
 const mocks = vi.hoisted(() => ({
   desktop: true,
+  isMobileViewport: false,
+  spaceViewPreference: 'auto' as 'auto' | 'canvas' | 'studio',
+  spaceViewOptions: [] as Array<{ value: string; label: string }>,
   write: vi.fn(),
   read: vi.fn<(key: string) => string | null>(),
   changeLanguage: vi.fn(),
@@ -24,7 +28,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    t: (key: string, opts?: Record<string, string>) =>
+      opts?.mode ? `${key}(${opts.mode})` : key,
     i18n: { language: 'en', changeLanguage: mocks.changeLanguage },
   }),
 }));
@@ -32,15 +37,19 @@ vi.mock('@/i18n', () => ({ supportedLngs: ['en', 'zh-CN'] }));
 vi.mock('@/utils/desktopStorage', () => ({
   writeApplicationPreference: mocks.write,
   readApplicationPreference: mocks.read,
+  subscribeApplicationPreferences: () => () => {},
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));
 vi.mock('@/components/Common/Select', () => ({
   Select: (props: {
     ariaLabel?: string;
+    options?: Array<{ value: string; label: string }>;
     onChange: (language: SupportedLanguage) => Promise<void>;
   }) => {
     if (props.ariaLabel === 'settings.language')
       mocks.selectLanguage = props.onChange;
+    if (props.ariaLabel === 'settings.defaultSpaceView')
+      mocks.spaceViewOptions = props.options ?? [];
     return null;
   },
 }));
@@ -57,6 +66,13 @@ vi.mock('@/hooks/useElectron', () => ({
 vi.mock('@/hooks/useInputMode', () => ({
   useEffectiveInputMode: () => 'mouse',
 }));
+vi.mock('@/utils/spaceRoute', async (importOriginal) => {
+  const actual = await importOriginal<typeof SpaceRouteModule>();
+  return {
+    ...actual,
+    useIsMobileViewport: () => mocks.isMobileViewport,
+  };
+});
 vi.mock('@/store/canvasStore', () => ({
   default: (
     select: (state: {
@@ -70,8 +86,16 @@ vi.mock('@/store/toolStore', () => ({
     select: (state: {
       inputModePreference: string;
       setInputModePreference: () => void;
+      spaceViewPreference: 'auto' | 'canvas' | 'studio';
+      setSpaceViewPreference: () => void;
     }) => unknown,
-  ) => select({ inputModePreference: 'auto', setInputModePreference: vi.fn() }),
+  ) =>
+    select({
+      inputModePreference: 'auto',
+      setInputModePreference: vi.fn(),
+      spaceViewPreference: mocks.spaceViewPreference,
+      setSpaceViewPreference: vi.fn(),
+    }),
 }));
 vi.mock('@/store/workspaceStore', () => ({
   useWorkspaceStore: (
@@ -90,6 +114,9 @@ let container: HTMLDivElement;
 
 beforeEach(async () => {
   mocks.desktop = true;
+  mocks.isMobileViewport = false;
+  mocks.spaceViewPreference = 'auto';
+  mocks.spaceViewOptions = [];
   mocks.write.mockReset();
   mocks.read.mockReset().mockReturnValue(null);
   mocks.changeLanguage.mockReset().mockResolvedValue(undefined);
@@ -235,4 +262,44 @@ it('turns each kind of Agent notification off and on by itself', async () => {
   );
   await act(async () => toggle('settings.notifyTurnDone').click());
   expect(mocks.write).toHaveBeenLastCalledWith('huabu.notifyTurnDone', null);
+});
+
+it('turns the tags at the canvas edge off and on', async () => {
+  const toggle = () => {
+    const element = container.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="settings.showEdgeTags"]',
+    );
+    if (!element) throw new Error('Missing switch: settings.showEdgeTags');
+    return element;
+  };
+  expect(toggle().getAttribute('aria-checked')).toBe('true');
+  mocks.read.mockImplementation((key) =>
+    key === 'huabu.showEdgeTags' ? 'false' : null,
+  );
+  await act(async () => toggle().click());
+  expect(mocks.write).toHaveBeenCalledExactlyOnceWith(
+    'huabu.showEdgeTags',
+    'false',
+  );
+  expect(toggle().getAttribute('aria-checked')).toBe('false');
+  mocks.read.mockImplementation(() => null);
+  await act(async () => toggle().click());
+  expect(mocks.write).toHaveBeenLastCalledWith('huabu.showEdgeTags', null);
+  expect(toggle().getAttribute('aria-checked')).toBe('true');
+});
+
+it('resolves the Auto space view option label against the viewport regardless of selected preference', async () => {
+  mocks.isMobileViewport = true;
+  mocks.spaceViewPreference = 'canvas';
+  await act(async () => root.render(<GeneralSettings />));
+  expect(
+    mocks.spaceViewOptions.find((option) => option.value === 'auto')?.label,
+  ).toBe('settings.automaticResolved(settings.spaceView_studio)');
+
+  mocks.isMobileViewport = false;
+  mocks.spaceViewPreference = 'studio';
+  await act(async () => root.render(<GeneralSettings />));
+  expect(
+    mocks.spaceViewOptions.find((option) => option.value === 'auto')?.label,
+  ).toBe('settings.automaticResolved(settings.spaceView_canvas)');
 });

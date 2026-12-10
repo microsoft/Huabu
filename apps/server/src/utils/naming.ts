@@ -46,6 +46,51 @@ export function dedupeName(base: string, existing: Iterable<string>): string {
   return `${base} (${i})`;
 }
 
+/**
+ * Slice a string to at most `maxCodeUnits` UTF-16 code units without leaving a
+ * dangling high surrogate at the end.
+ */
+function sliceUtf16Safe(value: string, maxCodeUnits: number): string {
+  if (value.length <= maxCodeUnits) return value;
+  let end = maxCodeUnits;
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return value.slice(0, end);
+}
+
+/**
+ * Allocate a collision-free display label under {@link toSafeFilename} /
+ * {@link normalizeForCompare} rules, preserving the original display text and
+ * trimming the NFC-normalized stem if ` (N)` would otherwise be truncated at
+ * {@link MAX_FILENAME_LENGTH}.
+ */
+export function dedupeDisplayLabel(
+  label: string,
+  fallbackId: string,
+  existingSafeNames: Iterable<string>,
+): string {
+  const taken = new Set<string>();
+  for (const name of existingSafeNames) taken.add(normalizeForCompare(name));
+  const baseSafe = toSafeFilename(label, fallbackId);
+  if (!taken.has(normalizeForCompare(baseSafe))) return label;
+  const normalizedLabel = label.normalize('NFC');
+  let i = 2;
+  for (;;) {
+    const suffix = ` (${i})`;
+    const maxStem = Math.max(1, MAX_FILENAME_LENGTH - suffix.length);
+    const stem =
+      normalizedLabel.length > maxStem || baseSafe.length > maxStem
+        ? sliceUtf16Safe(normalizedLabel, maxStem).trimEnd()
+        : label;
+    const candidate = `${stem}${suffix}`;
+    if (!taken.has(normalizeForCompare(toSafeFilename(candidate, fallbackId))))
+      return candidate;
+    i += 1;
+  }
+}
+
 /** Like {@link dedupeName} but preserves the file extension. */
 export function dedupeArtifactFilename(
   filename: string,

@@ -1,0 +1,987 @@
+<!--
+  Copyright (c) Microsoft Corporation.
+  Licensed under the MIT license.
+-->
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Issue Tracker Setup</title>
+    <style>
+      :root {
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-subtle: #f1f5f9;
+        --fg: #0f172a;
+        --fg-muted: #475569;
+        --fg-subtle: #64748b;
+        --edge: #e2e8f0;
+        --edge-strong: #cbd5e1;
+        --accent: #0f172a;
+        --accent-fg: #ffffff;
+        --amber-bg: #fffbeb;
+        --amber-edge: #fde68a;
+        --amber-fg: #92400e;
+        --green-bg: #ecfdf5;
+        --green-edge: #a7f3d0;
+        --green-fg: #065f46;
+        --danger-bg: #fef2f2;
+        --danger-edge: #fecaca;
+        --danger-fg: #991b1b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 20px;
+        width: 540px;
+        min-height: 680px;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          13px/1.45 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        padding: 18px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }
+
+      .header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+
+      .subtitle {
+        margin: 4px 0 0;
+        color: var(--fg-muted);
+        font-size: 12px;
+      }
+
+      .badge {
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        border: 1px solid var(--amber-edge);
+        background: var(--amber-bg);
+        color: var(--amber-fg);
+      }
+
+      .badge.ready {
+        border-color: var(--green-edge);
+        background: var(--green-bg);
+        color: var(--green-fg);
+      }
+
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+      }
+
+      .coordinator-bar {
+        display: none;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        margin-bottom: 14px;
+        border-radius: 10px;
+        border: 1px solid var(--green-edge);
+        background: var(--green-bg);
+        color: var(--green-fg);
+        font-size: 12px;
+      }
+
+      .coordinator-bar.visible {
+        display: flex;
+      }
+
+      .coordinator-meta {
+        min-width: 0;
+      }
+
+      .coordinator-title {
+        font-weight: 600;
+      }
+
+      .coordinator-sub {
+        font-size: 11px;
+        opacity: 0.85;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .notice {
+        display: none;
+        padding: 9px 11px;
+        margin-bottom: 12px;
+        border-radius: 9px;
+        font-size: 12px;
+        border: 1px solid var(--edge);
+        background: var(--surface-subtle);
+        color: var(--fg-muted);
+      }
+
+      .notice.visible {
+        display: block;
+      }
+
+      .notice.error {
+        border-color: var(--danger-edge);
+        background: var(--danger-bg);
+        color: var(--danger-fg);
+      }
+
+      .notice.success {
+        border-color: var(--green-edge);
+        background: var(--green-bg);
+        color: var(--green-fg);
+      }
+
+      .section-title {
+        font-size: 11px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--fg-subtle);
+        margin: 14px 0 8px;
+      }
+
+      .section-title:first-of-type {
+        margin-top: 2px;
+      }
+
+      .field {
+        margin-bottom: 11px;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      label {
+        display: block;
+        font-size: 12px;
+        font-weight: 550;
+        margin-bottom: 4px;
+        color: var(--fg);
+      }
+
+      .req {
+        color: #dc2626;
+        margin-left: 2px;
+      }
+
+      .opt {
+        color: var(--fg-subtle);
+        font-weight: 400;
+        font-size: 11px;
+        margin-left: 4px;
+      }
+
+      input,
+      select {
+        width: 100%;
+        padding: 7px 10px;
+        border: 1px solid var(--edge-strong);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--fg);
+        font: inherit;
+        outline: none;
+        transition: border-color 0.12s ease;
+      }
+
+      input:focus,
+      select:focus {
+        border-color: var(--fg);
+      }
+
+      .hint {
+        margin-top: 3px;
+        font-size: 11px;
+        color: var(--fg-subtle);
+      }
+
+      details {
+        margin-top: 6px;
+        border-top: 1px solid var(--edge);
+        padding-top: 10px;
+      }
+
+      summary {
+        cursor: pointer;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--fg-muted);
+        user-select: none;
+        margin-bottom: 10px;
+      }
+
+      .actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid var(--edge);
+      }
+
+      .actions-right {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      button {
+        appearance: none;
+        border: 1px solid var(--edge-strong);
+        background: var(--surface);
+        color: var(--fg);
+        border-radius: 8px;
+        padding: 8px 13px;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+          background 0.12s ease,
+          opacity 0.12s ease;
+      }
+
+      button:hover:not(:disabled) {
+        background: var(--surface-subtle);
+      }
+
+      button:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+
+      button.primary {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--accent-fg);
+      }
+
+      button.primary:hover:not(:disabled) {
+        opacity: 0.9;
+        background: var(--accent);
+      }
+
+      button.small {
+        padding: 5px 10px;
+        font-size: 11px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="header">
+        <div>
+          <h1>Issue Tracker Setup</h1>
+          <p class="subtitle">
+            配置目标仓库与执行 Profile，点击「配置完成」写入配置并生成新的
+            Coordinator。
+          </p>
+        </div>
+        <div id="status-badge" class="badge">
+          <span class="dot"></span>
+          <span id="status-text">待配置</span>
+        </div>
+      </div>
+
+      <div id="coordinator-bar" class="coordinator-bar">
+        <div class="coordinator-meta">
+          <div class="coordinator-title" id="coordinator-label">
+            Issue Tracker Coordinator 已连接
+          </div>
+          <div class="coordinator-sub" id="coordinator-sub">
+            发送第一条消息前保持空闲状态
+          </div>
+        </div>
+        <button type="button" class="small" id="open-coordinator-btn">
+          打开对话
+        </button>
+      </div>
+
+      <div id="notice" class="notice" role="status" aria-live="polite"></div>
+
+      <form id="setup-form" novalidate>
+        <div class="section-title">核心必填配置 · Required</div>
+
+        <div class="field">
+          <label for="codebasePath">
+            本地仓库绝对路径 (codebasePath)<span class="req">*</span>
+          </label>
+          <input
+            id="codebasePath"
+            name="codebasePath"
+            type="text"
+            placeholder="/workspace/my-repo"
+            autocomplete="off"
+          />
+          <div class="hint">
+            执行设备上的 Git 仓库绝对路径（Coordinator 工作目录）。
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="fixingProfileId">
+            Fixing Agent Profile (fixingProfileId)<span class="req">*</span>
+          </label>
+          <select id="fixingProfileId" name="fixingProfileId">
+            <option value="">正在读取可选外部 Profile…</option>
+          </select>
+          <div class="hint">
+            默认同时用于 Coordinator 与所有 Issue Fixing Agent。
+          </div>
+        </div>
+
+        <div class="section-title">分支基线 · Delivery Branches</div>
+        <div class="row">
+          <div class="field">
+            <label for="developmentBaseRef">
+              开发基线引用<span class="opt">developmentBaseRef</span>
+            </label>
+            <input
+              id="developmentBaseRef"
+              name="developmentBaseRef"
+              type="text"
+              value="origin/main"
+              placeholder="origin/main"
+              autocomplete="off"
+            />
+          </div>
+          <div class="field">
+            <label for="pullRequestBase">
+              PR 目标分支<span class="opt">pullRequestBase</span>
+            </label>
+            <input
+              id="pullRequestBase"
+              name="pullRequestBase"
+              type="text"
+              value="main"
+              placeholder="main"
+              autocomplete="off"
+            />
+          </div>
+        </div>
+
+        <details id="advanced-section">
+          <summary>高级可选覆盖 · Optional Overrides</summary>
+
+          <div class="field">
+            <label for="coordinatorProfileId">
+              Coordinator 专属 Profile<span class="opt"
+                >留空则复用 fixingProfileId</span
+              >
+            </label>
+            <select id="coordinatorProfileId" name="coordinatorProfileId">
+              <option value="">默认复用 Fixing Agent Profile</option>
+            </select>
+          </div>
+
+          <div class="row">
+            <div class="field">
+              <label for="repository">
+                GitHub 仓库<span class="opt">owner/repo</span>
+              </label>
+              <input
+                id="repository"
+                name="repository"
+                type="text"
+                placeholder="自动从 Git remote 推导"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="field">
+              <label for="worktreeRoot">
+                Worktree 根目录<span class="opt">worktreeRoot</span>
+              </label>
+              <input
+                id="worktreeRoot"
+                name="worktreeRoot"
+                type="text"
+                placeholder="<codebasePath>-worktrees"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button type="button" id="reload-btn">重新读取</button>
+          <div class="actions-right">
+            <button type="button" id="save-only-btn">仅保存配置</button>
+            <button type="submit" class="primary" id="complete-btn">
+              配置完成
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <script>
+      const PATH_RE = /^(?:\/|[A-Za-z]:[\\/]|\\\\).+/;
+      const PROFILE_RE = /^\S+$/;
+      const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+      const DEV_REF_RE =
+        /^(?![-/])(?!.*(?:\.\.|[\s~^:?*\[\\]|@\{|\/\/))(?!.*[/.]$)[^/]+\/.+$/;
+      const PR_BASE_RE =
+        /^(?![-/])(?!.*(?:\.\.|[\s~^:?*\[\\]|@\{|\/\/))(?!.*[/.]$).+$/;
+
+      const FIELD_NAMES = [
+        'codebasePath',
+        'fixingProfileId',
+        'coordinatorProfileId',
+        'repository',
+        'worktreeRoot',
+        'developmentBaseRef',
+        'pullRequestBase',
+      ];
+
+      let hostPort = null;
+      let nodeId = null;
+      let seq = 0;
+      const pending = new Map();
+
+      let currentRevision = null;
+      let confirmedByUser = false;
+      let isDirty = false;
+      let isBusy = false;
+      let profiles = [];
+      let coordinators = [];
+
+      const form = document.getElementById('setup-form');
+      const statusBadge = document.getElementById('status-badge');
+      const statusText = document.getElementById('status-text');
+      const noticeEl = document.getElementById('notice');
+      const coordinatorBar = document.getElementById('coordinator-bar');
+      const coordinatorLabel = document.getElementById('coordinator-label');
+      const coordinatorSub = document.getElementById('coordinator-sub');
+      const openCoordinatorBtn = document.getElementById(
+        'open-coordinator-btn',
+      );
+      const reloadBtn = document.getElementById('reload-btn');
+      const saveOnlyBtn = document.getElementById('save-only-btn');
+      const completeBtn = document.getElementById('complete-btn');
+      const codebaseInput = document.getElementById('codebasePath');
+      const worktreeInput = document.getElementById('worktreeRoot');
+      const fixingSelect = document.getElementById('fixingProfileId');
+      const coordinatorSelect = document.getElementById('coordinatorProfileId');
+
+      function showNotice(text, kind = 'info') {
+        if (!text) {
+          noticeEl.className = 'notice';
+          noticeEl.textContent = '';
+          return;
+        }
+        noticeEl.className = `notice visible ${kind}`;
+        noticeEl.textContent = text;
+      }
+
+      function setBusy(nextBusy) {
+        isBusy = nextBusy;
+        reloadBtn.disabled = nextBusy || !hostPort;
+        saveOnlyBtn.disabled = nextBusy || !hostPort;
+        completeBtn.disabled = nextBusy || !hostPort;
+      }
+
+      function updateWorktreePlaceholder() {
+        const trimmed = codebaseInput.value.trim().replace(/[\\/]+$/, '');
+        worktreeInput.placeholder = trimmed
+          ? `${trimmed}-worktrees`
+          : '<codebasePath>-worktrees';
+      }
+
+      function renderProfileOptions(selectedFixing, selectedCoordinator) {
+        const externalProfiles = profiles.filter(
+          (item) => item && typeof item.id === 'string' && item.id !== 'huabu',
+        );
+
+        const buildSelect = (selectEl, currentVal, emptyLabel) => {
+          selectEl.innerHTML = '';
+          const placeholder = document.createElement('option');
+          placeholder.value = '';
+          placeholder.textContent =
+            externalProfiles.length === 0 && selectEl === fixingSelect
+              ? '当前无可用外部 Profile（请先连接外部 Agent）'
+              : emptyLabel;
+          selectEl.appendChild(placeholder);
+
+          let matched = currentVal === '';
+          for (const profile of externalProfiles) {
+            const opt = document.createElement('option');
+            opt.value = profile.id;
+            opt.textContent = profile.alias
+              ? `${profile.alias} (${profile.id})`
+              : profile.id;
+            if (profile.id === currentVal) matched = true;
+            selectEl.appendChild(opt);
+          }
+
+          if (currentVal && !matched) {
+            const stale = document.createElement('option');
+            stale.value = currentVal;
+            stale.textContent = `${currentVal}（当前不可选）`;
+            selectEl.appendChild(stale);
+          }
+          selectEl.value = currentVal || '';
+        };
+
+        buildSelect(fixingSelect, selectedFixing || '', '请选择外部 Profile…');
+        buildSelect(
+          coordinatorSelect,
+          selectedCoordinator || '',
+          '默认复用 Fixing Agent Profile',
+        );
+      }
+
+      function readFormValues() {
+        const values = {};
+        for (const key of FIELD_NAMES) {
+          const el = document.getElementById(key);
+          values[key] = el ? el.value.trim() : '';
+        }
+        if (!values.developmentBaseRef)
+          values.developmentBaseRef = 'origin/main';
+        if (!values.pullRequestBase) values.pullRequestBase = 'main';
+        return values;
+      }
+
+      function applyConfigSnapshot(snapshot, force = false) {
+        if (!snapshot || typeof snapshot !== 'object') return;
+        if (typeof snapshot.revision === 'string' && snapshot.revision) {
+          currentRevision = snapshot.revision;
+        }
+        const envelope =
+          snapshot.value &&
+          typeof snapshot.value === 'object' &&
+          typeof snapshot.value.status === 'string'
+            ? snapshot.value
+            : snapshot;
+        if (envelope.status === 'missing' || envelope.status === 'invalid') {
+          showNotice(
+            envelope.message || '关联的 Issue Tracker Configuration 节点异常。',
+            'error',
+          );
+          return;
+        }
+        if (envelope.status !== 'ready') return;
+        const raw =
+          envelope.value && typeof envelope.value === 'object'
+            ? envelope.value
+            : {};
+        confirmedByUser = Boolean(raw.confirmedByUser);
+        const values =
+          raw.values && typeof raw.values === 'object' ? raw.values : {};
+
+        if (!isDirty || force) {
+          for (const key of FIELD_NAMES) {
+            const el = document.getElementById(key);
+            if (!el) continue;
+            const nextVal =
+              typeof values[key] === 'string'
+                ? values[key]
+                : key === 'developmentBaseRef'
+                  ? 'origin/main'
+                  : key === 'pullRequestBase'
+                    ? 'main'
+                    : '';
+            if (el.tagName === 'SELECT') {
+              continue;
+            }
+            el.value = nextVal;
+          }
+          renderProfileOptions(
+            typeof values.fixingProfileId === 'string'
+              ? values.fixingProfileId
+              : '',
+            typeof values.coordinatorProfileId === 'string'
+              ? values.coordinatorProfileId
+              : '',
+          );
+          if (
+            values.coordinatorProfileId ||
+            values.repository ||
+            values.worktreeRoot
+          ) {
+            document.getElementById('advanced-section').open = true;
+          }
+          isDirty = false;
+          updateWorktreePlaceholder();
+        }
+        renderStatus();
+      }
+
+      function renderStatus() {
+        const latestCoord = coordinators[coordinators.length - 1] || null;
+        const isReady = confirmedByUser && Boolean(latestCoord);
+        statusBadge.className = isReady ? 'badge ready' : 'badge';
+        statusText.textContent = isReady
+          ? '已就绪 · Ready'
+          : confirmedByUser
+            ? '已确认 · 待创建 Coordinator'
+            : '待配置';
+
+        if (latestCoord) {
+          coordinatorBar.className = 'coordinator-bar visible';
+          coordinatorLabel.textContent = `${latestCoord.label || 'Issue Tracker Coordinator'}${coordinators.length > 1 ? `（共 ${coordinators.length} 个）` : ''}`;
+          coordinatorSub.textContent =
+            latestCoord.nodeId || latestCoord.id || '';
+          completeBtn.textContent = '配置完成 · 生成新 Coordinator';
+        } else {
+          coordinatorBar.className = 'coordinator-bar';
+          completeBtn.textContent = '配置完成';
+        }
+      }
+
+      function validateValues(values) {
+        if (!values.codebasePath) {
+          return '请填写本地仓库绝对路径 (codebasePath)。';
+        }
+        if (!PATH_RE.test(values.codebasePath)) {
+          return 'codebasePath 必须是执行设备上的绝对路径（如 /path/to/repo）。';
+        }
+        if (
+          !values.fixingProfileId ||
+          !PROFILE_RE.test(values.fixingProfileId)
+        ) {
+          return '请选择一个外部 Fixing Agent Profile。';
+        }
+        const selectableIds = new Set(
+          profiles
+            .filter((p) => p && typeof p.id === 'string' && p.id !== 'huabu')
+            .map((p) => p.id),
+        );
+        if (!selectableIds.has(values.fixingProfileId)) {
+          return `fixingProfileId "${values.fixingProfileId}" 当前不可选，请选择有效的外部 Profile。`;
+        }
+        if (
+          values.coordinatorProfileId &&
+          !selectableIds.has(values.coordinatorProfileId)
+        ) {
+          return `coordinatorProfileId "${values.coordinatorProfileId}" 当前不可选。`;
+        }
+        if (values.repository && !REPO_RE.test(values.repository)) {
+          return 'repository 格式需为 owner/repo（如 octo/example）。';
+        }
+        if (values.worktreeRoot && !PATH_RE.test(values.worktreeRoot)) {
+          return 'worktreeRoot 填写时必须是绝对路径。';
+        }
+        if (!DEV_REF_RE.test(values.developmentBaseRef)) {
+          return 'developmentBaseRef 需为合法的远程跟踪分支引用（如 origin/main）。';
+        }
+        if (
+          !PR_BASE_RE.test(values.pullRequestBase) ||
+          values.pullRequestBase.startsWith('origin/')
+        ) {
+          return 'pullRequestBase 需为不含 origin/ 前缀的目标分支名（如 main）。';
+        }
+        return null;
+      }
+
+      function invoke(actionId, input) {
+        if (!hostPort || !nodeId) {
+          return Promise.reject(new Error('Host bridge 尚未连接。'));
+        }
+        const requestId = `req-${Date.now()}-${seq++}`;
+        return new Promise((resolve, reject) => {
+          pending.set(requestId, { resolve, reject });
+          hostPort.postMessage({
+            type: 'huabu.view.intent',
+            protocolVersion: 1,
+            nodeId,
+            requestId,
+            actionId,
+            ...(input === undefined ? {} : { input }),
+          });
+        });
+      }
+
+      async function refreshSpaceContext() {
+        const [profRes, coordRes] = await Promise.allSettled([
+          invoke('list-profiles', {}),
+          invoke('inspect-coordinators', {}),
+        ]);
+
+        if (
+          profRes.status === 'fulfilled' &&
+          Array.isArray(profRes.value?.profiles)
+        ) {
+          profiles = profRes.value.profiles;
+          renderProfileOptions(fixingSelect.value, coordinatorSelect.value);
+        }
+        if (
+          coordRes.status === 'fulfilled' &&
+          Array.isArray(coordRes.value?.nodes)
+        ) {
+          coordinators = coordRes.value.nodes;
+        }
+        renderStatus();
+      }
+
+      async function saveConfiguration(nextConfirmed) {
+        const values = readFormValues();
+        if (nextConfirmed) {
+          const err = validateValues(values);
+          if (err) {
+            showNotice(err, 'error');
+            return null;
+          }
+        }
+        const payload = {
+          schemaVersion: 1,
+          values,
+          confirmedByUser: nextConfirmed,
+        };
+        const saved = await invoke('save-config', {
+          revision: currentRevision,
+          value: payload,
+        });
+        if (saved && typeof saved.revision === 'string') {
+          currentRevision = saved.revision;
+        }
+        confirmedByUser = nextConfirmed;
+        isDirty = false;
+        renderStatus();
+        return values;
+      }
+
+      async function computeCoordinatorPosition() {
+        const [promptInfo, coordInfo] = await Promise.all([
+          invoke('inspect-prompt-frame', {}),
+          invoke('inspect-coordinators', {}),
+        ]);
+        const promptNode = Array.isArray(promptInfo?.nodes)
+          ? promptInfo.nodes[0]
+          : null;
+        const existing = Array.isArray(coordInfo?.nodes) ? coordInfo.nodes : [];
+        coordinators = existing;
+
+        const baseX = promptNode?.absolutePosition?.x ?? 720;
+        const promptBottom =
+          (promptNode?.absolutePosition?.y ?? 200) +
+          (promptNode?.size?.height ?? 480);
+
+        if (existing.length === 0) {
+          return { x: baseX, y: promptBottom + 64 };
+        }
+        let maxBottom = promptBottom + 16;
+        for (const node of existing) {
+          const bottom =
+            (node?.absolutePosition?.y ?? promptBottom) +
+            (node?.size?.height ?? 300);
+          if (bottom > maxBottom) maxBottom = bottom;
+        }
+        return { x: baseX, y: maxBottom + 48 };
+      }
+
+      codebaseInput.addEventListener('input', () => {
+        isDirty = true;
+        updateWorktreePlaceholder();
+      });
+
+      form.addEventListener('input', (event) => {
+        if (event.target !== codebaseInput) isDirty = true;
+      });
+      form.addEventListener('change', () => {
+        isDirty = true;
+      });
+
+      reloadBtn.addEventListener('click', async () => {
+        setBusy(true);
+        showNotice('');
+        try {
+          isDirty = false;
+          await invoke('refresh-config', {});
+          await refreshSpaceContext();
+          showNotice('已同步画布最新配置与 Profile 列表。', 'info');
+        } catch (err) {
+          showNotice(err.message || '重新读取失败。', 'error');
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      saveOnlyBtn.addEventListener('click', async () => {
+        setBusy(true);
+        showNotice('');
+        try {
+          const values = readFormValues();
+          const validErr = validateValues(values);
+          const nextConfirmed = validErr === null;
+          await saveConfiguration(nextConfirmed);
+          showNotice(
+            nextConfirmed
+              ? '配置已保存并确认（未新建 Coordinator）。'
+              : '配置草稿已写入 Data Node（待补全必填项后确认）。',
+            nextConfirmed ? 'success' : 'info',
+          );
+        } catch (err) {
+          showNotice(err.message || '保存配置失败。', 'error');
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        showNotice('');
+        try {
+          const values = await saveConfiguration(true);
+          if (!values) return;
+
+          const position = await computeCoordinatorPosition();
+          const targetProfileId =
+            values.coordinatorProfileId || values.fixingProfileId;
+          const created = await invoke('create-coordinator', {
+            profileId: targetProfileId,
+            workingDirPath: values.codebasePath,
+            position,
+          });
+
+          if (created && created.nodeId) {
+            coordinators = [
+              ...coordinators,
+              {
+                id: created.nodeId,
+                nodeId: created.nodeId,
+                threadId: created.threadId,
+                label: 'Issue Tracker Coordinator',
+              },
+            ];
+          }
+          renderStatus();
+          showNotice(
+            '配置已完成，新的 Issue Tracker Coordinator 已生成并连接指令 Frame！',
+            'success',
+          );
+        } catch (err) {
+          showNotice(err.message || '生成 Coordinator 失败。', 'error');
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      openCoordinatorBtn.addEventListener('click', async () => {
+        const latest = coordinators[coordinators.length - 1];
+        if (!latest) return;
+        try {
+          await invoke('open-coordinator', {
+            ...(latest.threadId ? { threadId: latest.threadId } : {}),
+            ...(latest.nodeId || latest.id
+              ? { nodeId: latest.nodeId || latest.id }
+              : {}),
+          });
+        } catch (err) {
+          showNotice(err.message || '无法打开 Coordinator 对话。', 'error');
+        }
+      });
+
+      window.addEventListener('message', (event) => {
+        if (
+          event.source !== window.parent ||
+          event.data?.type !== 'huabu.view.connect' ||
+          event.data?.protocolVersion !== 1 ||
+          event.ports.length !== 1
+        ) {
+          return;
+        }
+        if (hostPort) {
+          hostPort.close();
+        }
+        hostPort = event.ports[0];
+        nodeId = event.data.nodeId;
+        hostPort.onmessage = ({ data }) => {
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'huabu.view.bootstrap') {
+            nodeId = data.nodeId || nodeId;
+            setBusy(false);
+            applyConfigSnapshot(data.data?.config, true);
+            void refreshSpaceContext();
+          } else if (data.type === 'huabu.view.data') {
+            if (data.data?.config) {
+              if (isDirty) {
+                currentRevision = data.data.config.revision || currentRevision;
+                showNotice(
+                  'Data Node 已在外部更新；点击「重新读取」可载入外部修改。',
+                  'info',
+                );
+              } else {
+                applyConfigSnapshot(data.data.config, true);
+              }
+            }
+          } else if (data.type === 'huabu.view.outcome') {
+            if (data.status === 'pending') return;
+            const entry = pending.get(data.requestId);
+            if (!entry) return;
+            pending.delete(data.requestId);
+            if (data.status === 'success') {
+              entry.resolve(data.result);
+            } else if (data.status === 'conflict') {
+              if (typeof data.currentRevision === 'string') {
+                currentRevision = data.currentRevision;
+              }
+              if (data.currentValue && typeof data.currentValue === 'object') {
+                isDirty = false;
+                applyConfigSnapshot(
+                  {
+                    status: 'ready',
+                    revision: currentRevision,
+                    value: data.currentValue,
+                  },
+                  true,
+                );
+              }
+              entry.reject(
+                new Error('配置版本发生冲突，已载入最新内容，请核对后重试。'),
+              );
+            } else {
+              entry.reject(
+                new Error(data.message || `操作失败 (${data.code || 'error'})`),
+              );
+            }
+          }
+        };
+        hostPort.start();
+      });
+    </script>
+  </body>
+</html>

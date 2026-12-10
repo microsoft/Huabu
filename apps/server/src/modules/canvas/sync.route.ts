@@ -98,6 +98,9 @@ const syncRoutes: FastifyPluginAsync = async (fastify): Promise<void> => {
           }
           writeSSE(reply.raw, event);
         },
+        // This stream is a page: it renders the Space and reports measured
+        // sizes, which is what an Agent's write waits for.
+        { page: true },
       );
       // Presence is independent of the Space version, so it is not held back
       // for the baseline: subscribe, then send who is already here.

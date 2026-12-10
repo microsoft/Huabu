@@ -109,11 +109,12 @@ function isAutoHeightHint(value: unknown): value is AutoHeightHint {
 
 /**
  * Identity of the thing a renderer-owned node box was measured against:
- * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``.
+ * `` `${HEIGHT_LAYOUT_VERSION}:${revision}:${authoredWidth | 'auto'}` ``, followed by `:${labelRevision}` for a `question` that has a label.
  *
  * Used for the types whose size only a renderer knows (`content` height
  * policy). It proves a reported box still describes the node's content and
- * authored width; like {@link AutoHeightKey} it requires hydrated content.
+ * authored width, and for a `question` the label its card shows; like
+ * {@link AutoHeightKey} it requires hydrated content.
  */
 export type MeasuredSizeKey = string;
 
@@ -125,9 +126,27 @@ export function measuredSizeKey(node: Node): MeasuredSizeKey {
     src: typeof data?.src === 'string' ? data.src : undefined,
   });
   const width = (node.style as { width?: unknown } | undefined)?.width;
+  // A Question card shows its label, not its content.
+  const label = (node.data as { label?: unknown } | undefined)?.label;
+  const shown =
+    node.type === 'question' && typeof label === 'string' && label.trim()
+      ? `:${nodeRevisionOf({ content: label.trim() })}`
+      : '';
   return `${HEIGHT_LAYOUT_VERSION}:${revision}:${
     typeof width === 'number' && Number.isFinite(width) ? width : 'auto'
-  }`;
+  }${shown}`;
+}
+
+/**
+ * The key an *estimated* box for the node is stored under.
+ *
+ * Never equal to a {@link MeasuredSizeKey}, so an estimate cannot pass for
+ * a measurement: every reader that asks "was this content measured?" sees
+ * a box of other content, and a page that renders the node reports its own.
+ * The estimate is still the node's footprint until then.
+ */
+export function estimatedSizeKey(node: Node): string {
+  return `estimate:${measuredSizeKey(node)}`;
 }
 
 /** A node's stored renderer-reported box, when it is well formed. */
@@ -144,5 +163,23 @@ export function readMeasuredSizeHint(node: Node): MeasuredSizeHint | undefined {
     height > 0 &&
     typeof measuredFor === 'string'
     ? { width, height, measuredFor }
+    : undefined;
+}
+
+/**
+ * The box a node should carry as `measured` when none is live: the stored
+ * renderer-reported box, but only if it was measured for exactly this
+ * node's content and authored width (see {@link measuredSizeKey}).
+ *
+ * `data.measuredSize` is the persisted truth; `measured` is derived from it
+ * wherever a node is built without a live box (create, move, paste, restore,
+ * load), through this one function.
+ */
+export function measuredBoxFromHint(
+  node: Node,
+): { width: number; height: number } | undefined {
+  const hint = readMeasuredSizeHint(node);
+  return hint && hint.measuredFor === measuredSizeKey(node)
+    ? { width: hint.width, height: hint.height }
     : undefined;
 }

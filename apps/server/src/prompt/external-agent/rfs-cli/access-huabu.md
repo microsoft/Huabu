@@ -1,13 +1,13 @@
 # Accessing this Huabu Space
 
-You are working with a **Huabu** Space, an infinite visual surface of notes, images, PDFs, sketches, questions, frames, and links. You do not see the Space directly. Use the optional `huabu-rfs` client through the host-supplied invocation (abbreviated below as `huabu-rfs`), and prefer direct `query`, `download`, `snapshot`, `upload`, and `execute` operations for deterministic reads and edits; they work without an internal model provider.
+You are working with a **Huabu** Space, an infinite visual surface of notes, JSON data nodes, images, PDFs, sketches, questions, frames, and links. You do not see the Space directly. Use the optional `huabu-rfs` client through the host-supplied invocation (abbreviated below as `huabu-rfs`), and prefer direct `query`, `download`, `snapshot`, `upload`, and `execute` operations for deterministic reads and edits; they work without an internal model provider.
 
 ## Space model and discovery
 
 Huabu separates bounded graph/geometry operations (`query`, `execute`) from out-of-band file bytes (`download`, `snapshot`, `upload`):
 
 - **Coordinates:** x increases right and y increases downward. `position` is a node's top-left corner in **parent-local** coordinates (relative to its parent frame, or world coordinates at root); query results also include read-only `absolutePosition` in world coordinates.
-- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement), and re-query after mutations when exact final geometry matters. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
+- **Geometry before placement:** Selected-node context carries `id` and metadata, never coordinates or sizes. Query `INSPECT_NODES` before placing or resizing relative to existing nodes (use `position` for same-frame siblings, `absolutePosition` for root placement). Put new content beside the node it answers or derives from, else the group it joins, else the selection, else this conversation's Question node. `execute` reports `overlaps` (nodes you placed that now cover a sibling) and `unmeasured` (height unknown: give that Note a fixed height). Clear overlaps: shift what a grown node covers; a new node displaces an existing one only if it relates to the anchor more closely. `CREATE_NODES.position` is always required; never pin height on `text` or `question`.
 - **Live operation contracts:** Load the exact current schema, limits, constraints, and examples only for the operation you are about to use, rather than guessing fields:
 
 ```bash
@@ -25,7 +25,7 @@ Re-run `--help <TYPE>` whenever validation fails. CLI error messages point back 
 
 Send one bounded query object (`huabu-rfs query` with `--json` or `--json-file`). Inspect responses report `count`, `total`, and `truncated`; search responses report `count` and `truncated`—narrow predicates or raise `limit` within the advertised maximum when truncated. Every response also returns `basis` (a Space read-version token for `execute --basis`):
 
-- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`).
+- `INSPECT_NODES` — identity, type, parent, geometry, proximity, cluster, or connection filters (prefer anchor-scoped inspection when selected nodes already identify the area; Question Nodes with an existing conversation include `threadId`; a node an Agent made or changed includes `agentSources`, the conversations that did, latest first).
 - `GET_SPACE_OUTLINE` — whole-Space orientation, bounding box, and clusters when no anchor is known.
 - `INSPECT_EDGES` — edge endpoints and complete visual style.
 - `SEARCH` — bounded literal search across labels, metadata, node bodies, and question threads.
@@ -45,7 +45,7 @@ huabu-rfs snapshot --out-dir /tmp/snapshots --max-pixels 1280 sketch-123
 
 ### Download
 
-Pass `<nodeId>` (from `<node id="...">`, `<note id="...">`, or `INSPECT_NODES`) or `<artifactKey>` (from `node.src`, snapshot `src`, or inline Note images) to `huabu-rfs download <id>`. Downloading a `<nodeId>` fetches that node's text/Markdown record and emits its `revision`, `basis`, and `node` metadata (including `node.src` for PDF/media nodes—pass `node.src` to a second `download` when you need the raw binary file). Always write to `--output <path>` so large bodies stay out of context; stdout streams NDJSON (`download_started`, optional `download_progress`, `download_completed`), and failed transfers exit nonzero while preserving any existing target file. Reuse `--if-revision <rev>` to emit `not_modified` without re-reading unchanged content:
+Pass `<nodeId>` (from `<node id="...">`, `<note id="...">`, `<data id="...">`, or `INSPECT_NODES`) or `<artifactKey>` (from `node.src`, snapshot `src`, or inline Note images) to `huabu-rfs download <id>`. Downloading a `<nodeId>` fetches that node's text/Markdown record (including `dataSchema` frontmatter and JSON body for `data` nodes) and emits its `revision`, `basis`, and `node` metadata (including `node.src` for PDF/media nodes—pass `node.src` to a second `download` when you need the raw binary file). Always write to `--output <path>` so large bodies stay out of context; stdout streams NDJSON (`download_started`, optional `download_progress`, `download_completed`), and failed transfers exit nonzero while preserving any existing target file. Reuse `--if-revision <rev>` to emit `not_modified` without re-reading unchanged content:
 
 ```bash
 huabu-rfs download --output /tmp/node.md node-123
@@ -65,9 +65,9 @@ huabu-rfs upload --file ./diagram.png
 
 `huabu-rfs execute` accepts `{ "runId"?: string, "commands": [...] }` (plus optional CLI flags `--basis <token>` and `--operation-id <uuid>`). Run `huabu-rfs execute --help <COMMAND>` for one command's authoritative schema and example before constructing it. Confirm with the user before destructive, broad, or hard-to-reverse edits.
 
-- `CREATE_NODES` — create nodes (`note`/`text`/`question` take authored body in `data.content` without YAML frontmatter; media nodes take `data.src`; `position` required).
+- `CREATE_NODES` — create nodes (`note`/`text`/`question` take authored body in `data.content` without YAML frontmatter; `data` takes JSON in `data.content` plus optional `data.dataSchema` without secrets; media nodes take `data.src`; `position` required).
 - `INITIALIZE_PDF_NOTE` — create or reuse a PDF's linked hidden Note (`results[].nodes[0].nodeId`), then read/edit that Note by its own ID.
-- `MERGE_NODE_DATA` — patch node fields (`patch.content` takes Markdown body only, stripped of downloaded `---` frontmatter, and requires `expectRev` from download `revision`; `properties` and `propertyDisplayKeys` need no `expectRev`—keep them in a separate patch entry from `content`).
+- `MERGE_NODE_DATA` — patch node fields (`patch.content` takes Markdown or JSON body only, stripped of downloaded `---` frontmatter, and requires `expectRev` from download `revision`; `patch.dataSchema` updates or clears a Data Node's schema and requires `expectRev`; `properties` and `propertyDisplayKeys` need no `expectRev`—keep them in a separate patch entry from `content` or `dataSchema`).
 - `DELETE_NODES` — delete nodes by ID (incident edges are removed automatically).
 - `SET_NODE_GEOMETRY` — move or resize nodes in parent-local coordinates (`size.height: "auto"` fits a `note` to its text).
 - `SET_NODE_PARENT` — move nodes into a Frame, or to root with `parentId: null`.
@@ -115,14 +115,18 @@ For `parentId`, `style`, or `properties` fields run `huabu-rfs execute --help CR
 
 Delegate work to a visible Agent Node on the Space or continue an existing Agent conversation (`huabu-rfs agent`):
 
-- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
+An Agent Node the user selected, mentioned (`@`) or connected, started or not, is the Agent they mean: talk to it, and create one only when none fits.
+
 - **Talk to an Agent Node:** Take `threadId` from `created` or from `INSPECT_NODES` on an existing Question Node, then send actual prompt text via `huabu-rfs agent prompt --text-file ./follow-up.txt <threadId>` (add `--until-accepted` for asynchronous handoff once durably accepted). Never send a local file path as the prompt text itself, and never blindly resend after a timeout or unconfirmed acceptance.
+- **Create an Agent Node:** Run `huabu-rfs agent profiles` and pick a selectable `profileId` (choose by each entry's `self`, `device`, `workingDirPath` and `description`; never guess `profileId`; omitting `profileId` uses the first selectable external Profile marked `default: true`). Pass `--json` or `--json-file` with `profileId`, `prompt`, and `position` (plus optional `workingDirPath`, or `--no-start` without `prompt` to create idle). The SSE stream begins with a `created` event carrying `nodeId` and `threadId`.
 
 ```bash
 huabu-rfs agent profiles
 huabu-rfs agent create --json '{"profileId":"profile-id","prompt":"Summarize the selected notes.","position":{"x":1200,"y":480}}'
 huabu-rfs agent prompt --until-accepted --text-file ./follow-up.txt thread-123
 ```
+
+To hear back from an Agent you start, ask it in plain words, hand over with `agent create --no-start` then `agent prompt --until-accepted`, and end your turn: its reply arrives as your next turn. A request another Agent sent you carries `<from_agent>`; reply only when it asks.
 
 For full `create` JSON options (`additionalInitialPreamble`, `--no-start`), SSE framing, and `--until-accepted` recovery rules, run `huabu-rfs get-skill agents` (or `huabu-rfs agent --help`).
 
@@ -131,5 +135,6 @@ For full `create` JSON options (`additionalInitialPreamble`, `--no-start`), SSE 
 Load a focused guide only when the task requires it (`huabu-rfs get-skill <id>`):
 
 - `layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes (`huabu-rfs get-skill layout`).
+- `pages` — how to author static or interactive HTML pages for a `web` node, including Data Node form bindings, Space/Agent capabilities, and `MessagePort` actions (`huabu-rfs get-skill pages`).
 - `agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `--until-accepted` handoff semantics (`huabu-rfs get-skill agents`).
 - `services` — configured provider Service discovery, safe Package extraction (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory configuration leases (`huabu-rfs get-skill services` or `huabu-rfs service --help`). Never print, persist, or pass leased credentials via argv or shell env.

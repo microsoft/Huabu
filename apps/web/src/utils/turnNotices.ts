@@ -11,7 +11,10 @@
  * that belongs to whoever delivers the notice.
  */
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 
 import {
   assistantMessageText,
@@ -129,21 +132,28 @@ export function readConversations(
     const status = node ? getQuestionNodeStatus(node.data) : 'idle';
     const last = thread?.messages.at(-1);
     const failure = last?.role === 'status' && last.status === 'error';
+    // Which request, known only where this page has the conversation's
+    // messages.
     const approval = thread
       ? findPendingPermissionRequestId(thread.messages)
       : null;
+    // Whether it waits: a Question node carries the Server's mark. A
+    // conversation with no node has nowhere to carry one, so its own
+    // messages decide.
+    const waiting = node
+      ? questionNodeAwaitsApproval(node.data)
+      : approval !== null;
     // A conversation running elsewhere is known only through its node, so
     // the node's status counts wherever the thread says nothing newer.
-    const state =
-      approval !== null
-        ? 'approval'
-        : thread?.isStreaming || status === 'running'
-          ? 'running'
-          : failure || status === 'error'
-            ? 'error'
-            : thread?.completedTurnId || status === 'done'
-              ? 'done'
-              : 'idle';
+    const state = waiting
+      ? 'approval'
+      : thread?.isStreaming || status === 'running'
+        ? 'running'
+        : failure || status === 'error'
+          ? 'error'
+          : thread?.completedTurnId || status === 'done'
+            ? 'done'
+            : 'idle';
     readings.set(key, {
       nodeId: node?.id ?? null,
       label: typeof node?.data.label === 'string' ? node.data.label : '',
@@ -163,7 +173,7 @@ export function readConversations(
       attention: conversationAttention(
         status,
         node?.data.viewed === true,
-        approval !== null,
+        waiting,
       ),
     });
   };
@@ -207,19 +217,27 @@ export interface TurnWatcher {
  * opens, or when a conversation's history arrives, was already so.
  */
 export function createTurnWatcher(): TurnWatcher {
-  /** Conversations with a turn in flight, each with the approval last told. */
-  const running = new Map<string, string | null>();
+  /**
+   * Conversations with a turn in flight. A Question node's mark says when
+   * a wait starts and ends, so `told` is whether the wait it shows now was
+   * reported. A conversation with no node has only its messages, so
+   * `request` is the request last reported.
+   */
+  const running = new Map<string, { told: boolean; request: string | null }>();
   return {
     take(readings) {
       const events: TurnEvent[] = [];
       for (const key of running.keys())
         if (!readings.has(key)) running.delete(key);
       for (const [key, reading] of readings) {
+        const turn = running.get(key);
         if (reading.state === 'running') {
-          if (!running.has(key)) running.set(key, null);
+          // Going on again: the node's next wait is a new one.
+          if (turn) turn.told = false;
+          else running.set(key, { told: false, request: null });
           continue;
         }
-        if (!running.has(key)) continue;
+        if (!turn) continue;
         if (reading.state === 'idle') {
           // Stopped by the person: nothing to report.
           running.delete(key);
@@ -227,8 +245,17 @@ export function createTurnWatcher(): TurnWatcher {
         }
         if (reading.state === 'approval') {
           // The turn goes on after the answer, so it stays in flight.
-          if (running.get(key) === reading.approval) continue;
-          running.set(key, reading.approval);
+          // Messages may name the node's wait late, or still name the one
+          // before it, so they never decide for a node. Without a node the
+          // same request showing again, as when an answer is taken back,
+          // is not a new wait.
+          const repeat =
+            reading.nodeId !== null
+              ? turn.told
+              : reading.approval === turn.request;
+          turn.told = true;
+          turn.request = reading.approval;
+          if (repeat) continue;
         } else running.delete(key);
         events.push({
           key,

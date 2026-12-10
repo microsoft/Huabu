@@ -129,6 +129,78 @@ describe('turn watcher', () => {
     ).toMatchObject([{ kind: 'done' }]);
   });
 
+  const asking = (requestId: string) =>
+    thread({
+      messages: [
+        {
+          id: 'm2',
+          role: 'assistant',
+          segments: [{ kind: 'permission', requestId }] as never,
+        },
+      ],
+    });
+
+  describe('a wait shown by the node', () => {
+    const running = [question('n1', { threadId: 't1', status: 'running' })];
+    const waiting = [
+      question('n1', {
+        threadId: 't1',
+        status: 'running',
+        awaitingApproval: true,
+      }),
+    ];
+    const told = [{ key: 't1', kind: 'approval', nodeId: 'n1' }];
+
+    it('is reported once though this page has no messages', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(watcher.take(readAll(waiting, {}))).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, {}))).toEqual([]);
+      // The conversation's messages arriving name the wait; it is not news.
+      expect(watcher.take(readAll(waiting, { t1: asking('r1') }))).toEqual([]);
+    });
+
+    it('is reported once when its messages arrive after it', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      watcher.take(readAll(running, {}));
+      // The second wait shows on the node before any message names it.
+      expect(watcher.take(readAll(waiting, {}))).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, { t1: asking('r2') }))).toEqual([]);
+    });
+
+    it('is reported while the messages still name the wait before it', () => {
+      const watcher = createTurnWatcher();
+      watcher.take(readAll(running, {}));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      watcher.take(readAll(running, { t1: asking('r1') }));
+      expect(
+        watcher.take(readAll(waiting, { t1: asking('r1') })),
+      ).toMatchObject(told);
+      expect(watcher.take(readAll(waiting, { t1: asking('r2') }))).toEqual([]);
+    });
+  });
+
+  it('does not report again a request whose answer was taken back', () => {
+    const watcher = createTurnWatcher();
+    watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));
+    expect(watcher.take(readAll([], { t1: asking('r1') }))).toMatchObject([
+      { key: 't1', kind: 'approval', nodeId: null },
+    ]);
+    // Answered here, so the turn reads as going on; then the answer fails.
+    watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));
+    expect(watcher.take(readAll([], { t1: asking('r1') }))).toEqual([]);
+    // A different request is a new wait.
+    expect(watcher.take(readAll([], { t1: asking('r2') }))).toMatchObject([
+      { kind: 'approval' },
+    ]);
+  });
+
   it('reports nothing for a turn the person stopped', () => {
     const watcher = createTurnWatcher();
     watcher.take(readAll([], { t1: thread({ isStreaming: true }) }));
@@ -177,15 +249,33 @@ describe('unseenIn', () => {
       attention: 'done',
       unseen: 1,
     });
-    // A bare thread records no viewing; it can only await an approval.
+    // A node waits when the Server marked it; the messages this page
+    // happens to hold do not decide that.
+    expect(unseenIn(readAll(nodes, { t3: waiting }))).toEqual({
+      attention: 'done',
+      unseen: 1,
+    });
     expect(
       unseenIn(
-        readAll(nodes, {
-          t3: waiting,
-          t9: thread({ completedTurnId: 'm2' }),
-        }),
+        readAll(
+          [
+            ...nodes.slice(0, 2),
+            question('n3', {
+              status: 'running',
+              awaitingApproval: true,
+              threadId: 't3',
+            }),
+            nodes[3],
+          ],
+          { t9: thread({ completedTurnId: 'm2' }) },
+        ),
       ),
     ).toEqual({ attention: 'approval', unseen: 2 });
+    // A bare thread records no viewing; it can only await an approval.
+    expect(unseenIn(readAll([], { t9: waiting }))).toEqual({
+      attention: 'approval',
+      unseen: 1,
+    });
     expect(unseenIn(readAll([], {}))).toEqual({
       attention: null,
       unseen: 0,

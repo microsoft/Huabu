@@ -3,6 +3,12 @@
 
 import { create } from 'zustand';
 
+import {
+  replacedNodeType,
+  type CanvasChangeRecord,
+  type Delta,
+} from '@huabu/shared/canvas-engine';
+
 import { getCanvasContentChanges } from '@/api/canvasSync';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { hasAgentStreamClaim } from '@/hooks/agentStreamCoordinator';
@@ -15,13 +21,14 @@ import useCanvasStore, {
 import { MD_BACKED_NODE_TYPES } from '@/store/canvasStore/save/nodeContentFields';
 import { CANVAS_PAGE_ID } from '@/store/canvasStore/sync/pageId';
 import { useChatStore } from '@/store/chatStore';
+import { invalidateConversationTitle } from '@/store/conversationTitleStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { useSeenChangesStore } from '@/store/seenChangesStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { subscribeCanvasSync } from './canvasSyncSubscription';
 
-import type { CanvasChangeRecord, Delta } from '@huabu/shared/canvas-engine';
 import type { Node } from '@xyflow/react';
 
 /**
@@ -258,8 +265,9 @@ function openConflictThread(threadId: string, _canvasId: string): void {
   }
 }
 
-function notifySkippedAgentWrites(
+function notifySkippedRemoteWrites(
   withheldNodeIds: readonly string[],
+  source: 'ui' | 'agent' | 'system' | undefined,
   threadId: string | undefined,
   canvasId: string,
 ): void {
@@ -277,10 +285,13 @@ function notifySkippedAgentWrites(
     return typeof label === 'string' && label.trim() ? label : 'a note';
   };
   const names = skippedNodeIds.map(labelOf);
+  // Only a batch written by an agent is "the agent's"; one from another
+  // page or person, or from the server itself, is not.
+  const byAgent = source === 'agent';
   const message =
     names.length === 1
-      ? `The agent's change to “${names[0]}” was skipped because you were editing it — your version was kept.`
-      : `The agent's changes to ${names.length} nodes were skipped because you were editing them — your versions were kept.`;
+      ? `${byAgent ? "The agent's change" : 'A change made elsewhere'} to “${names[0]}” was skipped because you were editing it — your version was kept.`
+      : `${byAgent ? "The agent's changes" : 'Changes made elsewhere'} to ${names.length} nodes were skipped because you were editing them — your versions were kept.`;
   if (conflictToastId) dismissToast(conflictToastId);
   conflictToastId = toast(message, {
     tone: 'warning',
@@ -403,6 +414,9 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
         for (const nodeId of serverPreprocessing)
           canvasStore.clearNodeIngestion(nodeId);
         serverPreprocessing.clear();
+        // What the person saw elsewhere while this page was not connected
+        // was announced to no one here.
+        void useSeenChangesStore.getState().refresh();
         // Skip the catch-up reload while an initial/primary load is
         // still in flight. On fresh open the CanvasPage mount load
         // is already fetching the latest state, but it hasn't set
@@ -426,13 +440,23 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       if (event.type === 'invalidate') {
         // A node-content save by another page. An event without node ids is
         // a read-model notice, and this page already shows its own saves.
-        const { nodeIds, originPageId, reviewThreadId } = event.data;
+        const {
+          nodeIds,
+          originPageId,
+          reviewThreadId,
+          conversationTitleThreadId,
+          seenChanged,
+        } = event.data;
+        // The person may have seen something on another device.
+        if (seenChanged) void useSeenChangesStore.getState().refresh();
         // A review record kept or reverted on another page: the list this
         // page holds for that conversation is out of date.
         if (reviewThreadId)
           void useAcpThreadChangesStore
             .getState()
             .load(canvasId, reviewThreadId);
+        if (conversationTitleThreadId)
+          invalidateConversationTitle(canvasId, conversationTitleThreadId);
         if (!nodeIds?.length || originPageId === CANVAS_PAGE_ID) return;
         if (canvasStore.isLoading) adoptAfterLoad(canvasId, nodeIds);
         else void adoptRemoteNodeContent(canvasId, nodeIds);
@@ -441,6 +465,24 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
 
       if (event.type !== 'update') return;
       const { fromVersion, toVersion, deltas, pendingEffects } = event.data;
+      for (const delta of deltas as Delta[]) {
+        if (
+          delta.type === 'REPLACE_NODE' &&
+          replacedNodeType(delta) === 'question' &&
+          delta.prev.data?.label !== delta.next.data?.label
+        ) {
+          const threadId =
+            delta.next.data?.threadId ??
+            (
+              canvasStore.nodes.find((n) => n.id === delta.next.id)?.data as
+                | { threadId?: unknown }
+                | undefined
+            )?.threadId;
+          if (typeof threadId === 'string') {
+            invalidateConversationTitle(canvasId, threadId);
+          }
+        }
+      }
       let skippedNodeIds: string[] = [];
       // A rename: the title is not part of any node, so it is taken as is.
       // It is the server's value even when this update arrives out of step.
@@ -483,7 +525,12 @@ export const useCanvasSyncStore = create<CanvasSyncState>((set, get) => ({
       // Draw the user's attention *at the moment* an agent write was
       // dropped because they were editing that node — a passive card
       // badge alone is easy to miss mid-edit.
-      notifySkippedAgentWrites(skippedNodeIds, event.data.threadId, canvasId);
+      notifySkippedRemoteWrites(
+        skippedNodeIds,
+        event.data.source,
+        event.data.threadId,
+        canvasId,
+      );
 
       // Attribute change-review records to the originating ACP
       // conversation's card. `skippedNodeIds` marks the rows whose

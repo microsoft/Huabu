@@ -8,12 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spyOnAssignedStyle } from '@/__tests__/spyOnAssignedStyle';
 
 import { nodeAccentToken } from './design/nodeAccentPolicy';
-import { nodeBoundaryForAccent } from './design/nodeBoundary';
+import {
+  nodeBoundaryForAccent,
+  nodeBoundaryOverlays,
+  nodeLayoutBorderInset,
+} from './design/nodeBoundary';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
 import { NodeWrapper } from './NodeWrapper';
 
 const mocks = vi.hoisted(() => ({
   takeover: vi.fn(() => null),
+  measuredSizeCheck: vi.fn(),
   flow: {
     transform: [0, 0, 1],
     nodeLookup: new Map<string, { style: { width: number; height: number } }>(),
@@ -40,6 +45,7 @@ vi.mock('@/store/canvasStore.ts', () => ({
   default: (select: (state: typeof mocks.canvas) => unknown) =>
     select(mocks.canvas),
   clearNodeDuplicateGuard: vi.fn(),
+  requestMeasuredSizeCheck: mocks.measuredSizeCheck,
 }));
 vi.mock('@/hooks/useNodePresentation', () => ({
   useNodePresentation: () => ({ mode: mocks.mode, zoom: 1 }),
@@ -76,8 +82,10 @@ vi.mock('@/components/Common/Loading', () => ({ Loading: () => null }));
 vi.mock(
   '@/components/Panels/Canvas/FloatingToolbars/NodeFloatingToolbar.tsx',
   () => ({
-    NodeFloatingToolbar: ({ dragEnabled }: { dragEnabled: boolean }) => (
-      <div data-toolbar>{dragEnabled && <div data-node-drag-handle />}</div>
+    NodeFloatingToolbar: () => (
+      <div data-toolbar>
+        <div data-node-drag-handle />
+      </div>
     ),
   }),
 );
@@ -97,6 +105,7 @@ describe('NodeWrapper radius contract', () => {
   let root: Root;
   beforeEach(() => {
     mocks.takeover.mockClear();
+    mocks.measuredSizeCheck.mockClear();
     mocks.mode = 'overview';
     mocks.suppressed = false;
     mocks.canvas.nodes = [];
@@ -133,6 +142,23 @@ describe('NodeWrapper radius contract', () => {
     if (!shell || !content) throw new Error('Missing node shell');
     return { shell, content };
   }
+
+  it.each(['question', 'text', 'spacePreview'] as const)(
+    'asks for the stored box of a %s to be checked when it mounts',
+    (type) => {
+      render({ type });
+      expect(mocks.measuredSizeCheck).toHaveBeenCalledTimes(1);
+      expect(mocks.measuredSizeCheck).toHaveBeenCalledWith('node');
+    },
+  );
+
+  it.each(['image', 'note', 'frame'] as const)(
+    'does not check the stored box of a %s, which a renderer does not size',
+    (type) => {
+      render({ type });
+      expect(mocks.measuredSizeCheck).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([false, true])(
     'connects the mounted Question shell to takeover with Frame suppression %s',
@@ -232,7 +258,7 @@ describe('NodeWrapper radius contract', () => {
   );
 
   it.each(['video', 'pdf', 'web'] as const)(
-    'retains %s toolbar mount gates and rejects locked dragging',
+    'retains %s toolbar mount gates',
     (type) => {
       const props = { type, selected: true };
       const absent = (
@@ -243,8 +269,6 @@ describe('NodeWrapper radius contract', () => {
       };
       mocks.canvas.nodes = [{ id: 'node', selected: true }];
       absent({ selected: false });
-      absent({ data: { type, src: 'source', locked: true } });
-      expect(container.querySelector('[data-toolbar]')).not.toBeNull();
       mocks.suppressed = true;
       absent();
       mocks.suppressed = false;
@@ -346,6 +370,52 @@ describe('NodeWrapper radius contract', () => {
       }
     },
   );
+
+  it("paints a stored page's boundary above it, so the node is the page's viewport", () => {
+    for (const src of ['artifact-board.html', 'data:text/html,<p>Hi</p>']) {
+      const { shell, content } = render({
+        type: 'web',
+        data: { type: 'web', src },
+      });
+      const border = shell.querySelector<HTMLElement>(
+        '[data-node-media-border]',
+      );
+      // No layout border: a page made for the node's width is not given
+      // less, which would show as a scrollbar for the difference.
+      expect(shell.style.borderWidth).toBe('0px');
+      expect(border?.parentElement).toBe(shell);
+      expect(border?.style.borderWidth).toBe('1px');
+      expect(border?.hasAttribute('data-node-image-border')).toBe(false);
+      expect(content.style.borderRadius).toBe(shell.style.borderRadius);
+      // The colour is the Note boundary's, whatever the accent.
+      expect(nodeBoundaryOverlays('web', { src })).toBe(true);
+      expect(nodeLayoutBorderInset('web', { src })).toBe(0);
+    }
+  });
+
+  it('keeps the layout border for a remote site, a missing source and other pages', () => {
+    for (const data of [
+      { type: 'web', src: 'https://example.com/page' },
+      { type: 'web', src: 'HTTP://example.com/' },
+      { type: 'web', src: '' },
+    ]) {
+      const { shell } = render({
+        type: 'web',
+        data: data as ComponentProps<typeof NodeWrapper>['data'],
+      });
+      expect(shell.style.borderWidth).toBe('1px');
+      expect(shell.querySelector('[data-node-media-border]')).toBeNull();
+      expect(nodeBoundaryOverlays('web', data)).toBe(false);
+      expect(nodeLayoutBorderInset('web', data)).toBe(1);
+    }
+    // A PDF's source is a file key as well, and is left as it was.
+    const { shell } = render({
+      type: 'pdf',
+      data: { type: 'pdf', src: 'paper.pdf' },
+    });
+    expect(shell.style.borderWidth).toBe('1px');
+    expect(nodeBoundaryOverlays('pdf', { src: 'paper.pdf' })).toBe(false);
+  });
 
   it.each([
     'image',

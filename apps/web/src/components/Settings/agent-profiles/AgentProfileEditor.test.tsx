@@ -434,6 +434,41 @@ describe('AgentProfileEditor', () => {
     });
   });
 
+  it('saves what the Agent is for beside the icon, and removes it when cleared', async () => {
+    renderEditor({
+      ...legacy,
+      customData: { ...legacy.customData, description: 'Reviews PRs' },
+    });
+    const field = container?.querySelector<HTMLInputElement>(
+      '[aria-label="settings.agentDescription"]',
+    );
+    expect(field?.value).toBe('Reviews PRs');
+    input('settings.agentDescription', '  Huabu repo,  code changes ');
+    await act(async () => saveButton()?.click());
+    expect(api.update).toHaveBeenLastCalledWith('profile-1', {
+      expectedRevision: 0,
+      alias: legacy.alias,
+      customData: {
+        ...legacy.customData,
+        description: 'Huabu repo, code changes',
+      },
+    });
+  });
+
+  it('keeps a Profile without a description free of the key', async () => {
+    renderEditor({
+      ...legacy,
+      customData: { ...legacy.customData, description: 'Reviews PRs' },
+    });
+    input('settings.agentDescription', '');
+    await act(async () => saveButton()?.click());
+    expect(api.update).toHaveBeenLastCalledWith('profile-1', {
+      expectedRevision: 0,
+      alias: legacy.alias,
+      customData: legacy.customData,
+    });
+  });
+
   it('fixes creation to the selected device without exposing its UUID in the form', () => {
     renderEditor();
     expect(container?.textContent).toContain('Test device: linux x64');

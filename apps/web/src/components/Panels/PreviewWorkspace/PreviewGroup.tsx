@@ -4,14 +4,18 @@
 /**
  * One preview group: a tab strip over a bounded set of rendered panels.
  *
- * The active tab and one recent eligible tab retain their component state.
- * Older and resource-heavy tabs are unmounted (§4).
+ * The active tab, one recent eligible warm tab, and up to
+ * `MAX_INACTIVE_BROWSER_PDF_TABS` recent browser-mode PDF tabs retain their
+ * component state. Older and resource-heavy tabs are unmounted (§4).
  */
 
+import { FileText, FolderTree, Sparkles } from 'lucide-react';
 import { Activity, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { Button } from '@/components/Common/Button';
+import { RetainedPreviewTabScope } from '@/components/Nodes/pdf/browserPdfViewer';
 import useCanvasStore from '@/store/canvasStore';
 import { rememberPreviewedAgent } from '@/store/commentDestinationMemory';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
@@ -53,16 +57,21 @@ type PreviewGroupProps = {
   chatOpenRequest: {
     tabId: string;
     position: 'last-user' | 'bottom';
+    turn?: string;
     nonce: number;
   } | null;
   onChatOpenRequestHandled: (tabId: string, nonce: number) => void;
-  onSplit: () => void;
-  onCloseEmptyGroup: () => void;
+  onSplit?: () => void;
+  onCloseEmptyGroup?: () => void;
   onNewChat: () => void;
   onNewAgent?: () => void;
+  onNewNote?: () => void;
+  onOpenTopics?: () => void;
   tabDropIndicator: TabDropIndicator | null;
   isFullscreen: boolean;
+  isStudio?: boolean;
   onToggleFullscreen?: () => void;
+  onSwitchToCanvas?: () => void;
   /** Collapses the whole surface; only the last group offers it. */
   onCollapse?: () => void;
 };
@@ -85,9 +94,13 @@ export function PreviewGroup({
   onCloseEmptyGroup,
   onNewChat,
   onNewAgent,
+  onNewNote,
+  onOpenTopics,
   tabDropIndicator,
   isFullscreen,
+  isStudio = false,
   onToggleFullscreen,
+  onSwitchToCanvas,
   onCollapse,
 }: PreviewGroupProps) {
   const { t } = useTranslation();
@@ -157,24 +170,58 @@ export function PreviewGroup({
       group.tabIds.flatMap((tabId) => {
         const tab = workspace.tabs[tabId];
         if (!tab) return [];
-        if (tab.target.kind === 'chat' || tab.target.kind === 'conversation')
+        if (
+          tab.target.kind === 'chat' ||
+          tab.target.kind === 'conversation' ||
+          tab.target.kind === 'file'
+        )
           return [tabId];
-        if (tab.target.kind === 'url' || tab.target.kind === 'file') return [];
+        if (tab.target.kind === 'url') return [];
         const nodeId = tab.target.nodeId;
         const node = state.nodes.find((candidate) => candidate.id === nodeId);
         return node && canRetainPreviewNode(node) ? [tabId] : [];
       }),
     ),
   );
+  const [browserPdfByTab, setBrowserPdfByTab] = useState<
+    Record<string, string>
+  >({});
+  const handleBrowserPdfActiveChange = useCallback(
+    (tabId: string, targetKey: string, active: boolean) => {
+      setBrowserPdfByTab((current) => {
+        if (active) {
+          return current[tabId] === targetKey
+            ? current
+            : { ...current, [tabId]: targetKey };
+        }
+        if (!(tabId in current)) return current;
+        const next = { ...current };
+        delete next[tabId];
+        return next;
+      });
+    },
+    [],
+  );
+  const browserPdfTabIds = new Set(
+    group.tabIds.filter((tabId) => {
+      const tab = workspace.tabs[tabId];
+      return (
+        tab !== undefined &&
+        browserPdfByTab[tabId] === previewTargetKey(tab.target)
+      );
+    }),
+  );
   const retainedTabs = selectRetainedPreviewTabs(
     group,
     workspace,
     new Set(retainableTabIds),
+    browserPdfTabIds,
   );
 
   return (
     <section
       aria-label={t('preview.group')}
+      data-preview-group-id={group.id}
       // Focus follows interaction so keyboard handlers can ask "am I the
       // focused group" rather than assuming a single instance.
       onFocusCapture={onFocus}
@@ -211,17 +258,19 @@ export function PreviewGroup({
             ? chatConnection.connection
             : undefined
         }
-        onSplit={workspace.groups.length === 1 ? onSplit : undefined}
+        onSplit={workspace.groups.length === 1 && onSplit ? onSplit : undefined}
         onCloseEmptyGroup={
-          workspace.groups.length > 1 && tabs.length === 0
+          workspace.groups.length > 1 && tabs.length === 0 && onCloseEmptyGroup
             ? onCloseEmptyGroup
             : undefined
         }
         onNewChat={onNewChat}
         onNewAgent={onNewAgent}
+        onNewNote={isStudio ? onNewNote : undefined}
         tabDropIndicator={tabDropIndicator}
         isFullscreen={isFullscreen}
         onToggleFullscreen={onToggleFullscreen}
+        onSwitchToCanvas={onSwitchToCanvas}
         onCollapse={onCollapse}
       />
       <div
@@ -244,68 +293,123 @@ export function PreviewGroup({
         aria-labelledby={
           activeTab ? tabElementId(group.id, activeTab.id) : undefined
         }
-        className="min-h-0 flex-1 overflow-auto"
+        className="min-h-0 min-w-0 flex-1 overflow-auto"
       >
         {activeTab ? (
           retainedTabs.map((tab) => {
+            const targetKey = previewTargetKey(tab.target);
             const isActive = tab.id === activeTab.id;
             return (
-              <Activity
-                key={`${tab.id}:${previewTargetKey(tab.target)}`}
-                mode={isActive ? 'visible' : 'hidden'}
+              <RetainedPreviewTabScope
+                key={`${tab.id}:${targetKey}`}
+                tabId={tab.id}
+                targetKey={targetKey}
+                isActive={isActive}
+                onBrowserPdfActiveChange={handleBrowserPdfActiveChange}
               >
-                <div className="contents" data-preview-active={isActive}>
-                  <PreviewRenderer
-                    tabId={tab.id}
-                    isActive={isActive}
-                    activationId={isActive ? activation.id : undefined}
-                    target={tab.target}
-                    adjacentNodeTarget={
-                      isActive ? adjacentNodeTarget : undefined
-                    }
-                    onClose={() => onClose(tab.id)}
-                    onCommit={() => onPromote(tab.id)}
-                    renameRequestNonce={
-                      isActive && renameRequest?.tabId === tab.id
-                        ? renameRequest.nonce
-                        : undefined
-                    }
-                    onRenameRequestHandled={handleRenameRequestHandled}
-                    onChatConnectionChange={handleChatConnectionChange}
-                    titleEditorHost={
-                      isActive &&
-                      titleEditorHost?.dataset.previewTitleEditorTabId ===
-                        tab.id
-                        ? titleEditorHost
-                        : null
-                    }
-                    onRenameKeyboardEnd={() =>
-                      document
-                        .getElementById(tabElementId(group.id, tab.id))
-                        ?.focus({ preventScroll: true })
-                    }
-                    nodeFocusRequestNonce={
-                      isActive && nodeFocusRequest?.tabId === tab.id
-                        ? nodeFocusRequest.nonce
-                        : undefined
-                    }
-                    onNodeFocusRequestHandled={(nonce) =>
-                      onNodeFocusRequestHandled(tab.id, nonce)
-                    }
-                    chatOpenRequest={
-                      isActive && chatOpenRequest?.tabId === tab.id
-                        ? chatOpenRequest
-                        : undefined
-                    }
-                    onChatOpenRequestHandled={(nonce) =>
-                      onChatOpenRequestHandled(tab.id, nonce)
-                    }
-                    hasFocusPriority={isActive && isFocused}
-                  />
-                </div>
-              </Activity>
+                <Activity mode={isActive ? 'visible' : 'hidden'}>
+                  <div className="contents" data-preview-active={isActive}>
+                    <PreviewRenderer
+                      tabId={tab.id}
+                      isActive={isActive}
+                      activationId={isActive ? activation.id : undefined}
+                      target={tab.target}
+                      adjacentNodeTarget={
+                        isActive ? adjacentNodeTarget : undefined
+                      }
+                      onClose={() => onClose(tab.id)}
+                      onCommit={() => onPromote(tab.id)}
+                      renameRequestNonce={
+                        isActive && renameRequest?.tabId === tab.id
+                          ? renameRequest.nonce
+                          : undefined
+                      }
+                      onRenameRequestHandled={handleRenameRequestHandled}
+                      onChatConnectionChange={handleChatConnectionChange}
+                      titleEditorHost={
+                        isActive &&
+                        titleEditorHost?.dataset.previewTitleEditorTabId ===
+                          tab.id
+                          ? titleEditorHost
+                          : null
+                      }
+                      onRenameKeyboardEnd={() =>
+                        document
+                          .getElementById(tabElementId(group.id, tab.id))
+                          ?.focus({ preventScroll: true })
+                      }
+                      nodeFocusRequestNonce={
+                        isActive && nodeFocusRequest?.tabId === tab.id
+                          ? nodeFocusRequest.nonce
+                          : undefined
+                      }
+                      onNodeFocusRequestHandled={(nonce) =>
+                        onNodeFocusRequestHandled(tab.id, nonce)
+                      }
+                      chatOpenRequest={
+                        isActive && chatOpenRequest?.tabId === tab.id
+                          ? chatOpenRequest
+                          : undefined
+                      }
+                      onChatOpenRequestHandled={(nonce) =>
+                        onChatOpenRequestHandled(tab.id, nonce)
+                      }
+                      hasFocusPriority={isActive && isFocused}
+                    />
+                  </div>
+                </Activity>
+              </RetainedPreviewTabScope>
             );
           })
+        ) : isStudio && Object.keys(workspace.tabs).length === 0 ? (
+          <div
+            className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center"
+            data-testid="studio-empty-state"
+          >
+            <div className="max-w-sm space-y-1.5">
+              <h3 className="text-fg-default text-base font-semibold">
+                {t('studio.emptyTitle')}
+              </h3>
+              <p className="text-fg-muted text-sm">
+                {t('studio.emptyDescription')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onNewNote && (
+                <Button
+                  variant="solid"
+                  size="md"
+                  data-testid="studio-empty-new-note"
+                  onClick={onNewNote}
+                >
+                  <FileText className="h-4 w-4" aria-hidden />
+                  {t('studio.newNote')}
+                </Button>
+              )}
+              {onNewAgent && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  data-testid="studio-empty-new-agent"
+                  onClick={onNewAgent}
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  {t('chat.newQuestion')}
+                </Button>
+              )}
+              {onOpenTopics && (
+                <Button
+                  variant="ghost"
+                  size="md"
+                  data-testid="studio-empty-browse-topics"
+                  onClick={onOpenTopics}
+                >
+                  <FolderTree className="h-4 w-4" aria-hidden />
+                  {t('studio.browseTopics')}
+                </Button>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="text-fg-subtle flex h-full items-center justify-center p-6 text-center text-sm">
             {t('preview.emptyGroup')}

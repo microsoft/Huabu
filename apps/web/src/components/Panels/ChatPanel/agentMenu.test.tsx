@@ -5,11 +5,6 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  MENU_ITEM_CLASS,
-  MENU_GROUP_CLASS,
-  MENU_SECTION_LABEL_CLASS,
-} from '@/components/Common/menuStyles';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
 
 import { AgentMenuOptions } from './agentMenu';
@@ -100,12 +95,50 @@ describe('AgentMenuOptions', () => {
     const externalHeading = [
       ...container.querySelectorAll('[role="presentation"]'),
     ].find((element) => element.textContent === 'chat.externalAgents');
-    expect(externalHeading?.className).toBe(MENU_SECTION_LABEL_CLASS);
-    expect(externalHeading?.parentElement?.className).toBe(MENU_GROUP_CLASS);
+    // The shared label, with the Agent menus' 16px line so it is a 24px box.
+    expect(externalHeading?.className).toContain('text-fg-muted');
+    expect(externalHeading?.className).toContain('leading-4');
+    expect(externalHeading?.className).not.toContain('leading-[18px]');
+    expect(externalHeading?.parentElement?.className).toBe('mt-2 first:mt-0');
     expect(container.querySelectorAll('[role="separator"]')).toHaveLength(0);
-    expect(container.querySelectorAll('[role="menuitem"]')[2]?.className).toBe(
-      MENU_ITEM_CLASS,
+    // A row is the shared menu item with the Agent menus' 8px radius.
+    const externalRow = container.querySelectorAll('[role="menuitem"]')[2];
+    expect(externalRow?.classList.contains('rounded-lg')).toBe(true);
+    expect(externalRow?.classList.contains('rounded-md')).toBe(false);
+  });
+
+  it('shows an external Agent by its full alias, and keeps the alias in its tooltip when it is the current one', () => {
+    const alias = 'Codex (192.168.0.106: darwin arm64)';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <AgentMenuOptions
+          heading="Agents"
+          currentBinding={{
+            kind: 'external',
+            profileId: 'reviewer',
+            alias,
+          }}
+          currentMode="ask"
+          currentRowTitle="Current agent"
+          profiles={[
+            { ...profiles[0], alias },
+            {
+              ...profiles[1],
+              alias: 'Reviewer (draft)',
+            },
+          ]}
+          onSelect={vi.fn()}
+        />,
+      ),
     );
+    const rows = [...container.querySelectorAll('[role="menuitem"]')];
+    const current = rows.find((row) => row.textContent === alias);
+    const other = rows.find((row) => row.textContent === 'Reviewer (draft)');
+    expect(current?.getAttribute('title')).toBe(`${alias} — Current agent`);
+    expect(other?.getAttribute('title')).toBe('Reviewer (draft)');
   });
 
   it('keeps a separator for the trailing Add agent action only', () => {

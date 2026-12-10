@@ -11,10 +11,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetConnectionTokenForTests,
   buildAgentletConnectionCommand,
+  ensureConnectionTokenPersisted,
   getConnectionToken,
   initializeConnectionToken,
 } from './connection-token.js';
 import {
+  parseDaemonArgs,
   parseConnectionEnvFile,
   readConnectionConfig,
 } from '../../../packages/client-runtime/src/daemon.js';
@@ -67,15 +69,14 @@ describe('immutable connection token', () => {
     expect(mocks.setSecret).not.toHaveBeenCalled();
     expect(mocks.persisted).toBe('managed-stored-token');
   });
-  it('persists a generated token before use and never switches during the process', async () => {
+  it('keeps a generated token in memory and never switches during the process', async () => {
     mocks.getPersistedSecret.mockReturnValue(null);
     await initializeConnectionToken();
     const token = getConnectionToken();
     expect(token).toMatch(/^[0-9a-f]{64}$/);
-    expect(mocks.setSecret).toHaveBeenCalledWith(
-      'integration:agentlet:managed-token',
-      token,
-    );
+    expect(mocks.setDaemonToken).toHaveBeenCalledWith(token);
+    // Nothing outside the process holds it yet, so nothing is stored.
+    expect(mocks.setSecret).not.toHaveBeenCalled();
     vi.stubEnv('HUABU_CONNECTION_TOKEN', 'later-change');
     await initializeConnectionToken();
     await initializeConnectionToken();
@@ -89,12 +90,49 @@ describe('immutable connection token', () => {
     await initializeConnectionToken();
     expect(getConnectionToken()).toBe(token);
   });
-  it('does not attach or return a token after persistence fails', async () => {
+  it('stores a generated token once, when it is first handed out', async () => {
+    mocks.getPersistedSecret.mockReturnValue(null);
+    await initializeConnectionToken();
+    const token = getConnectionToken();
+    await Promise.all([
+      ensureConnectionTokenPersisted(),
+      ensureConnectionTokenPersisted(),
+    ]);
+    await ensureConnectionTokenPersisted();
+    expect(mocks.setSecret).toHaveBeenCalledTimes(1);
+    expect(mocks.setSecret).toHaveBeenCalledWith(
+      'integration:agentlet:managed-token',
+      token,
+    );
+  });
+  it('never stores a token that is already stored or set by the environment', async () => {
+    await initializeConnectionToken();
+    await ensureConnectionTokenPersisted();
+    _resetConnectionTokenForTests();
+    vi.stubEnv('HUABU_CONNECTION_TOKEN', 'environment-token');
+    await initializeConnectionToken();
+    await ensureConnectionTokenPersisted();
+    expect(mocks.setSecret).not.toHaveBeenCalled();
+  });
+  it('does not give out a token whose write failed, and tries again next time', async () => {
     mocks.getPersistedSecret.mockReturnValue(null);
     mocks.setSecret.mockRejectedValueOnce(new Error('write failed'));
-    await expect(initializeConnectionToken()).rejects.toThrow('write failed');
-    expect(mocks.setDaemonToken).not.toHaveBeenCalled();
-    expect(() => getConnectionToken()).toThrow('initialized and persisted');
+    await initializeConnectionToken();
+    await expect(ensureConnectionTokenPersisted()).rejects.toThrow(
+      'write failed',
+    );
+    await ensureConnectionTokenPersisted();
+    expect(mocks.setSecret).toHaveBeenCalledTimes(2);
+  });
+  it('stores a generated token before putting it in a connection command', async () => {
+    mocks.getPersistedSecret.mockReturnValue(null);
+    await initializeConnectionToken();
+    const response = await buildAgentletConnectionCommand(request);
+    expect(mocks.setSecret).toHaveBeenCalledWith(
+      'integration:agentlet:managed-token',
+      getConnectionToken(),
+    );
+    expect(response.content).toContain(getConnectionToken());
   });
   it('keeps a captured env token when env changes, and normalizes surrounding whitespace consistently with the source daemon', async () => {
     vi.stubEnv('HUABU_CONNECTION_TOKEN', '  environment-token  ');
@@ -115,12 +153,15 @@ describe('immutable connection token', () => {
 });
 
 describe('source-daemon copy text', () => {
-  it.skipIf(process.platform === 'win32')(
-    'uses invocation-scoped env without token argv, and preserves metacharacters in a real POSIX shell',
-    async () => {
+  it.skipIf(process.platform === 'win32').each([undefined, "-reconnect's lab"])(
+    'preserves invocation-scoped credentials and the exact device option in a real POSIX shell (ID: %s)',
+    async (agentletId) => {
       const token = 'quote\'"$HOME \\n `tick` # literal';
       vi.stubEnv('HUABU_CONNECTION_TOKEN', token);
-      const result = await buildAgentletConnectionCommand(request);
+      const result = await buildAgentletConnectionCommand({
+        ...request,
+        agentletId,
+      });
       expect(result.source).toBe('environment');
       expect(result.warnings).toEqual([]);
       expect(result.content).toContain('pnpm start:daemon --max-agents 7');
@@ -162,8 +203,16 @@ console.log(JSON.stringify({origin: process.env.HUABU_PUBLIC_ORIGIN, token: proc
         expect(child).toEqual({
           origin: request.origin,
           token,
-          args: ['start:daemon', '--max-agents', '7'],
+          args: [
+            'start:daemon',
+            '--max-agents',
+            '7',
+            ...(agentletId ? [`--agentlet-id=${agentletId}`] : []),
+          ],
         });
+        expect(parseDaemonArgs(child.args.slice(1))['agentlet-id']).toBe(
+          agentletId,
+        );
         expect(parent).toEqual({
           origin: 'before-origin',
           token: 'before-token',
@@ -178,9 +227,13 @@ console.log(JSON.stringify({origin: process.env.HUABU_PUBLIC_ORIGIN, token: proc
     const result = await buildAgentletConnectionCommand({
       ...request,
       shell: 'powershell',
+      agentletId: "reconnect's lab’s PC",
     });
     expect(result.content).toContain(
       "$env:HUABU_CONNECTION_TOKEN = 'token''$HOME`quoted'",
+    );
+    expect(result.content).toContain(
+      "pnpm start:daemon --max-agents 7 '--agentlet-id=reconnect''s lab’’s PC'",
     );
     expect(result.content).toContain('} finally {');
     expect(result.content).toContain(
@@ -204,6 +257,7 @@ console.log(JSON.stringify({origin: process.env.HUABU_PUBLIC_ORIGIN, token: proc
       const result = await buildAgentletConnectionCommand({
         ...request,
         format: 'env-file',
+        agentletId: 'existing-device',
       });
       expect(parseConnectionEnvFile(result.content)).toEqual({
         HUABU_PUBLIC_ORIGIN: request.origin,

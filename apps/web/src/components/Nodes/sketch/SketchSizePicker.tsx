@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom';
 
 import { Button } from '@/components/Common/Button';
 import { cn } from '@/components/Common/cn';
+import { FLOATING_CHROME_PROPS } from '@/components/Common/floatingChrome';
 import { FLOATING_TOOLBAR_POPOVER_CLASS } from '@/components/Common/FloatingToolbar';
 import { Popover } from '@/components/Common/Popover';
 import { RangeSlider } from '@/components/Common/RangeSlider';
@@ -127,7 +128,9 @@ export function SketchSizePicker({
         createPortal(
           <>
             <div
+              role="presentation"
               className="fixed inset-0 z-40"
+              {...FLOATING_CHROME_PROPS}
               onPointerDown={(event) => {
                 event.stopPropagation();
                 setIsOpen(false);
@@ -136,6 +139,7 @@ export function SketchSizePicker({
             <div
               ref={refs.setFloating}
               role="presentation"
+              {...FLOATING_CHROME_PROPS}
               className={`${FLOATING_TOOLBAR_POPOVER_CLASS} flex items-center`}
               style={{
                 ...floatingStyles,

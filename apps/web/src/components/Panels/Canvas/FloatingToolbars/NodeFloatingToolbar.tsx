@@ -7,6 +7,7 @@ import {
   Link,
   SquareArrowRightEnter,
   Settings2,
+  SquareDashedMousePointer,
   Trash2,
 } from 'lucide-react';
 import {
@@ -21,7 +22,7 @@ import { useTranslation } from 'react-i18next';
 
 import { ACCENT_NONE_TOKEN, type FrameNodeData } from '@huabu/shared';
 import {
-  isAlwaysAutoHeightNodeType,
+  isWidthOnlyNodeType,
   SPACE_SHORTCUT_SIZE,
 } from '@huabu/shared/canvas-engine';
 
@@ -37,7 +38,6 @@ import {
   FLOATING_TOOLBAR_POPOVER_CLASS,
 } from '@/components/Common/FloatingToolbar';
 import { toast } from '@/components/Common/Toast';
-import { Tooltip } from '@/components/Common/Tooltip';
 import { useHeightMode } from '@/components/Nodes/shared/height/useHeightMode';
 import { requestCreateChildSpace } from '@/components/Space/createChildSpaceAction';
 import { NODE_ICON } from '@/config/nodeIcons';
@@ -60,6 +60,7 @@ import {
   selectIsNodeOpen,
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
+import { useToolStore } from '@/store/toolStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { resolveGeometryEdit } from '@/utils/node/geometry';
@@ -74,6 +75,7 @@ import {
   nodeAccentPickerValue,
 } from './nodeAccentPickerOptions';
 import { TextFontSizePicker } from './TextFontSizePicker';
+import { NodeAgentSources } from '../attention/NodeAgentSources';
 
 import type { CanvasNodeType, NodeData } from '@/components/Nodes/types';
 
@@ -95,7 +97,6 @@ interface NodeFloatingToolbarProps {
    */
   actions?: ReactNode;
   overflow?: ReactNode;
-  dragEnabled: boolean;
   dragActive?: boolean;
   onDragActiveChange?: (active: boolean) => void;
 }
@@ -104,7 +105,6 @@ interface NodeFloatingToolbarProps {
 function ToolbarTypeButton({
   id,
   type,
-  dragEnabled,
   active,
   disabled,
   title,
@@ -113,7 +113,6 @@ function ToolbarTypeButton({
 }: {
   id: string;
   type: CanvasNodeType;
-  dragEnabled: boolean;
   active?: boolean;
   disabled?: boolean;
   title?: string;
@@ -124,7 +123,7 @@ function ToolbarTypeButton({
   const releasedNormally = useRef(false);
   const cancelledClick = useRef(false);
   const drag = useTakeoverMarkDrag(id, {
-    enabled: dragEnabled && !disabled,
+    enabled: !disabled,
     soleSelectionOnly: true,
     onActiveChange: (active) => {
       // A cancelled pending press must not convert either, even before drag lock.
@@ -160,9 +159,9 @@ function ToolbarTypeButton({
       size={active === undefined ? 'md' : 'sm'}
       aria-pressed={active}
       disabled={disabled}
-      data-node-drag-handle={dragEnabled && !disabled ? '' : undefined}
+      data-node-drag-handle={!disabled ? '' : undefined}
       title={
-        dragEnabled && !disabled
+        !disabled
           ? `${title ?? type} · ${t('node.dragToMove')}`
           : (title ?? type)
       }
@@ -177,11 +176,11 @@ function ToolbarTypeButton({
         active
           ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
           : 'text-fg-muted hover:bg-hover hover:text-fg-default'
-      } ${dragEnabled && !disabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
+      } ${!disabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
       style={{
         width: 32,
         height: 32,
-        touchAction: dragEnabled && !disabled ? 'none' : undefined,
+        touchAction: !disabled ? 'none' : undefined,
       }}
     >
       <TypeIcon aria-hidden className="pointer-events-none" />
@@ -212,7 +211,6 @@ export const NodeFloatingToolbar = memo(
     toolbar,
     actions,
     overflow,
-    dragEnabled,
     dragActive,
     onDragActiveChange,
   }: NodeFloatingToolbarProps) => {
@@ -250,6 +248,9 @@ export const NodeFloatingToolbar = memo(
     // The toolbar's distance from the node depends on the pointer. Hold it
     // through a press so its controls stay under the pointer that hit them.
     const offsetIsNotMouse = usePressSettledIsNotMouse();
+    const annotating = useToolStore(
+      (s) => s.mouseToolPreference === 'annotate' && !s.pendingNodeType,
+    );
     // While the user holds the multi-select modifier (Ctrl / Cmd) they are
     // reaching for *another* node to add to the selection — this toolbar,
     // pinned above the current node, would occlude that target. Stand it
@@ -258,7 +259,6 @@ export const NodeFloatingToolbar = memo(
     // single-node toolbar is replaced by the multi-select one anyway).
     // Keep the Move panel's trigger mounted while that Canvas-level panel is open.
     const multiSelectModifierHeld = useCanvasMultiSelectModifierHeld();
-    const isTextFlowNode = isAlwaysAutoHeightNodeType(type);
     const accentPickerOptions = useMemo(
       () => translateColorOptions(nodeAccentPickerOptions([type]), t),
       [t, type],
@@ -404,24 +404,12 @@ export const NodeFloatingToolbar = memo(
         }}
       >
         {/* Leading type indicator. */}
-        {dragEnabled || type === 'text' || type === 'note' ? (
-          <ToolbarTypeButton
-            id={id}
-            type={type}
-            dragEnabled={dragEnabled}
-            onActiveChange={onDragActiveChange}
-            title={typeLabel}
-          />
-        ) : (
-          <Tooltip content={typeLabel}>
-            <div className="text-fg-subtle flex items-center px-1">
-              {(() => {
-                const TypeIcon = NODE_ICON[type];
-                return <TypeIcon size={14} />;
-              })()}
-            </div>
-          </Tooltip>
-        )}
+        <ToolbarTypeButton
+          id={id}
+          type={type}
+          onActiveChange={onDragActiveChange}
+          title={typeLabel}
+        />
 
         <div className="bg-edge-default mx-0.5 h-4 w-px" />
 
@@ -471,8 +459,8 @@ export const NodeFloatingToolbar = memo(
         >
           <FloatingToolbar.SizePicker
             width={currentWidth}
-            height={isTextFlowNode ? null : currentHeight}
-            showHeight={!isTextFlowNode}
+            height={isWidthOnlyNodeType(type) ? null : currentHeight}
+            showHeight={!isWidthOnlyNodeType(type)}
             minSize={
               type === 'spacePreview'
                 ? (SPACE_SHORTCUT_SIZE.minWidth * cardScale) / 100
@@ -555,7 +543,36 @@ export const NodeFloatingToolbar = memo(
         {/* ── Group 4: Actions ── */}
         {actions}
 
+        {/* ── Group 5: One divider, then what hands the node to an Agent or
+            to a menu: the conversations whose Agents made or changed it, and
+            the annotate control, then More ── */}
         <FloatingToolbar.Divider />
+        <NodeAgentSources nodeId={id} sources={data.agentSources} />
+
+        {/* An Image or a Note can be annotated: point at part of it and
+            comment to an Agent. Annotate is a mouse tool. */}
+        {(type === 'image' || type === 'note') && !offsetIsNotMouse && (
+          <Button
+            variant="ghost"
+            iconOnly
+            className={
+              annotating
+                ? 'text-info-fg bg-info-bg enabled:hover:bg-info-bg'
+                : 'bg-agent-tint'
+            }
+            title={`${t('toolbar.tools.annotate')} (${formatShortcutById('tool.annotate')})`}
+            aria-label={t('toolbar.tools.annotate')}
+            aria-pressed={annotating}
+            onClick={() =>
+              useToolStore
+                .getState()
+                .chooseCanvasTool(annotating ? 'select' : 'annotate', false)
+            }
+          >
+            <SquareDashedMousePointer />
+          </Button>
+        )}
+
         <DropdownMenu
           floating
           open={moreOpen}

@@ -6,6 +6,11 @@ import { randomBytes } from 'node:crypto';
 import { getDaemonAuth } from '@agenetes/agentlet-host';
 import { parse } from 'dotenv';
 
+import {
+  quoteConnectionShellArgument,
+  reconnectDeviceOption,
+} from '@huabu/shared/connection-shell';
+
 import { getExternalAgentRuntimeConfig } from './modules/agent/acp/runtime-config.js';
 import {
   normalizePublicOrigin,
@@ -36,6 +41,9 @@ import type {
 let generatedToken: string | null = null;
 let activeToken: string | null = null;
 let activeSource: ConnectionTokenSource | null = null;
+/** Whether the managed token is in the SecretStore, not only in memory. */
+let managedTokenPersisted = false;
+let persistingManagedToken: Promise<void> | null = null;
 
 function getGeneratedToken(): string {
   generatedToken ??= randomBytes(32).toString('hex');
@@ -70,18 +78,38 @@ export async function initializeConnectionToken(): Promise<void> {
       activeToken = environment;
       activeSource = 'environment';
     } else {
+      // A generated token stays in memory until something outside this process
+      // is given it (see `ensureConnectionTokenPersisted`): until then no one
+      // holds it, so a restart can mint another without breaking anything.
       const stored = getPersistedSecret(SECRET_IDS.managedConnectionToken);
-      const token = stored ?? getGeneratedToken();
-      if (!stored) await setSecret(SECRET_IDS.managedConnectionToken, token);
-      activeToken = token;
+      activeToken = stored ?? getGeneratedToken();
       activeSource = 'managed';
+      managedTokenPersisted = stored !== null;
     }
   }
   getDaemonAuth().setDaemonToken(getConnectionToken());
 }
 
-function quotePosix(value: string): string {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+/**
+ * Persist a generated managed token before it is handed to anything that
+ * outlives this process (a copied connection command, a device credential), so
+ * that it still works after a restart. A no-op for an environment token, one
+ * already stored, and once done. A failed write rejects and is retried by the
+ * next call; the token is not given out until it is stored.
+ */
+export async function ensureConnectionTokenPersisted(): Promise<void> {
+  if (activeSource !== 'managed' || !activeToken || managedTokenPersisted)
+    return;
+  const token = activeToken;
+  persistingManagedToken ??= (async () => {
+    try {
+      await setSecret(SECRET_IDS.managedConnectionToken, token);
+      managedTokenPersisted = true;
+    } finally {
+      persistingManagedToken = null;
+    }
+  })();
+  await persistingManagedToken;
 }
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -95,10 +123,6 @@ function isLoopbackHostname(hostname: string): boolean {
 
 export class InvalidAgentletConnectionOriginError extends Error {}
 export class InvalidAgentletConnectionEnvFileError extends Error {}
-
-function quotePowerShell(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
-}
 
 function dotenvValue(key: string, value: string): string {
   for (const quote of ["'", '`', '"', '']) {
@@ -118,6 +142,7 @@ export async function buildAgentletConnectionCommand(
     source: activeSource ?? 'generated',
   },
 ): Promise<AgentletConnectionCommandResponse> {
+  await ensureConnectionTokenPersisted();
   let normalizedOrigin: string;
   try {
     const browserOrigin = normalizePublicOrigin(request.origin);
@@ -135,25 +160,31 @@ export async function buildAgentletConnectionCommand(
     content =
       dotenvValue('HUABU_PUBLIC_ORIGIN', normalizedOrigin) +
       dotenvValue('HUABU_CONNECTION_TOKEN', token);
-  } else if (request.shell === 'posix') {
-    const { maxAgents } = await getExternalAgentRuntimeConfig();
-    content = `HUABU_PUBLIC_ORIGIN=${quotePosix(normalizedOrigin)} HUABU_CONNECTION_TOKEN=${quotePosix(token)} pnpm start:daemon --max-agents ${maxAgents}`;
   } else {
     const { maxAgents } = await getExternalAgentRuntimeConfig();
-    content = [
-      '& {',
-      "  $huabuPreviousOrigin = [Environment]::GetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', 'Process')",
-      "  $huabuPreviousToken = [Environment]::GetEnvironmentVariable('HUABU_CONNECTION_TOKEN', 'Process')",
-      '  try {',
-      `    $env:HUABU_PUBLIC_ORIGIN = ${quotePowerShell(normalizedOrigin)}`,
-      `    $env:HUABU_CONNECTION_TOKEN = ${quotePowerShell(token)}`,
-      `    pnpm start:daemon --max-agents ${maxAgents}`,
-      '  } finally {',
-      "    [Environment]::SetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', $huabuPreviousOrigin, 'Process')",
-      "    [Environment]::SetEnvironmentVariable('HUABU_CONNECTION_TOKEN', $huabuPreviousToken, 'Process')",
-      '  }',
-      '}',
-    ].join('\n');
+    const command = `pnpm start:daemon --max-agents ${maxAgents}${reconnectDeviceOption(request.agentletId, request.shell)}`;
+    const quotedOrigin = quoteConnectionShellArgument(
+      normalizedOrigin,
+      request.shell,
+    );
+    const quotedToken = quoteConnectionShellArgument(token, request.shell);
+    content =
+      request.shell === 'posix'
+        ? `HUABU_PUBLIC_ORIGIN=${quotedOrigin} HUABU_CONNECTION_TOKEN=${quotedToken} ${command}`
+        : [
+            '& {',
+            "  $huabuPreviousOrigin = [Environment]::GetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', 'Process')",
+            "  $huabuPreviousToken = [Environment]::GetEnvironmentVariable('HUABU_CONNECTION_TOKEN', 'Process')",
+            '  try {',
+            `    $env:HUABU_PUBLIC_ORIGIN = ${quotedOrigin}`,
+            `    $env:HUABU_CONNECTION_TOKEN = ${quotedToken}`,
+            `    ${command}`,
+            '  } finally {',
+            "    [Environment]::SetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', $huabuPreviousOrigin, 'Process')",
+            "    [Environment]::SetEnvironmentVariable('HUABU_CONNECTION_TOKEN', $huabuPreviousToken, 'Process')",
+            '  }',
+            '}',
+          ].join('\n');
   }
   return {
     content,
@@ -169,4 +200,6 @@ export function _resetConnectionTokenForTests(): void {
   generatedToken = null;
   activeToken = null;
   activeSource = null;
+  managedTokenPersisted = false;
+  persistingManagedToken = null;
 }

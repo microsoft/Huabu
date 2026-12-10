@@ -93,6 +93,14 @@ export interface AddNodeInput {
    */
   placementPoint?: Point;
   /**
+   * Which stagger slot a node without `placementPoint` takes around the
+   * viewport centre. Omitted, it is the node's rank among the batch's
+   * fallback-placed inputs. An import sets it so each node keeps the slot
+   * its upload card was shown in when other files of the batch fail, are
+   * removed, or were dragged elsewhere.
+   */
+  fallbackSlot?: number;
+  /**
    * Create-time selection hint, passed straight through to the
    * `CREATE_NODES` input. `false` never selects (e.g. sketch draw, so a
    * freshly drawn stroke does not steal selection and interrupt drawing);
@@ -261,7 +269,6 @@ export type CanvasUiIntent =
       position?: 'before' | 'after';
     }
   | { type: 'DISSOLVE_FRAME'; frameId: string }
-  | { type: 'TOGGLE_NODE_LOCK'; nodeId: string }
   | {
       /**
        * Change a frame's layout mode and / or sizing policy. The
@@ -355,15 +362,21 @@ export interface UiResolverState {
   nodes: Node[];
   edges: Edge[];
   /**
-   * Flow-space coordinate of the current viewport centre. Filled in by
-   * `dispatchUiIntent` from the live React Flow instance + canvas wrapper
-   * rect. Resolvers use it as the anchor when a new node has no explicit
-   * `placementPoint` (e.g. "Add as note" from a chat panel), so the node
-   * lands in the unobscured visible area. When Canvas is unmounted, the
-   * stored viewport supplies a fallback centre. Without either viewport,
-   * resolvers default to `(0, 0)` and reveal automatic additions on mount.
+   * Flow-space coordinate of the live mounted Canvas viewport centre. Filled
+   * in by `dispatchUiIntent` only when React Flow and the canvas wrapper are
+   * mounted with a non-empty visible area. Resolvers use it as the anchor when
+   * a new node has no explicit `placementPoint` (e.g. "Add as note" from a
+   * chat panel), so the node lands in the unobscured visible area.
    */
   viewportCenter?: Point;
+  /**
+   * Fallback flow-space centre derived from a stored/retained `viewport` when
+   * Canvas is unmounted (e.g. Studio or Fullscreen Preview). Used only when no
+   * root nodes exist yet, so repeated creations while Canvas is unmounted step
+   * cleanly to the right of existing root nodes instead of overlapping on a
+   * frozen viewport centre.
+   */
+  savedViewportCenter?: Point;
 }
 
 // ---------------------------------------------------------------------------
@@ -439,8 +452,6 @@ export function resolveUiIntent(
       return resolveReorderNodesRelative(intent, ui);
     case 'DISSOLVE_FRAME':
       return resolveDissolveFrame(intent, ui);
-    case 'TOGGLE_NODE_LOCK':
-      return resolveToggleNodeLock(intent, ui);
     case 'SET_FRAME_LAYOUT_MODE':
       return resolveSetFrameLayoutMode(intent, ui);
     case 'MOVE_NODES_INTO_FRAME':
@@ -728,27 +739,6 @@ function resolveDissolveFrame(
   };
 }
 
-function resolveToggleNodeLock(
-  intent: Extract<CanvasUiIntent, { type: 'TOGGLE_NODE_LOCK' }>,
-  ui: UiResolverState,
-): UiIntentResolution {
-  const node = ui.nodes.find((n) => n.id === intent.nodeId);
-  if (!node) {
-    return { commands: [], trace: [] };
-  }
-  return {
-    commands: [
-      {
-        type: 'SET_NODE_LOCKED',
-        items: [
-          { nodeId: intent.nodeId as CanvasNodeId, locked: !node.data?.locked },
-        ],
-      },
-    ],
-    trace: [],
-  };
-}
-
 export function canMoveNodesToParent(
   nodes: Node[],
   nodeIds: string[],
@@ -760,31 +750,21 @@ export function canMoveNodesToParent(
   if (
     moving.length === 0 ||
     moving.some(
-      (node) =>
-        !node ||
-        node.data.locked ||
-        (frameId !== null && !canParentNode(frame, node)),
+      (node) => !node || (frameId !== null && !canParentNode(frame, node)),
     )
   )
     return false;
   const destinationAncestors = new Set(
     frameId === null ? [] : [frameId, ...getAncestorIds(byId, frameId)],
   );
-  if (
-    [...destinationAncestors].some(
-      (id) => !byId.has(id) || byId.get(id)?.data.locked,
-    )
-  )
-    return false;
+  if ([...destinationAncestors].some((id) => !byId.has(id))) return false;
   const parentId = moving[0]?.parentId ?? null;
   return moving.every(
     (node) =>
       node !== undefined &&
       (node.parentId ?? null) === parentId &&
       !destinationAncestors.has(node.id) &&
-      !getAncestorIds(byId, node.id).some(
-        (id) => !byId.has(id) || byId.get(id)?.data.locked,
-      ),
+      !getAncestorIds(byId, node.id).some((id) => !byId.has(id)),
   );
 }
 

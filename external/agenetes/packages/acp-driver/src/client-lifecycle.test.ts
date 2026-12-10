@@ -36,6 +36,69 @@ function createConnection(): {
 }
 
 describe('AcpAgentClient lifecycle cleanup', () => {
+  it.each(['idle', 'active'] as const)(
+    'cancels a permission request without an approval handler when %s',
+    async (state) => {
+      const { connection, emitLifecycle } = createConnection();
+      const logger = {
+        debug: vi.fn(),
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+      };
+      const client = new AcpAgentClient(connection, {
+        scopeName: 'test',
+        logger,
+      });
+      const prompt =
+        state === 'active'
+          ? client.prompt(
+              'session-1',
+              [{ type: 'text', text: 'work' }],
+              vi.fn(),
+            )
+          : undefined;
+      const rejected = prompt
+        ? expect(prompt).rejects.toBeDefined()
+        : undefined;
+      if (prompt)
+        await vi.waitFor(() => expect(connection.send).toHaveBeenCalled());
+      const receive = vi.mocked(connection.onMessage).mock.calls[0][0];
+      receive({
+        jsonrpc: '2.0',
+        id: 'approval-1',
+        method: 'session/request_permission',
+        params: {
+          sessionId: 'session-1',
+          toolCall: {
+            toolCallId: 'tool-1',
+            title: 'Write file',
+            kind: 'edit',
+            status: 'pending',
+          },
+          options: [
+            { optionId: 'always', name: 'Always allow', kind: 'allow_always' },
+            { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          ],
+        },
+      });
+      await vi.waitFor(() =>
+        expect(connection.send).toHaveBeenCalledWith({
+          jsonrpc: '2.0',
+          id: 'approval-1',
+          result: { outcome: { outcome: 'cancelled' } },
+        }),
+      );
+      expect(client.hasPendingPermissions('session-1')).toBe(false);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: 'session-1' }),
+        '[acp] session/request_permission cancelled: no approval handler',
+      );
+      emitLifecycle({ type: 'agent/disconnected', reason: 'websocket_closed' });
+      await rejected;
+    },
+  );
+
   it.each(['answer', 'disconnect'] as const)(
     'reports pending approval only for its session and clears it on %s',
     async (finish) => {
@@ -127,6 +190,48 @@ describe('AcpAgentClient lifecycle cleanup', () => {
     emitLifecycle({ type: 'agent/disconnected', reason: 'websocket_closed' });
     await rejected;
   });
+  it('steers through the extension method with the idle fallback opted in', async () => {
+    const { connection, emitLifecycle } = createConnection();
+    const client = new AcpAgentClient(connection, { scopeName: 'test' });
+    client.seedFromRecord({
+      protocolVersion: 1,
+      _meta: { steering: { supported: true } },
+    });
+    const blocks = [{ type: 'text' as const, text: 'change course' }];
+    const steered = client.steer('session-1', blocks);
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalled());
+    const sent = vi.mocked(connection.send).mock.calls[0]?.[0] as unknown as {
+      id: number;
+      method: string;
+      params: unknown;
+    };
+    expect(sent.method).toBe('_session/steering');
+    expect(sent.params).toEqual({
+      sessionId: 'session-1',
+      prompt: blocks,
+      _meta: { steering: { idleBehavior: 'promptRequired' } },
+    });
+    const deliver = vi.mocked(connection.onMessage).mock.calls[0]?.[0];
+    deliver?.({
+      jsonrpc: '2.0',
+      id: sent.id,
+      result: { outcome: 'injected' },
+    } as AcpMessage);
+    await expect(steered).resolves.toBe('injected');
+    emitLifecycle({ type: 'agent/disconnected', reason: 'websocket_closed' });
+  });
+
+  it('does not steer an agent that does not announce steering', async () => {
+    const { connection, emitLifecycle } = createConnection();
+    const client = new AcpAgentClient(connection, { scopeName: 'test' });
+    client.seedFromRecord({ protocolVersion: 1 });
+    await expect(
+      client.steer('session-1', [{ type: 'text', text: 'hi' }]),
+    ).resolves.toBe('unsupported');
+    expect(connection.send).not.toHaveBeenCalled();
+    emitLifecycle({ type: 'agent/disconnected', reason: 'websocket_closed' });
+  });
+
   it('rejects an in-flight prompt and closes the client when the session is suspended', async () => {
     const { connection, emitLifecycle } = createConnection();
     const client = new AcpAgentClient(connection, { scopeName: 'test' });

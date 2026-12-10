@@ -4,6 +4,7 @@
 import { useAppShortcuts, useShortcutsHelpHotkey } from '../../hooks/shortcuts';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
+import { DataDraftResolutionModal } from '../Nodes/data/DataDraftResolutionModal';
 import { KeyboardShortcutsModal } from '../Panels/Header/KeyboardShortcutsModal';
 import { SettingsModal } from '../Settings/SettingsModal';
 import { WorkspaceSwitcherDialog } from '../Workspace/WorkspaceSwitcherDialog';
@@ -34,6 +35,7 @@ export function GlobalModals() {
       <SettingsModal isOpen={settingsOpen} onClose={closeSettings} />
       <KeyboardShortcutsModal isOpen={shortcutsOpen} onClose={closeShortcuts} />
       <WorkspaceSwitcherDialog />
+      <DataDraftResolutionModal />
     </>
   );
 }

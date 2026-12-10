@@ -20,6 +20,7 @@ import { useTrackAttention } from '@/hooks/useTrackAttention';
 import useCanvasStore from '@/store/canvasStore';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
 import { copyToClipboard } from '@/utils/io/clipboard';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { FileReadResult } from '@huabu/shared';
@@ -173,7 +174,7 @@ export function FileCommentActions({
       !dismissed ? (
         <Popover
           position={selection.selection.position}
-          referenceRect={selection.selection.selectionRect}
+          referenceRect={releaseAnchor(selection.selection.selectionRect)}
           placement="bottom-start"
           className="selection-context-toolbar border-0 bg-transparent p-0 shadow-none"
           boundary={surfaceRef.current}
@@ -224,7 +225,15 @@ export function FileCommentActions({
                   setSelection(null);
                   return;
                 }
-                setCapture(next);
+                // The toolbar is hidden while the form is open; the form takes
+                // the place it had, anchored by the same rule.
+                setCapture({
+                  ...next,
+                  selection: {
+                    ...next.selection,
+                    selectionRect: releaseAnchor(next.selection.selectionRect),
+                  },
+                });
               }}
             >
               <MessageSquare />

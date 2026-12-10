@@ -225,7 +225,7 @@ test('local inline video plays below reader size, isolates controls and pauses a
     '#video-fixture .react-flow__node[data-id="movie"]',
   );
   const video = node.locator('video');
-  const poster = node.locator('img');
+  const poster = node.locator('[data-video-player] img');
   const play = node.getByRole('button', { name: 'Play video', exact: true });
   await expect(poster).toBeVisible();
   await expect(video).toHaveCount(0);

@@ -60,6 +60,7 @@ export const InPreviewSearchBar = ({
   const setQuery = usePreviewSearchStore((s) => s.setQuery);
   const close = usePreviewSearchStore((s) => s.close);
   const focusInput = usePreviewSearchStore((s) => s.focusInput);
+  const focusNonce = usePreviewSearchStore((s) => s.focusNonce);
   const navigationRequest = usePreviewSearchStore((s) => s.navigationRequest);
   const rendererOwner = usePreviewSearchStore((s) => s.rendererOwner);
   const [rendererId] = useState(() => Symbol('preview-search-renderer'));
@@ -103,7 +104,7 @@ export const InPreviewSearchBar = ({
       inputRef.current?.focus();
       inputRef.current?.select();
     }
-  }, [isActive, focusInput]);
+  }, [isActive, focusInput, focusNonce]);
 
   useEffect(() => {
     if (!nodeId) return;

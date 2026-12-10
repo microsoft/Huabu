@@ -4,8 +4,8 @@
  */
 
 :is(.node-floating-toolbar, .canvas-context-toolbar) {
-  height: var(--context-toolbar-height, 46px);
-  padding: var(--context-toolbar-padding, 5px 8px);
+  height: var(--context-toolbar-height, 44px);
+  padding: var(--context-toolbar-padding, 4px 8px);
   gap: 2px;
   border-radius: var(--context-toolbar-radius, 12px);
   border: 1px solid var(--edge-default);
@@ -14,7 +14,9 @@
 :is(.node-floating-toolbar, .canvas-context-toolbar)
   button:not(.node-toolbar-font-trigger):not(.canvas-context-submit):not(
     .edge-toolbar-value
-  ):not(.ink-agent-destination-trigger):not(.selection-block-trigger) {
+  ):not(.ink-agent-destination-trigger):not(.selection-block-trigger):not(
+    .node-agent-source-count
+  ) {
   width: var(--context-control-width, 32px);
   height: var(--context-control-height, 32px);
   min-width: var(--context-control-width, 32px);
@@ -41,6 +43,16 @@
   button[aria-pressed='true'] {
   color: var(--info-fg);
   background: var(--info-bg);
+}
+/* The Agent tint is an image and the hover rule above resets the whole
+   background, so it is set again here to stay under hover. A pressed control
+   takes the blue selected fill instead. */
+.node-floating-toolbar button.bg-agent-tint:not([aria-pressed='true']) {
+  background-image: linear-gradient(
+    100deg,
+    var(--agent-tint-from),
+    var(--agent-tint-to)
+  );
 }
 .node-floating-toolbar button.node-toolbar-text-format[aria-pressed='true'] {
   color: var(--info-fg);
@@ -89,7 +101,7 @@
   --context-control-width: 28px;
   --context-control-height: 28px;
   --context-control-padding: 6px;
-  --context-icon-size: 15px;
+  --context-icon-size: 16px;
   --context-icon-stroke: 1.5;
   --canvas-popover-available-width: var(
     --popover-available-width,
@@ -104,8 +116,6 @@
 }
 .selection-context-toolbar .canvas-context-toolbar {
   flex-shrink: 0;
-  border-color: color-mix(in srgb, var(--edge-default) 70%, transparent);
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--fg-default) 6%, transparent);
 }
 .selection-context-toolbar button.selection-block-trigger {
   width: auto;
@@ -275,7 +285,7 @@
 .canvas-context-toolbar.edge-context-toolbar {
   width: max-content;
   height: auto;
-  min-height: 46px;
+  min-height: 44px;
   padding-inline: 6px;
   max-width: calc(100vw - 16px);
   flex-wrap: wrap;
@@ -302,4 +312,36 @@
 .canvas-context-toolbar .edge-toolbar-value > svg:last-child {
   width: 12px;
   height: 12px;
+}
+
+/*
+ * The number of conversations that made or changed the node: a badge on the
+ * corner of the source avatar, and a control of its own that lists them.
+ */
+.node-floating-toolbar button.node-agent-source-count {
+  position: relative;
+  height: 14px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--bg-inverse);
+  color: var(--fg-inverse);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  /* A ring in the toolbar's colour sets the badge off from the avatar. */
+  box-shadow: 0 0 0 1.5px var(--bg-surface);
+}
+.node-floating-toolbar button.node-agent-source-count:hover,
+.node-floating-toolbar button.node-agent-source-count[aria-expanded='true'] {
+  background: var(--bg-inverse);
+}
+/*
+ * The badge is small; what takes the pointer reaches a little past it, away
+ * from the avatar only, whose own click opens the latest conversation.
+ */
+.node-floating-toolbar button.node-agent-source-count::after {
+  content: '';
+  position: absolute;
+  inset: 0 -5px -5px 0;
 }

@@ -26,6 +26,11 @@ import {
 } from '@huabu/shared/canvas-engine';
 
 import { isInkOcrConfigured, recognizeInk } from './ink-ocr.js';
+import {
+  commentedImageKey,
+  commentedImageKeys,
+} from './prompt/quoted-comments.js';
+import { quotedImages } from './prompt/quoted-images.js';
 import { InkVisualPreparationError } from './prompt/required-ink-visuals.js';
 import { getSkill } from '../../../prompt/index.js';
 import { getNodeNeighbourhood } from '../../canvas/node-neighbourhood.js';
@@ -45,6 +50,7 @@ import type {
   AgentInputKind,
   ChatAttachment,
   ChatEnvelope,
+  ChatSenderAgent,
   InkResourceReference,
   QuotedComment,
   ResolvedSkill,
@@ -59,13 +65,17 @@ export type { ChatEnvelope, ResolvedSkill } from '@huabu/shared';
 
 /**
  * Whether this turn carries any image content the model must be able to
- * accept — off-canvas uploads, selection image attachments, or composite
- * snapshots. Used by the vision guard when routing a workload onto the
+ * accept — off-canvas uploads, image comments, selection image attachments,
+ * or composite snapshots. Used by the vision guard when routing a workload onto the
  * Utility tier (see `skill-model-routing.ts` / `resolveForRole`).
  */
 export function envelopeHasImage(envelope: ChatEnvelope): boolean {
   return (
     envelope.user.attachments.some((a) => a.type === 'image') ||
+    (envelope.user.quotedComments ?? []).some(
+      (comment) => comment.source?.kind === 'image',
+    ) ||
+    quotedImages(envelope.user.quotedComments).images.length > 0 ||
     envelope.focus.groundingVisual !== undefined ||
     envelope.focus.selection.imageAttachments.length > 0 ||
     envelope.focus.selection.snapshotAttachments.length > 0
@@ -76,6 +86,8 @@ export function envelopeHasImage(envelope: ChatEnvelope): boolean {
 export interface ChatEnvelopeParams {
   /** Raw user prompt text. */
   content: string;
+  /** The Agent that sent this request, when it was not the person. */
+  fromAgent?: ChatSenderAgent;
   quotedComments?: QuotedComment[];
   inputKind?: AgentInputKind;
   /** User-uploaded (off-canvas) attachments from the request body. */
@@ -420,6 +432,7 @@ export async function buildChatEnvelope(
 ): Promise<ChatEnvelope> {
   const {
     content,
+    fromAgent,
     quotedComments,
     inputKind,
     attachments,
@@ -489,8 +502,28 @@ export async function buildChatEnvelope(
   const selectionRefs = selectedNodes
     ? await collectSelectedNodeRefs(selectedNodes, canvasId)
     : [];
+  // A bitmap the turn's comments point at reaches the Agent as the one image
+  // the comments make of it, so it is neither attached as selected nor folded
+  // into a snapshot. An Ink turn keeps every selected image it requires.
+  const commentedImages = requireInkVisuals
+    ? new Set<string>()
+    : commentedImageKeys(quotedComments);
   const selectionImageAttachments = selectedNodes
-    ? collectImageAttachments(selectedNodes)
+    ? collectImageAttachments(selectedNodes).filter(
+        (attachment) =>
+          !(
+            canvasId &&
+            attachment.originNodeId &&
+            attachment.url &&
+            commentedImages.has(
+              commentedImageKey(
+                canvasId,
+                attachment.originNodeId,
+                attachment.url,
+              ),
+            )
+          ),
+      )
     : [];
 
   let snapshotAttachments: ChatAttachment[] = [];
@@ -560,6 +593,7 @@ export async function buildChatEnvelope(
   return {
     user: {
       text: content,
+      ...(fromAgent ? { fromAgent } : {}),
       ...(quotedComments?.length ? { quotedComments } : {}),
       ...(inputKind ? { inputKind } : {}),
       attachments: attachments ?? [],

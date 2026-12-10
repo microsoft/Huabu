@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import {
   AgentletMethods,
   AgentMethods,
@@ -24,6 +26,7 @@ import {
   AgentletGatewayError,
   parseHarnessDiscoveryResult,
 } from './harness-discovery.js';
+import { HeartbeatLedger } from './heartbeat.js';
 import { AgentletRequestError } from './request-error.js';
 
 import type {
@@ -33,6 +36,7 @@ import type {
   AgentletGatewayOptions,
 } from './types.js';
 import type { IncomingMessage } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -81,7 +85,10 @@ export class AgentletGateway {
   private readonly spawnRequestTimeout: number;
   private readonly heartbeatInterval: number;
   private readonly heartbeatTimer: NodeJS.Timeout;
-  private readonly heartbeatAlive = new WeakMap<WebSocket, boolean>();
+  private readonly heartbeats = new WeakMap<
+    WebSocket,
+    { socket: Socket; ledger: HeartbeatLedger }
+  >();
   private readonly outboundBufferLimit: number;
   private readonly inboundPreAttachBufferLimit: number;
   private readonly logger: AgentletGatewayLogger;
@@ -279,12 +286,44 @@ export class AgentletGateway {
 
   private onWebSocket(ws: WebSocket, request: IncomingMessage): void {
     let handshakeComplete = false;
-    this.heartbeatAlive.set(ws, true);
-    ws.on('pong', () => this.heartbeatAlive.set(ws, true));
+    const ledger = new HeartbeatLedger(this.heartbeatInterval);
+    this.heartbeats.set(ws, { socket: request.socket, ledger });
+    ws.on('pong', (data: Buffer) => {
+      if (data.length === 4) ledger.answered(data.readUInt32BE(0));
+      else ledger.answeredOldest();
+    });
+    // Any frame from the peer proves the connection is alive.
+    ws.on('message', () => ledger.heard(Date.now()));
     const url = new URL(request.url ?? '', 'http://localhost');
     const token = url.searchParams.get('token') ?? '';
     const queryRole = url.searchParams.get('role');
     const queryId = url.searchParams.get('id') ?? '';
+
+    const mode = url.searchParams.get('auth');
+    if (
+      mode !== null &&
+      (mode !== 'v2' ||
+        !this.options.enableDeviceEnrollment ||
+        url.searchParams.has('token'))
+    ) {
+      ws.on('error', () => {});
+      this.rejectAuthentication(
+        ws,
+        1,
+        new Error('Unsupported Agentlet authentication'),
+      );
+      return;
+    }
+    const nonce =
+      mode === 'v2' ? randomBytes(32).toString('base64url') : undefined;
+    if (nonce)
+      ws.send(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          method: ServerMethods.CHALLENGE,
+          params: { nonce },
+        }),
+      );
 
     const handshakeTimer = setTimeout(() => {
       if (handshakeComplete) return;
@@ -320,6 +359,14 @@ export class AgentletGateway {
           return;
         }
         const hello = message;
+        if ((hello.params.auth !== undefined) !== (nonce !== undefined)) {
+          this.rejectAuthentication(
+            ws,
+            hello.id,
+            new Error('Hello authentication mode mismatch'),
+          );
+          return;
+        }
         clearTimeout(handshakeTimer);
         handshakeComplete = true;
         if (hello.method === AgentletMethods.HELLO) {
@@ -330,7 +377,7 @@ export class AgentletGateway {
             );
             return;
           }
-          await this.handleAgentletHello(ws, token, queryId, hello);
+          await this.handleAgentletHello(ws, token, queryId, hello, nonce);
         } else if (hello.method === AgentMethods.HELLO) {
           if (queryRole && queryRole !== 'session') {
             ws.close(
@@ -339,7 +386,7 @@ export class AgentletGateway {
             );
             return;
           }
-          await this.handleSessionHello(ws, token, hello);
+          await this.handleSessionHello(ws, token, hello, nonce);
         } else {
           ws.close(4004, 'Expected agentlet/hello or agent/hello');
         }
@@ -375,12 +422,19 @@ export class AgentletGateway {
   private checkConnectionHeartbeats(): void {
     for (const ws of this.wss.clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      if (this.heartbeatAlive.get(ws) === false) {
+      const heartbeat = this.heartbeats.get(ws);
+      if (!heartbeat) continue;
+      const { action, seq } = heartbeat.ledger.tick(
+        Date.now(),
+        heartbeat.socket.bytesWritten,
+      );
+      if (action === 'terminate') {
         ws.terminate();
-        continue;
+      } else if (action === 'ping' && seq !== undefined) {
+        const payload = Buffer.alloc(4);
+        payload.writeUInt32BE(seq >>> 0, 0);
+        ws.ping(payload);
       }
-      this.heartbeatAlive.set(ws, false);
-      ws.ping();
     }
   }
 
@@ -389,6 +443,7 @@ export class AgentletGateway {
     token: string,
     queryId: string,
     message: HelloRequest,
+    nonce?: string,
   ): Promise<void> {
     const params = message.params as unknown as AgentletHelloParams;
     if (!params.agentletId || !params.agentletProfile) {
@@ -410,7 +465,13 @@ export class AgentletGateway {
 
     let auth;
     try {
-      auth = await this.options.authenticateAgentlet(params.agentletId, token);
+      auth = nonce
+        ? await this.options.authenticateAgentlet(params.agentletId, '', {
+            nonce,
+            role: 'agentlet',
+            auth: params.auth,
+          })
+        : await this.options.authenticateAgentlet(params.agentletId, token);
     } catch (error) {
       this.rejectAuthentication(ws, message.id, error);
       return;
@@ -429,6 +490,7 @@ export class AgentletGateway {
       }
       this.rejectPendingRequests(params.agentletId);
       existing.handleReconnect(ws, {
+        metadata: auth.metadata ?? {},
         agentletProfile: params.agentletProfile,
       });
       this.sendResult(ws, message.id, {
@@ -475,6 +537,7 @@ export class AgentletGateway {
     ws: WebSocket,
     token: string,
     message: HelloRequest,
+    nonce?: string,
   ): Promise<void> {
     const params = message.params as unknown as AgentHelloParams;
     const agentletId = params.sessionProfile?.agentletId;
@@ -489,7 +552,14 @@ export class AgentletGateway {
 
     let auth;
     try {
-      auth = await this.options.authenticateAgentlet(agentletId, token);
+      auth = nonce
+        ? await this.options.authenticateAgentlet(agentletId, '', {
+            nonce,
+            role: 'session',
+            sessionId: params.sessionId,
+            auth: params.auth,
+          })
+        : await this.options.authenticateAgentlet(agentletId, token);
     } catch (error) {
       this.rejectAuthentication(ws, message.id, error);
       return;
@@ -504,6 +574,7 @@ export class AgentletGateway {
     const existing = sessions.get(params.sessionId);
     if (existing) {
       existing.handleReconnect(ws, {
+        metadata: auth.metadata ?? {},
         sessionProfile: params.sessionProfile,
       });
       this.sendResult(ws, message.id, {

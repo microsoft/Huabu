@@ -86,6 +86,10 @@ export {
   doneEventDataSchema,
   errorEventDataSchema,
   endEventDataSchema,
+  STEER_ABORT_REASON,
+  NOT_STARTED_STOP_REASON,
+  STEER_STOP_REASON,
+  steerStopReason,
 } from './stream-event.js';
 export type { AgentStreamEvent, AgentStreamEventType } from './stream-event.js';
 

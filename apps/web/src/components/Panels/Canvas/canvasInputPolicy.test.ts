@@ -71,8 +71,13 @@ describe('canvas input policy', () => {
     },
   );
 
-  it('exposes Select, Pan, and Lasso for the mouse but only Lasso for touch/pen', () => {
-    expect(getAvailableCanvasTools(false)).toEqual(['select', 'pan', 'lasso']);
+  it('exposes Select, Pan, Lasso, and Annotate for the mouse but only Lasso for touch/pen', () => {
+    expect(getAvailableCanvasTools(false)).toEqual([
+      'select',
+      'pan',
+      'lasso',
+      'annotate',
+    ]);
     expect(getAvailableCanvasTools(true)).toEqual(['lasso']);
   });
 
@@ -80,7 +85,9 @@ describe('canvas input policy', () => {
     expect(resolveCanvasToolShortcut('select', true)).toBe('select');
     expect(resolveCanvasToolShortcut('pan', true)).toBe('select');
     expect(resolveCanvasToolShortcut('lasso', true)).toBe('lasso');
+    expect(resolveCanvasToolShortcut('annotate', true)).toBe('select');
     expect(resolveCanvasToolShortcut('pan', false)).toBe('pan');
+    expect(resolveCanvasToolShortcut('annotate', false)).toBe('annotate');
   });
 
   it('allows touch dragging only for nodes selected before pointer down', () => {

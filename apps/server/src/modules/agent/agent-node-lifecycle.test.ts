@@ -50,6 +50,27 @@ describe('AgentNodeLifecycle', () => {
     });
   });
 
+  it('marks a running turn that waits for approval, and only that turn', async () => {
+    const h = harness();
+    await h.lifecycle.approval(TARGET, 'attempt-1', true);
+    expect(h.current().awaitingApproval).toBeUndefined();
+
+    await h.lifecycle.start(TARGET, 'First prompt', 'attempt-1');
+    await h.lifecycle.approval(TARGET, 'stale', true);
+    expect(h.current().awaitingApproval).toBeUndefined();
+    await h.lifecycle.approval(TARGET, 'attempt-1', true);
+    expect(h.current().awaitingApproval).toBe(true);
+    await h.lifecycle.approval(TARGET, 'attempt-1', false);
+    expect(h.current().awaitingApproval).toBe(false);
+
+    await h.lifecycle.approval(TARGET, 'attempt-1', true);
+    await h.lifecycle.done(TARGET, 'attempt-1');
+    expect(h.current()).toMatchObject({
+      status: 'done',
+      awaitingApproval: false,
+    });
+  });
+
   it.each([
     [{ content: 'User authored' }, false],
     [{ invocationToken: 'previous', content: '' }, false],

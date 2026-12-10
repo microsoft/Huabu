@@ -16,6 +16,7 @@ export {
 } from '../api/chat-envelope.js';
 export type {
   ChatEnvelope,
+  ChatSenderAgent,
   InkRecognition,
   ResolvedSkill,
 } from '../api/chat-envelope.js';
@@ -95,6 +96,11 @@ export type ChatHistoryItem =
        * `parseSlashInvocations`).
        */
       invokedSkills?: string[];
+      /**
+       * Set when the Agent never received this message (it could not be
+       * started). `reason` is the error that was recorded for the attempt.
+       */
+      notDelivered?: { reason: string };
     }
   | {
       role: 'assistant';

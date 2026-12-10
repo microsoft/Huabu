@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChildProcess, spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { AgentProcess } from '../src/agent-process.js';
 import type * as ChildProcessModule from 'node:child_process';
 
@@ -24,7 +25,66 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('why the process exited', () => {
+  it('includes a last stderr line that arrives after the exit event and has no newline', async () => {
+    const stderr = new PassThrough();
+    const child = Object.assign(new ChildProcess(), {
+      pid: 123,
+      stderr,
+      stdout: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    const agent = new AgentProcess({ command: 'agent --acp' });
+    agent.start();
+
+    child.emit('exit', 1, null);
+    const described = agent.describeExit();
+    stderr.write('first line\nnot signed in');
+    stderr.end();
+
+    await expect(described).resolves.toBe(
+      ' (code 1): first line\nnot signed in',
+    );
+  });
+
+  it('does not wait for a stderr that never ends', async () => {
+    const stderr = new PassThrough();
+    const child = Object.assign(new ChildProcess(), {
+      pid: 123,
+      stderr,
+      stdout: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    const agent = new AgentProcess({ command: 'agent --acp' });
+    agent.start();
+
+    child.emit('exit', null, 'SIGTERM');
+
+    await expect(agent.describeExit()).resolves.toBe(' (signal SIGTERM)');
+  });
+});
+
 describe('process transport selection', () => {
+  it.each(['EPIPE', 'ERR_STREAM_DESTROYED'])(
+    'reports agent stdin %s errors without crashing the daemon',
+    async (code) => {
+      const stdin = new PassThrough();
+      const child = Object.assign(new ChildProcess(), { pid: 123, stdin });
+      vi.mocked(spawn).mockReturnValueOnce(child);
+      const agent = new AgentProcess({ command: 'agent --acp' });
+      const onError = vi.fn();
+      agent.on('error', onError);
+      agent.start();
+      const error = Object.assign(new Error('Agent stdin closed'), { code });
+      stdin.destroy(error);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+      expect(agent.write({ jsonrpc: '2.0', id: 1, method: 'initialize' })).toBe(
+        false,
+      );
+    },
+  );
+
   it.each([
     '  ENV=value agent --acp "user flags" && echo trusted  ',
     'prepare-agent | custom-adapter --acp',

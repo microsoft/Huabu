@@ -3,6 +3,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { toast } from '@/components/Common/Toast';
+
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
 import { useCanvasSyncStore } from './canvasSyncStore';
 
@@ -28,6 +30,8 @@ const mocks = vi.hoisted(() => {
     }),
   };
   const setSpaceTitle = vi.fn();
+  const refreshSeenChanges = vi.fn(async () => undefined);
+  const invalidateConversationTitle = vi.fn();
   const adoptRemoteNodeContent = vi.fn(
     async (_canvasId: string, nodeIds: readonly string[]) =>
       nodeIds.map(() => 'applied'),
@@ -37,6 +41,8 @@ const mocks = vi.hoisted(() => {
   return {
     canvasState,
     setSpaceTitle,
+    refreshSeenChanges,
+    invalidateConversationTitle,
     adoptRemoteNodeContent,
     getCanvasContentChanges,
     storeListeners,
@@ -101,6 +107,14 @@ vi.mock('@/store/workspaceStore', () => ({
   useWorkspaceStore: {
     getState: () => ({ setSpaceTitle: mocks.setSpaceTitle }),
   },
+}));
+vi.mock('@/store/seenChangesStore', () => ({
+  useSeenChangesStore: {
+    getState: () => ({ refresh: mocks.refreshSeenChanges }),
+  },
+}));
+vi.mock('@/store/conversationTitleStore', () => ({
+  invalidateConversationTitle: mocks.invalidateConversationTitle,
 }));
 
 const encoder = new TextEncoder();
@@ -354,6 +368,59 @@ describe('canvasSyncStore stream recovery', () => {
       );
 
       expect(mocks.adoptRemoteNodeContent).not.toHaveBeenCalled();
+    });
+
+    it('dispatches both seenChanged and conversationTitle invalidations across invalidate and wire-slimmed question REPLACE_NODE updates', async () => {
+      mocks.refreshSeenChanges.mockClear();
+      mocks.invalidateConversationTitle.mockClear();
+      mocks.canvasState.nodes = [
+        {
+          id: 'q-1',
+          type: 'question',
+          data: { type: 'question', label: 'Old title', threadId: 'thread-q1' },
+        },
+      ] as never;
+
+      await connectWith(
+        ['snapshot', { version: 1 }],
+        [
+          'invalidate',
+          {
+            seenChanged: true,
+            conversationTitleThreadId: 'thread-unbound',
+          },
+        ],
+        [
+          'update',
+          {
+            fromVersion: 1,
+            toVersion: 2,
+            deltas: [
+              {
+                type: 'REPLACE_NODE',
+                nodeType: 'question',
+                prev: { id: 'q-1', data: { label: 'Old title' } },
+                next: { id: 'q-1', data: { label: 'New title' } },
+              },
+            ],
+            pendingEffects: {
+              mutatedNodeIds: ['q-1'],
+              deletedNodeIds: [],
+              contentEditedNodeIds: [],
+              deferredFitFrameIds: [],
+            },
+            source: 'agent',
+          },
+        ],
+      );
+
+      // Once on initial `snapshot`, once on `invalidate` with `seenChanged: true`.
+      expect(mocks.refreshSeenChanges).toHaveBeenCalledTimes(2);
+      expect(mocks.invalidateConversationTitle.mock.calls).toEqual([
+        ['canvas-1', 'thread-unbound'],
+        ['canvas-1', 'thread-q1'],
+      ]);
+      mocks.canvasState.nodes = [];
     });
 
     it('fetches a node saved while the Space was loading once the load ends', async () => {
@@ -613,6 +680,59 @@ describe('canvasSyncStore stream recovery', () => {
       expect(mocks.adoptRemoteNodeContent.mock.calls).toEqual([
         ['canvas-1', ['n1']],
       ]);
+    });
+  });
+
+  describe('the notice for a change kept back while the person was editing', () => {
+    const connectWithUpdate = async (source: 'agent' | 'ui') => {
+      const update = {
+        fromVersion: 1,
+        toVersion: 2,
+        deltas: [],
+        pendingEffects: {
+          mutatedNodeIds: [],
+          deletedNodeIds: [],
+          contentEditedNodeIds: [],
+          deferredFitFrameIds: [],
+        },
+        source,
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `event: snapshot\ndata: {"version":1}\n\nevent: update\ndata: ${JSON.stringify(update)}\n\n`,
+            ),
+          );
+        },
+      });
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream)));
+      mocks.canvasState.applyServerDeltas.mockReturnValueOnce([
+        'n1',
+      ] as never[]);
+      useCanvasSyncStore.getState().connect('canvas-1');
+      await vi.advanceTimersByTimeAsync(100);
+    };
+
+    beforeEach(() => {
+      mocks.canvasState.isLoading = false;
+      vi.mocked(toast).mockClear();
+    });
+
+    it("calls the change the agent's only when an agent wrote it", async () => {
+      await connectWithUpdate('agent');
+      expect(vi.mocked(toast).mock.calls[0]?.[0]).toMatch(
+        /^The agent's change to .* was skipped because you were editing it/,
+      );
+    });
+
+    it("does not blame the agent for another page's change", async () => {
+      await connectWithUpdate('ui');
+      const message = String(vi.mocked(toast).mock.calls[0]?.[0]);
+      expect(message).toMatch(
+        /^A change made elsewhere to .* was skipped because you were editing it/,
+      );
+      expect(message).not.toMatch(/agent/i);
     });
   });
 });

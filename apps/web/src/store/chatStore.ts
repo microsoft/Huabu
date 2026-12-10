@@ -13,6 +13,7 @@ import { getDefaultAgentBinding } from './acpProfilesStore';
 import {
   historyMessageIds,
   isProtectedHistoryMessage,
+  keepUnsentMessages,
   trimHistoryPages,
 } from './chatHistoryCache';
 import { preserveLoadedToolDetails } from './chatToolDetails';
@@ -53,9 +54,17 @@ export type DraftQuotedComment = QuotedComment & { draftId: string };
 export interface QueuedAgentTurn {
   id: string;
   prepared: PreparedAgentTurn;
-  status: 'pending' | 'sending' | 'uncertain';
+  status: 'pending' | 'sending';
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
+  /** Sent as a steer: it jumped the queue and interrupted the running turn. */
+  steer?: boolean;
+  /**
+   * A steer for it failed without an answer, so the agent may have taken it.
+   * It waits in the queue like any message, and is dropped if the stream shows
+   * the agent did take it.
+   */
+  steerAmbiguous?: boolean;
 }
 
 export interface ChatThreadState {
@@ -84,6 +93,11 @@ export interface ChatThreadState {
   isStreaming: boolean;
   /** Local send preparation before transport dispatch; absent means idle. */
   isPreparing?: boolean;
+  /**
+   * A Stop was sent and the server has not confirmed the outcome yet. Mirrors
+   * the server's Stopping phase so the UI can answer the click at once.
+   */
+  isStopping?: boolean;
   /** Last genuine stream done event, not a transport close or permission wait. */
   completedTurnId?: string;
   /** Last compose mode selected for this thread. */
@@ -289,9 +303,18 @@ export interface ChatState {
 
   /** Mark / unmark a thread as having an active streaming run. */
   setThreadLoading: (threadId: string, loading: boolean) => void;
+  setThreadStopping: (threadId: string, stopping: boolean) => void;
   setThreadPreparing: (threadId: string, preparing: boolean) => void;
-  enqueueTurn: (threadId: string, turn: QueuedAgentTurn) => void;
+  enqueueTurn: (
+    threadId: string,
+    turn: QueuedAgentTurn,
+    options?: { front?: boolean },
+  ) => void;
   removeQueuedTurn: (threadId: string, id: string) => void;
+  /** Move a pending queued turn to the head and mark it as a steer. */
+  promoteQueuedTurnToSteer: (threadId: string, id: string) => void;
+  /** A steer for this queued turn got no answer: it is an ordinary turn again. */
+  markQueuedTurnSteerAmbiguous: (threadId: string, id: string) => void;
   setQueuedTurnStatus: (
     threadId: string,
     id: string,
@@ -604,7 +627,8 @@ export const useChatStore = create<ChatState>()(
             preservedPrefix.map((message) => message.id),
           );
           return patchThread(state, threadId, {
-            messages:
+            messages: keepUnsentMessages(
+              current,
               overlap >= 0
                 ? [...current.slice(0, overlap), ...messages]
                 : [
@@ -613,6 +637,7 @@ export const useChatStore = create<ChatState>()(
                       (message) => !preservedIds.has(message.id),
                     ),
                   ],
+            ),
           });
         }),
 
@@ -895,6 +920,13 @@ export const useChatStore = create<ChatState>()(
           });
         }),
 
+      setThreadStopping: (threadId, stopping) =>
+        set((state) =>
+          !!threadOf(state, threadId).isStopping === stopping
+            ? state
+            : patchThread(state, threadId, { isStopping: stopping }),
+        ),
+
       setThreadPreparing: (threadId, preparing) =>
         set((state) =>
           !!threadOf(state, threadId).isPreparing === preparing
@@ -902,18 +934,43 @@ export const useChatStore = create<ChatState>()(
             : patchThread(state, threadId, { isPreparing: preparing }),
         ),
 
-      enqueueTurn: (threadId, turn) =>
-        set((state) =>
-          patchThread(state, threadId, {
-            queuedTurns: [...threadOf(state, threadId).queuedTurns, turn],
-          }),
-        ),
+      enqueueTurn: (threadId, turn, options) =>
+        set((state) => {
+          const queued = threadOf(state, threadId).queuedTurns;
+          return patchThread(state, threadId, {
+            queuedTurns: options?.front ? [turn, ...queued] : [...queued, turn],
+          });
+        }),
 
       removeQueuedTurn: (threadId, id) =>
         set((state) =>
           patchThread(state, threadId, {
             queuedTurns: threadOf(state, threadId).queuedTurns.filter(
               (turn) => turn.id !== id,
+            ),
+          }),
+        ),
+
+      promoteQueuedTurnToSteer: (threadId, id) =>
+        set((state) => {
+          const queued = threadOf(state, threadId).queuedTurns;
+          const turn = queued.find((item) => item.id === id);
+          if (!turn || turn.status !== 'pending') return state;
+          return patchThread(state, threadId, {
+            queuedTurns: [
+              { ...turn, steer: true },
+              ...queued.filter((item) => item.id !== id),
+            ],
+          });
+        }),
+
+      markQueuedTurnSteerAmbiguous: (threadId, id) =>
+        set((state) =>
+          patchThread(state, threadId, {
+            queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
+              turn.id === id
+                ? { ...turn, steer: false, steerAmbiguous: true }
+                : turn,
             ),
           }),
         ),
@@ -1093,6 +1150,30 @@ export const selectThreadIsLoading = (
   state: ChatState,
   threadId: string,
 ): boolean => threadOf(state, threadId).isStreaming;
+
+/**
+ * Where a thread's local turn is. `stopping` wins over everything: a Stop is
+ * in flight and the turn is only still running until the server confirms.
+ * Module-level send state (stream claims, unreconciled requests) is not part
+ * of this; callers that need it check it alongside.
+ */
+export type ThreadTurnPhase = 'idle' | 'preparing' | 'running' | 'stopping';
+
+/** A Stop was sent for this thread and the server has not confirmed it. */
+export const selectThreadIsStopping = (
+  state: ChatState,
+  threadId: string,
+): boolean => threadOf(state, threadId).isStopping ?? false;
+
+export const selectThreadTurnPhase = (
+  state: ChatState,
+  threadId: string,
+): ThreadTurnPhase => {
+  const thread = threadOf(state, threadId);
+  if (thread.isStopping) return 'stopping';
+  if (thread.isPreparing) return 'preparing';
+  return thread.isStreaming ? 'running' : 'idle';
+};
 
 /** The agent a thread is bound to. */
 export const selectThreadBinding = (

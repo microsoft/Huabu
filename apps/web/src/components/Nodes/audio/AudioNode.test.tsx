@@ -134,3 +134,41 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([
+  ['standup.mp3', 'standup.mp3'],
+  [undefined, 'node.untitledAudio'],
+])(
+  'names the player and leaves its seek bar draggable: %s',
+  async (label, name) => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          <AudioNode
+            id="audio"
+            type="audio"
+            data={{ type: 'audio', src: 'clip.mp3', label }}
+            selected={false}
+            dragging={false}
+            zIndex={0}
+            isConnectable
+            draggable
+            selectable
+            deletable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+          />,
+        ),
+      );
+      expect(container.querySelector('span[title]')?.textContent).toBe(name);
+      // Only the play button opts out of node dragging; a press on the seek
+      // bar that moves must still drag the node.
+      const slider = container.querySelector('[role="slider"]');
+      expect(slider?.closest('.nodrag')).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

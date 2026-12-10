@@ -39,7 +39,11 @@ import {
 
 import type { AgentNodeOutline, AgentNodePreview } from '../agent/node-ref.js';
 import type { NodeContent } from '../storage/index.js';
-import type { CanvasNodeType, NodeProperties } from '@huabu/shared';
+import type {
+  CanvasNodeType,
+  DataNodeSchemaV1,
+  NodeProperties,
+} from '@huabu/shared';
 
 export { renderNodes } from '../agent/conversation/prompt/node-element.js';
 
@@ -52,6 +56,7 @@ export { renderNodes } from '../agent/conversation/prompt/node-element.js';
 export interface NodeInput {
   properties?: NodeProperties;
   propertyDisplayKeys?: string[];
+  dataSchema?: DataNodeSchemaV1;
   noteNodeId?: string;
   id: string;
   type?: string;
@@ -87,13 +92,20 @@ function authoredFields(
   m: NodeContent | null,
 ): Pick<
   NodeInput,
-  'label' | 'summary' | 'content' | 'src' | 'properties' | 'propertyDisplayKeys'
+  | 'label'
+  | 'summary'
+  | 'content'
+  | 'src'
+  | 'dataSchema'
+  | 'properties'
+  | 'propertyDisplayKeys'
 > {
   const out: {
     label?: string;
     summary?: string;
     content?: string;
     src?: string;
+    dataSchema?: DataNodeSchemaV1;
     properties?: NodeProperties;
     propertyDisplayKeys?: string[];
   } = {};
@@ -109,6 +121,8 @@ function authoredFields(
   if (content !== undefined) out.content = content;
   const src = pick(input.src, m?.src);
   if (src !== undefined) out.src = src;
+  const dataSchema = input.dataSchema ?? m?.dataSchema;
+  if (dataSchema !== undefined) out.dataSchema = dataSchema;
   out.properties = input.properties ?? m?.properties;
   out.propertyDisplayKeys = input.propertyDisplayKeys ?? m?.propertyDisplayKeys;
   return out;

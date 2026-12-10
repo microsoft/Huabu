@@ -9,6 +9,7 @@ import {
   queryConversationTitlesResponseSchema,
 } from '@huabu/shared';
 
+import { ConversationTitleConflictError } from './conversation-title-node-store.js';
 import { createConversationTitleRoutes } from './conversation-title.route.js';
 
 async function fixture() {
@@ -19,8 +20,13 @@ async function fixture() {
       ),
     })),
     setUserTitle: vi.fn(
-      async (_canvas: string, thread: string, title: string) =>
-        thread === 'missing' ? null : { title, source: 'user' as const },
+      async (_canvas: string, thread: string, title: string) => {
+        if (thread === 'missing') return null;
+        if (thread === 'conflict') {
+          throw new ConversationTitleConflictError(title, 'node-existing');
+        }
+        return { title, source: 'user' as const };
+      },
     ),
   };
   const app = Fastify();
@@ -68,6 +74,13 @@ describe('conversation title API', () => {
       });
       expect(missing.statusCode).toBe(404);
       expect(missing.json().code).toBe('thread_not_found');
+      const conflict = await app.inject({
+        method: 'PUT',
+        url: '/api/agent/threads/conflict/title?canvasId=canvas-a',
+        payload: { title: 'Taken' },
+      });
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().code).toBe('label_conflict');
     } finally {
       await app.close();
     }

@@ -9,6 +9,9 @@ export {
 } from './autoLayout/layoutOrder.js';
 export {
   withMasonryLayoutOrder,
+  planStructuredDrag,
+  getGridDragGroup,
+  gridDragRequests,
   describeFrameLayout,
 } from './autoLayout/gridLayout.js';
 
@@ -123,7 +126,6 @@ export {
   type SiblingReorderAdmission,
   type SiblingReorderTarget,
   admitSiblingReorder,
-  hasUnlockedAncestry,
 } from './siblingOrder.js';
 export {
   diffCanvasState,
@@ -146,6 +148,17 @@ export {
   invertDeltas,
   isChangeStale,
 } from './change.js';
+
+// ── Agent sources (which conversations made or changed a node) ────────────
+export {
+  AGENT_SOURCES_KEY,
+  AGENT_SOURCES_LIMIT,
+  keepAgentSources,
+  readAgentSources,
+  recordAgentSource,
+  stampAgentSources,
+  withoutAgentSources,
+} from './agentSources.js';
 
 // ── Command registry (handler / meta maps) ────────────────────────────────
 export {
@@ -186,6 +199,8 @@ export {
   type StructuredDropTarget,
   type StructuredDropZone,
   type StructuredDropRequest,
+  type StructuredDrag,
+  type StructuredDragPlan,
   type StructuredDropAssignment,
   type StructuredDropContext,
   type StructuredDropContextRect,
@@ -232,13 +247,22 @@ export {
   autoHeightKey,
   autoHeightContentWidth,
   contentScaleFor,
+  getFixedHeight,
   getHeightPolicy,
   getHeightRefWidth,
   intrinsicToLayoutHeight,
   isAlwaysAutoHeightType,
   isAutoHeightByDefaultType,
+  isWidthOnlyNodeType,
   materializeAutoHeight,
   materializeAutoHeights,
+  type TextBoxMetrics,
+  QUESTION_BOX_METRICS,
+  TEXT_BOX_METRICS,
+  estimatedSizeKey,
+  estimateNodeTextBox,
+  estimateTextBoxHeight,
+  measuredBoxFromHint,
   measuredSizeKey,
   quantizeHeight,
   readAutoHeightHint,
@@ -275,6 +299,7 @@ export {
   createAbsolutePositionGetter,
   indexById,
   getDescendantIds,
+  getDescendantIdsOf,
   getAncestorIds,
   getTopLevelIds,
   canParentNode,
@@ -322,6 +347,8 @@ export {
   fitFrameToChildren,
   fitFrames,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
   getFrameSizing,
   moveNodeOutOfFrame,
 } from './frame/index.js';

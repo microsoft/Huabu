@@ -128,6 +128,10 @@ export function createTranscriptFolder(): TranscriptFolder {
           folded.push({ type: 'error', data: { ...event.data } });
           break;
         }
+        case AGENT_STREAM_EVENTS.UserSteer: {
+          folded.push({ type: 'user_steer', data: { ...event.data } });
+          break;
+        }
         default:
           // meta / done / end / permission_request / *_update — not content.
           break;

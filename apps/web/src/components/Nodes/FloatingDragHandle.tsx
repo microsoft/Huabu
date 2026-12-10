@@ -6,10 +6,6 @@ import { MessageCircle, Plus, Star } from 'lucide-react';
 import { useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import {
-  selectActiveNodeId,
-  usePreviewWorkspaceStore,
-} from '@/store/previewWorkspace/store';
 import { setDragPayload } from '@/utils/io/dragDrop';
 
 import { NODE_ICON } from '../../config/nodeIcons';
@@ -28,12 +24,14 @@ type FloatingDragHandleProps = {
   /** Text extracted from the selected region via pdfjs getTextContent(). Empty string = no text found. */
   text: string;
 
-  /** Parent canvas node id this capture was taken from (e.g. a PDF node). */
+  /** Parent canvas node id this capture was taken from (e.g. a PDF or fileReference node). */
   excerptFromNodeId?: string;
 
   /** Uploaded image URL. Null while still capturing. */
   imageUrl?: string | null;
   capturing?: boolean;
+  /** Whether drag-to-Canvas handles are allowed in the current Space. */
+  canDragToCanvas?: boolean;
 
   onDismiss: () => void;
   /** Called when the user clicks "Send to Chat". */
@@ -56,6 +54,7 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
   excerptFromNodeId,
   imageUrl,
   capturing = false,
+  canDragToCanvas = true,
   onDismiss,
   onSendToChat,
   onSetCover,
@@ -63,10 +62,6 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
   const { t } = useTranslation();
   const hasText = text.trim().length > 0;
   const isImageReady = !!imageUrl && !capturing;
-
-  // Carried on excerpt attachments so Chat can trace them back to their
-  // source node.
-  const expandedNodeId = usePreviewWorkspaceStore(selectActiveNodeId);
 
   // Track whether a drag is in progress so we can suppress Popover's
   // outside-click dismiss until the drop completes.
@@ -76,7 +71,10 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
     draggingRef.current = true;
     setDragPayload(e, {
       kind: 'note',
-      origin: { type: 'user-excerpt', excerptFromNodeId },
+      origin: {
+        type: 'user-excerpt',
+        ...(excerptFromNodeId ? { excerptFromNodeId } : {}),
+      },
       data: { content: text },
     });
   };
@@ -86,7 +84,10 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
     draggingRef.current = true;
     setDragPayload(e, {
       kind: 'image',
-      origin: { type: 'user-excerpt', excerptFromNodeId },
+      origin: {
+        type: 'user-excerpt',
+        ...(excerptFromNodeId ? { excerptFromNodeId } : {}),
+      },
       data: { src: imageUrl },
     });
   };
@@ -111,11 +112,11 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
       url: imageUrl,
       content: hasText ? text : undefined,
       label: t('node.pdfCapture'),
-      originNodeId: expandedNodeId ?? undefined,
+      originNodeId: excerptFromNodeId,
     };
     onSendToChat(attachment);
     onDismiss();
-  }, [onSendToChat, imageUrl, hasText, text, expandedNodeId, onDismiss, t]);
+  }, [onSendToChat, imageUrl, hasText, text, excerptFromNodeId, onDismiss, t]);
 
   const handleSetCover = useCallback(() => {
     if (!onSetCover || !imageUrl) return;
@@ -137,7 +138,7 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
       className="grid auto-rows-auto"
     >
       {/* ── Text button: drag to canvas ── */}
-      {hasText && (
+      {canDragToCanvas && hasText && (
         <DragToCanvasHandleButton
           iconSize={10}
           onDragStart={handleTextDragStart}
@@ -155,7 +156,7 @@ export const FloatingDragHandle: FC<FloatingDragHandleProps> = ({
           <Loading layout="inline" size="xs" />
         </div>
       )}
-      {isImageReady && (
+      {canDragToCanvas && isImageReady && (
         <DragToCanvasHandleButton
           iconSize={10}
           onDragStart={handleImageDragStart}

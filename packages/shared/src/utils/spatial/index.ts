@@ -17,3 +17,5 @@
 export * from './geometry.js';
 export * from './proximity.js';
 export * from './clustering.js';
+export * from './overlaps.js';
+export * from './topicClustering.js';

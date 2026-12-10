@@ -779,4 +779,160 @@ describe('MainLayout Chat motion', () => {
       container?.querySelector('[data-testid="mounted-canvas"]'),
     ).not.toBeNull();
   });
+
+  it('renders mobile Studio top bar, full-width preview slot, and dismissible overlay drawer below 768px', () => {
+    const previousInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 375,
+    });
+
+    try {
+      usePanelStore.setState({
+        isLeftCollapsed: true,
+        isRightCollapsed: true,
+        isPreviewFullscreen: true,
+      });
+
+      act(() => {
+        root?.render(
+          <MainLayout
+            header={<InspectableHeader />}
+            leftPanel={<LayoutChild />}
+            rightPanel={<LayoutChild />}
+            isStudio
+          >
+            <MountedCanvas />
+          </MainLayout>,
+        );
+      });
+
+      const layout = container?.firstElementChild as HTMLElement;
+      expect(layout?.dataset.studioMobile).toBe('true');
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-topbar"]'),
+      ).not.toBeNull();
+      expect(
+        container?.querySelector('[data-fullscreen-header-rail]'),
+      ).toBeNull();
+
+      const slot = container?.querySelector<HTMLElement>(
+        '[data-right-panel-slot]',
+      );
+      expect(slot?.style.width).toBe('100%');
+      expect(slot?.getAttribute('inert')).toBeNull();
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-scrim"]'),
+      ).toBeNull();
+
+      act(() => {
+        usePanelStore.getState().setLeftCollapsed(false);
+      });
+
+      const leftPanel = container?.querySelector<HTMLElement>(
+        '[data-canvas-panel="left"]',
+      );
+      expect(
+        Number.parseInt(leftPanel?.style.width ?? '0', 10),
+      ).toBeLessThanOrEqual(320);
+      const scrim = container?.querySelector<HTMLElement>(
+        '[data-testid="mobile-studio-scrim"]',
+      );
+      expect(scrim).not.toBeNull();
+
+      act(() => {
+        scrim?.click();
+      });
+
+      expect(usePanelStore.getState().isLeftCollapsed).toBe(true);
+      expect(
+        container?.querySelector('[data-testid="mobile-studio-scrim"]'),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: previousInnerWidth,
+      });
+    }
+  });
+
+  it('uses full-width Preview, mobile top bar, and Topics-first drawer on <768px Canvas preview', () => {
+    const previousInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 402,
+    });
+
+    try {
+      usePanelStore.setState({
+        leftMode: 'layers',
+        isLeftCollapsed: true,
+        isRightCollapsed: false,
+        isPreviewFullscreen: false,
+        isStudio: false,
+      });
+
+      act(() => {
+        root?.render(
+          <MainLayout
+            header={<InspectableHeader />}
+            leftPanel={<LayoutChild />}
+            rightPanel={<LayoutChild />}
+          >
+            <MountedCanvas />
+          </MainLayout>,
+        );
+      });
+
+      const topBar = container?.querySelector<HTMLElement>(
+        '[data-testid="mobile-studio-topbar"]',
+      );
+      expect(topBar).not.toBeNull();
+
+      const slot = container?.querySelector<HTMLElement>(
+        '[data-right-panel-slot]',
+      );
+      expect(slot?.style.width).toBe('100%');
+      expect(slot?.classList.contains('top-11')).toBe(true);
+
+      const toolbarLayer = container?.querySelector<HTMLElement>(
+        '[data-canvas-toolbar-layer]',
+      );
+      expect(toolbarLayer?.dataset.hidden).toBe('true');
+      expect(toolbarLayer?.hasAttribute('inert')).toBe(true);
+
+      // Tapping the mobile top-bar toggle opens the drawer onto Topics instead of a 120px Layers strip.
+      act(() => {
+        topBar
+          ?.querySelector<HTMLButtonElement>(
+            '[data-testid="inspectable-header"]',
+          )
+          ?.click();
+      });
+
+      expect(usePanelStore.getState().isLeftCollapsed).toBe(false);
+      expect(usePanelStore.getState().leftMode).toBe('topics');
+      const leftPanel = container?.querySelector<HTMLElement>(
+        '[data-canvas-panel="left"]',
+      );
+      expect(
+        Number.parseInt(leftPanel?.style.width ?? '0', 10),
+      ).toBeLessThanOrEqual(320);
+
+      // Opening a preview from the drawer on mobile collapses the overlay drawer automatically.
+      act(() => {
+        usePanelStore.getState().requestOpenRightPanel();
+      });
+      expect(usePanelStore.getState().isLeftCollapsed).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: previousInnerWidth,
+      });
+    }
+  });
 });

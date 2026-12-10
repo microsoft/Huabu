@@ -105,7 +105,7 @@ export function ImageGenerationCard({ part }: ImageGenerationCardProps) {
   ) : failed ? (
     <XIcon size={12} className="text-danger-fg" />
   ) : (
-    <ImagePlus size={12} className="text-fg-muted/60" />
+    <ImagePlus size={12} className="text-fg-subtle" />
   );
 
   // ── Body (expanded) ────────────────────────────────────────────────
@@ -125,7 +125,7 @@ export function ImageGenerationCard({ part }: ImageGenerationCardProps) {
   ].filter((s): s is string => !!s);
 
   const body = (
-    <div className="border-edge-default/40 ml-4 flex flex-col gap-2 border-l py-2 pl-3">
+    <div className="flex flex-col gap-2 py-2 pl-5">
       {/* Preview */}
       {executing && !previewUrl ? (
         <div className="border-edge-default bg-bg-default flex h-32 w-48 items-center justify-center rounded-md border">

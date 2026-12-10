@@ -327,12 +327,12 @@ describe('assistant activity presentation', () => {
     expect(row?.querySelector('[aria-hidden]')).not.toBeNull();
   });
 
-  it('keeps the live spinner but removes the idle leading icon and its spacer', () => {
+  it('keeps the live spinner while streaming and shows a completion checkmark when settled', () => {
     render();
     expect(header().querySelectorAll('svg')).toHaveLength(2);
     render(initial, { isStreaming: false });
-    expect(header().querySelectorAll('svg')).toHaveLength(1);
-    expect(header().firstElementChild?.textContent).toBe(
+    expect(header().querySelectorAll('svg')).toHaveLength(2);
+    expect(header().querySelectorAll('span')[1]?.textContent).toBe(
       'messages.activityCompletedSteps:3',
     );
     act(() => header().click());
@@ -863,5 +863,50 @@ describe('assistant activity presentation', () => {
         origin: { type: 'user-from-chat', threadId: 'thread-1' },
       },
     });
+  });
+
+  it('preserves PlanCard manual state when plan moves to the end on history reconciliation and collapses untouched plans on completion', () => {
+    const livePlan: AssistantSegment = {
+      kind: 'plan',
+      entries: [
+        { content: 'Done 1', status: 'completed', priority: 'medium' },
+        { content: 'Current step', status: 'in_progress', priority: 'medium' },
+      ],
+    };
+    render([livePlan, ...initial, { kind: 'text', text: 'Working...' }], {
+      isStreaming: true,
+    });
+    const planToggle = () =>
+      container.querySelector(
+        '[data-assistant-plan] button[aria-expanded]',
+      ) as HTMLButtonElement;
+    const initialPlanToggle = planToggle();
+    expect(initialPlanToggle.getAttribute('aria-expanded')).toBe('true');
+
+    // Untouched plan collapses when turn finishes or enters a terminal status.
+    render([livePlan, ...initial, { kind: 'text', text: 'Stopped' }], {
+      isStreaming: true,
+      endStatus: 'interrupted',
+    });
+    expect(planToggle()).toBe(initialPlanToggle);
+    expect(planToggle().getAttribute('aria-expanded')).toBe('false');
+
+    // Manual expansion persists even when history reconciliation moves `plan` to the tail.
+    act(() => planToggle().click());
+    expect(planToggle().getAttribute('aria-expanded')).toBe('true');
+
+    const settledPlan: AssistantSegment = {
+      kind: 'plan',
+      entries: [
+        { content: 'Done 1', status: 'completed', priority: 'medium' },
+        { content: 'Current step', status: 'completed', priority: 'medium' },
+      ],
+    };
+    render([...initial, { kind: 'text', text: 'Finished' }, settledPlan], {
+      isStreaming: false,
+    });
+    expect(planToggle()).toBe(initialPlanToggle);
+    expect(planToggle().getAttribute('aria-expanded')).toBe('true');
+    expect(container.textContent).toContain('Current step');
   });
 });

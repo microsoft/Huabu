@@ -35,6 +35,7 @@ import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadBinding,
+  selectThreadIsStopping,
   selectThreadHistoryLoaded,
   selectThreadHistoryPageState,
   selectThreadLastAction,
@@ -95,6 +96,7 @@ import { useChatHistory } from '../../../hooks/useChatHistory';
 import { MessageList } from '../../Messages/MessageList';
 import { SidebarPanel } from '../SidebarPanel';
 
+import type { ChatMessage } from '@/store/chatTypes';
 import type { AgentMode, CanvasNodeId } from '@huabu/shared';
 
 interface ChatPanelProps {
@@ -115,6 +117,8 @@ interface ChatPanelProps {
   /** One-shot initial scroll request from Preview Workspace. */
   openPositionRequest?: {
     position: 'last-user' | 'bottom';
+    /** A turn to open on instead, by its history id. */
+    turn?: string;
     nonce: number;
   };
   onOpenPositionHandled?: (nonce: number) => void;
@@ -267,6 +271,9 @@ export const ChatPanel = ({
   // Agent stream hook — manages streaming and loading state
   const { isLoading, setIsLoading, startStream, retryStream, stopStream } =
     useAgentStream(session, previewTabId);
+  const stopping = useChatStore((state) =>
+    selectThreadIsStopping(state, threadId),
+  );
 
   // Chat history hook — loads history and handles reconnection
   const historyWindow = useChatHistory(
@@ -832,18 +839,29 @@ export const ChatPanel = ({
     const last = thread?.messages.at(-1);
     return !!thread?.isPreparing && last?.role === 'user';
   });
+  // A send whose delivery is still being confirmed reads as one in flight.
+  const confirmingDelivery = useChatStore((state) => {
+    const last = state.threadsById[threadId]?.messages.at(-1);
+    return last?.role === 'user' && last.delivery === 'confirming';
+  });
   useEffect(
     () =>
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
     [holdQueue, threadId, ownerCanvasId],
   );
   const handleSubmit = useCallback(
-    async (e: React.FormEvent, agentMode: AgentMode, draft: string) => {
+    async (
+      e: React.FormEvent,
+      agentMode: AgentMode,
+      draft: string,
+      steer?: boolean,
+    ) => {
       e.preventDefault();
       if (!ownerScopeReady) return;
       const options: AgentSubmitOptions = {
         notReady,
         settingsPending: builtinThreadSettings.saving,
+        ...(steer ? { steer: true } : {}),
       };
       // Strip leading `/<id>` tokens that match a known slash command
       // and forward them as `invokedSkills`. Skill invocation is gated
@@ -894,21 +912,13 @@ export const ChatPanel = ({
     ],
   );
 
-  const handleRetry = useCallback(() => {
-    if (!ownerScopeReady || builtinThreadSettings.saving) return;
-    const lastUserMsg = [...messages]
-      .reverse()
-      .find((message) => message.role === 'user');
-    if (lastUserMsg?.role === 'user') {
-      void retryStream(lastUserMsg, mode);
-    }
-  }, [
-    messages,
-    mode,
-    retryStream,
-    ownerScopeReady,
-    builtinThreadSettings.saving,
-  ]);
+  const handleRetry = useCallback(
+    (message: Extract<ChatMessage, { role: 'user' }>) => {
+      if (!ownerScopeReady || builtinThreadSettings.saving) return;
+      void retryStream(message, mode);
+    },
+    [mode, retryStream, ownerScopeReady, builtinThreadSettings.saving],
+  );
 
   // Both presentations share preparation admission and frozen execution identity.
   const preparationEditable =
@@ -1131,7 +1141,7 @@ export const ChatPanel = ({
         }
       >
         <div
-          className={`flex h-full flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
+          className={`flex h-full min-w-0 flex-col gap-2 overflow-visible ${remote ? 'pt-0' : hidePanelHeader ? 'pt-3' : 'pt-1'}`}
         >
           {acpConnectionStatus === 'failed' && (
             <PanelAlert
@@ -1163,7 +1173,8 @@ export const ChatPanel = ({
             onRetryHistory={historyWindow?.retryHistory}
             activationId={activationId}
             threadId={threadId}
-            isLoading={isLoading || sendingWhenReady}
+            isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+            stopping={stopping}
             isHistoryLoading={
               !ownerUnavailable && !isHistoryLoaded && !historyError
             }
@@ -1179,12 +1190,13 @@ export const ChatPanel = ({
                 ? 'bottom'
                 : (openPositionRequest?.position ?? 'bottom')
             }
+            openTurn={pendingPermission ? undefined : openPositionRequest?.turn}
             openPositionRequestNonce={openPositionRequest?.nonce}
             onOpenPositionHandled={onOpenPositionHandled}
             onRetry={handleRetry}
           />
 
-          <div className="px-3 pb-2">
+          <div className="min-w-0 px-3 pb-2">
             {pendingPermission ? (
               <div className="mb-2" inert={ownerUnavailable}>
                 <PermissionTray

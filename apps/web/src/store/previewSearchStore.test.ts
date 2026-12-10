@@ -68,4 +68,43 @@ describe('previewSearchStore', () => {
     state().open('note-2');
     expect(state().focusInput).toBe(true);
   });
+
+  it('preserves query and increments focusNonce on repeated open for the same node, while resetting query on node switch', () => {
+    const state = usePreviewSearchStore.getState;
+    state().open('file:canvas-1:dev-1:/a.ts');
+    state().setQuery('token');
+    const initialNonce = state().focusNonce;
+
+    state().open('file:canvas-1:dev-1:/a.ts');
+    expect(state()).toMatchObject({
+      nodeId: 'file:canvas-1:dev-1:/a.ts',
+      query: 'token',
+      isOpen: true,
+      focusInput: true,
+    });
+    expect(state().focusNonce).toBeGreaterThan(initialNonce);
+
+    state().open('file:canvas-1:dev-1:/b.ts');
+    expect(state()).toMatchObject({
+      nodeId: 'file:canvas-1:dev-1:/b.ts',
+      query: '',
+      isOpen: true,
+    });
+  });
+
+  it('transfers an active search target on Add to Space without disturbing other targets', () => {
+    const state = usePreviewSearchStore.getState;
+    state().open('file:canvas-1:dev-1:/doc.md');
+    state().setQuery('heading');
+
+    state().transferTarget('file:canvas-1:dev-1:/other.md', 'node-other');
+    expect(state().nodeId).toBe('file:canvas-1:dev-1:/doc.md');
+
+    state().transferTarget('file:canvas-1:dev-1:/doc.md', 'node-file-ref');
+    expect(state()).toMatchObject({
+      nodeId: 'node-file-ref',
+      query: 'heading',
+      isOpen: true,
+    });
+  });
 });

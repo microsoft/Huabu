@@ -20,6 +20,7 @@ import { FileReferencePreview } from '@/components/Nodes/fileReference/FileRefer
 import useCanvasStore from '@/store/canvasStore';
 import { conversationViewForNode } from '@/store/conversationOwner';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
+import { isPdfDevicePath } from '@/utils/deviceFile';
 
 import { ChatPanel } from '../ChatPanel';
 import {
@@ -28,6 +29,7 @@ import {
 } from './SpaceConversationPreview';
 import { UrlPreview } from './UrlPreview';
 import { ExpandedNodePanel } from '../ExpandedNodePanel/ExpandedNodePanel';
+import { PreviewSearchBody } from '../ExpandedNodePanel/PreviewSearchBody';
 
 import type { AcpConnectionInfo } from '../ChatPanel/AcpConnectionBadge';
 import type { ChatSession } from '@/hooks/useChatSession';
@@ -96,6 +98,7 @@ export function PreviewRenderer({
   onNodeFocusRequestHandled: (nonce: number) => void;
   chatOpenRequest?: {
     position: 'last-user' | 'bottom';
+    turn?: string;
     nonce: number;
   };
   onChatOpenRequestHandled: (nonce: number) => void;
@@ -141,15 +144,30 @@ export function PreviewRenderer({
 
   if (target.kind === 'file')
     return (
-      <FileReferencePreview
-        data={{
-          fileReference: {
-            agentletId: target.agentletId,
-            path: target.path,
-            ...(target.deviceName ? { deviceName: target.deviceName } : {}),
-          },
-        }}
-      />
+      <div
+        tabIndex={-1}
+        data-search-scope="node"
+        data-search-node-id={targetKey}
+        className="bg-surface flex h-full w-full flex-col overflow-hidden"
+      >
+        <PreviewSearchBody
+          searchId={targetKey}
+          hasFocusPriority={hasFocusPriority}
+          requiresAdapter={isPdfDevicePath(target.path)}
+        >
+          <FileReferencePreview
+            searchNodeId={targetKey}
+            scrollViewKey={targetKey}
+            data={{
+              fileReference: {
+                agentletId: target.agentletId,
+                path: target.path,
+                ...(target.deviceName ? { deviceName: target.deviceName } : {}),
+              },
+            }}
+          />
+        </PreviewSearchBody>
+      </div>
     );
 
   if (target.kind === 'conversation') {

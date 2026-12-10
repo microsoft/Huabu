@@ -22,6 +22,7 @@ vi.mock('../../../connection-token.js', () => ({
   InvalidAgentletConnectionOriginError: mocks.InvalidOriginError,
   InvalidAgentletConnectionEnvFileError: mocks.InvalidEnvFileError,
   buildAgentletConnectionCommand: mocks.buildCommand,
+  ensureConnectionTokenPersisted: async () => {},
   getConnectionToken: mocks.getToken,
 }));
 vi.mock('./runtime-config.js', () => ({
@@ -189,6 +190,7 @@ describe('explicit owner-only connection copy', () => {
     { origin: 'https://huabu.example' },
     { ...payload, shell: 'cmd' },
     { ...payload, format: 'invalid' },
+    { ...payload, agentletId: '' },
     { ...payload, token: 'caller-override' },
   ])('validates every body field before calling the builder', async (body) => {
     mocks.isOwner.mockReturnValue(true);

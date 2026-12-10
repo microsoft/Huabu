@@ -8,44 +8,42 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { pdfNoteIds } from '@huabu/shared/canvas-engine';
 
 import { useWorkspaceStore } from '@/store/workspaceStore';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
+import {
+  isVisibleWorldNode,
+  resolveNodeListLabel,
+} from '@/utils/spaceHierarchy';
 
 import { CanvasLayerTree } from './CanvasLayerTree';
 import { CanvasSearchInput } from './CanvasSearchInput';
 import { CanvasSearchResults } from './CanvasSearchResults';
 import { LayerFilterBar } from './LayerFilterBar';
-import {
-  buildAvailableFilterKeys,
-  isOfficeFilterKey,
-  type LayerFilterKey,
-} from './layerFilterKey';
 import { resolveLayerLocate } from './layerLocate';
 import { LayerNodeIcon } from './LayerNodeIcon';
+import { isSameTreeItem } from './layerTreeItem';
 import {
   isLayerNodeVisibleByDefault,
   nodeMatchesLayerFilters,
 } from './missingNodeFilter';
 import { MissingNodesSummary } from './MissingNodesSummary';
+import { useLayerFilterModel } from './useLayerFilterModel';
 import useCanvasStore from '../../../store/canvasStore';
 import { useExternalImportsStore } from '../../../store/externalImportsStore';
 import { usePanelStore } from '../../../store/panelStore';
 import { useSearchStore } from '../../../store/searchStore';
-import { hasMissingFile } from '../../Nodes/missingFile';
 import { SidebarPanel } from '../SidebarPanel';
+import {
+  SIDEBAR_PANEL_CLASS,
+  SIDEBAR_SEARCH_SLOT_CLASS,
+} from '../sidebarRowStyles';
 
 import type { DataSourceNodeLike, DataSourceTreeItem } from './types';
-import type {
-  CanvasNodeType,
-  ExternalNoteItem,
-  OfficeFormat,
-} from '@huabu/shared';
+import type { ExternalNoteItem } from '@huabu/shared';
 
 interface CanvasLayerPanelProps {
   isCollapsed?: boolean;
@@ -56,10 +54,6 @@ interface CanvasLayerPanelProps {
 const renderNodeIcon = (node: DataSourceNodeLike) => (
   <LayerNodeIcon node={node} />
 );
-
-const getNodeDisplayName = (node: DataSourceNodeLike): string => {
-  return node.data.label;
-};
 
 export const EXTERNAL_ROW_ID_PREFIX = 'external::';
 
@@ -109,41 +103,6 @@ const buildTreeItems = (nodes: DataSourceNodeLike[]): DataSourceTreeItem[] => {
   return out;
 };
 
-/**
- * Compare two tree items by the fields actually consumed by the layer
- * tree's rows. Crucially this ignores `selected` and other non-visible
- * node fields so we can reuse the cached item ref whenever the only
- * change was a selection toggle.
- */
-const isSameTreeItem = (
-  a: DataSourceTreeItem,
-  b: DataSourceTreeItem,
-): boolean => {
-  if (a.depth !== b.depth) return false;
-  const an = a.node;
-  const bn = b.node;
-  if (an.type !== bn.type) return false;
-  if (an.parentId !== bn.parentId) return false;
-  if (an.data.label !== bn.data.label) return false;
-  if (an.data.locked !== bn.data.locked) return false;
-  if (an.data.contentMissing !== bn.data.contentMissing) return false;
-  if (an.data.artifactMissing !== bn.data.artifactMissing) return false;
-  // SketchIcon depends on these references; reuse cached item when they
-  // are reference-equal (the sketch store updates immutably).
-  if (an.data.strokes !== bn.data.strokes) return false;
-  if (an.data.initialSize !== bn.data.initialSize) return false;
-  // Question nodes drive a status dot — invalidate the cached item
-  // whenever any of the visible status fields change so the row
-  // re-renders. Non-question nodes hit only the cheap equality checks
-  // above thanks to the short-circuit on `type`.
-  if (an.type === 'question') {
-    if (an.data.status !== bn.data.status) return false;
-    if (an.data.viewed !== bn.data.viewed) return false;
-    if (an.data.errorMessage !== bn.data.errorMessage) return false;
-  }
-  return true;
-};
-
 export const CanvasLayerPanel = ({
   isCollapsed,
   isContentMounted = true,
@@ -176,6 +135,13 @@ export const CanvasLayerPanel = ({
   }
   const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
+  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
+  const untitledSpace = t('spacePreview.untitledSpace');
+  const getNodeDisplayName = useCallback(
+    (node: DataSourceNodeLike) =>
+      resolveNodeListLabel(node, spaceTitles, untitledSpace),
+    [spaceTitles, untitledSpace],
+  );
   const sourceNodes = isLeftCollapsed ? frozenNodesRef.current.nodes : rawNodes;
   const nodes = useMemo(() => {
     const ownedIds = pdfNoteIds(sourceNodes);
@@ -224,10 +190,18 @@ export const CanvasLayerPanel = ({
   // explicit type selection, the hierarchy keeps its full structure
   // but omits Sketch rows to avoid clutter from freehand input.
   // ============================================================
-  const [selectedKeys, setSelectedKeys] = useState<Set<LayerFilterKey>>(
-    () => new Set(),
-  );
-  const [showMissingOnly, setShowMissingOnly] = useState(false);
+  // The chips and the missing-file switch are shared with the Topics panel
+  // (`useLayerFilterModel`), and mirror into the search request.
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey: handleToggleKey,
+    setShowMissingOnly,
+    resetFilters,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(nodes, externalPending.length > 0);
 
   // Canvas-wide search query (lives in searchStore so the input
   // and the result list can both read / write it). When non-empty
@@ -236,88 +210,10 @@ export const CanvasLayerPanel = ({
   const searchQuery = useSearchStore((s) => s.query);
   const isSearchActive = searchQuery.trim().length > 0;
 
-  // Mirror the chip whitelist into the search store so chip
-  // toggles also narrow the canvas-wide search request (the
-  // server reads `nodeTypes` and skips non-matching nodes /
-  // edges entirely). The tree below already filters on
-  // `selectedKeys` directly — this effect simply teaches the
-  // search request the same vocabulary, without coupling the
-  // chip UI to search state.
-  //
-  // Translation: plain keys map 1:1 to a CanvasNodeType; the
-  // Office sub-format keys (`office:docx|xlsx|pptx`) all collapse
-  // back to `'office'` because the server's filter is type-level
-  // only. This loses the per-format granularity in search results
-  // (selecting only "Word" still returns matching Excel /
-  // PowerPoint nodes), but the tree-side chips already render
-  // the correct icons in the result list itself, and extending
-  // the wire schema with an `officeFormats` filter is a larger
-  // change than this change should carry.
-  const setSearchNodeTypes = useSearchStore((s) => s.setNodeTypes);
-  useEffect(() => {
-    if (selectedKeys.size === 0) {
-      setSearchNodeTypes([]);
-      return;
-    }
-    const types = new Set<CanvasNodeType>();
-    for (const key of selectedKeys) {
-      if (isOfficeFilterKey(key)) {
-        types.add('office');
-      } else {
-        types.add(key);
-      }
-    }
-    setSearchNodeTypes([...types]);
-  }, [selectedKeys, setSearchNodeTypes]);
-
-  const handleToggleKey = useCallback((key: LayerFilterKey) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }, []);
-
-  // Only show chips for types that actually exist on the canvas, in the
-  // canonical `CANVAS_NODE_TYPES` order so toggling doesn't reshuffle
-  // the row. Office is split per-format (Word / Excel / PowerPoint) so
-  // each chip carries the same icon the canvas card and list row use
-  // for that format — see `layerFilterKey.ts`.
-  const availableKeys = useMemo<LayerFilterKey[]>(() => {
-    const presentTypes = new Set<string>();
-    const presentOfficeFormats = new Set<OfficeFormat>();
-    for (const n of nodes) {
-      if (!n.type) continue;
-      presentTypes.add(n.type);
-      if (n.type === 'office') {
-        const fmt = (n.data as { format?: unknown } | undefined)?.format;
-        if (fmt === 'docx' || fmt === 'xlsx' || fmt === 'pptx') {
-          presentOfficeFormats.add(fmt);
-        }
-      }
-    }
-    if (externalPending.length > 0) presentTypes.add('note');
-    return buildAvailableFilterKeys(presentTypes, presentOfficeFormats);
-  }, [nodes, externalPending.length]);
-
   // The text query for filtering the tree has been folded into
   // the canvas-wide search (see `CanvasSearchInput`), so the
   // tree itself now only filters by the chip whitelist plus the
   // default Sketch exclusion.
-  const missingNodeCount = useMemo(
-    () =>
-      nodes.reduce(
-        (count, node) => count + Number(hasMissingFile(node.data)),
-        0,
-      ),
-    [nodes],
-  );
-  const isFilterActive = selectedKeys.size > 0 || showMissingOnly;
-
-  useEffect(() => {
-    if (missingNodeCount === 0 && showMissingOnly) setShowMissingOnly(false);
-  }, [missingNodeCount, showMissingOnly]);
 
   // Canvas layer tree: use original node order (hierarchy-based).
   // We cache per-id item refs by content so that selection-only changes
@@ -451,8 +347,7 @@ export const CanvasLayerPanel = ({
       return;
     }
     if (isSearchActive) useSearchStore.getState().setQuery('');
-    setSelectedKeys(new Set());
-    setShowMissingOnly(false);
+    resetFilters();
   }, [
     defaultVisibleLayerItems,
     filteredFlatItems,
@@ -460,6 +355,7 @@ export const CanvasLayerPanel = ({
     isSearchActive,
     layerItems,
     locateRequest,
+    resetFilters,
   ]);
 
   // External rows render at the bottom so they don't push the active
@@ -485,11 +381,11 @@ export const CanvasLayerPanel = ({
       onToggle={onToggle}
       iconCollapsed={<PanelLeftOpen size={16} />}
       iconExpanded={<PanelLeftClose size={16} />}
-      className="border-edge-default border-r"
+      className={SIDEBAR_PANEL_CLASS}
       hideHeader
     >
       <div className="flex h-full flex-col" data-search-scope="canvas">
-        <div className="bg-surface shrink-0 px-3 pb-1">
+        <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
           <CanvasSearchInput />
         </div>
         <LayerFilterBar
@@ -506,7 +402,7 @@ export const CanvasLayerPanel = ({
             count={missingNodeCount}
             isActive={showMissingOnly}
             isDisabled={isSearchActive}
-            onToggle={() => setShowMissingOnly((active) => !active)}
+            onToggle={() => setShowMissingOnly(!showMissingOnly)}
             onClear={() => setShowMissingOnly(false)}
           />
         )}

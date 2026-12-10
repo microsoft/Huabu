@@ -72,6 +72,78 @@ describe('selectionZOrder', () => {
     }
   });
 
+  describe('while nodes are being dragged', () => {
+    const drag = (nodes: NestableNode[], ...ids: string[]) =>
+      nodes.map((n) => ({
+        ...n,
+        selected: ids.includes(n.id),
+        dragging: ids.includes(n.id),
+      }));
+
+    it('raises every dragged node above all other subtrees, in their own order', () => {
+      // Both stand below `later-frame`, which they are dragged over.
+      const nodes = drag(forest(), 'sibling', 'cover');
+      const base = assignNodeZIndices(nodes);
+      const z = selectionZOrder(nodes, base);
+      const top = Math.max(...base.values());
+      expect(z.get('sibling')).toBeGreaterThan(top);
+      expect(z.get('cover')).toBeGreaterThan(top);
+      expect(z.get('cover')! - z.get('sibling')!).toBe(
+        base.get('cover')! - base.get('sibling')!,
+      );
+      for (const n of nodes.filter(
+        (n) => n.id !== 'sibling' && n.id !== 'cover',
+      )) {
+        expect(z.get(n.id)).toBe(base.get(n.id));
+      }
+    });
+
+    it('raises a dragged Frame with its descendants beside a dragged node', () => {
+      const nodes = drag(forest(), 'nested', 'cover');
+      const base = assignNodeZIndices(nodes);
+      const z = selectionZOrder(nodes, base);
+      const top = Math.max(...base.values());
+      for (const id of ['nested', 'child', 'cover']) {
+        expect(z.get(id)).toBeGreaterThan(top);
+      }
+      expect(z.get('child')).toBeGreaterThan(z.get('nested')!);
+      for (const id of ['frame', 'sibling', 'later-frame', 'later-child']) {
+        expect(z.get(id)).toBe(base.get(id));
+      }
+    });
+
+    it('raises only what is dragged, not the rest of the selection', () => {
+      const nodes = forest().map((n) => ({
+        ...n,
+        selected: n.id === 'cover' || n.id === 'sibling',
+        dragging: n.id === 'sibling',
+      }));
+      const base = assignNodeZIndices(nodes);
+      const z = selectionZOrder(nodes, base);
+      expect(z.get('sibling')).toBeGreaterThan(Math.max(...base.values()));
+      expect(z.get('cover')).toBe(base.get('cover'));
+    });
+
+    it('restores forest order when the drag ends', () => {
+      const nodes = forest();
+      const base = assignNodeZIndices(nodes);
+      expect(selectionZOrder(drag(nodes, 'sibling', 'cover'), base)).not.toBe(
+        base,
+      );
+      expect(selectionZOrder(select(nodes, 'sibling', 'cover'), base)).toBe(
+        base,
+      );
+    });
+
+    it('keeps forest order while Sketch or Lasso is armed', () => {
+      const nodes = drag(forest(), 'sibling', 'cover');
+      const base = assignNodeZIndices(nodes);
+      expect(selectionZOrder(nodes, base, { elevateSelectedNode: false })).toBe(
+        base,
+      );
+    });
+  });
+
   it('raises a sole top-level node above all other subtrees', () => {
     const nodes = select(forest(), 'cover');
     const base = assignNodeZIndices(nodes);

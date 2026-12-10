@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { act, type ReactNode } from 'react';
+import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -137,12 +137,14 @@ describe('VideoNode', () => {
       mocks.presentation.mode = 'minimal';
       render({ coverUrl: undefined });
       expect(container.querySelector('button')).toBeNull();
+      // Far zoom withdraws the action and puts no other mark in its place.
+      expect(container.querySelector('svg')).toBeNull();
+      expect(container.querySelector('[data-video-player]')).not.toBeNull();
+      render({ src: '', coverUrl: undefined });
       expect(
         container.querySelector('[data-video-player] svg.lucide-film'),
       ).not.toBeNull();
       expect(container.querySelector('svg')?.getAttribute('width')).toBe('48');
-      expect(container.querySelector('svg.lucide-video')).toBeNull();
-      render({ src: '', coverUrl: undefined });
       expect(container.textContent).toContain('node.noVideoSource');
     },
   );
@@ -203,6 +205,7 @@ describe('VideoNode', () => {
       play();
       const video = requireVideo();
       const pause = vi.spyOn(video, 'pause');
+      const load = vi.spyOn(video, 'load');
       if (reason === 'deselect' || reason === 'multi-select')
         mocks.presentation.isSoleSelected = false;
       if (reason === 'offscreen') mocks.presentation.isVisible = false;
@@ -211,6 +214,9 @@ describe('VideoNode', () => {
       if (reason === 'frame') mocks.frameSuppressed = true;
       render(reason === 'missing' ? { artifactMissing: true } : {});
       expect(pause).toHaveBeenCalledOnce();
+      // The removed element must end its download, not hold it until collected.
+      expect(video.hasAttribute('src')).toBe(false);
+      expect(load).toHaveBeenCalledOnce();
       expect(container.querySelector('video')).toBeNull();
       mocks.presentation.isSoleSelected = true;
       mocks.presentation.isVisible = true;
@@ -221,6 +227,33 @@ describe('VideoNode', () => {
       expect(container.querySelector('video')).toBeNull();
     },
   );
+  it('keeps its source when StrictMode replays the player effects', () => {
+    mocks.presentation.isSoleSelected = true;
+    const props = {
+      id: 'video',
+      type: 'video',
+      data,
+      selected: true,
+      draggable: true,
+      selectable: true,
+      deletable: true,
+      dragging: false,
+      zIndex: 0,
+      isConnectable: true,
+      positionAbsoluteX: 0,
+      positionAbsoluteY: 0,
+    } satisfies NodeProps<VideoNodeType>;
+    act(() =>
+      root.render(
+        <StrictMode>
+          <VideoNode {...props} />
+        </StrictMode>,
+      ),
+    );
+    play();
+    expect(requireVideo().getAttribute('src')).toContain('movie.webm');
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
   it('rejects stale covers and pauses the old source during replacement', () => {
     mocks.presentation.isSoleSelected = true;
     render();
@@ -275,6 +308,25 @@ describe('VideoNode', () => {
     play();
     expect(mocks.selectNodes).toHaveBeenCalledWith(['video']);
     expect(requireVideo().play).toHaveBeenCalledOnce();
+  });
+  it('names the poster and drops the name once the player is active', () => {
+    render();
+    expect(container.querySelector('[data-video-name]')?.textContent).toBe(
+      'Movie',
+    );
+    play();
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(container);
+    render({ label: ' ' });
+    expect(container.querySelector('[data-video-name]')).toBeNull();
+    // The poster stays up while its preview is open; so does its name.
+    mocks.previewOpen = true;
+    render();
+    expect(container.querySelector('[data-video-play-overlay]')).toBeNull();
+    expect(container.querySelector('[data-video-name]')?.textContent).toBe(
+      'Movie',
+    );
   });
   it('keeps poster input bubbling while isolating button input', () => {
     const bubbled = vi.fn();

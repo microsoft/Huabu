@@ -61,3 +61,51 @@ it('requires the original message identity for Chat quotations', () => {
     }).success,
   ).toBe(true);
 });
+
+it('validates file-reference PDF page evidence with or without a backing nodeId and rejects invalid or mixed payloads', () => {
+  const basePdfFileSource = {
+    kind: 'file-reference' as const,
+    canvasId: 'space',
+    agentletId: 'dev-linux',
+    path: '/papers/spec.pdf',
+    contentVersion: 'a'.repeat(64),
+    pages: [1, 3],
+  };
+
+  expect(
+    quotedCommentSchema.safeParse({
+      ...quote,
+      source: basePdfFileSource,
+    }).success,
+  ).toBe(true);
+
+  expect(
+    quotedCommentSchema.safeParse({
+      ...quote,
+      source: { ...basePdfFileSource, nodeId: 'node-file-pdf' },
+    }).success,
+  ).toBe(true);
+
+  for (const pages of [[], [0], [-1], [1.5]]) {
+    expect(
+      quotedCommentSchema.safeParse({
+        ...quote,
+        source: { ...basePdfFileSource, pages },
+      }).success,
+    ).toBe(false);
+  }
+
+  expect(
+    quotedCommentSchema.safeParse({
+      ...quote,
+      source: {
+        ...basePdfFileSource,
+        offsetUnit: 'utf-16',
+        from: 0,
+        to: 5,
+        loadedLength: 10,
+        complete: true,
+      },
+    }).success,
+  ).toBe(false);
+});

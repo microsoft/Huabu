@@ -3,18 +3,34 @@
 
 import { questionConversationTitle } from '@huabu/shared/conversation-title';
 
-import { dedupeName, toSafeFilename } from '../../utils/naming.js';
+import {
+  dedupeDisplayLabel,
+  normalizeForCompare,
+  toSafeFilename,
+} from '../../utils/naming.js';
 import {
   applyDeltasOnServerAlreadyLocked,
   hydrateCanvasNodes,
-  canvasUpdateOf,
 } from '../canvas/canvas-executor.js';
-import { publishCanvasUpdate } from '../canvas/canvas-sync.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { space } from '../storage/index.js';
 
 import type { ConversationTitle } from '@huabu/shared';
 import type { CanvasNode } from '@huabu/shared/canvas-engine';
+
+export class ConversationTitleConflictError extends Error {
+  readonly code = 'label_conflict' as const;
+
+  constructor(
+    readonly title: string,
+    readonly conflictingLabel: string,
+  ) {
+    super(
+      `Another node in this Space already uses a colliding label ("${conflictingLabel}"). Choose a distinct title.`,
+    );
+    this.name = 'ConversationTitleConflictError';
+  }
+}
 
 export interface QuestionTitleSnapshot {
   nodeId: string;
@@ -79,15 +95,37 @@ export const conversationTitleNodeStore = {
       const current = questionTitleSnapshot(node);
       const next = decide(current);
       if (!next?.title || !next.source) return false;
-      if (next.source !== 'user') {
-        const records = await space(canvasId).nodes.list();
-        const taken = [...records]
-          .filter(([id]) => id !== node.id)
-          .map(([, snapshot]) => toSafeFilename(snapshot.record.label));
-        const safeTitle = toSafeFilename(next.title);
-        const allocated = dedupeName(safeTitle, taken);
-        // Allocate by filename, but preserve the original display title.
-        next.title = `${next.title}${allocated.slice(safeTitle.length)}`;
+      const records = await space(canvasId).nodes.list();
+      const otherNodes = [...records].filter(([id]) => id !== node.id);
+      if (next.source === 'user' || next.source === 'agent') {
+        const desiredKey = normalizeForCompare(
+          toSafeFilename(next.title, node.id),
+        );
+        const conflict = otherNodes.find(([id, snapshot]) => {
+          const label =
+            typeof snapshot.record.label === 'string' &&
+            snapshot.record.label.trim().length > 0
+              ? snapshot.record.label
+              : null;
+          return normalizeForCompare(toSafeFilename(label, id)) === desiredKey;
+        });
+        if (conflict) {
+          const [conflictId, conflictSnapshot] = conflict;
+          throw new ConversationTitleConflictError(
+            next.title,
+            conflictSnapshot.record.label?.trim() || conflictId,
+          );
+        }
+      } else {
+        const taken = otherNodes.map(([id, snapshot]) => {
+          const label =
+            typeof snapshot.record.label === 'string' &&
+            snapshot.record.label.trim().length > 0
+              ? snapshot.record.label
+              : null;
+          return toSafeFilename(label, id);
+        });
+        next.title = dedupeDisplayLabel(next.title, node.id, taken);
       }
       const labelSource = next.source === 'user' ? 'user' : 'auto';
       if (
@@ -96,7 +134,7 @@ export const conversationTitleNodeStore = {
         node.data.conversationTitleSource === next.source
       )
         return true;
-      const output = await applyDeltasOnServerAlreadyLocked({
+      await applyDeltasOnServerAlreadyLocked({
         canvasId,
         deltas: [
           {
@@ -116,11 +154,6 @@ export const conversationTitleNodeStore = {
         originator: { source: 'system' },
         agentNodeProjection: true,
       });
-      if (output.toVersion > output.fromVersion)
-        publishCanvasUpdate(
-          canvasId,
-          canvasUpdateOf(output, { agentNodeProjection: true }),
-        );
       return true;
     };
     return alreadyLocked ? write() : withCanvasMutex(canvasId, write);

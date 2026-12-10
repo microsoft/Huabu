@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   realize: vi.fn(),
   ensureSession: vi.fn(),
   control: vi.fn(),
+  get: vi.fn(),
   create: vi.fn(),
   rememberModel: vi.fn(),
   preferences: {} as { model?: string; thoughtLevel?: string },
@@ -53,15 +54,20 @@ vi.mock('../../workspace/paths.js', () => ({
   canvasAcpNamespace: (canvasId: string) => ({ name: canvasId }),
 }));
 
+vi.mock('../agent-thread.service.js', () => ({
+  agentThreadService: { permissionAnswered: vi.fn(async () => {}) },
+}));
 vi.mock('../agenetes/index.js', () => ({
   agenetes: {
     record: () => mocks.record,
-    get: vi.fn(),
+    get: (...args: unknown[]) => mocks.get(...args),
     create: mocks.create,
   },
 }));
 
+import { acquireAgentTurn } from '../turn-lease.js';
 import acpThreadsRoutes from './threads.route.js';
+import { registerTurnHostEvents } from './turn-host-events.js';
 
 let app: FastifyInstance | undefined;
 
@@ -74,6 +80,7 @@ afterEach(async () => {
   mocks.realize.mockReset();
   mocks.ensureSession.mockReset();
   mocks.control.mockReset();
+  mocks.get.mockReset();
   mocks.create.mockReset();
   mocks.rememberModel.mockReset();
   mocks.preferences = {};
@@ -85,6 +92,153 @@ async function createApp(): Promise<FastifyInstance> {
   await app.register(acpThreadsRoutes, { prefix: '/api/acp' });
   return app;
 }
+
+function deferred() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
+}
+
+describe('ACP session control admission', () => {
+  const threadId = 'thread-1';
+  const canvasId = 'canvas-1';
+  const namespace = { name: canvasId };
+  const binding = { kind: 'external', profileId: 'profile-1', alias: 'Agent' };
+  const realized = {
+    binding,
+    spec: { spec: {} },
+    handle: { control: mocks.control },
+  };
+  const session = { profileId: binding.profileId, configOptions: [] };
+  const acquireMove = () =>
+    acquireAgentTurn(threadId, namespace, { excludeControls: true });
+
+  it.each([
+    ['mode', { modeId: 'plan' }],
+    ['model', { modelId: 'model-1' }],
+    ['config-option', { configOptionId: 'effort', value: 'high' }],
+  ])(
+    'excludes a Space move throughout the %s control',
+    async (operation, settings) => {
+      const resolvingOwner = deferred();
+      const allowOwnerResolution = deferred();
+      const preparing = deferred();
+      const allowPreparation = deferred();
+      const controlling = deferred();
+      const allowControl = deferred();
+      const spaceMoveAdmitted = () => {
+        const release = acquireMove();
+        release?.();
+        return release !== null;
+      };
+      mocks.realize.mockImplementation(async () => {
+        resolvingOwner.resolve();
+        await allowOwnerResolution.promise;
+        return realized;
+      });
+      mocks.ensureSession.mockImplementation(async () => {
+        preparing.resolve();
+        await allowPreparation.promise;
+        return session;
+      });
+      mocks.control.mockImplementation(async () => {
+        controlling.resolve();
+        await allowControl.promise;
+        return { ok: true };
+      });
+      const server = await createApp();
+      const pending = server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/${operation}`,
+        payload: { ...settings, binding, canvasId },
+      });
+      const response = pending.then((result) => result);
+
+      let moveDuringRealization = false;
+      let moveDuringPreparation = false;
+      let moveDuringControl = false;
+      let turnDuringControl = false;
+      try {
+        await resolvingOwner.promise;
+        moveDuringRealization = spaceMoveAdmitted();
+        allowOwnerResolution.resolve();
+        await preparing.promise;
+        moveDuringPreparation = spaceMoveAdmitted();
+        allowPreparation.resolve();
+        await controlling.promise;
+        moveDuringControl = spaceMoveAdmitted();
+        const releaseTurn = acquireAgentTurn(threadId, namespace);
+        turnDuringControl = releaseTurn !== null;
+        releaseTurn?.();
+      } finally {
+        allowOwnerResolution.resolve();
+        allowPreparation.resolve();
+        allowControl.resolve();
+        await response;
+      }
+
+      expect((await response).statusCode).toBe(200);
+      expect({
+        moveDuringRealization,
+        moveDuringPreparation,
+        moveDuringControl,
+      }).toEqual({
+        moveDuringRealization: false,
+        moveDuringPreparation: false,
+        moveDuringControl: false,
+      });
+      expect(turnDuringControl).toBe(true);
+      expect(spaceMoveAdmitted()).toBe(true);
+    },
+  );
+
+  it('declines a control before realization while a Space move owns admission', async () => {
+    mocks.realize.mockResolvedValue(realized);
+    mocks.ensureSession.mockResolvedValue(session);
+    mocks.control.mockResolvedValue({ ok: true });
+    const server = await createApp();
+    const release = acquireMove();
+    expect(release).not.toBeNull();
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/mode`,
+        payload: { modeId: 'plan', binding, canvasId },
+      });
+      expect(response.statusCode).toBe(409);
+      expect(response.json()).toMatchObject({ code: 'agent_draft_busy' });
+      expect(mocks.realize).not.toHaveBeenCalled();
+    } finally {
+      release?.();
+    }
+  });
+
+  it.each([
+    ['ensureSession', 503],
+    ['control', 500],
+  ] as const)(
+    'releases Move admission after %s rejects',
+    async (stage, status) => {
+      mocks.realize.mockResolvedValue(realized);
+      mocks.ensureSession.mockResolvedValue(session);
+      mocks.control.mockResolvedValue({ ok: true });
+      mocks[stage].mockRejectedValueOnce(new Error('Test control failure'));
+      const server = await createApp();
+      const response = await server.inject({
+        method: 'POST',
+        url: `/api/acp/threads/${threadId}/mode`,
+        payload: { modeId: 'plan', binding, canvasId },
+      });
+      const release = acquireMove();
+      release?.();
+
+      expect(response.statusCode).toBe(status);
+      expect(release).not.toBeNull();
+    },
+  );
+});
 
 describe('ACP cached capability route', () => {
   it.each([
@@ -456,4 +610,156 @@ describe('ACP cached capability route', () => {
       3,
     );
   });
+});
+
+describe('ACP steer route', () => {
+  async function steer(payload: unknown = { text: 'Change course' }) {
+    const server = await createApp();
+    return server.inject({
+      method: 'POST',
+      url: '/api/acp/threads/thread-1/steer?canvasId=canvas-1',
+      payload: payload as object,
+    });
+  }
+
+  it('records the message in the running turn once the agent takes it in place', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: true });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    turn.stop();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ outcome: 'injected' });
+    expect(mocks.control).toHaveBeenCalledWith({
+      type: 'steer',
+      data: { blocks: [{ type: 'text', text: 'Change course' }] },
+    });
+    expect(events).toEqual([
+      { type: 'user_steer', data: { content: 'Change course' } },
+    ]);
+  });
+
+  it.each([
+    ['unsupported', 'unsupported'],
+    ['not_running', 'not_running'],
+    ['session_suspended', 'not_running'],
+    ['not_found', 'not_running'],
+  ])('reports %s without recording anything', async (code, outcome) => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: false, code, error: 'no' });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    turn.stop();
+    expect(response.json()).toEqual({ outcome });
+    expect(events).toEqual([]);
+  });
+
+  it('does not call a failure without a code "no turn": the agent may have taken the message', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    mocks.control.mockResolvedValue({ ok: false, error: 'connection lost' });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      events as never,
+    );
+    const response = await steer();
+    turn.stop();
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({ code: 'steer_unconfirmed' });
+    expect(events).toEqual([]);
+  });
+
+  it('sends nothing when no turn is running to join', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    const response = await steer();
+    expect(response.json()).toEqual({ outcome: 'not_running' });
+    expect(mocks.control).not.toHaveBeenCalled();
+  });
+
+  it('lets the turn wait for a steer being acknowledged, and records it before the turn closes', async () => {
+    let acknowledge!: (ack: { ok: true }) => void;
+    mocks.get.mockReturnValue({
+      control: mocks.control.mockReturnValue(
+        new Promise((resolve) => {
+          acknowledge = resolve;
+        }),
+      ),
+    });
+    const events: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      events as never,
+    );
+    const responding = steer();
+    await vi.waitFor(() => expect(mocks.control).toHaveBeenCalled());
+    // The turn is about to close while the agent has not answered yet.
+    let settled = false;
+    const closing = turn.settleSteers().then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    acknowledge({ ok: true });
+    const response = await responding;
+    await closing;
+    turn.stop();
+    expect(response.json()).toEqual({ outcome: 'injected' });
+    expect(events).toEqual([
+      { type: 'user_steer', data: { content: 'Change course' } },
+    ]);
+  });
+
+  it('refuses a steer once its turn is closing, and never records one in the next turn', async () => {
+    mocks.get.mockReturnValue({ control: mocks.control });
+    const first: unknown[] = [];
+    const turn = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      first as never,
+    );
+    await turn.settleSteers();
+    const closed = await steer();
+    expect(closed.json()).toEqual({ outcome: 'not_running' });
+    expect(mocks.control).not.toHaveBeenCalled();
+    turn.stop();
+    const next: unknown[] = [];
+    const replacement = registerTurnHostEvents(
+      { name: 'canvas-1' },
+      'thread-1',
+      next as never,
+    );
+    mocks.control.mockResolvedValue({ ok: true });
+    await steer();
+    replacement.stop();
+    expect(first).toEqual([]);
+    expect(next).toHaveLength(1);
+  });
+
+  it('treats a thread without an external session as unable to steer', async () => {
+    mocks.get.mockReturnValue(undefined);
+    const response = await steer();
+    expect(response.json()).toEqual({ outcome: 'unsupported' });
+    expect(mocks.control).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { text: '   ' }, { text: 1 }])(
+    'rejects the invalid body %j',
+    async (payload) => {
+      const response = await steer(payload);
+      expect(response.statusCode).toBe(400);
+      expect(mocks.control).not.toHaveBeenCalled();
+    },
+  );
 });

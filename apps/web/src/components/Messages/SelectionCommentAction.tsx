@@ -7,49 +7,72 @@ import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
+import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
+import { useOptionalChatSession } from '@/hooks/useChatSession';
 import {
   commentDestinationTitle,
   useCommentDestination,
 } from '@/hooks/useCommentDestination';
 import { rememberConversationAgentBinding } from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
-import { useChatStore } from '@/store/chatStore';
+import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
 import {
   conversationViewForNode,
   resolveConversationOwnerSource,
 } from '@/store/conversationOwner';
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
-import { openSpaceConversation } from '@/store/previewWorkspace/actions';
-import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
+import {
+  resolveChatSessionForThread,
+  revealQuotedCommentDraft,
+  sendQuotedCommentDirect,
+} from './quotedCommentNotification';
 
+import type { QuotedCommentDestinationTarget } from './quotedCommentNotification';
 import type { InkAgentConversationOption } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import type { AgentChoice } from '@/components/Panels/ChatPanel/agentMenu';
-import type { QuotedComment } from '@huabu/shared';
+import type { ChatSession } from '@/hooks/useChatSession';
+import type { AgentMode, QuotedComment } from '@huabu/shared';
 
 import '@/components/Panels/Canvas/FloatingToolbars/NodeToolbar.css';
+
+/** Bounds of the live text selection, or undefined when nothing is selected. */
+function liveSelectionRect(): DOMRect | undefined {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return undefined;
+  const rect = selection.getRangeAt(0).getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0 ? rect : undefined;
+}
 
 export function SelectionCommentAction({
   canvasId,
   threadId,
   capture,
+  selectionRect,
   onDismiss,
   onEditingChange,
 }: {
   canvasId: string;
   threadId?: string;
   capture: () => Omit<QuotedComment, 'comment'> | null;
+  /** Bounds of the selected passage; defaults to the live DOM selection. */
+  selectionRect?: DOMRect;
   onDismiss: () => void;
   onEditingChange: (editing: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const chatSession = useOptionalChatSession();
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
+    /** The selected passage, so it stays marked while the form is open. */
+    range?: Range;
+    rect?: DOMRect;
   } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
@@ -64,6 +87,8 @@ export function SelectionCommentAction({
         contextBefore: snapshot.quote.contextBefore,
         contextAfter: snapshot.quote.contextAfter,
         position: snapshot.position,
+        domRange: snapshot.range,
+        selectionRect: snapshot.rect,
       },
       onDismiss: dismiss,
     };
@@ -85,12 +110,38 @@ export function SelectionCommentAction({
           dismiss();
           usePanelStore.getState().requestFocusChatInput(threadId);
         }}
+        onSend={(comment) => {
+          if (!comment.trim() || staged.current) return;
+          if (useCanvasStore.getState().pendingForkThreadIds[threadId]) {
+            toast(t('messages.commentDestinationUnavailable'), {
+              tone: 'warning',
+            });
+            return;
+          }
+          const session =
+            chatSession && chatSession.threadId === threadId
+              ? chatSession
+              : resolveChatSessionForThread(canvasId, threadId);
+          const mode = selectThreadLastAction(
+            useChatStore.getState(),
+            threadId,
+          );
+          staged.current = true;
+          dismiss();
+          void sendQuotedCommentDirect({
+            session,
+            mode,
+            quotedComment: { ...snapshot.quote, comment },
+          });
+        }}
       />
     ) : (
       <DocumentCommentEditor
         canvasId={canvasId}
         quote={snapshot.quote}
         position={snapshot.position}
+        range={snapshot.range}
+        selectionRect={snapshot.rect}
         onDismiss={dismiss}
       />
     );
@@ -108,9 +159,23 @@ export function SelectionCommentAction({
           toast(t('messages.commentSelectionUnavailable'), { tone: 'warning' });
           return;
         }
-        const rect = event.currentTarget.getBoundingClientRect();
+        const passage = selectionRect ?? liveSelectionRect();
+        const rect = passage ?? event.currentTarget.getBoundingClientRect();
         staged.current = false;
-        setSnapshot({ quote, position: { x: rect.left, y: rect.bottom } });
+        // Taken now: focus moving into the form clears the page's selection.
+        const selection = event.currentTarget.ownerDocument.getSelection();
+        const range =
+          selection && selection.rangeCount === 1 && !selection.isCollapsed
+            ? selection.getRangeAt(0).cloneRange()
+            : undefined;
+        setSnapshot({
+          quote,
+          position: { x: rect.left, y: rect.bottom },
+          // The toolbar is hidden while the form is open; the form takes the
+          // place it had, anchored by the same rule.
+          rect: releaseAnchor(passage),
+          range,
+        });
         onEditingChange(true);
       }}
     >
@@ -119,15 +184,26 @@ export function SelectionCommentAction({
   );
 }
 
-function DocumentCommentEditor({
+/**
+ * The quotation/comment form with its destination picker, for a passage
+ * captured outside a conversation. Confirming stages the comment in the
+ * chosen conversation's draft (or sends it at once) and reveals that
+ * conversation.
+ */
+export function DocumentCommentEditor({
   canvasId,
   quote,
   position,
+  selectionRect,
   onDismiss,
+  range,
 }: {
   canvasId: string;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
+  /** The selected passage, kept marked while the form is open. */
+  range?: Range;
+  selectionRect?: DOMRect;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
@@ -181,8 +257,8 @@ function DocumentCommentEditor({
     toast(t('messages.commentDestinationUnavailable'), { tone: 'warning' });
   }
 
-  function stage(comment: string) {
-    if (!comment.trim() || staged.current) return;
+  /** The destination this form would submit to, or null after rejecting it. */
+  function checkDestination() {
     const destination = target.destination;
     const agentChoice = newChoice;
     const canvas = useCanvasStore.getState();
@@ -201,41 +277,118 @@ function DocumentCommentEditor({
               !profiles.profiles.some((profile) => profile.id === profileId)))))
     ) {
       rejectDestination();
-      return;
+      return null;
     }
-    let threadId = destination?.threadId;
     const view = target.resolve();
     if (destination && !view) {
       rejectDestination();
-      return;
+      return null;
     }
-    if (!threadId) {
-      if (!agentChoice) {
-        rejectDestination();
-        return;
-      }
-      threadId = createConversation({ canvasId, ...agentChoice });
-      rememberConversationAgentBinding(agentChoice.binding);
-    }
-    useChatStore.getState().addQuotedComment(threadId, { ...quote, comment });
-    target.rememberStaged(threadId);
-    staged.current = true;
-    onDismiss();
-    if (view) {
-      openSpaceConversation(canvasId, view.conversationOwner.nodeId, threadId, {
-        openToSide: true,
-      });
-    } else {
-      usePanelStore.getState().requestOpenRightPanel();
-      usePreviewWorkspaceStore
-        .getState()
-        .openPreviewTarget(
-          { kind: 'chat', canvasId, threadId },
-          { openToSide: true },
-        );
-    }
-    usePanelStore.getState().requestFocusChatInput(threadId);
+    return { agentChoice, view };
   }
+
+  function resolveSubmissionDestination(): {
+    session: ChatSession;
+    mode: AgentMode;
+    destinationTarget: QuotedCommentDestinationTarget;
+  } | null {
+    const checked = checkDestination();
+    if (!checked) return null;
+    const { agentChoice, view } = checked;
+    if (view) {
+      const { threadId } = view.conversationOwner;
+      const candidate = target.candidates.find(
+        (item) =>
+          item.nodeId === view.conversationOwner.nodeId &&
+          item.threadId === threadId,
+      );
+      const title = candidate
+        ? commentDestinationTitle(
+            candidate,
+            target.candidates,
+            t('messages.commentUntitledDestination'),
+          )
+        : t('messages.commentUntitledDestination');
+      return {
+        session: {
+          threadId,
+          canvasId,
+          ownerCanvasId: view.conversationOwner.canvasId,
+          conversationView: view,
+        },
+        mode: selectThreadLastAction(useChatStore.getState(), threadId),
+        destinationTarget: { kind: 'agent', view, title },
+      };
+    }
+    if (!agentChoice) {
+      rejectDestination();
+      return null;
+    }
+    const { binding, mode } = agentChoice;
+    const threadId = createConversation({ canvasId, ...agentChoice });
+    rememberConversationAgentBinding(binding);
+    const title =
+      binding.kind === 'external'
+        ? (profiles.profiles.find((profile) => profile.id === binding.profileId)
+            ?.alias ??
+          binding.alias ??
+          t('messages.commentUntitledDestination'))
+        : t(mode === 'operate' ? 'chat.modeAgent' : 'chat.modeChat');
+    return {
+      session: {
+        threadId,
+        canvasId,
+        ownerCanvasId: canvasId,
+        conversationView: null,
+      },
+      mode,
+      destinationTarget: { kind: 'chat', canvasId, threadId, title },
+    };
+  }
+
+  function commitStage(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
+    const resolved = resolveSubmissionDestination();
+    if (!resolved) return false;
+    const { session, destinationTarget } = resolved;
+    useChatStore
+      .getState()
+      .addQuotedComment(session.threadId, { ...staging, comment });
+    target.rememberStaged(session.threadId);
+    adoptStagedConversation(session.threadId);
+    onDismiss();
+    revealQuotedCommentDraft(destinationTarget);
+    return true;
+  }
+
+  function commitSend(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
+    const resolved = resolveSubmissionDestination();
+    if (!resolved) return false;
+    const { session, mode, destinationTarget } = resolved;
+    target.rememberStaged(session.threadId);
+    onDismiss();
+    void sendQuotedCommentDirect({
+      session,
+      mode,
+      quotedComment: { ...staging, comment },
+      destination: destinationTarget,
+    });
+    return true;
+  }
+
+  const stage = (comment: string) => {
+    if (!comment.trim() || staged.current) return;
+    staged.current = commitStage(comment, quote);
+  };
+  const send = (comment: string) => {
+    if (!comment.trim() || staged.current) return;
+    staged.current = commitSend(comment, quote);
+  };
 
   return (
     <FragmentCommentPopover
@@ -244,9 +397,12 @@ function DocumentCommentEditor({
         contextBefore: quote.contextBefore,
         contextAfter: quote.contextAfter,
         position,
+        domRange: range,
+        selectionRect,
       }}
       onDismiss={onDismiss}
       onAdd={stage}
+      onSend={send}
       addDisabled={
         target.loading || unavailable || (!target.destination && !newChoice)
       }
@@ -268,6 +424,16 @@ function DocumentCommentEditor({
         loading={target.loading}
         builtInModes={['operate', 'ask']}
         menuLabel={t('messages.commentDestination')}
+        // The picker sits under the comment field, so its tooltip goes below
+        // rather than over what is being typed.
+        tooltipPlacement="bottom"
+        // The menu is as wide as the panel and starts at its left edge, just
+        // below it: the trigger sits 5px inside the panel's left edge (4px
+        // plus the border) and 12px above its bottom edge, and the menu keeps
+        // 8px from the panel.
+        menuAlign="bottom-left"
+        menuOffset={{ x: -22, y: 30 }}
+        menuClassName="w-80 max-w-[calc(100vw-24px)]"
         unavailableReason={
           issue || unavailable || error
             ? {

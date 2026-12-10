@@ -173,7 +173,7 @@ for (const theme of ['light', 'dark'] as const) {
       }, theme);
       const node = page.locator('.react-flow__node-video');
       const shell = node.locator('.semantic-lod-node');
-      const poster = shell.locator('img');
+      const poster = shell.locator('[data-video-player] img');
       await expect(poster).toBeVisible();
       await expect
         .poll(() => poster.evaluate((el) => el.naturalWidth))

@@ -19,9 +19,11 @@ import {
   DropdownMenu,
   DropdownMenuLink,
 } from '@/components/Common/DropdownMenu';
+import { usePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { spaceAncestorIds } from '@/utils/spaceHierarchy';
+import { buildSpacePath, parseSpaceRoute } from '@/utils/spaceRoute';
 
 export function SpaceNavigation({
   children,
@@ -31,12 +33,22 @@ export function SpaceNavigation({
   widthBoundary?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
+  const location = useLocation();
+  const preferredSpacePath = usePreferredSpacePath();
   const canvasId = useCanvasStore((state) => state.canvasId);
   const canvasTitle = useCanvasStore((state) => state.canvasTitle);
+  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const titles = useWorkspaceStore((state) => state.spaceTitles);
   const summaries = useWorkspaceStore((state) => state.spaceSummaries);
   const error = useWorkspaceStore((state) => state.spaceTitlesError);
   const refresh = useWorkspaceStore((state) => state.refreshSpaceTitles);
+  const activeSpaceView = parseSpaceRoute(location.pathname)?.view;
+  const spacePathFor = (id: string) =>
+    worldId && id === worldId
+      ? buildSpacePath(id, 'canvas')
+      : activeSpaceView === 'studio'
+        ? buildSpacePath(id, 'studio')
+        : preferredSpacePath(id);
   const [ancestorsOpen, setAncestorsOpen] = useState(false);
   const [hiddenCount, setHiddenCount] = useState(0);
   const navRef = useRef<HTMLElement>(null);
@@ -115,7 +127,7 @@ export function SpaceNavigation({
         {visible.map((id, index) => (
           <Fragment key={id}>
             <Link
-              to={`/canvas/${id}`}
+              to={spacePathFor(id)}
               title={label(id)}
               className="text-fg-muted hover:text-fg-default max-w-32 min-w-0 truncate rounded px-1 py-0.5"
             >
@@ -146,7 +158,7 @@ export function SpaceNavigation({
                   {hidden.map((id) => (
                     <DropdownMenuLink
                       key={id}
-                      to={`/canvas/${id}`}
+                      to={spacePathFor(id)}
                       onClick={() => setAncestorsOpen(false)}
                     >
                       {label(id)}

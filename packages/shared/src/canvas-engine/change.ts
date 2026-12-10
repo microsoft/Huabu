@@ -18,6 +18,7 @@
  * web (renderer / reverter).
  */
 
+import { withoutAgentSources } from './agentSources.js';
 import {
   invertDelta,
   isWholeNode,
@@ -131,6 +132,7 @@ function changedKeys(
 const PRIMARY_CONTENT_KEYS = [
   'content',
   'src',
+  'dataSchema',
   'properties',
   'propertyDisplayKeys',
 ];
@@ -142,13 +144,34 @@ const PRIMARY_CONTENT_KEYS = [
  * a revision, like colour or position; title, summary and keywords are
  * derived or renamed separately.
  */
-export const CONTENT_REVISION_KEYS = ['content', 'src'] as const;
+export const CONTENT_REVISION_KEYS = ['content', 'src', 'dataSchema'] as const;
 
 /** Body keys present on a node's `data`, for CREATE fingerprinting. */
 function primaryKeysOf(data: Record<string, unknown>): string[] {
   return PRIMARY_CONTENT_KEYS.filter(
-    (k) => k in data || !['content', 'src'].includes(k),
+    (k) => k in data || !['content', 'src', 'dataSchema'].includes(k),
   );
+}
+
+function canonicalizeNestedObject(value: unknown): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(canonicalizeNestedObject);
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => [k, canonicalizeNestedObject(v)]),
+  );
+}
+
+/**
+ * A node row without its Agent sources. Which conversations touched a node
+ * is a fact about the write, not part of what it changed: a revert must not
+ * take it back, and a later Agent's write must not make this one stale.
+ */
+function reviewedFields(node: NodeFields): NodeFields {
+  if (!node.data) return node;
+  const data = withoutAgentSources(node.data);
+  return data === node.data ? node : { ...node, data };
 }
 
 /** djb2 hash over a canonical (sorted-key) projection of `data`. */
@@ -167,7 +190,9 @@ function hashDataFields(
                 a < b ? -1 : a > b ? 1 : 0,
               ),
             )
-          : value;
+          : k === 'dataSchema'
+            ? canonicalizeNestedObject(value)
+            : value;
     }
   }
   const json = JSON.stringify(picked);
@@ -230,14 +255,24 @@ export function nodeRevisionOf(fields: {
   type?: string;
   content?: string;
   src?: string;
+  dataSchema?: unknown;
 }): string {
   const data: Record<string, unknown> = {};
   const hasBody =
     fields.type === undefined ||
-    ['note', 'text', 'web', 'pdf', 'office', 'question'].includes(fields.type);
+    ['note', 'text', 'data', 'web', 'pdf', 'office', 'question'].includes(
+      fields.type,
+    );
   if (hasBody && typeof fields.content === 'string')
     data.content = fields.content;
   if (typeof fields.src === 'string') data.src = fields.src;
+  if (
+    (fields.type === undefined || fields.type === 'data') &&
+    fields.dataSchema !== undefined &&
+    fields.dataSchema !== null
+  ) {
+    data.dataSchema = fields.dataSchema;
+  }
   return hashDataFields(data, CONTENT_REVISION_KEYS);
 }
 
@@ -413,7 +448,10 @@ export function extractCanvasChanges(
         // The revert row holds only those fields, so reverting puts back
         // what this edit changed and leaves later edits of other fields
         // alone. A whole-node row (old format) is reduced first.
-        const changes = nodeFieldChanges(d.prev, d.next);
+        const changes = nodeFieldChanges(
+          reviewedFields(d.prev),
+          reviewedFields(d.next),
+        );
         if (!changes) break;
         const keys = changedKeys(
           nodeData(changes.prev),

@@ -14,6 +14,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
+
 import {
   buildAgentNodePreview,
   extractAgentNodePreview,
@@ -104,5 +106,33 @@ describe('buildAgentNodePreview: summary and preview are independent fields', ()
     });
     expect(node.summary).toBeUndefined();
     expect(node.preview).toBe('Body only');
+  });
+
+  it('includes Data Node dataSchema in rev without exposing dataSchema on the preview wire', () => {
+    const schema = {
+      type: 'object' as const,
+      properties: { enabled: { type: 'boolean' as const } },
+      additionalProperties: false as const,
+    };
+    const withoutSchema = buildAgentNodePreview({
+      id: 'd1',
+      type: 'data',
+      content: '{"enabled":true}',
+    });
+    const withSchema = buildAgentNodePreview({
+      id: 'd1',
+      type: 'data',
+      content: '{"enabled":true}',
+      dataSchema: schema,
+    });
+    expect(withSchema.rev).toBe(
+      nodeRevisionOf({
+        type: 'data',
+        content: '{"enabled":true}',
+        dataSchema: schema,
+      }),
+    );
+    expect(withSchema.rev).not.toBe(withoutSchema.rev);
+    expect('dataSchema' in withSchema).toBe(false);
   });
 });

@@ -212,7 +212,7 @@ export function useTakeoverMarkDrag(
         return;
       const store = useCanvasStore.getState();
       const node = store.nodes.find((n) => n.id === nodeId);
-      if (!node || node.data.locked || node.draggable === false) return;
+      if (!node || node.draggable === false) return;
       if (
         optionsRef.current.soleSelectionOnly &&
         (!node.selected || store.nodes.filter((n) => n.selected).length !== 1)
@@ -223,9 +223,7 @@ export function useTakeoverMarkDrag(
       const selected = getFrameDragRoots(
         store.nodes,
         node.selected
-          ? store.nodes.filter(
-              (n) => n.selected && !n.data.locked && n.draggable !== false,
-            )
+          ? store.nodes.filter((n) => n.selected && n.draggable !== false)
           : [node],
       );
       const s = stateRef.current;

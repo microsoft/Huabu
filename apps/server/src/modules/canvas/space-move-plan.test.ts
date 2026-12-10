@@ -413,4 +413,45 @@ describe('buildSpaceMovePlan', () => {
       { type: 'DELETE_NODES', nodeIds: [moved.id] },
     ]);
   });
+
+  it('rejects orphaned PDF companion Notes unless includeLinkedPdfOwners is set', () => {
+    const pdf = node('pdf', 'pdf', 320, 180);
+    pdf.data = { ...pdf.data, label: 'Paper', noteNodeId: 'notes' };
+    const notes = {
+      ...node('notes', 'note', 0, 0),
+      data: { label: 'Notes', content: 'Companion body' },
+    };
+
+    expect(() =>
+      buildSpaceMovePlan({
+        sourceNodes: [pdf, notes],
+        sourceEdges: [],
+        destinationNodes: [],
+        selectedNodeIds: ['notes'],
+        destinationCanvasId: 'destination',
+        createSourcePreview: true,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'pdf-owner-missing',
+        nodeId: 'notes',
+        linkedPdfOwners: [{ noteNodeId: 'notes', pdfNodeId: 'pdf' }],
+      }),
+    );
+
+    const expanded = buildSpaceMovePlan({
+      sourceNodes: [pdf, notes],
+      sourceEdges: [],
+      destinationNodes: [],
+      selectedNodeIds: ['notes'],
+      destinationCanvasId: 'destination',
+      createSourcePreview: true,
+      includeLinkedPdfOwners: true,
+    });
+    expect(expanded.rootIds).toEqual(['pdf']);
+    expect(expanded.movedIds).toEqual(new Set(['pdf', 'notes']));
+    expect(expanded.linkedPdfOwners).toEqual([
+      { noteNodeId: 'notes', pdfNodeId: 'pdf' },
+    ]);
+  });
 });

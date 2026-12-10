@@ -135,7 +135,7 @@ export function isLassoStartTarget(target: Element | null): boolean {
 // Pan collapses into the same direct-manipulation state; Sketch is an explicit
 // sticky tool listed among the creation nodes.
 export function getAvailableCanvasTools(isNotMouse: boolean): CanvasTool[] {
-  return isNotMouse ? ['lasso'] : ['select', 'pan', 'lasso'];
+  return isNotMouse ? ['lasso'] : ['select', 'pan', 'lasso', 'annotate'];
 }
 
 export function resolveCanvasToolShortcut(

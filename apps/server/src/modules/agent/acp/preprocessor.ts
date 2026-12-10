@@ -43,6 +43,7 @@ import { ACP_PROFILE } from '../conversation/prompt/profile.js';
 
 import type { ChatEnvelope } from '../conversation/envelope.js';
 import type { AgentInput } from '@agenetes/protocol';
+import type { ConversationTitle } from '@huabu/shared';
 import type { FastifyBaseLogger } from 'fastify';
 
 // ─── Constants ────────────────────────────────────────────────────────────
@@ -72,6 +73,7 @@ interface RenderExternalInput {
    * `null` when off-canvas.
    */
   canvasId?: string | null;
+  conversationTitle?: ConversationTitle;
   logger: FastifyBaseLogger;
 }
 
@@ -92,6 +94,7 @@ export async function renderExternalAgentInputs(
 
   const parts = await renderTurn(envelope, ACP_PROFILE, {
     canvasId: input.canvasId ?? null,
+    conversationTitle: input.conversationTitle,
   });
   if (parts.length === 0) return [];
 

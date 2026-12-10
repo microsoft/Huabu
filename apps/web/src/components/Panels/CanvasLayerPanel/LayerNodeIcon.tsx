@@ -3,7 +3,10 @@
 
 import { Spline } from 'lucide-react';
 
-import { getQuestionNodeStatus } from '@huabu/shared';
+import {
+  getQuestionNodeStatus,
+  questionNodeAwaitsApproval,
+} from '@huabu/shared';
 
 import { QuestionStatusDot } from './QuestionStatusDot';
 import { getNodeIcon } from '../../../config/nodeIcons';
@@ -30,7 +33,7 @@ export function LayerNodeIcon({
   }
 
   const Icon = getNodeIcon(node.type, node.data);
-  const icon = <Icon size={14} className="h-3.5! w-3.5!" />;
+  const icon = <Icon size={14} />;
   if (node.type === 'question') {
     const status = getQuestionNodeStatus(node.data);
     if (status !== 'idle') {
@@ -40,6 +43,7 @@ export function LayerNodeIcon({
           <QuestionStatusDot
             status={status}
             viewed={node.data.viewed as boolean | undefined}
+            awaitingApproval={questionNodeAwaitsApproval(node.data)}
             errorMessage={node.data.errorMessage as string | undefined}
           />
         </span>
@@ -61,6 +65,6 @@ export function CanvasSearchNodeIcon({
   const node = useCanvasStore((state) =>
     isEdge ? undefined : state.nodes.find((entry) => entry.id === nodeId),
   );
-  if (isEdge) return <Spline size={14} className="h-3.5! w-3.5!" />;
+  if (isEdge) return <Spline size={14} />;
   return <LayerNodeIcon node={node ?? { type: nodeType, data: {} }} />;
 }

@@ -5,6 +5,7 @@ import { noop, type CommandDefinition } from './types.js';
 import { createId, type CanvasCommand } from '../../index.js';
 import { isFileReference } from '../../utils/file-reference.js';
 import { projectAgentNodeEditableData } from '../agentNodeOwnership.js';
+import { measuredBoxFromHint } from '../height/freshness.js';
 import { materializeAutoHeight } from '../height/materialize.js';
 import { getHeightPolicy } from '../height/policy.js';
 import { hasValidNodeProperties } from '../nodeProperties.js';
@@ -34,6 +35,7 @@ type Cmd = Extract<CanvasCommand, { type: 'CREATE_NODES' }>;
 const DEFAULT_ACCENT_BY_TYPE: Partial<Record<string, string | null>> = {
   frame: 'white',
   note: 'white',
+  data: 'white',
   text: null,
 };
 
@@ -95,7 +97,10 @@ const createNodes: CommandDefinition<Cmd> = {
         | undefined;
       if (!label || label.trim() === '') {
         const data = (input.data ?? {}) as Record<string, unknown>;
-        const content = typeof data.content === 'string' ? data.content : '';
+        const content =
+          nodeType !== 'data' && typeof data.content === 'string'
+            ? data.content
+            : '';
 
         if (content.trim()) {
           label =
@@ -133,8 +138,14 @@ const createNodes: CommandDefinition<Cmd> = {
         : getNodeDefaultSize(nodeType);
       const suppliedData: Record<string, unknown> = {
         ...input.data,
+        ...(nodeType === 'data' &&
+        typeof (input.data as Record<string, unknown> | undefined)?.content !==
+          'string'
+          ? { content: '{}' }
+          : {}),
         ...(autoHeight && nodeType === 'note' ? { heightMode: 'auto' } : {}),
       };
+      if (suppliedData.dataSchema === null) delete suppliedData.dataSchema;
       const geometryStyle = getNodeCreationStyle(nodeType, size, {
         data: suppliedData,
         heightIsExplicit: typeof explicitSize?.height === 'number',
@@ -203,9 +214,18 @@ const createNodes: CommandDefinition<Cmd> = {
       // through a separate mechanism that still expresses auto as the
       // absence of a height, and pinning a nominal default over content
       // they measure themselves would be a regression.
-      const node: Node = isToggleableHeight
+      const sized: Node = isToggleableHeight
         ? materializeAutoHeight(rawNode)
         : rawNode;
+      // A node that arrives with the box a renderer reported for it (a
+      // moved, pasted or duplicated one) is as measured as it was.
+      const reportedBox =
+        getHeightPolicy(nodeType).kind === 'content'
+          ? measuredBoxFromHint(sized)
+          : undefined;
+      const node: Node = reportedBox
+        ? { ...sized, measured: reportedBox }
+        : sized;
 
       // ---------------------------------------------------------------
       // 3. Assign parent frame and queue its label for resolution.

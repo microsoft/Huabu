@@ -78,6 +78,12 @@ export interface ExecuteOutcome {
     deletedNodeIds: string[];
     deletedEdgeIds: string[];
   };
+  /**
+   * Nodes whose box the request set or may have changed: created, moved,
+   * resized, reparented, or given content their height follows. What the
+   * placement report is about. Absent on records written before it existed.
+   */
+  placedNodeIds?: string[];
   /** Content revision of every node the request created or whose data it changed. */
   revisions: { nodeId: string; rev: string }[];
   pendingEffects: {
@@ -135,6 +141,50 @@ function affectedOf(
   };
 }
 
+/** Top-level node fields that hold its box or the frame it sits in. */
+const BOX_FIELDS = ['position', 'style', 'parentId', 'width', 'height'];
+/** Data a node's content-driven height follows. */
+const SIZING_DATA_KEYS = ['content', 'src', 'heightMode'];
+
+function fontOf(data: Record<string, unknown> | undefined): string {
+  const style = data?.['style'] as Record<string, unknown> | undefined;
+  return JSON.stringify([
+    style?.['fontSize'],
+    style?.['fontFamily'],
+    style?.['fontWeight'],
+    style?.['fontStyle'],
+  ]);
+}
+
+/**
+ * The nodes whose box the request set or may have changed. A recolour, a
+ * rename or a property edit leaves a node where it was, so a node the
+ * request only touched that way is not one the request placed.
+ */
+function placedNodeIdsOf(deltas: readonly Delta[]): string[] {
+  const placed = new Set<string>();
+  for (const delta of deltas) {
+    if (delta.type === 'INSERT_NODE') {
+      if (!delta.node.hidden) placed.add(delta.node.id);
+    } else if (delta.type === 'REPLACE_NODE') {
+      if (delta.hidden) continue;
+      const sides = [delta.prev, delta.next] as Record<string, unknown>[];
+      const moved = sides.some((side) =>
+        BOX_FIELDS.some((field) => field in side),
+      );
+      const resized =
+        sides.some((side) => {
+          const data = side['data'] as Record<string, unknown> | undefined;
+          return data !== undefined && SIZING_DATA_KEYS.some((k) => k in data);
+        }) || fontOf(delta.prev.data) !== fontOf(delta.next.data);
+      if (moved || resized) placed.add(delta.next.id);
+    } else if (delta.type === 'DELETE_NODE') {
+      placed.delete(delta.node.id);
+    }
+  }
+  return [...placed];
+}
+
 function revisionsOf(
   mutatedNodes: readonly CanvasNode[],
 ): ExecuteOutcome['revisions'] {
@@ -173,6 +223,7 @@ export function outcomeOf(
       ...(result.edges ? { edges: result.edges } : {}),
     })),
     affected: affectedOf(output.deltas, output.results),
+    placedNodeIds: placedNodeIdsOf(output.deltas),
     revisions: revisionsOf(output.pendingEffects.mutatedNodes),
     pendingEffects: {
       mutatedNodeIds: [
@@ -233,6 +284,7 @@ function minimalOutcome(outcome: ExecuteOutcome): ExecuteOutcome {
       deletedNodeIds: [],
       deletedEdgeIds: [],
     },
+    placedNodeIds: [],
     revisions: [],
     pendingEffects: {
       mutatedNodeIds: [],

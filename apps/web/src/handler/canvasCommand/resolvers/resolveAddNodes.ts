@@ -40,7 +40,8 @@ import type {
 // ---------------------------------------------------------------------------
 // Sizing helpers
 // ---------------------------------------------------------------------------
-function computeMediaSize(
+/** Default width for the type, height from the media's aspect ratio. */
+export function computeMediaSize(
   nodeType: CanvasNodeType,
   naturalWidth: number,
   naturalHeight: number,
@@ -66,9 +67,50 @@ function computeMediaSize(
  * "paste with no anchor" and "add with no anchor" flows.
  */
 const VIEWPORT_FALLBACK_STAGGER = 40;
+const STUDIO_FALLBACK_GAP = 64;
 const NOTE_DEFAULT_HEIGHT = getNodeDefaultSize('note').height;
 const VIEWPORT_FALLBACK_HEIGHT =
   typeof NOTE_DEFAULT_HEIGHT === 'number' ? NOTE_DEFAULT_HEIGHT : 100;
+
+function unmountedCanvasFallbackAnchor(
+  ui: UiResolverState,
+  nodeType: CanvasNodeType,
+  size: NodeSize | undefined,
+  parentId: CanvasNodeId | undefined,
+  staggerIndex: number,
+): Point {
+  const offset = staggerIndex * VIEWPORT_FALLBACK_STAGGER;
+  if (parentId) {
+    return { x: offset, y: offset };
+  }
+  const rootNodes = ui.nodes.filter((node) => !node.parentId);
+  if (rootNodes.length === 0) {
+    if (ui.savedViewportCenter) {
+      return viewportCenterAnchor(
+        nodeType,
+        size,
+        ui.savedViewportCenter,
+        staggerIndex,
+      );
+    }
+    return { x: offset, y: offset };
+  }
+  let maxRight = -Infinity;
+  let minY = Infinity;
+  for (const node of rootNodes) {
+    const nodeWidth =
+      typeof node.style?.width === 'number'
+        ? node.style.width
+        : (node.measured?.width ??
+          getNodeDefaultSize((node.type ?? 'note') as CanvasNodeType).width);
+    maxRight = Math.max(maxRight, node.position.x + nodeWidth);
+    minY = Math.min(minY, node.position.y);
+  }
+  return {
+    x: Math.round(maxRight + STUDIO_FALLBACK_GAP + offset),
+    y: Math.round(minY + offset),
+  };
+}
 
 /**
  * Anchor a new node so its bounding box is centred on the given flow
@@ -166,7 +208,13 @@ function materializeAddNode(
           ui.viewportCenter,
           fallbackStaggerIndex,
         )
-      : { x: 0, y: 0 };
+      : unmountedCanvasFallbackAnchor(
+          ui,
+          input.nodeType,
+          size,
+          parentId ?? undefined,
+          fallbackStaggerIndex,
+        );
   }
 
   let data = input.data;
@@ -233,7 +281,11 @@ export default function resolveAddNodes(
   let staggerIndex = 0;
   const created = intent.inputs.map((input) => {
     const usesFallback = !input.placementPoint;
-    const item = materializeAddNode(input, ui, staggerIndex);
+    const item = materializeAddNode(
+      input,
+      ui,
+      input.fallbackSlot ?? staggerIndex,
+    );
     if (usesFallback) staggerIndex += 1;
     return item;
   });

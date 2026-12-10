@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   historyMessageIds,
+  keepUnsentMessages,
+  supersededFailedStarts,
   MAX_HISTORY_PAGES,
   trimHistoryPages,
 } from './chatHistoryCache';
@@ -240,5 +242,152 @@ describe('cursor-backed history cache', () => {
     store.trimHistoryCache('shared', ['message-0'], 'right');
     expect(useChatStore.getState().threadsById.shared).toBe(afterRelease);
     expect(afterRelease?.historyViewports).not.toHaveProperty('right');
+  });
+});
+
+describe('unsent messages across a history rebuild', () => {
+  const turn = (id: string, text: string): ChatMessage[] => [
+    { id: `${id}:0`, historyTurnId: id, role: 'user', content: text },
+    { id: `${id}:1`, historyTurnId: id, role: 'assistant', segments: [] },
+  ];
+  const undelivered = (id: string): ChatMessage[] => [
+    { id, role: 'user', content: `Not sent ${id}`, delivery: 'undelivered' },
+  ];
+  const ids = (messages: ChatMessage[]) =>
+    messages.map((message) => message.id);
+
+  it('keeps each one directly after the turn that preceded it', () => {
+    const current = [
+      ...turn('t1', 'First'),
+      ...undelivered('a'),
+      ...undelivered('b'),
+      // Sent after them and still local when history is rebuilt.
+      { id: 'live', role: 'user', content: 'Second' } as ChatMessage,
+    ];
+    const next = [...turn('t1', 'First'), ...turn('t2', 'Second')];
+    expect(ids(keepUnsentMessages(current, next))).toEqual([
+      't1:0',
+      't1:1',
+      'a',
+      'b',
+      't2:0',
+      't2:1',
+    ]);
+  });
+
+  it('puts one first when the turn before it is no longer loaded, and never twice', () => {
+    const current = [...turn('old', 'Earlier'), ...undelivered('a')];
+    const rebuilt = keepUnsentMessages(current, turn('new', 'Later'));
+    expect(ids(rebuilt)).toEqual(['a', 'new:0', 'new:1']);
+    expect(keepUnsentMessages(rebuilt, rebuilt)).toBe(rebuilt);
+  });
+
+  it('leaves a local message with an ordinary error to be replaced by history', () => {
+    const current: ChatMessage[] = [
+      ...turn('t1', 'First'),
+      { id: 'live', role: 'user', content: 'Second' },
+      { id: 'live-status', role: 'status', status: 'error' },
+    ];
+    const next = [...turn('t1', 'First'), ...turn('t2', 'Second')];
+    expect(keepUnsentMessages(current, next)).toBe(next);
+  });
+
+  it('lets a newer turn stand in for a send still being confirmed', () => {
+    const current: ChatMessage[] = [
+      ...turn('t1', 'First'),
+      { id: 'live', role: 'user', content: 'Second', delivery: 'confirming' },
+    ];
+    const received = [...turn('t1', 'First'), ...turn('t2', 'Second')];
+    expect(keepUnsentMessages(current, received)).toEqual(received);
+    // A newer turn saying something else is not this send.
+    expect(
+      ids(
+        keepUnsentMessages(current, [
+          ...turn('t1', 'First'),
+          ...turn('t2', 'Something else'),
+        ]),
+      ),
+    ).toEqual(['t1:0', 't1:1', 'live', 't2:0', 't2:1']);
+    // Nothing newer in history: the send is still only local.
+    expect(ids(keepUnsentMessages(current, turn('t1', 'First')))).toEqual([
+      't1:0',
+      't1:1',
+      'live',
+    ]);
+  });
+
+  it('is listed where the transcript has it, not after the paged history', () => {
+    const messages = [
+      ...turn('t1', 'First'),
+      ...undelivered('a'),
+      ...turn('t2', 'Second'),
+      { id: 'live', role: 'user', content: 'Third' } as ChatMessage,
+    ];
+    const pages: ChatHistoryPage[] = [
+      { limit: 3, loaded: true, messageIds: ['t1:0', 't1:1', 't2:0', 't2:1'] },
+    ];
+    expect(historyMessageIds(pages, messages)).toEqual([
+      't1:0',
+      't1:1',
+      'a',
+      't2:0',
+      't2:1',
+      'live',
+    ]);
+    // Ahead of everything loaded when nothing precedes it.
+    expect(
+      historyMessageIds(pages, [...undelivered('a'), ...turn('t2', 'Second')]),
+    ).toEqual(['t1:0', 't1:1', 'a', 't2:0', 't2:1']);
+  });
+
+  it('survives a merge of the latest history window', () => {
+    const store = useChatStore.getState();
+    store.setMessages('kept', [...turn('t1', 'First'), ...undelivered('a')]);
+    store.mergeLatestHistoryMessages('kept', [
+      ...turn('t1', 'First'),
+      ...turn('t2', 'Second'),
+    ]);
+    expect(
+      ids(useChatStore.getState().threadsById.kept?.messages ?? []),
+    ).toEqual(['t1:0', 't1:1', 'a', 't2:0', 't2:1']);
+  });
+});
+
+describe('superseded failed starts', () => {
+  const failed = (id: string): ChatMessage => ({
+    id: `${id}:0`,
+    historyTurnId: id,
+    role: 'user',
+    content: id,
+    delivery: 'undelivered',
+  });
+  const answered = (id: string): ChatMessage[] => [
+    { id: `${id}:0`, historyTurnId: id, role: 'user', content: id },
+    { id: `${id}:1`, historyTurnId: id, role: 'assistant', segments: [] },
+  ];
+
+  it('keeps the newest failure and drops every one a later turn followed', () => {
+    const messages = [failed('a'), failed('b'), ...answered('c'), failed('d')];
+    expect(supersededFailedStarts(messages)).toEqual(new Set(['a:0', 'b:0']));
+  });
+
+  it('keeps a failure when only a status row follows it', () => {
+    const status: ChatMessage = {
+      id: 'status',
+      role: 'status',
+      status: 'error',
+      detail: 'Could not save the Canvas',
+    };
+    expect(supersededFailedStarts([failed('a'), status]).size).toBe(0);
+  });
+
+  it('never hides a send that only the page knows about', () => {
+    const local: ChatMessage = {
+      id: 'local',
+      role: 'user',
+      content: 'offline',
+      delivery: 'undelivered',
+    };
+    expect(supersededFailedStarts([local, ...answered('a')]).size).toBe(0);
   });
 });

@@ -58,16 +58,16 @@ Where each node sits, how big it is, which frame it belongs to, what colour it's
 
 ### Boundary rule of thumb
 
-| Property                                  | Tool                      |
-| ----------------------------------------- | ------------------------- |
-| label, content, summary, keywords, src    | `read` / `grep`           |
-| position, size, parentFrame, visual style | `inspect_nodes`           |
-| properties, propertyDisplayKeys           | `inspect_nodes` or `read` |
-| noteNodeId (PDF-owned Note link)          | `inspect_nodes`           |
-| edge direction / lineStyle / stroke       | `inspect_edges`           |
-| whole-Space overview, spatial clusters    | `get_space_outline`       |
+| Property                                           | Tool                      |
+| -------------------------------------------------- | ------------------------- |
+| label, content, dataSchema, summary, keywords, src | `read` / `grep`           |
+| position, size, parentFrame, visual style          | `inspect_nodes`           |
+| properties, propertyDisplayKeys                    | `inspect_nodes` or `read` |
+| noteNodeId (PDF-owned Note link)                   | `inspect_nodes`           |
+| edge direction / lineStyle / stroke                | `inspect_edges`           |
+| whole-Space overview, spatial clusters             | `get_space_outline`       |
 
-Custom properties belong to structured node records, not to a particular filesystem format. Change them with `MERGE_NODE_DATA` (`patch.properties` is a per-key patch: a key set to `null` is removed, keys you do not name are kept; `patch.propertyDisplayKeys` is the display order) whenever you need to: no `read` or `inspect_nodes` is required first, and such a patch is never refused because the node's body was edited meanwhile. Different keys never conflict and the same key is last-writer-wins; a list value such as tags is replaced as a whole, so read the current list (`inspect_nodes`) when you mean to add to it. Only a `content` rewrite needs a prior `read` — send properties in their own patch entry so a stale body cannot hold them back. PDF notes are real Note nodes: inspect the PDF for `noteNodeId`, then read and edit that Note's ordinary `content`. If absent, use `INITIALIZE_PDF_NOTE`; its command description defines initialization and result fields. The Note ID is also the source of selected-text comments. Do not write notes into the PDF's extracted body. File tools require a storage profile that exposes the file surface.
+Custom properties belong to structured node records, not to a particular filesystem format. Change them with `MERGE_NODE_DATA` (`patch.properties` is a per-key patch: a key set to `null` is removed, keys you do not name are kept; `patch.propertyDisplayKeys` is the display order) whenever you need to: no `read` or `inspect_nodes` is required first, and such a patch is never refused because the node's body was edited meanwhile. Different keys never conflict and the same key is last-writer-wins; a list value such as tags is replaced as a whole, so read the current list (`inspect_nodes`) when you mean to add to it. Only a `content` or `dataSchema` update needs a prior `read` — send properties in their own patch entry so a stale revision cannot hold them back. PDF notes are real Note nodes: inspect the PDF for `noteNodeId`, then read and edit that Note's ordinary `content`. If absent, use `INITIALIZE_PDF_NOTE`; its command description defines initialization and result fields. The Note ID is also the source of selected-text comments. Do not write notes into the PDF's extracted body. File tools require a storage profile that exposes the file surface.
 
 ## Tool decision matrix
 
@@ -92,7 +92,7 @@ Behaviour the schema can't convey:
 - **Nodes in context are metadata only.** Pass a node's supplied `file` path straight to `read` for the body. Only when a node is mentioned outside your context (e.g. it appears in a Space snapshot but wasn't shown as a `<node>`) do you build the path yourself via the safeLabel rule above. For spatial / structural info (including position), call `inspect_nodes({ ids: ["<id>"] })`.
 - **Cross-Space reads are World-only.** Tools default to the conversation's Space. In a World conversation, first read the World outline, take `targetCanvasId` from a canonical `spacePreview`, then pass it to `get_space_outline`, `inspect_nodes`, `inspect_edges`, `read`, `grep`, `find`, or `ls`. The target must be a live ordinary Space addressed by exactly one canonical preview. `snapshot_nodes` remains owner-scoped because it materializes cache artifacts; use `read` with `targetCanvasId` to view source images inline. This never grants cross-Space writes; `space_commands` remains World-scoped.
 - **`read` returns image artifacts inline** as vision content: pass an image node's frontmatter `src` straight to `read`, OR — for an inline `![](<key>)` image embedded in a note body — call `read(".artifacts/<key>")` to see it. PDF / video bytes still live under `.artifacts/` but are not readable — their `src` URL is the only handle.
-- Before placing new nodes, anchor on the selection / a referenced node / a focal cluster — never pick coordinates from the global bbox alone, or new nodes land outside the user's viewport. If setting `size`, inspect and match comparable nearby nodes; with no comparable peer, omit it and use the canonical default. See `layout-recipes.md` for long-Note and per-type sizing rules.
+- Before placing new nodes, pick an anchor: the node the content answers or derives from, else the group it joins, else the selection, else this conversation's Question node. `space_commands` reports `overlaps` (nodes you placed that now cover a sibling) and `unmeasured` (height unknown: give that Note a fixed height). Clear overlaps: shift what a grown node covers; a new node displaces an existing one only if it relates to the anchor more closely. If setting `size`, inspect and match comparable nearby nodes; with no comparable peer, omit it and use the canonical default. See `layout-recipes.md` for long-Note and per-type sizing rules.
 
 ---
 

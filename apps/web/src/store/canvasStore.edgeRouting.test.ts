@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   executeCanvasCommands,
   rerouteAllEdges,
+  seedNodeOrder,
   solveStructuredFrameLayout,
 } from '@huabu/shared/canvas-engine';
 
@@ -333,6 +334,199 @@ describe('edge routing after real node drags', () => {
       expect(
         useGesturePreviewStore.getState().structuredDropPreview,
       ).toBeNull();
+    },
+  );
+
+  it.each(['column', 'row'] as const)(
+    'previews a %s node that stays where the release puts it, when the rest of the selection leaves',
+    (axis) => {
+      // `a` is long along the track and `b` short, so a cursor past the end
+      // of the Frame is still within reach of it for `a` and not for `b`:
+      // `a` stays, `b` leaves, and the Frame closes up behind `b`.
+      const column = axis === 'column';
+      const field = column ? 'frameColumn' : 'frameRow';
+      const along = column ? 'y' : 'x';
+      const sized = (extent: number) =>
+        column
+          ? { width: 120, height: extent }
+          : { width: extent, height: 120 };
+      const extents = { a: 300, b: 40, t1: 60, t2: 60 };
+      const nodes = seedNodeOrder([
+        note('frame', 0, 0, {
+          type: 'frame',
+          data: {
+            sizing: 'manual',
+            layoutMode: axis,
+            gridCount: 1,
+            layoutOrder: [['a', 'b', 't1', 't2']],
+          },
+          style: { width: 700, height: 700 },
+        }),
+        ...Object.entries(extents).map(([id, extent]) =>
+          note(id, 0, 0, {
+            parentId: 'frame',
+            data: { heightMode: 'fixed', [field]: 0 },
+            style: sized(extent),
+            measured: sized(extent),
+          }),
+        ),
+      ]);
+      const layout = solveStructuredFrameLayout(nodes, 'frame');
+      if (!layout) throw new Error('Missing structured layout');
+      seed(
+        nodes.map((entry) => ({
+          ...entry,
+          position: layout.childPositions.get(entry.id) ?? entry.position,
+        })),
+        [],
+      );
+      const instance: Pick<
+        ReactFlowInstance,
+        'screenToFlowPosition' | 'getZoom'
+      > = {
+        screenToFlowPosition: (point) => point,
+        getZoom: () => 1,
+      };
+      state()._setStateRaw({ rfInstance: instance as ReactFlowInstance });
+
+      // Both move by the same amount; the cursor, on `a`, ends 100 past the
+      // Frame's far edge.
+      const grab = 30;
+      const shift = 700 + 100 - grab - node('a').position[along];
+      const moved = (id: string) => ({
+        ...node(id).position,
+        [along]: node(id).position[along] + shift,
+      });
+      const to = { a: moved('a'), b: moved('b') };
+      const event = (type: string) =>
+        new MouseEvent(type, {
+          clientX: to.a.x + (column ? 40 : grab),
+          clientY: to.a.y + (column ? grab : 40),
+          altKey: true,
+        });
+      start(['a', 'b']);
+      move('a', to.a, true);
+      move('b', to.b, true);
+      state().onNodeDrag(event('mousemove'), node('a'), [node('a'), node('b')]);
+      vi.advanceTimersToNextFrame();
+      const preview = useGesturePreviewStore.getState().structuredDropPreview;
+      expect(preview?.frameId).toBe('frame');
+
+      move('a', to.a, false);
+      move('b', to.b, false);
+      state().onNodeDragStop(event('mouseup'), node('a'), [
+        node('a'),
+        node('b'),
+      ]);
+      expect(node('b').parentId).toBeUndefined();
+      expect(node('a').parentId).toBe('frame');
+      // The Frame stands at the origin, so local and canvas positions agree.
+      expect(node('a').position).toEqual({ x: preview?.x, y: preview?.y });
+    },
+  );
+
+  it.each(['column', 'row'] as const)(
+    'commits a selection released between two %s tracks to the track the preview kept',
+    (axis) => {
+      const column = axis === 'column';
+      const field = column ? 'frameColumn' : 'frameRow';
+      const across = column ? 'x' : 'y';
+      const nodes = seedNodeOrder([
+        note('frame', 0, 0, {
+          type: 'frame',
+          data: {
+            sizing: 'manual',
+            layoutMode: axis,
+            gridCount: 2,
+            layoutOrder: [
+              ['a', 'b', 'p'],
+              ['q1', 'q2'],
+            ],
+          },
+          style: { width: 800, height: 800 },
+        }),
+        ...['a', 'b', 'p', 'q1', 'q2'].map((id) =>
+          note(id, 0, 0, {
+            parentId: 'frame',
+            data: { heightMode: 'fixed', [field]: id.startsWith('q') ? 1 : 0 },
+          }),
+        ),
+      ]);
+      const layout = solveStructuredFrameLayout(nodes, 'frame');
+      // Where each track starts and ends across the Frame.
+      const edges = column
+        ? layout?.columnTracks?.map((track) => ({
+            start: track.left,
+            end: track.left + track.width,
+          }))
+        : layout?.rowTracks?.map((track) => ({
+            start: track.top,
+            end: track.top + track.height,
+          }));
+      if (!layout || !edges) throw new Error('Missing structured layout');
+      seed(
+        nodes.map((entry) => ({
+          ...entry,
+          position: layout.childPositions.get(entry.id) ?? entry.position,
+        })),
+        [],
+      );
+      const instance: Pick<
+        ReactFlowInstance,
+        'screenToFlowPosition' | 'getZoom'
+      > = {
+        screenToFlowPosition: (point) => point,
+        getZoom: () => 1,
+      };
+      state()._setStateRaw({ rfInstance: instance as ReactFlowInstance });
+
+      const start0 = { a: node('a').position, b: node('b').position };
+      // Move the pair so that the cursor, 10 into `a`, is at `at` across
+      // the tracks.
+      const dragTo = (at: number) => {
+        const shift = at - 10 - start0.a[across];
+        const to = {
+          a: { ...start0.a, [across]: start0.a[across] + shift },
+          b: { ...start0.b, [across]: start0.b[across] + shift },
+        };
+        move('a', to.a, true);
+        move('b', to.b, true);
+        return new MouseEvent('mousemove', {
+          clientX: to.a.x + 10,
+          clientY: to.a.y + 10,
+          altKey: true,
+        });
+      };
+      start(['a', 'b']);
+      // Over track 1 first, then back into the gutter, nearer track 0.
+      state().onNodeDrag(dragTo(edges[1].start + 20), node('a'), [
+        node('a'),
+        node('b'),
+      ]);
+      vi.advanceTimersToNextFrame();
+      const gutter = edges[0].end + (edges[1].start - edges[0].end) / 4;
+      const release = dragTo(gutter);
+      state().onNodeDrag(release, node('a'), [node('a'), node('b')]);
+      vi.advanceTimersToNextFrame();
+      const preview = useGesturePreviewStore.getState().structuredDropPreview;
+      expect(preview?.masonry?.target).toEqual({
+        kind: 'into-existing',
+        slot: 1,
+      });
+
+      move('a', node('a').position, false);
+      move('b', node('b').position, false);
+      state().onNodeDragStop(
+        new MouseEvent('mouseup', {
+          clientX: release.clientX,
+          clientY: release.clientY,
+          altKey: true,
+        }),
+        node('a'),
+        [node('a'), node('b')],
+      );
+      expect(node('a').position).toEqual({ x: preview?.x, y: preview?.y });
+      expect([node('a').data[field], node('b').data[field]]).toEqual([1, 1]);
     },
   );
 

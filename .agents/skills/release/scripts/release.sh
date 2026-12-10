@@ -10,13 +10,12 @@ set -euo pipefail
 # the only artifact we ship). A release bumps that version, makes one
 # "Release vX.Y.Z" commit + annotated tag, and pushes the branch + tag.
 #
-# Everything past the push is automatic and lives in GitHub Actions:
-# pushing a vX.Y.Z tag fires .github/workflows/release.yml, which builds the
-# macOS + Windows installers and publishes them as a GitHub Release (with
-# auto-generated notes) attached to that tag. This script does NOT await that
-# build — follow it in the Actions tab (workflow "Release").
+# A vX.Y.Z tag push triggers Azure DevOps pipeline 5568 (azure-pipelines.yml),
+# which builds and ESRP-signs macOS + Windows assets for a draft GitHub Release.
+# The tag commit must belong to main, release, or release/*.
+# This script does NOT await the build or publish the draft.
 #
-# The whole release is therefore just `run` = bump -> tag-push.
+# The build handoff is `run` = bump -> tag-push; publication remains separate.
 #
 #   <skill-root>/release/scripts/release.sh <command> [options]
 #
@@ -47,7 +46,7 @@ repo_root="$(resolve_repo_root "${script_dir}")" || {
 # --- Constants ---------------------------------------------------------------
 
 # Single source of truth for the release version. Keep in sync with the
-# vX.Y.Z tag that .github/workflows/release.yml builds from.
+# vX.Y.Z tag that azure-pipelines.yml builds from.
 readonly VERSION_FILE="apps/desktop/package.json"
 
 # --- Helpers -----------------------------------------------------------------
@@ -130,13 +129,13 @@ Options:
   --yes                     Confirm the outward (push) action.
   -m, --message <text>      Annotated-tag message (default: "Release vX.Y.Z").
 
-The vX.Y.Z tag push fires .github/workflows/release.yml, which builds the
-macOS + Windows installers and publishes a GitHub Release. This script does not
-await that build — follow it in the Actions tab (workflow "Release").
+The vX.Y.Z tag push triggers Azure DevOps pipeline 5568, which builds and
+ESRP-signs macOS + Windows assets for a draft GitHub Release. The commit must
+belong to main, release, or release/*. This script does not await the build
+or publish the draft.
 
-For a pre-release you want to vet before going public, skip this script and run
-the "Release" workflow manually (workflow_dispatch) with a tag like v0.3.0-rc.1.
-It derives the app version from the tag and publishes a *draft* release instead.
+For a build without a tag push, manually run pipeline 5568 from an allowed
+branch with releaseTag such as v0.3.0-rc.1. It also creates a draft.
 
 Examples:
   release.sh status
@@ -256,10 +255,10 @@ cmd_tag_push() {
   log "Tagging ${tag}"
   run git -C "${repo_root}" tag -a "${tag}" -m "${message}"
 
-  log "Pushing ${branch} + ${tag} to origin (fires the Release workflow)"
+  log "Pushing ${branch} + ${tag} to origin (triggers Azure DevOps pipeline 5568)"
   run git -C "${repo_root}" push --atomic origin "${branch}" "refs/tags/${tag}"
 
-  log "Done. Follow the build in GitHub Actions -> workflow \"Release\" for ${tag}."
+  log "Done. Follow Azure DevOps pipeline 5568 for ${tag}; inspect the draft before publishing."
 }
 
 # --- run ---------------------------------------------------------------------

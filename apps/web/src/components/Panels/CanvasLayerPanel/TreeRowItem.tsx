@@ -2,14 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import {
-  ChevronDown,
-  ChevronRight,
-  FileWarning,
-  Lock,
-  Plus,
-  Unlock,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, FileWarning, Plus } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -43,15 +36,14 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
   isDragging?: boolean;
   isDragActive?: boolean;
   missingFileLabel?: string;
+  trailing?: ReactNode;
+  /** Bumping this number starts renaming the row, as F2 does. */
+  renameRequest?: number;
 
   // Frame/Group specific
   isCollapsible?: boolean;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
-
-  // Lock state
-  isLocked?: boolean;
-  onToggleLock?: () => void;
 
   // External (not-yet-imported) markdown file: greys out the row,
   // disables rename, and shows a hover "add to canvas" button.
@@ -120,15 +112,16 @@ export const TreeRowItem = React.memo(
     isDragging,
     isDragActive = false,
     missingFileLabel,
+    trailing,
+    renameRequest = 0,
     isCollapsible = false,
     isCollapsed = false,
     onToggleCollapse,
-    isLocked = false,
-    onToggleLock,
     isExternal = false,
     onImport,
     onClick,
     onDoubleClick,
+    onKeyDown,
     editable = false,
     onRename,
     dropIntent = null,
@@ -149,18 +142,46 @@ export const TreeRowItem = React.memo(
       setEditValue(label);
     }, [label]);
 
+    // Double-click activates the row the way the panel defines it (an
+    // external row imports); renaming is F2 on the focused row, the same as
+    // on a Preview tab.
     const handleDoubleClick = (e: React.MouseEvent) => {
+      // A double-click while renaming selects a word; it must not activate the
+      // row, which would move focus away and commit the draft.
+      if (isEditing) return;
       if (isExternal) {
         e.stopPropagation();
         onImport?.();
         return;
       }
-      if (editable) {
+      onDoubleClick?.(e);
+    };
+
+    const canRename = editable && !isExternal;
+    const handledRenameRequest = useRef(renameRequest);
+    useEffect(() => {
+      if (renameRequest === handledRenameRequest.current) return;
+      handledRenameRequest.current = renameRequest;
+      if (!canRename) return;
+      setEditValue(label);
+      setIsEditing(true);
+      // `label` and `canRename` are read as of the request, not re-run on.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [renameRequest]);
+    const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (
+        canRename &&
+        e.key === 'F2' &&
+        e.target === e.currentTarget &&
+        !isEditing
+      ) {
+        e.preventDefault();
         e.stopPropagation();
         setEditValue(label);
         setIsEditing(true);
+        return;
       }
-      onDoubleClick?.(e);
+      onKeyDown?.(e);
     };
 
     const handleSave = () => {
@@ -182,22 +203,22 @@ export const TreeRowItem = React.memo(
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      // The field is about to unmount; hand focus back to the row so F2 and
+      // the arrow keys keep working. A blur commit leaves focus where it went.
+      const row = e.currentTarget.closest<HTMLElement>('[role="treeitem"]');
       if (e.key === 'Enter') {
         handleSave();
-      } else if (e.key === 'Escape') {
+      } else {
         setEditValue(label);
         setIsEditing(false);
       }
+      requestAnimationFrame(() => row?.focus({ preventScroll: true }));
     };
 
     const handleToggleCollapse = (e: React.MouseEvent) => {
       e.stopPropagation();
       onToggleCollapse?.();
-    };
-
-    const handleToggleLock = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      onToggleLock?.();
     };
 
     const handleImport = (e: React.MouseEvent) => {
@@ -221,7 +242,7 @@ export const TreeRowItem = React.memo(
       !isEditing && !isExternal && !isKeyboardInteractiveTarget(target);
 
     return (
-      // eslint-disable-next-line jsx-a11y/no-static-element-interactions, jsx-a11y/click-events-have-key-events
+      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
         ref={forwardedRef}
         style={mergedStyle}
@@ -238,6 +259,8 @@ export const TreeRowItem = React.memo(
         }}
         onClick={onClick}
         onDoubleClick={handleDoubleClick}
+        onKeyDown={handleRowKeyDown}
+        aria-keyshortcuts={canRename ? 'F2' : undefined}
         className={clsx(
           'group/sidebar-row bg-surface flex h-8.5 w-full items-center outline-none',
           SIDEBAR_ROW_INSET_CLASS,
@@ -324,8 +347,9 @@ export const TreeRowItem = React.memo(
               onBlur={handleSave}
               onKeyDown={handleKeyDown}
               onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => e.stopPropagation()}
               onMouseDown={(e) => e.stopPropagation()}
-              className="focus:border-info focus:ring-info-light h-6 w-full min-w-0 flex-1 px-1 py-0 text-sm font-normal focus:ring-2"
+              className="focus:border-info h-6 w-full min-w-0 flex-1 px-1 py-0 text-sm font-normal focus:ring-0"
             />
           ) : (
             <span
@@ -344,6 +368,7 @@ export const TreeRowItem = React.memo(
 
           {/* Action buttons on the right */}
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            {trailing}
             {missingFileLabel && (
               <Tooltip content={missingFileLabel}>
                 <span
@@ -366,24 +391,6 @@ export const TreeRowItem = React.memo(
                 aria-label={t('layers.addToCanvas')}
               >
                 <Plus />
-              </Button>
-            )}
-            {/* Lock button - always visible if locked, hover visible if unlocked */}
-            {!isExternal && onToggleLock && (
-              <Button
-                variant="ghost"
-                iconOnly
-                size="sm"
-                onClick={handleToggleLock}
-                className={clsx(
-                  'transition-opacity',
-                  isLocked
-                    ? 'text-fg-default opacity-100'
-                    : SIDEBAR_ROW_ACTION_CLASS,
-                )}
-                aria-label={isLocked ? t('actions.unlock') : t('actions.lock')}
-              >
-                {isLocked ? <Lock /> : <Unlock />}
               </Button>
             )}
           </div>

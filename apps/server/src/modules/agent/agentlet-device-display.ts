@@ -17,3 +17,17 @@ export function formatAgentletDeviceDisplayName(
     .join(' ');
   return environment ? `${hostname}: ${environment}` : hostname;
 }
+
+/**
+ * The name a device goes by: the one its owner saved for it, otherwise the
+ * identity its machine reports.
+ */
+export function resolveAgentletDeviceDisplayName(
+  agentletId: string,
+  machine: AgentletMachineDisplayMetadata | undefined,
+  savedNames: Readonly<Record<string, string>>,
+): string {
+  return Object.hasOwn(savedNames, agentletId)
+    ? savedNames[agentletId]
+    : formatAgentletDeviceDisplayName(machine);
+}

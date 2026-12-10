@@ -8,6 +8,7 @@ export * from './utils/id.js';
 export * from './utils/basis.js';
 export * from './utils/chat-input.js';
 export * from './utils/text-search.js';
+export * from './utils/agent-description.js';
 export * from './utils/agent-icon.js';
 export * from './utils/agent-node-transition.js';
 export * from './utils/node-label.js';
@@ -19,3 +20,5 @@ export { stripLegacyPortalTopology } from './utils/strip-legacy-portal-topology.
 export * from './llm/image-capabilities.js';
 export * from './llm/model-roles.js';
 export { isFileReference } from './utils/file-reference.js';
+export * from './utils/interactive-view-actions.js';
+export * from './utils/web-page-probe.js';

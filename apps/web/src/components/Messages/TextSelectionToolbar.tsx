@@ -7,6 +7,7 @@ import { cn } from '@/components/Common/cn';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { Popover } from '@/components/Common/Popover';
 import { copyToClipboard } from '@/utils/io/clipboard';
+import { releaseAnchor } from '@/utils/pointerAnchor';
 
 import { FragmentSelectionActions } from './AIMessage/FragmentSelectionActions';
 import { SelectionCommentAction } from './SelectionCommentAction';
@@ -45,7 +46,7 @@ export function TextSelectionToolbar({
   return (
     <Popover
       position={position}
-      referenceRect={selectionRect}
+      referenceRect={releaseAnchor(selectionRect)}
       placement="bottom-start"
       offset={{ x: 0, y: 8 }}
       boundary={boundary}
@@ -58,23 +59,25 @@ export function TextSelectionToolbar({
         onPointerDown={onBegin}
         onKeyDown={onBegin}
       >
-        <FloatingToolbar
-          className={cn(
-            'canvas-context-toolbar',
-            editingComment && 'invisible',
-          )}
-          onMouseDown={(event) => event.preventDefault()}
-        >
-          {children}
-          {quote.quote && onSaveAsNote ? (
-            <FragmentSelectionActions
-              onCopy={() => copyToClipboard(quote.quote)}
-              onCopied={onDismiss}
-              onSaveAsNote={onSaveAsNote}
-              saveAsNoteDisabled={saveAsNoteDisabled}
-            />
-          ) : null}
-        </FloatingToolbar>
+        {children || (quote.quote && onSaveAsNote) ? (
+          <FloatingToolbar
+            className={cn(
+              'canvas-context-toolbar',
+              editingComment && 'invisible',
+            )}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {children}
+            {quote.quote && onSaveAsNote ? (
+              <FragmentSelectionActions
+                onCopy={() => copyToClipboard(quote.quote)}
+                onCopied={onDismiss}
+                onSaveAsNote={onSaveAsNote}
+                saveAsNoteDisabled={saveAsNoteDisabled}
+              />
+            ) : null}
+          </FloatingToolbar>
+        ) : null}
         {quote.quote ? (
           <FloatingToolbar
             className={cn(
@@ -86,6 +89,7 @@ export function TextSelectionToolbar({
               canvasId={canvasId}
               threadId={threadId}
               capture={() => quote}
+              selectionRect={selectionRect}
               onDismiss={onDismiss}
               onEditingChange={(editing) => {
                 setEditingComment(editing);

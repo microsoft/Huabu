@@ -20,6 +20,11 @@ import {
 } from '../../../hooks/useElectron';
 import { useRunDiagnostic } from '../../../hooks/useRunDiagnostic';
 import { savedBeforeLeaving } from '../../../store/canvasStore';
+import {
+  hasDirtyDataPreviewSessions,
+  isDataDraftResolutionHostMounted,
+  requestDataDraftResolution,
+} from '../../../store/dataPreviewDraftStore';
 import { useIdentityStore } from '../../../store/identityStore';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../../store/shortcutsUiStore';
@@ -104,6 +109,10 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   // Input stays frozen throughout, as for a desktop close, so no edit can
   // start after the last save.
   const signOutKeepingEdits = async () => {
+    if (hasDirtyDataPreviewSessions() && isDataDraftResolutionHostMounted()) {
+      const outcome = await requestDataDraftResolution({ reason: 'close' });
+      if (outcome === 'cancelled') return;
+    }
     setDesktopInputFrozen(true);
     if (document.activeElement instanceof HTMLElement)
       document.activeElement.blur();

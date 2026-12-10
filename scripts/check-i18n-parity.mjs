@@ -39,6 +39,31 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
+const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
+
+/**
+ * Plural keys follow the target language's CLDR categories, not English's
+ * `_one` / `_other` pair: Russian, for example, also needs `_few` and `_many`.
+ * Every plural key group of the default locale must therefore exist with the
+ * union of its default-locale suffixes and the locale's own categories.
+ */
+function expectedLocaleKeys(referenceKeys, locale) {
+  const categories = new Intl.PluralRules(locale).resolvedOptions()
+    .pluralCategories;
+  const expected = new Set();
+
+  for (const key of referenceKeys) {
+    expected.add(key);
+    const match = key.match(PLURAL_SUFFIX);
+    if (!match) continue;
+    const base = key.slice(0, -match[0].length);
+    if (!referenceKeys.has(`${base}_other`)) continue;
+    for (const category of categories) expected.add(`${base}_${category}`);
+  }
+
+  return expected;
+}
+
 function compareKeySets(referenceKeys, candidateKeys) {
   return {
     missing: [...referenceKeys].filter((key) => !candidateKeys.has(key)).sort(),
@@ -74,7 +99,10 @@ for (const locale of localeDirs) {
       continue;
     }
 
-    const referenceKeys = new Set(flattenMessages(readJson(referencePath)));
+    const referenceKeys = expectedLocaleKeys(
+      new Set(flattenMessages(readJson(referencePath))),
+      locale,
+    );
     const candidateKeys = new Set(flattenMessages(readJson(candidatePath)));
     const { missing, extra } = compareKeySets(referenceKeys, candidateKeys);
 

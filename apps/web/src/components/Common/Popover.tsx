@@ -292,7 +292,13 @@ export const Popover: FC<PopoverProps> = ({
     transform: false,
     middleware: [
       floatingOffset(8),
-      flip({ padding: viewportMargin, boundary: boundary ?? undefined }),
+      // A rectangle-anchored panel keeps its alignment and is shifted
+      // sideways to fit, instead of jumping to the selection's other edge.
+      flip({
+        padding: viewportMargin,
+        boundary: boundary ?? undefined,
+        crossAxis: !referenceRect,
+      }),
       shift({
         padding: viewportMargin,
         boundary: boundary ?? undefined,

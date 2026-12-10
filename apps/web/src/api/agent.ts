@@ -310,10 +310,21 @@ export const agentApi = {
     threadId: string,
     canvasId?: string,
     requestId?: string,
+    reason?: 'steer',
   ): Promise<StopThreadResponse> => {
     return await apiFetch<StopThreadResponse>(
       routes.agentStop(threadId, canvasId),
-      { method: 'POST', ...(requestId ? { json: { requestId } } : {}) },
+      {
+        method: 'POST',
+        ...(requestId || reason
+          ? {
+              json: {
+                ...(requestId ? { requestId } : {}),
+                ...(reason ? { reason } : {}),
+              },
+            }
+          : {}),
+      },
     );
   },
 

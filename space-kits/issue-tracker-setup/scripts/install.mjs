@@ -18,57 +18,30 @@ const commandTypes = [
   'SET_FRAME_LAYOUT',
   'CONNECT_NODES',
 ];
-const queryTypes = ['GET_SPACE_OUTLINE', 'INSPECT_NODES', 'INSPECT_EDGES'];
+const queryTypes = ['INSPECT_NODES', 'INSPECT_EDGES'];
 
 export function parseConfiguration(content) {
-  const rows = content
-    .trim()
-    .split(/\r?\n/)
-    .filter((line) => line.trim() && !/^# /u.test(line));
-  const cells = rows.map((row) => {
-    if (!/^\s*\|.*\|\s*$/u.test(row)) {
-      throw new Error('Expected a Markdown table with Field and Value columns');
-    }
-    return row
-      .trim()
-      .slice(1, -1)
-      .split(/(?<!\\)\|/u)
-      .map((cell) =>
-        cell
-          .trim()
-          .replace(/^`([^`]+)`$/u, '$1')
-          .replace(/\\\|/gu, '|'),
-      );
-  });
+  let parsed;
+  try {
+    parsed = JSON.parse(content);
+  } catch (error) {
+    throw new Error(`Expected valid JSON configuration (${error.message})`);
+  }
   if (
-    cells.length < 3 ||
-    cells.some((row) => row.length !== 2) ||
-    cells[0][0] !== 'Field' ||
-    cells[0][1] !== 'Value' ||
-    !cells[1].every((cell) => /^:?-{3,}:?$/u.test(cell))
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    parsed.schemaVersion !== 1 ||
+    !parsed.values ||
+    typeof parsed.values !== 'object' ||
+    Array.isArray(parsed.values) ||
+    typeof parsed.confirmedByUser !== 'boolean'
   ) {
-    throw new Error('Expected one Markdown table with Field and Value columns');
+    throw new Error(
+      'Expected JSON configuration with schemaVersion: 1, values object, and boolean confirmedByUser',
+    );
   }
-  const entries = new Map();
-  for (const [field, value] of cells.slice(2)) {
-    if (entries.has(field))
-      throw new Error(`Duplicate configuration field: ${field}`);
-    entries.set(field, value || null);
-  }
-  const confirmed = entries.get('confirmedByUser');
-  if (
-    confirmed !== undefined &&
-    confirmed !== null &&
-    !['true', 'false'].includes(confirmed)
-  ) {
-    throw new Error('confirmedByUser must be true or false');
-  }
-  entries.delete('confirmedByUser');
-  return {
-    schemaVersion: 1,
-    values: Object.fromEntries(entries),
-    confirmedByUser: confirmed === 'true',
-  };
+  return parsed;
 }
 
 export async function loadKit() {
@@ -79,9 +52,9 @@ export async function loadKit() {
     'assets/coordinator-prompt.md',
     'assets/fixing-agent-preamble.md',
     'assets/issue-frame-layout.md',
-    'assets/configuration.md',
+    'assets/configuration.json',
     'assets/configuration-schema.json',
-    'assets/setup-instructions.txt',
+    'assets/setup-form.html',
   ].sort();
   const bytes = await Promise.all(
     files.map(async (file) => [
@@ -130,21 +103,12 @@ export function validateConfiguration(content, schema, profiles) {
   } catch (error) {
     return [`INVALID configuration: ${error.message}`];
   }
-  if (
-    !config ||
-    config.schemaVersion !== 1 ||
-    !config.values ||
-    typeof config.values !== 'object' ||
-    Array.isArray(config.values) ||
-    typeof config.confirmedByUser !== 'boolean'
-  ) {
-    return ['INVALID configuration structure; restore the documented schema'];
-  }
-  const fields = schema.properties.values.properties;
-  const requiredFields = new Set(schema.properties.values.required ?? []);
+  const topProps = schema.dataSchema?.properties ?? {};
+  const fields = schema.fieldRules ?? {};
+  const requiredFields = new Set(schema.requiredFields ?? []);
   const errors = [];
   if (
-    Object.keys(config).some((key) => !Object.hasOwn(schema.properties, key)) ||
+    Object.keys(config).some((key) => !Object.hasOwn(topProps, key)) ||
     Object.keys(config.values).some((key) => !Object.hasOwn(fields, key))
   ) {
     errors.push('INVALID unknown configuration field');
@@ -157,7 +121,7 @@ export function validateConfiguration(content, schema, profiles) {
     } else if (
       typeof value !== 'string' ||
       value !== value.trim() ||
-      value.length > 4096 ||
+      value.length > (rule.maxLength ?? 4096) ||
       !new RegExp(rule.pattern).test(value)
     ) {
       errors.push(`INVALID ${key}: ${rule.description}`);
@@ -197,7 +161,64 @@ export function extractConfigProfile(content) {
   }
 }
 
-function specifications(kit, profiles) {
+export function buildSetupInteractiveView({
+  configurationId,
+  coordinatorPromptId,
+}) {
+  return {
+    bindings: [
+      {
+        bindingId: 'config',
+        source: { kind: 'data-node', nodeId: configurationId },
+        refresh: { onMount: true, onFocus: true },
+      },
+    ],
+    actions: [
+      {
+        actionId: 'save-config',
+        kind: 'data.replace',
+        params: { bindingId: 'config' },
+      },
+      {
+        actionId: 'refresh-config',
+        kind: 'data.refresh',
+        params: { bindingId: 'config' },
+      },
+      {
+        actionId: 'list-profiles',
+        kind: 'agent.list-profiles',
+      },
+      {
+        actionId: 'inspect-prompt-frame',
+        kind: 'space.inspect-nodes',
+        params: { ids: [coordinatorPromptId] },
+      },
+      {
+        actionId: 'inspect-coordinators',
+        kind: 'space.inspect-nodes',
+        params: {
+          byType: ['question'],
+          connectedTo: { id: coordinatorPromptId, depth: 1 },
+        },
+      },
+      {
+        actionId: 'create-coordinator',
+        kind: 'agent.create',
+        params: {
+          start: false,
+          label: 'Issue Tracker Coordinator',
+          connectFromNodeIds: [coordinatorPromptId],
+        },
+      },
+      {
+        actionId: 'open-coordinator',
+        kind: 'navigation.open-thread',
+      },
+    ],
+  };
+}
+
+function specifications(kit) {
   const note = (role, parent, label, file, height) => ({
     role,
     parent,
@@ -206,12 +227,12 @@ function specifications(kit, profiles) {
     position: { x: 28, y: 80 },
     size: { width: 440, height },
   });
-  const frame = (role, label, x, y, accent) => ({
+  const frame = (role, label, x, y, width = 520, height = 400) => ({
     role,
     nodeType: 'frame',
-    data: { label, ...(accent ? { style: { accent } } : {}) },
+    data: { label },
     position: { x, y },
-    size: { width: 520, height: 400 },
+    size: { width, height },
   });
   return [
     frame('common', 'prompt: issue tracking common', 0, 0),
@@ -222,9 +243,10 @@ function specifications(kit, profiles) {
       'prompt: issue tracking configuration',
       1200,
       0,
-      'amber',
+      540,
+      320,
     ),
-    frame('issues', 'Issues', 1800, 400),
+    frame('issues', 'Issues', 1840, 0),
     note(
       'policy',
       'common',
@@ -247,29 +269,28 @@ function specifications(kit, profiles) {
       'fixing-agent-preamble',
       300,
     ),
-    note(
-      'configuration',
-      'configurationFrame',
-      'Issue Tracker Configuration',
-      'configuration',
-      500,
-    ),
     {
-      role: 'warning',
-      nodeType: 'text',
+      role: 'configuration',
+      parent: 'configurationFrame',
+      nodeType: 'data',
       data: {
-        label: 'How to configure Issue Tracker',
-        content: kit.content['assets/setup-instructions.txt'].replace(
-          '{{AVAILABLE_PROFILES}}',
-          profiles
-            .filter(({ id }) => id !== 'huabu')
-            .map(({ alias, id }) => `${alias ?? id}: ${id}`)
-            .join('\n') || '(No external Profiles are currently selectable.)',
-        ),
-        style: { accent: 'amber', fontWeight: 'bold' },
+        label: 'Issue Tracker Configuration',
+        dataSchema: kit.configurationSchema.dataSchema,
+        content: kit.content['assets/configuration.json'],
       },
-      position: { x: 1200, y: 700 },
-      size: { width: 520 },
+      position: { x: 28, y: 80 },
+      size: { width: 460, height: 220 },
+    },
+    {
+      role: 'setupView',
+      deferredRoot: true,
+      nodeType: 'web',
+      data: {
+        label: 'Issue Tracker Setup',
+        viewKey: 'issue-tracker-setup',
+      },
+      position: { x: 1200, y: 440 },
+      size: { width: 540, height: 680 },
     },
   ];
 }
@@ -340,10 +361,18 @@ function resolveSetupState(current, specs, installerNodeId, passedNodes) {
       'configuration',
     ];
     for (const role of required) {
-      const expectedType = role === 'configuration' ? 'note' : 'frame';
+      const expectedType = role === 'configuration' ? 'data' : 'frame';
       const node = current.nodes.find(({ id }) => id === passedNodes[role]);
       if (!node || node.type !== expectedType) {
         throw new Error(`Missing or changed setup node for ${role}`);
+      }
+    }
+    if (passedNodes.setupView !== undefined) {
+      const viewNode = current.nodes.find(
+        ({ id }) => id === passedNodes.setupView,
+      );
+      if (!viewNode || viewNode.type !== 'web') {
+        throw new Error('Missing or changed setup node for setupView');
       }
     }
     const configNode = current.nodes.find(
@@ -351,7 +380,7 @@ function resolveSetupState(current, specs, installerNodeId, passedNodes) {
     );
     if (configNode.parentFrame?.id !== passedNodes.configurationFrame) {
       throw new Error(
-        'Issue Tracker Configuration Note is outside its configuration Frame',
+        'Issue Tracker Configuration Data Node is outside its configuration Frame',
       );
     }
     const nodeMap = { ...passedNodes };
@@ -396,7 +425,7 @@ function resolveSetupState(current, specs, installerNodeId, passedNodes) {
     );
     if (spec.role === 'configuration' && matches.length !== 1) {
       throw new Error(
-        'Missing or ambiguous Issue Tracker Configuration Note inside configuration Frame',
+        'Missing or ambiguous Issue Tracker Configuration Data Node inside configuration Frame',
       );
     }
     if (matches.length === 1) nodeMap[spec.role] = matches[0].id;
@@ -426,12 +455,7 @@ function resolveCoordinatorForSetup(current, nodeMap, installerNodeId) {
   const uniqueAgents = [
     ...new Map(connectedAgents.map((node) => [node.id, node])).values(),
   ];
-  if (uniqueAgents.length > 1) {
-    throw new Error(
-      'Ambiguous Coordinator connections on Coordinator Prompt Frame',
-    );
-  }
-  let coordinatorNode = uniqueAgents[0];
+  let coordinatorNode = uniqueAgents.at(-1);
   if (!coordinatorNode && typeof nodeMap.coordinator === 'string') {
     const candidate = current.nodes.find(
       (node) =>
@@ -466,7 +490,7 @@ function resolveCoordinatorForSetup(current, nodeMap, installerNodeId) {
     coordinator: coordinatorNode
       ? { nodeId: coordinatorNode.id, threadId: coordinatorNode.threadId }
       : null,
-    coordinatorConnected: uniqueAgents.length === 1,
+    coordinatorConnected: uniqueAgents.length >= 1,
   };
 }
 
@@ -647,18 +671,44 @@ export async function install({
     if (!match || !revision) throw new Error('Node sidecar/revision missing');
     return { content: sidecar.slice(match[0].length), revision };
   };
-  const queryOutline = async () => {
-    const payload = { type: 'GET_SPACE_OUTLINE', includeStyle: true };
-    const response = useCli
-      ? JSON.parse(await runCli(['query', '--json', JSON.stringify(payload)]))
-      : await json('query', payload);
-    if (
-      response.type !== 'GET_SPACE_OUTLINE' ||
-      !Array.isArray(response.result?.nodes)
-    ) {
-      throw new Error('Invalid GET_SPACE_OUTLINE response');
+  const uploadHtml = async (filename, htmlContent) => {
+    let uploaded;
+    if (useCli) {
+      const dir = await mkdtemp(join(tmpdir(), 'issue-tracker-up-'));
+      try {
+        const filePath = join(dir, filename);
+        await writeFile(filePath, htmlContent, 'utf8');
+        const stdout = await runCli(['upload', '--file', filePath, filename]);
+        const lines = stdout.trim().split('\n').filter(Boolean);
+        uploaded = JSON.parse(lines.at(-1) ?? '{}');
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    } else {
+      const response = await httpFetch(
+        `${base.href.replace(/\/$/, '')}/upload/${encodeURIComponent(filename)}`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/octet-stream',
+          },
+          body: Buffer.from(htmlContent, 'utf8'),
+          redirect: 'error',
+          signal: AbortSignal.timeout(30_000),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(
+          `RFS upload failed (${response.status}); inspect state before retrying`,
+        );
+      }
+      uploaded = await response.json();
     }
-    return response.result.nodes;
+    if (typeof uploaded?.id !== 'string' || !uploaded.id.endsWith('.html')) {
+      throw new Error('Missing uploaded HTML artifact id');
+    }
+    return uploaded.id;
   };
   const executeCommands = async (commands) => {
     let result;
@@ -742,7 +792,7 @@ export async function install({
   if (profile && !profiles.some(({ id }) => id !== 'huabu' && id === profile)) {
     throw new Error('Coordinator Profile is not selectable');
   }
-  const specs = specifications(kit, profiles);
+  const specs = specifications(kit);
   let current = await inventory();
   const resolvedInstallerNode =
     installerNode ||
@@ -771,7 +821,7 @@ export async function install({
     : null;
   const configuration = configNode
     ? await download(configNode)
-    : { content: kit.content['assets/configuration.md'] };
+    : { content: kit.content['assets/configuration.json'] };
   const errors = validateConfiguration(
     configuration.content,
     kit.configurationSchema,
@@ -825,7 +875,13 @@ export async function install({
       x: installer.absolutePosition.x + installer.size.width + 120,
       y: installer.absolutePosition.y,
     };
-    const rootSpecs = specs.filter(({ parent }) => !parent);
+    const artifactId = await uploadHtml(
+      'setup-form.html',
+      kit.content['assets/setup-form.html'],
+    );
+    const rootSpecs = specs.filter(
+      ({ parent, deferredRoot }) => !parent && !deferredRoot,
+    );
     const [rootCreated] = await executeCommands([
       {
         type: 'CREATE_NODES',
@@ -873,6 +929,36 @@ export async function install({
     ]);
     childSpecs.forEach(({ role }, index) => {
       const nodeId = childrenCreated.nodes?.[index]?.nodeId;
+      if (!nodeId) throw new Error(`Missing created identity for ${role}`);
+      nodeMap[role] = nodeId;
+    });
+
+    const deferredSpecs = specs.filter(({ deferredRoot }) =>
+      Boolean(deferredRoot),
+    );
+    const [deferredCreated] = await executeCommands([
+      {
+        type: 'CREATE_NODES',
+        nodes: deferredSpecs.map(({ nodeType, data, position, size }) => ({
+          nodeType,
+          data: {
+            ...data,
+            src: artifactId,
+            interactiveView: buildSetupInteractiveView({
+              configurationId: nodeMap.configuration,
+              coordinatorPromptId: nodeMap.coordinatorPrompt,
+            }),
+          },
+          ...(size ? { size } : {}),
+          position: {
+            x: origin.x + position.x,
+            y: origin.y + position.y,
+          },
+        })),
+      },
+    ]);
+    deferredSpecs.forEach(({ role }, index) => {
+      const nodeId = deferredCreated.nodes?.[index]?.nodeId;
       if (!nodeId) throw new Error(`Missing created identity for ${role}`);
       nodeMap[role] = nodeId;
     });
@@ -937,12 +1023,7 @@ export async function install({
     current = await inventory();
   }
 
-  const outlineNodes = await queryOutline();
-  const currentAccent = outlineNodes.find(
-    ({ id }) => id === setup.nodeMap.configurationFrame,
-  )?.style?.accent;
   const ready = Boolean(!validation.length && coordinator);
-  const desiredAccent = ready ? 'green' : 'amber';
   const finalizeCommands = [];
 
   if (ready) {
@@ -971,17 +1052,6 @@ export async function install({
       coordinatorConnected = true;
     }
   }
-  if (currentAccent !== desiredAccent) {
-    finalizeCommands.push({
-      type: 'MERGE_NODE_DATA',
-      patches: [
-        {
-          nodeId: setup.nodeMap.configurationFrame,
-          patch: { style: { accent: desiredAccent } },
-        },
-      ],
-    });
-  }
   if (finalizeCommands.length > 0) {
     await executeCommands(finalizeCommands);
   }
@@ -1003,7 +1073,7 @@ export async function install({
     coordinator,
     activation: coordinator
       ? 'none; Coordinator stays idle until its first user message'
-      : 'deferred; complete Issue Tracker Configuration and rerun with --apply to create the Coordinator',
+      : 'deferred; complete Issue Tracker Setup on the canvas (or edit Issue Tracker Configuration and rerun with --apply) to create the Coordinator',
   };
 }
 

@@ -15,6 +15,7 @@
  *   node-element.ts   — the `<node>` element (shared primitive)
  *   selected-nodes.ts — `<selected_nodes>`       block
  *   neighbourhood.ts  — `<canvas_neighbourhood>` block (anchor)
+ *   from-agent.ts     — `<from_agent>`           block (sender)
  *   invoked-skills.ts — `<invoked_skills>`       block
  *   attachments.ts    — `<attachment>` parts (+ vision images)
  *   sketch-hint.ts    — sketch-raster reuse hint (selection)
@@ -25,7 +26,11 @@
  * call it and differ only by their {@link RenderProfile}.
  */
 
+import { NOT_STARTED_STOP_REASON, STEER_STOP_REASON } from '@agenetes/protocol';
+
 import { buildAttachmentParts } from './attachments.js';
+import { renderConversationTitleSection } from './conversation-title.js';
+import { renderFromAgentSection } from './from-agent.js';
 import {
   INK_INTENT_DIRECTIVE,
   EXTERNAL_INK_INTENT_DIRECTIVE,
@@ -36,7 +41,12 @@ import { renderInvokedSkillsSection } from './invoked-skills.js';
 import { renderNeighbourhoodSection } from './neighbourhood.js';
 import { escapeXmlText } from './node-element.js';
 import { INTERNAL_PROFILE } from './profile.js';
-import { renderQuotedComments } from './quoted-comments.js';
+import {
+  quotedCommentVisuals,
+  renderQuotedComments,
+} from './quoted-comments.js';
+import { quotedImageParts } from './quoted-images.js';
+import { regionOverlayParts } from './region-overlay.js';
 import { InkVisualPreparationError } from './required-ink-visuals.js';
 import { renderSelectedNodesSection } from './selected-nodes.js';
 import { renderSketchRasterHint } from './sketch-hint.js';
@@ -47,6 +57,7 @@ import type { ContentPart, UserContent } from './attachments.js';
 import type { RenderProfile } from './profile.js';
 import type { AgentInput, AgentInputPart, AgentTurn } from '@agenetes/protocol';
 import type { AssistantMessage, Message, Usage } from '@earendil-works/pi-ai';
+import type { ConversationTitle } from '@huabu/shared';
 
 /** A pi-ai conversation message (the built-in agent's context unit). */
 type PiMessage = Message;
@@ -103,9 +114,13 @@ function replayUsage(value: unknown): Usage | null {
 export async function renderTurn(
   env: ChatEnvelope,
   profile: RenderProfile,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<ContentPart[]> {
-  const { canvasId, includeNeighbourhood = true } = opts;
+  const { canvasId, includeNeighbourhood = true, conversationTitle } = opts;
   const { imageAttachments, snapshotAttachments } = env.focus.selection;
   const groundingVisual = env.focus.groundingVisual;
   const resources = env.focus.resources;
@@ -130,7 +145,9 @@ export async function renderTurn(
   }
 
   const skillsSection = renderInvokedSkillsSection(env.skills.resolved);
-  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments);
+  const quotedCommentsSection = renderQuotedComments(env.user.quotedComments, {
+    canCropImages: profile.toolset === 'reachback',
+  });
   const selectedNodesSection = renderSelectedNodesSection(
     env.focus.selection.refs,
     profile,
@@ -150,13 +167,22 @@ export async function renderTurn(
   const neighbourhoodSection = includeNeighbourhood
     ? renderNeighbourhoodSection(env.focus.anchor, profile)
     : undefined;
+  const conversationTitleSection =
+    includeNeighbourhood && !isInkIntent && !isSelectionIntent
+      ? renderConversationTitleSection(conversationTitle, profile)
+      : undefined;
+  // Who sent a request is a fact of that turn, so it is rendered whenever
+  // the turn is, not only while it is the live one.
+  const fromAgentSection = renderFromAgentSection(env.user.fromAgent, profile);
   const hasContext = Boolean(
+    fromAgentSection ||
     isInkIntent ||
     isSelectionIntent ||
     quotedCommentsSection ||
     skillsSection ||
     selectedNodesSection ||
-    neighbourhoodSection,
+    neighbourhoodSection ||
+    conversationTitleSection,
   );
   const resourceImageIds =
     resources?.bindings
@@ -330,6 +356,9 @@ export async function renderTurn(
   if (neighbourhoodSection) {
     parts.push({ type: 'text', text: neighbourhoodSection });
   }
+  if (conversationTitleSection) {
+    parts.push({ type: 'text', text: conversationTitleSection });
+  }
   if (uploadParts.length > 0) {
     parts.push({
       type: 'text',
@@ -340,7 +369,18 @@ export async function renderTurn(
   }
   if (quotedCommentsSection) {
     parts.push({ type: 'text', text: quotedCommentsSection });
+    // Image comments point at pixels; their visuals follow the block that
+    // names them.
+    parts.push(
+      ...(await regionOverlayParts(env.user.quotedComments, canvasId)),
+      ...(await quotedImageParts(env.user.quotedComments, canvasId)),
+      ...(await buildAttachmentParts(
+        quotedCommentVisuals(env.user.quotedComments),
+        canvasId,
+      )),
+    );
   }
+  if (fromAgentSection) parts.push({ type: 'text', text: fromAgentSection });
   parts.push({
     type: 'text',
     text: `<user_request>\n${userText}\n</user_request>`,
@@ -359,7 +399,11 @@ function partsToAgentInputs(parts: readonly AgentInputPart[]): AgentInput[] {
 /** Render one Huabu envelope into the built-in route's canonical inputs. */
 export async function renderInternalAgentInputs(
   env: ChatEnvelope,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<AgentInput[]> {
   return partsToAgentInputs(await renderTurn(env, INTERNAL_PROFILE, opts));
 }
@@ -404,7 +448,11 @@ export function agentInputsToPiMessages(
  */
 export async function renderEnvelopeMessages(
   env: ChatEnvelope,
-  opts: { canvasId: string | null; includeNeighbourhood?: boolean },
+  opts: {
+    canvasId: string | null;
+    includeNeighbourhood?: boolean;
+    conversationTitle?: ConversationTitle;
+  },
 ): Promise<{ messages: PiMessage[] }> {
   const inputs = await renderInternalAgentInputs(env, opts);
   return { messages: agentInputsToPiMessages(inputs) };
@@ -444,6 +492,8 @@ export async function rebuildTurnMessages(
   turn: AgentTurn,
   opts: { canvasId: string | null },
 ): Promise<PiMessage[]> {
+  // The agent never received this turn, so it is not part of its context.
+  if (turn.meta?.stopReason === NOT_STARTED_STOP_REASON) return [];
   const out: PiMessage[] = [];
   const rendered = turn.request?.rendered;
   if (rendered && rendered.length > 0) {
@@ -546,6 +596,15 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
         isError: data.status === 'failed',
         timestamp: Date.now(),
       } as unknown as PiMessage);
+    } else if (msg.type === 'user_steer') {
+      // A message the user sent into the running turn replays as a user
+      // message between the rounds around it.
+      flushRound();
+      out.push({
+        role: 'user',
+        content: msg.data.content,
+        timestamp: Date.now(),
+      });
     } else if (msg.type === 'error') {
       errorDetail = (msg.data as { error: string }).error;
     }
@@ -558,7 +617,10 @@ function foldedTranscriptToPiMessages(turn: AgentTurn): PiMessage[] {
   const finalAssistant = assistantMessages[assistantMessages.length - 1];
   if (persistedUsage && finalAssistant) finalAssistant.usage = persistedUsage;
 
-  if (turn.meta?.stopReason === 'aborted') {
+  if (
+    turn.meta?.stopReason === 'aborted' ||
+    turn.meta?.stopReason === STEER_STOP_REASON
+  ) {
     out.push({
       role: 'user',
       content: INTERRUPTED_NOTICE,

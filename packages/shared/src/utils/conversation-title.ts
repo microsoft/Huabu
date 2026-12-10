@@ -2,20 +2,31 @@
 // Licensed under the MIT license.
 
 const MAX_TITLE_LENGTH = 120;
-import type { ConversationTitle } from '../types/api/conversation-title.js';
+import type {
+  ConversationTitle,
+  ConversationTitleSource,
+} from '../types/api/conversation-title.js';
+
+/** Normalize persisted title sources, mapping legacy `'generated'` to `'agent'`. */
+export function normalizeConversationTitleSource(
+  value: unknown,
+): ConversationTitleSource | null {
+  if (value === 'generated' || value === 'agent') return 'agent';
+  if (value === 'user' || value === 'acp' || value === 'fallback') return value;
+  return null;
+}
 
 export function acceptsConversationTitle(
   current: ConversationTitle,
-  source: NonNullable<ConversationTitle['source']>,
+  source: ConversationTitleSource,
 ): boolean {
-  return (
-    source === 'user' ||
-    (current.source !== 'user' &&
-      current.source !== 'generated' &&
-      (source !== 'fallback' ||
-        !current.title ||
-        current.source === 'fallback'))
-  );
+  const currentSource = normalizeConversationTitleSource(current.source);
+  if (source === 'user') return true;
+  if (currentSource === 'user') return false;
+  if (source === 'agent') return true;
+  if (currentSource === 'agent') return false;
+  if (source === 'acp') return true;
+  return !current.title || currentSource === 'fallback';
 }
 
 export function questionConversationTitle(
@@ -26,7 +37,7 @@ export function questionConversationTitle(
 } {
   const title = normalizeConversationTitle(data.label);
   const owner = data.labelSource;
-  const source = data.conversationTitleSource;
+  const source = normalizeConversationTitleSource(data.conversationTitleSource);
   return {
     protected: !!title && (owner === 'user' || owner === 'agent'),
     title: {
@@ -36,12 +47,8 @@ export function questionConversationTitle(
         : owner === 'user'
           ? 'user'
           : owner === 'agent'
-            ? 'generated'
-            : source === 'generated' ||
-                source === 'acp' ||
-                source === 'fallback'
-              ? source
-              : 'fallback',
+            ? 'agent'
+            : (source ?? 'fallback'),
     },
   };
 }

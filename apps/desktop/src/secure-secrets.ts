@@ -143,6 +143,11 @@ export class DesktopSecureSecretStore {
     }
   }
 
+  /** Whether anything is stored, so reading it will need the Keychain. */
+  hasEntries(): boolean {
+    return Object.keys(this.encrypted.entries).length > 0;
+  }
+
   snapshot(): Record<string, string> {
     const result: Record<string, string> = {};
     for (const key of Object.keys(this.encrypted.entries)) {

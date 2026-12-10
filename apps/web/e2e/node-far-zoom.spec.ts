@@ -1058,7 +1058,9 @@ async function expectLayers(node: Locator, minimal: boolean) {
     await expect(
       node.locator(':scope > .semantic-lod-placeholder'),
     ).toHaveCount(0);
-    if (minimal)
+    // A Web page stays live at any zoom while it is large enough on screen;
+    // only its card gives way to the far title.
+    if (minimal && (await node.locator('iframe').count()) === 0)
       await expect(node.locator('.preview-card')).toHaveAttribute(
         'data-far',
         'true',

@@ -24,6 +24,7 @@ import {
   associateAgentNodeBodySchema,
   associateAgentNodeParamsSchema,
   putNodeContentBodySchema,
+  markSeenChangesBodySchema,
   querySpaceChangesBodySchema,
   stripLegacyPortalTopology,
   recentCanvasConversationParamsSchema,
@@ -48,10 +49,10 @@ import {
   ExecuteOutcomeUnknownError,
   ExecuteRequestReusedError,
   CanvasChangeConflictError,
+  InteractiveViewValidationError,
   applyDeltasOnServer,
   executeOnServer,
   toExecuteResponse,
-  canvasUpdateOf,
 } from './canvas-executor.js';
 import { searchCanvas } from './canvas-search.js';
 import { publishCanvasUpdate } from './canvas-sync.js';
@@ -62,9 +63,15 @@ import { remapImportedSpace } from './import-space-identity.js';
 import {
   applyNodeUnversionedPatch,
   carriesAuthoredTitle,
+  DataNodeValidationError,
   isRevisionCheckedRequest,
   resolveNodeContentUpdate,
 } from './node-content-update.js';
+import {
+  markSeenChanges,
+  pruneSeenChanges,
+  readSeenChanges,
+} from './seen-changes.js';
 import { registerSpaceCardRoutes } from './space-card.route.js';
 import {
   deletionPreview,
@@ -138,6 +145,7 @@ import type {
   GetSpacePreviewSceneResponse,
   GetThreadChangesResponse,
   QuerySpaceChangesResponse,
+  SeenChangesResponse,
   ImportCanvasResponse,
   ListCanvasesResponse,
   PostCanvasEventsRequest,
@@ -250,6 +258,7 @@ const WIRE_INLINE_CONTENT_TYPES = new Set([
   'web',
   'office',
   'question',
+  'data',
 ]);
 
 /**
@@ -426,7 +435,7 @@ function hydrateOneNode(
   if (persistedProvenance !== undefined) {
     data['provenance'] = persistedProvenance;
   }
-  for (const key of ['properties', 'propertyDisplayKeys']) {
+  for (const key of ['properties', 'propertyDisplayKeys', 'dataSchema']) {
     if (nodeContent[key] !== undefined) data[key] = nodeContent[key];
     else delete data[key];
   }
@@ -884,6 +893,11 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         strictRename: labelSource === 'user',
       });
     } catch (error) {
+      if (error instanceof DataNodeValidationError) {
+        return reply
+          .code(400)
+          .send({ code: 'invalid_data_node', message: error.message });
+      }
       // CanvasStoreIOError (ENOSPC, EACCES, EROFS, …) / any unexpected throw
       // — environmental, not client-actionable. Surface as 500 (web toasts).
       request.log.error(
@@ -1025,6 +1039,14 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       // refused-empty-clobber case), co-delivered with the write it confirms
       // as the client's new CAS baseline.
       rev: outcome.rev,
+      ...(persisted?.type === 'data'
+        ? {
+            content: persisted.content,
+            ...(persisted.dataSchema !== undefined
+              ? { dataSchema: persisted.dataSchema }
+              : {}),
+          }
+        : {}),
     };
     // `artifactMissing` is only meaningful for src-backed types and is
     // surfaced so the client can render the same placeholder UI it gets
@@ -1121,6 +1143,9 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     };
     response.properties = existing.properties;
     response.propertyDisplayKeys = existing.propertyDisplayKeys;
+    if (existing.dataSchema !== undefined) {
+      response.dataSchema = existing.dataSchema;
+    }
     const ls = existing['labelSource'];
     if (ls === 'user' || ls === 'auto' || ls === 'agent') {
       response.labelSource = ls;
@@ -1343,6 +1368,7 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(error.statusCode).send({
           code: error.code,
           message: error.message,
+          ...(error.details !== undefined ? { details: error.details } : {}),
         });
       }
       request.log.error(
@@ -1454,7 +1480,12 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       if (err instanceof AgentNodeBindingError) {
         return reply.code(409).send({ code: err.code, message: err.message });
       }
-      if (err instanceof AgentNodeEditError || err instanceof NodeCoverError) {
+      if (
+        err instanceof AgentNodeEditError ||
+        err instanceof NodeCoverError ||
+        err instanceof DataNodeValidationError ||
+        err instanceof InteractiveViewValidationError
+      ) {
         return reply
           .code(400)
           .send({ code: 'INVALID_REQUEST', message: err.message });
@@ -1504,13 +1535,60 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(404).send({ message: 'Canvas not found' });
       }
       const threads: QuerySpaceChangesResponse['threads'] = {};
+      // Which nodes still have a record in each thread read: what the
+      // caller's seen record is pruned against.
+      const live = new Map<string, Set<string>>();
       await Promise.all(
         [...new Set(parsed.data.threadIds)].map(async (threadId) => {
           const changes = await handle.changes.read(threadId);
           if (changes.length > 0) threads[threadId] = changes;
+          live.set(
+            threadId,
+            new Set(changes.flatMap((change) => change.nodeId ?? [])),
+          );
         }),
       );
-      return reply.send({ threads });
+      const seen = await pruneSeenChanges(request.params.canvasId, live);
+      return reply.send({ threads, seen });
+    },
+  );
+
+  // What the caller has seen of the Space's changes. Seeing is personal, so
+  // both routes need only read access: recording it changes nothing anyone
+  // else reads.
+  fastify.get<{
+    Params: { canvasId: string };
+    Reply: ApiResult<SeenChangesResponse>;
+  }>('/:canvasId/changes/seen', async function (request, reply) {
+    const { canvasId } = request.params;
+    if (!(await getStructuredStore().space(canvasId).read())) {
+      return reply.code(404).send({ message: 'Canvas not found' });
+    }
+    return reply.send({ seen: await readSeenChanges(canvasId) });
+  });
+
+  fastify.post<{
+    Params: { canvasId: string };
+    Reply: ApiResult<SeenChangesResponse>;
+  }>(
+    '/:canvasId/changes/seen',
+    { config: { spaceAccess: 'read' } },
+    async function (request, reply) {
+      const { canvasId } = request.params;
+      const parsed = markSeenChangesBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ message: parsed.error.message });
+      }
+      if (!(await getStructuredStore().space(canvasId).read())) {
+        return reply.code(404).send({ message: 'Canvas not found' });
+      }
+      const seen = await markSeenChanges(canvasId, parsed.data.seen);
+      // The same person's other devices, and their other pages, follow.
+      publishCanvasUpdate(canvasId, {
+        type: 'invalidate',
+        data: { seenChanged: true },
+      });
+      return reply.send({ seen });
     },
   );
 
@@ -1556,15 +1634,12 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.send({ removed: false });
       }
       try {
-        const out = await applyDeltasOnServer({
+        await applyDeltasOnServer({
           canvasId,
           deltas: record.revertDeltas,
           change: record,
           originator: { source: 'ui' },
         });
-        if (out.toVersion > out.fromVersion) {
-          publishCanvasUpdate(canvasId, canvasUpdateOf(out));
-        }
       } catch (err) {
         if (err instanceof CanvasNotFoundError) {
           return reply.code(404).send({ message: 'Canvas not found' });

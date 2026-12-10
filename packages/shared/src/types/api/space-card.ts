@@ -25,11 +25,37 @@ export const spaceCardAgentSchema = z.object({
   agentBinding: agentBindingSchema.optional(),
   agentIcon: agentIconSchema.optional(),
   agentMode: z.enum(['ask', 'operate']).optional(),
+  lastActivityAt: z.number().optional(),
   status: z.enum(['running', 'approval', 'error', 'unread', 'unknown', 'idle']),
 });
 export type SpaceCardAgent = z.infer<typeof spaceCardAgentSchema>;
 export const spaceAgentActivitySchema = z.array(spaceCardAgentSchema);
 export type SpaceAgentActivity = z.infer<typeof spaceAgentActivitySchema>;
+
+export const workspaceActiveAgentsQuerySchema = z.object({
+  excludeCanvasId:
+    recentCanvasConversationParamsSchema.shape.canvasId.optional(),
+});
+export type WorkspaceActiveAgentsQuery = z.infer<
+  typeof workspaceActiveAgentsQuerySchema
+>;
+
+export const workspaceActiveAgentSpaceSchema = z.object({
+  canvasId: z.string().min(1),
+  title: z.string().nullable(),
+  updatedAt: z.number(),
+  agents: spaceAgentActivitySchema,
+});
+export type WorkspaceActiveAgentSpace = z.infer<
+  typeof workspaceActiveAgentSpaceSchema
+>;
+
+export const workspaceActiveAgentsResponseSchema = z.object({
+  spaces: z.array(workspaceActiveAgentSpaceSchema),
+});
+export type WorkspaceActiveAgentsResponse = z.infer<
+  typeof workspaceActiveAgentsResponseSchema
+>;
 
 export const spaceCardSnapshotSchema = z.discriminatedUnion('status', [
   z.object({

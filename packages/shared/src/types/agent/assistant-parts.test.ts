@@ -20,7 +20,7 @@ describe('variantForInternalTool', () => {
     },
   );
 
-  it.each(['inspect_edges', 'fs_write'])(
+  it.each(['inspect_edges', 'fs_write', 'set_conversation_title'])(
     'routes %s through the self-describing agent-tool renderer',
     (toolName) => {
       expect(variantForInternalTool(toolName)).toBe('agent_tool');

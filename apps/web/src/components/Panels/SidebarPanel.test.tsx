@@ -87,4 +87,11 @@ describe('SidebarPanel', () => {
     render({ hideTitle: true });
     expect(container?.querySelector('.sr-only')?.textContent).toBe('Chat');
   });
+
+  it('constrains horizontal overflow on the scrollable content slot', () => {
+    render();
+    const contentSlot = container?.querySelector('.overflow-y-auto');
+    expect(contentSlot?.classList.contains('min-w-0')).toBe(true);
+    expect(contentSlot?.classList.contains('overflow-x-hidden')).toBe(true);
+  });
 });

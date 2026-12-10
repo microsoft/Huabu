@@ -59,11 +59,13 @@ import {
   rerouteAllEdges,
   resolveFrameTrackCount,
   describeStructuredDropZone,
+  getGridDragGroup,
   getNodeSize,
   moveNodeIntoContainer as projectNodeIntoFrame,
-  moveNodeOutOfFrame as projectNodeOutOfFrame,
   normalizeTreeOrder,
   projectAffectedFrameGeometry,
+  projectDragDepartures,
+  draggedRectsInFrame,
   type AlignDirection,
   type Delta,
   type ExecutorOptions,
@@ -85,8 +87,6 @@ import {
 import {
   isPointInTrackGap,
   resolveGridDrop,
-  getGridDragGroup,
-  gridDragRequests,
   resolveMasonryDrop,
 } from '@/handler/masonryDrop';
 import { projectStructuredTargetGeometry } from '@/handler/projectStructuredTargetGeometry';
@@ -109,7 +109,10 @@ import {
   writeDragDecision,
 } from '@/handler/snap/snapSession';
 import { getElectronBridge } from '@/hooks/useElectron';
-import { getCanvasViewportCenter } from '@/utils/canvasViewport';
+import {
+  getCanvasViewportCenter,
+  getMountedCanvasViewportCenter,
+} from '@/utils/canvasViewport';
 import {
   desktopStorageKey,
   readApplicationPreference,
@@ -123,12 +126,13 @@ import {
 } from '@/utils/spaceHierarchy';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
+import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import { canStartEditing } from './canvasPresence/editLock';
 import { pageIsEditing } from './canvasPresence/localEditing';
 import { useIdentityStore } from './identityStore';
+import { useImportPlaceholderStore } from './importPlaceholderStore';
 import { useWorkspaceStore } from './workspaceStore';
-import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { ApiError } from '../api/_client';
 import { agentApi } from '../api/agent';
 import { cloneArtifactToCanvas, resolveArtifactUrl } from '../api/artifact';
@@ -142,6 +146,7 @@ import { measureMissingAutoHeights } from './canvasStore/height/measureMissingAu
 import { normalizeFrameHeaderInsets } from './canvasStore/load/normalizeFrameHeaderInsets';
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
+import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
 import { warmupNodeHeights } from './canvasStore/load/warmupNodeHeights';
 import { paintOrderMiddleware } from './canvasStore/paintOrderFunnel';
 import {
@@ -172,6 +177,7 @@ import {
   deriveHeldKeys,
   EXISTENCE_UNIT,
   nodeUnitKey,
+  type WithheldUnit,
 } from './canvasStore/sync/inFlight';
 import {
   commandsForLocalDiff,
@@ -183,6 +189,8 @@ import {
   changedUnits,
   PARENT_UNIT,
   PLACEMENT_UNITS,
+  readUnit,
+  unitValuesEqual,
   writeUnit,
   type UnitNode,
 } from './canvasStore/sync/propertyUnits';
@@ -211,6 +219,10 @@ import {
   type CanvasSyncState,
 } from './canvasStore/sync/syncStatus';
 import { useChatStore } from './chatStore';
+import {
+  hasDirtyDataPreviewSessions,
+  useDataPreviewDraftStore,
+} from './dataPreviewDraftStore';
 import { useGesturePreviewStore } from './gesturePreviewStore';
 import { usePanelStore } from './panelStore';
 import {
@@ -225,6 +237,8 @@ import { getNoteFixedHeight } from '../components/Nodes/note/heightMemory';
 import {
   resumeHeightCommits,
   suspendHeightCommits,
+  isHeightCommitSuspended,
+  onHeightCommitsSettled,
 } from '../components/Nodes/shared/height/commitSuspension';
 import { copyCanvasClipboard, copyToClipboard } from '../utils/io/clipboard';
 import { nodesToPlainText } from '../utils/io/nodeToPlainText';
@@ -864,7 +878,6 @@ type RFState = {
     height: number;
   }) => void;
   unframe: (frameId: string) => void;
-  toggleNodeLock: (nodeId: string) => void;
   /** Convert a `text` node to a `note` node or vice-versa (preserves content; undoable). */
   convertNodeType: (nodeId: string, to: 'text' | 'note') => void;
 
@@ -1550,12 +1563,18 @@ function sameBox(a: MeasuredBox | undefined, b: MeasuredBox): boolean {
  *
  * A box measured against a body the server has not received would be
  * refused there, so it waits for the content save.
+ *
+ * What the renderer measured is what `observed` says (a measurement event,
+ * or a read of the mounted element), else this page's last measurement of
+ * the node. The store's `node.measured` is not consulted: it also carries the
+ * box a server update stored for the node, which is not this page's.
  */
 function reportMeasuredSizes(
   nodeIds: Iterable<string>,
   held?: { prev: SyncState; next: SyncState },
   /** A node whose content save was just acknowledged. */
   savedNodeId?: string,
+  observed?: ReadonlyMap<string, { width: number; height: number }>,
 ): void {
   const state = useCanvasStore.getState();
   if (!spaceAcceptsEdits(state.canvasId) || !selectCanWriteCanvas(state))
@@ -1566,16 +1585,18 @@ function reportMeasuredSizes(
   for (const node of state.nodes) {
     if (!wanted.has(node.id)) continue;
     if (getHeightPolicy(node.type).kind !== 'content') continue;
-    const { width, height } = node.measured ?? {};
+    const before = localSizes.get(node.id);
+    const seen = observed?.get(node.id);
     if (
-      typeof width !== 'number' ||
-      typeof height !== 'number' ||
-      !(width > 0) ||
-      !(height > 0)
+      seen &&
+      !(Number.isFinite(seen.width) && seen.width > 0 && seen.height > 0)
     )
       continue;
-    const box: MeasuredBox = { key: measuredSizeKey(node), width, height };
-    const before = localSizes.get(node.id);
+    const box: MeasuredBox | undefined = seen
+      ? { key: measuredSizeKey(node), width: seen.width, height: seen.height }
+      : before;
+    if (!box) continue;
+    const { width, height } = box;
     localSizes.set(node.id, box);
     if (sameBox(reportedSizes.get(node.id), box)) continue;
     const stored = readMeasuredSizeHint(node);
@@ -1621,37 +1642,103 @@ function reportMeasuredSizes(
   });
 }
 
-/** How long the renderer gets to reflow before a changed node is checked. */
+/** How long the renderer gets to reflow before a node is checked. */
 const MEASURED_SIZE_SETTLE_MS = 120;
 
+const pendingSizeChecks = new Set<string>();
+let sizeCheckTimer: ReturnType<typeof setTimeout> | undefined;
+
 /**
- * After a batch changed what a renderer-sized node's box is measured
- * against (its content, its authored width), look at the box again once the
- * renderer has reflowed. A resize that ends on the size its last live tick
- * left produces no further measurement event, yet the stored box describes
- * the old width.
+ * Ask for a node's stored box to be checked against what its renderer
+ * measures now, once the renderer has reflowed. Requests made in the same
+ * window are checked together.
+ *
+ * This is the one way a node is checked without a measurement event, which
+ * React Flow does not emit when the card is as large as the store holds: a
+ * node whose key changed (see {@link nodesWithNewKey}) and a node whose
+ * renderer has just mounted both ask. A node with no mounted renderer is
+ * skipped; its mount asks.
  */
-function scheduleMeasuredSizeCheck(
+export function requestMeasuredSizeCheck(nodeId: string): void {
+  pendingSizeChecks.add(nodeId);
+  scheduleSizeCheck();
+}
+
+function scheduleSizeCheck(): void {
+  if (sizeCheckTimer !== undefined || pendingSizeChecks.size === 0) return;
+  const { canvasId } = useCanvasStore.getState();
+  sizeCheckTimer = setTimeout(() => {
+    sizeCheckTimer = undefined;
+    // A pan, zoom, drag or resize is under way: the renderer shows a preview
+    // (a width not yet committed), which the server would ignore, and nothing
+    // would ask again once the gesture ends on the same key. The requests
+    // wait, and are made again when it settles.
+    if (isHeightCommitSuspended()) return;
+    const nodeIds = [...pendingSizeChecks];
+    pendingSizeChecks.clear();
+    if (useCanvasStore.getState().canvasId !== canvasId) return;
+    const observed = new Map<string, { width: number; height: number }>();
+    for (const id of nodeIds) {
+      const box = renderedBoxOf(id);
+      if (box) observed.set(id, box);
+    }
+    if (observed.size > 0)
+      reportMeasuredSizes(observed.keys(), undefined, undefined, observed);
+  }, MEASURED_SIZE_SETTLE_MS);
+}
+
+onHeightCommitsSettled(scheduleSizeCheck);
+
+function forgetMeasuredSizeChecks(): void {
+  pendingSizeChecks.clear();
+  if (sizeCheckTimer !== undefined) clearTimeout(sizeCheckTimer);
+  sizeCheckTimer = undefined;
+}
+
+/**
+ * The box a node's mounted renderer has, as React Flow measures it, or
+ * `undefined` for a node with no renderer (scrolled out of view).
+ */
+function renderedBoxOf(
+  nodeId: string,
+): { width: number; height: number } | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const element = document.querySelector<HTMLElement>(
+    `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
+  );
+  if (!element) return undefined;
+  const { offsetWidth: width, offsetHeight: height } = element;
+  return width > 0 && height > 0 ? { width, height } : undefined;
+}
+
+/**
+ * The renderer-sized nodes of `after` whose key differs from the one they
+ * had in `before`: what their box was measured against changed, so the box
+ * stored for them is filed under the old key.
+ */
+function nodesWithNewKey(
   before: readonly Node[],
   after: readonly Node[],
-): void {
-  if (before === after) return;
-  const previous = new Map(before.map((node) => [node.id, node]));
-  const nodeIds = after.flatMap((node) => {
-    const start = previous.get(node.id);
-    return start &&
-      start !== node &&
-      getHeightPolicy(node.type).kind === 'content' &&
-      measuredSizeKey(start) !== measuredSizeKey(node)
-      ? [node.id]
-      : [];
-  });
-  if (nodeIds.length === 0) return;
-  const { canvasId } = useCanvasStore.getState();
-  setTimeout(() => {
-    if (useCanvasStore.getState().canvasId === canvasId)
-      reportMeasuredSizes(nodeIds);
-  }, MEASURED_SIZE_SETTLE_MS);
+): string[] {
+  // Most nodes of an update are the very objects they were, and most changes
+  // leave a node's data and width alone, which is cheaper to see than its key.
+  let previous: Map<string, Node> | undefined;
+  const nodeIds: string[] = [];
+  for (let index = 0; index < after.length; index++) {
+    const node = after[index];
+    const inPlace = before[index];
+    if (inPlace === node) continue;
+    const start =
+      inPlace?.id === node.id
+        ? inPlace
+        : (previous ??= new Map(before.map((n) => [n.id, n]))).get(node.id);
+    if (!start || start === node) continue;
+    if (getHeightPolicy(node.type).kind !== 'content') continue;
+    if (start.data === node.data && start.style?.width === node.style?.width)
+      continue;
+    if (measuredSizeKey(start) !== measuredSizeKey(node)) nodeIds.push(node.id);
+  }
+  return nodeIds;
 }
 
 /**
@@ -2663,6 +2750,7 @@ export function resetCanvasSyncForTests(): void {
   sizesAwaitingContent.clear();
   reportedSizes.clear();
   localSizes.clear();
+  forgetMeasuredSizeChecks();
   failedRestores.clear();
   dismissSyncNotice();
   releaseHeldReload();
@@ -2806,6 +2894,7 @@ export async function discardPendingSaves(canvasId: string): Promise<void> {
       throw new Error('Space changed while discarding edits');
     nodeContentQueue.discardCanvas(canvasId);
     canvasHistoryManager.clearCanvas(canvasId);
+    useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
     useCanvasStore.getState()._setStateRaw({
       canvasId: '',
       canvasTitle: '',
@@ -2864,7 +2953,11 @@ export async function savedBeforeLeaving(): Promise<boolean> {
 export function hasUnsavedCanvasEdits(): boolean {
   const { canvasId } = useCanvasStore.getState();
   if (!canvasId) return false;
-  return hasUnsavedContent() || browserSync.queue.hasUserPending(canvasId);
+  return (
+    hasUnsavedContent() ||
+    browserSync.queue.hasUserPending(canvasId) ||
+    hasDirtyDataPreviewSessions(canvasId)
+  );
 }
 
 /** Unsaved work of the per-node content PUT. */
@@ -3804,7 +3897,7 @@ const useCanvasStore = create<RFState>()(
           ? editResults.find((edit) => !edit.applied)
           : undefined;
         if (refusedEdit) {
-          const hint = refusedGestureHint(commands, refusedEdit, state.nodes);
+          const hint = refusedGestureHint(refusedEdit);
           if (hint) showRefusedGestureHint(hint);
           // What a drag moved tick by tick belongs to the refused gesture:
           // the nodes go back to where the drag began and no move is sent.
@@ -3902,8 +3995,6 @@ const useCanvasStore = create<RFState>()(
           ).keys(),
         );
       }
-
-      if (closesGesture) scheduleMeasuredSizeCheck(state.nodes, get().nodes);
 
       // A routed batch that sends nothing (a selection change) leaves the
       // gesture open for the batch that will.
@@ -4091,7 +4182,24 @@ const useCanvasStore = create<RFState>()(
       // about, and what the conversation's change card marks. A custom
       // property kept back is not among them: the later writer of a
       // property wins without a notice, here as everywhere.
-      const skippedNodeIds = [...withheld]
+      // A value kept back that equals what this page shows loses nothing
+      // (the echo of a type change carries the body it already shows), so
+      // it is no reason to tell anyone.
+      const localById = new Map(view.nodes.map((n) => [n.id, n]));
+      const losesNothing = (unit: WithheldUnit): boolean => {
+        const local = localById.get(unit.nodeId);
+        return (
+          unit.unit !== EXISTENCE_UNIT &&
+          local !== undefined &&
+          unitValuesEqual(readUnit(local, unit.unit), unit.value)
+        );
+      };
+      // The echo of this page's own batch is nobody's change to skip: what
+      // the person typed since is kept, and nobody else wrote it.
+      const toldAbout = remote.own
+        ? []
+        : remote.withheld.filter((u) => !losesNothing(u));
+      const skippedNodeIds = [...withheldByNode(toldAbout)]
         .filter(
           ([nodeId, units]) =>
             deletedElsewhere.has(nodeId) ||
@@ -4156,8 +4264,11 @@ const useCanvasStore = create<RFState>()(
       // found". Re-establish parent-before-child here.
       const orderedNodes = normalizeTreeOrder(applied.nodes as NestableNode[]);
 
+      // A node a retired lock once pinned can still arrive here (a reverted
+      // Agent deletion restores it as stored), so forget the lock as the load
+      // does.
       get()._setStateRaw({
-        nodes: orderedNodes as Node[],
+        nodes: stripLegacyNodeLocks(orderedNodes as Node[]),
         edges: applied.edges as Edge[],
         // The raw setter does not follow the history; an update can have
         // added an entry above, and the undo buttons read these.
@@ -4251,13 +4362,19 @@ const useCanvasStore = create<RFState>()(
           return;
         }
       }
-      // Fullscreen Preview unmounts Canvas; retain a nearby placement until
-      // the queued reveal can run against the restored, unobscured viewport.
-      const viewportCenter = getCanvasViewportCenter(get());
+      // Studio and Fullscreen Preview unmount Canvas: distinguish a live
+      // mounted viewport from a stored viewport so initial empty-Space creates
+      // stay near the saved view while subsequent unmounted creates step
+      // cleanly to the right instead of stacking on a frozen centre.
+      const viewportCenter = getMountedCanvasViewportCenter(get());
+      const savedViewportCenter = viewportCenter
+        ? undefined
+        : getCanvasViewportCenter(get());
       const uiState: UiResolverState = {
         nodes: get().nodes,
         edges: get().edges,
         ...(viewportCenter ? { viewportCenter } : {}),
+        ...(savedViewportCenter ? { savedViewportCenter } : {}),
       };
       const execution = resolveUiIntent(intent, uiState);
       if (execution.rejectionKey) {
@@ -4631,6 +4748,7 @@ const useCanvasStore = create<RFState>()(
         sizesAwaitingContent.clear();
         reportedSizes.clear();
         localSizes.clear();
+        forgetMeasuredSizeChecks();
         failedRestores.clear();
         for (const node of loadedNodes) {
           const { hint } = readAutoHeightHint(node);
@@ -4639,8 +4757,13 @@ const useCanvasStore = create<RFState>()(
         }
         // Do not autosave the loaded baseline again. The no-autosave setter
         // also skips history availability sync, so restore those flags here.
+        // The node lock is retired: forget what it left on a Space saved
+        // before, in memory only, like the retired topology above. This is
+        // the last step on purpose: the header-inset migration above still
+        // sees a Frame the lock pinned and leaves it as stored, as it did
+        // while the lock existed, instead of writing new geometry for it.
         get()._setStateRaw({
-          nodes: warmedNodes,
+          nodes: stripLegacyNodeLocks(warmedNodes),
           edges: warmedEdges,
           // A refresh leaves the view where the user has it.
           ...(inPlace ? {} : { viewport: loadedViewport }),
@@ -5051,6 +5174,8 @@ const useCanvasStore = create<RFState>()(
         // are recorded, the resolver sees an empty cache for those
         // ids and short-circuits via `intent.bypassReparent`.
         clearDragDecisions();
+        // Frame each dragged node would belong to if released this tick.
+        const landingFrameById = new Map<string, string | undefined>();
 
         for (const dn of draggedNodes) {
           const originalNode = nodes.find((n) => n.id === dn.id);
@@ -5166,22 +5291,19 @@ const useCanvasStore = create<RFState>()(
               enterFrameId: targetFrameId ?? null,
             });
           }
+          landingFrameById.set(
+            dn.id,
+            targetFrameId ??
+              (wouldUnframeNow ? undefined : originalNode.parentId),
+          );
         }
 
-        let projectedSourceNodes = liveNodes;
-        for (const leavingIds of leavingByFrame.values()) {
-          for (const leavingId of leavingIds) {
-            projectedSourceNodes = projectNodeOutOfFrame(
-              projectedSourceNodes,
-              leavingId,
-            );
-          }
-        }
-        let projectedGestureNodes = projectAffectedFrameGeometry(
-          projectedSourceNodes,
-          leavingByFrame.keys(),
+        // The canvas the release would find, shared with the committed drop.
+        let projectedGestureNodes = projectDragDepartures(
+          liveNodes,
+          [...leavingByFrame.values()].flatMap((ids) => [...ids]),
           edges,
-        ).nodes;
+        );
         const liveById = new Map(liveNodes.map((node) => [node.id, node]));
         const publishGeometryProjection = (projection: NestableNode[]) => {
           const geometryPreviews = projection.flatMap((node) => {
@@ -5342,30 +5464,23 @@ const useCanvasStore = create<RFState>()(
                 ? { x: liveDragged.position.x, y: liveDragged.position.y }
                 : null;
 
-          // Frame-local rect of the dragged node so the indicator can
-          // size the new-track ghost and rank the insertion line.
-          const draggedAbs = getFrameAbsolutePosition(
+          // Frame-local rects of the grabbed node and of the rest of the
+          // selection that lands in this Frame with it, read the way the
+          // committed drop reads them.
+          const [draggedRect, ...companions] = draggedRectsInFrame(
+            liveNodes,
             projectedGestureNodes,
-            draggedNode.id,
+            targetFrameId,
+            [
+              draggedNode.id,
+              ...draggedNodes.flatMap((node) =>
+                node.id !== draggedNode.id &&
+                landingFrameById.get(node.id) === targetFrameId
+                  ? [node.id]
+                  : [],
+              ),
+            ],
           );
-          const projectedDragged = projectedGestureNodes.find(
-            (node) => node.id === draggedNode.id,
-          );
-          const draggedSize = projectedDragged
-            ? getNodeSize(projectedDragged)
-            : liveDragged
-              ? getNodeSize(liveDragged)
-              : null;
-          const draggedRect =
-            frameAbs && draggedAbs && draggedSize
-              ? {
-                  id: draggedNode.id,
-                  x: draggedAbs.x - frameAbs.x,
-                  y: draggedAbs.y - frameAbs.y,
-                  width: draggedSize.width,
-                  height: draggedSize.height,
-                }
-              : undefined;
 
           const draggedNodeIds = [
             draggedNode.id,
@@ -5422,15 +5537,6 @@ const useCanvasStore = create<RFState>()(
             projectedGestureNodes,
             targetFrameId,
           );
-          const requests =
-            gridGroup && masonry && rowTarget
-              ? gridDragRequests(
-                  gridGroup,
-                  draggedNode.id,
-                  { target: masonry.target, rowTarget },
-                  count,
-                )
-              : undefined;
           const zone = framePoint
             ? describeStructuredDropZone(
                 projectedGestureNodes,
@@ -5439,7 +5545,12 @@ const useCanvasStore = create<RFState>()(
                 gridCfg.axis,
                 count,
                 draggedRect,
-                { edges, target: masonry?.target, rowTarget, requests },
+                {
+                  edges,
+                  target: masonry?.target,
+                  rowTarget,
+                  companions,
+                },
               )
             : null;
 
@@ -5959,20 +6070,26 @@ const useCanvasStore = create<RFState>()(
       if (frameGeometryChanged) set({ nodes: nextNodes });
       else get()._setStateRaw({ nodes: nextNodes });
       if (!resizeCtx && !isSnapSessionActive()) {
-        const measuredIds = sanitized.flatMap((change) =>
-          change.type === 'dimensions' && !change.resizing && change.dimensions
-            ? [change.id]
-            : [],
-        );
-        if (measuredIds.length > 0) {
+        const observed = new Map<string, { width: number; height: number }>();
+        for (const change of sanitized) {
+          if (
+            change.type === 'dimensions' &&
+            !change.resizing &&
+            change.dimensions
+          )
+            observed.set(change.id, change.dimensions);
+        }
+        if (observed.size > 0) {
           reportMeasuredSizes(
-            measuredIds,
+            observed.keys(),
             frameGeometryChanged
               ? {
                   prev: beforeMeasure,
                   next: { nodes: get().nodes, edges: get().edges },
                 }
               : undefined,
+            undefined,
+            observed,
           );
         }
       }
@@ -6299,6 +6416,12 @@ const useCanvasStore = create<RFState>()(
 
     selectNodes: (ids, multiSelect = false) => {
       const state = get();
+      // Upload cards are selected next to the nodes but live outside this
+      // store; replacing the selection replaces theirs too.
+      if (!multiSelect)
+        useImportPlaceholderStore
+          .getState()
+          .setAllSelected(state.canvasId, false);
       const workspace = useWorkspaceStore.getState();
       if (state.canvasId === workspace.worldCanvasId) {
         const visible = new Set(
@@ -6352,10 +6475,6 @@ const useCanvasStore = create<RFState>()(
 
     unframe: (frameId) => {
       get().dispatchUiIntent({ type: 'DISSOLVE_FRAME', frameId });
-    },
-
-    toggleNodeLock: (nodeId) => {
-      get().dispatchUiIntent({ type: 'TOGGLE_NODE_LOCK', nodeId });
     },
 
     convertNodeType: (nodeId, to) => {
@@ -6878,6 +6997,18 @@ usePanelStore.subscribe((next, previous) => {
       usePreviewWorkspaceStore.getState().workspace,
     );
   }
+});
+
+// A renderer-sized node whose key changed — a Question renamed, a Text
+// edited, a card resized in width — keeps a stored box filed under the old
+// key, however the change reached the store: an update, fetched content, a
+// released hold, a load in place or this page's own edit. One subscription
+// sees them all, so a path that replaces nodes cannot forget to ask.
+useCanvasStore.subscribe((next, previous) => {
+  if (next.nodes === previous.nodes || next.canvasId !== previous.canvasId)
+    return;
+  for (const nodeId of nodesWithNewKey(previous.nodes, next.nodes))
+    requestMeasuredSizeCheck(nodeId);
 });
 
 export default useCanvasStore;

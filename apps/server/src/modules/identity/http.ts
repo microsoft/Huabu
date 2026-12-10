@@ -4,10 +4,13 @@
 import { timingSafeEqual } from 'node:crypto';
 
 import {
+  TUNNEL_PREFIX,
   isAgentCredential,
   readAgentCredential,
   registerAgentIdentity,
 } from './agent-credentials.js';
+import { REFRESH_PREFIX } from './enrollment-crypto.js';
+import { mountEnrollmentRoutes } from './enrollment-routes.js';
 import { openPersonalSettings, useCaller } from './personal-settings.js';
 import {
   getRequestAuthorizations,
@@ -26,6 +29,7 @@ import {
 } from '../workspace/context.js';
 
 import type { AgentReachback } from './agent-credentials.js';
+import type { DeviceEnrollments } from './device-enrollments.js';
 import type { IdentityCredentials, IdentityService } from './service.js';
 import type { IdentityResponse } from '@huabu/shared';
 import type { FastifyInstance } from 'fastify';
@@ -48,8 +52,13 @@ const SESSION_COOKIE = 'huabu_session';
 function sessionAuthorization(cookieHeader: string | undefined) {
   for (const part of cookieHeader?.split(';') ?? []) {
     const [name, ...value] = part.trim().split('=');
-    if (name === SESSION_COOKIE && value.length)
-      return `Bearer ${decodeURIComponent(value.join('='))}`;
+    if (name === SESSION_COOKIE && value.length) {
+      try {
+        return `Bearer ${decodeURIComponent(value.join('='))}`;
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }
@@ -70,6 +79,7 @@ export function registerIdentity(
   app: FastifyInstance,
   options: {
     service: IdentityService;
+    enrollments?: DeviceEnrollments;
     getConnectionToken: () => string | undefined;
     /** The Server is reached over HTTPS, as its configured public origin says. */
     secureOrigin?: boolean;
@@ -87,7 +97,7 @@ export function registerIdentity(
   if (!Number.isFinite(interval) || interval <= 0) {
     throw new Error('Identity revalidation interval must be positive');
   }
-  registerAgentIdentity(app, service, interval);
+  registerAgentIdentity(app, service, interval, options.enrollments);
   const activeResponses = new Set<() => void>();
   app.addHook('preClose', async () => {
     for (const close of activeResponses) close();
@@ -109,6 +119,24 @@ export function registerIdentity(
     const identityRoute = path === '/api/identity' || path === SESSION_PATH;
     if (identityRoute) reply.header('Cache-Control', 'no-store');
     if (request.method === 'OPTIONS') return;
+    if (request.is404 && path.startsWith('/api/agentlet/')) return;
+    // A browser cannot attach a header to an image, frame or download, so in
+    // Bubble mode its session cookie carries the same Bearer credential.
+    const authorization =
+      request.headers.authorization ??
+      (service.provider === 'bubble'
+        ? sessionAuthorization(request.headers.cookie)
+        : undefined);
+    // Even route-owned Bubble endpoints may use a permissive development
+    // authenticator. Reserve tunnel token namespaces before delegating HTTP.
+    if (service.provider === 'bubble') {
+      const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+      if (token?.startsWith(TUNNEL_PREFIX) || token?.startsWith(REFRESH_PREFIX))
+        return reply.code(401).send({
+          message: 'HTTP identity required',
+          code: 'IDENTITY_REQUIRED',
+        });
+    }
     // Matched by route, not URL, so no path spelling can borrow the exemption.
     if (request.routeOptions.config?.identity === 'route-owned') return;
     // The application shell holds no data, so Bubble mode serves it, with its
@@ -118,13 +146,6 @@ export function registerIdentity(
       request.routeOptions.config?.identity === 'shell'
     )
       return;
-    // A browser cannot attach a header to an image, frame or download, so in
-    // Bubble mode its session cookie carries the same Bearer credential.
-    const authorization =
-      request.headers.authorization ??
-      (service.provider === 'bubble'
-        ? sessionAuthorization(request.headers.cookie)
-        : undefined);
     if (
       isPublicRfsSkillBootstrapRequest({
         method: request.method,
@@ -212,6 +233,7 @@ export function registerIdentity(
       // device. Skills, scripts and agent sessions from before per-conversation
       // reachback still send it, so RFS accepts it for the device owner, with
       // that person's own Workspace and Space access and nothing more.
+      if (agentClaims.aud !== 'device') return null;
       const owner = await service.resolvePrincipal?.(agentClaims.principalId);
       if (!owner) return null;
       const workspaces = await owner.access.workspaces();
@@ -353,6 +375,7 @@ export function registerIdentity(
   );
 
   if (service.provider !== 'bubble') return;
+  if (options.enrollments) mountEnrollmentRoutes(app, options.enrollments);
   // Behind a TLS-terminating proxy the listener itself sees plain HTTP.
   const secure = (request: { protocol: string }) =>
     options.secureOrigin === true || request.protocol === 'https';

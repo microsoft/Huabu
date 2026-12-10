@@ -43,6 +43,7 @@ import {
   isElectron,
   requireDesktopTabSuccess,
 } from '../hooks/useElectron';
+import { usePreferredSpacePath } from '../hooks/usePreferredSpacePath';
 import { i18n as translations } from '../i18n';
 import {
   useCanCreateSpaces,
@@ -60,6 +61,7 @@ import type { DesktopTabsSnapshot } from '@huabu/shared/desktop-tabs';
  */
 export default function CanvasListPage() {
   const { t, i18n } = useTranslation();
+  const preferredSpacePath = usePreferredSpacePath();
   const { move, busy: moving, canMove } = useSpaceParentMove();
   const [canvases, setCanvases] = useState<CanvasSummary[]>([]);
   const [listedWorkspaceId, setListedWorkspaceId] = useState<string | null>(
@@ -467,9 +469,6 @@ export default function CanvasListPage() {
                   {t('canvasList.title')}
                 </h2>
               )}
-              <p className="text-fg-muted mt-1 text-sm">
-                {t('canvasList.subtitle')}
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <div className="relative w-full sm:w-64">
@@ -584,7 +583,7 @@ export default function CanvasListPage() {
                   className="group border-edge-default bg-surface hover:border-edge-default relative flex flex-col rounded-xl border p-5 text-left transition-all hover:shadow-md"
                 >
                   <Link
-                    to={`/canvas/${canvas.canvasId}`}
+                    to={preferredSpacePath(canvas.canvasId)}
                     onClick={() =>
                       setSpaceTitle(
                         canvas.canvasId,
@@ -622,7 +621,11 @@ export default function CanvasListPage() {
                       if (open && !canMove(canvas.canvasId))
                         void useWorkspaceStore.getState().refreshSpaceTitles();
                     }}
-                    triggerWrapperClassName="absolute top-3 right-3"
+                    triggerWrapperClassName={
+                      menuSpaceId === canvas.canvasId
+                        ? 'absolute top-3 right-3 opacity-100'
+                        : 'absolute top-3 right-3 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
+                    }
                     align="bottom-right"
                     trigger={
                       <Button

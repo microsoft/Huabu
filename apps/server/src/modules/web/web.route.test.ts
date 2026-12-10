@@ -63,6 +63,36 @@ describe('GET /api/web/page', () => {
     }
   });
 
+  it('frames a stored HTML page with the page probe', async () => {
+    const canvasId = 'c1';
+    const nodeId = 'n-page';
+    createCanvas(canvasId);
+    getCanvasStore(canvasId).writeNode(nodeId, {
+      nodeId,
+      type: 'web',
+      label: 'A page made here',
+      content: '',
+      src: 'art_abc.html',
+    });
+
+    const app = await buildApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/web/page?canvasId=${canvasId}&nodeId=${nodeId}`,
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        src: '/api/canvas/c1/artifact/art_abc.html?probe=1',
+        kind: 'html',
+        embeddable: true,
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
   it('routes Interactive Views through the restricted renderer endpoint', async () => {
     const canvasId = 'c-view';
     const nodeId = 'node-view';
@@ -116,7 +146,7 @@ describe('GET /api/web/page', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
-        src: '/api/interactive-views/c-view/node-view/renderer',
+        src: '/api/interactive-views/c-view/node-view/renderer?probe=1',
         kind: 'html',
         embeddable: true,
       });

@@ -41,6 +41,33 @@ const FIXED_NODE = {
 };
 
 describe('AgentThreadResolver', () => {
+  it('names the Agent Node a conversation runs as, with a bounded one-line title', async () => {
+    const resolver = createResolver([
+      {
+        id: 'node-a',
+        type: 'question',
+        data: {
+          threadId: 'thread-a',
+          label: `  README\n诊断  ${'x'.repeat(200)}`,
+        },
+      },
+      { id: 'node-note', type: 'note', data: { threadId: 'thread-note' } },
+      { id: 'node-b', type: 'question', data: { threadId: 'thread-b' } },
+    ]);
+
+    const named = await resolver.describeAgentNode('c1', 'thread-a');
+    expect(named).toMatchObject({ nodeId: 'node-a', threadId: 'thread-a' });
+    expect(named?.label).toHaveLength(80);
+    expect(named?.label?.startsWith('README 诊断 x')).toBe(true);
+    expect(await resolver.describeAgentNode('c1', 'thread-b')).toEqual({
+      nodeId: 'node-b',
+      threadId: 'thread-b',
+    });
+    // Not an Agent Node, or not on this Space: no sender.
+    expect(await resolver.describeAgentNode('c1', 'thread-note')).toBeNull();
+    expect(await resolver.describeAgentNode('c1', 'thread-none')).toBeNull();
+  });
+
   it('resolves selectable and fixed Agent Nodes without applying binding policy', async () => {
     const selectable = {
       ...FIXED_NODE,

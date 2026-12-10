@@ -132,7 +132,6 @@ describe('inspect_nodes / outline — dual-field coordinates', () => {
           layoutMode: 'column',
           gridCount: 1,
           layoutOrder: [['b', 'a']],
-          locked: true,
         },
       },
       {
@@ -249,6 +248,43 @@ describe('inspect_nodes / outline — dual-field coordinates', () => {
       // frame (1000,500) + inner (100,100) + (10,20)
       absolutePosition: { x: 1110, y: 620 },
     });
+  });
+
+  it('names the conversations that made or changed a node, when their Agent Node is here', async () => {
+    seed(CANVAS, [
+      {
+        id: 'agent',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        label: 'Agent',
+        threadId: 'thread-here',
+      },
+      {
+        id: 'product',
+        type: 'note',
+        position: { x: 400, y: 0 },
+        label: 'Product',
+        data: {
+          agentSources: [
+            { threadId: 'thread-gone', kind: 'update', at: 2 },
+            { threadId: 'thread-here', kind: 'create', at: 1 },
+          ],
+        },
+      },
+    ]);
+    const result = await inspectNodes(CANVAS, { ids: ['agent', 'product'] });
+    if ('error' in result) throw new Error(result.error);
+    const nodes = new Map(result.nodes.map((node) => [node.id, node]));
+
+    expect(nodes.get('product')?.agentSources).toEqual([
+      {
+        threadId: 'thread-here',
+        kind: 'create',
+        at: 1,
+        agentNodeId: 'agent',
+      },
+    ]);
+    expect(nodes.get('agent')?.agentSources).toBeUndefined();
   });
 
   it('get_canvas_outline emits the same dual fields', async () => {

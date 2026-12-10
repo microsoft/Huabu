@@ -440,6 +440,24 @@ export const acpPermissionDecisionResponseSchema = z.object({
   resolved: z.boolean(),
 }) satisfies z.ZodType<AcpPermissionDecisionResponse>;
 
+// ─── Steering ──────────────────────────────────────────────────────────
+
+/** A user message to deliver into the turn running on the thread. */
+export const acpSteerRequestSchema = z.object({
+  text: z.string().trim().min(1).max(100_000),
+});
+export type AcpSteerRequest = z.infer<typeof acpSteerRequestSchema>;
+
+/**
+ * `injected`: the agent took the message into the running turn. Anything else
+ * means nothing was sent and the caller falls back to interrupting the turn:
+ * `unsupported` (the agent cannot take input mid-turn) or `not_running`.
+ */
+export const acpSteerResponseSchema = z.object({
+  outcome: z.enum(['injected', 'unsupported', 'not_running']),
+});
+export type AcpSteerResponse = z.infer<typeof acpSteerResponseSchema>;
+
 // ─── Session-meta set-RPCs (zod) ───────────────────────────────────────
 
 const externalAgentInteractionTargetSchema = z.object({
@@ -543,6 +561,7 @@ export const agentletConnectionCommandRequestSchema = z
     origin: z.url().max(2048),
     shell: connectionShellSchema,
     format: connectionCopyFormatSchema,
+    agentletId: z.string().min(1).optional(),
   })
   .strict();
 export type AgentletConnectionCommandRequest = z.infer<
@@ -614,7 +633,12 @@ export const acpProfilesListResponseSchema = z.object({
   connectedDevices: z.array(connectedAgentletDeviceSchema),
   /** Display metadata only; presence never implies a live connection. */
   knownDevices: z.array(agentletDeviceSchema).optional(),
-  /** Connected persisted device identity on the Server's filesystem; absent on older servers. */
+  /**
+   * Persisted Agentlet device identity on the Server's own filesystem, whether
+   * or not that device is connected; `null` when absent, unreadable or not
+   * applicable (Bubble), and absent on older servers. Consumers check the
+   * connected device list before offering its folder picker.
+   */
   folderPickerAgentletId: z.string().min(1).nullable().optional(),
   /**
    * Health of the Server's own supervised Agentlet worker, or `null` when this

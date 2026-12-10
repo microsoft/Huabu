@@ -284,6 +284,19 @@ export function getDescendantIds(
   nodes: NestableNode[],
   rootId: string,
 ): string[] {
+  return getDescendantIdsOf(nodes, [rootId]);
+}
+
+/**
+ * The descendants of every one of `rootIds`, each listed once, without the
+ * roots themselves unless one is a descendant of another. The child index is
+ * built once for all the roots, so the cost is one pass over `nodes` plus the
+ * subtrees, however many roots there are.
+ */
+export function getDescendantIdsOf(
+  nodes: NestableNode[],
+  rootIds: Iterable<string>,
+): string[] {
   const childrenByParent = new Map<string, string[]>();
   for (const n of nodes) {
     if (!n.parentId) continue;
@@ -293,15 +306,18 @@ export function getDescendantIds(
   }
 
   const result: string[] = [];
-  const stack: string[] = [...(childrenByParent.get(rootId) ?? [])];
+  const seen = new Set<string>();
+  for (const rootId of rootIds) {
+    const stack: string[] = [...(childrenByParent.get(rootId) ?? [])];
+    while (stack.length) {
+      const id = stack.pop();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      result.push(id);
 
-  while (stack.length) {
-    const id = stack.pop();
-    if (!id) continue;
-    result.push(id);
-
-    const kids = childrenByParent.get(id);
-    if (kids?.length) stack.push(...kids);
+      const kids = childrenByParent.get(id);
+      if (kids?.length) stack.push(...kids);
+    }
   }
 
   return result;

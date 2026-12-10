@@ -13,6 +13,7 @@ import { PDFPreview } from './PDFPreview';
 
 import type { PdfPageText } from './pdfTextIndex';
 import type * as PreviewSearchContext from '@/components/Panels/ExpandedNodePanel/PreviewSearchAdapterContext';
+import type * as ReactI18Next from 'react-i18next';
 
 interface DocumentProps {
   children: ReactNode;
@@ -34,7 +35,8 @@ const mocks = vi.hoisted(() => ({
   indexPages: new Map<number, PdfPageText>(),
 }));
 
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<typeof ReactI18Next>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));

@@ -15,6 +15,8 @@
  * is unit-testable in isolation.
  */
 
+import { NOT_STARTED_STOP_REASON, STEER_STOP_REASON } from '@agenetes/protocol';
+
 import {
   commandFromRawInput,
   isCanvasIntent,
@@ -318,6 +320,7 @@ export function buildHistoryFromTurns(
     const envelope = envelopeOf(turn);
     const viewEvent = interactiveViewEventFromSubmission(turn.request);
     let inkUserItem: Extract<ChatHistoryItem, { role: 'user' }> | null = null;
+    let turnUserItem: Extract<ChatHistoryItem, { role: 'user' }> | null = null;
 
     // 1. User item, straight from the structured envelope.
     if (envelope) {
@@ -372,6 +375,7 @@ export function buildHistoryFromTurns(
           ...(invokedSkills.length > 0 && { invokedSkills }),
         };
         messages.push(userItem);
+        turnUserItem = userItem;
         if (isCanvasIntent(envelope.user.inputKind)) inkUserItem = userItem;
       }
     } else if (viewEvent) {
@@ -382,6 +386,7 @@ export function buildHistoryFromTurns(
     }
 
     // 2. Transcript: assistant / tool items, in emission order.
+    const transcriptStart = messages.length;
     let currentAssistant: Extract<
       ChatHistoryItem,
       { role: 'assistant' }
@@ -460,15 +465,25 @@ export function buildHistoryFromTurns(
         case 'error':
           errorDetail = msg.data.error ?? 'Agent error';
           break;
+        case 'user_steer':
+          // A message sent into the running turn: later output starts a new
+          // assistant item after it, as it reads in the conversation.
+          currentAssistant = null;
+          messages.push({ role: 'user', content: msg.data.content });
+          break;
       }
     }
 
     // Turn-level plan (folded ACP overlay): appended once at the end to
     // this turn's assistant item (the last pushed message when present).
     if (planPart) {
-      const last = messages[messages.length - 1];
-      if (last && last.role === 'assistant') {
-        last.parts.push(planPart);
+      // The last assistant item of this turn; a steer message may follow it.
+      for (let i = messages.length - 1; i >= transcriptStart; i--) {
+        const item = messages[i];
+        if (item && item.role === 'assistant') {
+          item.parts.push(planPart);
+          break;
+        }
       }
     }
 
@@ -480,7 +495,9 @@ export function buildHistoryFromTurns(
     if (inkUserItem && turnIndex !== options.activeTurnIndex) {
       inkUserItem.inkInterpretation = settleInkInterpretation(
         inkUserItem.inkInterpretation,
-        stopReason === 'aborted' || stopReason === 'cancelled'
+        stopReason === 'aborted' ||
+          stopReason === 'cancelled' ||
+          stopReason === STEER_STOP_REASON
           ? 'interrupted'
           : errorDetail
             ? 'error'
@@ -489,6 +506,13 @@ export function buildHistoryFromTurns(
     }
     if (stopReason === 'aborted' || stopReason === 'cancelled') {
       messages.push({ role: 'status', status: 'interrupted' });
+    } else if (stopReason === STEER_STOP_REASON) {
+      // Interrupted so a steered message could go next: the message that
+      // follows says why, so no notice is shown for it.
+    } else if (stopReason === NOT_STARTED_STOP_REASON && turnUserItem) {
+      // The Agent never received the message: say so on the message itself
+      // rather than as an answer the Agent gave.
+      turnUserItem.notDelivered = { reason: errorDetail ?? '' };
     } else if (errorDetail) {
       messages.push({ role: 'status', status: 'error', detail: errorDetail });
     }

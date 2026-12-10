@@ -112,18 +112,9 @@ describe('resolveNodeDragStop Grid cells', () => {
       {
         target: { kind: 'into-existing', slot: 1 },
         rowTarget: { kind: 'into-existing', slot: 0 },
-        requests: [
-          {
-            nodeId: 'a',
-            target: { kind: 'into-existing', slot: 1 },
-            rowTarget: { kind: 'into-existing', slot: 0 },
-          },
-          {
-            nodeId: 'b',
-            target: { kind: 'into-existing', slot: 3 },
-            rowTarget: { kind: 'into-existing', slot: 2 },
-          },
-        ],
+        companions: nodes
+          .filter((node) => node.id === 'b')
+          .map((node) => ({ id: node.id, ...node.position, ...CHILD_SIZE })),
       },
     );
     const resolution = resolveUiIntent(

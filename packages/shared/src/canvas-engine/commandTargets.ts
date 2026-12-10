@@ -84,7 +84,6 @@ export function collectCommandIds(
       }
       break;
     case 'SET_NODE_SELECTION':
-    case 'SET_NODE_LOCKED':
     case 'CHANGE_NODE_TYPE':
       break;
   }
@@ -133,7 +132,6 @@ function unique(ids: Iterable<string | null | undefined>): string[] {
  *   creates is new, and always a root node, so nothing depends on a parent.
  * - `DELETE_NODES`: `nodeIds` (existence).
  * - `MERGE_NODE_DATA`: every `patches[].nodeId` (existence).
- * - `SET_NODE_LOCKED`: every `items[].nodeId` (existence).
  * - `CHANGE_NODE_TYPE`: `nodeId` (existence).
  * - `DISSOLVE_FRAME`: `frameId` (existence).
  * - `SET_FRAME_LAYOUT`: `frameId` (existence only), every `cells[].nodeId`
@@ -168,11 +166,6 @@ export function commandReadTargets(command: CanvasCommand): CommandReadTargets {
     case 'MERGE_NODE_DATA':
       return {
         existence: unique(command.patches.map((patch) => patch.nodeId)),
-        membership: [],
-      };
-    case 'SET_NODE_LOCKED':
-      return {
-        existence: unique(command.items.map((item) => item.nodeId)),
         membership: [],
       };
     case 'CHANGE_NODE_TYPE':

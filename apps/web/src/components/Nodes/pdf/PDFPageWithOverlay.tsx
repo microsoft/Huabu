@@ -65,7 +65,7 @@ type PDFPageWithOverlayProps = {
   pageWidth?: number;
   /** When false (default), pointer events pass through and no capture overlay is shown. */
   captureEnabled?: boolean;
-  onAreaCaptured: (event: AreaCapturedEvent) => void;
+  onAreaCaptured?: (event: AreaCapturedEvent) => void;
   /** When provided, the selection rectangle stays visible (e.g. while FloatingDragHandle is shown). */
   persistedRect?: NormalizedRect;
   /** Persistent highlights to render on this page. */
@@ -73,7 +73,8 @@ type PDFPageWithOverlayProps = {
   textSelection?: {
     rects: NormalizedRect[];
     text: string;
-    excerptFromNodeId: string;
+    excerptFromNodeId?: string;
+    canDragToCanvas?: boolean;
   };
   selectionScale?: number;
   onHighlightActivate?: (
@@ -260,7 +261,7 @@ export const PDFPageWithOverlay = ({
         return words.join(' ').replace(/\s+/g, ' ').trim();
       };
 
-      onAreaCaptured({
+      onAreaCaptured?.({
         pageIndex,
         captureRect,
         position: { x: e.clientX, y: e.clientY },
@@ -404,45 +405,52 @@ export const PDFPageWithOverlay = ({
               borderRadius: 2 / selectionScale,
             }}
           />
-          <div
-            className="pointer-events-auto absolute"
-            style={{
-              left: -28 / selectionScale,
-              top: `calc(${(textSelection.rects[0].y + textSelection.rects[0].height / 2) * 100}% - ${12 / selectionScale}px)`,
-              transform: `scale(${1 / selectionScale})`,
-              transformOrigin: 'left top',
-            }}
-          >
-            <DragToCanvasHandleButton
-              data-pdf-text-drag
-              data-popover-dismiss-ignore
-              size="sm"
-              iconSize={14}
-              title={t('node.dragSelectedTextAsNote')}
-              aria-label={t('node.dragSelectedTextAsNote')}
-              className="pdf-text-selection-grip h-6 w-6 active:cursor-grabbing"
-              onDragStart={(event) => {
-                event.stopPropagation();
-                const preview = document.createElement('div');
-                preview.className =
-                  'text-fg-default line-clamp-4 max-w-72 whitespace-pre-wrap text-xs';
-                preview.textContent = textSelection.text;
-                setDragPayload(
-                  event,
-                  {
-                    kind: 'note',
-                    origin: {
-                      type: 'user-excerpt',
-                      excerptFromNodeId: textSelection.excerptFromNodeId,
-                    },
-                    data: { content: textSelection.text },
-                  },
-                  { dragImageElement: preview },
-                );
-                event.dataTransfer.setData('text/plain', textSelection.text);
+          {(textSelection.canDragToCanvas ?? true) ? (
+            <div
+              className="pointer-events-auto absolute"
+              style={{
+                left: -28 / selectionScale,
+                top: `calc(${(textSelection.rects[0].y + textSelection.rects[0].height / 2) * 100}% - ${12 / selectionScale}px)`,
+                transform: `scale(${1 / selectionScale})`,
+                transformOrigin: 'left top',
               }}
-            />
-          </div>
+            >
+              <DragToCanvasHandleButton
+                data-pdf-text-drag
+                data-popover-dismiss-ignore
+                size="sm"
+                iconSize={14}
+                title={t('node.dragSelectedTextAsNote')}
+                aria-label={t('node.dragSelectedTextAsNote')}
+                className="pdf-text-selection-grip h-6 w-6 active:cursor-grabbing"
+                onDragStart={(event) => {
+                  event.stopPropagation();
+                  const preview = document.createElement('div');
+                  preview.className =
+                    'text-fg-default line-clamp-4 max-w-72 whitespace-pre-wrap text-xs';
+                  preview.textContent = textSelection.text;
+                  setDragPayload(
+                    event,
+                    {
+                      kind: 'note',
+                      origin: {
+                        type: 'user-excerpt',
+                        ...(textSelection.excerptFromNodeId
+                          ? {
+                              excerptFromNodeId:
+                                textSelection.excerptFromNodeId,
+                            }
+                          : {}),
+                      },
+                      data: { content: textSelection.text },
+                    },
+                    { dragImageElement: preview },
+                  );
+                  event.dataTransfer.setData('text/plain', textSelection.text);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       )}
     </div>

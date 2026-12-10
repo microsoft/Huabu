@@ -76,6 +76,7 @@ import {
   AgentThreadBusyError,
   agentThreadService,
 } from '../agent/agent-thread.service.js';
+import { conversationTitleService } from '../agent/conversation-title.service.js';
 import * as selectableProfiles from '../agent/selectable-agent-profile.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { ServiceProvisionError } from '../services/index.js';
@@ -404,9 +405,9 @@ describe('GET /api/rfs/:canvasId/skill', () => {
         method: 'GET',
         url: '/rfs/c1/skill/agents',
       });
-      const interactiveViews = await app.inject({
+      const pages = await app.inject({
         method: 'GET',
-        url: '/rfs/c1/skill/interactive-views',
+        url: '/rfs/c1/skill/pages',
       });
       const services = await app.inject({
         method: 'GET',
@@ -425,12 +426,12 @@ describe('GET /api/rfs/:canvasId/skill', () => {
       expect(layout.body).toContain('# Layout Recipes');
       expect(tasks.body).toContain('# Durable Tasks and Runs');
       expect(agents.body).toContain('# Creating and Prompting Agents');
-      expect(interactiveViews.body).toContain('# Building Interactive Views');
+      expect(pages.body).toContain('# HTML Pages');
       expect(services.statusCode).toBe(200);
       expect(services.body).toContain('# Using Huabu Services');
       expect(services.body).toContain('withServiceContext');
       expect(services.body).toContain('urllib.request');
-      expect(interactiveViews.body).toContain('huabu.view.connect');
+      expect(pages.body).toContain('huabu.view.connect');
       expect(unknown.statusCode).toBe(404);
       expect(unknown.json()).toMatchObject({ code: 'skill_not_found' });
       expect(traversal.statusCode).toBe(404);
@@ -480,6 +481,7 @@ describe('GET /api/rfs/:canvasId/skill', () => {
   it.each([
     ['agents', '# Creating and Prompting Agents'],
     ['layout', '# Advanced Space Layout'],
+    ['pages', '# HTML Pages'],
     ['services', '# Using Huabu Services'],
   ])(
     'loads focused CLI Skill %s without Space instructions',
@@ -505,18 +507,26 @@ describe('GET /api/rfs/:canvasId/skill', () => {
     },
   );
 
-  it('does not expose Task/View Skills to the CLI presentation', async () => {
+  it('exposes unified Pages Skill (with interactiveView guidance) to CLI presentation while keeping Tasks HTTP-only', async () => {
     const app = await buildApp();
     try {
-      for (const id of ['tasks', 'interactive-views']) {
-        const response = await app.inject({
-          method: 'GET',
-          url: `/rfs/c1/skill/${id}`,
-          headers: { 'x-huabu-skill-client': 'rfs-cli' },
-        });
-        expect(response.statusCode).toBe(404);
-        expect(response.json()).toMatchObject({ code: 'skill_not_found' });
-      }
+      const tasksResponse = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/skill/tasks',
+        headers: { 'x-huabu-skill-client': 'rfs-cli' },
+      });
+      expect(tasksResponse.statusCode).toBe(404);
+      expect(tasksResponse.json()).toMatchObject({ code: 'skill_not_found' });
+
+      const pagesResponse = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/skill/pages',
+        headers: { 'x-huabu-skill-client': 'rfs-cli' },
+      });
+      expect(pagesResponse.statusCode).toBe(200);
+      expect(pagesResponse.body).toContain('# HTML Pages');
+      expect(pagesResponse.body).toContain('interactiveView');
+      expect(pagesResponse.body).toContain('huabu.view.connect');
     } finally {
       await app.close();
     }
@@ -562,6 +572,66 @@ describe('GET /api/rfs/:canvasId/agent/profiles', () => {
           { id: 'profile-a', alias: 'Researcher' },
           { id: 'profile-b', alias: 'Builder' },
         ],
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('marks the Profile of the Agent that names its conversation', async () => {
+    const list = vi
+      .spyOn(selectableProfiles, 'listAvailableAgentProfiles')
+      .mockResolvedValue([
+        { id: 'profile-a', alias: 'Researcher', self: true },
+      ]);
+    const resolve = vi
+      .spyOn(agentThreadResolver, 'resolveAgentNode')
+      .mockResolvedValue({
+        canvasId: 'c1',
+        nodeId: 'node-agent',
+        threadId: 'thread-host',
+        agentBinding: {
+          kind: 'external',
+          alias: 'Researcher',
+          profileId: 'profile-a',
+        },
+      });
+    const app = await buildApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/profiles',
+        headers: { 'x-huabu-host-thread-id': 'thread-host' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(resolve).toHaveBeenCalledWith('c1', 'thread-host');
+      expect(list).toHaveBeenCalledWith(undefined, {
+        selfProfileId: 'profile-a',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('still lists Profiles when the calling conversation cannot be resolved', async () => {
+    const list = vi
+      .spyOn(selectableProfiles, 'listAvailableAgentProfiles')
+      .mockResolvedValue([{ id: 'profile-a', alias: 'Researcher' }]);
+    vi.spyOn(agentThreadResolver, 'resolveAgentNode').mockRejectedValue(
+      new Error('Thread thread-host is bound to multiple Canvas nodes'),
+    );
+    const app = await buildApp();
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/profiles',
+        headers: { 'x-huabu-host-thread-id': 'thread-host' },
+      });
+
+      expect(res.statusCode).toBe(200);
+      expect(list).toHaveBeenCalledWith(undefined, {
+        selfProfileId: undefined,
       });
     } finally {
       await app.close();
@@ -1276,6 +1346,70 @@ describe('SNAPSHOT_NODES Space query', () => {
 });
 
 describe('POST /api/rfs/:canvasId/execute', () => {
+  it('tells the caller which node a new node covers', async () => {
+    getCanvasStore('placement').write({
+      canvasId: 'placement',
+      title: 'Placement',
+      version: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      state: {
+        nodes: [
+          {
+            id: 'node-diagram',
+            type: 'image',
+            position: { x: 0, y: 0 },
+            style: { width: 400, height: 300 },
+            data: {},
+          },
+        ],
+        edges: [],
+      },
+    });
+    const app = await buildApp();
+    try {
+      const create = (x: number) =>
+        app.inject({
+          method: 'POST',
+          url: '/rfs/placement/execute',
+          payload: {
+            commands: [
+              {
+                type: 'CREATE_NODES',
+                nodes: [
+                  {
+                    nodeType: 'note',
+                    data: { label: 'Summary', content: '# Summary' },
+                    position: { x, y: 100 },
+                  },
+                ],
+              },
+            ],
+          },
+        });
+
+      const covering = await create(200);
+      expect(covering.statusCode).toBe(200);
+      expect(rfsExecuteResponseSchema.safeParse(covering.json()).success).toBe(
+        true,
+      );
+      expect(covering.json().overlaps).toEqual([
+        {
+          nodeId: covering.json().results[0].nodes[0].nodeId,
+          label: 'Summary',
+          overlaps: [{ nodeId: 'node-diagram' }],
+        },
+      ]);
+
+      const clear = await create(900);
+      expect(clear.statusCode).toBe(200);
+      expect(clear.json()).not.toHaveProperty('overlaps');
+      expect(clear.json()).not.toHaveProperty('unmeasured');
+    } finally {
+      await app.close();
+    }
+  });
+
   it('persists relative reading placement across reload, rejects stale anchors and keeps layer moves independent', async () => {
     getCanvasStore('layout-placement').write({
       canvasId: 'layout-placement',
@@ -1932,6 +2066,55 @@ describe('POST /api/rfs/:canvasId/execute', () => {
       await app.close();
     }
   });
+
+  it('creates an audio node from an uploaded file', async () => {
+    createCanvas('c1');
+    const app = await buildApp();
+    try {
+      const bytes = Buffer.from('RIFF-audio-bytes');
+      const up = await app.inject({
+        method: 'POST',
+        url: '/rfs/c1/upload/clip.wav',
+        headers: { 'content-type': 'application/octet-stream' },
+        payload: bytes,
+      });
+      expect(up.statusCode).toBe(201);
+      const src = up.json<{ id: string }>().id;
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/rfs/c1/execute',
+        headers: { 'content-type': 'application/json' },
+        payload: {
+          commands: [
+            {
+              type: 'CREATE_NODES',
+              nodes: [
+                {
+                  nodeType: 'audio',
+                  data: { label: 'Clip', src },
+                  position: { x: 0, y: 0 },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      expect(response.statusCode).toBe(200);
+      const created = rfsExecuteResponseSchema.parse(response.json());
+      const nodeId = created.results[0]?.nodes?.[0]?.nodeId;
+      if (!nodeId) throw new Error('Expected a created audio node');
+
+      const handle = space('c1');
+      expect((await handle.nodes.read(nodeId))?.record).toMatchObject({
+        type: 'audio',
+        src,
+      });
+      expect(await handle.artifacts.read(src)).toEqual(bytes);
+    } finally {
+      await app.close();
+    }
+  });
 });
 
 describe('POST/GET/DELETE /api/rfs/:canvasId/upload', () => {
@@ -2541,6 +2724,64 @@ describe('POST /api/rfs/:canvasId/agent', () => {
       });
       expect(next.statusCode).toBe(200);
       expect(invoke).toHaveBeenCalledTimes(2);
+
+      // A caller that names its own conversation is recorded as the sender;
+      // a prompt to itself, or from an unknown conversation, has none.
+      const describe = vi
+        .spyOn(agentThreadResolver, 'describeAgentNode')
+        .mockImplementation(async (_canvasId, sender) =>
+          sender === 'thread-asker'
+            ? { nodeId: 'node-asker', threadId: 'thread-asker', label: 'Asker' }
+            : null,
+        );
+      const senderOf = async (
+        hostThreadId: string,
+        eventMode = 'all',
+        awaitsAnswer?: 'true' | 'false',
+      ) => {
+        await app.inject({
+          method: 'POST',
+          url: '/rfs/c1/agent/thread-huabu/prompt',
+          headers: {
+            'content-type': 'text/plain',
+            'x-huabu-host-thread-id': hostThreadId,
+            'x-huabu-event-mode': eventMode,
+            ...(awaitsAnswer ? { 'x-huabu-awaits-answer': awaitsAnswer } : {}),
+          },
+          payload: 'report',
+        });
+        const options = invoke.mock.calls.at(-1)?.[0];
+        const envelope =
+          typeof options?.envelope === 'function'
+            ? await options.envelope()
+            : options?.envelope;
+        return envelope?.user.fromAgent;
+      };
+      expect(await senderOf('thread-asker')).toEqual({
+        nodeId: 'node-asker',
+        threadId: 'thread-asker',
+        label: 'Asker',
+      });
+      // A caller that reads the answer from this response cannot take a
+      // prompt until the turn ends, so the receiver is told it is waiting.
+      expect(await senderOf('thread-asker', 'final')).toEqual({
+        nodeId: 'node-asker',
+        threadId: 'thread-asker',
+        label: 'Asker',
+        waiting: true,
+      });
+      // The event mode only selects events. A caller that says whether it
+      // waits is believed over what its event mode would suggest.
+      expect((await senderOf('thread-asker', 'all', 'true'))?.waiting).toBe(
+        true,
+      );
+      expect(
+        (await senderOf('thread-asker', 'final', 'false'))?.waiting,
+      ).toBeUndefined();
+      expect(await senderOf('thread-unknown')).toBeUndefined();
+      describe.mockClear();
+      expect(await senderOf('thread-huabu')).toBeUndefined();
+      expect(describe).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -2794,6 +3035,163 @@ describe('POST /api/rfs/:canvasId/agent', () => {
       expect(res.body).toContain('event: meta');
       expect(res.body).toContain('event: done');
       expect(res.body).toContain('event: end');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('serves symmetric GET and PUT /agent/:threadId/title with self-scoping, user protection, and 409 conflict', async () => {
+    const app = await buildApp();
+    try {
+      const store = getCanvasStore('c1');
+      const now = Date.now();
+      store.write({
+        canvasId: 'c1',
+        title: 'Title RFS Space',
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+        state: {
+          nodes: [
+            {
+              id: 'node-q-self',
+              type: 'question',
+              position: { x: 0, y: 0 },
+              data: {
+                label: 'Question 1',
+                labelSource: 'auto',
+                threadId: 'thread-self',
+                agentBinding: { kind: 'internal' },
+              },
+            },
+            {
+              id: 'node-note-taken',
+              type: 'note',
+              position: { x: 400, y: 0 },
+              data: {
+                label: 'Taken topic',
+              },
+            },
+          ],
+          edges: [],
+        },
+      });
+      store.writeNode('node-q-self', {
+        nodeId: 'node-q-self',
+        type: 'question',
+        label: 'Question 1',
+        labelSource: 'auto',
+        content: 'Initial prompt',
+      });
+      store.writeNode('node-note-taken', {
+        nodeId: 'node-note-taken',
+        type: 'note',
+        label: 'Taken topic',
+        content: 'Existing note',
+      });
+
+      const missingGet = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/thread-missing/title',
+      });
+      expect(missingGet.statusCode).toBe(404);
+      expect(missingGet.json().code).toBe('thread_not_found');
+
+      const initialGet = await app.inject({
+        method: 'GET',
+        url: '/rfs/c1/agent/thread-self/title',
+      });
+      expect(initialGet.statusCode).toBe(200);
+      expect(initialGet.json()).toEqual({ title: 'Question 1' });
+      expect(initialGet.json()).not.toHaveProperty('source');
+
+      const missingHeaderPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+        },
+        payload: { title: 'Missing host-thread header' },
+      });
+      expect(missingHeaderPut.statusCode).toBe(403);
+      expect(missingHeaderPut.json().code).toBe('forbidden_thread');
+
+      const forbiddenPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-other',
+        },
+        payload: { title: 'Cross-thread hijack' },
+      });
+      expect(forbiddenPut.statusCode).toBe(403);
+      expect(forbiddenPut.json().code).toBe('forbidden_thread');
+
+      const conflictPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Taken topic' },
+      });
+      expect(conflictPut.statusCode).toBe(409);
+      expect(conflictPut.json().code).toBe('label_conflict');
+
+      const updatedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: '  Database indexing audit  ' },
+      });
+      expect(updatedPut.statusCode).toBe(200);
+      expect(updatedPut.json()).toEqual({
+        title: 'Database indexing audit',
+        updated: true,
+      });
+
+      const unchangedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Database indexing audit' },
+      });
+      expect(unchangedPut.statusCode).toBe(200);
+      expect(unchangedPut.json()).toEqual({
+        title: 'Database indexing audit',
+        updated: false,
+        reason: 'unchanged',
+      });
+
+      await conversationTitleService.setUserTitle(
+        'c1',
+        'thread-self',
+        'User locked title',
+      );
+
+      const protectedPut = await app.inject({
+        method: 'PUT',
+        url: '/rfs/c1/agent/thread-self/title',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-self',
+        },
+        payload: { title: 'Agent attempt after user lock' },
+      });
+      expect(protectedPut.statusCode).toBe(200);
+      expect(protectedPut.json()).toEqual({
+        title: 'User locked title',
+        updated: false,
+        reason: 'user_title_protected',
+      });
     } finally {
       await app.close();
     }

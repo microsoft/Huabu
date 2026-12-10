@@ -164,13 +164,14 @@ function useTrackpadPinch(
       const instance = rfInstanceRef.current;
       if (!instance) return;
 
+      // Keep pinch ownership at the zoom limits instead of falling through to d3.
+      e.preventDefault();
+      e.stopPropagation();
+
       const viewport = instance.getViewport();
       const factor = wheelDeltaToZoomFactor(e.deltaY);
       const newZoom = clampZoom(viewport.zoom * factor);
       if (newZoom === viewport.zoom) return;
-
-      e.preventDefault();
-      e.stopPropagation();
 
       const rect = el.getBoundingClientRect();
       const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };

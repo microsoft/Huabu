@@ -8,6 +8,7 @@ import {
   setConversationTitleBodySchema,
 } from '@huabu/shared';
 
+import { ConversationTitleConflictError } from './conversation-title-node-store.js';
 import { conversationTitleService } from './conversation-title.service.js';
 
 import type { ConversationTitleService } from './conversation-title.service.js';
@@ -49,11 +50,22 @@ export function createConversationTitleRoutes(
           return reply
             .code(400)
             .send({ message: 'Invalid conversation title request' });
-        const result = await service.setUserTitle(
-          query.data.canvasId,
-          params.data.threadId,
-          body.data.title,
-        );
+        let result: ConversationTitle | null;
+        try {
+          result = await service.setUserTitle(
+            query.data.canvasId,
+            params.data.threadId,
+            body.data.title,
+          );
+        } catch (error) {
+          if (error instanceof ConversationTitleConflictError) {
+            return reply.code(409).send({
+              message: error.message,
+              code: error.code,
+            });
+          }
+          throw error;
+        }
         if (!result)
           return reply.code(404).send({
             message: 'Conversation has no durable thread yet',

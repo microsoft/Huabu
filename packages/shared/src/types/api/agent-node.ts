@@ -189,6 +189,8 @@ export const agentNodeProjectionSchema = z
     status: z.enum(['idle', 'running', 'done', 'error']).optional(),
     errorMessage: z.string().optional(),
     viewed: z.boolean().optional(),
+    /** The running turn is stopped at a permission request. */
+    awaitingApproval: z.boolean().optional(),
     initialContent: z.string().optional(),
     pendingInkIntentLabel: z.literal(false).optional(),
   })

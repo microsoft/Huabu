@@ -63,7 +63,7 @@ import {
   getAgentDefaults,
   initializeAgentDefaults,
 } from '../agent-defaults.js';
-import { formatAgentletDeviceDisplayName } from '../agentlet-device-display.js';
+import { resolveAgentletDeviceDisplayName } from '../agentlet-device-display.js';
 
 import type { AgentletConnection } from '@agenetes/agentlet-host';
 import type {
@@ -257,13 +257,14 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
           message: 'Failed to read device names.',
         });
       }
+      // Reported whether or not that device is connected, so the local
+      // device stays identifiable while it is offline. Folder picking still
+      // requires the matching device to be connected.
       let folderPickerAgentletId: string | null = null;
       try {
-        const localId = personalSettingsOwner()
+        folderPickerAgentletId = personalSettingsOwner()
           ? null
           : await readPickerDeviceId();
-        if (connected.some((device) => device.agentletId === localId))
-          folderPickerAgentletId = localId;
       } catch (error) {
         request.log.warn(
           { err: error },
@@ -280,11 +281,11 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
       const devices = connections
         .map((connection) => ({
           agentletId: connection.agentletId,
-          displayName: Object.hasOwn(deviceNames, connection.agentletId)
-            ? deviceNames[connection.agentletId]
-            : formatAgentletDeviceDisplayName(
-                connection.agentletProfile?.machine,
-              ),
+          displayName: resolveAgentletDeviceDisplayName(
+            connection.agentletId,
+            connection.agentletProfile?.machine,
+            deviceNames,
+          ),
           ...(connection.agentletProfile?.machine?.hostname
             ? { hostname: connection.agentletProfile.machine.hostname }
             : {}),

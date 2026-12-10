@@ -329,13 +329,39 @@ function sameStringSet(left: readonly string[], right: readonly string[]) {
   );
 }
 
+const fileReferenceCommentSourceBaseShape = {
+  kind: z.literal('file-reference'),
+  canvasId: z.string().min(1),
+  /** Absent when the file was previewed straight from the file browser. */
+  nodeId: z.string().min(1).optional(),
+  agentletId: fileReferenceSchema.shape.agentletId,
+  path: fileReferenceSchema.shape.path,
+  contentVersion: z.string().regex(/^[a-f0-9]{64}$/),
+};
+
+/** A rectangle inside an image, in fractions of its natural width and height. */
+export const imageRegionSchema = z
+  .object({
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    width: z.number().positive().max(1),
+    height: z.number().positive().max(1),
+  })
+  .refine(
+    (region) =>
+      region.x + region.width <= 1 + 1e-6 &&
+      region.y + region.height <= 1 + 1e-6,
+    'Region must be inside the image',
+  );
+export type ImageRegion = z.infer<typeof imageRegionSchema>;
+
 export const quotedCommentSchema = z.object({
   quote: z.string().trim().min(1),
   contextBefore: z.string(),
   contextAfter: z.string(),
   comment: z.string().trim().min(1),
   source: z
-    .discriminatedUnion('kind', [
+    .union([
       z.object({
         kind: z.literal('pdf'),
         canvasId: z.string().min(1),
@@ -354,15 +380,40 @@ export const quotedCommentSchema = z.object({
         nodeId: z.string().min(1),
         snapshotRevision: z.string().min(1),
       }),
+      z.object({
+        kind: z.literal('image'),
+        canvasId: z.string().min(1),
+        nodeId: z.string().min(1),
+        /** Artifact key the Image node displayed when the comment was captured. */
+        src: z.string().min(1).max(512),
+        /**
+         * The commented rectangle as fractions of the image's natural size.
+         * Absent when the comment refers to the whole image.
+         */
+        region: imageRegionSchema.optional(),
+        /**
+         * Present when the bitmap is a picture of a Web node's live page,
+         * taken for this comment: `nodeId` is then the Web node, `region` is
+         * measured in that picture, and `quote` is the text the region covers
+         * when `quotesText` is set, else the page's title.
+         */
+        page: z
+          .object({
+            /** Where the picture's top-left corner was in the document. */
+            scrollX: z.number().min(0),
+            scrollY: z.number().min(0),
+            /** Layout size of the pictured viewport, in CSS pixels. */
+            width: z.number().positive(),
+            height: z.number().positive(),
+            /** Selector path of the element that holds what the region covers. */
+            element: z.string().max(300).optional(),
+            quotesText: z.boolean(),
+          })
+          .optional(),
+      }),
       z
-        .object({
-          kind: z.literal('file-reference'),
-          canvasId: z.string().min(1),
-          /** Absent when the file was previewed straight from the file browser. */
-          nodeId: z.string().min(1).optional(),
-          agentletId: fileReferenceSchema.shape.agentletId,
-          path: fileReferenceSchema.shape.path,
-          contentVersion: z.string().regex(/^[a-f0-9]{64}$/),
+        .strictObject({
+          ...fileReferenceCommentSourceBaseShape,
           offsetUnit: z.literal('utf-16'),
           from: z.number().int().nonnegative(),
           to: z.number().int().positive(),
@@ -374,6 +425,10 @@ export const quotedCommentSchema = z.object({
             source.from < source.to && source.to <= source.loadedLength,
           'Selection must be inside the loaded document',
         ),
+      z.strictObject({
+        ...fileReferenceCommentSourceBaseShape,
+        pages: z.array(z.number().int().positive()).min(1),
+      }),
     ])
     .optional(),
 });
@@ -627,6 +682,11 @@ export type AgentTurnAccepted = z.infer<typeof agentTurnAcceptedSchema>;
 
 export const stopThreadBodySchema = z.object({
   requestId: z.string().min(1).max(128).optional(),
+  /**
+   * Why the turn is stopped. `steer`: it is interrupted so a steered message can
+   * go next, and ends as `steered` rather than as a user stop. Absent: a stop.
+   */
+  reason: z.literal('steer').optional(),
 });
 export type StopThreadBody = z.infer<typeof stopThreadBodySchema>;
 

@@ -8,6 +8,7 @@ import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { agenetes } from './agenetes/drivers.js';
 import { buildHuabuPiWorkloadSpec } from './agenetes/pi-driver.js';
+import { ConversationTitleConflictError } from './conversation-title-node-store.js';
 import {
   ConversationTitleService,
   CONVERSATION_TITLE_METADATA_KEY,
@@ -16,12 +17,11 @@ import {
 import {
   executeOnServer,
   hydrateCanvasNodes,
-  applyDeltasOnServerAlreadyLocked,
 } from '../canvas/canvas-executor.js';
 import { subscribeCanvasUpdates } from '../canvas/canvas-sync.js';
 import { PreprocessDispatcher } from '../preprocessing/dispatcher.js';
 import { ProviderManager } from '../preprocessing/provider-manager.js';
-import { createSpace, space, withCanvasMutex } from '../storage/index.js';
+import { createSpace, space } from '../storage/index.js';
 import {
   forEachProductProfile,
   mountTestWorkspace,
@@ -49,7 +49,7 @@ forEachProductProfile((profile, label) => {
       service = new ConversationTitleService();
       generate = vi
         .spyOn(ProviderManager.prototype, 'generateContentMeta')
-        .mockResolvedValue({ label: 'Generated title' });
+        .mockResolvedValue({ label: 'Unused utility title' });
     });
     afterEach(async () => {
       await agenetes.close(threadId);
@@ -134,20 +134,10 @@ forEachProductProfile((profile, label) => {
       service.subscribe(canvasId, threadId);
       await vi.waitFor(() => expect(finished).toBe(true));
     }
-    function delayed() {
-      let complete!: (value: { label: string }) => void;
-      generate.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            complete = resolve;
-          }),
-      );
-      return { finish: (label = 'Delayed title') => complete({ label }) };
-    }
-    it('preprocess names before durable execution, coalesces with send, and returns no second fallback patch', async () => {
+
+    it('preprocess establishes deterministic fallback without calling ProviderManager or realizing a thread', async () => {
       await create();
       const createHandle = vi.spyOn(agenetes, 'create');
-      const wait = delayed();
       const dispatcher = new PreprocessDispatcher();
       const request = {
         canvasId,
@@ -159,8 +149,7 @@ forEachProductProfile((profile, label) => {
           labelSource: 'auto',
         },
       };
-      const pending = dispatcher.preprocess(request);
-      await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
+      expect((await dispatcher.preprocess(request)).patch).toEqual({});
       expect((await current()).data.label).toBe('First user prompt');
       await conversationTitleService.start(
         canvasId,
@@ -168,39 +157,41 @@ forEachProductProfile((profile, label) => {
         'First user prompt',
       );
       expect(createHandle).not.toHaveBeenCalled();
+      expect(generate).not.toHaveBeenCalled();
       expect(
         await agenetes.record(canvasAcpNamespace(canvasId), threadId),
       ).toBeUndefined();
-      wait.finish();
-      expect((await pending).patch).toEqual({});
-      expect((await current()).data.label).toBe('Delayed title');
       const before = (await space(canvasId).read())?.version;
       await dispatcher.preprocess(request);
       expect((await space(canvasId).read())?.version).toBe(before);
-      expect(generate).toHaveBeenCalledOnce();
       await mounted.reopen();
       expect(await service.get(canvasId, threadId)).toEqual({
-        title: 'Delayed title',
-        source: 'generated',
+        title: 'First user prompt',
+        source: 'fallback',
       });
     });
-    it('start persists fallback before model completion and publishes the later upgrade', async () => {
+
+    it('start persists fallback and setAgentTitle publishes agentNodeProjection + nodeContentRevisions', async () => {
       await create();
       const events = vi.fn();
       const unsubscribe = subscribeCanvasUpdates(canvasId, events);
       try {
-        const wait = delayed();
         await service.start(canvasId, threadId, 'First user prompt');
         expect((await current()).data.label).toBe('First user prompt');
-        await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
-        wait.finish();
-        await vi.waitFor(async () =>
-          expect((await current()).data.label).toBe('Delayed title'),
+        expect(generate).not.toHaveBeenCalled();
+        const result = await service.setAgentTitle(
+          canvasId,
+          threadId,
+          'Agent refined topic',
         );
+        expect(result).toEqual({
+          exists: true,
+          title: { title: 'Agent refined topic', source: 'agent' },
+          updated: true,
+        });
+        expect((await current()).data.label).toBe('Agent refined topic');
         expect(events).toHaveBeenCalledTimes(2);
         expect(events.mock.calls[1][0].data.agentNodeProjection).toBe(true);
-        // A title is node content: the update names the node's stored
-        // revision, as a load reports it.
         const stored = await space(canvasId).nodes.read(nodeId);
         expect(events.mock.calls[1][0].data.nodeContentRevisions).toEqual({
           [nodeId]: nodeRevisionOf(stored?.record ?? {}),
@@ -209,82 +200,49 @@ forEachProductProfile((profile, label) => {
         unsubscribe();
       }
     });
-    it.each(['user', 'agent'] as const)(
-      'protects an in-flight %s node rename and reports its effective title',
-      async (owner) => {
-        await create();
-        const wait = delayed();
-        const pending = service.initialize(
+
+    it('protects user node renames strictly while allowing agent-owned nodes to retitle on topic drift', async () => {
+      await create();
+      await rename('agent', 'Initial agent label');
+      await notify('Late ACP');
+      expect((await current()).data.label).toBe('Initial agent label');
+      expect(await service.get(canvasId, threadId)).toEqual({
+        title: 'Initial agent label',
+        source: 'agent',
+      });
+      expect(
+        await service.setAgentTitle(canvasId, threadId, 'Drifted agent label'),
+      ).toEqual({
+        exists: true,
+        title: { title: 'Drifted agent label', source: 'agent' },
+        updated: true,
+      });
+      expect((await current()).data.label).toBe('Drifted agent label');
+
+      await rename('user', 'Explicit user label');
+      expect(
+        await service.setAgentTitle(
           canvasId,
           threadId,
-          'First user prompt',
-        );
-        await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
-        await rename(owner);
-        wait.finish();
-        await pending;
-        await notify('Late ACP');
-        expect((await current()).data.label).toBe('Explicit name');
-        expect((await service.get(canvasId, threadId)).title).toBe(
-          'Explicit name',
-        );
-        await service.initialize(canvasId, threadId, 'Later');
-        expect(generate).toHaveBeenCalledOnce();
-      },
-    );
-    it.each(['delete', 'content', 'thread'] as const)(
-      'rejects delayed generation after %s changes',
-      async (change) => {
-        await create();
-        const wait = delayed();
-        const pending = service.initialize(
-          canvasId,
-          threadId,
-          'First user prompt',
-        );
-        await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
-        if (change === 'delete') {
-          await executeOnServer({
-            canvasId,
-            originator: { source: 'ui' },
-            commands: [{ type: 'DELETE_NODES', nodeIds: [nodeId] }],
-          });
-        } else {
-          await withCanvasMutex(canvasId, async () => {
-            const node = await current();
-            await applyDeltasOnServerAlreadyLocked({
-              canvasId,
-              originator: { source: 'system' },
-              agentNodeProjection: true,
-              deltas: [
-                {
-                  type: 'REPLACE_NODE',
-                  prev: node,
-                  next: {
-                    ...node,
-                    data: {
-                      ...node.data,
-                      ...(change === 'thread'
-                        ? { threadId: 'replacement-thread' }
-                        : { content: 'Changed content' }),
-                    },
-                  },
-                },
-              ],
-            });
-          });
-        }
-        wait.finish();
-        await pending;
-        if (change === 'delete')
-          expect(await space(canvasId).nodes.read(nodeId)).toBeNull();
-        else expect((await current()).data.label).toBe('First user prompt');
-      },
-    );
-    it('retains valid ACP across generation failure, filters multiline updates, retries and deduplicates', async () => {
+          'Blocked agent overwrite',
+        ),
+      ).toEqual({
+        exists: true,
+        title: { title: 'Explicit user label', source: 'user' },
+        updated: false,
+        reason: 'user_title_protected',
+      });
+      await notify('Late ACP');
+      expect((await current()).data.label).toBe('Explicit user label');
+      expect(await service.get(canvasId, threadId)).toEqual({
+        title: 'Explicit user label',
+        source: 'user',
+      });
+    });
+
+    it('retains valid ACP, filters multiline updates, and lets setAgentTitle outrank ACP', async () => {
       await create();
       await realize();
-      generate.mockRejectedValueOnce(new Error('offline'));
       await service.initialize(canvasId, threadId, 'First user prompt');
       await notify('ACP title');
       await notify('Bad\nACP');
@@ -295,19 +253,20 @@ forEachProductProfile((profile, label) => {
       const version = (await space(canvasId).read())?.version;
       await notify('ACP title');
       expect((await space(canvasId).read())?.version).toBe(version);
-      await service.initialize(canvasId, threadId, 'Later');
+      await service.setAgentTitle(canvasId, threadId, 'Agent topic');
       await notify('Late ACP');
       expect(await service.get(canvasId, threadId)).toEqual({
-        title: 'Generated title',
-        source: 'generated',
+        title: 'Agent topic',
+        source: 'agent',
       });
       expect(
         (await agenetes.record(canvasAcpNamespace(canvasId), threadId))
           ?.hostMetadata,
       ).toBeUndefined();
     });
-    it.each(['fallback', 'acp', 'generated', 'user'] as const)(
-      'transfers %s Chat authority at conversion without freezing automatic names',
+
+    it.each(['fallback', 'acp', 'agent', 'generated', 'user'] as const)(
+      'transfers %s Chat authority at conversion and preserves priority rules',
       async (source) => {
         await realize();
         await agenetes.updateHostMetadata(
@@ -322,12 +281,31 @@ forEachProductProfile((profile, label) => {
         );
         await create({ label: 'Stale frontend title' });
         expect((await current()).data.label).toBe('Latest backend title');
-        await service.initialize(canvasId, threadId, 'First user prompt');
-        expect((await current()).data.label).toBe(
-          source === 'user' || source === 'generated'
-            ? 'Latest backend title'
-            : 'Generated title',
+        expect((await service.get(canvasId, threadId)).source).toBe(
+          source === 'generated' ? 'agent' : source,
         );
+        const drift = await service.setAgentTitle(
+          canvasId,
+          threadId,
+          'Post-conversion agent title',
+        );
+        if (source === 'user') {
+          expect(drift).toEqual({
+            exists: true,
+            title: { title: 'Latest backend title', source: 'user' },
+            updated: false,
+            reason: 'user_title_protected',
+          });
+        } else {
+          expect(drift).toEqual({
+            exists: true,
+            title: { title: 'Post-conversion agent title', source: 'agent' },
+            updated: true,
+          });
+          expect((await current()).data.label).toBe(
+            'Post-conversion agent title',
+          );
+        }
         await service.setUserTitle(
           canvasId,
           threadId,
@@ -340,50 +318,14 @@ forEachProductProfile((profile, label) => {
         });
       },
     );
-    it('routes pre-conversion generation completion to the newly authoritative node', async () => {
-      await realize();
-      const wait = delayed();
-      const pending = service.initialize(
-        canvasId,
-        threadId,
-        'First user prompt',
-      );
-      await vi.waitFor(() => expect(generate).toHaveBeenCalledOnce());
-      await create();
-      wait.finish();
-      await pending;
-      expect((await current()).data.label).toBe('Delayed title');
-      expect((await service.get(canvasId, threadId)).source).toBe('generated');
-    });
-    it('preprocess failure retains one fallback and later retries, while a stale request does no work', async () => {
-      await create();
-      generate.mockResolvedValueOnce(undefined);
-      const dispatcher = new PreprocessDispatcher();
-      const request = {
-        canvasId,
-        nodeId,
-        nodeType: 'question' as const,
-        snapshot: { content: 'First user prompt', title: 'Old request title' },
-      };
-      expect((await dispatcher.preprocess(request)).patch).toEqual({});
-      expect((await current()).data.label).toBe('First user prompt');
-      await dispatcher.preprocess({
-        ...request,
-        snapshot: { content: 'Stale' },
-      });
-      expect(generate).toHaveBeenCalledOnce();
-      await dispatcher.preprocess(request);
-      expect((await current()).data.label).toBe('Generated title');
-    });
+
     it.each([
       { source: 'fallback', collision: false },
       { source: 'fallback', collision: true },
       { source: 'acp', collision: false },
       { source: 'acp', collision: true },
-      { source: 'generated', collision: false },
-      { source: 'generated', collision: true },
     ] as const)(
-      'preserves punctuation in $source titles with collision=$collision across repeated writes and reload',
+      'preserves punctuation in passive $source titles with collision=$collision across repeated writes and reload',
       async ({ source, collision }) => {
         const title = 'Plan: next steps?';
         await create({ content: title });
@@ -405,13 +347,10 @@ forEachProductProfile((profile, label) => {
             ],
           });
         }
-        generate.mockResolvedValue({ label: title });
         const synchronize = () =>
           source === 'fallback'
             ? service.ensureFallback(canvasId, threadId, title)
-            : source === 'acp'
-              ? notify(title)
-              : service.initialize(canvasId, threadId, title);
+            : notify(title);
         await synchronize();
         const expected = collision ? `${title} (2)` : title;
         expect((await current()).data.label).toBe(expected);
@@ -430,29 +369,37 @@ forEachProductProfile((profile, label) => {
         });
       },
     );
-    it('uses the canonical deduplicated label without a repeat write', async () => {
-      await create();
-      await executeOnServer({
-        canvasId,
-        originator: { source: 'ui' },
-        commands: [
-          {
-            type: 'CREATE_NODES',
-            nodes: [
-              {
-                nodeType: 'note',
-                position: { x: 300, y: 0 },
-                data: { label: 'Generated title' },
-              },
-            ],
-          },
-        ],
-      });
-      await service.initialize(canvasId, threadId, 'First user prompt');
-      expect((await current()).data.label).toBe('Generated title (2)');
-      const version = (await space(canvasId).read())?.version;
-      await service.initialize(canvasId, threadId, 'Later');
-      expect((await space(canvasId).read())?.version).toBe(version);
-    });
+
+    it.each(['agent', 'user'] as const)(
+      'throws ConversationTitleConflictError on explicit %s title collision without mutating the Question node',
+      async (source) => {
+        await create();
+        await service.ensureFallback(canvasId, threadId, 'First user prompt');
+        await executeOnServer({
+          canvasId,
+          originator: { source: 'ui' },
+          commands: [
+            {
+              type: 'CREATE_NODES',
+              nodes: [
+                {
+                  nodeType: 'note',
+                  position: { x: 300, y: 0 },
+                  data: { label: 'Taken_ topic_' },
+                },
+              ],
+            },
+          ],
+        });
+        const beforeVersion = (await space(canvasId).read())?.version;
+        await expect(
+          source === 'agent'
+            ? service.setAgentTitle(canvasId, threadId, 'Taken: topic?')
+            : service.setUserTitle(canvasId, threadId, 'Taken: topic?'),
+        ).rejects.toBeInstanceOf(ConversationTitleConflictError);
+        expect((await current()).data.label).toBe('First user prompt');
+        expect((await space(canvasId).read())?.version).toBe(beforeVersion);
+      },
+    );
   });
 });

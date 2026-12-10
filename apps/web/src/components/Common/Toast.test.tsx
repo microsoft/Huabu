@@ -314,4 +314,56 @@ describe('ToastContainer', () => {
     act(() => vi.advanceTimersByTime(1000));
     expect(document.body.textContent).not.toContain('Transient failure');
   });
+
+  it('invokes onDismiss exactly once across timeout, close button, action click, and re-entrant dismissToast calls', () => {
+    vi.useFakeTimers();
+    renderToastContainer();
+
+    const timeoutDismiss = vi.fn();
+    let timeoutId = '';
+    act(() => {
+      timeoutId = toast('Auto-expiring', {
+        duration: 1000,
+        onDismiss: () => {
+          timeoutDismiss();
+          dismissToast(timeoutId);
+        },
+      });
+      toastIds.push(timeoutId);
+    });
+    act(() => vi.advanceTimersByTime(1000));
+    expect(timeoutDismiss).toHaveBeenCalledTimes(1);
+    act(() => dismissToast(timeoutId));
+    expect(timeoutDismiss).toHaveBeenCalledTimes(1);
+
+    const closeDismiss = vi.fn();
+    act(() => {
+      toastIds.push(
+        toast('Manual close', {
+          duration: 0,
+          onDismiss: closeDismiss,
+        }),
+      );
+    });
+    const closeBtn =
+      document.querySelector<HTMLButtonElement>('button[aria-label]');
+    act(() => closeBtn?.click());
+    expect(closeDismiss).toHaveBeenCalledTimes(1);
+
+    const actionDismiss = vi.fn();
+    act(() => {
+      toastIds.push(
+        toast('Action dismiss', {
+          duration: 5000,
+          action: { label: 'Open', onClick: vi.fn() },
+          onDismiss: actionDismiss,
+        }),
+      );
+    });
+    const actionBtn = [...document.querySelectorAll('button')].find(
+      (btn) => btn.textContent === 'Open',
+    );
+    act(() => actionBtn?.click());
+    expect(actionDismiss).toHaveBeenCalledTimes(1);
+  });
 });

@@ -113,6 +113,8 @@ function harness() {
     startLifecycle: vi.fn().mockResolvedValue(undefined),
     finishLifecycle: vi.fn().mockResolvedValue(undefined),
     failLifecycle: vi.fn().mockResolvedValue(undefined),
+    approvalLifecycle: vi.fn().mockResolvedValue(undefined),
+    hasPendingPermissions: () => false,
     runExternal: vi.fn(),
     runInternal: runInternal as never,
     closeHandle,

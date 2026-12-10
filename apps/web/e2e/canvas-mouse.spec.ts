@@ -12,6 +12,7 @@ import {
   personEdits,
 } from './helpers';
 
+import type * as StoreModule from '../src/store/canvasStore';
 import type * as PanelModule from '../src/store/panelStore';
 import type * as PreviewModule from '../src/store/previewWorkspace/store';
 
@@ -484,6 +485,80 @@ test.describe('canvas mouse mode', () => {
     expect(after).toBeGreaterThan(before);
   });
 
+  test('trackpad pinch stays finite and exclusively owned at zoom limits over an image', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'error') errors.push(message.text());
+    });
+    await page.route('**/pinch-image.svg', (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>',
+      }),
+    );
+    await page.evaluate(async () => {
+      const { default: store } = (await import(
+        /* @vite-ignore */ '/src/store/canvasStore.ts'
+      )) as typeof StoreModule;
+      const state = store.getState();
+      state.addNode({
+        nodeType: 'image',
+        data: {
+          label: 'Pinch target',
+          src: 'https://example.test/pinch-image.svg',
+        },
+        placementPoint: { x: 0, y: 0 },
+      });
+      if (!state.rfInstance) throw new Error('Canvas instance unavailable');
+      await state.rfInstance.setViewport({ x: 300, y: 250, zoom: 1 });
+    });
+    const imageNode = page.locator('.react-flow__node-image');
+    await expect(imageNode.locator('img')).toBeVisible();
+    await imageNode.click();
+    await expect(imageNode).toHaveClass(/selected/);
+    const result = await imageNode.evaluate((target) => {
+      const leaked: number[] = [];
+      const nativeWheel = (event: WheelEvent) => leaked.push(event.deltaY);
+      target.addEventListener('wheel', nativeWheel);
+      const unowned: number[] = [];
+      for (const deltaY of [
+        ...Array<number>(50).fill(10),
+        0,
+        ...Array<number>(60).fill(-10),
+        0,
+        10,
+      ]) {
+        const event = new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          clientX: 300,
+          clientY: 250,
+          deltaY,
+        });
+        target.dispatchEvent(event);
+        if (!event.defaultPrevented) unowned.push(deltaY);
+      }
+      target.removeEventListener('wheel', nativeWheel);
+      return { leaked, unowned };
+    });
+    expect(result).toEqual({ leaked: [], unowned: [] });
+    const zoom = scaleOf(await readViewportTransform(page));
+    expect(zoom).toBeGreaterThan(0.01);
+    expect(zoom).toBeLessThan(5);
+    const pattern = page.getByTestId('canvas-grid').locator('pattern');
+    for (const attribute of ['x', 'y', 'width', 'height']) {
+      expect(
+        Number.isFinite(Number(await pattern.getAttribute(attribute))),
+      ).toBe(true);
+    }
+    expect(errors.filter((message) => /NaN|<pattern>/.test(message))).toEqual(
+      [],
+    );
+  });
+
   test('node text stays selectable for the mouse', async ({ page }) => {
     const c = await paneCenter(page);
     await placeTextNode(page, c, 'selectable text');
@@ -657,7 +732,9 @@ test.describe('canvas mouse mode', () => {
       const bounds = await slider.boundingBox();
       const bar = await slider.locator('span').nth(10).boundingBox();
       if (!bounds || !bar) throw new Error('Audio seek bar has no bounds');
-      const x = bar.x + bar.width / 2;
+      // Bars are spread across the track at fractional positions; a pointer
+      // event only carries whole pixels, so aim at one.
+      const x = Math.round(bar.x + bar.width / 2);
       const expectedTime = ((x - bounds.x) / bounds.width) * 20;
       await page.mouse.click(x, bar.y + bar.height / 2);
       await expect(slider).toBeFocused();

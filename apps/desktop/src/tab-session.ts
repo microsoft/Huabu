@@ -61,6 +61,9 @@ export function parseTabNavigation(raw: unknown): DesktopTabNavigation {
     throw new Error('Invalid Space identity');
   }
   if (
+    (value.spaceView !== undefined &&
+      value.spaceView !== 'canvas' &&
+      value.spaceView !== 'studio') ||
     (value.openIn !== undefined &&
       value.openIn !== 'new-tab' &&
       value.openIn !== 'current-tab') ||
@@ -81,6 +84,9 @@ export function parseTabNavigation(raw: unknown): DesktopTabNavigation {
   }
   return {
     canvasId: value.canvasId as string | null,
+    ...(value.spaceView !== undefined
+      ? { spaceView: value.spaceView as 'canvas' | 'studio' }
+      : {}),
     openIn: value.openIn as DesktopTabNavigation['openIn'],
     search: value.search as string | undefined,
     hash: value.hash as string | undefined,
@@ -90,9 +96,10 @@ export function parseTabNavigation(raw: unknown): DesktopTabNavigation {
 }
 
 export function tabUrl(origin: string, target: DesktopTabNavigation): string {
+  const spacePrefix = target.spaceView === 'studio' ? 'studio' : 'canvas';
   const url = new URL(
     target.canvasId
-      ? `/canvas/${encodeURIComponent(target.canvasId)}`
+      ? `/${spacePrefix}/${encodeURIComponent(target.canvasId)}`
       : (target.homePath ?? '/spaces'),
     origin,
   );
@@ -103,10 +110,11 @@ export function tabUrl(origin: string, target: DesktopTabNavigation): string {
 
 export function tabNavigationFromUrl(input: string): DesktopTabNavigation {
   const url = new URL(input);
-  const canvas = url.pathname.match(/^\/canvas\/([^/]+)\/?$/);
-  if (canvas)
+  const space = url.pathname.match(/^\/(canvas|studio)\/([^/]+)\/?$/);
+  if (space)
     return parseTabNavigation({
-      canvasId: decodeURIComponent(canvas[1]),
+      canvasId: decodeURIComponent(space[2]),
+      ...(space[1] === 'studio' ? { spaceView: 'studio' } : {}),
       search: url.search,
       hash: url.hash,
     });

@@ -36,6 +36,7 @@ import { resolveArtifactUrl } from '@/api/artifact';
 import { cn } from '@/components/Common/cn';
 import { Loading } from '@/components/Common/Loading';
 import { AudioNode } from '@/components/Nodes/audio/AudioNode';
+import { DataNode } from '@/components/Nodes/data/DataNode';
 import { FileReferenceNode } from '@/components/Nodes/fileReference/FileReferenceNode';
 import {
   FrameZoomController,
@@ -89,6 +90,11 @@ import {
 } from '@/hooks/useInputMode';
 import { useSketchHoverRouting } from '@/hooks/useSketchHoverRouting';
 import { useSketchStrokeMove } from '@/hooks/useSketchStrokeMove';
+import {
+  IMPORT_PLACEHOLDER_NODE_TYPE,
+  isImportPlaceholderId,
+  useImportPlaceholderStore,
+} from '@/store/importPlaceholderStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { anchorViewportCentre } from '@/utils/canvasViewport';
@@ -96,7 +102,11 @@ import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
 import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
+import { AnnotateOverlay } from './annotate/AnnotateOverlay';
+import { useSyncOpenableConversations } from './annotate/annotationMarkStore';
+import { useCanvasAnnotate } from './annotate/useCanvasAnnotate';
 import { applyNodeGeometryPreviews } from './applyNodeGeometryPreview';
+import { UnseenEdgeTags } from './attention/UnseenEdgeTags.tsx';
 import { UnseenNodeMarks } from './attention/UnseenNodeMarks.tsx';
 import { CanvasGrid } from './CanvasGrid';
 import {
@@ -120,6 +130,7 @@ import { StepEdgeRoutingProvider } from './edges/StepEdgeRoutingContext';
 import { EdgeStyleToolbar } from './FloatingToolbars/EdgeStyleToolbar.tsx';
 import { MultiSelectToolbar } from './FloatingToolbars/MultiSelectToolbar.tsx';
 import { StrokeSelectionToolbar } from './FloatingToolbars/StrokeSelectionToolbar.tsx';
+import { ImportPlaceholderNode } from './ImportPlaceholderNode.tsx';
 import { MoveSelectionPopover } from './MoveSelectionPopover.tsx';
 import { MultiSelectResizer } from './MultiSelectResizer.tsx';
 import { CanvasPresenceLayer } from './presence/CanvasPresenceLayer.tsx';
@@ -128,6 +139,7 @@ import { canvasNodeZOrder, withoutNodeStyleZIndex } from './selectionZOrder';
 import { SnapGuidesOverlay } from './SnapGuidesOverlay.tsx';
 import { StrokeSelectionRegion } from './StrokeSelectionRegion.tsx';
 import { StructuredDropOverlay } from './StructuredDropOverlay.tsx';
+import { useImportPlaceholderFlow } from './useImportPlaceholderFlow.ts';
 import { useInitialCanvasViewport } from './useInitialCanvasViewport.ts';
 import { useRevealCreatedNodes } from './useRevealCreatedNodes';
 import { MAX_ZOOM, MIN_ZOOM } from '../../../config/canvas.ts';
@@ -169,6 +181,7 @@ const mainToolbarPosition: React.CSSProperties = {
 
 const nodeTypes = {
   fileReference: FileReferenceNode,
+  data: DataNode,
   image: ImageNode,
   text: TextNode,
   note: NoteNode,
@@ -181,6 +194,7 @@ const nodeTypes = {
   spacePreview: SpacePreviewNode,
   sketch: SketchNode,
   question: QuestionNode,
+  [IMPORT_PLACEHOLDER_NODE_TYPE]: ImportPlaceholderNode,
 } as const;
 
 /**
@@ -405,6 +419,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const nodes = useCanvasStore((state) => state.nodes);
   const edges = useCanvasStore((state) => state.edges);
   const canvasId = useCanvasStore((state) => state.canvasId);
+  useSyncOpenableConversations(canvasId, nodes);
   const worldId = useWorkspaceStore((state) => state.worldCanvasId);
   const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
   const spaceTitlesStatus = useWorkspaceStore(
@@ -544,8 +559,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const readToolPolicy = useCallback(() => {
     const pending = useToolStore.getState().pendingNodeType;
     const lasso = !pending && readTool() === 'lasso';
+    const annotate = !pending && readTool() === 'annotate';
     return {
-      explicitToolActive: Boolean(pending) || lasso,
+      explicitToolActive: Boolean(pending) || lasso || annotate,
       inkToolActive: pending === 'sketch' || lasso,
     };
   }, [readTool]);
@@ -761,6 +777,18 @@ const CanvasContent: React.FC<CanvasProps> = ({
     readInputPolicy: readLassoInputPolicy,
   });
 
+  const {
+    recognizer: annotateRecognizer,
+    preview: annotatePreview,
+    capture: annotateCapture,
+    dismiss: dismissAnnotation,
+  } = useCanvasAnnotate({
+    wrapperRef,
+    scopeKey: canvasId,
+    readTool,
+    active: !pendingNodeType && !isNotMouse && tool === 'annotate',
+  });
+
   // Sketch hover routing: hit-test the cursor against painted strokes so
   // clicks on the blank area of an upper sketch's bounding box drill
   // through to whatever is below. Disabled while the sketch tool is
@@ -957,6 +985,14 @@ const CanvasContent: React.FC<CanvasProps> = ({
         : displayNodes,
     [displayNodes, worldHiddenIds],
   );
+  // Upload cards join the nodes React Flow renders, and only those: routing
+  // and everything that reads the store keep seeing stored nodes alone.
+  const flow = useImportPlaceholderFlow(canvasId, visibleNodes, isNotMouse, {
+    onNodesChange,
+    onNodeDragStart,
+    onNodeDrag,
+    onNodeDragStop,
+  });
   const visibleEdges = useMemo(
     () =>
       worldHiddenIds.size
@@ -1126,8 +1162,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
           isLassoStartTarget(event.target as Element | null) &&
           canDirectlyManipulateWithPointer(event.pointerType, ctx.inputMode),
       ),
+      annotateRecognizer,
     ];
-  }, [suppressNextPaneClick, readTool]);
+  }, [suppressNextPaneClick, readTool, annotateRecognizer]);
 
   // Handle click-to-place for note, text, and question.
   const handlePaneClick = useCallback(
@@ -1317,6 +1354,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
         pendingNodeType === 'audio' && 'canvas-pending-audio',
         pendingNodeType === 'question' && 'canvas-pending-question',
         tool === 'lasso' && !isStrokeMoving && 'canvas-lasso cursor-crosshair',
+        tool === 'annotate' &&
+          !pendingNodeType &&
+          'canvas-annotate cursor-crosshair',
         isStrokeMoving && 'cursor-grabbing',
       )}
       onContextMenu={(event) => {
@@ -1423,9 +1463,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
             )}
             defaultViewport={defaultViewport}
             deleteKeyCode={null}
-            nodes={visibleNodes}
+            nodes={flow.nodes}
             edges={visibleEdges}
-            onNodesChange={onNodesChange}
+            onNodesChange={flow.onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onConnectEnd={onConnectEnd}
@@ -1444,9 +1484,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
             connectOnClick={false}
             isValidConnection={isValidConnection}
             connectionMode={ConnectionMode.Loose}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDrag={onNodeDrag}
-            onNodeDragStop={onNodeDragStop}
+            onNodeDragStart={flow.onNodeDragStart}
+            onNodeDrag={flow.onNodeDrag}
+            onNodeDragStop={flow.onNodeDragStop}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onInit={(instance) => {
@@ -1515,13 +1555,17 @@ const CanvasContent: React.FC<CanvasProps> = ({
             // Mouse Select has one app-owned rectangle path, including Shift.
             // Other tools and non-mouse routing retain their native key policy.
             selectionKeyCode={
-              !isNotMouse && tool === 'select' && !pendingNodeType
+              !isNotMouse &&
+              (tool === 'select' || tool === 'annotate') &&
+              !pendingNodeType
                 ? null
                 : 'Shift'
             }
             selectionMode={SelectionMode.Partial}
             onSelectionEnd={handleSelectionEnd}
-            nodesDraggable={!pendingNodeType && tool !== 'lasso'}
+            nodesDraggable={
+              !pendingNodeType && tool !== 'lasso' && tool !== 'annotate'
+            }
             nodeDragThreshold={dragActivationDistance}
             nodeClickDistance={dragActivationDistance}
             elementsSelectable={!pendingNodeType}
@@ -1550,7 +1594,11 @@ const CanvasContent: React.FC<CanvasProps> = ({
               wrapperRef={wrapperRef}
               rfInstanceRef={rfInstanceRef}
               inputMode={inputMode}
-              explicitToolActive={tool === 'lasso' || Boolean(pendingNodeType)}
+              explicitToolActive={
+                tool === 'lasso' ||
+                tool === 'annotate' ||
+                Boolean(pendingNodeType)
+              }
               inkToolActive={
                 pendingNodeType === 'sketch' ||
                 (!pendingNodeType && tool === 'lasso')
@@ -1569,6 +1617,16 @@ const CanvasContent: React.FC<CanvasProps> = ({
               }}
               onNodeTap={(nodeId) => {
                 useGesturePreviewStore.getState().clearSketchStrokeHighlight();
+                if (isImportPlaceholderId(nodeId)) {
+                  // A card is not a stored node: clear those, select it.
+                  selectNodes([]);
+                  useImportPlaceholderStore
+                    .getState()
+                    .applyNodeChanges([
+                      { id: nodeId, type: 'select', selected: true },
+                    ]);
+                  return;
+                }
                 selectNodes([nodeId]);
               }}
               extraRecognizers={pointerRecognizers}
@@ -1584,7 +1642,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
               createPortal(
                 <div
                   data-canvas-main-toolbar
-                  className="react-flow__panel nodrag nopan pointer-events-auto absolute !bottom-[14px] !m-0 max-w-[calc(100%-24px)] -translate-x-1/2"
+                  className="react-flow__panel nodrag nopan pointer-events-auto absolute !bottom-4 !m-0 max-w-[calc(100%-24px)] -translate-x-1/2"
                   style={mainToolbarPosition}
                   onPointerDown={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
@@ -1600,7 +1658,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
             ) : (
               <Panel
                 position="bottom-center"
-                className="mb-[14px]!"
+                className="mb-4!"
                 style={mainToolbarPosition}
               >
                 <NodeToolbar activeTool={tool} onToolChange={setTool} />
@@ -1610,6 +1668,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
             <SelectionOutlines />
             <CanvasPresenceLayer />
             <UnseenNodeMarks />
+            <UnseenEdgeTags />
             {!isBoxSelecting && !hasLassoSelection && <MultiSelectToolbar />}
             {!isBoxSelecting && <StrokeSelectionRegion />}
             {!isBoxSelecting && <StrokeSelectionToolbar />}
@@ -1660,6 +1719,13 @@ const CanvasContent: React.FC<CanvasProps> = ({
         />
       )}
 
+      <AnnotateOverlay
+        wrapperRef={wrapperRef}
+        canvasId={canvasId}
+        preview={annotatePreview}
+        capture={annotateCapture}
+        onDismiss={dismissAnnotation}
+      />
       {lassoPreviewPath && (
         <svg
           className="pointer-events-none absolute inset-0 z-50 h-full w-full"

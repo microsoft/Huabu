@@ -15,10 +15,11 @@ vi.mock('../agenetes/drivers.js', () => ({
 }));
 
 vi.mock('../../workspace/paths.js', () => ({
-  canvasAcpNamespace: (canvasId: string) => `test/${canvasId}`,
+  canvasAcpNamespace: (canvasId: string) => ({ name: canvasId }),
 }));
 
 import { runAcpAgent } from './service.js';
+import { beginTurnSteer } from './turn-host-events.js';
 import { inkInterpretationFromFoldedToolCall } from '../conversation/transcript/history.js';
 import {
   activeInkIntentOwnerNodeId,
@@ -55,7 +56,9 @@ describe('runAcpAgent durable acceptance', () => {
         expect(submission.rendered).toEqual([
           { type: 'text', text: 'prepared' },
         ]);
-        expect(ctx.drainHostEvents).toBeUndefined();
+        // Always present, so a message steered into the turn reaches the
+        // stream; with nothing to report it drains empty.
+        expect(ctx.drainHostEvents?.()).toEqual([]);
         return emptyEvents();
       }),
     } as unknown as AcpHandle;
@@ -102,6 +105,56 @@ describe('runAcpAgent durable acceptance', () => {
       turnStartSeq: 7,
     });
     expect(isActiveInkIntentTurn('canvas-1', 'thread-1')).toBe(false);
+  });
+
+  it('hands the driver a way to settle a steer still being acknowledged before the turn ends', async () => {
+    let lease: ReturnType<typeof beginTurnSteer> = null;
+    const handle = {
+      run: vi.fn((_submission: HuabuSubmission, ctx: AcpTurnCtx) =>
+        (async function* () {
+          yield { type: 'text_delta', data: { content: 'Before' } };
+          // The agent has not answered yet when the driver is done.
+          lease = beginTurnSteer({ name: 'canvas-1' }, 'thread-1');
+          setTimeout(() => {
+            lease?.record({ type: 'user_steer', data: { content: 'Change' } });
+            lease?.release();
+          }, 20);
+          // What the driver does before its terminal event.
+          await ctx.settleHostEvents?.();
+          yield* ctx.drainHostEvents?.() ?? [];
+          yield { type: 'done', data: { message: 'Done' } };
+        })(),
+      ),
+    } as unknown as AcpHandle;
+    const seen: string[] = [];
+    for await (const event of runAcpAgent({
+      handle,
+      binding: { profileId: 'profile-1', alias: 'External Agent' },
+      threadId: 'thread-1',
+      canvasId: 'canvas-1',
+      envelope: {
+        user: { text: 'Normal text turn', attachments: [] },
+        skills: { invokedIds: [], resolved: [] },
+        focus: {
+          selection: {
+            refs: [],
+            selectedIds: [],
+            imageAttachments: [],
+            snapshotAttachments: [],
+          },
+        },
+      } as ChatEnvelope,
+      submission: {
+        type: 'huabu.chat',
+        content: {} as ChatEnvelope,
+        rendered: [{ type: 'text', text: 'prepared' }],
+      } as HuabuSubmission,
+      overlay: emptyAcpOverlay(),
+      logger: { info: vi.fn() } as unknown as FastifyBaseLogger,
+    })) {
+      seen.push(event.type);
+    }
+    expect(seen).toEqual(['text_delta', 'user_steer', 'done']);
   });
 
   it.each(['complete', 'error', 'cancel'] as const)(

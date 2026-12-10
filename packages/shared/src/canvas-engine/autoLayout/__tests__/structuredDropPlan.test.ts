@@ -265,7 +265,12 @@ describe('planStructuredDrop — opening a row', () => {
         {
           target: requests[0].target,
           rowTarget: requests[0].rowTarget,
-          requests,
+          // The planner works the group's cells out from the selection.
+          companions: movers.slice(1).map((node) => ({
+            id: node.id,
+            ...node.position,
+            ...SIZE,
+          })),
         },
       );
       expect(zone?.placements).toHaveLength(movers.length);
@@ -486,7 +491,7 @@ describe('planStructuredDrop — opening a row', () => {
         {
           target: requests[1].target,
           rowTarget: requests[1].rowTarget,
-          requests,
+          companions: [{ id: 'a', x: 20, y: 64, ...SIZE }],
         },
       );
       const committed = applyGridLayout(

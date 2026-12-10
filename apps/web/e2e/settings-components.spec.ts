@@ -672,7 +672,7 @@ test('production Settings owns field geometry without gallery overrides', async 
   );
   await expect(host.locator('section > .divide-y')).toHaveCSS(
     'border-radius',
-    '10px',
+    '8px',
   );
   await expect(host.locator('section > .divide-y')).toHaveCSS(
     'box-shadow',

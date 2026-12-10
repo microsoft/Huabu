@@ -140,6 +140,10 @@ describe('optional raw RFS client', () => {
       submissions++;
       expect(request.url).toBe('/rfs/space/agent/thread-existing/prompt');
       expect(request.headers['x-huabu-event-mode']).toBe('all');
+      // The receiver learns who is asking from the sender's own conversation.
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      // ...and that this sender leaves once the turn is accepted.
+      expect(request.headers['x-huabu-awaits-answer']).toBe('false');
       expect((await bytes(request)).toString()).toBe('investigate only');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(': threadId thread-existing\r\n\r\n');
@@ -165,6 +169,91 @@ describe('optional raw RFS client', () => {
       turnStartSeq: 7,
     });
     expect(submissions).toBe(1);
+  });
+
+  it('sends a prompt again while the target Agent is busy', async () => {
+    let submissions = 0;
+    const env = await server(async (request, response) => {
+      submissions++;
+      expect((await bytes(request)).toString()).toBe('done: see the note');
+      if (submissions < 3) {
+        response.writeHead(409, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({ message: 'Another turn', code: 'thread_busy' }),
+        );
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.end(
+        'event: accepted\ndata: {"threadId":"thread-existing","turnStartSeq":2}\n\n',
+      );
+    });
+    const result = await call(
+      [
+        'agent',
+        'prompt',
+        'thread-existing',
+        '--until-accepted',
+        '--text',
+        'done: see the note',
+      ],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [1] } },
+    );
+    expect(result.code).toBe(0);
+    expect(JSON.parse(result.stdout.toString())).toEqual({
+      threadId: 'thread-existing',
+      turnStartSeq: 2,
+    });
+    expect(result.stderr).toContain('busy with another turn');
+    expect(submissions).toBe(3);
+  });
+
+  it('gives up on a busy Agent with the refusal once its time is spent', async () => {
+    let submissions = 0;
+    const env = await server((_request, response) => {
+      submissions++;
+      response.writeHead(409, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({ message: 'Another turn', code: 'thread_busy' }),
+      );
+    });
+    const result = await call(
+      ['agent', 'prompt', 'thread-existing', '--text', 'done'],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [20], budgetMs: 50 } },
+    );
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout.toString()).code).toBe('thread_busy');
+    expect(submissions).toBeGreaterThan(1);
+    expect(submissions).toBeLessThan(5);
+  });
+
+  it('does not send a refused prompt again for any other conflict', async () => {
+    let submissions = 0;
+    const env = await server((_request, response) => {
+      submissions++;
+      response.writeHead(409, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ message: 'No', code: 'invalid_target' }));
+    });
+    const result = await call(
+      ['agent', 'prompt', 'thread-existing', '--text', 'done'],
+      env,
+      undefined,
+      { busyRetry: { backoffMs: [1] } },
+    );
+    expect(result.code).toBe(1);
+    expect(submissions).toBe(1);
+  });
+
+  it('names the calling conversation when listing Profiles', async () => {
+    const env = await server((request, response) => {
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      response.end('{"profiles":[]}');
+    });
+    expect((await call(['agent', 'profiles'], env)).code).toBe(0);
   });
 
   it.each([
@@ -365,7 +454,11 @@ describe('optional raw RFS client', () => {
     let finish!: () => void;
     const env = await server((request, response) => {
       expect(request.url).toBe('/rfs/space/agent/a%20b%252F/prompt');
-      expect(request.headers['x-huabu-host-thread-id']).toBeUndefined();
+      // The caller names itself so the receiver knows who is asking; the
+      // target stays the conversation in the path.
+      expect(request.headers['x-huabu-host-thread-id']).toBe('host-thread');
+      // A caller that streams the answer says it is waiting for it.
+      expect(request.headers['x-huabu-awaits-answer']).toBe('true');
       response.setHeader('content-type', 'text/event-stream');
       response.write(': heartbeat\n\nevent: custom\ndata: {"unknown":1}\n\n');
       finish = () => response.end('data: last\n\n');
@@ -1546,5 +1639,67 @@ describe('huabu-rfs snapshot command', () => {
     ]) {
       expect((await call(bad, env)).code).toBe(1);
     }
+  });
+
+  it('reads and updates own conversation title via agent title [title] and requires HUABU_THREAD_ID', async () => {
+    const requests: Array<{
+      method?: string;
+      url?: string;
+      hostThread?: string | string[];
+      body: string;
+    }> = [];
+    const env = await server((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        requests.push({
+          method: request.method,
+          url: request.url,
+          hostThread: request.headers['x-huabu-host-thread-id'],
+          body,
+        });
+        response.setHeader('content-type', 'application/json');
+        response.end(
+          request.method === 'PUT'
+            ? JSON.stringify({ title: 'Updated topic', updated: true })
+            : JSON.stringify({ title: 'Current topic' }),
+        );
+      });
+    });
+
+    const getRes = await call(['agent', 'title'], env);
+    expect(getRes.code).toBe(0);
+    expect(JSON.parse(getRes.stdout.toString())).toEqual({
+      title: 'Current topic',
+    });
+
+    const putRes = await call(['agent', 'title', 'Updated topic'], env);
+    expect(putRes.code).toBe(0);
+    expect(JSON.parse(putRes.stdout.toString())).toEqual({
+      title: 'Updated topic',
+      updated: true,
+    });
+
+    expect(requests).toEqual([
+      {
+        method: 'GET',
+        url: '/rfs/space/agent/host-thread/title',
+        hostThread: 'host-thread',
+        body: '',
+      },
+      {
+        method: 'PUT',
+        url: '/rfs/space/agent/host-thread/title',
+        hostThread: 'host-thread',
+        body: JSON.stringify({ title: 'Updated topic' }),
+      },
+    ]);
+
+    const withoutThread = { ...env };
+    delete (withoutThread as NodeJS.ProcessEnv).HUABU_THREAD_ID;
+    const missingId = await call(['agent', 'title'], withoutThread);
+    expect(missingId.code).toBe(1);
+    expect(missingId.stderr).toContain('HUABU_THREAD_ID is required');
   });
 });

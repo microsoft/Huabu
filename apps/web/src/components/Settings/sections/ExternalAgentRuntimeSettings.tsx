@@ -5,6 +5,8 @@ import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { reconnectDeviceOption } from '@huabu/shared/connection-shell';
+
 import {
   createAgentletConnectionCommand,
   getExternalAgentRuntimeConfig,
@@ -27,6 +29,7 @@ import { ResetDeviceCredentials } from './ResetDeviceCredentials';
 
 import type {
   AgentletConnectionCommandResponse,
+  AgentletDevice,
   ConnectionCopyFormat,
   ConnectionShell,
   ExternalAgentRuntimeConfig,
@@ -360,7 +363,13 @@ export function ExternalAgentRuntimeSettings() {
   );
 }
 
-export function AgentConnectionSettings() {
+/**
+ * How to connect a device's Agents to Huabu. For an offline device, the
+ * commands explicitly reuse its identity and keep its Agent profiles.
+ */
+export function AgentConnectionSettings({
+  device,
+}: { device?: AgentletDevice } = {}) {
   const { t } = useTranslation();
   const localAccessOnly = useDeploymentReadinessStore(
     (state) => state.readiness?.bind.scope === 'loopback',
@@ -402,6 +411,7 @@ export function AgentConnectionSettings() {
     AgentletConnectionCommandResponse,
     'source' | 'warnings'
   > | null>(null);
+  const agentletId = device?.agentletId;
 
   const copyConnection = useCallback(
     async (format: ConnectionCopyFormat) => {
@@ -410,6 +420,7 @@ export function AgentConnectionSettings() {
         const result = await createAgentletConnectionCommand(
           connectionShell,
           format,
+          format === 'command' ? agentletId : undefined,
         );
         await copyToClipboard(result.content);
         const warnings = result.warnings.filter(
@@ -440,12 +451,18 @@ export function AgentConnectionSettings() {
         setCopying(null);
       }
     },
-    [connectionShell, t],
+    [agentletId, connectionShell, t],
   );
 
   return (
     <div className="text-fg-default space-y-5 px-3.5 py-3 text-[13px] leading-6 [overflow-wrap:anywhere]">
-      <p>{t('settings.agentletHowToConnectDescription')}</p>
+      <p>
+        {device
+          ? t('settings.reconnectDeviceDescription', {
+              device: device.displayName,
+            })
+          : t('settings.agentletHowToConnectDescription')}
+      </p>
       <ol className="list-decimal space-y-5 pl-5 marker:font-medium">
         <li className="pl-1">
           <h4 className="font-medium">{t('settings.agentletPrepareDevice')}</h4>
@@ -565,7 +582,7 @@ export function AgentConnectionSettings() {
             </Button>
             <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
               <code translate="no">
-                {'pnpm start:daemon --env-file ./connection.env'}
+                {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
               </code>
             </pre>
             {personalDevices && (

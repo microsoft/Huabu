@@ -8,6 +8,7 @@ import { createId } from '@huabu/shared';
 import { toast } from '@/components/Common/Toast';
 import {
   selectThreadIsLoading,
+  selectThreadTurnPhase,
   selectThreadPendingAttachments,
   selectThreadDraft,
   selectThreadMessages,
@@ -18,15 +19,17 @@ import {
 } from '@/store/chatStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 
-import { hasAgentStreamClaim } from './agentStreamCoordinator';
 import {
   captureAgentTurnSources,
+  isTurnInFlight,
+  mustQueueNewSend,
   createAgentTurnUserMessage,
   dispatchAgentTurn,
   prepareAgentTurn,
   prepareAgentTurnRetry,
   resumeAgentTurnQueue,
   settleAgentTurnQueue,
+  steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
 
@@ -34,11 +37,9 @@ import type { ChatSession } from './useChatSession';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { AgentMode } from '@huabu/shared';
 
-export {
-  handleStreamEvent,
-  registerAcpSessionMetaSink,
-} from './agentTurnController';
-export type { AcpSessionMetaStreamEvent } from './agentTurnController';
+export { handleStreamEvent } from './agentTurnController';
+export { registerAcpSessionMetaSink } from './acpSessionMetaSink';
+export type { AcpSessionMetaStreamEvent } from './acpSessionMetaSink';
 
 export interface AgentSubmitOptions {
   /**
@@ -49,6 +50,8 @@ export interface AgentSubmitOptions {
   notReady?: 'queue' | 'wait';
   /** A built-in settings save is in flight; read them again at send. */
   settingsPending?: boolean;
+  /** Interrupt the running turn and send this one next instead of queueing. */
+  steer?: boolean;
 }
 
 export interface UseAgentStreamReturn {
@@ -108,11 +111,7 @@ export function useAgentStream(
       if (quotedComments.some((item) => !item.comment.trim())) return;
       const queuedTurns = selectThreadQueuedTurns(chat, session.threadId);
       const shouldQueue =
-        options?.notReady === 'queue' ||
-        !!chat.threadsById[session.threadId]?.isPreparing ||
-        selectThreadIsLoading(chat, session.threadId) ||
-        queuedTurns.length > 0 ||
-        hasAgentStreamClaim(session.ownerCanvasId, session.threadId);
+        options?.notReady === 'queue' || mustQueueNewSend(session);
       const draft = selectThreadDraft(chat, session.threadId);
       const excludeCanvasSelection = selectThreadExcludeCanvasSelection(
         chat,
@@ -154,16 +153,36 @@ export function useAgentStream(
           attachments: [...pending, ...(excerpt ? [excerpt] : [])],
         });
         if (shouldQueue) {
-          chat.enqueueTurn(session.threadId, {
-            id: createId('queued-turn'),
-            prepared,
-            status: 'pending',
-            ...(options?.settingsPending ? { settingsPending: true } : {}),
-          });
+          // Steering only means something while a turn is running; otherwise
+          // the message is simply the next one.
+          const steering = !!options?.steer && isTurnInFlight(session);
+          const queuedTurnId = createId('queued-turn');
+          chat.enqueueTurn(
+            session.threadId,
+            {
+              id: queuedTurnId,
+              prepared,
+              status: 'pending',
+              ...(options?.settingsPending ? { settingsPending: true } : {}),
+              ...(steering ? { steer: true } : {}),
+            },
+            { front: steering },
+          );
+          // A message sent while a Stop is settling is what the user wants
+          // next. Stop paused the queue so nothing old restarts by itself; with
+          // nothing else queued this message is not such a turn, so let it go
+          // as soon as the Stop is confirmed.
+          if (
+            queuedTurns.length === 0 &&
+            selectThreadTurnPhase(chat, session.threadId) === 'stopping'
+          ) {
+            chat.setQueuePaused(session.threadId, false);
+          }
           chat.consumeDraft(session.threadId, draft, quotedComments);
           chat.setExcludeCanvasSelection(session.threadId, false);
           chat.clearPendingAttachments(session.threadId);
           if (excerpt) chat.setSelectionAttachment(null);
+          if (steering) void steerAgentTurn(session, queuedTurnId);
           settleAgentTurnQueue(session);
           return;
         }
@@ -221,6 +240,10 @@ export function useAgentStream(
           },
           onAcceptanceRejected: restoreDraft,
         });
+        // A send that got no answer keeps its message in the transcript, to be
+        // confirmed or resent from there; the composer is left alone.
+        if (result.status === 'unknown' || result.status === 'undelivered')
+          draftConsumed = false;
         if (
           !result.accepted &&
           (result.status === 'rejected' ||
@@ -255,6 +278,18 @@ export function useAgentStream(
         }
         await dispatchAgentTurn(prepareAgentTurnRetry(session, message, mode), {
           canDispatch,
+          // The resend takes the place of an attempt that was never delivered,
+          // which history would otherwise keep beside it.
+          onStarted: () => {
+            if (message.delivery !== 'undelivered') return;
+            const chat = useChatStore.getState();
+            chat.setMessages(
+              session.threadId,
+              selectThreadMessages(chat, session.threadId).filter(
+                (candidate) => candidate.id !== message.id,
+              ),
+            );
+          },
         });
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error), {

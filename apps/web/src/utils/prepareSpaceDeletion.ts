@@ -7,10 +7,16 @@ import { pageLifecycle } from './pageLifecycle';
 import { withSaveErrorsHandledByCaller } from './saveErrorFeedback';
 
 let titleFailure: ConversationTitleSaveError | undefined;
+let spaceDeletionDepth = 0;
+
+export function isPreparingSpaceDeletion(): boolean {
+  return spaceDeletionDepth > 0;
+}
 
 /** Retry and drain every save owner within the same abortable preparation. */
 export async function prepareSpaceDeletion(signal: AbortSignal): Promise<void> {
   const retained = titleFailure;
+  spaceDeletionDepth += 1;
   try {
     await withSaveErrorsHandledByCaller(() =>
       pageLifecycle.prepare(
@@ -25,5 +31,7 @@ export async function prepareSpaceDeletion(signal: AbortSignal): Promise<void> {
     if (!signal.aborted && error instanceof ConversationTitleSaveError)
       titleFailure = error;
     throw error;
+  } finally {
+    spaceDeletionDepth = Math.max(0, spaceDeletionDepth - 1);
   }
 }

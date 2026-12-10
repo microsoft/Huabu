@@ -158,7 +158,6 @@ export function findFrameAtPoint(
 
   for (const node of nodes) {
     if (node.type !== 'frame') continue;
-    if (node.data?.locked) continue;
 
     const rect = getRect(node.id);
     if (!rect) continue;

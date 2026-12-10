@@ -56,7 +56,6 @@ export function contentFieldOfUnit(
     return { field: 'properties', propertyKey: rest.slice(11) };
   return null;
 }
-
 /** `data` with `patch` laid over it; a key patched to `undefined` is removed. */
 export function withContentPatch(
   data: Record<string, unknown> | undefined,

@@ -17,8 +17,8 @@ const input: AddNodeInput & { id: CanvasNodeId } = {
 describe('saveChatAsQuestion', () => {
   it.each([
     ['user', 'user'],
+    ['agent', 'auto'],
     ['acp', 'auto'],
-    ['generated', 'auto'],
     ['fallback', 'auto'],
     [null, 'auto'],
   ] as const)(
@@ -91,8 +91,8 @@ describe('saveChatAsQuestion', () => {
       nodeExists: () => true,
       replaceTabTarget: vi.fn(),
     });
-    conversationTitle.title = 'Later generated title';
-    conversationTitle.source = 'generated';
+    conversationTitle.title = 'Later agent title';
+    conversationTitle.source = 'agent';
 
     expect(addNode).toHaveBeenCalledTimes(1);
     expect(addNode).toHaveBeenCalledWith({

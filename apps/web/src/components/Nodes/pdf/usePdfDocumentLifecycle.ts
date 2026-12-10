@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { PdfIndexDocument } from './usePdfTextIndex';
 
-export function usePdfDocumentLifecycle(source: string) {
+export function usePdfDocumentLifecycle(source: string, enabled = true) {
   const [numPages, setNumPages] = useState<number | null>(null);
   const [document, setDocument] = useState<PdfIndexDocument | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -14,7 +14,7 @@ export function usePdfDocumentLifecycle(source: string) {
     setIsLoaded(false);
     setNumPages(null);
     setDocument(null);
-  }, [source]);
+  }, [source, enabled]);
 
   useEffect(() => {
     return () => {
@@ -33,5 +33,10 @@ export function usePdfDocumentLifecycle(source: string) {
     setIsLoaded(true);
   }, []);
 
-  return { document, numPages, isLoaded, handleLoadSuccess };
+  return {
+    document: enabled ? document : null,
+    numPages: enabled ? numPages : null,
+    isLoaded: enabled && isLoaded,
+    handleLoadSuccess,
+  };
 }

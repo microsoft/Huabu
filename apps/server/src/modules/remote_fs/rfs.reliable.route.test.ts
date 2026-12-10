@@ -524,10 +524,7 @@ describe('GET /api/rfs/:canvasId/execute/:operationId for another entry point', 
         payload: {
           operationId: OP_1,
           edits: editsPerCommand([
-            {
-              type: 'SET_NODE_LOCKED',
-              items: [{ nodeId: 'node-1', locked: true }],
-            },
+            { type: 'SET_NODE_SELECTION', nodeIds: ['node-1'] },
           ]),
         },
       });

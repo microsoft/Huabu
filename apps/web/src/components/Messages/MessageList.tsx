@@ -19,7 +19,10 @@ import { Loading } from '@/components/Common/Loading';
 import { ThinkingIndicator } from '@/components/Common/ThinkingIndicator';
 import { ToastCard } from '@/components/Common/Toast';
 import { hashSearchSource } from '@/hooks/useSearchSource';
-import { historyMessageIds } from '@/store/chatHistoryCache';
+import {
+  historyMessageIds,
+  supersededFailedStarts,
+} from '@/store/chatHistoryCache';
 import {
   captureMessageListScrollAnchor,
   readMessageListScrollBookmark,
@@ -48,10 +51,16 @@ interface MessageListProps {
   activationId?: number;
   threadId?: string;
   isLoading: boolean;
+  /**
+   * A Stop was sent and is not confirmed yet. Display only: the run reads as
+   * stopped (no streaming indicator) while the loading logic is unchanged.
+   */
+  stopping?: boolean;
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
   hideAIActions?: boolean;
-  onRetry?: () => void;
+  /** Resend the user message the failed row belongs to. */
+  onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
   hasOlderHistory?: boolean;
   isLoadingOlderHistory?: boolean;
   olderHistoryError?: string;
@@ -65,11 +74,47 @@ interface MessageListProps {
   viewKey?: string;
   isActive?: boolean;
   openPosition?: MessageListPreferredPosition;
+  /**
+   * A turn to open on instead of `openPosition`, by its history id: the
+   * list goes to the turn's first message and tints its bubble for a moment.
+   * A turn older than what is loaded is read first; one that cannot be
+   * found leaves the list at `openPosition`.
+   */
+  openTurn?: string;
   openPositionRequestNonce?: number;
   onOpenPositionHandled?: (nonce: number) => void;
 }
 
 const EMPTY_PAGES: ChatHistoryPage[] = [];
+/** How long the turn a conversation was opened on stays marked. */
+const TURN_MARK_MS = 2400;
+
+/** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
+function isOfTurn(messageId: string, turn: string): boolean {
+  return messageId.startsWith(`${turn}:`);
+}
+
+/**
+ * The id of the first message that is not in the history yet: the opening
+ * of a turn still running on the device that started it, whose messages
+ * keep their local ids until the history names them.
+ */
+function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
+  let start: string | undefined;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (!message || message.historyTurnId) break;
+    // A send that never reached the server started no turn.
+    if (message.role === 'user' && message.delivery === 'undelivered') continue;
+    start = message.id;
+  }
+  return start;
+}
+
+/** The id of a turn's first message among `ids`, if any of it is there. */
+function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
+  return ids.find((id) => isOfTurn(id, turn));
+}
 const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
@@ -120,6 +165,7 @@ function VirtualMessageList({
   activationId,
   threadId,
   isLoading,
+  stopping = false,
   isHistoryLoading,
   isHistoryReady = true,
   hideAIActions,
@@ -136,6 +182,7 @@ function VirtualMessageList({
   viewKey,
   isActive = true,
   openPosition = 'bottom',
+  openTurn,
   openPositionRequestNonce,
   onOpenPositionHandled,
 }: MessageListProps) {
@@ -148,6 +195,10 @@ function VirtualMessageList({
   const fillingLatest = useRef(false);
   const byId = useMemo(
     () => new Map(messages.map((message) => [message.id, message])),
+    [messages],
+  );
+  const superseded = useMemo(
+    () => supersededFailedStarts(messages),
     [messages],
   );
   const currentMessages = useRef(byId);
@@ -187,6 +238,10 @@ function VirtualMessageList({
   }, [scroller]);
   const [hasNew, setHasNew] = useState(false);
   const [range, setRange] = useState<ListRange>();
+  /** A turn the opening asked for that is not loaded yet. */
+  const [soughtTurn, setSoughtTurn] = useState<string>();
+  /** The first message of the turn the list opened on, while it is marked. */
+  const [markedMessage, setMarkedMessage] = useState<string>();
   const [search, setSearch] = useState<{
     source?: CanvasSearchSource;
     target?: string;
@@ -382,6 +437,9 @@ function VirtualMessageList({
   }, [correctAnchor, saveAnchor, scroller, reportLatestVisible]);
 
   const takeControl = useCallback(() => {
+    // A turn still being read back for is no longer wanted once the reader
+    // has the view: it would take it back when its page arrived.
+    setSoughtTurn(undefined);
     fillingLatest.current = false;
     following.current = false;
     lastScrollTop.current = scroller?.scrollTop ?? 0;
@@ -530,11 +588,31 @@ function VirtualMessageList({
     }
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
-      jump(
-        openPosition === 'last-user'
-          ? [...messages].reverse().find((m) => m.role === 'user')?.id
-          : undefined,
-      );
+      const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      // A turn still running on the device that started it is not in the
+      // history yet, so its messages do not carry its id. Only when no
+      // older history is left unread is a turn that is not among the loaded
+      // ones known to be that one; until then it is looked for like any
+      // other, and the list waits at the end, where a running turn is.
+      const liveStart =
+        openTurn && !turnStart && !hasOlderHistory
+          ? firstUnsettled(messages)
+          : undefined;
+      // Whatever an earlier request was still reading back for, this one
+      // replaces it.
+      setSoughtTurn(undefined);
+      if (turnStart ?? liveStart) {
+        jump(turnStart ?? liveStart);
+        setMarkedMessage(turnStart ?? liveStart);
+      } else {
+        jump(
+          openPosition === 'last-user'
+            ? [...messages].reverse().find((m) => m.role === 'user')?.id
+            : undefined,
+        );
+        // Older than what is loaded: read back until the turn shows.
+        if (openTurn && hasOlderHistory) setSoughtTurn(openTurn);
+      }
       onOpenPositionHandled?.(openPositionRequestNonce);
     } else if (!ready.current) {
       if (saved && !ids.includes(saved.messageId)) {
@@ -981,8 +1059,56 @@ function VirtualMessageList({
     localFind,
   ]);
 
+  // A turn asked for on opening that the loaded history does not reach yet:
+  // read older pages until it shows, then go to it. A history that fails,
+  // or ends without it and with no turn running here, leaves the list where
+  // the opening put it.
+  useEffect(() => {
+    if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
+    const turnStart = firstOfTurn(ids, soughtTurn);
+    if (turnStart) {
+      jump(turnStart);
+      setMarkedMessage(turnStart);
+      setSoughtTurn(undefined);
+    } else if (!hasOlderHistory || olderHistoryError) {
+      // The whole history holds no such turn: it is the one still running
+      // here, when there is one.
+      const liveStart = olderHistoryError
+        ? undefined
+        : firstUnsettled(messages);
+      if (liveStart) {
+        jump(liveStart);
+        setMarkedMessage(liveStart);
+      }
+      setSoughtTurn(undefined);
+    } else {
+      onLoadOlderHistory?.();
+    }
+  }, [
+    soughtTurn,
+    isActive,
+    isLoadingOlderHistory,
+    ids,
+    messages,
+    hasOlderHistory,
+    olderHistoryError,
+    onLoadOlderHistory,
+    jump,
+  ]);
+
+  // The mark on the turn the list opened on fades by itself, counted from
+  // when the message is there to be seen: a row of an evicted page is a
+  // placeholder until its page is read again, and a hidden list shows none.
+  const markedIsShown =
+    markedMessage !== undefined && isActive && byId.has(markedMessage);
+  useEffect(() => {
+    if (!markedIsShown) return;
+    const timer = setTimeout(() => setMarkedMessage(undefined), TURN_MARK_MS);
+    return () => clearTimeout(timer);
+  }, [markedIsShown, markedMessage]);
+
   const streamingAssistantId = (() => {
-    if (!isLoading) return undefined;
+    if (!isLoading || stopping) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (message?.role === 'user') return undefined;
@@ -1005,23 +1131,37 @@ function VirtualMessageList({
           <StaticPlaceholder />
         </div>
       );
+    // The turn the list opened on is marked on the message that opens it.
+    const opensMarkedTurn = message.role === 'user' && id === markedMessage;
     return (
       <div
         data-chat-message-id={id}
+        data-chat-opened-turn={opensMarkedTurn ? '' : undefined}
         className={`flow-root pb-1 ${CONTENT_INSET}`}
       >
-        {message.role === 'user' ? (
-          <UserMessage
-            content={message.content}
-            isFirst={id === ids[0]}
-            quotedComments={message.quotedComments}
-            inputKind={message.inputKind}
-            inkInterpretation={message.inkInterpretation}
-            attachments={message.attachments}
-            selectedNodeIds={message.selectedNodeIds}
-            selectedStrokeIds={message.selectedStrokeIds}
-            invokedSkills={message.invokedSkills}
-          />
+        {message.role === 'user' && superseded.has(id) ? null : message.role ===
+          'user' ? (
+          <>
+            <UserMessage
+              content={message.content}
+              isFirst={id === ids[0]}
+              quotedComments={message.quotedComments}
+              inputKind={message.inputKind}
+              inkInterpretation={message.inkInterpretation}
+              attachments={message.attachments}
+              selectedNodeIds={message.selectedNodeIds}
+              selectedStrokeIds={message.selectedStrokeIds}
+              invokedSkills={message.invokedSkills}
+              marked={opensMarkedTurn}
+            />
+            {message.delivery === 'undelivered' ? (
+              <StatusMessage
+                status="error"
+                detail={message.deliveryError || t('chat.sendNotDelivered')}
+                onRetry={onRetry && (() => onRetry(message))}
+              />
+            ) : null}
+          </>
         ) : message.role === 'assistant' ? (
           <AIMessage
             messageId={id}
@@ -1035,7 +1175,17 @@ function VirtualMessageList({
           <StatusMessage
             status={message.status}
             detail={message.detail}
-            onRetry={onRetry}
+            onRetry={
+              onRetry &&
+              (() => {
+                // The row's own message, which is not always the latest one.
+                const sent = messages
+                  .slice(0, messages.indexOf(message))
+                  .filter((candidate) => candidate.role === 'user')
+                  .at(-1);
+                if (sent?.role === 'user') onRetry(sent);
+              })
+            }
           />
         )}
       </div>
@@ -1046,7 +1196,7 @@ function VirtualMessageList({
   const showScrollLoading =
     !pageError && (seekLoading || seekPending || visibleMissing);
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {pageError ? (
         <div className="pointer-events-none absolute inset-x-3 top-2 z-10 flex justify-center">
           <ToastCard
@@ -1193,7 +1343,7 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading && !streamingAssistantId ? (
+        {isLoading && !stopping && !streamingAssistantId ? (
           <div className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2">
               <ThinkingIndicator />

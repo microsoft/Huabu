@@ -24,33 +24,39 @@
 
 import { Tooltip } from '@/components/Common/Tooltip';
 
-import type { QuestionNodeStatus } from '@huabu/shared';
+import type { QuestionNodeStatus, TopicAttentionStatus } from '@huabu/shared';
 
 interface QuestionStatusDotProps {
   status: QuestionNodeStatus;
   viewed?: boolean;
+  awaitingApproval?: boolean;
   errorMessage?: string;
 }
 
 const ERROR_MESSAGE_MAX = 200;
 
-const STATUS_LABELS: Record<Exclude<QuestionNodeStatus, 'idle'>, string> = {
+const STATUS_LABELS: Record<
+  Exclude<QuestionNodeStatus, 'idle'> | 'approval',
+  string
+> = {
+  approval: 'Needs approval',
   running: 'Running',
   done: 'Done',
   error: 'Error',
 };
 
 const DOT_COLORS: Record<
-  Exclude<QuestionNodeStatus, 'idle'>,
+  Exclude<QuestionNodeStatus, 'idle'> | 'approval',
   { bg: string; pulse?: boolean }
 > = {
+  approval: { bg: 'var(--warning)' },
   running: { bg: 'var(--info)' },
   done: { bg: 'var(--success)', pulse: true },
   error: { bg: 'var(--danger)' },
 };
 
 function tooltipFor(
-  status: Exclude<QuestionNodeStatus, 'idle'>,
+  status: Exclude<QuestionNodeStatus, 'idle'> | 'approval',
   viewed: boolean,
   errorMessage?: string,
 ): string {
@@ -74,13 +80,16 @@ function tooltipFor(
 export const QuestionStatusDot = ({
   status,
   viewed,
+  awaitingApproval,
   errorMessage,
 }: QuestionStatusDotProps) => {
   if (status === 'idle') return null;
   if (status === 'done' && viewed) return null;
 
-  const visual = DOT_COLORS[status];
-  const tooltip = tooltipFor(status, Boolean(viewed), errorMessage);
+  const effectiveStatus =
+    status === 'running' && awaitingApproval ? 'approval' : status;
+  const visual = DOT_COLORS[effectiveStatus];
+  const tooltip = tooltipFor(effectiveStatus, Boolean(viewed), errorMessage);
 
   return (
     <Tooltip
@@ -97,4 +106,22 @@ export const QuestionStatusDot = ({
       />
     </Tooltip>
   );
+};
+
+export const TopicAttentionDot = ({
+  status,
+}: {
+  status: TopicAttentionStatus;
+}) => {
+  if (status === 'idle') return null;
+  if (status === 'approval') {
+    return <QuestionStatusDot status="running" awaitingApproval />;
+  }
+  if (status === 'unread') {
+    return <QuestionStatusDot status="done" viewed={false} />;
+  }
+  if (status === 'error') {
+    return <QuestionStatusDot status="error" viewed={false} />;
+  }
+  return <QuestionStatusDot status="running" />;
 };

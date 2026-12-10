@@ -23,6 +23,21 @@ function NativeVideo({
   onPlaybackError?: () => void;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
+  // This effect owns the source, and runs before playback starts below. A
+  // detached element keeps its download open until it is collected, and
+  // streams left open can stall every other request on the connection, so
+  // removal drops the source and reloads, which ends the fetch now; unlike an
+  // empty `src`, that raises no error event. Setting it here rather than in
+  // JSX gives it back when StrictMode replays the effect on the same element.
+  useLayoutEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    video.src = src;
+    return () => {
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [src]);
   useLayoutEffect(() => {
     const video = ref.current;
     let disposed = false;
@@ -41,7 +56,6 @@ function NativeVideo({
   return (
     <video
       ref={ref}
-      src={src}
       poster={poster}
       aria-label={title}
       controls
@@ -63,15 +77,12 @@ export function VideoPlayer({
   active,
   startPlayback = false,
   onPlaybackError,
-  placeholder = 'glyph',
 }: {
   data: Record<string, unknown>;
   canvasId: string;
   active: boolean;
   startPlayback?: boolean;
   onPlaybackError?: () => void;
-  /** The canvas supplies its own Play action; previews retain a neutral fallback. */
-  placeholder?: 'glyph' | 'empty';
 }) {
   const { t } = useTranslation();
   const src = typeof data.src === 'string' ? data.src : '';
@@ -116,12 +127,14 @@ export function VideoPlayer({
               className="h-full w-full object-contain"
             />
           ) : (
-            <div className="text-fg-subtle flex flex-col items-center gap-2 text-sm">
-              {(placeholder === 'glyph' || !src) && (
+            // A video without a cover is a plain surface; only a missing
+            // source is marked, since nothing can be played there.
+            !src && (
+              <div className="text-fg-subtle flex flex-col items-center gap-2 text-sm">
                 <Film size={48} strokeWidth={1.5} aria-hidden />
-              )}
-              {!src && <span>{t('node.noVideoSource')}</span>}
-            </div>
+                <span>{t('node.noVideoSource')}</span>
+              </div>
+            )
           )}
         </div>
       )}

@@ -10,6 +10,7 @@ import {
 
 import {
   canRetainPreviewNode,
+  MAX_INACTIVE_BROWSER_PDF_TABS,
   selectRetainedPreviewTabs,
 } from './retainedPreviewTabs';
 
@@ -74,8 +75,41 @@ describe('selectRetainedPreviewTabs', () => {
     ).toEqual(['note']);
   });
 
-  it('retains ordinary Questions but not view-only Space previews', () => {
+  it('retains ordinary Questions and file references, but not view-only Space previews', () => {
     expect(canRetainPreviewNode(node('question', 'question'))).toBe(true);
+    expect(canRetainPreviewNode(node('fileRef', 'fileReference'))).toBe(true);
     expect(canRetainPreviewNode(node('preview', 'spacePreview'))).toBe(false);
+  });
+
+  it('retains up to MAX_INACTIVE_BROWSER_PDF_TABS recent inactive browser-PDF tabs alongside the warm tab and evicts older ones', () => {
+    expect(MAX_INACTIVE_BROWSER_PDF_TABS).toBe(3);
+
+    let workspace = createEmptyWorkspace('g1');
+    for (const id of ['pdf1', 'pdf2', 'pdf3', 'pdf4', 'note', 'chat']) {
+      workspace = openTarget(
+        workspace,
+        { kind: 'node', canvasId: 'canvas', nodeId: id },
+        {},
+        { tabId: id },
+      ).workspace;
+    }
+
+    const retained = selectRetainedPreviewTabs(
+      workspace.groups[0],
+      workspace,
+      new Set(['pdf1', 'pdf2', 'pdf3', 'pdf4', 'note', 'chat']),
+      new Set(['pdf1', 'pdf2', 'pdf3', 'pdf4']),
+    );
+
+    // Active tab (`chat`), warm tab (`note`), and the 3 most recent inactive
+    // browser-PDF tabs (`pdf2`, `pdf3`, `pdf4`) stay mounted in tab-strip order;
+    // `pdf1` is evicted.
+    expect(retained.map((tab) => tab.id)).toEqual([
+      'pdf2',
+      'pdf3',
+      'pdf4',
+      'note',
+      'chat',
+    ]);
   });
 });

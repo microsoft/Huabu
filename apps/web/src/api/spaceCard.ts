@@ -8,7 +8,22 @@ import type {
   RenameSpaceBody,
   RenameSpaceResponse,
   SpaceCardQueryResponse,
+  WorkspaceActiveAgentsResponse,
 } from '@huabu/shared';
+
+export function queryWorkspaceActiveAgents(
+  excludeCanvasId: string | undefined,
+  signal: AbortSignal,
+) {
+  return apiFetch<WorkspaceActiveAgentsResponse>(
+    routes.workspaceActiveAgents(excludeCanvasId),
+    {
+      signal,
+      cache: 'no-store',
+      fallbackMessage: 'Unable to load Workspace active Agents',
+    },
+  );
+}
 
 export function querySpaceCards(canvasIds: string[], signal: AbortSignal) {
   return apiFetch<SpaceCardQueryResponse>(routes.spaceCardQuery, {

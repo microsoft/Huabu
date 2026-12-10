@@ -12,6 +12,13 @@ import useCanvasStore from '@/store/canvasStore';
 import { useChatPreferencesStore } from '@/store/chatPreferencesStore';
 import { useChatStore } from '@/store/chatStore';
 import { ConversationTitleSaveError } from '@/store/conversationTitleStore';
+import {
+  DataDraftResolutionCancelledError,
+  hasDirtyDataPreviewSessions,
+  isDataDraftResolutionHostMounted,
+  requestDataDraftResolution,
+  UnsavedDataDraftError,
+} from '@/store/dataPreviewDraftStore';
 import { useDesktopTabStore } from '@/store/desktopTabStore';
 import { useSettingsUiStore } from '@/store/settingsUiStore';
 import { standaloneThreadsOf } from '@/store/spaceThreads';
@@ -154,19 +161,49 @@ export function useDesktopContent(): {
         controller: new AbortController(),
       };
       closeRequest.current = request;
-      setDesktopInputFrozen(true);
-      setPreparingClose(true);
-      if (document.activeElement instanceof HTMLElement)
-        document.activeElement.blur();
-      request.overlayTimer = window.setTimeout(() => {
-        if (closeRequest.current === request) setSaving(true);
-      }, 150);
+      const freezeForPrepare = () => {
+        setDesktopInputFrozen(true);
+        setPreparingClose(true);
+        if (document.activeElement instanceof HTMLElement)
+          document.activeElement.blur();
+        request.overlayTimer = window.setTimeout(() => {
+          if (closeRequest.current === request) setSaving(true);
+        }, 150);
+      };
+      const promptDirtyDraftsBeforeFreeze =
+        !deleting &&
+        hasDirtyDataPreviewSessions() &&
+        useDesktopTabStore.getState().isActive &&
+        isDataDraftResolutionHostMounted();
+      if (!promptDirtyDraftsBeforeFreeze) {
+        freezeForPrepare();
+      }
       const heartbeat = window.setInterval(() => {
         if (closeRequest.current === request)
           tabs.keepPrepareCloseAlive(requestId);
       }, 5_000);
       void (async () => {
         try {
+          if (promptDirtyDraftsBeforeFreeze) {
+            const outcome = await requestDataDraftResolution({
+              reason: 'close',
+              signal: request.controller.signal,
+            });
+            if (
+              closeRequest.current !== request ||
+              request.controller.signal.aborted
+            )
+              return;
+            if (outcome === 'cancelled') {
+              tabs.finishPrepareClose(requestId, {
+                ok: false,
+                error: i18n.t('dataNode.unsavedDraftCancelled'),
+                cancelled: true,
+              });
+              return;
+            }
+            freezeForPrepare();
+          }
           if (deleting) await prepareSpaceDeletion(request.controller.signal);
           else await pageLifecycle.prepare(request.controller.signal);
           if (closeRequest.current === request) {
@@ -178,7 +215,23 @@ export function useDesktopContent(): {
             request.controller.signal.aborted
           )
             return;
-          const message = reportSaveError(error, !deleting);
+          if (error instanceof DataDraftResolutionCancelledError) {
+            window.clearTimeout(request.overlayTimer);
+            setDesktopInputFrozen(false);
+            setSaving(false);
+            setPreparingClose(false);
+            tabs.finishPrepareClose(requestId, {
+              ok: false,
+              error: i18n.t('dataNode.unsavedDraftCancelled'),
+              cancelled: true,
+            });
+            return;
+          }
+          const normalizedError =
+            error instanceof UnsavedDataDraftError
+              ? new Error(i18n.t('dataNode.unsavedDraftBlocked'))
+              : error;
+          const message = reportSaveError(normalizedError, !deleting);
           window.clearTimeout(request.overlayTimer);
           setSaving(false);
           tabs.finishPrepareClose(requestId, { ok: false, error: message });

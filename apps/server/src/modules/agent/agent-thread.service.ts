@@ -3,7 +3,8 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { emptyAcpOverlay } from '@agenetes/acp-driver';
+import { acpSessionRegistry, emptyAcpOverlay } from '@agenetes/acp-driver';
+import { STEER_ABORT_REASON } from '@agenetes/protocol';
 import { threadIdentityKey } from '@agenetes/runtime';
 
 import { isCanvasIntent } from '@huabu/shared';
@@ -31,6 +32,7 @@ import { planSkillDispatch } from './skill-model-routing.js';
 import { resolveSpacePrompt } from './space-instruction-frames.js';
 import { acquireAgentTurn, waitForAgentTurnRelease } from './turn-lease.js';
 import { loadAgent } from '../../prompt/index.js';
+import { setSourceTurnProvider } from '../canvas/source-turn.js';
 import { getStructuredStore } from '../storage/index.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 import {
@@ -101,10 +103,14 @@ interface AgentThreadServiceDependencies {
   startLifecycle: typeof agentNodeLifecycle.start;
   finishLifecycle: typeof agentNodeLifecycle.done;
   failLifecycle: typeof agentNodeLifecycle.error;
+  approvalLifecycle: typeof agentNodeLifecycle.approval;
+  /** Whether the thread has a permission request nobody has answered. */
+  hasPendingPermissions: (threadId: string, canvasId: string) => boolean;
   runExternal: typeof runAcpAgent;
   runInternal: typeof runAgent;
   closeHandle: (threadId: string, canvasId?: string) => void | Promise<void>;
   confirmBinding?: typeof agentNodeBinding.confirm;
+  resolveConversationTitle?: typeof conversationTitleService.resolvePromptTitle;
 }
 
 export function externalBindingFromWorkloadSpec(
@@ -195,11 +201,19 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
   },
   finishLifecycle: (...args) => agentNodeLifecycle.done(...args),
   failLifecycle: (...args) => agentNodeLifecycle.error(...args),
+  approvalLifecycle: (...args) => agentNodeLifecycle.approval(...args),
+  hasPendingPermissions: (threadId, canvasId) =>
+    acpSessionRegistry.hasPendingPermissions(
+      threadId,
+      canvasAcpNamespace(canvasId),
+    ),
   runExternal: runAcpAgent,
   runInternal: runAgent,
   closeHandle: async (threadId, canvasId) =>
     await agenetes.close(threadId, canvasAcpNamespace(canvasId ?? '')),
   confirmBinding: (...args) => agentNodeBinding.confirm(...args),
+  resolveConversationTitle: (canvasId, threadId, content) =>
+    conversationTitleService.resolvePromptTitle(canvasId, threadId, content),
 };
 
 export class AgentThreadBusyError extends Error {
@@ -286,6 +300,13 @@ interface ActiveAgentInvocation {
   phase: 'preparing' | 'dispatching' | 'executing' | 'stopping' | 'settled';
   outcome?: 'done' | 'error';
   errorMessage?: string;
+  /** Drop the node's waiting-for-approval mark once nothing is pending. */
+  refreshApproval?: () => Promise<void>;
+  /**
+   * The id the conversation's history gives this run's turn, read once on
+   * the run's first Space write; see {@link AgentThreadService.sourceTurn}.
+   */
+  sourceTurn?: Promise<string | undefined>;
 }
 
 interface PendingAgentPreparation {
@@ -656,6 +677,58 @@ export class AgentThreadService {
         releaseTurn();
       }
     };
+    // The node says when its turn is stopped at a permission request, so
+    // a page that is not streaming this conversation can show it.
+    // `approvalWanted` is what the turn says now; `approvalShown` is what
+    // the node was last written with. A failed write leaves them apart, so
+    // the next event writes again.
+    let approvalWanted = false;
+    let approvalShown = false;
+    let approvalWrites: Promise<void> = Promise.resolve();
+    const showApproval = (): Promise<void> => {
+      // One write at a time, each for the value wanted when it starts.
+      approvalWrites = approvalWrites.then(async () => {
+        if (!projected || !agentTarget || settled) return;
+        const awaiting = approvalWanted;
+        if (awaiting === approvalShown) return;
+        try {
+          await this.dependencies.approvalLifecycle(
+            agentTarget,
+            invocationToken,
+            awaiting,
+          );
+          approvalShown = awaiting;
+        } catch (error) {
+          // The turn itself is unaffected; only the card is out of date.
+          options.logger.warn(
+            { err: error, threadId: options.threadId, awaiting },
+            'Agent Node approval projection failed',
+          );
+        }
+      });
+      return approvalWrites;
+    };
+    const projectApproval = (awaiting: boolean): Promise<void> => {
+      approvalWanted = awaiting;
+      return showApproval();
+    };
+    const refreshApproval = (): Promise<void> => {
+      if (
+        approvalWanted &&
+        agentTarget &&
+        !this.dependencies.hasPendingPermissions(
+          agentTarget.threadId,
+          agentTarget.canvasId,
+        )
+      )
+        approvalWanted = false;
+      return showApproval();
+    };
+    active.refreshApproval = refreshApproval;
+    const observeEvent = (event: AgentStreamEvent): Promise<void> =>
+      event.type === AGENT_SSE_EVENTS.PermissionRequest
+        ? projectApproval(true)
+        : refreshApproval();
     let spacePrompt: string | undefined;
     let persistedSpacePrompt: PersistedSpacePrompt | undefined;
     try {
@@ -795,6 +868,7 @@ export class AgentThreadService {
           threadId: options.threadId,
           canvasId: options.canvasId,
           modelId: options.modelId,
+          resolveConversationTitle: this.dependencies.resolveConversationTitle,
           logger: options.logger,
         });
       }
@@ -857,6 +931,7 @@ export class AgentThreadService {
         settle,
         active,
         () => settled,
+        observeEvent,
       ),
       dispose: (error) =>
         settle(
@@ -879,7 +954,11 @@ export class AgentThreadService {
     threadId: string,
     canvasId?: string,
     requestId?: string,
+    reason?: 'steer',
   ): Promise<StopThreadResponse> {
+    // A turn interrupted for a steer says so through its signal, so the driver
+    // ends it as `steered`, not as the user's stop.
+    const abortReason = reason === 'steer' ? STEER_ABORT_REASON : undefined;
     const workspaceId = getWorkspaceHandle()?.workspaceId;
     const active = this.currentInvocation(threadId, canvasId);
     const candidates = [...this.pendingPreparations.values()]
@@ -922,7 +1001,8 @@ export class AgentThreadService {
           : JSON.stringify([threadIdentityKey(identity), requestId]),
       );
     }
-    for (const preparation of pending) preparation.abortController.abort();
+    for (const preparation of pending)
+      preparation.abortController.abort(abortReason);
 
     if (
       active &&
@@ -933,7 +1013,7 @@ export class AgentThreadService {
       const stopped =
         !active.abortController.signal.aborted || pending.length > 0;
       const phaseAtStop = active.phase;
-      active.abortController.abort();
+      active.abortController.abort(abortReason);
       if (phaseAtStop === 'preparing') {
         const state = { started: false as const };
         active.resolveTurnStarted(state);
@@ -978,10 +1058,86 @@ export class AgentThreadService {
     };
   }
 
+  /**
+   * A permission request of this thread was answered: the node stops
+   * saying it waits for the person unless another request is still open.
+   */
+  async permissionAnswered(threadId: string, canvasId?: string): Promise<void> {
+    await this.currentInvocation(threadId, canvasId)?.refreshApproval?.();
+  }
+
+  /**
+   * The id the conversation's history gives the turn `threadId` is running
+   * in this Space, or nothing when it runs none: a write made between turns
+   * belongs to no turn.
+   *
+   * It is the id of the group in flight on the thread's newest history
+   * page, which is the id that turn keeps once it is folded. Reading that
+   * page materializes the turn's event log, so it is read once per run and
+   * the answer kept with the run, not once per write.
+   */
+  async sourceTurn(
+    canvasId: string,
+    threadId: string,
+  ): Promise<string | undefined> {
+    const active = this.currentInvocation(threadId, canvasId);
+    if (!active || active.canvasId !== canvasId) return undefined;
+    // A write that arrives before the turn has begun belongs to no turn, and
+    // must not wait for one that may never begin.
+    if (!active.turnStartState?.started) return undefined;
+    active.sourceTurn ??= (async () => {
+      const page = await agenetes.historyPage(
+        canvasAcpNamespace(canvasId),
+        threadId,
+        { limit: 1, withTail: true },
+      );
+      const latest = page.groups[page.groups.length - 1];
+      return latest?.isActive ? latest.id : undefined;
+    })();
+    try {
+      return await active.sourceTurn;
+    } catch (error) {
+      // A read that failed is tried again by the run's next write.
+      active.sourceTurn = undefined;
+      throw error;
+    }
+  }
+
   isActive(threadId: string, canvasId?: string): boolean {
     const active = this.currentInvocation(threadId, canvasId);
     if (!active) return false;
     return active.canvasId === canvasId;
+  }
+
+  /**
+   * Return all Space IDs in the active Workspace that currently hold an
+   * in-memory running or preparing Agent turn.
+   */
+  activeCanvasIds(): Set<string> {
+    const workspaceId = getWorkspaceHandle()?.workspaceId;
+    const ids = new Set<string>();
+    for (const invocation of this.activeInvocations.values()) {
+      if (
+        invocation.workspaceId === workspaceId &&
+        invocation.canvasId &&
+        invocation.phase !== 'settled' &&
+        !invocation.outcome
+      ) {
+        ids.add(invocation.canvasId);
+      }
+    }
+    for (const preparations of this.pendingPreparations.values()) {
+      for (const preparation of preparations) {
+        if (
+          preparation.workspaceId === workspaceId &&
+          preparation.canvasId &&
+          !preparation.abortController.signal.aborted
+        ) {
+          ids.add(preparation.canvasId);
+        }
+      }
+    }
+    return ids;
   }
 
   async waitForTurnStart(
@@ -1003,6 +1159,7 @@ export class AgentThreadService {
     settle: (terminal: 'done' | 'error', message?: string) => Promise<void>,
     active: ActiveAgentInvocation,
     isSettled: () => boolean,
+    observeEvent: (event: AgentStreamEvent) => Promise<void>,
   ): AsyncGenerator<AgentStreamEvent, void> {
     let runError: unknown;
     let eventError: string | null = null;
@@ -1034,6 +1191,7 @@ export class AgentThreadService {
               active.errorMessage = eventError;
             }
           }
+          await observeEvent(event);
           yield event;
         }
       } catch (error) {
@@ -1135,3 +1293,9 @@ export class AgentThreadService {
 }
 
 export const agentThreadService = new AgentThreadService();
+
+// The executor names, on what an Agent's write makes or changes, the turn
+// the write was made in; this module knows which turn a thread is running.
+setSourceTurnProvider((canvasId, threadId) =>
+  agentThreadService.sourceTurn(canvasId, threadId),
+);

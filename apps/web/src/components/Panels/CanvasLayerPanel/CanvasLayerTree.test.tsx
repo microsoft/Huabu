@@ -9,6 +9,7 @@ import { CanvasLayerTree, resolveCollisionY } from './CanvasLayerTree';
 import useCanvasStore from '../../../store/canvasStore';
 import { useCommentDestinationMemory } from '../../../store/commentDestinationMemory';
 import { usePanelStore } from '../../../store/panelStore';
+import { usePreviewSearchStore } from '../../../store/previewSearchStore';
 import { createEmptyWorkspace } from '../../../store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '../../../store/previewWorkspace/store';
 
@@ -30,8 +31,33 @@ const mocks = vi.hoisted(() => ({
   reorderNodes: vi.fn(),
   moveNodeIntoFrame: vi.fn(),
   moveNodeOutOfFrame: vi.fn(),
+  spaceAccess: { allowed: false, listeners: new Set<() => void>() },
+  renameSpaceTitle: vi.fn(),
   dnd: {} as DndContextProps,
 }));
+
+vi.mock('@/components/Nodes/spacePreview/spaceRename', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return {
+    // Subscribes like the real hook, so a permission change re-renders the row.
+    useSpaceRenameAccess: () =>
+      useSyncExternalStore(
+        (listener) => {
+          mocks.spaceAccess.listeners.add(listener);
+          return () => mocks.spaceAccess.listeners.delete(listener);
+        },
+        () => mocks.spaceAccess.allowed,
+      ),
+    renameSpaceTitle: mocks.renameSpaceTitle,
+  };
+});
+
+function setSpaceAccess(allowed: boolean) {
+  act(() => {
+    mocks.spaceAccess.allowed = allowed;
+    mocks.spaceAccess.listeners.forEach((listener) => listener());
+  });
+}
 
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
@@ -73,11 +99,6 @@ vi.mock('../../Common/EmptyState', () => ({
 }));
 
 const CANVAS_ID = 'canvas-1';
-const {
-  reorderNodes: reorderLiveNodes,
-  moveNodeIntoFrame: moveLiveNodesIntoFrame,
-  moveNodeOutOfFrame: moveLiveNodesOutOfFrame,
-} = useCanvasStore.getState();
 let container: HTMLDivElement;
 let root: Root;
 
@@ -214,6 +235,8 @@ beforeEach(() => {
   mocks.reorderNodes.mockClear();
   mocks.moveNodeIntoFrame.mockClear();
   mocks.moveNodeOutOfFrame.mockClear();
+  mocks.renameSpaceTitle.mockReset();
+  mocks.spaceAccess.allowed = false;
 });
 
 afterEach(() => {
@@ -304,10 +327,25 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).toHaveBeenCalledOnce();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
     expect(mocks.openPreviewNode.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.revealNodesOnCanvas.mock.invocationCallOrder[0],
     );
+  });
+
+  it('keeps the Preview open on a double-click, and does nothing for a Frame', async () => {
+    await renderTree([item('note-1', 'note'), item('frame-1', 'frame')]);
+    mocks.openPreviewNode.mockClear();
+
+    doubleClick('note-1');
+    expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
+      transient: false,
+    });
+
+    mocks.openPreviewNode.mockClear();
+    doubleClick('frame-1');
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
   });
 
   it('opens Preview when Canvas is not mounted', async () => {
@@ -321,6 +359,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.revealNodesOnCanvas).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 
@@ -340,6 +379,69 @@ describe('CanvasLayerTree activation', () => {
     expect(row('note-1').getAttribute('aria-selected')).toBe('true');
     expect(row('note-1').querySelector('.bg-info-bg')).not.toBeNull();
     expect(row('note-1').querySelector('.ring-info.ring-1')).toBeNull();
+  });
+
+  it('moves into the editor of an open Note on Enter, but not on a click', async () => {
+    await renderTree([item('note-1', 'note')]);
+    act(() => {
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'note-1',
+      });
+    });
+    const focusRequest = () =>
+      usePreviewWorkspaceStore.getState().nodeFocusRequest;
+    expect(focusRequest()).toBeNull();
+
+    act(() => row('note-1').click());
+    expect(focusRequest()).toBeNull();
+
+    act(() =>
+      row('note-1').dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    expect(focusRequest()).not.toBeNull();
+  });
+
+  it('activates the split group containing an already visible node and sets preview search intent', async () => {
+    await renderTree([item('pdf-1', 'pdf'), item('pdf-2', 'pdf')]);
+    act(() => {
+      const store = usePreviewWorkspaceStore.getState();
+      store.openPreviewTarget({
+        kind: 'node',
+        canvasId: CANVAS_ID,
+        nodeId: 'pdf-1',
+      });
+      store.openPreviewTarget(
+        {
+          kind: 'node',
+          canvasId: CANVAS_ID,
+          nodeId: 'pdf-2',
+        },
+        { openToSide: true },
+      );
+      usePreviewSearchStore.getState().setPreferredSurface('canvas');
+    });
+
+    const beforeGroups = usePreviewWorkspaceStore.getState().workspace.groups;
+    expect(beforeGroups).toHaveLength(2);
+    expect(usePreviewWorkspaceStore.getState().workspace.activeGroupId).toBe(
+      beforeGroups[1].id,
+    );
+
+    act(() => row('pdf-1').click());
+
+    expect(mocks.openPreviewNode).not.toHaveBeenCalled();
+    expect(usePreviewWorkspaceStore.getState().workspace.activeGroupId).toBe(
+      beforeGroups[0].id,
+    );
+    expect(usePreviewSearchStore.getState().preferredSurface).toBe('preview');
   });
 
   it('expands a Frame and collapses it on repeated primary activation', async () => {
@@ -397,6 +499,7 @@ describe('CanvasLayerTree activation', () => {
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('question-1', {
       transient: true,
       userInitiated: true,
+      preserveFocus: true,
     });
     expect(mocks.requestChatOpen).toHaveBeenCalledWith('tab-1', 'bottom');
 
@@ -429,6 +532,7 @@ describe('CanvasLayerTree activation', () => {
     expect(useCanvasStore.getState().collapsedFrameIds.size).toBe(0);
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('note-1', {
       transient: true,
+      preserveFocus: true,
     });
   });
 
@@ -516,7 +620,117 @@ describe('CanvasLayerTree activation', () => {
       tone: 'warning',
     });
   });
+
+  it('renames an ordinary row inline but not a Space row without manage access', async () => {
+    mocks.spaceAccess.allowed = false;
+    await renderTree([
+      item('note-1', 'note'),
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+
+    pressF2('space-1');
+    expect(container.querySelector('input')).toBeNull();
+
+    pressF2('note-1');
+    expect(container.querySelector('input')).not.toBeNull();
+  });
+
+  it('renames a Space row through the shared Space rename, not the node label', async () => {
+    mocks.spaceAccess.allowed = true;
+    mocks.renameSpaceTitle.mockResolvedValue({ ok: true, title: 'Plans' });
+    const tryRename = vi.fn();
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+    useCanvasStore.setState({ tryRename });
+
+    pressF2('space-1');
+    enterName('Plans');
+    await act(async () => {});
+
+    expect(mocks.renameSpaceTitle).toHaveBeenCalledWith(
+      'canvas-2',
+      'Plans',
+      null,
+    );
+    expect(tryRename).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('stops a Space row rename opened before the permission was lost', async () => {
+    mocks.spaceAccess.allowed = true;
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+
+    pressF2('space-1');
+    setSpaceAccess(false);
+    enterName('Plans');
+    await act(async () => {});
+
+    expect(mocks.renameSpaceTitle).not.toHaveBeenCalled();
+  });
+
+  it('tells the user why a Space row rename failed', async () => {
+    mocks.spaceAccess.allowed = true;
+    mocks.renameSpaceTitle.mockResolvedValue({
+      ok: false,
+      reason: 'conflict',
+    });
+    await renderTree([
+      item('space-1', 'spacePreview', undefined, {
+        targetCanvasId: 'canvas-2',
+      }),
+    ]);
+
+    pressF2('space-1');
+    enterName('Taken');
+    await act(async () => {});
+
+    expect(mocks.toast).toHaveBeenCalledWith('layers.spaceRenameConflict', {
+      tone: 'warning',
+    });
+  });
 });
+
+function pressF2(id: string) {
+  act(() => {
+    row(id).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F2', bubbles: true }),
+    );
+  });
+}
+
+function doubleClick(id: string) {
+  act(() => {
+    row(id).dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true, cancelable: true }),
+    );
+  });
+}
+
+function enterName(name: string) {
+  const input = container.querySelector<HTMLInputElement>('input');
+  if (!input) throw new Error('No rename input');
+  act(() => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set?.call(input, name);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => {
+    input.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+  });
+}
 
 describe('CanvasLayerTree collision input', () => {
   it('uses the keyboard collision rectangle when no pointer exists', () => {
@@ -602,20 +816,6 @@ describe('CanvasLayerTree row drag restrictions', () => {
 
       await renderTree(items, { isFilterActive: true });
       mocks.startPointerDrag.mockClear();
-      act(() =>
-        row('note-1').dispatchEvent(new Event(eventType, { bubbles: true })),
-      );
-      expect(mocks.startPointerDrag).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each(['mousedown', 'touchstart'])(
-    'does not start %s dragging a descendant of a locked Frame',
-    async (eventType) => {
-      await renderTree([
-        item('frame-1', 'frame', undefined, { locked: true }),
-        item('note-1', 'note', 'frame-1'),
-      ]);
       act(() =>
         row('note-1').dispatchEvent(new Event(eventType, { bubbles: true })),
       );
@@ -723,68 +923,6 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
       expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
       expect(mocks.reorderNodes).not.toHaveBeenCalled();
       expect(mocks.toast).not.toHaveBeenCalled();
-    },
-  );
-
-  it('revalidates source ancestor locks when releasing a grouped root exit', async () => {
-    await renderTree([
-      item('frame', 'frame'),
-      item('a', 'note', 'frame'),
-      item('b', 'note', 'frame'),
-      item('target', 'note'),
-    ]);
-    select(['a', 'b']);
-    const event = dragEvent('a', 'target', 'before');
-    act(() => mocks.dnd.onDragStart?.(event));
-    act(() => mocks.dnd.onDragMove?.(event));
-    act(() =>
-      useCanvasStore.setState((state) => ({
-        moveNodeOutOfFrame: moveLiveNodesOutOfFrame,
-        nodes: state.nodes.map((node) =>
-          node.id === 'frame'
-            ? { ...node, data: { ...node.data, locked: true } }
-            : node,
-        ),
-      })),
-    );
-    const before = useCanvasStore.getState().nodes;
-    act(() => mocks.dnd.onDragEnd?.(event));
-    expect(useCanvasStore.getState().nodes).toBe(before);
-    expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-      tone: 'warning',
-    });
-  });
-
-  it.each([1, 2])(
-    'revalidates same-parent sorting after an ancestor locks for %s source(s)',
-    async (count) => {
-      await renderTree([
-        item('frame', 'frame'),
-        item('a', 'note', 'frame'),
-        item('b', 'note', 'frame'),
-        item('target', 'note', 'frame'),
-      ]);
-      select(count === 1 ? ['a'] : ['a', 'b']);
-      const event = dragEvent('a', 'target', 'before');
-      act(() => mocks.dnd.onDragStart?.(event));
-      act(() => mocks.dnd.onDragMove?.(event));
-      expect(row('target').querySelector('span.right-2')).not.toBeNull();
-      act(() =>
-        useCanvasStore.setState((state) => ({
-          reorderNodes: reorderLiveNodes,
-          nodes: state.nodes.map((node) =>
-            node.id === 'frame'
-              ? { ...node, data: { ...node.data, locked: true } }
-              : node,
-          ),
-        })),
-      );
-      const before = useCanvasStore.getState().nodes;
-      act(() => mocks.dnd.onDragEnd?.(event));
-      expect(useCanvasStore.getState().nodes).toBe(before);
-      expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-        tone: 'warning',
-      });
     },
   );
 
@@ -900,46 +1038,27 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
     expect(surface()?.classList.contains('hover:bg-hover')).toBe(true);
   });
 
-  it.each(['locked', 'locked-ancestor', 'cycle', 'stale-lock'] as const)(
-    'rejects an invalid grouped destination (%s) without a partial move',
-    async (reason) => {
-      await renderTree([
-        item('source', 'frame'),
-        item('a', 'frame', 'source'),
-        item('b', 'note', 'source'),
-        item('outer', 'frame', undefined, {
-          locked: reason === 'locked-ancestor',
-        }),
-        item('target', 'frame', reason === 'cycle' ? 'a' : 'outer', {
-          locked: reason === 'locked',
-        }),
-      ]);
-      select(['a', 'b']);
-      const event = dragEvent('a', 'target', 'into');
-      act(() => mocks.dnd.onDragStart?.(event));
-      act(() => mocks.dnd.onDragMove?.(event));
-      if (reason === 'stale-lock') {
-        act(() =>
-          useCanvasStore.setState((state) => ({
-            moveNodeIntoFrame: moveLiveNodesIntoFrame,
-            nodes: state.nodes.map((node) =>
-              node.id === 'target'
-                ? { ...node, data: { ...node.data, locked: true } }
-                : node,
-            ),
-          })),
-        );
-      }
-      const before = useCanvasStore.getState().nodes;
-      act(() => mocks.dnd.onDragEnd?.(event));
-      expect(useCanvasStore.getState().nodes).toBe(before);
-      expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
-      expect(mocks.reorderNodes).not.toHaveBeenCalled();
-      expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
-        tone: 'warning',
-      });
-    },
-  );
+  it('rejects a grouped destination that would create a cycle without a partial move', async () => {
+    await renderTree([
+      item('source', 'frame'),
+      item('a', 'frame', 'source'),
+      item('b', 'note', 'source'),
+      item('outer', 'frame'),
+      item('target', 'frame', 'a'),
+    ]);
+    select(['a', 'b']);
+    const event = dragEvent('a', 'target', 'into');
+    act(() => mocks.dnd.onDragStart?.(event));
+    act(() => mocks.dnd.onDragMove?.(event));
+    const before = useCanvasStore.getState().nodes;
+    act(() => mocks.dnd.onDragEnd?.(event));
+    expect(useCanvasStore.getState().nodes).toBe(before);
+    expect(mocks.moveNodeIntoFrame).not.toHaveBeenCalled();
+    expect(mocks.reorderNodes).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith(expect.any(String), {
+      tone: 'warning',
+    });
+  });
 
   it('announces unsupported mixed-parent selections without partially moving them', async () => {
     await renderTree([

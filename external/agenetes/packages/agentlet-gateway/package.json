@@ -22,7 +22,7 @@
   },
   "dependencies": {
     "@agentlet/protocol": "workspace:*",
-    "ws": "^8.18.0"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

@@ -121,6 +121,8 @@ describe('Question ownership at the real message adapters', () => {
           startLifecycle,
           finishLifecycle,
           failLifecycle: vi.fn().mockResolvedValue(undefined),
+          approvalLifecycle: vi.fn().mockResolvedValue(undefined),
+          hasPendingPermissions: () => false,
           runExternal: runAcpAgent,
           runInternal: runAgent,
           closeHandle: vi.fn(),

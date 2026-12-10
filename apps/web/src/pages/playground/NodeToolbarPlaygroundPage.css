@@ -117,12 +117,12 @@
 }
 .nt-toolbar-anchor {
   z-index: 1;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
   max-width: 100%;
 }
 .nt-toolbar {
-  height: 46px;
-  padding: 5px 8px;
+  height: 44px;
+  padding: 4px 8px;
   gap: 2px;
   border-radius: 12px;
   border: 1px solid var(--edge-default);

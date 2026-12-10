@@ -104,6 +104,35 @@ export class AgentThreadResolver {
     return node?.type === 'question' ? (node.id as CanvasNodeId) : null;
   }
 
+  /**
+   * Name the Agent Node a conversation runs as, for telling another Agent who
+   * sent it a request. Returns `null` when the thread has no Agent Node here.
+   */
+  async describeAgentNode(
+    canvasId: string,
+    threadId: string,
+  ): Promise<{
+    nodeId: CanvasNodeId;
+    threadId: string;
+    label?: string;
+  } | null> {
+    const nodes = await this.dependencies.readCanvasNodes(canvasId);
+    const matches = (nodes ?? []).filter(
+      (node) => node.type === 'question' && node.data?.threadId === threadId,
+    );
+    if (matches.length !== 1) return null;
+    const [node] = matches;
+    const label =
+      typeof node.data?.label === 'string'
+        ? node.data.label.replace(/\s+/g, ' ').trim().slice(0, 80)
+        : '';
+    return {
+      nodeId: node.id as CanvasNodeId,
+      threadId,
+      ...(label ? { label } : {}),
+    };
+  }
+
   async resolveAgentNode(
     canvasId: string,
     threadId: string,

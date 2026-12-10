@@ -5,7 +5,7 @@ import { noop, type CommandDefinition } from './types.js';
 import { withMasonryLayoutOrder } from '../autoLayout/gridLayout.js';
 import { getFrameSizing } from '../frame/sizing.js';
 import { materializeAutoHeight } from '../height/materialize.js';
-import { getHeightPolicy } from '../height/policy.js';
+import { getFixedHeight, getHeightPolicy } from '../height/policy.js';
 import { isAlwaysAutoHeightNodeType } from '../utils/nodeSizes.js';
 import {
   clampSpaceShortcutWidth,
@@ -94,9 +94,11 @@ const setNodeGeometry: CommandDefinition<Cmd> = {
         // renderer ownership; an omitted height means the same thing, and
         // is kept as a synonym because that is what callers have always
         // meant by it.
+        // A type with a fixed height keeps it whatever the caller asked for.
+        const height = getFixedHeight(updated.type) ?? update.size.height;
         const wantsAutoHeight =
           isAlwaysAutoHeightNodeType(updated.type ?? '') ||
-          typeof update.size.height !== 'number';
+          typeof height !== 'number';
         // Only `toggleable` types (today: `note`) carry a materialized
         // auto height. `text` / `question` are content-driven through a
         // separate mechanism and still express "auto" as the absence of a
@@ -128,8 +130,8 @@ const setNodeGeometry: CommandDefinition<Cmd> = {
           // For materializing types the height is filled in below.
           if (!materializes) delete nextStyle.height;
         } else {
-          nextStyle.height = update.size.height as number;
-          nextMeasured.height = update.size.height as number;
+          nextStyle.height = height as number;
+          nextMeasured.height = height as number;
         }
 
         updated = {

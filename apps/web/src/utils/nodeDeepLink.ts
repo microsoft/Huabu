@@ -45,7 +45,7 @@ export interface NodeReference {
   canvasId?: string;
 }
 
-const CANVAS_PATH_PATTERN = /^\/canvas\/([^/]+)\/?$/;
+const SPACE_PATH_PATTERN = /^\/(?:canvas|studio)\/([^/]+)\/?$/;
 
 function isNodeId(value: string): boolean {
   return value.length <= MAX_NODE_ID_LENGTH && NODE_ID_PATTERN.test(value);
@@ -53,9 +53,9 @@ function isNodeId(value: string): boolean {
 
 /**
  * Recognise the in-app node link forms authored in Markdown: the
- * Space-relative `#node-<id>` and a `/canvas/<id>?node=<id>` deep link, either
- * root-relative or absolute on this origin. Anything else is an ordinary
- * document link.
+ * Space-relative `#node-<id>` and a `/canvas/<id>?node=<id>` or
+ * `/studio/<id>?node=<id>` deep link, either root-relative or absolute on this
+ * origin. Anything else is an ordinary document link.
  */
 export function parseNodeReferenceHref(
   href: string | null | undefined,
@@ -79,7 +79,7 @@ export function parseNodeReferenceHref(
     return null;
   }
   if (url.origin !== origin) return null;
-  const match = CANVAS_PATH_PATTERN.exec(url.pathname);
+  const match = SPACE_PATH_PATTERN.exec(url.pathname);
   const intent = readNodeDeepLinkIntent(url.search);
   if (!match || intent.kind !== 'target') return null;
   try {

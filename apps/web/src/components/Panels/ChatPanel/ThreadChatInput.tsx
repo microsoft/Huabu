@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { X } from 'lucide-react';
+import { CornerDownRight, X } from 'lucide-react';
 import { useCallback, useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,11 +10,14 @@ import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   createAgentTurnUserMessage,
   resumeAgentTurnQueue,
+  steerAgentTurn,
 } from '@/hooks/agentTurnController';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadDraft,
+  selectThreadIsStopping,
   selectThreadQueuedTurns,
+  selectThreadTurnPhase,
   useChatStore,
 } from '@/store/chatStore';
 
@@ -27,7 +30,12 @@ interface ThreadChatInputProps extends Omit<
   'value' | 'onChange' | 'onSubmit'
 > {
   children?: ReactNode;
-  onSubmit: (event: React.FormEvent, mode: AgentMode, draft: string) => void;
+  onSubmit: (
+    event: React.FormEvent,
+    mode: AgentMode,
+    draft: string,
+    steer?: boolean,
+  ) => void;
   /** The thread is not ready to send yet; submissions join the queue. */
   deferSubmission?: boolean;
 }
@@ -41,24 +49,43 @@ export function ThreadChatInput({
   const session = useChatSession();
   const { threadId } = session;
   const { t } = useTranslation();
-  const preparing = useChatStore(
-    (state) => state.threadsById[threadId]?.isPreparing ?? false,
+  const busy = useChatStore(
+    (state) => selectThreadTurnPhase(state, threadId) !== 'idle',
+  );
+  const stopping = useChatStore((state) =>
+    selectThreadIsStopping(state, threadId),
   );
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
-  const queuedMessages = useMemo(
-    () =>
-      queuedTurns.map((turn) => ({
+  // A turn being sent is already in the conversation once it is prepared, and
+  // stays in the queue until the server accepts it. It is listed in one place.
+  // One sent back to pending keeps its row, and with it Resume and Remove.
+  const shownAbove = useChatStore((state) =>
+    (state.threadsById[threadId]?.messages ?? [])
+      .flatMap((message) =>
+        message.role === 'user' && message.queuedTurnId
+          ? [message.queuedTurnId]
+          : [],
+      )
+      .join('\n'),
+  );
+  const queuedMessages = useMemo(() => {
+    const above = new Set(shownAbove.split('\n'));
+    return queuedTurns
+      .filter((turn) => turn.status === 'pending' || !above.has(turn.id))
+      .map((turn) => ({
         ...turn,
         message: createAgentTurnUserMessage(turn.prepared),
-      })),
-    [queuedTurns],
-  );
+      }));
+  }, [queuedTurns, shownAbove]);
   const paused = useChatStore(
     (state) => state.threadsById[threadId]?.queuePaused ?? false,
   );
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
+  const promoteQueuedTurnToSteer = useChatStore(
+    (state) => state.promoteQueuedTurnToSteer,
+  );
   const draft = useChatStore((state) => selectThreadDraft(state, threadId));
   const setDraft = useChatStore((state) => state.setDraft);
   const handleChange = useCallback(
@@ -66,15 +93,15 @@ export function ThreadChatInput({
     [setDraft, threadId],
   );
   const handleSubmit = useCallback(
-    (event: React.FormEvent, mode: AgentMode) => {
-      onSubmit(event, mode, draft);
+    (event: React.FormEvent, mode: AgentMode, steer?: boolean) => {
+      onSubmit(event, mode, draft, steer);
     },
     [draft, onSubmit],
   );
 
   return (
     <>
-      {queuedTurns.length > 0 ? (
+      {queuedMessages.length > 0 ? (
         <section
           className="mb-2 min-w-0 text-xs"
           aria-label={t('chat.queuedMessages')}
@@ -82,14 +109,14 @@ export function ThreadChatInput({
           {paused ? (
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="text-fg-muted" role="status">
-                {t('chat.queuePaused', { count: queuedTurns.length })}
+                {t('chat.queuePaused', { count: queuedMessages.length })}
               </span>
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={
                   props.isStreaming ||
-                  preparing ||
+                  busy ||
                   props.disabled ||
                   props.submitDisabled ||
                   queuedTurns[0].status !== 'pending'
@@ -99,41 +126,67 @@ export function ThreadChatInput({
                 {t('chat.resumeQueue')}
               </Button>
             </div>
-          ) : (
-            <p className="text-fg-muted text-right" role="status">
+          ) : null}
+          {/* One heading for the whole list, not one status per message. */}
+          {!paused &&
+          !stopping &&
+          queuedMessages.some((turn) => turn.status === 'pending') ? (
+            <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
-            </p>
-          )}
-          <ol className="-mx-2 max-h-60 overflow-y-auto overscroll-contain px-2 pt-2">
+            </div>
+          ) : null}
+          <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
                 {turn.status !== 'pending' ? (
-                  <p className="text-fg-muted mb-2 text-right" role="status">
-                    {t(
-                      turn.status === 'uncertain'
-                        ? 'chat.queueUncertain'
-                        : 'chat.queueSending',
-                    )}
-                  </p>
+                  <div
+                    className="text-fg-muted mb-1 flex min-h-6 items-center"
+                    role="status"
+                  >
+                    {t('chat.queueSending')}
+                  </div>
                 ) : null}
+                {/* What can be done with the message shows on the message
+                    itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
-                  <div className="pointer-events-none absolute -top-2 -right-2 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      iconOnly
-                      shape="pill"
-                      className="bg-hover focus-visible:ring-info enabled:hover:bg-edge-default focus-visible:ring-1"
-                      title={t('chat.removeFromQueue')}
-                      disabled={turn.status !== 'pending'}
-                      onClick={() => {
-                        removeQueuedTurn(threadId, turn.id);
-                        props.onCommit?.();
-                      }}
-                    >
-                      <X aria-hidden="true" />
-                    </Button>
+                  <div className="pointer-events-none absolute -top-4 right-3 z-10 opacity-0 transition-opacity group-focus-within/queued-message:pointer-events-auto group-focus-within/queued-message:opacity-100 group-hover/queued-message:pointer-events-auto group-hover/queued-message:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                    {/* One capsule: send it now, or take it out of the queue. */}
+                    <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
+                      {turn.status === 'pending' &&
+                      props.isStreaming &&
+                      !stopping ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          iconOnly
+                          className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
+                          title={t('chat.steerQueuedTurn')}
+                          aria-label={t('chat.steerQueuedLabel')}
+                          onClick={() => {
+                            promoteQueuedTurnToSteer(threadId, turn.id);
+                            void steerAgentTurn(session, turn.id);
+                            props.onCommit?.();
+                          }}
+                        >
+                          <CornerDownRight aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        iconOnly
+                        className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
+                        title={t('chat.removeFromQueue')}
+                        disabled={turn.status !== 'pending'}
+                        onClick={() => {
+                          removeQueuedTurn(threadId, turn.id);
+                          props.onCommit?.();
+                        }}
+                      >
+                        <X aria-hidden="true" />
+                      </Button>
+                    </div>
                   </div>
                 </div>
               </li>
@@ -144,16 +197,16 @@ export function ThreadChatInput({
       {children}
       <ChatInput
         {...props}
+        // A Stop the server has not confirmed yet already reads as stopped
+        // here; a send still queues behind the turn until it settles.
         isStreaming={
-          props.isStreaming ||
-          preparing ||
-          queuedTurns.some((turn) => turn.status !== 'pending')
+          !stopping &&
+          (props.isStreaming ||
+            busy ||
+            queuedTurns.some((turn) => turn.status !== 'pending'))
         }
         queueSubmission={
-          props.isStreaming ||
-          preparing ||
-          deferSubmission ||
-          queuedTurns.length > 0
+          props.isStreaming || busy || deferSubmission || queuedTurns.length > 0
         }
         value={draft}
         onChange={handleChange}

@@ -44,11 +44,21 @@ export function readUnseenMarks(): Map<string, UnseenMark> {
   );
 }
 
-/** Record a node's mark as seen, for every conversation it holds. */
-export function markSeen(mark: UnseenMark): void {
-  const store = useSeenChangesStore.getState();
-  for (const source of mark.sources)
-    store.markSeen(source.threadId, source.keys);
+/**
+ * Record nodes as seen: each one's mark, for every conversation it holds.
+ * A node that carries no mark is left alone.
+ */
+export function markNodesSeen(nodeIds: readonly string[]): void {
+  const marks = readUnseenMarks();
+  const cells = nodeIds.flatMap((nodeId) =>
+    (marks.get(nodeId)?.sources ?? []).map(({ threadId, key }) => ({
+      threadId,
+      nodeId,
+      key,
+    })),
+  );
+  if (cells.length === 0) return;
+  useSeenChangesStore.getState().markSeen(cells);
 }
 
 /** How often, at most, the tracker reads the stores it follows. */
@@ -61,14 +71,23 @@ const RETRY_MAX_MS = 60_000;
  * Keep the marks of a Space true: load what its conversations changed, and
  * record what the person has seen.
  *
- * - A node counts as seen once the person has been on it — it was the only
- *   node selected, which clicking, opening or editing it does — and moved
- *   on. Passing it on the canvas, reading the conversation, or carrying the
- *   conversation on into another turn is not seeing it.
+ * - A node counts as seen once the person is on it — it is the only node
+ *   selected, which clicking, opening or editing it does. Its mark goes at
+ *   once: the way to the conversation is the source entry on the node's
+ *   toolbar, which stays. Passing the node on the canvas, reading the
+ *   conversation, or carrying the conversation on into another turn is not
+ *   seeing it.
+ * - A change that arrives while the person is already on the node is new to
+ *   them: its mark shows, and goes when they move on or click it.
  */
 export function useTrackUnseenChanges(canvasId: string | undefined): void {
   useEffect(() => {
     if (!canvasId) return;
+    // What was seen is the Space's: another Space starts with nothing.
+    useSeenChangesStore.getState().reset(canvasId);
+    // All of it, not only what comes with the conversations asked for below:
+    // a conversation without a Question node is seen through this alone.
+    void useSeenChangesStore.getState().refresh();
     let live = true;
     const asked = new Set<string>();
     /** Asked for, and not read: to be asked for again. */
@@ -115,8 +134,8 @@ export function useTrackUnseenChanges(canvasId: string | undefined): void {
         });
     };
 
-    // The only node selected, and whether it carried a mark when the person
-    // came to it or while they stayed.
+    // The only node selected, and whether a mark arrived on it while the
+    // person stayed.
     let selected: string | null = null;
     let marked = false;
     const see = () => {
@@ -136,15 +155,12 @@ export function useTrackUnseenChanges(canvasId: string | undefined): void {
           marked = readUnseenMarks().has(selected);
         return;
       }
-      // Seen when the person moves on, not when they arrive: while they are
-      // on the node its mark stays, and with it the way to the conversation.
-      const left =
-        selected !== null && marked
-          ? readUnseenMarks().get(selected)
-          : undefined;
-      if (left) markSeen(left);
+      // What arrived while they were on the node they left is seen now.
+      if (selected !== null && marked) markNodesSeen([selected]);
       selected = only;
-      marked = only !== null && readUnseenMarks().has(only);
+      marked = false;
+      // Coming to a node is seeing what it carried.
+      if (only !== null) markNodesSeen([only]);
     };
 
     // The canvas store changes on every pointer tick of a drag; reading all

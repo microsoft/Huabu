@@ -88,7 +88,7 @@ beforeEach(() => {
 });
 
 describe('createNodeDragRecognizer', () => {
-  it.each(['locked', 'inherited', 'movable'] as const)(
+  it.each(['inherited', 'movable'] as const)(
     'reports movement permission separately from the drag threshold for a %s press',
     (restriction) => {
       const frame: Node = {
@@ -105,7 +105,6 @@ describe('createNodeDragRecognizer', () => {
           { ...selectedNode, id: 'second', parentId: frame.id },
           {
             ...selectedNode,
-            data: { locked: restriction === 'locked' },
             draggable: restriction !== 'inherited',
           },
         ],

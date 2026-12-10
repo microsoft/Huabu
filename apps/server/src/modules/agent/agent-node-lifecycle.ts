@@ -15,6 +15,7 @@ export interface AgentNodeProjection {
   threadId?: unknown;
   content?: unknown;
   status?: unknown;
+  awaitingApproval?: unknown;
   invocationToken?: unknown;
   bindingState?: unknown;
   [key: string]: unknown;
@@ -137,7 +138,27 @@ export class AgentNodeLifecycle {
       invocationToken,
       status: 'running',
       errorMessage: '',
+      ...(current.awaitingApproval === true ? { awaitingApproval: false } : {}),
     }));
+  }
+
+  /**
+   * Record that the running turn stopped at a permission request, or that
+   * it has moved on. Every page reads this from the node, so the card can
+   * say "waiting for you" without streaming the conversation.
+   */
+  approval(
+    target: AgentNodeTarget,
+    invocationToken: string,
+    awaiting: boolean,
+  ): Promise<void> {
+    return this.dependencies.transition(target, (current) =>
+      current.invocationToken === invocationToken &&
+      current.status === 'running' &&
+      (current.awaitingApproval === true) !== awaiting
+        ? { awaitingApproval: awaiting }
+        : null,
+    );
   }
 
   done(
@@ -188,6 +209,9 @@ export class AgentNodeLifecycle {
             status,
             errorMessage,
             viewed: false,
+            ...(current.awaitingApproval === true
+              ? { awaitingApproval: false }
+              : {}),
             ...(options?.consumePendingInkIntentLabel === true &&
             current.pendingInkIntentLabel === true
               ? { pendingInkIntentLabel: false }

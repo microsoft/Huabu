@@ -42,13 +42,13 @@ import { ZipArchive } from 'archiver';
 import {
   AGENT_HOST_SSE_EVENTS,
   AGENT_SSE_EVENTS,
+  HUABU_AGENT_PROFILE_ID,
   createId,
   RFS_HEARTBEAT_DEFAULT_SEC,
   RFS_HEARTBEAT_MAX_SEC,
   RFS_HEARTBEAT_MIN_SEC,
   createTaskRequestSchema,
   completeTaskRunRequestSchema,
-  createInteractiveViewRequestSchema,
   serviceParamsSchema,
   interactiveViewLookupQuerySchema,
   interactiveViewResourceParamsSchema,
@@ -56,6 +56,7 @@ import {
   rfsAgentCreateRequestSchema,
   rfsAgentHeadersSchema,
   rfsAgentPromptRequestSchema,
+  rfsAgentProfilesHeadersSchema,
   rfsExecuteHeadersSchema,
   rfsExecuteEditsRequestSchema,
   rfsExecuteRequestSchema,
@@ -63,19 +64,23 @@ import {
   rfsUploadParamsSchema,
   rfsInkIntentParamsSchema,
   rfsInkIntentRequestSchema,
+  rfsAgentTitleParamsSchema,
+  rfsSetAgentTitleRequestSchema,
   RFS_SKILL_CLIENT_HEADER,
   rfsSkillClientSchema,
   rfsSkillParamsSchema,
   type RfsSkillParams,
   type RfsInkIntentParams,
   type RfsInkIntentResponse,
+  type RfsAgentTitleParams,
+  type RfsGetAgentTitleResponse,
+  type RfsSetAgentTitleResponse,
   type ApiResult,
   replaceInteractiveViewStateRequestSchema,
   spaceQuerySchema,
   startTaskRunRequestSchema,
   type CreateTaskResponse,
   type CompleteTaskRunResponse,
-  type CreateInteractiveViewRequest,
   type RfsAgentEventMode,
   type RfsAgentCreateResponse,
   type RfsAgentProfilesResponse,
@@ -126,6 +131,8 @@ import {
 } from '../agent/agent-thread.service.js';
 import { buildChatEnvelope } from '../agent/conversation/envelope.js';
 import { isPromptDebugEnabled } from '../agent/conversation/prompt/debug-prompt.js';
+import { ConversationTitleConflictError } from '../agent/conversation-title-node-store.js';
+import { conversationTitleService } from '../agent/conversation-title.service.js';
 import {
   listAvailableAgentProfiles,
   SelectableAgentProfileError,
@@ -138,9 +145,11 @@ import {
 import { sendBlob } from '../artifact/send-blob.js';
 import {
   CanvasNotFoundError,
+  DataNodeValidationError,
   ExecuteBasisError,
   ExecuteOutcomeUnknownError,
   ExecuteRequestReusedError,
+  InteractiveViewValidationError,
 } from '../canvas/canvas-executor.js';
 import { NodeCoverError } from '../canvas/import-node-src.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
@@ -168,7 +177,13 @@ import { RunLaunchError, runLauncher } from '../task/run-launcher.js';
 import { TaskCreationError, taskService } from '../task/task.service.js';
 import { acquireWorkspaceOperationLease } from '../workspace.js';
 
-import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { ChatSenderAgent } from '@huabu/shared';
+import type {
+  FastifyBaseLogger,
+  FastifyPluginAsync,
+  FastifyReply,
+  FastifyRequest,
+} from 'fastify';
 
 // ── Error helper: fold a runnable /skill recovery command into { message } ──
 
@@ -178,6 +193,38 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
  * skipped the bootstrap or mis-formed a request is handed the fix on its first
  * fumble. `$HUABU_RFS_URL` / `$HUABU_RFS_TOKEN` are the agent's own env vars.
  */
+/**
+ * The Agent a prompt came from: the caller's own conversation, when it names
+ * one that runs as an Agent Node on this Space and is not the conversation
+ * being prompted. An unnamed or unresolvable sender leaves the prompt as it
+ * was before senders were recorded, so it is never a reason to refuse one.
+ * A sender that reads the answer from this response is marked as waiting: it
+ * cannot take a prompt until the turn ends.
+ */
+async function resolveSendingAgent(
+  canvasId: string,
+  senderThreadId: string | undefined,
+  targetThreadId: string,
+  awaitsAnswer: boolean,
+  log: FastifyBaseLogger,
+): Promise<ChatSenderAgent | undefined> {
+  if (!senderThreadId || senderThreadId === targetThreadId) return undefined;
+  try {
+    const sender = await agentThreadResolver.describeAgentNode(
+      canvasId,
+      senderThreadId,
+    );
+    if (!sender) return undefined;
+    return awaitsAnswer ? { ...sender, waiting: true } : sender;
+  } catch (error) {
+    log.warn(
+      { err: error, canvasId, senderThreadId },
+      'Could not resolve the Agent that sent a prompt',
+    );
+    return undefined;
+  }
+}
+
 function rfsError(
   reason: string,
   code?: string,
@@ -206,13 +253,18 @@ function interactiveViewStatus(error: InteractiveViewServiceError): number {
   switch (error.code) {
     case 'canvas_not_found':
     case 'view_not_found':
+    case 'data_node_not_found':
       return 404;
     case 'view_conflict':
+    case 'data_node_conflict':
       return 409;
     case 'invalid_definition':
     case 'invalid_state':
+    case 'invalid_data_value':
     case 'invalid_owner_thread':
     case 'renderer_not_found':
+    case 'action_not_granted':
+    case 'action_not_available':
       return 400;
     default:
       return 500;
@@ -432,50 +484,6 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
           query.data.viewKey,
         ),
       });
-    } catch (error) {
-      if (error instanceof InteractiveViewServiceError) {
-        return reply
-          .code(interactiveViewStatus(error))
-          .send(rfsError(error.message, error.code));
-      }
-      throw error;
-    }
-  });
-
-  app.post<{
-    Params: { canvasId: string };
-    Body: CreateInteractiveViewRequest;
-  }>('/:canvasId/interactive-views', async (request, reply) => {
-    let json: unknown;
-    try {
-      json = JSON.parse(
-        Buffer.isBuffer(request.body)
-          ? request.body.toString('utf8') || '{}'
-          : '{}',
-      );
-    } catch {
-      return reply
-        .code(400)
-        .send(rfsError('Request body is not valid JSON.', 'invalid_json'));
-    }
-    const parsed = createInteractiveViewRequestSchema.safeParse(json);
-    if (!parsed.success) {
-      return reply
-        .code(400)
-        .send(
-          rfsError(
-            parsed.error.issues[0]?.message ??
-              'Invalid Interactive View request.',
-            'validation_failed',
-          ),
-        );
-    }
-    try {
-      const resource = await interactiveViewService.create(
-        request.params.canvasId,
-        parsed.data,
-      );
-      return reply.code(201).send(resource);
     } catch (error) {
       if (error instanceof InteractiveViewServiceError) {
         return reply
@@ -1010,7 +1018,13 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
               ),
             );
         }
-        if (error instanceof NodeCoverError) {
+        if (error instanceof InteractiveViewValidationError) {
+          return reply.code(400).send(rfsError(error.message, error.code));
+        }
+        if (
+          error instanceof NodeCoverError ||
+          error instanceof DataNodeValidationError
+        ) {
           return reply
             .code(400)
             .send(rfsError(error.message, 'validation_failed'));
@@ -1111,6 +1125,109 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
       }
       request.log.error({ err: error }, 'rfs Ink intent report failed');
       return reply.code(500).send(rfsError('Failed to report Ink intent.'));
+    }
+  });
+
+  app.get<{
+    Params: RfsAgentTitleParams;
+    Reply: ApiResult<RfsGetAgentTitleResponse>;
+  }>('/:canvasId/agent/:threadId/title', async (request, reply) => {
+    const params = rfsAgentTitleParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply
+        .code(400)
+        .send(rfsError('Invalid Agent title target.', 'validation_failed'));
+    }
+    const { canvasId, threadId } = params.data;
+    if (!(await conversationTitleService.hasConversation(canvasId, threadId))) {
+      return reply
+        .code(404)
+        .send(
+          rfsError('Conversation not found in this Space.', 'thread_not_found'),
+        );
+    }
+    const current = await conversationTitleService.get(canvasId, threadId);
+    return reply.send({ title: current.title });
+  });
+
+  app.put<{
+    Params: RfsAgentTitleParams;
+    Reply: ApiResult<RfsSetAgentTitleResponse>;
+  }>('/:canvasId/agent/:threadId/title', async (request, reply) => {
+    const params = rfsAgentTitleParamsSchema.safeParse(request.params);
+    const headers = rfsExecuteHeadersSchema.safeParse(request.headers);
+    if (!params.success || !headers.success) {
+      return reply
+        .code(400)
+        .send(
+          rfsError(
+            'Invalid Agent title target or headers.',
+            'validation_failed',
+          ),
+        );
+    }
+    const hostThreadId = headers.data['x-huabu-host-thread-id'];
+    if (!hostThreadId || hostThreadId !== params.data.threadId) {
+      return reply
+        .code(403)
+        .send(
+          rfsError(
+            'Agents may only update their own conversation title.',
+            'forbidden_thread',
+          ),
+        );
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(
+        Buffer.isBuffer(request.body) ? request.body.toString('utf8') : '',
+      );
+    } catch {
+      return reply
+        .code(400)
+        .send(rfsError('Request body is not valid JSON.', 'invalid_json'));
+    }
+    const body = rfsSetAgentTitleRequestSchema.safeParse(json);
+    if (!body.success) {
+      return reply
+        .code(400)
+        .send(
+          rfsError(
+            body.error.issues[0]?.message ??
+              'Invalid conversation title request.',
+            'validation_failed',
+          ),
+        );
+    }
+    try {
+      const result = await conversationTitleService.setAgentTitle(
+        params.data.canvasId,
+        params.data.threadId,
+        body.data.title,
+      );
+      if (!result.exists) {
+        return reply
+          .code(404)
+          .send(
+            rfsError(
+              'Conversation not found in this Space.',
+              'thread_not_found',
+            ),
+          );
+      }
+      return reply.send({
+        title: result.title.title,
+        updated: result.updated,
+        ...(result.reason ? { reason: result.reason } : {}),
+      });
+    } catch (error) {
+      if (error instanceof ConversationTitleConflictError) {
+        return reply.code(409).send(rfsError(error.message, error.code));
+      }
+      request.log.error({ err: error }, 'rfs Agent title update failed');
+      return reply
+        .code(500)
+        .send(rfsError('Failed to update conversation title.'));
     }
   });
 
@@ -1319,10 +1436,38 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
   // ── Task creation and Run launch ──
   app.get<{ Params: { canvasId: string } }>(
     '/:canvasId/agent/profiles',
-    async (_request, reply) => {
+    async (request, reply) => {
+      const { canvasId } = request.params;
+      // The caller's own Profile is a convenience mark; a caller that does
+      // not name its conversation, or names one this Space cannot resolve,
+      // still gets the list.
+      const hostThreadId = rfsAgentProfilesHeadersSchema.safeParse(
+        request.headers,
+      ).data?.['x-huabu-host-thread-id'];
+      let selfProfileId: string | undefined;
+      if (hostThreadId) {
+        try {
+          const binding = (
+            await agentThreadResolver.resolveAgentNode(canvasId, hostThreadId)
+          )?.agentBinding;
+          selfProfileId =
+            binding?.kind === 'external'
+              ? binding.profileId
+              : binding?.kind === 'internal'
+                ? HUABU_AGENT_PROFILE_ID
+                : undefined;
+        } catch (error) {
+          request.log.warn(
+            { err: error, canvasId, hostThreadId },
+            'Could not resolve the calling Agent for the Profile list',
+          );
+        }
+      }
       try {
         const response: RfsAgentProfilesResponse = {
-          profiles: await listAvailableAgentProfiles(),
+          profiles: await listAvailableAgentProfiles(undefined, {
+            selfProfileId,
+          }),
         };
         return reply.send(response);
       } catch (error) {
@@ -1744,6 +1889,14 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         try {
           return await buildChatEnvelope({
             content: initialPrompt,
+            fromAgent: await resolveSendingAgent(
+              canvasId,
+              parsedHeaders.data['x-huabu-host-thread-id'],
+              created.threadId,
+              parsedHeaders.data['x-huabu-awaits-answer'] ??
+                eventMode === 'final',
+              request.log,
+            ),
             anchorNodeId: target.nodeId,
             canvasId,
             logger: request.log,
@@ -1883,9 +2036,17 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
           );
       }
 
-      const envelope = () =>
+      const envelope = async () =>
         buildChatEnvelope({
           content: prompt,
+          fromAgent: await resolveSendingAgent(
+            canvasId,
+            parsedHeaders.data['x-huabu-host-thread-id'],
+            threadId,
+            parsedHeaders.data['x-huabu-awaits-answer'] ??
+              eventMode === 'final',
+            request.log,
+          ),
           anchorNodeId: target.nodeId,
           canvasId,
           logger: request.log,

@@ -93,7 +93,7 @@ export function CardTitle({
           maxLength={editor.maxLength}
           aria-label={renameLabel}
           aria-invalid={!!editor.error}
-          className="nodrag nopan nowheel focus:border-info-light aria-invalid:focus:border-danger absolute inset-0 block h-full min-h-0 w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto p-0 wrap-anywhere focus:ring-0"
+          className="nodrag nopan nowheel focus:border-info aria-invalid:focus:border-danger absolute inset-0 block h-full min-h-0 w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto p-0 wrap-anywhere focus:ring-0"
           style={{ font: 'inherit', lineHeight: 'inherit' }}
           onChange={(event) =>
             editor.onChange(event.target.value.replace(/[\r\n]/g, ''))
