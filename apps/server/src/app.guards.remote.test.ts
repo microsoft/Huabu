@@ -188,10 +188,19 @@ it('allows native Bearer requests through to authentication and keeps ambient wr
   const authorization = 'Bearer ' + credentials.json().token;
   const state = await app.inject({ url: '/api/workspace', headers: member });
   expect(state.statusCode).toBe(200);
-  const { workspaceId, worldCanvasId } = state.json();
+  const { workspaceId } = state.json();
   expect(workspaceId).toBeTruthy();
-  expect(worldCanvasId).toBeTruthy();
-  const base = `/api/rfs/w/${workspaceId}/${worldCanvasId}`;
+  const space = await app.inject({
+    method: 'POST',
+    url: '/api/canvas',
+    remoteAddress,
+    headers: member,
+    payload: {},
+  });
+  expect(space.statusCode).toBe(201);
+  const { canvasId } = space.json();
+  expect(canvasId).toBeTruthy();
+  const base = `/api/rfs/w/${workspaceId}/${canvasId}`;
   for (const [path, status, code] of [
     ['/services/missing/lease', 404, 'service_not_found'],
     ['/task/example/run/example/complete', 404, 'task_not_found'],
