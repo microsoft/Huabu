@@ -383,3 +383,62 @@ it('captions the one image of a bitmap with every comment number that points at 
     'Image comment 2: the commented image',
   ]);
 });
+
+it('says a page comment quotes the text under its region and names the element', () => {
+  const page = {
+    scrollX: 0,
+    scrollY: 150,
+    width: 640,
+    height: 420,
+    element: 'p#notes',
+  };
+  const request = agentRequestSchema.parse({
+    content: '',
+    quotedComments: [
+      {
+        quote: 'Figures cover the last seven days.',
+        comment: 'Shorten this',
+        contextBefore: 'Notes',
+        contextAfter: '',
+        source: {
+          kind: 'image',
+          canvasId: 'space',
+          nodeId: 'web-1',
+          src: 'artifact-page.png',
+          region: { x: 0.1, y: 0.5, width: 0.3, height: 0.1 },
+          page: { ...page, quotesText: true },
+        },
+      },
+      {
+        quote: 'Weekly board',
+        comment: 'Use bars',
+        contextBefore: '',
+        contextAfter: '',
+        source: {
+          kind: 'image',
+          canvasId: 'space',
+          nodeId: 'web-1',
+          src: 'artifact-page.png',
+          region: { x: 0.2, y: 0.1, width: 0.3, height: 0.3 },
+          page: { ...page, element: 'canvas#chart', quotesText: false },
+        },
+      },
+    ],
+  });
+
+  const rendered = renderQuotedComments(request.quotedComments) ?? '';
+  expect(rendered).toContain(
+    'This comment points at part of a Web node\'s page on the Canvas. The visuals after this block that mention "Image comment 1" are a picture of the page as the user saw it, with what they pointed at; the quote below is the text inside the region, as the page reported it.',
+  );
+  expect(rendered).toContain(
+    'mention "Image comment 2" are a picture of the page as the user saw it, with what they pointed at; the region covers no text, so the quote below is only the node\'s label.',
+  );
+  expect(rendered).not.toContain('points at an Image node');
+  expect(rendered).toContain(
+    '<page scroll_x="0" scroll_y="150" viewport_width="640" viewport_height="420" />',
+  );
+  expect(rendered).toContain('<element>p#notes</element>');
+  expect(rendered).toContain('<element>canvas#chart</element>');
+  // Both regions are on one picture, so the Agent is sent one image.
+  expect(commentedImageKeys(request.quotedComments).size).toBe(1);
+});

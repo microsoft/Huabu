@@ -10,6 +10,7 @@ import {
 } from '@huabu/shared';
 
 import { cn } from '@/components/Common/cn';
+import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
 import { noteBlockElements, noteBlockText } from './annotationCapture';
 import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
@@ -18,6 +19,58 @@ import {
   useAnnotationMarks,
   type AnnotationMark,
 } from './annotationMarkStore';
+
+/**
+ * Draws the comments that point at a Web node's page. Each region was
+ * measured in the viewport the page showed when it was captured, so it is
+ * kept at its place in the document: it moves as the live page scrolls and
+ * leaves the node when its part of the page does. Rendered inside the node's
+ * own box, whose pixels are the page's, so it pans and zooms with the node.
+ */
+export function WebAnnotationMarks({
+  canvasId,
+  nodeId,
+}: {
+  canvasId: string | null;
+  nodeId: string;
+}) {
+  const marks = useAnnotationMarks(canvasId, nodeId);
+  const highlighted = useAnnotationHighlight((state) => state.key);
+  const scroll = usePageScroll(nodeId);
+  const placed = marks.filter((mark) => mark.region && mark.page);
+  if (placed.length === 0) return null;
+  return (
+    <div
+      data-annotation-marks=""
+      data-canvas-grounding-exclude=""
+      className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+    >
+      {placed.map((mark) =>
+        mark.region && mark.page ? (
+          <div
+            key={mark.key}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            className={cn(
+              'border-info absolute rounded-xs border-2 transition-colors',
+              mark.key === highlighted
+                ? 'bg-info/30'
+                : 'bg-canvas-overlay-subtle',
+            )}
+            style={{
+              left:
+                mark.region.x * mark.page.width + mark.page.scrollX - scroll.x,
+              top:
+                mark.region.y * mark.page.height + mark.page.scrollY - scroll.y,
+              width: mark.region.width * mark.page.width,
+              height: mark.region.height * mark.page.height,
+            }}
+          />
+        ) : null,
+      )}
+    </div>
+  );
+}
 
 /**
  * Draws the comments that point at an Image over its painted bitmap. Rendered

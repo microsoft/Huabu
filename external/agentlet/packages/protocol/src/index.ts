@@ -40,6 +40,7 @@ export type {
 
 export type {
   AgentletProfile,
+  AgentletHelloAuth,
   AgentletHelloParams,
   AgentletHelloResult,
   SessionProfile,

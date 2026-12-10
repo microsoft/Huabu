@@ -7,6 +7,8 @@ import { useNavigate } from 'react-router-dom';
 
 import { toast } from '@/components/Common/Toast';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import { getSpaceSnapshot } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import {
   REQUEST_DELETE_SPACE,
@@ -37,9 +39,16 @@ export function SpaceActions() {
     const create = async (event: Event) => {
       if (creating.current) return;
       const intent = (event as CustomEvent<CreateChildSpaceIntent>).detail;
+      const currentCanvasId = useCanvasStore.getState().canvasId;
+      const isPooledStudioPlace =
+        usePanelStore.getState().isStudio &&
+        Boolean(intent.canvasId) &&
+        intent.nodeIds.length === 0 &&
+        Boolean(intent.position || intent.autoPlace) &&
+        getSpaceSnapshot(intent.canvasId).canWrite;
       if (
-        intent.canvasId !== useCanvasStore.getState().canvasId ||
-        intent.workspaceId !== useWorkspaceStore.getState().workspaceId
+        intent.workspaceId !== useWorkspaceStore.getState().workspaceId ||
+        (intent.canvasId !== currentCanvasId && !isPooledStudioPlace)
       )
         return;
       creating.current = true;

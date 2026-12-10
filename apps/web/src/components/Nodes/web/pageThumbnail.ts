@@ -138,6 +138,8 @@ export function pageToSvg(
   height: number,
   /** The colour scheme the live page is shown in. */
   dark = false,
+  /** Where the document is scrolled to: the picture's top-left corner. */
+  scroll: { x: number; y: number } = { x: 0, y: 0 },
 ): string | null {
   const page = new DOMParser().parseFromString(html, 'text/html');
   // The image must not choose a colour scheme for itself: a browser may
@@ -170,11 +172,19 @@ export function pageToSvg(
   // In a document, the root's background (or failing that the body's)
   // fills the whole viewport. Inside an image it would stop at the end of
   // the content, so a backdrop that inherits each one stands in for it.
+  // An image does not scroll, so a scrolled document is drawn from its top
+  // in a frame moved up and left by the scroll, which shows past its edges.
+  // The frame stays the size of the viewport, so what is positioned against
+  // the initial viewport still is. What is fixed to the viewport would be
+  // carried off with the frame: the page probe moves the page's own fixed
+  // elements back, and the backdrops are moved back here.
+  const scrolled = scroll.x !== 0 || scroll.y !== 0;
+  const back = scrolled ? `;translate:${scroll.x}px ${scroll.y}px` : '';
   const backdrop = (parent: Element, order: number) => {
     const fill = page.createElement('div');
     fill.setAttribute(
       'style',
-      `position:fixed;inset:0;z-index:${order};background:inherit;pointer-events:none`,
+      `position:fixed;inset:0;z-index:${order};background:inherit;pointer-events:none${back}`,
     );
     parent.prepend(fill);
   };
@@ -182,7 +192,10 @@ export function pageToSvg(
   backdrop(page.documentElement, -2147483646);
   const markup = new XMLSerializer().serializeToString(page.documentElement);
   if (!markup) return null;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${markup}</foreignObject></svg>`;
+  const frame = scrolled
+    ? `x="${-scroll.x}" y="${-scroll.y}" width="${width}" height="${height}" overflow="visible"`
+    : 'width="100%" height="100%"';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject ${frame}>${markup}</foreignObject></svg>`;
 }
 
 async function readSource(request: Page): Promise<string | null> {
@@ -295,6 +308,54 @@ async function rasterize(
     return error instanceof DOMException && error.name === 'SecurityError'
       ? 'unexportable'
       : 'unreadable';
+  }
+}
+
+/** Longest edge, in device pixels, of a picture taken of a live page. */
+const PICTURE_MAX_EDGE = 2048;
+
+/**
+ * A picture of a page as it stands, from the document its probe reported:
+ * the same script-free drawing a still image is, at the place the page was
+ * scrolled to. Null when the browser cannot draw or export it.
+ */
+export async function drawPagePicture(page: {
+  html: string;
+  width: number;
+  height: number;
+  dark: boolean;
+  scroll: { x: number; y: number };
+}): Promise<Blob | null> {
+  const svg = pageToSvg(
+    page.html,
+    page.width,
+    page.height,
+    page.dark,
+    page.scroll,
+  );
+  if (!svg) return null;
+  const image = await loadImage(
+    `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+  );
+  if (!image) return null;
+  const scale = Math.min(
+    2,
+    PICTURE_MAX_EDGE / Math.max(page.width, page.height),
+  );
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(page.width * scale));
+  canvas.height = Math.max(1, Math.round(page.height * scale));
+  const context = canvas.getContext('2d');
+  if (!context) return null;
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  try {
+    return await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/png'),
+    );
+  } catch {
+    return null;
   }
 }
 

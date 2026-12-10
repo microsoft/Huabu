@@ -273,6 +273,21 @@ describe('Ink verification before Agenetes persistence', () => {
     ).toEqual(initial);
   });
 
+  it('records a failure before the first event as a turn that never started', async () => {
+    const h = await mount('internal', async function* () {
+      yield* [];
+      throw new Error('could not start');
+    });
+    await expect(collect(h.handle.run(submission, {}))).rejects.toThrow(
+      'could not start',
+    );
+    const [turn] = (await h.instance.history(namespace, threadId)).turns;
+    expect(turn?.meta?.stopReason).toBe('not_started');
+    expect(turn?.transcript).toEqual([
+      { type: 'error', data: { error: 'could not start' } },
+    ]);
+  });
+
   it('rejects a silently exhausted Ink turn', async () => {
     const h = await mount('internal', () => script([]));
     expect((await collect(h.handle.run(submission, {}))).at(-1)?.type).toBe(

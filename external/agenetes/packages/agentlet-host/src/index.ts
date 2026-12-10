@@ -59,6 +59,7 @@ export type { AgentletStatus } from '@agenetes/protocol';
 // without importing @agentlet/protocol directly (agentlet stays hidden
 // behind this L2 transport package).
 export type { AgentletConnection };
+export type { AgentletHelloContext } from '@agenetes/agentlet-gateway';
 export type AgentConnection = Omit<
   AgentletConnection,
   'sessionProfile' | 'agentletProfile'
@@ -111,6 +112,7 @@ export interface MountAgenetesOptions {
    * connection-token validator in {@link getDaemonAuth}.
    */
   authenticate?: AgentletGatewayOptions['authenticateAgentlet'];
+  enableDeviceEnrollment?: boolean;
   /** Whether this host owns a supervised daemon; false for remote-only hosts. */
   supervise?: boolean;
   /** Host authorization for device placement, including hostname resolution. */
@@ -143,6 +145,7 @@ export function mountAgenetes(
 
   const gateway = mountAgentletGateway(app, {
     authenticate: opts.authenticate,
+    enableDeviceEnrollment: opts.enableDeviceEnrollment,
   });
 
   if (opts.profiles) {

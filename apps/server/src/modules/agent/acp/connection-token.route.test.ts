@@ -22,6 +22,7 @@ vi.mock('../../../connection-token.js', () => ({
   InvalidAgentletConnectionOriginError: mocks.InvalidOriginError,
   InvalidAgentletConnectionEnvFileError: mocks.InvalidEnvFileError,
   buildAgentletConnectionCommand: mocks.buildCommand,
+  ensureConnectionTokenPersisted: async () => {},
   getConnectionToken: mocks.getToken,
 }));
 vi.mock('./runtime-config.js', () => ({

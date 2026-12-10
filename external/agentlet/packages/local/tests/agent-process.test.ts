@@ -25,6 +25,45 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('why the process exited', () => {
+  it('includes a last stderr line that arrives after the exit event and has no newline', async () => {
+    const stderr = new PassThrough();
+    const child = Object.assign(new ChildProcess(), {
+      pid: 123,
+      stderr,
+      stdout: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    const agent = new AgentProcess({ command: 'agent --acp' });
+    agent.start();
+
+    child.emit('exit', 1, null);
+    const described = agent.describeExit();
+    stderr.write('first line\nnot signed in');
+    stderr.end();
+
+    await expect(described).resolves.toBe(
+      ' (code 1): first line\nnot signed in',
+    );
+  });
+
+  it('does not wait for a stderr that never ends', async () => {
+    const stderr = new PassThrough();
+    const child = Object.assign(new ChildProcess(), {
+      pid: 123,
+      stderr,
+      stdout: new PassThrough(),
+    });
+    vi.mocked(spawn).mockReturnValueOnce(child);
+    const agent = new AgentProcess({ command: 'agent --acp' });
+    agent.start();
+
+    child.emit('exit', null, 'SIGTERM');
+
+    await expect(agent.describeExit()).resolves.toBe(' (signal SIGTERM)');
+  });
+});
+
 describe('process transport selection', () => {
   it.each(['EPIPE', 'ERR_STREAM_DESTROYED'])(
     'reports agent stdin %s errors without crashing the daemon',

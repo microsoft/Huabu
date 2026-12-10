@@ -121,6 +121,8 @@ export interface AnnotationMark {
   region?: ImageRegion;
   /** The bitmap an Image comment points at; on a Note, a picture in its document. */
   src?: string;
+  /** On a Web node: the viewport the region was measured in, in its document. */
+  page?: { scrollX: number; scrollY: number; width: number; height: number };
 }
 
 type Source = NonNullable<QuotedComment['source']>;
@@ -140,7 +142,7 @@ const pointsAt = (
     source.src === displayedSrc);
 
 /**
- * The marks to draw on one Image or Note: every staged comment that points
+ * The marks to draw on one Image, Note or Web node: every staged comment that points
  * at it, in the draft of any conversation that can still be opened, followed
  * by the annotation whose form is open. A sent or removed comment drops out
  * because it leaves the draft; a deleted or closed conversation's comments
@@ -184,6 +186,7 @@ export function useAnnotationMarks(
         ? {
             src: comment.source.src,
             ...(comment.source.region ? { region: comment.source.region } : {}),
+            ...(comment.source.page ? { page: comment.source.page } : {}),
           }
         : {}),
     });

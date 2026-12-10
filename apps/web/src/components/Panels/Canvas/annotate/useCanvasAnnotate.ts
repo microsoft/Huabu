@@ -25,6 +25,7 @@ import {
 } from './annotationCapture';
 import { boxBetween, isClickSized, type Box } from './annotationGeometry';
 import { usePendingAnnotation } from './annotationMarkStore';
+import { captureWebAnnotation } from './webAnnotationCapture';
 
 import type { CanvasPointerRouterContext } from '@/handler/canvasPointerRouterContext';
 import type { PointerRecognizer } from '@/handler/pointerRouter';
@@ -33,17 +34,17 @@ import type { RefObject } from 'react';
 
 interface AnnotateSession {
   pointerId: number;
-  /** The Image or Note that owns this gesture; null presses are swallowed. */
+  /** The Image, Note or Web node that owns this gesture; null presses are swallowed. */
   nodeId: string | null;
   start: { x: number; y: number };
   cursor: { x: number; y: number };
 }
 
-const ANNOTATABLE = new Set(['image', 'note']);
+const ANNOTATABLE = new Set(['image', 'note', 'web']);
 /** Nodes a press passes through to reach what they are drawn over. */
 const SEE_THROUGH = new Set(['sketch', 'frame']);
 
-/** The Image or Note a press refers to, or null when it refers to neither. */
+/** The Image, Note or Web node a press refers to, or null when it refers to none. */
 function annotatableNodeAt(event: PointerEvent): string | null {
   const nodes = useCanvasStore.getState().nodes;
   const pressed = closestNodeElement(event.target as Element | null)?.dataset
@@ -101,10 +102,12 @@ function captureAt(
 }
 
 /**
- * The Annotate tool's pointer gesture. A press on an Image or a Note card
- * starts a rectangle; releasing it yields what the rectangle points at, for
- * the comment form. A click on an Image points at the whole image; a click on
- * a Note selects that Note so it can be scrolled. Every press the tool owns
+ * The Annotate tool's pointer gesture. A press on an Image, a Note card or a
+ * Web node's live page starts a rectangle; releasing it yields what the
+ * rectangle points at, for the comment form. A click on an Image points at
+ * the whole image; a click on a Note or a Web node selects it so it can be
+ * scrolled. A Web node's page answers for itself, so its rectangle is
+ * resolved after the release. Every press the tool owns
  * is kept from React Flow, so nothing else is selected, deselected or moved,
  * including a press on empty Canvas.
  */
@@ -125,6 +128,9 @@ export function useCanvasAnnotate({
   const capture = usePendingAnnotation((state) => state.capture);
   const setCapture = usePendingAnnotation((state) => state.set);
   const sessionRef = useRef<AnnotateSession | null>(null);
+  // Counts presses and cancellations: a page that answers after either is
+  // answering a rectangle nobody is waiting on.
+  const generation = useRef(0);
   const suppressClick = useAreaSelectionClickGuard(wrapperRef, scopeKey);
 
   const finish = useCallback(
@@ -141,32 +147,67 @@ export function useCanvasAnnotate({
       if (!commit || !session.nodeId) return;
       const area = boxBetween(session.start, session.cursor);
       const canvas = useCanvasStore.getState();
+      const owner = canvas.nodes.find((node) => node.id === session.nodeId);
       if (
         isClickSized(area) &&
-        canvas.nodes.find((node) => node.id === session.nodeId)?.type === 'note'
+        (owner?.type === 'note' || owner?.type === 'web')
       ) {
-        // A Note is pointed at with a rectangle. A click selects it, as it
-        // does under Select, so its document can be scrolled into place
+        // A Note or a page is pointed at with a rectangle. A click selects
+        // it, as it does under Select, so it can be scrolled into place
         // without leaving the tool.
         canvas.selectNodes([session.nodeId]);
         return;
       }
-      const outcome = captureAt(session.nodeId, area, session.start);
-      if (outcome.kind === 'captured') setCapture(outcome.capture);
-      else {
-        toast(
-          t(
-            outcome.kind === 'zoom-in'
-              ? 'messages.annotateZoomIn'
-              : 'messages.annotateUnavailable',
-          ),
-          { tone: 'warning' },
+      const report = (outcome: AnnotationOutcome) => {
+        if (outcome.kind === 'captured') setCapture(outcome.capture);
+        else {
+          toast(
+            t(
+              outcome.kind === 'zoom-in'
+                ? 'messages.annotateZoomIn'
+                : 'messages.annotateUnavailable',
+            ),
+            { tone: 'warning' },
+          );
+        }
+      };
+      if (owner?.type === 'web') {
+        const nodeElement = document.querySelector(
+          `.react-flow__node[data-id="${CSS.escape(session.nodeId)}"]`,
         );
+        if (!nodeElement || !canvas.canvasId) {
+          report({ kind: 'unavailable' });
+          return;
+        }
+        // The rectangle stays drawn while the page answers.
+        const asked = generation.current;
+        setPreview(area);
+        const label = (owner.data as { label?: string }).label?.trim();
+        void captureWebAnnotation({
+          canvasId: canvas.canvasId,
+          nodeId: session.nodeId,
+          nodeElement,
+          label: label || 'Web page',
+          area,
+        })
+          .catch((): AnnotationOutcome => ({ kind: 'unavailable' }))
+          .then((outcome) => {
+            if (generation.current !== asked) return;
+            setPreview(null);
+            report(outcome);
+          });
+        return;
       }
+      report(captureAt(session.nodeId, area, session.start));
     },
     [setCapture, t, wrapperRef],
   );
-  const cancel = useCallback(() => finish(false), [finish]);
+  const cancel = useCallback(() => {
+    // Also abandons a rectangle whose page has not answered yet.
+    generation.current += 1;
+    setPreview(null);
+    finish(false);
+  }, [finish]);
 
   const recognizer = useMemo<
     PointerRecognizer<PointerEvent, CanvasPointerRouterContext>
@@ -186,6 +227,8 @@ export function useCanvasAnnotate({
         if (!beginCanvasGesture('annotate', event.pointerId, 'mouse', start)) {
           return 'pass';
         }
+        // A page still answering an earlier rectangle is no longer waited on.
+        generation.current += 1;
         sessionRef.current = {
           pointerId: event.pointerId,
           nodeId: annotatableNodeAt(event),
@@ -274,6 +317,14 @@ export function useCanvasAnnotate({
     cancel();
     setCapture(null);
   }, [cancel, scopeKey, setCapture]);
+
+  // Nor is one that answers after the Canvas is gone.
+  useEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [],
+  );
 
   const dismiss = useCallback(() => setCapture(null), [setCapture]);
   return { recognizer, preview, capture, dismiss, cancel };

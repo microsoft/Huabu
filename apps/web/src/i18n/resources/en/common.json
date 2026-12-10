@@ -1539,6 +1539,11 @@
     "detailsLoadFailed": "Could not load details.",
     "listLabel": "Conversation messages",
     "generationInterrupted": "Generation interrupted",
+    "agentFailure": {
+      "exitedEarly": "{{agent}} exited right after starting, so your message was not delivered.{{reason}}",
+      "startFailed": "{{agent}} did not start, so your message was not delivered.{{reason}}",
+      "capacity": "Too many agents are running on this device. Stop one and try again."
+    },
     "somethingWentWrong": "Something went wrong",
     "inkRequest": "Ink request",
     "selectionRequest": "Selection request",
@@ -1565,8 +1570,8 @@
     "fragmentComment": "Comment",
     "commentChooseDestination": "Choose an existing conversation",
     "commentSelectionUnavailable": "The text selection is no longer available. Select the passage again.",
-    "annotateZoomIn": "Zoom in until the Note shows its text, then annotate it.",
-    "annotateUnavailable": "Nothing to annotate here. Point at an image or at text in a Note.",
+    "annotateZoomIn": "Zoom in until the Note shows its text, or the page is live, then annotate it.",
+    "annotateUnavailable": "Nothing to annotate here. Point at an image, at text in a Note, or at a page made in this Space.",
     "commentDestinationLoading": "Loading conversation…",
     "commentDestinationUnavailable": "This conversation is unavailable. Choose another destination.",
     "commentTemporaryDestination": "Your last comment was added to a temporary chat. Choose a destination for this comment.",

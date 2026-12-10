@@ -2457,6 +2457,32 @@ describe('right panel host', () => {
       expect(spaceBadges).toEqual(['Space Alpha', 'Space Beta']);
       expect(activeTabName()).toBe('Beta Note (note)');
       expect(mountedNodeId()).toBe('beta-note');
+
+      const childEvents: Array<{ canvasId: string; autoPlace?: boolean }> = [];
+      const onChildRequest = (event: Event) => {
+        childEvents.push(
+          (event as CustomEvent<{ canvasId: string; autoPlace?: boolean }>)
+            .detail,
+        );
+      };
+      window.addEventListener('huabu:create-child-space', onChildRequest);
+      try {
+        const optionsTrigger = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Conversation creation options"]',
+        );
+        expect(optionsTrigger).not.toBeNull();
+        act(() => optionsTrigger?.click());
+        const newChildItem = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+        ).find((el) => el.textContent?.includes('New child Space'));
+        expect(newChildItem).toBeDefined();
+        act(() => newChildItem?.click());
+        expect(childEvents).toEqual([
+          expect.objectContaining({ canvasId: SPACE_B, autoPlace: true }),
+        ]);
+      } finally {
+        window.removeEventListener('huabu:create-child-space', onChildRequest);
+      }
     } finally {
       useSpaceDocumentStore.getState().resetAll();
     }

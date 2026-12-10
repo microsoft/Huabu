@@ -156,6 +156,13 @@ function historyItemsToMessages(
         historyTurnActive,
         role: 'user',
         content: message.content || '',
+        // The Agent never received it: shown like a send that did not go out.
+        ...(message.notDelivered
+          ? {
+              delivery: 'undelivered' as const,
+              deliveryError: message.notDelivered.reason,
+            }
+          : {}),
         ...(message.quotedComments?.length
           ? { quotedComments: message.quotedComments }
           : {}),

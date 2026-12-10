@@ -41,4 +41,23 @@ describe('resolveAllowedHostnames', () => {
       }),
     ).toEqual(new Set(['localhost', '127.0.0.1', '[::1]']));
   });
+
+  it('matches bare and bracketed IPv6 aliases to the URL hostname', () => {
+    const origin = 'https://[2001:db8::11]:8443';
+    const allowed = resolveAllowedHostnames({
+      HUABU_PUBLIC_ORIGIN: origin,
+      HUABU_ALLOWED_HOSTS: '2001:DB8::11, [2001:0DB8:0:0:0:0:0:11]',
+    });
+    expect(allowed).toEqual(
+      new Set(['localhost', '127.0.0.1', '[::1]', new URL(origin).hostname]),
+    );
+  });
+
+  it('does not turn a configured authority or path into an allowed IP alias', () => {
+    const allowed = resolveAllowedHostnames({
+      HUABU_ALLOWED_HOSTS: '[2001:db8::11]:3001, [2001:db8::12]/path',
+    });
+    expect(allowed.has('[2001:db8::11]')).toBe(false);
+    expect(allowed.has('[2001:db8::12]')).toBe(false);
+  });
 });

@@ -4,6 +4,7 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -253,7 +254,9 @@ it('bootstraps locally, survives restart, authenticates setup remote mode, and r
     expect(await start()).toMatchObject({
       bind: { scope: 'loopback' },
       credentials: { writable: true },
+      deviceEnrollment: 'local-mode',
     });
+    expect((await request('/api/agentlet/enrollments')).status).toBe(404);
     const first = await command();
     expect(first.source).toBe('managed');
     remoteDaemon = spawn(
@@ -442,24 +445,37 @@ it('bootstraps locally, survives restart, authenticates setup remote mode, and r
         (address) => address?.family === 'IPv4' && !address.internal,
       )?.address;
     if (networkAddress) {
-      const remoteOwnerResponse = await fetch(
-        `http://${networkAddress}:${port}/api/acp/connection-command`,
-        {
-          method: 'POST',
-          headers: {
-            Host: 'huabu.example',
-            Origin: 'https://huabu.example',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            origin: 'https://huabu.example',
-            shell: 'posix',
-            format: 'env-file',
-          }),
-          signal: AbortSignal.timeout(2000),
+      // Node fetch derives Host from the TCP destination. Model the proxy
+      // hop with node:http so the request carries the configured public Host.
+      const status = await new Promise<number | undefined>(
+        (resolve, reject) => {
+          const req = httpRequest(
+            `http://${networkAddress}:${port}/api/acp/connection-command`,
+            {
+              method: 'POST',
+              headers: {
+                Host: 'huabu.example',
+                Origin: 'https://huabu.example',
+                'Content-Type': 'application/json',
+              },
+              signal: AbortSignal.timeout(2000),
+            },
+            (res) => {
+              res.resume();
+              resolve(res.statusCode);
+            },
+          );
+          req.on('error', reject);
+          req.end(
+            JSON.stringify({
+              origin: 'https://huabu.example',
+              shell: 'posix',
+              format: 'env-file',
+            }),
+          );
         },
       );
-      expect(remoteOwnerResponse.status).toBe(200);
+      expect(status).toBe(200);
     }
     expect((await command()).content).toContain(
       credentials.get(SECRET_IDS.managedConnectionToken),

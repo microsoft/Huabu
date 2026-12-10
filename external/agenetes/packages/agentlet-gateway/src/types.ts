@@ -17,10 +17,21 @@ export interface AgentletGatewayLogger {
   warn(fields: Record<string, unknown>, message: string): void;
 }
 
+/** Server-generated nonce and the untrusted hello from this single socket. */
+export interface AgentletHelloContext {
+  nonce: string;
+  role: 'agentlet' | 'session';
+  sessionId?: string;
+  auth: unknown;
+}
+
 export interface AgentletGatewayOptions {
+  /** Opt in only with a verifier that requires token and proof for challenged hellos. */
+  enableDeviceEnrollment?: boolean;
   authenticateAgentlet(
     agentletId: string,
     token: string,
+    context?: AgentletHelloContext,
   ): AgentletAuthenticationResult | Promise<AgentletAuthenticationResult>;
   onConnection?(connection: AgentletConnection): void;
   onReconnection?(connection: AgentletConnection): void;

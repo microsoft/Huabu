@@ -76,7 +76,7 @@ function focusFirstAffectedPreviewTab(
   const first = entries[0];
   if (!first?.canvasId || !first.nodeId) return;
   const preview = usePreviewWorkspaceStore.getState();
-  if (preview.canvasId !== first.canvasId) return;
+  if (preview.mode !== 'studio' && preview.canvasId !== first.canvasId) return;
   const tab = findTabByTarget(preview.workspace, {
     kind: 'node',
     canvasId: first.canvasId,

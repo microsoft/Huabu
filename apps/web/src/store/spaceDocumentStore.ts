@@ -64,7 +64,10 @@ import {
 } from './canvasStore/sync/serverCommands';
 import { subscribeCanvasSync } from './canvasSyncSubscription';
 import { invalidateConversationTitle } from './conversationTitleStore';
-import { hasDirtyDataPreviewSessions } from './dataPreviewDraftStore';
+import {
+  hasDirtyDataPreviewSessions,
+  useDataPreviewDraftStore,
+} from './dataPreviewDraftStore';
 import { useIdentityStore } from './identityStore';
 import { usePanelStore } from './panelStore';
 import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
@@ -1280,14 +1283,75 @@ export async function awaitSpaceNodeCreation(
   }
 }
 
+async function drainPooledSpaceRuntime(
+  canvasId: string,
+  runtime: PooledSpaceRuntime,
+): Promise<void> {
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc?.isLoading) {
+    runtime.queue.retryFailedSaves(canvasId);
+  }
+  await runtime.executeChain;
+  await runtime.queue.flushAll();
+  if (runtime.queue.hasPendingRestoredContent()) {
+    throw new Error(
+      'Restored node content is waiting for its node to be restored. Retry before leaving this Space.',
+    );
+  }
+  await runtime.queue.flushAllForSubmission(canvasId);
+}
+
+export async function drainSpacePendingSaves(canvasId: string): Promise<void> {
+  if (!canvasId) return;
+  const runtime = runtimes.get(canvasId);
+  if (!runtime || getPrimaryCanvasState()?.canvasId === canvasId) {
+    if (
+      'drainPendingSaves' in canvasStoreModule &&
+      typeof canvasStoreModule.drainPendingSaves === 'function'
+    ) {
+      await canvasStoreModule.drainPendingSaves(canvasId);
+    }
+    return;
+  }
+  await drainPooledSpaceRuntime(canvasId, runtime);
+}
+
 export async function drainPooledSpaceSaves(): Promise<void> {
   const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
-  const flushes: Promise<unknown>[] = [];
+  const drains: Promise<void>[] = [];
   for (const [canvasId, runtime] of runtimes.entries()) {
     if (canvasId === primaryCanvasId) continue;
-    flushes.push(runtime.queue.flushAll(), runtime.executeChain);
+    drains.push(drainPooledSpaceRuntime(canvasId, runtime));
   }
-  await Promise.all(flushes);
+  await Promise.all(drains);
+}
+
+export async function discardPooledSpaceSaves(): Promise<void> {
+  const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
+  for (const [canvasId, runtime] of runtimes.entries()) {
+    if (canvasId === primaryCanvasId) continue;
+    const hasUnsaved = runtime.queue.hasUnsavedContent(canvasId);
+    const hasDirtyDrafts = hasDirtyDataPreviewSessions(canvasId);
+    if (!hasUnsaved && !hasDirtyDrafts) continue;
+    const resume = runtime.queue.suspendCanvas(canvasId);
+    try {
+      await runtime.executeChain;
+      runtime.queue.discardCanvas(canvasId);
+      useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
+      if (hasUnsaved) {
+        runtime.unsubscribeSync?.();
+        runtime.unsubscribeSync = null;
+        useSpaceDocumentStore.setState((state) => {
+          if (!(canvasId in state.documents)) return state;
+          const next = { ...state.documents };
+          delete next[canvasId];
+          return { documents: next };
+        });
+      }
+    } finally {
+      resume();
+    }
+  }
 }
 
 export async function saveSpaceForSubmission(canvasId: string): Promise<void> {
@@ -1303,7 +1367,7 @@ export async function saveSpaceForSubmission(canvasId: string): Promise<void> {
     return;
   }
   try {
-    await Promise.all([runtime.queue.flushAll(), runtime.executeChain]);
+    await drainPooledSpaceRuntime(canvasId, runtime);
   } catch (error) {
     if ('CanvasSubmissionSaveError' in canvasStoreModule) {
       throw new canvasStoreModule.CanvasSubmissionSaveError(canvasId, error);
@@ -1399,6 +1463,7 @@ if (typeof useWorkspaceStore.subscribe === 'function') {
 registerPooledSpaceSaveBridge({
   hasUnsavedEdits: hasUnsavedPooledSpaceEdits,
   drainSaves: drainPooledSpaceSaves,
+  discardSaves: discardPooledSpaceSaves,
   getNodes: (canvasId) => getSpaceSnapshot(canvasId).nodes,
   adoptRemoteNodeContent: adoptSpaceRemoteNodeContent,
 });

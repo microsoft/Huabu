@@ -1,14 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import i18next from 'i18next';
-
 import { toast } from '@/components/Common/Toast';
 import {
   getElectronBridge,
   requireDesktopTabSuccess,
 } from '@/hooks/useElectron';
 import { resolvePreferredSpaceView } from '@/hooks/usePreferredSpacePath';
+import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { appNavigate } from '@/utils/appNavigation';
@@ -17,6 +16,32 @@ import { buildSpacePath } from '@/utils/spaceRoute';
 import type { DesktopTabNavigation } from '@huabu/shared/desktop-tabs';
 import type { Node } from '@xyflow/react';
 import type { NavigateFunction } from 'react-router-dom';
+
+export type SpaceShortcutTargetStatus =
+  | 'loading'
+  | 'ready'
+  | 'missing'
+  | 'error';
+
+export function resolveSpaceShortcutTargetStatus(
+  targetCanvasId: string,
+  workspace: Pick<
+    ReturnType<typeof useWorkspaceStore.getState>,
+    'isReady' | 'isSyncing' | 'spaceTitles' | 'spaceTitlesStatus'
+  > = useWorkspaceStore.getState(),
+): SpaceShortcutTargetStatus {
+  const trimmed = targetCanvasId.trim();
+  if (!trimmed) return 'missing';
+  if (!workspace.isReady || workspace.isSyncing) return 'loading';
+  if (Object.hasOwn(workspace.spaceTitles, trimmed)) return 'ready';
+  if (
+    workspace.spaceTitlesStatus === 'idle' ||
+    workspace.spaceTitlesStatus === 'loading'
+  ) {
+    return 'loading';
+  }
+  return workspace.spaceTitlesStatus === 'error' ? 'error' : 'missing';
+}
 
 export function getSpacePreviewTargetId(
   node: Pick<Node, 'type' | 'data'>,
@@ -59,12 +84,30 @@ export function openSpaceShortcutTarget({
   const trimmedTarget = targetCanvasId.trim();
   const workspace = useWorkspaceStore.getState();
   if (!trimmedTarget) return false;
-  if (!workspace.isReady || workspace.isSyncing) {
-    toast(i18next.t('spacePreview.loadingTarget'), { tone: 'info' });
+  const targetStatus = resolveSpaceShortcutTargetStatus(
+    trimmedTarget,
+    workspace,
+  );
+  if (targetStatus === 'loading') {
+    if (
+      workspace.isReady &&
+      !workspace.isSyncing &&
+      workspace.spaceTitlesStatus === 'idle'
+    ) {
+      void workspace.refreshSpaceTitles();
+    }
+    toast(i18n.t('spacePreview.loadingTarget'), { tone: 'info' });
     return false;
   }
-  if (!Object.hasOwn(workspace.spaceTitles, trimmedTarget)) {
-    toast(i18next.t('spacePreview.missingTarget'), { tone: 'warning' });
+  if (targetStatus === 'error') {
+    toast(
+      workspace.spaceTitlesError ?? i18n.t('spacePreview.targetsUnavailable'),
+      { tone: 'danger' },
+    );
+    return false;
+  }
+  if (targetStatus === 'missing') {
+    toast(i18n.t('spacePreview.missingTarget'), { tone: 'warning' });
     return false;
   }
 

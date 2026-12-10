@@ -7,10 +7,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { REQUEST_DELETE_SPACE } from '@/utils/spaceHierarchy';
 
+import { REQUEST_CREATE_CHILD_SPACE } from './createChildSpaceAction';
+import { placeChildSpace } from './placeChildSpace';
 import { SpaceActions } from './SpaceActions';
 
 const mocks = vi.hoisted(() => ({
   canvas: { canvasId: 'parent' },
+  panel: { isStudio: false },
   workspace: {
     workspaceId: 'workspace',
     spaceSummaries: { child: { parentSpaceId: 'parent' } },
@@ -18,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   toast: vi.fn(),
   move: vi.fn(),
+  place: vi.fn(),
   translate: (key: string) => key,
   dialog: vi.fn<
     (props: {
@@ -36,6 +40,15 @@ vi.mock('@/store/canvasStore', () => ({
     { getState: () => mocks.canvas },
   ),
 }));
+vi.mock('@/store/panelStore', () => ({
+  usePanelStore: Object.assign(
+    (select: (state: typeof mocks.panel) => unknown) => select(mocks.panel),
+    { getState: () => mocks.panel },
+  ),
+}));
+vi.mock('@/store/spaceDocumentStore', () => ({
+  getSpaceSnapshot: () => ({ canWrite: true }),
+}));
 vi.mock('@/store/workspaceStore', () => ({
   useWorkspaceStore: Object.assign(
     (select: (state: typeof mocks.workspace) => unknown) =>
@@ -46,7 +59,7 @@ vi.mock('@/store/workspaceStore', () => ({
 vi.mock('./moveNodesToSpace', () => ({
   moveNodesToSpace: mocks.move,
 }));
-vi.mock('./placeChildSpace', () => ({ placeChildSpace: vi.fn() }));
+vi.mock('./placeChildSpace', () => ({ placeChildSpace: mocks.place }));
 vi.mock('./SpaceOrganizationPopover', () => ({
   SpaceOrganizationPopover: () => null,
 }));
@@ -57,6 +70,7 @@ let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.panel.isStudio = false;
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -114,4 +128,24 @@ it('reports refresh failure after successfully deleting a child', () => {
     { tone: 'danger' },
   );
   expect(mocks.navigate).not.toHaveBeenCalled();
+});
+
+it('creates a child Space in a non-primary Studio Space when autoPlace is requested', async () => {
+  mocks.panel.isStudio = true;
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent(REQUEST_CREATE_CHILD_SPACE, {
+        detail: {
+          canvasId: 'pooled-b',
+          workspaceId: 'workspace',
+          nodeIds: [],
+          autoPlace: true,
+        },
+      }),
+    );
+  });
+  expect(vi.mocked(placeChildSpace)).toHaveBeenCalledExactlyOnceWith(
+    'pooled-b',
+    undefined,
+  );
 });
