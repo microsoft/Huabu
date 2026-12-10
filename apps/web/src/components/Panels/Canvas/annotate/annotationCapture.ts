@@ -169,6 +169,9 @@ export function noteTextAt(
   if (!inside(boxOf(viewport))) return false;
   const block = blocks.find((candidate) => inside(boxOf(candidate)));
   if (!block) return false;
+  // A picture set among the words of a line is a picture, not text.
+  for (const image of block.querySelectorAll('img'))
+    if (inside(boxOf(image))) return false;
   // The line of the block nearest the point, top to bottom: the leading
   // between two lines belongs to the nearer one, so a press there is still
   // on the paragraph's text. The point must then be within that line's
@@ -348,8 +351,9 @@ export function captureNoteAnnotation(args: {
   /** Where the gesture began; a rectangle that begins on a picture is about it. */
   start?: { x: number; y: number };
   /**
-   * Where the gesture ended. A gesture that begins on text quotes the
-   * passage from there to here, as a selection of it would.
+   * Where the gesture ended, given when it began on text ({@link noteTextAt}):
+   * it then quotes the passage from there to here, as a selection of it
+   * would.
    */
   end?: { x: number; y: number };
 }): AnnotationOutcome {
@@ -374,7 +378,7 @@ export function captureNoteAnnotation(args: {
       visible: boxOf(viewport),
     });
   }
-  if (args.start && args.end && noteTextAt(args.nodeElement, args.start)) {
+  if (args.start && args.end) {
     // The Note's own editor quotes the passage, so it reads exactly as it
     // would had it been selected in the expanded Note: text as written,
     // pictures inside it kept, the same context on either side.
