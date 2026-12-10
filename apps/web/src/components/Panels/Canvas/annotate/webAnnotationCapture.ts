@@ -53,13 +53,33 @@ export async function captureWebAnnotation(args: {
   if (!frame || !isPageProbeReady(args.nodeId)) return { kind: 'unavailable' };
   const rect = frame.getBoundingClientRect();
   if (!frame.clientWidth || !rect.width) return { kind: 'unavailable' };
-  const shown = intersection(
+  // What of the frame is on show. A stored page's frame is the node's size;
+  // a reader view's is as tall as its text and scrolled by the node, so only
+  // the part inside the node is pictured and can be pointed at.
+  const outer = (
+    frame.closest('[data-web-reading]') ?? frame
+  ).getBoundingClientRect();
+  const visible = intersection(
     { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
-    args.area,
+    {
+      left: outer.left,
+      top: outer.top,
+      right: outer.right,
+      bottom: outer.bottom,
+    },
   );
-  if (!shown) return { kind: 'unavailable' };
+  const shown = visible ? intersection(visible, args.area) : null;
+  if (!visible || !shown) return { kind: 'unavailable' };
   // The frame is laid out at the node's size and scaled with the Canvas.
   const scale = rect.width / frame.clientWidth;
+  // The part on show, in the frame's own pixels.
+  const view = {
+    left: Math.round((visible.left - rect.left) / scale),
+    top: Math.round((visible.top - rect.top) / scale),
+    width: Math.round((visible.right - visible.left) / scale),
+    height: Math.round((visible.bottom - visible.top) / scale),
+  };
+  if (view.width <= 0 || view.height <= 0) return { kind: 'unavailable' };
   const box = {
     left: (shown.left - rect.left) / scale,
     top: (shown.top - rect.top) / scale,
@@ -69,15 +89,21 @@ export async function captureWebAnnotation(args: {
   const result = await probePage(args.nodeId, box);
   if (!result?.html) return { kind: 'unavailable' };
   // A picture belongs to the Space it was uploaded to.
-  const signature = `${args.canvasId}/${fingerprint(result.html)}@${result.scrollX},${result.scrollY}/${result.width}x${result.height}/${result.dark}`;
+  // The picture's top-left corner in the document: where the page has
+  // scrolled itself to, and where the node has scrolled its frame to.
+  const scroll = {
+    x: result.scrollX + view.left,
+    y: result.scrollY + view.top,
+  };
+  const signature = `${args.canvasId}/${fingerprint(result.html)}@${scroll.x},${scroll.y}/${view.width}x${view.height}/${result.dark}`;
   let src = lastPicture.get(args.nodeId);
   if (src?.signature !== signature) {
     const picture = await drawPagePicture({
       html: result.html,
-      width: result.width,
-      height: result.height,
+      width: view.width,
+      height: view.height,
       dark: result.dark,
-      scroll: { x: result.scrollX, y: result.scrollY },
+      scroll,
     });
     if (!picture) return { kind: 'unavailable' };
     try {
@@ -93,13 +119,13 @@ export async function captureWebAnnotation(args: {
     }
     lastPicture.set(args.nodeId, src);
   }
-  const x = clamp(box.left / result.width);
-  const y = clamp(box.top / result.height);
+  const x = clamp((box.left - view.left) / view.width);
+  const y = clamp((box.top - view.top) / view.height);
   const region = {
     x,
     y,
-    width: clamp(box.right / result.width) - x,
-    height: clamp(box.bottom / result.height) - y,
+    width: clamp((box.right - view.left) / view.width) - x,
+    height: clamp((box.bottom - view.top) / view.height) - y,
   };
   if (region.width <= 0 || region.height <= 0) return { kind: 'unavailable' };
   const text = result.text.trim();
@@ -119,10 +145,10 @@ export async function captureWebAnnotation(args: {
           src: src.src,
           region,
           page: {
-            scrollX: result.scrollX,
-            scrollY: result.scrollY,
-            width: result.width,
-            height: result.height,
+            scrollX: scroll.x,
+            scrollY: scroll.y,
+            width: view.width,
+            height: view.height,
             ...(result.element ? { element: result.element } : {}),
             quotesText: text.length > 0,
           },

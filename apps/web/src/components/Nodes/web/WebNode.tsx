@@ -373,9 +373,9 @@ export const WebNode = memo(
           ) : (
             overview
           )}
-          {isLocalPage && !missingFileKind ? (
+          {missingFileKind ? null : (
             <WebAnnotationMarks canvasId={canvasId} nodeId={id} />
-          ) : null}
+          )}
         </div>
       </NodeWrapper>
     );

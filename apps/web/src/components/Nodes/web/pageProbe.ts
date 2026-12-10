@@ -9,6 +9,7 @@ import {
   WEB_PAGE_PROBE_QUERY,
   WEB_PAGE_PROBE_REQUEST,
   WEB_PAGE_PROBE_RESULT,
+  WEB_PAGE_PROBE_SCRIPT,
   WEB_PAGE_SCROLL_BY,
   WEB_PAGE_SCROLLED,
   type WebPageProbeBox,
@@ -20,7 +21,19 @@ import {
  * is asked through its frame's window and answers by message; only a message
  * from that very window counts as its answer.
  */
-const frames = new Map<string, HTMLIFrameElement>();
+const frames = new Map<
+  string,
+  {
+    frame: HTMLIFrameElement;
+    /**
+     * The frame is as tall as its document and the application scrolls it,
+     * so where it is scrolled to is the application's to say, not the page's.
+     */
+    hostScrolled: boolean;
+  }
+>();
+/** The nodes whose probe has spoken since their frame was attached. */
+const started = new Set<string>();
 const pending = new Map<
   string,
   { nodeId: string; settle: (result: WebPageProbeResult | null) => void }
@@ -30,7 +43,7 @@ const pending = new Map<
 const PROBE_TIMEOUT_MS = 3000;
 
 interface PageScrollState {
-  /** Where each probed live page is scrolled to; absent until it reports. */
+  /** Where each probed live page is scrolled to; absent while at its top. */
   byNode: Record<string, { x: number; y: number }>;
   set: (nodeId: string, scroll: { x: number; y: number } | null) => void;
 }
@@ -58,7 +71,7 @@ const text = (value: unknown, max: number): string =>
 
 function nodeOf(source: MessageEventSource | null): string | null {
   if (!source) return null;
-  for (const [nodeId, frame] of frames)
+  for (const [nodeId, { frame }] of frames)
     if (frame.contentWindow === source) return nodeId;
   return null;
 }
@@ -68,7 +81,12 @@ function onMessage(event: MessageEvent) {
   const data = event.data as Record<string, unknown> | null;
   if (!nodeId || !data || typeof data !== 'object') return;
   if (data.type === WEB_PAGE_SCROLLED) {
-    if (finite(data.scrollX) && finite(data.scrollY))
+    started.add(nodeId);
+    if (
+      !frames.get(nodeId)?.hostScrolled &&
+      finite(data.scrollX) &&
+      finite(data.scrollY)
+    )
       usePageScrollStore.getState().set(nodeId, {
         x: Math.max(0, data.scrollX),
         y: Math.max(0, data.scrollY),
@@ -123,16 +141,44 @@ export function carriesPageProbe(pageSrc: string | undefined): boolean {
   }
 }
 
+/**
+ * A `data:` page with the page probe added, or null when the address cannot
+ * be read as HTML. The Server never sees such a page, so the application adds
+ * the probe itself before it frames it.
+ */
+export function withPageProbe(dataUrl: string): string | null {
+  const comma = dataUrl.indexOf(',');
+  if (!dataUrl.startsWith('data:') || comma < 0) return null;
+  const header = dataUrl.slice(5, comma);
+  if (!/^text\/html\b/i.test(header)) return null;
+  try {
+    const body = dataUrl.slice(comma + 1);
+    const html = /;base64$/i.test(header)
+      ? new TextDecoder().decode(
+          Uint8Array.from(atob(body), (char) => char.charCodeAt(0)),
+        )
+      : decodeURIComponent(body);
+    return `data:text/html;charset=utf-8,${encodeURIComponent(
+      `${html}<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`,
+    )}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Make a Web node's live frame reachable; returns its release. */
 export function attachPageFrame(
   nodeId: string,
   frame: HTMLIFrameElement,
+  options: { hostScrolled?: boolean } = {},
 ): () => void {
   if (frames.size === 0) window.addEventListener('message', onMessage);
-  frames.set(nodeId, frame);
+  frames.set(nodeId, { frame, hostScrolled: options.hostScrolled === true });
+  started.delete(nodeId);
   return () => {
-    if (frames.get(nodeId) !== frame) return;
+    if (frames.get(nodeId)?.frame !== frame) return;
     frames.delete(nodeId);
+    started.delete(nodeId);
     usePageScrollStore.getState().set(nodeId, null);
     for (const [id, waiting] of pending) {
       if (waiting.nodeId !== nodeId) continue;
@@ -145,10 +191,7 @@ export function attachPageFrame(
 
 /** Whether the node shows a live page whose probe has started. */
 export function isPageProbeReady(nodeId: string): boolean {
-  return (
-    frames.has(nodeId) &&
-    usePageScrollStore.getState().byNode[nodeId] !== undefined
-  );
+  return frames.has(nodeId) && started.has(nodeId);
 }
 
 /**
@@ -159,7 +202,7 @@ export function probePage(
   nodeId: string,
   box?: WebPageProbeBox,
 ): Promise<WebPageProbeResult | null> {
-  const target = frames.get(nodeId)?.contentWindow;
+  const target = frames.get(nodeId)?.frame.contentWindow;
   if (!target || !isPageProbeReady(nodeId)) return Promise.resolve(null);
   const id = `${nodeId}:${crypto.randomUUID()}`;
   return new Promise((resolve) => {
@@ -183,7 +226,16 @@ export function probePage(
 export function scrollPageBy(nodeId: string, x: number, y: number): void {
   frames
     .get(nodeId)
-    ?.contentWindow?.postMessage({ type: WEB_PAGE_SCROLL_BY, x, y }, '*');
+    ?.frame.contentWindow?.postMessage({ type: WEB_PAGE_SCROLL_BY, x, y }, '*');
+}
+
+/** Say where the application has scrolled a frame it scrolls itself. */
+export function reportPageScroll(
+  nodeId: string,
+  scroll: { x: number; y: number },
+): void {
+  if (frames.get(nodeId)?.hostScrolled)
+    usePageScrollStore.getState().set(nodeId, scroll);
 }
 
 const UNSCROLLED = { x: 0, y: 0 };
@@ -199,6 +251,7 @@ export function usePageScroll(nodeId: string): { x: number; y: number } {
 /** Test seam: forget every frame and pending question. */
 export function resetPageProbes(): void {
   frames.clear();
+  started.clear();
   pending.clear();
   usePageScrollStore.setState({ byNode: {} });
   window.removeEventListener('message', onMessage);

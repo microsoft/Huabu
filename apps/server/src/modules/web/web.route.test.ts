@@ -146,7 +146,7 @@ describe('GET /api/web/page', () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({
-        src: '/api/interactive-views/c-view/node-view/renderer',
+        src: '/api/interactive-views/c-view/node-view/renderer?probe=1',
         kind: 'html',
         embeddable: true,
       });

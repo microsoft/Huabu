@@ -1,11 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WEB_PAGE_PROBE_REQUEST,
   WEB_PAGE_PROBE_RESULT,
+  WEB_PAGE_PROBE_SCRIPT,
   WEB_PAGE_SCROLLED,
 } from '@huabu/shared/web-page-probe';
 
@@ -14,7 +17,10 @@ import {
   carriesPageProbe,
   isPageProbeReady,
   probePage,
+  reportPageScroll,
   resetPageProbes,
+  usePageScroll,
+  withPageProbe,
 } from './pageProbe';
 
 /** What a page's window is to the application: somewhere to post to. */
@@ -187,5 +193,88 @@ describe('probePage', () => {
     release();
     await expect(result).resolves.toBeNull();
     expect(isPageProbeReady('node')).toBe(false);
+  });
+});
+
+/** Where the hook says a node's page is scrolled to, as it changes. */
+function renderHook(read: () => { x: number; y: number }) {
+  const result = { current: { x: 0, y: 0 } };
+  const root = createRoot(
+    document.body.appendChild(document.createElement('div')),
+  );
+  function Harness() {
+    result.current = read();
+    return null;
+  }
+  act(() => root.render(createElement(Harness)));
+  return { result };
+}
+
+describe('usePageScroll', () => {
+  it('follows what a page reports about its own scrolling', () => {
+    const page = frame();
+    attachPageFrame('node', page);
+    const { result } = renderHook(() => usePageScroll('node'));
+    expect(result.current).toEqual({ x: 0, y: 0 });
+    act(() =>
+      say(page.contentWindow, {
+        type: WEB_PAGE_SCROLLED,
+        scrollX: 4,
+        scrollY: 150,
+      }),
+    );
+    expect(result.current).toEqual({ x: 4, y: 150 });
+    // The application does not scroll this frame, so it has no say.
+    act(() => reportPageScroll('node', { x: 0, y: 900 }));
+    expect(result.current).toEqual({ x: 4, y: 150 });
+  });
+
+  it('follows the application for a frame the application scrolls', () => {
+    const page = frame();
+    const release = attachPageFrame('node', page, { hostScrolled: true });
+    const { result } = renderHook(() => usePageScroll('node'));
+    // The page's own report says it has started, and nothing about where
+    // the frame is: a frame as tall as its document never scrolls itself.
+    act(() =>
+      say(page.contentWindow, {
+        type: WEB_PAGE_SCROLLED,
+        scrollX: 0,
+        scrollY: 0,
+      }),
+    );
+    expect(isPageProbeReady('node')).toBe(true);
+    act(() => reportPageScroll('node', { x: 0, y: 260 }));
+    expect(result.current).toEqual({ x: 0, y: 260 });
+    act(() => release());
+    expect(result.current).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('withPageProbe', () => {
+  const probe = `<script data-huabu-page-probe>${WEB_PAGE_PROBE_SCRIPT}</script>`;
+  const read = (url: string | null) =>
+    url === null ? null : decodeURIComponent(url.slice(url.indexOf(',') + 1));
+
+  it('adds the probe to a percent-encoded page', () => {
+    const page = '<p>Caf\u00e9 100%</p>';
+    expect(
+      read(withPageProbe(`data:text/html,${encodeURIComponent(page)}`)),
+    ).toBe(`${page}${probe}`);
+  });
+
+  it('adds the probe to a base64 page, read as UTF-8', () => {
+    const page = '<p>\u9875\u9762</p>';
+    const bytes = new TextEncoder().encode(page);
+    const base64 = btoa(String.fromCharCode(...bytes));
+    expect(
+      read(withPageProbe(`data:text/html;charset=utf-8;base64,${base64}`)),
+    ).toBe(`${page}${probe}`);
+  });
+
+  it('leaves alone what is not an HTML page or cannot be read', () => {
+    expect(withPageProbe('data:image/png;base64,AAAA')).toBeNull();
+    expect(withPageProbe('data:text/html')).toBeNull();
+    expect(withPageProbe('data:text/html,%E0%A4%A')).toBeNull();
+    expect(withPageProbe('https://example.test/page.html')).toBeNull();
   });
 });
