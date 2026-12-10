@@ -5,6 +5,13 @@ import { createChildSpace } from '@/api/spaceHierarchy';
 import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import useCanvasStore, { drainPendingSaves } from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  drainSpacePendingSaves,
+  ensureSpaceLoaded,
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
@@ -15,13 +22,21 @@ export async function placeChildSpace(
   position?: CreateChildSpaceBody['position'],
 ): Promise<string | undefined> {
   const workspaceId = useWorkspaceStore.getState().workspaceId;
+  const isPrimaryTarget = useCanvasStore.getState().canvasId === canvasId;
+  const isStillCurrent = () =>
+    useWorkspaceStore.getState().workspaceId === workspaceId &&
+    (isPrimaryTarget
+      ? useCanvasStore.getState().canvasId === canvasId
+      : usePanelStore.getState().isStudio &&
+        getSpaceSnapshot(canvasId).canWrite);
   try {
     return await pageLifecycle.run('updating', async () => {
-      await drainPendingSaves();
-      if (
-        useWorkspaceStore.getState().workspaceId !== workspaceId ||
-        useCanvasStore.getState().canvasId !== canvasId
-      ) {
+      if (isPrimaryTarget) {
+        await drainPendingSaves();
+      } else {
+        await drainSpacePendingSaves(canvasId);
+      }
+      if (!isStillCurrent()) {
         throw new Error(i18n.t('spaceHierarchy.workspaceChanged'));
       }
       const result = await createChildSpace(canvasId, {
@@ -33,10 +48,12 @@ export async function placeChildSpace(
         .getState()
         .refreshSpaceTitles([canvasId, result.canvasId]);
       if (
-        useCanvasStore.getState().canvasId === canvasId &&
-        useWorkspaceStore.getState().workspaceId === workspaceId
-      )
-        return result.canvasId;
+        !isPrimaryTarget &&
+        useSpaceDocumentStore.getState().documents[canvasId]
+      ) {
+        await ensureSpaceLoaded(canvasId, { force: true });
+      }
+      if (isStillCurrent()) return result.canvasId;
     });
   } catch (error) {
     toast(

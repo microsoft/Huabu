@@ -19,12 +19,12 @@ export function requestCreateChildSpace(
     .getState()
     .nodes.filter((node) => node.selected)
     .map((node) => node.id),
-  options?: { autoPlace?: boolean },
+  options?: { autoPlace?: boolean; canvasId?: string },
 ): void {
-  const { canvasId } = useCanvasStore.getState();
+  const canvasId = options?.canvasId ?? useCanvasStore.getState().canvasId;
   const { workspaceId } = useWorkspaceStore.getState();
   const autoPlace = options?.autoPlace ?? false;
-  if (!position && !autoPlace && nodeIds.length === 0) {
+  if (!canvasId || (!position && !autoPlace && nodeIds.length === 0)) {
     return;
   }
   window.dispatchEvent(

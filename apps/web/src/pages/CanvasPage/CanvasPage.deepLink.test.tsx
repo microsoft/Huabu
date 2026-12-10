@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerAppNavigate } from '@/utils/appNavigation';
+
 import CanvasPage from './CanvasPage';
 import useCanvasStore from '../../store/canvasStore';
 import { usePanelStore } from '../../store/panelStore';
@@ -30,6 +32,16 @@ const mocks = vi.hoisted(() => ({
   disconnect: vi.fn(),
   dismissMoveSuccessToasts: vi.fn(),
   workspaceId: undefined as string | undefined,
+  isReady: true,
+  isSyncing: false,
+  spaceTitles: {} as Record<string, string | null>,
+  spaceTitlesStatus: 'ready' as 'idle' | 'loading' | 'ready' | 'error',
+  spaceTitlesError: null as string | null,
+  spaceSummaries: {} as Record<
+    string,
+    { parentSpaceId?: string; parentEntryNodeId?: string }
+  >,
+  workspaceListeners: new Set<() => void>(),
   refreshSpaceTitles: vi.fn(async () => undefined),
 }));
 
@@ -94,21 +106,49 @@ vi.mock('../../store/toolStore', () => ({
     selector: (state: { setPendingNodeType: () => void }) => unknown,
   ) => selector({ setPendingNodeType: mocks.setPendingNodeType }),
 }));
-vi.mock('../../store/workspaceStore', () => ({
-  useWorkspaceStore: Object.assign(
-    (
-      selector: (state: {
-        workspaceId: string | undefined;
-        refreshSpaceTitles: () => Promise<void>;
-      }) => unknown,
-    ) =>
-      selector({
-        workspaceId: mocks.workspaceId,
-        refreshSpaceTitles: mocks.refreshSpaceTitles,
-      }),
-    { subscribe: () => () => {} },
-  ),
-}));
+vi.mock('../../store/workspaceStore', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const getSnapshot = () => ({
+    workspaceId: mocks.workspaceId,
+    isReady: mocks.isReady,
+    isSyncing: mocks.isSyncing,
+    spaceTitles: mocks.spaceTitles,
+    spaceTitlesStatus: mocks.spaceTitlesStatus,
+    spaceTitlesError: mocks.spaceTitlesError,
+    spaceSummaries: mocks.spaceSummaries,
+    refreshSpaceTitles: mocks.refreshSpaceTitles,
+  });
+  return {
+    useWorkspaceStore: Object.assign(
+      <T,>(selector: (state: ReturnType<typeof getSnapshot>) => T): T =>
+        useSyncExternalStore(
+          (listener) => {
+            mocks.workspaceListeners.add(listener);
+            return () => mocks.workspaceListeners.delete(listener);
+          },
+          () => selector(getSnapshot()),
+        ),
+      {
+        getState: getSnapshot,
+        subscribe: (
+          listener: (
+            next: ReturnType<typeof getSnapshot>,
+            previous: ReturnType<typeof getSnapshot>,
+          ) => void,
+        ) => {
+          let previous = getSnapshot();
+          const wrapped = () => {
+            const next = getSnapshot();
+            listener(next, previous);
+            previous = next;
+          };
+          mocks.workspaceListeners.add(wrapped);
+          return () => mocks.workspaceListeners.delete(wrapped);
+        },
+      },
+    ),
+  };
+});
 
 const CANVAS_ID = 'canvas-1';
 let container: HTMLDivElement;
@@ -186,6 +226,12 @@ beforeEach(() => {
   mocks.requestChatOpen.mockClear();
   mocks.refreshSpaceTitles.mockClear();
   mocks.workspaceId = undefined;
+  mocks.isReady = true;
+  mocks.isSyncing = false;
+  mocks.spaceTitles = {};
+  mocks.spaceTitlesStatus = 'ready';
+  mocks.spaceTitlesError = null;
+  mocks.spaceSummaries = {};
   mocks.dismissMoveSuccessToasts.mockClear();
   usePanelStore.setState({
     isStudio: false,
@@ -553,5 +599,63 @@ describe('CanvasPage node deep-link navigation', () => {
     expect(
       useCanvasStore.getState().nodes.some((candidate) => candidate.selected),
     ).toBe(false);
+  });
+
+  it('defers cold spacePreview deep links and Studio focusNodeIds until spaceTitles finish loading', async () => {
+    mocks.workspaceId = 'ws-1';
+    mocks.spaceTitlesStatus = 'idle';
+    mocks.spaceTitles = {};
+    const appNav = vi.fn();
+    registerAppNavigate(appNav);
+
+    try {
+      await renderAt(
+        `/studio/${CANVAS_ID}?node=node-1`,
+        node('spacePreview', { targetCanvasId: 'child-space' }),
+        null,
+      );
+
+      // Deferred while spaceTitles are still idle/loading: no false missing toast.
+      expect(mocks.refreshSpaceTitles).toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).not.toHaveBeenCalled();
+
+      // Settle spaceTitles with target present -> deep link automatically activates.
+      await act(async () => {
+        mocks.spaceTitles = { 'child-space': 'Child Space' };
+        mocks.spaceTitlesStatus = 'ready';
+        mocks.workspaceListeners.forEach((listener) => listener());
+      });
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).toHaveBeenCalledOnce();
+
+      // Studio focusNodeIds location state also waits while spaceTitles are loading.
+      appNav.mockClear();
+      mocks.toast.mockClear();
+      mocks.spaceTitlesStatus = 'loading';
+      mocks.spaceTitles = {};
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await renderAt(
+        `/studio/${CANVAS_ID}`,
+        node('spacePreview', { targetCanvasId: 'child-space-2' }),
+        null,
+        { focusNodeIds: ['node-1'], workspaceId: 'ws-1' },
+      );
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).not.toHaveBeenCalled();
+
+      await act(async () => {
+        mocks.spaceTitles = { 'child-space-2': 'Child Space 2' };
+        mocks.spaceTitlesStatus = 'ready';
+        mocks.workspaceListeners.forEach((listener) => listener());
+      });
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).toHaveBeenCalledOnce();
+    } finally {
+      registerAppNavigate(null);
+    }
   });
 });

@@ -15,9 +15,15 @@ vi.mock('@/store/previewWorkspace/actions', () => ({
 }));
 vi.mock('@/i18n', () => ({ i18n: { t: (key: string) => key } }));
 
+import useCanvasStore from '@/store/canvasStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
-import { openNodePreview } from './activateNodeTarget';
+import {
+  activateNodeTarget,
+  openNodePreview,
+  shouldDeferNodeDeepLinkActivation,
+} from './activateNodeTarget';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -84,5 +90,77 @@ describe('openNodePreview', () => {
       openNodePreview({ id: 'f', type: 'frame', data: {} }, { notify: false }),
     ).toBe(false);
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('shortcut deep-link metadata readiness', () => {
+  it('defers shortcut deep-link activation until spaceTitles settle, then opens or reports missing', () => {
+    const refreshSpaceTitles = vi.fn().mockResolvedValue(undefined);
+    useCanvasStore.setState({
+      canvasId: 'source-space',
+      nodes: [
+        {
+          id: 'node-shortcut',
+          type: 'spacePreview',
+          position: { x: 0, y: 0 },
+          data: { targetCanvasId: 'target-space' },
+        },
+      ],
+    });
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      isReady: true,
+      isSyncing: false,
+      spaceTitles: {},
+      spaceTitlesStatus: 'idle',
+      spaceTitlesError: null,
+      refreshSpaceTitles,
+    });
+
+    // Cold deep link (`idle`): defers activation and kicks refresh without false missing warning.
+    expect(
+      shouldDeferNodeDeepLinkActivation('node-shortcut', { openPreview: true }),
+    ).toBe(true);
+    expect(refreshSpaceTitles).toHaveBeenCalledOnce();
+    expect(mocks.toast).not.toHaveBeenCalled();
+
+    // Direct open while `loading` reports loading info rather than missing warning.
+    useWorkspaceStore.setState({ spaceTitlesStatus: 'loading' });
+    expect(
+      shouldDeferNodeDeepLinkActivation('node-shortcut', { openPreview: true }),
+    ).toBe(true);
+    expect(
+      openNodePreview({
+        id: 'node-shortcut',
+        type: 'spacePreview',
+        data: { targetCanvasId: 'target-space' },
+      }),
+    ).toBe(false);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('loadingTarget'),
+      { tone: 'info' },
+    );
+
+    // Once titles settle with the target missing, deferral ends and missing warning fires.
+    mocks.toast.mockClear();
+    useWorkspaceStore.setState({ spaceTitlesStatus: 'ready', spaceTitles: {} });
+    expect(
+      shouldDeferNodeDeepLinkActivation('node-shortcut', { openPreview: true }),
+    ).toBe(false);
+    activateNodeTarget('node-shortcut', { openPreview: true });
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('missingTarget'),
+      { tone: 'warning' },
+    );
+
+    // When target exists in `spaceTitles`, deferral is false even before status finishes.
+    mocks.toast.mockClear();
+    useWorkspaceStore.setState({
+      spaceTitlesStatus: 'loading',
+      spaceTitles: { 'target-space': 'Child Space' },
+    });
+    expect(
+      shouldDeferNodeDeepLinkActivation('node-shortcut', { openPreview: true }),
+    ).toBe(false);
   });
 });

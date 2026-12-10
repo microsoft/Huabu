@@ -6,6 +6,7 @@ import { hasNodePreview } from '@/components/Nodes/previewableNodeTypes';
 import {
   getSpacePreviewTargetId,
   openSpaceShortcutTarget,
+  resolveSpaceShortcutTargetStatus,
 } from '@/components/Nodes/spacePreview/spaceShortcutActions';
 import { i18n } from '@/i18n';
 import useCanvasStore from '@/store/canvasStore';
@@ -33,6 +34,36 @@ export function isLocateOnlyNavigation(state: unknown): boolean {
     state !== null &&
     (state as Record<string, unknown>)[LOCATE_ONLY_STATE_KEY] === true
   );
+}
+
+export function shouldDeferNodeDeepLinkActivation(
+  nodeId: string,
+  { openPreview }: { openPreview: boolean },
+): boolean {
+  if (!openPreview) return false;
+  const canvas = useCanvasStore.getState();
+  const node =
+    canvas.nodes.find((candidate) => candidate.id === nodeId) ??
+    (nodeId.startsWith(DOUBLED_PREFIX)
+      ? canvas.nodes.find(
+          (candidate) => candidate.id === nodeId.slice('node-'.length),
+        )
+      : undefined);
+  if (!node || node.type !== 'spacePreview') return false;
+  const targetId = getSpacePreviewTargetId(node);
+  if (!targetId) return false;
+  const workspace = useWorkspaceStore.getState();
+  if (resolveSpaceShortcutTargetStatus(targetId, workspace) !== 'loading') {
+    return false;
+  }
+  if (
+    workspace.isReady &&
+    !workspace.isSyncing &&
+    workspace.spaceTitlesStatus === 'idle'
+  ) {
+    void workspace.refreshSpaceTitles();
+  }
+  return true;
 }
 
 /**
@@ -178,7 +209,7 @@ export function openNodeReference(
     const normalizedId = reference.nodeId.startsWith(DOUBLED_PREFIX)
       ? reference.nodeId.slice('node-'.length)
       : reference.nodeId;
-    const resolveAndOpen = () => {
+    const resolveAndOpen = async () => {
       const snap = getSpaceSnapshot(targetCanvasId);
       const targetNode =
         snap.nodes.find((candidate) => candidate.id === reference.nodeId) ??
@@ -186,6 +217,19 @@ export function openNodeReference(
       if (!targetNode) {
         toast(i18n.t('canvasPage.nodeTargetUnavailable'), { tone: 'warning' });
         return;
+      }
+      if (targetNode.type === 'spacePreview') {
+        const shortcutTargetId = getSpacePreviewTargetId(targetNode);
+        const workspace = useWorkspaceStore.getState();
+        if (
+          shortcutTargetId &&
+          workspace.isReady &&
+          !workspace.isSyncing &&
+          resolveSpaceShortcutTargetStatus(shortcutTargetId, workspace) ===
+            'loading'
+        ) {
+          await workspace.refreshSpaceTitles();
+        }
       }
       openNodePreview(
         {
@@ -198,7 +242,7 @@ export function openNodeReference(
     };
     const currentSnap = getSpaceSnapshot(targetCanvasId);
     if (!currentSnap.isLoading && currentSnap.nodes.length > 0) {
-      resolveAndOpen();
+      void resolveAndOpen();
     } else {
       void ensureSpaceLoaded(targetCanvasId).then(resolveAndOpen);
     }

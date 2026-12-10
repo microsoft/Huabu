@@ -518,13 +518,28 @@ export function PreviewWorkspace({
     }
     void ensureSpaceLoaded(targetCanvasId).then(createInSpace);
   };
-  const openNewChildSpace = useCallback(() => {
-    const canvas = useCanvasStore.getState();
-    if (!canvasId || !selectCanWriteCanvas(canvas)) {
-      return;
-    }
-    requestCreateChildSpace(undefined, [], { autoPlace: true });
-  }, [canvasId]);
+  const openNewChildSpace = useCallback(
+    (groupId: string) => {
+      const targetCanvasId = resolveCreationCanvasId(groupId);
+      if (!targetCanvasId) return;
+      const createInSpace = () => {
+        if (!getSpaceSnapshot(targetCanvasId).canWrite) return;
+        requestCreateChildSpace(undefined, [], {
+          autoPlace: true,
+          canvasId: targetCanvasId,
+        });
+      };
+      if (
+        useCanvasStore.getState().canvasId === targetCanvasId ||
+        !getSpaceSnapshot(targetCanvasId).isLoading
+      ) {
+        createInSpace();
+        return;
+      }
+      void ensureSpaceLoaded(targetCanvasId).then(createInSpace);
+    },
+    [resolveCreationCanvasId],
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorDragCleanupRef = useRef<(() => void) | null>(null);
@@ -803,8 +818,10 @@ export function PreviewWorkspace({
                     : undefined
                 }
                 onNewChildSpace={
-                  isStudio && canWrite && Boolean(canvasId)
-                    ? openNewChildSpace
+                  isStudio &&
+                  Boolean(resolveCreationCanvasId(group.id)) &&
+                  getSpaceSnapshot(resolveCreationCanvasId(group.id)).canWrite
+                    ? () => openNewChildSpace(group.id)
                     : undefined
                 }
                 onOpenTopics={onOpenTopics}

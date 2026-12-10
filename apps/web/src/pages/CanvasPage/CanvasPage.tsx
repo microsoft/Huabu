@@ -20,6 +20,7 @@ import {
   activateNodeTarget,
   isLocateOnlyNavigation,
   openNodePreview,
+  shouldDeferNodeDeepLinkActivation,
 } from '@/utils/activateNodeTarget';
 import { fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { readNodeDeepLinkIntent } from '@/utils/nodeDeepLink';
@@ -107,6 +108,9 @@ export default function CanvasPage() {
   const canvasNotFound = useStore((s) => s.canvasNotFound);
   const refreshSpaceTitles = useWorkspaceStore((s) => s.refreshSpaceTitles);
   const workspaceId = useWorkspaceStore((s) => s.workspaceId);
+  const spaceTitlesReadyKey = useWorkspaceStore(
+    (s) => `${s.isReady}:${s.isSyncing}:${s.spaceTitlesStatus}`,
+  );
   useLayoutEffect(() => dismissMoveSuccessToasts, [canvasId, workspaceId]);
   const nodeCount = useStore((s) => s.nodes.length);
   const isStudioRoute = isStudioPathname(location.pathname);
@@ -288,6 +292,13 @@ export default function CanvasPage() {
       if (canvas.canvasId !== canvasId) return;
       const nodesById = new Map(canvas.nodes.map((node) => [node.id, node]));
       const targets = ids.filter((id) => nodesById.has(id));
+      if (
+        targets.some((targetId) =>
+          shouldDeferNodeDeepLinkActivation(targetId, { openPreview: true }),
+        )
+      ) {
+        return;
+      }
       if (targets.length > 0) {
         useStore.setState({ pendingRevealNodeIds: targets });
         let anyPreviewOpened = false;
@@ -338,6 +349,7 @@ export default function CanvasPage() {
     navigate,
     previewCanvasId,
     rfInstance,
+    spaceTitlesReadyKey,
     storeCanvasId,
     t,
     workspaceId,
@@ -386,6 +398,13 @@ export default function CanvasPage() {
       return;
     }
     if (!rfInstance && !isPreviewFullscreen && !isStudioRoute) return;
+    if (
+      shouldDeferNodeDeepLinkActivation(intent.nodeId, {
+        openPreview: !locateOnly,
+      })
+    ) {
+      return;
+    }
 
     consumedDeepLinkActivationRef.current = activation;
     activateNodeTarget(intent.nodeId, { openPreview: !locateOnly });
@@ -399,6 +418,7 @@ export default function CanvasPage() {
     location.state,
     previewCanvasId,
     rfInstance,
+    spaceTitlesReadyKey,
     storeCanvasId,
     t,
   ]);
