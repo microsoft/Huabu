@@ -152,10 +152,11 @@ test('Annotate points at Note blocks and an image region, staging both without s
   ).toHaveCount(0);
   await expect(note.locator('[data-annotation-mark]')).toHaveCount(0);
 
-  // A rectangle inside one paragraph quotes that paragraph.
+  // A rectangle begun in the margin and drawn into one paragraph quotes that
+  // paragraph. (Begun on its text it would pick a passage of it instead.)
   const second = await note.locator('.ProseMirror p').nth(1).boundingBox();
   if (!second) throw new Error('Missing paragraph box');
-  await page.mouse.move(second.x + 6, second.y + 2);
+  await page.mouse.move(second.x - 8, second.y + 2);
   await page.mouse.down();
   await page.mouse.move(second.x + 60, second.y + second.height - 2, {
     steps: 4,

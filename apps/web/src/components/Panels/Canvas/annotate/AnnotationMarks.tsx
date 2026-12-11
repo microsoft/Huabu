@@ -10,10 +10,11 @@ import {
 } from '@huabu/shared';
 
 import { cn } from '@/components/Common/cn';
+import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
 import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
-import { noteBlockElements, noteBlockText } from './annotationCapture';
-import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
+import { noteBlockElements } from './annotationCapture';
+import { containedImageBox } from './annotationGeometry';
 import {
   useAnnotationHighlight,
   useAnnotationMarks,
@@ -158,9 +159,14 @@ interface NoteMarkBox {
   mark: AnnotationMark;
   top: number;
   height: number;
-  /** Set on a mark over a picture; a text mark spans the document's width. */
+  /**
+   * Set on a mark over a picture or over part of a block's text; a mark of
+   * whole blocks spans the document's width.
+   */
   left?: number;
   width?: number;
+  /** One line of a passage that is part of its blocks. */
+  line?: true;
 }
 
 /**
@@ -199,7 +205,7 @@ export function NoteAnnotationMarks({
       const hostRect = host.getBoundingClientRect();
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
-      const texts = blocks.map(noteBlockText);
+      const editor = nodeElement && milkdownInstanceIn(nodeElement);
       const pictures = [
         ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
       ];
@@ -235,10 +241,6 @@ export function NoteAnnotationMarks({
           height: (region.height * height) / zoom,
         };
       };
-      const withoutPictures = (markdown: string) =>
-        splitMarkdownArtifactImages(markdown)
-          .map((segment) => ('image' in segment ? '' : segment.text))
-          .join('');
       setBoxes(
         marks.flatMap((mark) => {
           if (mark.src !== undefined) {
@@ -256,16 +258,30 @@ export function NoteAnnotationMarks({
             const box = pictureBox(src);
             return box ? [{ id: `${mark.key}:${index}`, mark, ...box }] : [];
           });
-          const quote =
-            pictureRefs.length > 0 ? withoutPictures(mark.quote) : mark.quote;
-          if (pictureRefs.length > 0 && !quote.trim()) return found;
-          const run = findQuotedBlocks(texts, quote, {
-            before: withoutPictures(mark.contextBefore),
-            after: withoutPictures(mark.contextAfter),
+          // The Note's own editor finds the quotation's text, in the
+          // document it was quoted from.
+          const place = editor?.getQuotationPlace(mark.quote, {
+            before: mark.contextBefore,
+            after: mark.contextAfter,
           });
-          if (!run) return found;
-          const top = blocks[run.start].getBoundingClientRect().top;
-          const bottom = blocks[run.end].getBoundingClientRect().bottom;
+          if (!place) return found;
+          // A passage that is part of its blocks is marked line by line,
+          // so the mark shows what was picked and not the paragraph.
+          if (!place.whole)
+            return [
+              ...found,
+              ...place.rects.map((rect, index) => ({
+                id: `${mark.key}:line:${index}`,
+                mark,
+                line: true as const,
+                left: (rect.left - hostRect.left) / zoom,
+                top: (rect.top - hostRect.top) / zoom,
+                width: rect.width / zoom,
+                height: rect.height / zoom,
+              })),
+            ];
+          const top = Math.min(...place.rects.map((rect) => rect.top));
+          const bottom = Math.max(...place.rects.map((rect) => rect.bottom));
           return [
             ...found,
             {
@@ -316,8 +332,22 @@ export function NoteAnnotationMarks({
       data-canvas-grounding-exclude=""
       className="pointer-events-none absolute inset-0"
     >
-      {boxes.map(({ id, mark, top, height, left, width }) =>
-        left === undefined ? (
+      {boxes.map(({ id, mark, top, height, left, width, line }) =>
+        line ? (
+          <div
+            key={id}
+            data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}
+            data-annotation-line=""
+            data-annotation-highlighted={mark.key === highlighted || undefined}
+            // A few words are a small target for the eye, so their mark is
+            // stronger than the tint a whole block gets.
+            className={cn(
+              'absolute transition-colors',
+              mark.key === highlighted ? 'bg-info/40' : 'bg-info/20',
+            )}
+            style={{ top, height, left, width }}
+          />
+        ) : left === undefined ? (
           <div
             key={id}
             data-annotation-mark={mark.key === 'pending' ? 'pending' : 'staged'}

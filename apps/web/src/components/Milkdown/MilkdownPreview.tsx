@@ -38,6 +38,10 @@ import {
   type MilkdownInstance,
   type MilkdownTextSelection,
 } from './createMilkdown';
+import {
+  MILKDOWN_READY_ATTRIBUTE,
+  registerMilkdownInstance,
+} from './instanceRegistry';
 import { markdownEquals, normalizeMarkdown } from './markdownUtils';
 import {
   TouchBlockDragHandle,
@@ -182,6 +186,7 @@ export function MilkdownPreview(
 
   useEffect(() => {
     let cancelled = false;
+    let unregister = () => {};
     const container = containerRef.current;
     if (!container) return;
 
@@ -231,7 +236,8 @@ export function MilkdownPreview(
       instance.setReadonly(!editableRef.current);
       instanceRef.current = instance;
       setTouchInstance(instance);
-      mountRoot.setAttribute('data-search-source-ready', '');
+      mountRoot.setAttribute(MILKDOWN_READY_ATTRIBUTE, '');
+      unregister = registerMilkdownInstance(mountRoot, instance);
 
       const pending = pendingMarkdownRef.current;
       pendingMarkdownRef.current = null;
@@ -255,7 +261,8 @@ export function MilkdownPreview(
       const instance = instanceRef.current;
       instanceRef.current = null;
       setTouchInstance(null);
-      mountRoot.removeAttribute('data-search-source-ready');
+      unregister();
+      mountRoot.removeAttribute(MILKDOWN_READY_ATTRIBUTE);
       if (instance) void instance.destroy();
     };
     // Re-mount when drag mode toggles (rare, expected).
