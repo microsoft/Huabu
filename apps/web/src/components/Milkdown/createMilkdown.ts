@@ -437,6 +437,20 @@ function spanOfElements(
 }
 
 /**
+ * What a piece of the document that is not text reads as, wherever the
+ * document is read as text for a quotation: a hard break is a line break, a
+ * picture its reference between the image marks, and whatever else is drawn
+ * but is not text (a formula) nothing. One definition, so taking a quotation
+ * ({@link quotePassage}) and finding it again ({@link quotationPlace}) read
+ * the same text.
+ */
+function leafText(node: ProseNode): string {
+  if (node.type.name === 'hardbreak') return '\n';
+  const image = imageReference(node);
+  return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
+}
+
+/**
  * A passage of the document as a comment quotes it: its text with pictures
  * kept as references and blocks kept apart, its Markdown, and up to 40
  * characters on either side. Null for a passage with nothing to quote. One
@@ -448,11 +462,6 @@ function quotePassage(
   to: number,
 ): MilkdownTextSelection | null {
   const { doc } = ctx.get(editorViewCtx).state;
-  const leafText = (node: ProseNode) => {
-    if (node.type.name === 'hardbreak') return '\n';
-    const image = imageReference(node);
-    return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
-  };
   const text = quotationText(doc.textBetween(from, to, '\n\n', leafText));
   if (!text.trim()) return null;
   const slice = doc.slice(from, to, true);
@@ -502,16 +511,16 @@ function quotationPlace(
     let text = '';
     const places: number[] = [];
     node.forEach((child, offset) => {
+      // Text is at its own positions; what a leaf reads as is all at the
+      // leaf's, less a picture's reference, which is not text to look for.
       const raw = child.isText
         ? (child.text ?? '')
-        : child.type.name === 'hardbreak'
-          ? ' '
-          : '';
+        : quotationDisplayText(quotationText(leafText(child)));
       for (let index = 0; index < raw.length; index += 1) {
         const space = /\s/.test(raw[index]);
         if (space && (text === '' || text.endsWith(' '))) continue;
         text += space ? ' ' : raw[index];
-        places.push(at + 1 + offset + index);
+        places.push(at + 1 + offset + (child.isText ? index : 0));
       }
     });
     blocks.push({ at, text: text.trimEnd(), places });
