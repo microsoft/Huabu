@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getElectronBridge } from '@/hooks/useElectron';
 import { useDeploymentReadinessStore } from '@/store/deploymentReadinessStore';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { useIdentityStore } from '@/store/identityStore';
+import { isWindows } from '@/utils/platform';
 
 const {
+  listEnrollments,
   createConnectionCommand,
   getRuntimeConfig,
   updateRuntimeConfig,
@@ -17,6 +20,8 @@ const {
   resetCredentials,
   getReadiness,
 } = vi.hoisted(() => ({
+  // Without device enrollment, as on a Server that leaves it off.
+  listEnrollments: vi.fn(async (): Promise<unknown[] | null> => null),
   resetCredentials: vi.fn(),
   getReadiness: vi.fn(),
   createConnectionCommand: vi.fn(),
@@ -29,6 +34,8 @@ vi.mock('react-i18next', () => {
   return { useTranslation: () => ({ t }) };
 });
 vi.mock('@/api/acp', () => ({
+  listDeviceEnrollments: listEnrollments,
+  revokeDeviceEnrollment: vi.fn(),
   createAgentletConnectionCommand: createConnectionCommand,
   getExternalAgentRuntimeConfig: getRuntimeConfig,
   updateExternalAgentRuntimeConfig: updateRuntimeConfig,
@@ -68,6 +75,13 @@ const loopbackReadiness: DeploymentReadinessResponse = {
 };
 beforeEach(() => {
   vi.mocked(getElectronBridge).mockReturnValue(null);
+  listEnrollments.mockReset().mockResolvedValue(null);
+  useDeviceEnrollmentStore.setState({
+    available: undefined,
+    devices: new Map(),
+    loading: false,
+    error: null,
+  });
   useDeploymentReadinessStore.setState({
     readiness: null,
     loading: false,
@@ -692,6 +706,310 @@ describe('ExternalAgentRuntimeSettings', () => {
       'settings.externalAgentIdleTimeoutSaved',
       { tone: 'success' },
     );
+  });
+
+  async function chooseTarget(label: string) {
+    const selector = container.querySelector<HTMLButtonElement>(
+      '[aria-label="settings.enrollmentTarget"]',
+    );
+    if (!selector) throw new Error('Target selector not found');
+    await act(async () => selector.click());
+    const choice = [...document.body.querySelectorAll('button')].find(
+      (item) => item.textContent === label,
+    );
+    if (!choice) throw new Error(`Target ${label} not found`);
+    await act(async () => choice.click());
+  }
+  const maybeButton = (key: string) =>
+    [...container.querySelectorAll('button')].find(
+      (item) => item.textContent === key,
+    );
+
+  it('offers no command until the owner says where the device runs', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    expect(
+      maybeButton('settings.agentletEnrollmentCommandCopy'),
+    ).toBeUndefined();
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+    expect(
+      container.querySelector('[aria-label="settings.agentletTargetShell"]'),
+    ).toBeNull();
+  });
+
+  it('re-enrolls the selected device with a one-time code on Linux with a keyring', async () => {
+    listEnrollments.mockResolvedValue([
+      {
+        enrollmentId: '11111111-1111-4111-8111-111111111111',
+        agentletId: 'custom-device',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        revokedAt: null,
+        active: true,
+      },
+    ]);
+    createConnectionCommand.mockResolvedValueOnce({
+      content: 'secret-bearing enrollment command',
+      source: 'managed',
+      warnings: [],
+      expiresAt: '2026-12-08T10:10:00.000Z',
+    });
+    const device = { agentletId: 'custom-device', displayName: 'Workstation' };
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDescription',
+    );
+    await chooseTarget('settings.enrollmentTargetLinux');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetLinuxHelp',
+    );
+    expect(container.textContent).toContain(
+      'settings.agentletEnrollmentSecurityInfo',
+    );
+    await act(async () =>
+      button('settings.agentletEnrollmentCommandCopy').click(),
+    );
+    // Secret Service exists only on Linux: always a POSIX command.
+    expect(createConnectionCommand).toHaveBeenCalledWith(
+      'posix',
+      'command',
+      device.agentletId,
+      'enrollment',
+    );
+    expect(toast).toHaveBeenCalledWith(
+      'settings.agentletEnrollmentCommandCopied',
+      { tone: 'success' },
+    );
+    expect(container.textContent).toContain(
+      'settings.agentletEnrollmentCodeExpires',
+    );
+    expect(container.textContent).not.toContain('secret-bearing');
+    // The expiry belongs to that choice; another choice clears it.
+    await chooseTarget('settings.enrollmentTargetDesktop');
+    expect(container.textContent).not.toContain(
+      'settings.agentletEnrollmentCodeExpires',
+    );
+    // Desktop needs no terminal: the intro drops the restart-command advice.
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDesktopDescription',
+    );
+    // Desktop reconnects only a matching default ID of this OS user profile.
+    expect(container.textContent).toContain(
+      'settings.enrollmentDesktopSameIdHint',
+    );
+    expect(container.textContent).not.toContain(
+      'settings.reenrollDeviceDescription',
+    );
+    await chooseTarget('settings.enrollmentTargetLinux');
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceDescription',
+    );
+    // Reconnecting keeps the ID: the hint says to reuse the same CLI identity.
+    expect(container.textContent).toContain('settings.enrollmentSameIdHint');
+    // An enrolled ID cannot reconnect with a reusable file: none is offered,
+    // while the personal credential reset stays available.
+    useIdentityStore.setState({
+      identity: { provider: 'bubble' } as never,
+    } as never);
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    expect(maybeButton('settings.agentletEnvFileCopy')).toBeUndefined();
+    expect(container.textContent).not.toContain('--env-file');
+    expect(container.textContent).toContain(
+      'settings.resetDeviceCredentialsDescription',
+    );
+  });
+
+  it('says a reconnect keeps the OS profile default ID or the same explicit ID', async () => {
+    const hints = (resource: {
+      settings: {
+        enrollmentSameIdHint: string;
+        enrollmentDesktopSameIdHint: string;
+      };
+    }) => [
+      resource.settings.enrollmentSameIdHint,
+      resource.settings.enrollmentDesktopSameIdHint,
+    ];
+    const [cli, desktop] = hints(
+      (await import('../../../i18n/resources/en/common.json')).default,
+    );
+    // The default ID belongs to the OS user profile, not to a checkout.
+    expect(cli).toContain('operating-system user profile');
+    expect(cli).toContain('from any checkout');
+    expect(cli).toContain('--agentlet-id');
+    // Desktop reconnects a matching default ID, even one the CLI enrolled,
+    // and never a custom one.
+    expect(desktop).toContain('user profile');
+    expect(desktop).toContain('from the command line without --agentlet-id');
+    expect(desktop).toContain(
+      'cannot reconnect a device started with a custom',
+    );
+    const [cliZh, desktopZh] = hints(
+      (await import('../../../i18n/resources/zh-CN/common.json')).default,
+    );
+    expect(cliZh).toContain('操作系统用户配置文件');
+    expect(cliZh).toContain('任意源码目录');
+    expect(desktopZh).toContain('未使用 --agentlet-id 从命令行连接');
+    expect(desktopZh).toContain('无法重新连接使用自定义 --agentlet-id');
+  });
+
+  it('gates expanded reusable reconnect options during lookup, failure and retry', async () => {
+    const device = { agentletId: 'lab', displayName: 'Lab' };
+    let rejectInitial!: (error: Error) => void;
+    const initial = new Promise<unknown[] | null>((_, reject) => {
+      rejectInitial = reject;
+    });
+    listEnrollments.mockReturnValueOnce(initial);
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    const copyFile = () => maybeButton('settings.agentletEnvFileCopy');
+    expect(copyFile()).toBeUndefined();
+    await act(async () => rejectInitial(new Error('Lookup failed')));
+    expect(copyFile()).toBeUndefined();
+    listEnrollments.mockResolvedValueOnce(null);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(copyFile()).toBeDefined(); // v1-only Server
+    let rejectRefresh!: (error: Error) => void;
+    const refresh = new Promise<unknown[]>((_, reject) => {
+      rejectRefresh = reject;
+    });
+    listEnrollments.mockReturnValueOnce(refresh);
+    await act(async () => {
+      void useDeviceEnrollmentStore.getState().load();
+    });
+    expect(copyFile()).toBeUndefined();
+    await act(async () => rejectRefresh(new Error('Refresh failed')));
+    expect(copyFile()).toBeUndefined();
+    listEnrollments.mockResolvedValueOnce([]);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(copyFile()).toBeDefined(); // This ID has no history.
+    listEnrollments.mockResolvedValueOnce([
+      {
+        agentletId: 'lab',
+        enrollmentId: 'old',
+        active: false,
+        revokedAt: '2026-12-08T10:05:00.000Z',
+      },
+    ]);
+    await act(async () => useDeviceEnrollmentStore.getState().load());
+    expect(copyFile()).toBeUndefined(); // Even revoked history fences reusable reconnects.
+    expect(createConnectionCommand).not.toHaveBeenCalled();
+  });
+
+  it('offers the reusable file for a new device in enrollment mode', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    await act(async () => button('settings.agentletEnvFileCopy').click());
+    expect(createConnectionCommand).toHaveBeenLastCalledWith(
+      isWindows() ? 'powershell' : 'posix',
+      'env-file',
+      undefined,
+    );
+  });
+
+  it('sends Desktop users to the app instead of a command', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    await chooseTarget('settings.enrollmentTargetDesktop');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetDesktopHelp',
+    );
+    // No checkout, terminal step or reusable file for an installed app.
+    const hiddenSteps = [...container.querySelectorAll('ol > li')].filter(
+      (item) => (item as HTMLElement).hidden,
+    );
+    expect(hiddenSteps.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('settings.agentletPrepareDevice'),
+      expect.stringContaining('settings.agentletCheckConnection'),
+    ]);
+    await act(async () =>
+      button('settings.agentletOtherConnectionOptions').click(),
+    );
+    expect(maybeButton('settings.agentletEnvFileCopy')).toBeUndefined();
+    expect(
+      maybeButton('settings.agentletEnrollmentCommandCopy'),
+    ).toBeUndefined();
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+  });
+
+  it('offers a reusable command for a new device on another platform', async () => {
+    listEnrollments.mockResolvedValue([]);
+    await act(async () => root.render(<AgentConnectionSettings />));
+    await chooseTarget('settings.enrollmentTargetOther');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetOtherLegacy',
+    );
+    // The reusable command runs in a checkout and terminal: no step hidden.
+    expect(
+      [...container.querySelectorAll('ol > li')].some(
+        (item) => (item as HTMLElement).hidden,
+      ),
+    ).toBe(false);
+    await act(async () => button('settings.agentletCommandCopy').click());
+    expect(createConnectionCommand).toHaveBeenCalledWith(
+      isWindows() ? 'powershell' : 'posix',
+      'command',
+      undefined,
+    );
+  });
+
+  it('explains that an enrolled device cannot reconnect with a reusable command', async () => {
+    listEnrollments.mockResolvedValue([
+      {
+        enrollmentId: '11111111-1111-4111-8111-111111111111',
+        agentletId: 'custom-device',
+        createdAt: '2026-12-08T10:00:00.000Z',
+        revokedAt: '2026-12-08T10:05:00.000Z',
+        active: false,
+      },
+    ]);
+    const device = { agentletId: 'custom-device', displayName: 'Workstation' };
+    await act(async () =>
+      root.render(<AgentConnectionSettings device={device} />),
+    );
+    await chooseTarget('settings.enrollmentTargetOther');
+    expect(container.textContent).toContain(
+      'settings.enrollmentTargetOtherEnrolled',
+    );
+    expect(maybeButton('settings.agentletCommandCopy')).toBeUndefined();
+    expect(createConnectionCommand).not.toHaveBeenCalled();
+    // With no command to run, the checkout and terminal steps do not apply.
+    const hiddenSteps = [...container.querySelectorAll('ol > li')].filter(
+      (item) => (item as HTMLElement).hidden,
+    );
+    expect(hiddenSteps.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('settings.agentletPrepareDevice'),
+      expect.stringContaining('settings.agentletCheckConnection'),
+    ]);
+    // Nor does the intro advise restarting or copying a command.
+    expect(container.textContent).toContain(
+      'settings.reenrollDeviceNoCommandDescription',
+    );
+    expect(container.textContent).not.toContain(
+      'settings.reenrollDeviceDescription',
+    );
+  });
+
+  it('does not guess the command kind before the Server answers', async () => {
+    listEnrollments.mockRejectedValueOnce(new Error('Server unavailable'));
+    await act(async () => root.render(<AgentConnectionSettings />));
+    expect(button('settings.agentletCommandCopy').disabled).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Server unavailable',
+    );
+    listEnrollments.mockResolvedValueOnce(null);
+    await act(async () => button('settings.agentletEnrollmentRetry').click());
+    expect(button('settings.agentletCommandCopy').disabled).toBe(false);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('targets the selected device for both ways to reconnect', async () => {

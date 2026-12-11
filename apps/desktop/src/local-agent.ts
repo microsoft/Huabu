@@ -16,9 +16,30 @@ export interface LocalAgentState {
   error: string | null;
 }
 
-export interface LocalAgentCredential {
-  token: string;
-  maxAgents: number;
+/**
+ * How the local Agent worker authenticates.
+ * - `token`: the reusable credential from the Server, kept in `safeStorage`.
+ * - `device`: this device's key-bound enrollment, whose record the worker
+ *   keeps in its own `safeStorage` slot. `enrollmentCode` is present only
+ *   right after the Server issued it and is never saved.
+ */
+export type LocalAgentCredential =
+  | { kind?: 'token'; token: string; maxAgents: number }
+  | { kind: 'device'; maxAgents: number; enrollmentCode?: string };
+
+/**
+ * What survives a restart: how to reconnect, or `forget` while an explicit
+ * Disconnect has not yet removed the device's enrollment record.
+ */
+export type SavedLocalAgent = LocalAgentCredential | { kind: 'forget' };
+
+/** The part of a credential that may be saved for automatic reconnection. */
+export function savedLocalAgentCredential(
+  credential: LocalAgentCredential,
+): LocalAgentCredential {
+  return credential.kind === 'device'
+    ? { kind: 'device', maxAgents: credential.maxAgents }
+    : credential;
 }
 
 export interface LocalAgentChild {
@@ -34,9 +55,26 @@ interface LocalAgentOptions {
     displayName: string;
     version: string;
   }>;
-  readCredential(): LocalAgentCredential | null;
-  saveCredential(credential: LocalAgentCredential | null): void;
-  requestCredential(): Promise<LocalAgentCredential>;
+  readCredential(): SavedLocalAgent | null;
+  /** Save or clear what restarts the worker when Huabu starts. Clearing it
+   * stops automatic reconnection; it never removes the device's enrollment
+   * record, which still holds an interrupted renewal's key and operation.
+   * `forget` also stops reconnection and marks an unfinished Disconnect; it
+   * holds no secret and must be saved even while encryption is unavailable. */
+  saveCredential(credential: SavedLocalAgent | null): void;
+  /**
+   * Credential for the next start. Unless `reenroll` is set, a device whose
+   * enrollment record survives starts from it, so an interrupted renewal can
+   * still be recovered; `reenroll` asks the Server for a new code.
+   */
+  requestCredential(options: {
+    reenroll: boolean;
+  }): Promise<LocalAgentCredential>;
+  /** Remove this device's enrollment record, what belongs to it and the
+   * saved `forget` marker in one write, needing no encryption. Called only
+   * after the worker is verified stopped, and must stop answering its record
+   * requests first. */
+  forgetDevice(): void;
   start(credential: LocalAgentCredential): Promise<LocalAgentChild>;
   forceTerminate(child: LocalAgentChild): void;
   onState(state: LocalAgentState): void;
@@ -56,6 +94,10 @@ export class LocalAgentManager {
   private stopPromise: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private connectionRejected = false;
+  /** The Server refused the saved enrollment; the next connection enrolls. */
+  private reenroll = false;
+  /** An explicit Disconnect has not yet removed the enrollment record. */
+  private forgetPending = false;
 
   constructor(private readonly options: LocalAgentOptions) {}
 
@@ -73,7 +115,17 @@ export class LocalAgentManager {
     try {
       this.publish({ device: await this.options.readDevice() });
       if (this.quitting) return;
-      this.credential = this.options.readCredential();
+      const saved = this.options.readCredential();
+      if (saved?.kind === 'forget') {
+        // Finish the Disconnect that stopped before removing the record;
+        // no worker starts.
+        this.forgetPending = true;
+        this.publish({ enabled: true });
+        this.finishForget();
+        this.publish({ enabled: false, status: 'disabled', error: null });
+        return;
+      }
+      this.credential = saved;
       if (!this.credential) return;
       this.publish({ enabled: true });
       await this.run();
@@ -96,13 +148,20 @@ export class LocalAgentManager {
         this.credential = null;
         this.publish({ enabled: false });
         try {
-          this.options.saveCredential(null);
+          // Durable intent first: a failure after this point is finished on
+          // the next Disconnect, Connect or launch, never undone.
+          this.options.saveCredential({ kind: 'forget' });
+          this.forgetPending = true;
         } catch (error) {
           this.publish({ enabled: true });
           throw error;
         } finally {
           await this.stop();
         }
+        // Only once the worker is verified gone, so no late write can put
+        // the record back.
+        this.finishForget();
+        this.reenroll = false;
         this.publish({
           status: 'disabled',
           error: null,
@@ -111,15 +170,22 @@ export class LocalAgentManager {
       } else {
         if (this.cleanupError) throw this.cleanupError;
         await this.stop();
+        // A Disconnect that did not finish is completed before connecting,
+        // so its record is never silently reused.
+        if (this.forgetPending) this.finishForget();
         this.publish({
           status: 'connecting',
           error: null,
           agentletId: undefined,
         });
         this.connectionRejected = false;
-        const credential = await this.options.requestCredential();
+        const credential = await this.options.requestCredential({
+          reenroll: this.reenroll,
+        });
         if (this.quitting) return this.getState();
-        this.options.saveCredential(credential);
+        if (credential.kind !== 'device' || credential.enrollmentCode)
+          this.reenroll = false;
+        this.options.saveCredential(savedLocalAgentCredential(credential));
         this.credential = credential;
         this.publish({ enabled: true });
         await this.run();
@@ -130,6 +196,19 @@ export class LocalAgentManager {
       this.busy = false;
     }
     return this.getState();
+  }
+
+  /** Remove the record; on failure stay retryable with Disconnect shown. */
+  private finishForget(): void {
+    try {
+      this.options.forgetDevice();
+    } catch (error) {
+      this.publish({ enabled: true });
+      throw new Error(
+        `This device's saved connection could not be removed (${error instanceof Error ? error.message : String(error)}). Disconnect again to finish; no worker was started.`,
+      );
+    }
+    this.forgetPending = false;
   }
 
   private fail(error: unknown): void {
@@ -155,6 +234,10 @@ export class LocalAgentManager {
       return;
     this.publish({ status: 'connecting', error: null });
     const child = await this.options.start(this.credential);
+    // A one-time code is consumed by this start; a later start uses the
+    // device's saved enrollment.
+    if (this.credential.kind === 'device')
+      this.credential = savedLocalAgentCredential(this.credential);
     this.child = child;
     let cleanupConfirmed = false;
     child.on('message', (message) => {
@@ -198,10 +281,20 @@ export class LocalAgentManager {
         this.publish({ status: 'reconnecting', error: null });
       } else if (event === 'agentlet:authorization-required') {
         this.connectionRejected = true;
+        this.reenroll = true;
         this.publish({
           status: 'authorization-required',
           error:
             'Device authorization was rejected. Reconnect to authorize this device again.',
+        });
+      } else if (event === 'agentlet:credential-store-unavailable') {
+        this.connectionRejected = true;
+        this.publish({
+          status: 'error',
+          error:
+            'message' in message && typeof message.message === 'string'
+              ? message.message
+              : 'The device credential store is unavailable.',
         });
       } else if (event === 'agentlet:rejected') {
         this.connectionRejected = true;
@@ -236,7 +329,9 @@ export class LocalAgentManager {
     let removalFailed = false;
     this.credential = null;
     try {
-      this.options.saveCredential(null);
+      this.options.saveCredential(
+        this.forgetPending ? { kind: 'forget' } : null,
+      );
     } catch (error) {
       removalFailed = true;
       message += ` Saved authorization could not be removed: ${error instanceof Error ? error.message : String(error)}. Disconnect again before restarting Huabu.`;

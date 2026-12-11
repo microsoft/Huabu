@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { deviceProofInput } from '@agentlet/protocol';
 import { z } from 'zod';
+
+import type { DeviceProofFields } from '@agentlet/protocol';
 
 // Unpadded, canonical base64url: a 32-byte value has two unused final bits.
 const bytes32 = z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/);
@@ -83,33 +86,9 @@ export const tunnelHelloAuthSchema = z.strictObject({
  * `normalizePublicOrigin` returns it: lowercase scheme and host, default port
  * omitted and no trailing slash, for example `https://huabu.example`.
  * All digests are unpadded base64url SHA-256 of the UTF-8 wire string.
- * The public key identifier is its RFC 7638 SHA-256 JWK thumbprint. */
-export function enrollmentProofInput(
-  ...fields:
-    | [
-        purpose: 'enroll',
-        origin: string,
-        codeHash: string,
-        agentletId: string,
-        jkt: string,
-      ]
-    | [
-        purpose: 'refresh',
-        origin: string,
-        nonce: string,
-        tokenHash: string,
-        agentletId: string,
-        operationId: string,
-      ]
-    | [
-        purpose: 'hello',
-        origin: string,
-        nonce: string,
-        tokenHash: string,
-        role: 'agentlet' | 'session',
-        agentletId: string,
-        sessionIdOrEmpty: string,
-      ]
-): string {
-  return JSON.stringify(['huabu-agentlet-v2', ...fields]);
-}
+ * The public key identifier is its RFC 7638 SHA-256 JWK thumbprint.
+ *
+ * The Agentlet device runtime signs these bytes, so its protocol package owns
+ * the single implementation; the server verifies with the same function. */
+export const enrollmentProofInput: (...fields: DeviceProofFields) => string =
+  deviceProofInput;

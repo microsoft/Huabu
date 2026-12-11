@@ -42,3 +42,7 @@ export const ErrorCodes = {
 
 /** Daemon-owned coordinates and credentials; never session/bootstrap overrides. */
 export const DAEMON_ENV_KEYS = ['AGENTLET_SERVER', 'AGENTLET_TOKEN'] as const;
+
+/** One-time enrollment code the daemon reads once at startup and removes from
+ * its own environment; never forwarded to spawned agents. */
+export const ENROLLMENT_CODE_ENV = 'AGENTLET_ENROLLMENT_CODE';

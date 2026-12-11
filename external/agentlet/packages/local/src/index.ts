@@ -4,6 +4,7 @@ import { createWriteStream } from 'node:fs';
 import { parseCli } from './cli.js';
 import { Agentlet } from './agentlet.js';
 import { Logger } from './logger.js';
+import { VaultUnavailableError } from './credential-vault.js';
 
 const { options } = parseCli(process.argv);
 
@@ -27,18 +28,36 @@ const logger = new Logger(options.logLevel, fileWriter, (entry) => {
         ? 'agentlet:reconnecting'
         : entry.event === 'authentication_failed'
           ? 'agentlet:authorization-required'
-          : entry.event === 'handshake_failed'
-            ? 'agentlet:rejected'
-            : entry.event === 'stopped'
-              ? 'agentlet:stopped'
-              : null;
+          : entry.event === 'credential_store_unavailable'
+            ? 'agentlet:credential-store-unavailable'
+            : entry.event === 'handshake_failed'
+              ? 'agentlet:rejected'
+              : entry.event === 'stopped'
+                ? 'agentlet:stopped'
+                : null;
   if (type)
     parentPort?.postMessage({
       type,
       ...(type === 'agentlet:ready' ? { agentletId: entry.agentletId } : {}),
+      // Actionable, non-secret guidance for the embedding application.
+      ...(type === 'agentlet:authorization-required' ||
+      type === 'agentlet:credential-store-unavailable'
+        ? { message: entry.message }
+        : {}),
     });
 });
-const agentlet = new Agentlet(options, logger);
+let agentlet: Agentlet;
+try {
+  agentlet = new Agentlet(options, logger, parentPort);
+} catch (error) {
+  logger.error(
+    error instanceof VaultUnavailableError
+      ? 'credential_store_unavailable'
+      : 'startup_failed',
+    { message: error instanceof Error ? error.message : String(error) },
+  );
+  process.exit(1);
+}
 
 parentPort?.on('message', ({ data }) => {
   if (

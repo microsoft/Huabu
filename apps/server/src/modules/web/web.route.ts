@@ -358,7 +358,7 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
       ).success
     ) {
       const payload: WebPageResponse = {
-        src: `/api/interactive-views/${encodeURIComponent(canvasId)}/${encodeURIComponent(nodeId)}/renderer`,
+        src: `/api/interactive-views/${encodeURIComponent(canvasId)}/${encodeURIComponent(nodeId)}/renderer?${WEB_PAGE_PROBE_QUERY}=1`,
         kind: 'html',
         embeddable: true,
       };

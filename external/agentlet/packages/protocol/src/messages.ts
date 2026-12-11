@@ -1,3 +1,4 @@
+import type { DEVICE_HELLO_SCHEME } from './device-enrollment.js';
 import type { AcpMessage, JsonRpcError } from './json-rpc.js';
 import type {
   AcpHarnessLaunch,
@@ -110,7 +111,7 @@ export interface SessionSpec {
 /** Proof for one challenged socket. Both the signed tunnel credential and the
  * P-256 signature (64 P1363 bytes, unpadded base64url) are mandatory. */
 export interface AgentletHelloAuth {
-  scheme: 'es256-p256-v1';
+  scheme: typeof DEVICE_HELLO_SCHEME;
   accessToken: string;
   signature: string;
 }

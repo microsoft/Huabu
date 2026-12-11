@@ -90,6 +90,11 @@ import {
 } from '@/hooks/useInputMode';
 import { useSketchHoverRouting } from '@/hooks/useSketchHoverRouting';
 import { useSketchStrokeMove } from '@/hooks/useSketchStrokeMove';
+import {
+  IMPORT_PLACEHOLDER_NODE_TYPE,
+  isImportPlaceholderId,
+  useImportPlaceholderStore,
+} from '@/store/importPlaceholderStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { anchorViewportCentre } from '@/utils/canvasViewport';
@@ -125,7 +130,7 @@ import { StepEdgeRoutingProvider } from './edges/StepEdgeRoutingContext';
 import { EdgeStyleToolbar } from './FloatingToolbars/EdgeStyleToolbar.tsx';
 import { MultiSelectToolbar } from './FloatingToolbars/MultiSelectToolbar.tsx';
 import { StrokeSelectionToolbar } from './FloatingToolbars/StrokeSelectionToolbar.tsx';
-import { ImportPlaceholderLayer } from './ImportPlaceholderLayer.tsx';
+import { ImportPlaceholderNode } from './ImportPlaceholderNode.tsx';
 import { MoveSelectionPopover } from './MoveSelectionPopover.tsx';
 import { MultiSelectResizer } from './MultiSelectResizer.tsx';
 import { CanvasPresenceLayer } from './presence/CanvasPresenceLayer.tsx';
@@ -134,6 +139,7 @@ import { canvasNodeZOrder, withoutNodeStyleZIndex } from './selectionZOrder';
 import { SnapGuidesOverlay } from './SnapGuidesOverlay.tsx';
 import { StrokeSelectionRegion } from './StrokeSelectionRegion.tsx';
 import { StructuredDropOverlay } from './StructuredDropOverlay.tsx';
+import { useImportPlaceholderFlow } from './useImportPlaceholderFlow.ts';
 import { useInitialCanvasViewport } from './useInitialCanvasViewport.ts';
 import { useRevealCreatedNodes } from './useRevealCreatedNodes';
 import { MAX_ZOOM, MIN_ZOOM } from '../../../config/canvas.ts';
@@ -188,6 +194,7 @@ const nodeTypes = {
   spacePreview: SpacePreviewNode,
   sketch: SketchNode,
   question: QuestionNode,
+  [IMPORT_PLACEHOLDER_NODE_TYPE]: ImportPlaceholderNode,
 } as const;
 
 /**
@@ -978,6 +985,14 @@ const CanvasContent: React.FC<CanvasProps> = ({
         : displayNodes,
     [displayNodes, worldHiddenIds],
   );
+  // Upload cards join the nodes React Flow renders, and only those: routing
+  // and everything that reads the store keep seeing stored nodes alone.
+  const flow = useImportPlaceholderFlow(canvasId, visibleNodes, isNotMouse, {
+    onNodesChange,
+    onNodeDragStart,
+    onNodeDrag,
+    onNodeDragStop,
+  });
   const visibleEdges = useMemo(
     () =>
       worldHiddenIds.size
@@ -1448,9 +1463,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
             )}
             defaultViewport={defaultViewport}
             deleteKeyCode={null}
-            nodes={visibleNodes}
+            nodes={flow.nodes}
             edges={visibleEdges}
-            onNodesChange={onNodesChange}
+            onNodesChange={flow.onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onConnectEnd={onConnectEnd}
@@ -1469,9 +1484,9 @@ const CanvasContent: React.FC<CanvasProps> = ({
             connectOnClick={false}
             isValidConnection={isValidConnection}
             connectionMode={ConnectionMode.Loose}
-            onNodeDragStart={onNodeDragStart}
-            onNodeDrag={onNodeDrag}
-            onNodeDragStop={onNodeDragStop}
+            onNodeDragStart={flow.onNodeDragStart}
+            onNodeDrag={flow.onNodeDrag}
+            onNodeDragStop={flow.onNodeDragStop}
             nodeTypes={nodeTypes}
             edgeTypes={edgeTypes}
             onInit={(instance) => {
@@ -1575,7 +1590,6 @@ const CanvasContent: React.FC<CanvasProps> = ({
           >
             <FrameZoomController scopeKey={canvasId} />
             <StructuredDropOverlay />
-            <ImportPlaceholderLayer canvasId={canvasId} />
             <CanvasGestures
               wrapperRef={wrapperRef}
               rfInstanceRef={rfInstanceRef}
@@ -1603,6 +1617,16 @@ const CanvasContent: React.FC<CanvasProps> = ({
               }}
               onNodeTap={(nodeId) => {
                 useGesturePreviewStore.getState().clearSketchStrokeHighlight();
+                if (isImportPlaceholderId(nodeId)) {
+                  // A card is not a stored node: clear those, select it.
+                  selectNodes([]);
+                  useImportPlaceholderStore
+                    .getState()
+                    .applyNodeChanges([
+                      { id: nodeId, type: 'select', selected: true },
+                    ]);
+                  return;
+                }
                 selectNodes([nodeId]);
               }}
               extraRecognizers={pointerRecognizers}
