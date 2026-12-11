@@ -6,11 +6,17 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
+import * as canvasApi from '@/api/canvas';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
+import {
+  createEmptyWorkspace,
+  resolveWorkspaceScopedCanvasId,
+} from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { PreviewWorkspacePanel } from './PreviewWorkspacePanel';
 import { CanvasHeader } from '../Header/CanvasHeader';
@@ -29,6 +35,9 @@ vi.mock('../Header/AppMenu', () => ({
 vi.mock('@/store/remoteConversationOwner', async (original) => ({
   ...(await original<typeof RemoteOwner>()),
   subscribeConversationOwner: () => () => {},
+}));
+vi.mock('@/store/canvasSyncSubscription', () => ({
+  subscribeCanvasSync: () => () => {},
 }));
 vi.mock('../ChatPanel', () => ({
   ChatPanel: ({ session }: { session?: { threadId: string } }) => (
@@ -110,6 +119,8 @@ describe('Studio PreviewWorkspacePanel', () => {
     container?.remove();
     root = null;
     container = null;
+    useSpaceDocumentStore.getState().resetAll();
+    vi.restoreAllMocks();
   });
 
   it('keeps Studio open on Escape and when closing the last tab, showing the Studio Empty State', () => {
@@ -291,5 +302,90 @@ describe('Studio PreviewWorkspacePanel', () => {
         ?.querySelector('[data-testid="mobile-studio-drawer-toggle"]')
         ?.getAttribute('aria-expanded'),
     ).toBe('true');
+  });
+
+  it('clears Workspace A primary canvas on Workspace switch so unbound Studio New Note targets Workspace B', async () => {
+    vi.spyOn(canvasApi, 'getCanvas').mockImplementation(async (id) => ({
+      canvasId: id,
+      title: id === 'space-b' ? 'Workspace B Space' : 'Workspace A Space',
+      version: 1,
+      access: { write: true, manage: true },
+      state: { nodes: [], edges: [] },
+    }));
+    vi.spyOn(canvasApi, 'postCanvasExecute').mockResolvedValue({
+      toVersion: 2,
+      deltas: [],
+      basis: '1:test',
+    } as unknown as Awaited<ReturnType<typeof canvasApi.postCanvasExecute>>);
+
+    // 1. Workspace A is active with Space A loaded in canvasStore.
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-a',
+      spaceTitles: { 'space-a': 'Workspace A Space' },
+      spaceTitlesStatus: 'ready',
+    });
+    useCanvasStore.setState({
+      canvasId: 'space-a',
+      nodes: [
+        {
+          id: 'node-a',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Note A', content: 'From A' },
+        },
+      ],
+      edges: [],
+    });
+    expect(useCanvasStore.getState().canvasWorkspaceId).toBe('ws-a');
+
+    // 2. Switch to Workspace B and render unbound Studio (/studio) with no active tabs.
+    act(() => {
+      useWorkspaceStore.setState({
+        workspaceId: 'ws-b',
+        spaceTitles: { 'space-b': 'Workspace B Space' },
+        spaceTitlesStatus: 'ready',
+      });
+      usePreviewWorkspaceStore.setState({
+        canvasId: '',
+        workspace: createEmptyWorkspace(),
+      });
+    });
+
+    // Primary canvas from Workspace A was cleared on the Workspace switch.
+    expect(useCanvasStore.getState().canvasId).toBe('');
+    expect(useCanvasStore.getState().canvasWorkspaceId).toBeNull();
+    // Defense-in-depth helper also rejects mismatched Workspace ownership.
+    expect(
+      resolveWorkspaceScopedCanvasId(
+        { canvasId: 'space-a', canvasWorkspaceId: 'ws-a' },
+        'ws-b',
+      ),
+    ).toBe('');
+
+    await act(async () => {
+      root?.render(<PreviewWorkspacePanel isFullscreen isStudio />);
+    });
+
+    const newNoteBtn = Array.from(
+      container?.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="studio-empty-state"] button',
+      ) ?? [],
+    ).find((button) => button.textContent?.includes('New Note'));
+    expect(newNoteBtn).toBeDefined();
+
+    await act(async () => {
+      newNoteBtn?.click();
+    });
+
+    // Wait for Space B hydration + Note creation in Workspace B's Space.
+    await vi.waitFor(() => {
+      const tabs = Object.values(
+        usePreviewWorkspaceStore.getState().workspace.tabs,
+      );
+      expect(tabs).toHaveLength(1);
+      expect(tabs[0]?.target.canvasId).toBe('space-b');
+    });
+    expect(canvasApi.getCanvas).toHaveBeenCalledWith('space-b');
+    expect(canvasApi.getCanvas).not.toHaveBeenCalledWith('space-a');
   });
 });

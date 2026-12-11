@@ -11,6 +11,7 @@ import { SpaceActions } from '@/components/Space/SpaceActions';
 import { CenterArea } from '@/pages/CanvasPage/CenterArea.tsx';
 import { MainLayout } from '@/pages/CanvasPage/MainLayout.tsx';
 import { usePanelStore } from '@/store/panelStore';
+import { resolveWorkspaceScopedCanvasId } from '@/store/previewWorkspace/model';
 import {
   selectActiveTab,
   usePreviewWorkspaceStore,
@@ -165,7 +166,9 @@ export default function CanvasPage() {
         usePreviewWorkspaceStore.getState(),
       )?.target.canvasId;
       const targetCanvasId =
-        activeTargetCanvasId || canvasId || useStore.getState().canvasId;
+        activeTargetCanvasId ||
+        canvasId ||
+        resolveWorkspaceScopedCanvasId(useStore.getState(), workspaceId);
       if (targetCanvasId) {
         navigate(buildSpacePath(targetCanvasId, 'canvas'));
       } else {

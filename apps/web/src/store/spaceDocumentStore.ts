@@ -118,6 +118,20 @@ function getPrimaryCanvasState():
     : undefined;
 }
 
+function isPrimaryCanvasOwner(
+  canvasId: string,
+  primary: ReturnType<typeof getPrimaryCanvasState> = getPrimaryCanvasState(),
+): primary is NonNullable<ReturnType<typeof getPrimaryCanvasState>> {
+  if (!canvasId || !primary) return false;
+  if (primary.canvasId === canvasId) return true;
+  if (primary.canvasId) return false;
+  const isStudio =
+    typeof usePanelStore.getState === 'function'
+      ? Boolean(usePanelStore.getState()?.isStudio)
+      : false;
+  return !isStudio && !useSpaceDocumentStore.getState().documents[canvasId];
+}
+
 function readPrimaryCanWrite(
   state: ReturnType<typeof useCanvasStore.getState> | undefined,
 ): boolean {
@@ -716,12 +730,7 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
     };
   }
   const primary = getPrimaryCanvasState();
-  if (
-    primary &&
-    (primary.canvasId === canvasId ||
-      (!primary.canvasId &&
-        !useSpaceDocumentStore.getState().documents[canvasId]))
-  ) {
+  if (isPrimaryCanvasOwner(canvasId, primary)) {
     return {
       canvasId,
       title: primary.canvasTitle ?? '',
@@ -1173,14 +1182,9 @@ export function executeSpaceCommands(
 export function deleteSpaceNodes(canvasId: string, nodeIds: string[]): void {
   if (!canvasId || nodeIds.length === 0) return;
   const primary = getPrimaryCanvasState();
-  if (primary && (primary.canvasId === canvasId || !primary.canvasId)) {
-    if (
-      primary.canvasId === canvasId ||
-      !useSpaceDocumentStore.getState().documents[canvasId]
-    ) {
-      primary.deleteNodes?.(nodeIds);
-      return;
-    }
+  if (isPrimaryCanvasOwner(canvasId, primary)) {
+    primary.deleteNodes?.(nodeIds);
+    return;
   }
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return;
@@ -1202,19 +1206,14 @@ export function addSpaceNode(
 ): string | undefined {
   if (!canvasId) return undefined;
   const primary = getPrimaryCanvasState();
-  if (primary && (primary.canvasId === canvasId || !primary.canvasId)) {
-    if (
-      primary.canvasId === canvasId ||
-      !useSpaceDocumentStore.getState().documents[canvasId]
-    ) {
-      const prevLen = primary.nodes?.length ?? 0;
-      primary.addNode?.(input);
-      if (input.id) return input.id;
-      const nextNodes = getPrimaryCanvasState()?.nodes ?? [];
-      return nextNodes.length > prevLen
-        ? nextNodes[nextNodes.length - 1]?.id
-        : `node-${crypto.randomUUID()}`;
-    }
+  if (isPrimaryCanvasOwner(canvasId, primary)) {
+    const prevLen = primary.nodes?.length ?? 0;
+    primary.addNode?.(input);
+    if (input.id) return input.id;
+    const nextNodes = getPrimaryCanvasState()?.nodes ?? [];
+    return nextNodes.length > prevLen
+      ? nextNodes[nextNodes.length - 1]?.id
+      : `node-${crypto.randomUUID()}`;
   }
   const id = input.id ?? `node-${crypto.randomUUID()}`;
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
@@ -1382,12 +1381,7 @@ export function setSpaceNodesEdgesRaw(
 ): void {
   if (!canvasId) return;
   const primary = getPrimaryCanvasState();
-  if (
-    primary &&
-    (primary.canvasId === canvasId ||
-      (!primary.canvasId &&
-        !useSpaceDocumentStore.getState().documents[canvasId]))
-  ) {
+  if (isPrimaryCanvasOwner(canvasId, primary)) {
     primary._setStateRaw?.(next);
     return;
   }
@@ -1407,12 +1401,7 @@ export function getSpaceAgentChatContext(
   selection: AgentSourceSelection,
 ): AgentChatContext {
   const primary = getPrimaryCanvasState();
-  if (
-    primary &&
-    (primary.canvasId === canvasId ||
-      (!primary.canvasId &&
-        !useSpaceDocumentStore.getState().documents[canvasId]))
-  ) {
+  if (isPrimaryCanvasOwner(canvasId, primary)) {
     return primary.getAgentChatContext(selection);
   }
   const snap = getSpaceSnapshot(canvasId);

@@ -555,6 +555,8 @@ type RFState = {
   nodes: Node[];
   edges: Edge[];
   canvasId: string;
+  /** Workspace that owns the currently loaded `canvasId`, or `null` when unset. */
+  canvasWorkspaceId: string | null;
   /** Permissions are tied to this exact Space; null is unknown in Bubble. */
   canvasAccess: (CanvasAccess & { canvasId: string }) | null;
   /** Refresh permissions alone, retaining dirty content and history. */
@@ -2898,6 +2900,8 @@ export async function discardPendingSaves(canvasId: string): Promise<void> {
     useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
     useCanvasStore.getState()._setStateRaw({
       canvasId: '',
+      canvasWorkspaceId: null,
+      canvasAccess: null,
       canvasTitle: '',
       nodes: [],
       edges: [],
@@ -2905,6 +2909,7 @@ export async function discardPendingSaves(canvasId: string): Promise<void> {
       contentPosition: null,
       viewport: null,
       isLoading: false,
+      canvasNotFound: false,
       canUndo: false,
       canRedo: false,
       ingestionByNodeId: {},
@@ -3752,6 +3757,7 @@ const useCanvasStore = create<RFState>()(
     nodes: [],
     edges: [],
     canvasId: '',
+    canvasWorkspaceId: null,
     canvasAccess: null,
     refreshCanvasAccess: () => {
       const canvasId = get().canvasId;
@@ -4540,6 +4546,7 @@ const useCanvasStore = create<RFState>()(
       if (nodeContentQueue.hasPendingRestoredContent())
         await drainPendingSaves();
       const targetId = canvasId ?? get().canvasId;
+      const workspaceIdAtStart = useWorkspaceStore.getState().workspaceId;
       // A refresh of the Space the page already shows: the canvas stays
       // mounted and usable while the request is under way, so the loading
       // state is not entered and nothing is reset before the answer is in.
@@ -4594,11 +4601,16 @@ const useCanvasStore = create<RFState>()(
           useToolStore.getState().resetForCanvasSwitch();
           get()._setStateRaw({
             canvasId: targetId,
+            canvasWorkspaceId: workspaceIdAtStart,
             canvasTitle: '',
           });
         }
         const response = await getCanvas(targetId);
-        if (get().canvasId !== targetId) return 'superseded';
+        if (
+          get().canvasId !== targetId ||
+          useWorkspaceStore.getState().workspaceId !== workspaceIdAtStart
+        )
+          return 'superseded';
         if (!response) {
           console.warn('Canvas not found:', targetId);
           canvasHistoryManager.clear();
@@ -4683,7 +4695,11 @@ const useCanvasStore = create<RFState>()(
           warmedNodes === warmedCanvas.nodes
             ? warmedCanvas.edges
             : rerouteAllEdges(warmedNodes, warmedCanvas.edges);
-        if (get().canvasId !== targetId) return 'superseded';
+        if (
+          get().canvasId !== targetId ||
+          useWorkspaceStore.getState().workspaceId !== workspaceIdAtStart
+        )
+          return 'superseded';
         const loadedVersion = response.version;
         let headerSaveFailed = false;
         if (warmedNodes !== warmedCanvas.nodes) {
@@ -4698,7 +4714,11 @@ const useCanvasStore = create<RFState>()(
               warmedCanvas.nodes,
               warmedNodes,
             ));
-          if (get().canvasId !== targetId) return 'superseded';
+          if (
+            get().canvasId !== targetId ||
+            useWorkspaceStore.getState().workspaceId !== workspaceIdAtStart
+          )
+            return 'superseded';
           if (migrated) {
             headerMigrationTried.add(targetId);
             try {
@@ -4711,7 +4731,11 @@ const useCanvasStore = create<RFState>()(
           warmedNodes = loadedNodes;
           warmedEdges = loadedEdges;
         }
-        if (get().canvasId !== targetId) return 'superseded';
+        if (
+          get().canvasId !== targetId ||
+          useWorkspaceStore.getState().workspaceId !== workspaceIdAtStart
+        )
+          return 'superseded';
         const notUsed = overtaken(loadedVersion);
         if (notUsed) return notUsed;
         if (inPlace && options?.resetHistory) canvasHistoryManager.clear();
@@ -4777,6 +4801,7 @@ const useCanvasStore = create<RFState>()(
         // sees a Frame the lock pinned and leaves it as stored, as it did
         // while the lock existed, instead of writing new geometry for it.
         get()._setStateRaw({
+          canvasWorkspaceId: useWorkspaceStore.getState().workspaceId,
           nodes: stripLegacyNodeLocks(warmedNodes),
           edges: warmedEdges,
           // A refresh leaves the view where the user has it.
@@ -6997,14 +7022,117 @@ usePanelStore.subscribe((next, previous) => {
   }
 });
 
+function resetCanvasForWorkspaceSwitch(): void {
+  const current = useCanvasStore.getState();
+  const previousCanvasId = current.canvasId;
+  accessRefreshInFlight = undefined;
+  if (previousCanvasId) {
+    browserSync.discard(previousCanvasId);
+    nodeContentQueue.discardCanvas(previousCanvasId);
+    canvasHistoryManager.clearCanvas(previousCanvasId);
+    if (typeof useDataPreviewDraftStore.getState === 'function') {
+      useDataPreviewDraftStore
+        .getState()
+        .clearSessionsForCanvas(previousCanvasId);
+    }
+  } else {
+    canvasHistoryManager.clear();
+  }
+  resetCanvasSyncForTests();
+  if (typeof useToolStore.getState === 'function') {
+    useToolStore.getState().resetForCanvasSwitch?.();
+  }
+  if (typeof useGesturePreviewStore.getState === 'function') {
+    useGesturePreviewStore.getState().resetCanvasScopedTransients?.();
+  }
+  if (
+    !previousCanvasId &&
+    current.canvasWorkspaceId === null &&
+    current.nodes.length === 0 &&
+    current.edges.length === 0 &&
+    !current.isLoading &&
+    !current.canvasNotFound &&
+    !current.moveSelectionDialogOpen
+  ) {
+    return;
+  }
+  current._setStateRaw({
+    canvasId: '',
+    canvasWorkspaceId: null,
+    canvasAccess: null,
+    canvasTitle: '',
+    nodes: [],
+    edges: [],
+    version: 0,
+    contentPosition: null,
+    viewport: null,
+    isLoading: false,
+    canvasNotFound: false,
+    moveSelectionDialogOpen: false,
+    moveSelectionAnchor: null,
+    moveSelectionTargetIds: null,
+    pendingInlineEditNodeId: null,
+    pendingRevealNodeIds: [],
+    collapsedFrameIds: new Set<string>(),
+    canUndo: false,
+    canRedo: false,
+    ingestionByNodeId: {},
+    pendingForkThreadIds: {},
+  });
+}
+
+// Clear any retained primary Space state when leaving an active Workspace so
+// unbound Studio creation actions and sync hooks never target an earlier
+// Workspace's Space.
+if (typeof useWorkspaceStore.subscribe === 'function') {
+  useWorkspaceStore.subscribe((next, previous) => {
+    const prevId = previous.workspaceId ?? null;
+    const prevPath = previous.workspacePath ?? null;
+    const nextId = next.workspaceId ?? null;
+    const nextPath = next.workspacePath ?? null;
+    const hadWorkspace = prevId !== null || prevPath !== null;
+    const changedWorkspace = nextId !== prevId || nextPath !== prevPath;
+    const current = useCanvasStore.getState();
+    if (!hadWorkspace) {
+      if (
+        current.canvasId &&
+        current.canvasWorkspaceId === null &&
+        nextId !== null
+      ) {
+        current._setStateRaw({ canvasWorkspaceId: nextId });
+      }
+      return;
+    }
+    if (!changedWorkspace) return;
+    if (nextId !== null && current.canvasWorkspaceId === nextId) return;
+    resetCanvasForWorkspaceSwitch();
+  });
+}
+
 // A renderer-sized node whose key changed — a Question renamed, a Text
 // edited, a card resized in width — keeps a stored box filed under the old
 // key, however the change reached the store: an update, fetched content, a
 // released hold, a load in place or this page's own edit. One subscription
 // sees them all, so a path that replaces nodes cannot forget to ask.
 useCanvasStore.subscribe((next, previous) => {
-  if (next.nodes === previous.nodes || next.canvasId !== previous.canvasId)
+  if (next.canvasId !== previous.canvasId) {
+    if (!next.canvasId && next.canvasWorkspaceId !== null) {
+      next._setStateRaw({ canvasWorkspaceId: null });
+    } else if (
+      next.canvasId &&
+      next.canvasWorkspaceId === previous.canvasWorkspaceId
+    ) {
+      const activeWorkspaceId =
+        typeof useWorkspaceStore.getState === 'function'
+          ? (useWorkspaceStore.getState().workspaceId ?? null)
+          : null;
+      if (activeWorkspaceId !== next.canvasWorkspaceId) {
+        next._setStateRaw({ canvasWorkspaceId: activeWorkspaceId });
+      }
+    }
     return;
+  }
+  if (next.nodes === previous.nodes) return;
   for (const nodeId of nodesWithNewKey(previous.nodes, next.nodes))
     requestMeasuredSizeCheck(nodeId);
 });
