@@ -477,9 +477,10 @@ stages:
               assetUploadMode: replace
               isDraft: true
               isPreRelease: $(IsNightly)
+              makeLatest: 'false'
               addChangeLog: false
               releaseNotesSource: inline
-              releaseNotes: |
+              releaseNotesInline: |
                 [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)
           - task: GitHubRelease@1
             displayName: Publish completed nightly prerelease
@@ -492,11 +493,13 @@ stages:
               tag: $(ReleaseTag)
               target: $(Build.SourceVersion)
               assets: ''
+              assetUploadMode: replace
               isDraft: false
               isPreRelease: true
+              makeLatest: 'false'
               addChangeLog: false
               releaseNotesSource: inline
-              releaseNotes: |
+              releaseNotesInline: |
                 Automated nightly build of main. Not a stable release.
 
                 [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)

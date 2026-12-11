@@ -83,12 +83,18 @@ test('both release publishers attach the canonical EULA and link its download', 
   );
   const steps = pipeline.stages.find(({ stage }) => stage === 'Release').jobs[0]
     .steps;
-  const release = steps.find(({ task }) => task === 'GitHubRelease@1').inputs;
-  assert.match(release.assets, /\/windows\/EULA\.txt/);
-  assert.match(
-    release.releaseNotes,
-    /releases\/download\/\$\(ReleaseTag\)\/EULA\.txt/,
-  );
+  const releases = steps
+    .filter(({ task }) => task === 'GitHubRelease@1')
+    .map(({ inputs }) => inputs);
+  assert.match(releases[0].assets, /\/windows\/EULA\.txt/);
+  for (const release of releases) {
+    assert.equal(release.releaseNotesSource, 'inline');
+    assert.equal(release.releaseNotes, undefined);
+    assert.match(
+      release.releaseNotesInline,
+      /releases\/download\/\$\(ReleaseTag\)\/EULA\.txt/,
+    );
+  }
   const workflow = YAML.parse(
     await readFile(
       new URL('../../../.github/workflows/release.yml', import.meta.url),

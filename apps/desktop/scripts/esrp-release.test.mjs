@@ -547,6 +547,9 @@ test('ADO owns the daily nightly schedule and publishes only after draft asset u
   assert.equal(publish.inputs.isDraft, false);
   assert.equal(publish.inputs.isPreRelease, true);
   assert.equal(publish.inputs.assets, '');
+  assert.equal(publish.inputs.assetUploadMode, 'replace');
+  assert.equal(publish.inputs.makeLatest, 'false');
+  assert.match(publish.inputs.releaseNotesInline, /Not a stable release/);
   assert.equal(publish.inputs.tag, upload.inputs.tag);
   assert.equal(publish.inputs.gitHubConnection, upload.inputs.gitHubConnection);
   assert.equal(
