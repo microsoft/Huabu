@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import useCanvasStore from '@/store/canvasStore';
 import { useDataPreviewDraftStore } from '@/store/dataPreviewDraftStore';
 import {
+  addSpaceNode,
+  awaitSpaceNodeCreation,
+  deleteSpaceNodes,
   discardPooledSpaceSaves,
   drainPooledSpaceSaves,
   drainSpacePendingSaves,
@@ -15,6 +18,7 @@ import {
   updateSpaceNodeData,
   useSpaceDocumentStore,
 } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import type * as CanvasApi from '@/api/canvas';
 
@@ -23,6 +27,7 @@ const apiMocks = vi.hoisted(() => ({
   executeCommands: vi.fn(),
   putNodeContent: vi.fn(),
   getNodeContent: vi.fn(),
+  subscribe: vi.fn(),
 }));
 
 vi.mock('@/api/canvas', async (importActual) => ({
@@ -30,14 +35,35 @@ vi.mock('@/api/canvas', async (importActual) => ({
   getCanvas: apiMocks.getCanvas,
   putNodeContent: apiMocks.putNodeContent,
   getNodeContent: apiMocks.getNodeContent,
+  postCanvasExecute: apiMocks.executeCommands,
 }));
 vi.mock('@/store/canvasSyncSubscription', () => ({
-  subscribeCanvasSync: () => () => {},
+  subscribeCanvasSync: apiMocks.subscribe,
 }));
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const applied = {
+  fromVersion: 1,
+  toVersion: 2,
+  edits: [{ applied: true, results: [] }],
+  pendingEffects: {},
+};
 
 describe('spaceDocumentStore pooled save draining and discard', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    useWorkspaceStore.setState({ workspaceId: 'test-workspace' });
+    apiMocks.subscribe.mockReturnValue(() => {});
+    apiMocks.executeCommands.mockResolvedValue(applied);
     useSpaceDocumentStore.getState().resetAll();
     useDataPreviewDraftStore.setState({ sessions: {} });
     useCanvasStore.setState({
@@ -121,5 +147,216 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
     expect(
       useSpaceDocumentStore.getState().documents['pooled-space'],
     ).toBeUndefined();
+  });
+
+  it.each(['resolve', 'reject'] as const)(
+    'ignores a stale workspace load on %s',
+    async (outcome) => {
+      const loading = deferred<unknown>();
+      apiMocks.getCanvas.mockReturnValueOnce(loading.promise);
+      const pending = ensureSpaceLoaded('pooled-space');
+      useWorkspaceStore.setState({ workspaceId: 'other-workspace' });
+      await ensureSpaceLoaded('pooled-space');
+      const current =
+        useSpaceDocumentStore.getState().documents['pooled-space'];
+      if (outcome === 'resolve')
+        loading.resolve({
+          title: 'stale',
+          version: 99,
+          state: { nodes: [], edges: [] },
+        });
+      else loading.reject(new Error('stale failure'));
+      await pending;
+      expect(useSpaceDocumentStore.getState().documents['pooled-space']).toBe(
+        current,
+      );
+    },
+  );
+
+  it('retries the identical failed structural request and blocks draining until it succeeds', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    apiMocks.executeCommands.mockRejectedValueOnce(new Error('offline'));
+    deleteSpaceNodes('pooled-space', ['note-1']);
+    await expect(drainSpacePendingSaves('pooled-space')).rejects.toThrow(
+      'offline',
+    );
+    apiMocks.executeCommands.mockRejectedValueOnce(new Error('offline again'));
+    await expect(drainSpacePendingSaves('pooled-space')).rejects.toThrow(
+      'offline again',
+    );
+    expect(hasUnsavedPooledSpaceEdits()).toBe(true);
+    expect(apiMocks.executeCommands.mock.calls[1][1]).toEqual(
+      apiMocks.executeCommands.mock.calls[0][1],
+    );
+    await drainSpacePendingSaves('pooled-space');
+    expect(apiMocks.executeCommands.mock.calls[2][1]).toEqual(
+      apiMocks.executeCommands.mock.calls[0][1],
+    );
+    expect(hasUnsavedPooledSpaceEdits()).toBe(false);
+  });
+
+  it('waits for node creation before saving its edited content', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    const creation = deferred<typeof applied>();
+    apiMocks.executeCommands.mockReturnValueOnce(creation.promise);
+    apiMocks.putNodeContent.mockResolvedValue({ revision: 'rev-2' });
+    addSpaceNode('pooled-space', {
+      id: 'node-new',
+      nodeType: 'note',
+      data: { content: 'initial' },
+    });
+    updateSpaceNodeData('pooled-space', 'node-new', { content: 'changed' });
+    const drain = drainSpacePendingSaves('pooled-space');
+    await Promise.resolve();
+    expect(apiMocks.putNodeContent).not.toHaveBeenCalled();
+    creation.resolve(applied);
+    await drain;
+    await awaitSpaceNodeCreation('pooled-space', 'node-new');
+    expect(apiMocks.putNodeContent).toHaveBeenCalledOnce();
+  });
+
+  it('shares one retry between concurrent drains and the creation barrier', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    const first = deferred<typeof applied>();
+    apiMocks.executeCommands.mockReturnValueOnce(first.promise);
+    addSpaceNode('pooled-space', {
+      id: 'node-new',
+      nodeType: 'note',
+      data: { content: 'initial' },
+    });
+    updateSpaceNodeData('pooled-space', 'node-new', { content: 'changed' });
+    const firstDrain = drainSpacePendingSaves('pooled-space');
+    first.reject(new Error('offline'));
+    await expect(firstDrain).rejects.toThrow('offline');
+
+    const retry = deferred<typeof applied>();
+    apiMocks.executeCommands.mockReturnValueOnce(retry.promise);
+    apiMocks.putNodeContent.mockResolvedValue({ revision: 'rev-2' });
+    const drain1 = drainSpacePendingSaves('pooled-space');
+    const drain2 = drainSpacePendingSaves('pooled-space');
+    await Promise.resolve();
+    expect(apiMocks.executeCommands).toHaveBeenCalledTimes(2);
+    expect(apiMocks.executeCommands.mock.calls[1][1]).toEqual(
+      apiMocks.executeCommands.mock.calls[0][1],
+    );
+    expect(apiMocks.putNodeContent).not.toHaveBeenCalled();
+    retry.resolve(applied);
+    await Promise.all([drain1, drain2]);
+    expect(apiMocks.executeCommands).toHaveBeenCalledTimes(2);
+    expect(apiMocks.putNodeContent).toHaveBeenCalledOnce();
+  });
+
+  it('keeps content on a refused creation dirty and never saves it before creation', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    const creation = deferred<unknown>();
+    apiMocks.executeCommands.mockReturnValueOnce(creation.promise);
+    addSpaceNode('pooled-space', {
+      id: 'node-new',
+      nodeType: 'note',
+      data: { content: 'initial' },
+    });
+    updateSpaceNodeData('pooled-space', 'node-new', { content: 'draft' });
+    const drain = drainSpacePendingSaves('pooled-space');
+    creation.resolve({
+      ...applied,
+      edits: [{ applied: false, results: [], reason: 'stale-parent' }],
+    });
+    await expect(drain).rejects.toThrow('refused');
+    await expect(drainSpacePendingSaves('pooled-space')).rejects.toThrow(
+      'refused',
+    );
+    await expect(
+      awaitSpaceNodeCreation('pooled-space', 'node-new'),
+    ).rejects.toThrow('refused');
+    expect(
+      useSpaceDocumentStore
+        .getState()
+        .documents['pooled-space'].nodes.find((n) => n.id === 'node-new')?.data
+        .content,
+    ).toBe('draft');
+    expect(apiMocks.putNodeContent).not.toHaveBeenCalled();
+  });
+
+  it('reconciles a refused edit without losing subsequent optimistic changes or unsaved content', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    const first = deferred<unknown>();
+    apiMocks.executeCommands.mockReturnValueOnce(first.promise);
+    updateSpaceNodeData('pooled-space', 'note-1', { style: { accent: 'red' } });
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      style: { fontSize: 24 },
+      content: 'draft',
+    });
+    first.resolve({
+      ...applied,
+      edits: [{ applied: false, results: [], reason: 'stale-parent' }],
+    });
+    await expect(drainSpacePendingSaves('pooled-space')).rejects.toThrow(
+      'refused',
+    );
+    const node =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    expect(node.data.content).toBe('draft');
+    expect(node.data.style).toEqual({ fontSize: 24 });
+    expect(apiMocks.executeCommands).toHaveBeenCalledOnce();
+    expect(hasUnsavedPooledSpaceEdits()).toBe(true);
+    apiMocks.putNodeContent.mockResolvedValue({ revision: 'rev-2' });
+    await drainSpacePendingSaves('pooled-space');
+    expect(apiMocks.executeCommands).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies remote structural fields while retaining dirty local content', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    updateSpaceNodeData('pooled-space', 'note-1', { content: 'draft' });
+    const onEvent = apiMocks.subscribe.mock.calls[0][1];
+    onEvent({
+      type: 'update',
+      data: {
+        fromVersion: 1,
+        toVersion: 2,
+        deltas: [
+          {
+            type: 'REPLACE_NODE',
+            prev: {
+              id: 'note-1',
+              position: { x: 0, y: 0 },
+              data: { content: 'initial' },
+            },
+            next: {
+              id: 'note-1',
+              position: { x: 42, y: 3 },
+              data: { content: 'remote', label: 'remote title', paintKey: 'b' },
+            },
+          },
+        ],
+      },
+    });
+    const node =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    expect(node.position).toEqual({ x: 42, y: 3 });
+    expect(node.data).toMatchObject({
+      content: 'draft',
+      label: 'remote title',
+      paintKey: 'b',
+    });
+  });
+
+  it('sends non-content patches through commands while content uses the content queue', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    apiMocks.putNodeContent.mockResolvedValue({ revision: 'rev-2' });
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      content: 'draft',
+      style: { accent: 'red' },
+    });
+    await drainSpacePendingSaves('pooled-space');
+    expect(apiMocks.executeCommands).toHaveBeenCalledOnce();
+    expect(apiMocks.executeCommands.mock.calls[0][1].edits[0].commands).toEqual(
+      [
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [{ nodeId: 'note-1', patch: { style: { accent: 'red' } } }],
+        },
+      ],
+    );
+    expect(apiMocks.putNodeContent).toHaveBeenCalledOnce();
   });
 });

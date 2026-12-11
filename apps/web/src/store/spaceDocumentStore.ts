@@ -12,6 +12,7 @@ import {
   type CanvasAccess,
   type CanvasCommand,
   type CanvasContentPosition,
+  type PostCanvasExecuteRequest,
 } from '@huabu/shared';
 import {
   applyDeltas,
@@ -57,7 +58,12 @@ import {
   type NodeContentQueue,
   type RemoteContentOutcome,
 } from './canvasStore/save/nodeContentQueue';
+import {
+  expandNodeRows,
+  toFieldLevelDeltas,
+} from './canvasStore/sync/fieldLevelDeltas';
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
+import { heldByNodeUnit } from './canvasStore/sync/remoteContent';
 import {
   commandsForServer,
   withClientIds,
@@ -74,6 +80,7 @@ import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
 import { useWorkspaceStore } from './workspaceStore';
 
+import type { UnitNode } from './canvasStore/sync/propertyUnits';
 import type { Edge, Node } from '@xyflow/react';
 
 const NODE_CONTENT_DEBOUNCE_MS = 500;
@@ -106,6 +113,19 @@ interface PooledSpaceRuntime {
   loadPromise: Promise<void> | null;
   executeChain: Promise<void>;
   ownOperationIds: Set<string>;
+  operations: PooledOperation[];
+  executeError: unknown | null;
+  refused: boolean;
+  refusedCreatedIds: string[];
+  executing: boolean;
+  loadGeneration: number;
+}
+
+interface PooledOperation {
+  operationId: string;
+  commands: CanvasCommand[];
+  createdNodes: Node[];
+  request?: PostCanvasExecuteRequest;
 }
 
 const runtimes = new Map<string, PooledSpaceRuntime>();
@@ -233,6 +253,11 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
   const queue = createNodeContentQueue({
     delayMs: NODE_CONTENT_DEBOUNCE_MS,
     pageId: CANVAS_PAGE_ID,
+    waitForCreation: (_id, nodeId) => awaitSpaceNodeCreation(canvasId, nodeId),
+    retryCreation: () => {
+      const current = runtimes.get(canvasId);
+      if (current?.executeError) startPooledOperations(canvasId, current);
+    },
     getState: () => {
       const doc =
         useSpaceDocumentStore.getState().documents[canvasId] ??
@@ -269,6 +294,12 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
     loadPromise: null,
     executeChain: Promise.resolve(),
     ownOperationIds: new Set<string>(),
+    operations: [],
+    executeError: null,
+    refused: false,
+    refusedCreatedIds: [],
+    executing: false,
+    loadGeneration: 0,
   };
   runtimes.set(canvasId, runtime);
   return runtime;
@@ -423,11 +454,12 @@ function connectPooledSync(canvasId: string): void {
 
     if (fromVersion === doc.version) {
       const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
-      const rows = (deltas as Delta[]).filter((delta) => {
-        if (delta.type === 'REPLACE_NODE' && unsavedIds.has(delta.next.id)) {
-          return false;
-        }
-        return true;
+      const { deltas: rows } = toFieldLevelDeltas({
+        deltas: expandNodeRows(deltas as Delta[], doc.nodes),
+        localNodes: doc.nodes as unknown as UnitNode[],
+        localEdges: doc.edges,
+        isHeld: heldByNodeUnit(runtime.queue.holdsUnit),
+        stripInsertedSelection: true,
       });
       const applied = applyDeltas(
         { nodes: doc.nodes as NestableNode[], edges: doc.edges },
@@ -478,11 +510,12 @@ function connectPooledSync(canvasId: string): void {
 
 export async function ensureSpaceLoaded(
   canvasId: string,
-  options?: { force?: boolean },
+  options?: { force?: boolean; throwOnError?: boolean },
 ): Promise<void> {
   if (!canvasId || getPrimaryCanvasState()?.canvasId === canvasId) return;
 
   const runtime = getOrCreateRuntime(canvasId);
+  const workspaceId = useWorkspaceStore.getState().workspaceId;
   const existing = useSpaceDocumentStore.getState().documents[canvasId];
   if (existing && !existing.isLoading && !options?.force) {
     connectPooledSync(canvasId);
@@ -491,6 +524,12 @@ export async function ensureSpaceLoaded(
   if (runtime.loadPromise && !options?.force) {
     return runtime.loadPromise;
   }
+  const generation = ++runtime.loadGeneration;
+  const isCurrent = () =>
+    runtimes.get(canvasId) === runtime &&
+    runtime.loadGeneration === generation &&
+    useWorkspaceStore.getState().workspaceId === workspaceId &&
+    getPrimaryCanvasState()?.canvasId !== canvasId;
 
   if (!existing) {
     setPooledDocument(canvasId, defaultPooledDocument(canvasId));
@@ -506,8 +545,10 @@ export async function ensureSpaceLoaded(
   promise = (async () => {
     try {
       const response = await getCanvas(canvasId);
-      if (getPrimaryCanvasState()?.canvasId === canvasId) return;
+      if (!isCurrent()) return;
       if (!response) {
+        if (options?.throwOnError)
+          throw new Error('Space not found during reconciliation');
         setPooledDocument(canvasId, (prev) => ({
           ...(prev ?? defaultPooledDocument(canvasId)),
           isLoading: false,
@@ -531,6 +572,20 @@ export async function ensureSpaceLoaded(
           ) as NestableNode[],
         ) as Node[],
       );
+      let loadedEdges = topology.edges;
+      for (const operation of runtime.operations) {
+        const replay = executeCanvasEdits(
+          { source: 'ui', edits: [{ commands: operation.commands }] },
+          {
+            nodes: loadedNodes as NestableNode[],
+            edges: loadedEdges,
+            canvasId,
+          },
+        );
+        loadedNodes = replay.writeResult.nodes as Node[];
+        loadedEdges = applySharedPostEffectsFromWriteResult(replay.writeResult)
+          .edges as Edge[];
+      }
       const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
       if (unsavedIds.size > 0) {
         const previousById = new Map(
@@ -540,8 +595,26 @@ export async function ensureSpaceLoaded(
         );
         loadedNodes = loadedNodes.map((n) => {
           if (!unsavedIds.has(n.id)) return n;
-          return previousById.get(n.id) ?? n;
+          const previous = previousById.get(n.id);
+          if (!previous) return n;
+          const merge = toFieldLevelDeltas({
+            deltas: [
+              { type: 'REPLACE_NODE', prev: previous, next: n } as Delta,
+            ],
+            localNodes: [previous as unknown as UnitNode],
+            localEdges: [],
+            isHeld: heldByNodeUnit(runtime.queue.holdsUnit),
+          });
+          return applyDeltas(
+            { nodes: [previous as NestableNode], edges: [] },
+            merge.deltas,
+          ).nodes[0] as Node;
         });
+        for (const id of unsavedIds) {
+          const previous = previousById.get(id);
+          if (previous && !loadedNodes.some((node) => node.id === id))
+            loadedNodes.push(previous);
+        }
       }
 
       const title = response.title || 'Untitled';
@@ -551,7 +624,7 @@ export async function ensureSpaceLoaded(
         canvasId,
         title,
         nodes: loadedNodes,
-        edges: topology.edges,
+        edges: loadedEdges,
         version: response.version,
         basis: response.basis ?? null,
         contentPosition: response.contentPosition ?? null,
@@ -575,6 +648,7 @@ export async function ensureSpaceLoaded(
 
       connectPooledSync(canvasId);
     } catch (error) {
+      if (!isCurrent()) return;
       console.error(
         '[spaceDocumentStore] Failed to load Space:',
         canvasId,
@@ -584,6 +658,7 @@ export async function ensureSpaceLoaded(
         ...(prev ?? defaultPooledDocument(canvasId)),
         isLoading: false,
       }));
+      if (options?.throwOnError) throw error;
     } finally {
       if (runtime.loadPromise === promise) {
         runtime.loadPromise = null;
@@ -764,6 +839,83 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
   };
 }
 
+function startPooledOperations(
+  canvasId: string,
+  runtime: PooledSpaceRuntime,
+): void {
+  if (runtime.refused || runtime.executing) return;
+  runtime.executing = true;
+  runtime.executeError = null;
+  const run = async () => {
+    while (
+      runtime.operations.length > 0 &&
+      runtimes.get(canvasId) === runtime
+    ) {
+      const operation = runtime.operations[0];
+      const latest = useSpaceDocumentStore.getState().documents[canvasId];
+      if (!latest) throw new Error('Space is no longer loaded');
+      operation.request ??= {
+        operationId: operation.operationId,
+        originator: { tabId: CANVAS_PAGE_ID },
+        edits: [
+          {
+            commands: operation.commands,
+            ...(latest.basis ? { basis: latest.basis } : {}),
+          },
+        ],
+      };
+      const response = await postCanvasExecute(canvasId, operation.request);
+      if (runtimes.get(canvasId) !== runtime) return;
+      if (response.edits.some((edit) => !edit.applied)) {
+        runtime.operations.shift();
+        runtime.ownOperationIds.delete(operation.operationId);
+        runtime.refused = true;
+        runtime.refusedCreatedIds = operation.createdNodes.map(
+          (node) => node.id,
+        );
+        await ensureSpaceLoaded(canvasId, { force: true, throwOnError: true });
+        throw new Error('Space command was refused by the server');
+      }
+      runtime.operations.shift();
+      const current = useSpaceDocumentStore.getState().documents[canvasId];
+      if (current) {
+        setPooledDocument(canvasId, {
+          ...current,
+          version: Math.max(current.version, response.toVersion),
+          basis: response.basis ?? current.basis,
+        });
+        runtime.queue.setBaselines(
+          operation.createdNodes,
+          response.nodeContentRevisions,
+        );
+      }
+    }
+  };
+  const promise = run()
+    .catch((error: unknown) => {
+      runtime.executeError = error;
+      console.error(
+        '[spaceDocumentStore] Failed to execute Space commands:',
+        canvasId,
+        error,
+      );
+      throw error;
+    })
+    .finally(() => {
+      runtime.executing = false;
+      if (
+        runtimes.get(canvasId) === runtime &&
+        runtime.operations.length > 0 &&
+        !runtime.executeError &&
+        !runtime.refused
+      ) {
+        startPooledOperations(canvasId, runtime);
+      }
+    });
+  runtime.executeChain = promise;
+  void promise.catch(() => undefined);
+}
+
 function submitPooledCommands(
   canvasId: string,
   inputCommands: readonly CanvasCommand[],
@@ -809,38 +961,18 @@ function submitPooledCommands(
 
   const operationId = crypto.randomUUID();
   runtime.ownOperationIds.add(operationId);
-  runtime.executeChain = runtime.executeChain
-    .then(async () => {
-      const latest = useSpaceDocumentStore.getState().documents[canvasId];
-      const response = await postCanvasExecute(canvasId, {
-        operationId,
-        originator: { tabId: CANVAS_PAGE_ID },
-        edits: [
-          {
-            commands: forServer.commands,
-            ...(latest?.basis ? { basis: latest.basis } : {}),
-          },
-        ],
-      });
-      setPooledDocument(canvasId, (prev) =>
-        prev
-          ? {
-              ...prev,
-              version: Math.max(prev.version, response.toVersion),
-              basis: response.basis ?? prev.basis,
-            }
-          : defaultPooledDocument(canvasId),
-      );
-    })
-    .catch((error) => {
-      runtime.ownOperationIds.delete(operationId);
-      console.error(
-        '[spaceDocumentStore] Failed to execute Space commands:',
-        canvasId,
-        error,
-      );
-      void ensureSpaceLoaded(canvasId, { force: true });
-    });
+  runtime.operations.push({
+    operationId,
+    commands: structuredClone(forServer.commands),
+    createdNodes: structuredClone(createdNodes),
+  });
+  if (
+    runtime.operations.length === 1 &&
+    !runtime.executeError &&
+    !runtime.refused
+  ) {
+    startPooledOperations(canvasId, runtime);
+  }
 }
 
 export function updateSpaceNodeData(
@@ -856,13 +988,32 @@ export function updateSpaceNodeData(
   }
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (!doc || !canWriteSpaceAccess(canvasId, doc.access)) return;
-  const nextNodes = doc.nodes.map((node) =>
+  const contentPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => NODE_CONTENT_KEYS.has(key)),
+  );
+  const structuralPatch = Object.fromEntries(
+    Object.entries(patch).filter(([key]) => !NODE_CONTENT_KEYS.has(key)),
+  );
+  if (Object.keys(structuralPatch).length > 0) {
+    submitPooledCommands(canvasId, [
+      {
+        type: 'MERGE_NODE_DATA',
+        patches: [
+          { nodeId: nodeId as `node-${string}`, patch: structuralPatch },
+        ],
+      },
+    ]);
+  }
+  if (Object.keys(contentPatch).length === 0) return;
+  const current = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!current) return;
+  const nextNodes = current.nodes.map((node) =>
     node.id === nodeId
       ? {
           ...node,
           data: {
             ...(node.data ?? {}),
-            ...patch,
+            ...contentPatch,
           },
         }
       : node,
@@ -1262,6 +1413,8 @@ export function hasUnsavedPooledSpaceEdits(): boolean {
   for (const [canvasId, runtime] of runtimes.entries()) {
     if (canvasId === primaryCanvasId) continue;
     if (
+      runtime.operations.length > 0 ||
+      runtime.executeError !== null ||
       runtime.queue.hasUnsavedContent(canvasId) ||
       hasDirtyDataPreviewSessions(canvasId)
     ) {
@@ -1273,12 +1426,21 @@ export function hasUnsavedPooledSpaceEdits(): boolean {
 
 export async function awaitSpaceNodeCreation(
   canvasId: string,
-  _nodeId: string,
+  nodeId: string,
 ): Promise<void> {
   if (!canvasId || getPrimaryCanvasState()?.canvasId === canvasId) return;
   const runtime = runtimes.get(canvasId);
   if (runtime) {
-    await runtime.executeChain;
+    if (runtime.refusedCreatedIds.includes(nodeId)) {
+      throw runtime.executeError ?? new Error('Space creation was refused');
+    }
+    while (
+      runtime.operations.some((op) =>
+        op.createdNodes.some((n) => n.id === nodeId),
+      )
+    ) {
+      await runtime.executeChain;
+    }
   }
 }
 
@@ -1287,10 +1449,25 @@ async function drainPooledSpaceRuntime(
   runtime: PooledSpaceRuntime,
 ): Promise<void> {
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (runtime.refused && !runtime.executing) {
+    if (runtime.refusedCreatedIds.some((id) => runtime.queue.hasUnsaved(id))) {
+      throw runtime.executeError ?? new Error('Space creation was refused');
+    }
+    await ensureSpaceLoaded(canvasId, { force: true, throwOnError: true });
+    runtime.refused = false;
+    runtime.refusedCreatedIds = [];
+    runtime.executeError = null;
+    if (runtime.operations.length) startPooledOperations(canvasId, runtime);
+    else runtime.executeChain = Promise.resolve();
+  }
+  if (runtime.executeError && !runtime.refused)
+    startPooledOperations(canvasId, runtime);
   if (!doc?.isLoading) {
     runtime.queue.retryFailedSaves(canvasId);
   }
-  await runtime.executeChain;
+  do {
+    await runtime.executeChain;
+  } while (runtime.operations.length > 0);
   await runtime.queue.flushAll();
   if (runtime.queue.hasPendingRestoredContent()) {
     throw new Error(
@@ -1329,12 +1506,20 @@ export async function discardPooledSpaceSaves(): Promise<void> {
   const primaryCanvasId = getPrimaryCanvasState()?.canvasId;
   for (const [canvasId, runtime] of runtimes.entries()) {
     if (canvasId === primaryCanvasId) continue;
-    const hasUnsaved = runtime.queue.hasUnsavedContent(canvasId);
+    const hasUnsaved =
+      runtime.queue.hasUnsavedContent(canvasId) ||
+      runtime.operations.length > 0 ||
+      runtime.executeError !== null;
     const hasDirtyDrafts = hasDirtyDataPreviewSessions(canvasId);
     if (!hasUnsaved && !hasDirtyDrafts) continue;
     const resume = runtime.queue.suspendCanvas(canvasId);
     try {
-      await runtime.executeChain;
+      await runtime.executeChain.catch(() => undefined);
+      runtime.operations = [];
+      runtime.executeError = null;
+      runtime.refused = false;
+      runtime.refusedCreatedIds = [];
+      runtime.ownOperationIds.clear();
       runtime.queue.discardCanvas(canvasId);
       useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
       if (hasUnsaved) {
