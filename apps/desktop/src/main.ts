@@ -1277,7 +1277,7 @@ function createWindow(url: string): void {
   // *who* draws the caption buttons (min/max/close):
   //   - Windows: `titleBarOverlay` keeps the native buttons in the
   //     top-right corner, just transparent over our HTML chrome. We
-  //     hand it the same height so the buttons line up with our row.
+  //     leave one pixel below the native overlay for the Shell divider.
   //   - macOS: position the native buttons inside the HTML strip and
   //     reserve their left-side gutter in the Shell.
   //   - Linux: no overlay support yet, so we go fully frameless. v1
@@ -1293,7 +1293,10 @@ function createWindow(url: string): void {
     process.platform === 'win32'
       ? {
           titleBarStyle: 'hidden' as const,
-          titleBarOverlay: WINDOWS_TITLE_BAR_OVERLAY,
+          titleBarOverlay: {
+            ...WINDOWS_TITLE_BAR_OVERLAY,
+            height: WINDOWS_TITLE_BAR_OVERLAY.height - 1,
+          },
         }
       : process.platform === 'darwin'
         ? {

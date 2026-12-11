@@ -9,7 +9,8 @@
  *
  *   1. The main process feeds it to Electron's `titleBarOverlay.height`
  *      on Windows so the OS-drawn caption buttons (min/max/close)
- *      vertically align with our HTML row.
+ *      vertically align with our HTML row. The main Shell reserves its
+ *      final pixel for a divider by shortening only its native overlay.
  *   2. `WindowChrome` reads it through the preload `electronBridge` to
  *      size its own root element.
  *
