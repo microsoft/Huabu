@@ -64,7 +64,11 @@ export type AgentConnection = Omit<
   AgentletConnection,
   'sessionProfile' | 'agentletProfile'
 >;
-export type { AcpMessage, LifecycleEvent } from '@agentlet/protocol';
+export type {
+  AcpMessage,
+  HarnessSessionPreferences,
+  LifecycleEvent,
+} from '@agentlet/protocol';
 export { AgentletRequestError } from '@agenetes/agentlet-gateway';
 export { AgentProfileError } from '@agenetes/agent-profile';
 export type {
