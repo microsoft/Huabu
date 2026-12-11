@@ -246,8 +246,9 @@ describe('PDF and Web PreviewCard integration', () => {
     expect(container.querySelector('p')?.textContent).toBe('Still readable');
     expect(container.textContent).toContain('node.previewFailed');
     expect(
-      container.querySelector('[title="Invalid PDF structure"]'),
-    ).not.toBeNull();
+      container.querySelector('.preview-card__fallback [role="status"]')
+        ?.textContent,
+    ).toBe('node.previewFailed: Invalid PDF structure');
     mocks.thumbnail.mockClear();
     await renderPdf({ label: 'Renamed without retry' });
     expect(mocks.thumbnail).not.toHaveBeenCalled();
@@ -273,7 +274,7 @@ describe('PDF and Web PreviewCard integration', () => {
       onError: (error: Error) => void;
     };
     act(() => failedProps.onError(new Error('Capture failed')));
-    expect(container.querySelector('.preview-card__cover')).toBeNull();
+    expect(container.querySelector('.preview-card__fallback')).not.toBeNull();
     expect(container.querySelector('[data-thumbnail]')).toBeNull();
     expect(container.querySelector('h3')?.textContent).toBe('Original PDF');
     expect(container.querySelector('p')?.textContent).toBe('Saved PDF notes');
@@ -353,19 +354,20 @@ describe('PDF and Web PreviewCard integration', () => {
     expect(container.querySelector('h3')?.textContent).toBe('Real web title');
   });
 
-  it('retains saved web metadata when extraction fails without a cover', async () => {
+  it('retains saved web metadata when extraction fails, with the notice where the cover goes', async () => {
     mocks.getWebPreview.mockRejectedValue(new Error('Preview unavailable'));
     await renderWeb({ label: 'Saved title', summary: 'Saved summary' });
     expect(container.textContent).toContain('node.previewFailed');
     expect(
-      container.querySelector('[title="Preview unavailable"]'),
-    ).not.toBeNull();
+      container.querySelector('.preview-card__fallback [role="status"]')
+        ?.textContent,
+    ).toBe('node.previewFailed: Preview unavailable');
     expect(container.querySelector('[data-loading]')).toBeNull();
-    expect(container.querySelector('.preview-card__cover')).toBeNull();
+    expect(container.querySelector('.preview-card__fallback')).not.toBeNull();
     expect(container.querySelector('h3')?.textContent).toBe('Saved title');
     expect(container.querySelector('p')?.textContent).toBe('Saved summary');
     expect(
-      container.querySelectorAll('[title="Preview unavailable"]'),
+      container.querySelectorAll('.preview-card__fallback [role="status"]'),
     ).toHaveLength(1);
   });
 

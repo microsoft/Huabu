@@ -627,7 +627,8 @@ describe('PreviewCard', () => {
         ?.classList.contains('bg-bg-default'),
     ).toBe(true);
     imageEvent('error');
-    expect(container.querySelector('.preview-card__cover')).toBeNull();
+    expect(container.querySelector('.preview-card__image')).toBeNull();
+    expect(container.querySelector('.preview-card__fallback')).not.toBeNull();
   });
   it('keeps Web covers and manual PDF covers on the normal surface', () => {
     for (const nodeType of ['web', 'pdf']) {
@@ -723,23 +724,13 @@ describe('PreviewCard', () => {
     },
   );
 
-  it('moves the PDF label from the preview to the heading on failure and back on retry', () => {
+  it('keeps the PDF label on the cover area when the preview fails and after a retry', () => {
     render({ image: '/cover.jpg', summary: 'Document summary' });
     expect(
       container.querySelector('.preview-card__cover-label')?.textContent,
     ).toBe('PDF');
     imageEvent('error');
-    expect(container.querySelector('.preview-card__cover-label')).toBeNull();
-    expect(
-      container.querySelector(
-        '.preview-card__heading .preview-card__type-label',
-      )?.textContent,
-    ).toBe('PDF');
-    act(() =>
-      container
-        .querySelector('button')
-        ?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-    );
+    expect(container.querySelector('.preview-card__fallback')).not.toBeNull();
     expect(
       container.querySelector('.preview-card__cover-label')?.textContent,
     ).toBe('PDF');
@@ -748,6 +739,15 @@ describe('PreviewCard', () => {
         '.preview-card__heading .preview-card__type-label',
       ),
     ).toBeNull();
+    act(() =>
+      container
+        .querySelector('button')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true })),
+    );
+    expect(container.querySelector('.preview-card__fallback')).toBeNull();
+    expect(
+      container.querySelector('.preview-card__cover-label')?.textContent,
+    ).toBe('PDF');
   });
 
   it.each([
@@ -854,7 +854,9 @@ describe('PreviewCard', () => {
       favicons.forEach((image) => image.dispatchEvent(new Event('error')));
     });
     expect(container.querySelectorAll('img')).toHaveLength(0);
-    expect(container.querySelectorAll('svg')).toHaveLength(1);
+    expect(
+      container.querySelectorAll('.preview-card__metadata svg'),
+    ).toHaveLength(1);
     render({ nodeType: 'web', source: 'example.com', favicon: '/new.ico' });
     expect(container.querySelectorAll('img')).toHaveLength(1);
   });
@@ -862,12 +864,18 @@ describe('PreviewCard', () => {
   it('shows unavailable and source-error states without hiding their details', () => {
     render({ loading: true });
     expect(container.querySelector('[role="status"]')).not.toBeNull();
-    render({ loading: true, error: 'The preview request failed' });
+    render({
+      loading: true,
+      error: 'The preview request failed',
+      summary: 'Keep this summary',
+    });
     expect(container.querySelector('[data-loading]')).toBeNull();
     expect(container.textContent).toContain('node.previewFailed');
+    expect(container.textContent).toContain('Keep this summary');
     expect(
-      container.querySelector('.preview-card__error')?.getAttribute('title'),
-    ).toBe('The preview request failed');
+      container.querySelector('.preview-card__fallback [role="status"]')
+        ?.textContent,
+    ).toBe('node.previewFailed: The preview request failed');
   });
 
   it.each([
@@ -884,7 +892,7 @@ describe('PreviewCard', () => {
           ?.getAttribute('data-orientation'),
       ).toBe('text');
       expect(container.querySelector('.preview-card__cover')).toBeNull();
-      expect(container.querySelector('.preview-card__error')).toBeNull();
+      expect(container.querySelector('.preview-card__fallback')).toBeNull();
       expect(container.textContent).not.toContain('node.noPreview');
       expect(
         container
@@ -916,7 +924,7 @@ describe('PreviewCard', () => {
     ).toBe('/same-cover.jpg');
     expect(container.querySelector('[data-loading]')).not.toBeNull();
     imageEvent('load');
-    expect(container.querySelector('.preview-card__error')).toBeNull();
+    expect(container.querySelector('.preview-card__fallback')).toBeNull();
     expect(container.textContent).toContain('Keep this summary');
   });
 
@@ -987,6 +995,18 @@ describe('PreviewCard', () => {
       }
     },
   );
+
+  it('announces the failure apart from the retry button, which names only its action', () => {
+    render({ error: 'Source failed', onRetry: vi.fn() });
+    const status = container.querySelector(
+      '.preview-card__fallback > [role="status"]',
+    );
+    expect(status?.textContent).toBe('node.previewFailed: Source failed');
+    const button = container.querySelector('button');
+    expect(button?.contains(status)).toBe(false);
+    expect(button?.getAttribute('aria-label')).toBe('messages.retry');
+    expect(button?.getAttribute('aria-describedby')).toBe(status?.id);
+  });
 
   it('requests a source retry only when the user asks', () => {
     const retry = vi.fn();

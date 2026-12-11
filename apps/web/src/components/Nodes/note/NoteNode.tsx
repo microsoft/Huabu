@@ -570,7 +570,7 @@ export const NoteNode = memo(
         )}
       >
         {isContentMissing ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <>
             <div
