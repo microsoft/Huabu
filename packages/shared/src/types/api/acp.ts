@@ -556,12 +556,26 @@ export const connectionShellSchema = z.enum(['posix', 'powershell']);
 export type ConnectionShell = z.infer<typeof connectionShellSchema>;
 export const connectionCopyFormatSchema = z.enum(['command', 'env-file']);
 export type ConnectionCopyFormat = z.infer<typeof connectionCopyFormatSchema>;
+/**
+ * What the copied command carries:
+ * - `token`: the reusable shared or per-person connection credential.
+ * - `enrollment`: a one-time code that enrolls the device with a key it
+ *   generates and keeps. Requires device enrollment on the Server and the
+ *   `command` format; with `agentletId` the code enrolls only that device.
+ */
+export const connectionCredentialKindSchema = z.enum(['token', 'enrollment']);
+export type ConnectionCredentialKind = z.infer<
+  typeof connectionCredentialKindSchema
+>;
 export const agentletConnectionCommandRequestSchema = z
   .object({
     origin: z.url().max(2048),
     shell: connectionShellSchema,
     format: connectionCopyFormatSchema,
+    /** Device ID to reconnect or re-enroll; the command keeps that identity. */
     agentletId: z.string().min(1).optional(),
+    /** Defaults to `token`. */
+    credential: connectionCredentialKindSchema.optional(),
   })
   .strict();
 export type AgentletConnectionCommandRequest = z.infer<
@@ -578,8 +592,11 @@ export type AgentletConnectionCommandWarning = z.infer<
 
 export const agentletConnectionCommandResponseSchema = z.object({
   content: z.string().min(1),
+  /** Where the credential comes from; `managed` for an enrollment code. */
   source: connectionTokenSourceSchema,
   warnings: z.array(agentletConnectionCommandWarningSchema),
+  /** UTC ISO 8601 expiry of the one-time code; only for `enrollment`. */
+  expiresAt: z.iso.datetime().optional(),
 });
 export type AgentletConnectionCommandResponse = z.infer<
   typeof agentletConnectionCommandResponseSchema

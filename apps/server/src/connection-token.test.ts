@@ -144,8 +144,8 @@ describe('immutable connection token', () => {
           HUABU_PUBLIC_ORIGIN: request.origin,
           HUABU_CONNECTION_TOKEN: '  environment-token  ',
         },
-      }).token,
-    ).toBe(getConnectionToken());
+      }),
+    ).toMatchObject({ token: getConnectionToken() });
     vi.stubEnv('HUABU_CONNECTION_TOKEN', 'changed');
     await initializeConnectionToken();
     expect(getConnectionToken()).toBe('environment-token');
@@ -312,5 +312,92 @@ console.log(JSON.stringify({origin: process.env.HUABU_PUBLIC_ORIGIN, token: proc
     await expect(
       buildAgentletConnectionCommand({ ...request, origin }),
     ).rejects.toThrow('Origin must be an HTTP(S) origin without a path');
+  });
+});
+
+describe('enrollment copy text', () => {
+  const credential = {
+    kind: 'enrollment' as const,
+    code: "code'with$quote",
+    expiresAt: '2026-12-08T10:10:00.000Z',
+    origin: 'https://public.huabu.example',
+  };
+  it('awaits managed-token storage before returning a one-time enrollment command', async () => {
+    mocks.getPersistedSecret.mockReturnValue(null);
+    await initializeConnectionToken();
+    mocks.setSecret.mockRejectedValueOnce(new Error('write failed'));
+    await expect(
+      buildAgentletConnectionCommand(request, credential),
+    ).rejects.toThrow('write failed');
+    const result = await buildAgentletConnectionCommand(request, credential);
+    expect(mocks.setSecret).toHaveBeenCalledTimes(2);
+    expect(result.expiresAt).toBe(credential.expiresAt);
+    expect(result.content).toContain('HUABU_ENROLLMENT_CODE');
+    expect(result.content).not.toContain(getConnectionToken());
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'carries only the one-time code under the public origin and keeps the device ID in a real POSIX shell',
+    async () => {
+      vi.stubEnv('HUABU_CONNECTION_TOKEN', 'reusable-token');
+      const result = await buildAgentletConnectionCommand(
+        { ...request, origin: 'http://localhost:5173', agentletId: 'dev-1' },
+        credential,
+      );
+      expect(result).toMatchObject({
+        source: 'managed',
+        warnings: [],
+        expiresAt: credential.expiresAt,
+      });
+      expect(result.content).not.toContain('reusable-token');
+      expect(result.content).not.toContain('HUABU_CONNECTION_TOKEN');
+      const folder = mkdtempSync(join(tmpdir(), 'huabu-enroll-command-'));
+      try {
+        writeFileSync(
+          join(folder, 'pnpm'),
+          `#!${process.execPath}
+console.log(JSON.stringify({origin: process.env.HUABU_PUBLIC_ORIGIN, code: process.env.HUABU_ENROLLMENT_CODE, args: process.argv.slice(2)}));
+`,
+          { mode: 0o700 },
+        );
+        const output = execFileSync('sh', ['-c', result.content], {
+          encoding: 'utf8',
+          env: { ...process.env, PATH: `${folder}:${process.env.PATH}` },
+        });
+        const child = JSON.parse(output);
+        expect(child).toEqual({
+          origin: credential.origin,
+          code: credential.code,
+          args: [
+            'start:daemon',
+            '--device-auth',
+            '--max-agents',
+            '7',
+            '--agentlet-id=dev-1',
+          ],
+        });
+        expect(parseDaemonArgs(child.args.slice(1))['device-auth']).toBe(true);
+      } finally {
+        rmSync(folder, { recursive: true, force: true });
+      }
+    },
+  );
+  it('restores the previous PowerShell code variable and refuses a dotenv file', async () => {
+    const result = await buildAgentletConnectionCommand(
+      { ...request, shell: 'powershell' },
+      credential,
+    );
+    expect(result.content).toContain(
+      "$env:HUABU_ENROLLMENT_CODE = 'code''with$quote'",
+    );
+    expect(result.content).toContain(
+      "SetEnvironmentVariable('HUABU_ENROLLMENT_CODE', $huabuPreviousToken, 'Process')",
+    );
+    await expect(
+      buildAgentletConnectionCommand(
+        { ...request, format: 'env-file' },
+        credential,
+      ),
+    ).rejects.toThrow('only as a command');
   });
 });

@@ -10,9 +10,26 @@ export {
   AgentMethods,
   ServerMethods,
   ErrorCodes,
+  ENROLLMENT_CODE_ENV,
 } from './constants.js';
 
 export * from './filesystem.js';
+
+export {
+  DEVICE_AUTH_QUERY,
+  DEVICE_HELLO_SCHEME,
+  DEVICE_PROOF_DOMAIN,
+  deviceProofInput,
+} from './device-enrollment.js';
+export type {
+  DeviceProofFields,
+  DevicePublicKey,
+  DeviceTokens,
+  RedeemEnrollmentRequest,
+  RefreshChallengeRequest,
+  RefreshChallengeResponse,
+  RefreshEnrollmentRequest,
+} from './device-enrollment.js';
 
 export { parseAcpHarnessLaunch, parseAgentProfileLaunch } from './harness.js';
 export {

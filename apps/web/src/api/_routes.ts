@@ -220,6 +220,10 @@ export const routes = {
   acpRuntimeConfig: '/acp/runtime-config',
   acpConnectionCommand: '/acp/connection-command',
   acpConnectionCredentialsReset: '/acp/connection-credentials/reset',
+  // Bubble with a configured public origin serves these enrollment routes.
+  agentletEnrollments: '/agentlet/enrollments',
+  agentletEnrollment: (enrollmentId: string) =>
+    `/agentlet/enrollments/${enc(enrollmentId)}`,
   acpThreadCachedMeta: (
     threadId: string,
     canvasId?: string,

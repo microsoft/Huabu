@@ -9,6 +9,7 @@ import {
 
 import { useCanvasAttentionStore } from '@/store/canvasAttentionStore';
 import useCanvasStore from '@/store/canvasStore';
+import { useImportPlaceholderStore } from '@/store/importPlaceholderStore';
 
 /** Shield React Flow without swallowing document-level overlay dismissal. */
 export function handleCanvasFocusEscape(event: ReactKeyboardEvent) {
@@ -43,6 +44,15 @@ export function useCanvasFocusEscape(rootRef: RefObject<HTMLElement | null>) {
 
       const target = event.target;
       const store = useCanvasStore.getState();
+      // An upload card is selected like a node but is not in the store.
+      const selectedCards = new Set(
+        useImportPlaceholderStore
+          .getState()
+          .placeholders.filter(
+            (card) => card.canvasId === store.canvasId && card.selected,
+          )
+          .map((card) => card.id),
+      );
       // Pointer selection need not focus an element. In that case Escape is
       // dispatched on body, not on the programmatically focusable canvas root.
       const idleCanvasTarget =
@@ -55,7 +65,8 @@ export function useCanvasFocusEscape(rootRef: RefObject<HTMLElement | null>) {
               '.react-flow, .react-flow__pane, .react-flow__renderer',
             )));
       if (target === root || idleCanvasTarget) {
-        if (!store.nodes.some((node) => node.selected)) return;
+        if (!store.nodes.some((node) => node.selected) && !selectedCards.size)
+          return;
         store.selectNodes([]);
         root.focus({ preventScroll: true });
       } else {
@@ -63,10 +74,11 @@ export function useCanvasFocusEscape(rootRef: RefObject<HTMLElement | null>) {
         const inSelectedNode =
           node &&
           root.contains(node) &&
-          store.nodes.some(
-            (entry) =>
-              entry.id === node.getAttribute('data-id') && entry.selected,
-          );
+          (selectedCards.has(node.getAttribute('data-id') ?? '') ||
+            store.nodes.some(
+              (entry) =>
+                entry.id === node.getAttribute('data-id') && entry.selected,
+            ));
         const inToolbar =
           target.closest('.node-floating-toolbar') &&
           store.canvasWrapper === root;

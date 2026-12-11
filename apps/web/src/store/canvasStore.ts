@@ -126,12 +126,13 @@ import {
 } from '@/utils/spaceHierarchy';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
+import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import { canStartEditing } from './canvasPresence/editLock';
 import { pageIsEditing } from './canvasPresence/localEditing';
 import { useIdentityStore } from './identityStore';
+import { useImportPlaceholderStore } from './importPlaceholderStore';
 import { useWorkspaceStore } from './workspaceStore';
-import { getCanvas, postCanvasExecute, associateAgentNode } from '../api';
 import { ApiError } from '../api/_client';
 import { agentApi } from '../api/agent';
 import { cloneArtifactToCanvas, resolveArtifactUrl } from '../api/artifact';
@@ -3397,9 +3398,7 @@ function rollbackFailedQuestions(canvasId: string, nodes: Node[]): void {
       (edge) => !failedIds.has(edge.source) && !failedIds.has(edge.target),
     ),
   });
-  usePreviewWorkspaceStore
-    .getState()
-    .validate(new Set(useCanvasStore.getState().nodes.map((node) => node.id)));
+  closeTabsOfNodesRemovedHere(canvasId, [...failedIds]);
 }
 
 /**
@@ -3569,6 +3568,25 @@ function retryFailedRestores(canvasId: string, nodeId: string): void {
 }
 
 /**
+ * Bring the Preview Workspace in step after this page removed nodes itself:
+ * by a command batch, or by an undo or redo that takes them away.
+ *
+ * An Agent node's tab closes with the node. A deletion arriving from
+ * elsewhere keeps the transcript open instead (see the workspace store's
+ * `validate`), which is why the tabs are closed before validating.
+ */
+function closeTabsOfNodesRemovedHere(
+  canvasId: string,
+  removedNodeIds: readonly string[],
+): void {
+  const preview = usePreviewWorkspaceStore.getState();
+  preview.closeRemovedNodeTabs(canvasId, removedNodeIds);
+  preview.validate(
+    new Set(useCanvasStore.getState().nodes.map((node) => node.id)),
+  );
+}
+
+/**
  * Undo or redo one history entry.
  *
  * The entry is a snapshot of the Space before one local edit. It is put
@@ -3669,13 +3687,16 @@ function restoreFromHistory(direction: 'undo' | 'redo'): void {
 
   // A node this undo removed leaves the server with the batch just queued.
   const remainingIds = new Set(target.nodes.map((node) => node.id));
+  const removedIds: string[] = [];
   for (const node of nodes) {
     if (remainingIds.has(node.id)) continue;
+    removedIds.push(node.id);
     trackNodeRemoval(canvasId, node.id, [
       questionCreations.get(`${canvasId}\0${node.id}`)?.promise,
       sent,
     ]);
   }
+  if (removedIds.length > 0) closeTabsOfNodesRemovedHere(canvasId, removedIds);
 }
 
 /**
@@ -4096,8 +4117,11 @@ const useCanvasStore = create<RFState>()(
         // renderer measured; the server lays out from the reported boxes.
         setNodes: (nodes) => set({ nodes }),
         forgetNodeContent: nodeContentQueue.forgetNode,
-        validatePreviewNodes: (liveNodeIds) =>
-          usePreviewWorkspaceStore.getState().validate(liveNodeIds),
+        validatePreviewNodes: () =>
+          closeTabsOfNodesRemovedHere(
+            state.canvasId,
+            pendingEffects.deletedNodeIds,
+          ),
       });
       return { refused: false };
     },
@@ -4269,6 +4293,10 @@ const useCanvasStore = create<RFState>()(
       get()._setStateRaw({
         nodes: stripLegacyNodeLocks(orderedNodes as Node[]),
         edges: applied.edges as Edge[],
+        // The raw setter does not follow the history; an update can have
+        // added an entry above, and the undo buttons read these.
+        canUndo: canvasHistoryManager.canUndo,
+        canRedo: canvasHistoryManager.canRedo,
       });
       adoptVersion(toVersion);
 
@@ -6411,6 +6439,12 @@ const useCanvasStore = create<RFState>()(
 
     selectNodes: (ids, multiSelect = false) => {
       const state = get();
+      // Upload cards are selected next to the nodes but live outside this
+      // store; replacing the selection replaces theirs too.
+      if (!multiSelect)
+        useImportPlaceholderStore
+          .getState()
+          .setAllSelected(state.canvasId, false);
       const workspace = useWorkspaceStore.getState();
       if (state.canvasId === workspace.worldCanvasId) {
         const visible = new Set(

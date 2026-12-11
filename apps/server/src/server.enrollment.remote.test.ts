@@ -11,6 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { Pool } from 'pg';
 import { expect, inject, it, vi } from 'vitest';
 
+import {
+  fetchDesktopAgentCredential,
+  fetchDesktopEnrollment,
+} from '@huabu/client-runtime/desktop';
+
 import type {} from './test-support/storage-containers.js';
 
 async function stop(child?: ChildProcess) {
@@ -157,13 +162,15 @@ it('keeps a running v1 daemon across Bubble restarts with and without enrollment
       'Unsupported Agentlet authentication',
     );
     refused.close();
-    const response = await fetch(origin + '/api/acp/connection-credentials', {
-      method: 'POST',
-      headers,
-      body: '{}',
-    });
-    expect(response.status).toBe(200);
-    const { token } = await response.json();
+    const signedInFetch: typeof fetch = (input, init) => {
+      const signedHeaders = new Headers(init?.headers);
+      signedHeaders.set('authorization', headers.authorization);
+      return fetch(input, { ...init, headers: signedHeaders });
+    };
+    expect(
+      await fetchDesktopEnrollment(origin, 'restart-device', signedInFetch),
+    ).toBeNull();
+    const [token] = await fetchDesktopAgentCredential(origin, signedInFetch);
     const child = spawn(
       process.execPath,
       [
@@ -202,13 +209,13 @@ it('keeps a running v1 daemon across Bubble restarts with and without enrollment
         'agentlet_enrollments',
         'agentlet_refresh_challenges',
       ]);
-      const code = await fetch(origin + '/api/agentlet/enrollment-codes', {
-        method: 'POST',
-        headers,
-        body: '{}',
-      });
-      expect(code.status).toBe(200);
-      expect(await code.json()).toMatchObject({ origin, principalId: 'owner' });
+      const enrollment = await fetchDesktopEnrollment(
+        origin,
+        'restart-device',
+        signedInFetch,
+      );
+      expect(enrollment?.issuer.principalId).toBe('owner');
+      expect(enrollment?.maxAgents).toBeGreaterThan(0);
     }
   } finally {
     try {

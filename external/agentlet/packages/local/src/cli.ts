@@ -1,9 +1,23 @@
 import { Command } from 'commander';
+import { ENROLLMENT_CODE_ENV } from '@agentlet/protocol';
 import { parseBootstrapEnv } from './bootstrap-env.js';
+import type { CredentialStoreKind } from './credential-vault.js';
+
+/** Key-bound device credential instead of a shared connection token. */
+export interface DeviceAuthOptions {
+  /** Host enrollment API base; its origin is signed into every proof. */
+  enrollmentUrl: string;
+  /** Protected store for the device key and refresh credential. */
+  store: CredentialStoreKind;
+  /** One-time code to redeem at startup, read from the environment. */
+  enrollmentCode?: string;
+}
 
 export interface AgentletOptions {
   server: string;
+  /** Shared connection token; empty when `deviceAuth` is set. */
   token: string;
+  deviceAuth?: DeviceAuthOptions;
   reconnectMax: number;
   bufferLimit: number;
   heartbeat: number;
@@ -50,6 +64,15 @@ export function parseCli(argv: string[]): CliResult {
       'Authentication token (or set AGENTLET_TOKEN env var)',
     )
     .option(
+      '--enrollment-url <url>',
+      `Authenticate with a key-bound device credential from this host enrollment API instead of a token; a one-time code in ${ENROLLMENT_CODE_ENV} enrolls the device`,
+    )
+    .option(
+      '--credential-store <store>',
+      'Device credential store: secret-service (default) or parent-process',
+      'secret-service',
+    )
+    .option(
       '--reconnect-max <seconds>',
       'Maximum reconnection backoff in seconds',
       '30',
@@ -90,10 +113,40 @@ export function parseCli(argv: string[]): CliResult {
       [],
     )
     .action((opts) => {
-      const token = opts.token || process.env['AGENTLET_TOKEN'];
-      if (!token) {
+      // Read once and remove, so no child process can inherit the code.
+      const enrollmentCode = process.env[ENROLLMENT_CODE_ENV]?.trim();
+      delete process.env[ENROLLMENT_CODE_ENV];
+      let deviceAuth: DeviceAuthOptions | undefined;
+      if (opts.enrollmentUrl) {
+        if (
+          opts.credentialStore !== 'secret-service' &&
+          opts.credentialStore !== 'parent-process'
+        ) {
+          console.error(
+            'Error: --credential-store must be secret-service or parent-process',
+          );
+          process.exit(1);
+        }
+        if (opts.token) {
+          console.error(
+            'Error: use either --enrollment-url or a token, not both',
+          );
+          process.exit(1);
+        }
+        // A device credential replaces the shared token entirely.
+        delete process.env['AGENTLET_TOKEN'];
+        deviceAuth = {
+          enrollmentUrl: opts.enrollmentUrl,
+          store: opts.credentialStore,
+          ...(enrollmentCode ? { enrollmentCode } : {}),
+        };
+      }
+      const token = deviceAuth
+        ? ''
+        : opts.token || process.env['AGENTLET_TOKEN'];
+      if (!deviceAuth && !token) {
         console.error(
-          'Error: --token is required (or set AGENTLET_TOKEN environment variable)',
+          'Error: --token is required (or set AGENTLET_TOKEN environment variable, or use --enrollment-url)',
         );
         process.exit(1);
       }
@@ -102,7 +155,8 @@ export function parseCli(argv: string[]): CliResult {
         mode: 'daemon',
         options: {
           server: opts.server,
-          token,
+          token: token ?? '',
+          ...(deviceAuth ? { deviceAuth } : {}),
           reconnectMax: positiveSafeInteger(
             opts.reconnectMax,
             '--reconnect-max',

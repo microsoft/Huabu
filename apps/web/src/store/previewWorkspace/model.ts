@@ -572,22 +572,22 @@ export function closeTabs(
 }
 
 /**
- * Closes source-Space node and conversation tabs whose underlying node was
- * moved to another Space, leaving unmoved nodes, unbound Chats, URLs,
- * node-free file previews, and other-Space remote conversations intact.
+ * Closes the node and conversation tabs of the given nodes of one Space,
+ * leaving other nodes, unbound Chats, URLs, node-free file previews, and
+ * other-Space remote conversations intact.
  */
-export function closeMovedNodeTabs(
+export function closeNodeTabs(
   workspace: CanvasPreviewWorkspace,
   canvasId: string,
-  movedNodeIds: ReadonlySet<string>,
+  nodeIds: ReadonlySet<string>,
 ): CanvasPreviewWorkspace {
-  if (!canvasId || movedNodeIds.size === 0) return workspace;
+  if (!canvasId || nodeIds.size === 0) return workspace;
   const removed = new Set<string>();
   for (const tab of Object.values(workspace.tabs)) {
     if (
       (tab.target.kind === 'node' || tab.target.kind === 'conversation') &&
       tab.target.canvasId === canvasId &&
-      movedNodeIds.has(tab.target.nodeId)
+      nodeIds.has(tab.target.nodeId)
     ) {
       removed.add(tab.id);
     }

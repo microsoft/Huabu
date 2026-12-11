@@ -5,20 +5,34 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { toast } from '@/components/Common/Toast';
 import {
   getElectronBridge,
   type ElectronLocalAgentState,
 } from '@/hooks/useElectron';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 
 import { ConnectedDevicesSetting } from './ConnectedDevicesSetting';
 
 import type { ConnectedAgentletDevice } from '@/api/acp';
-import type { AgentletDevice, AgentProfileView } from '@huabu/shared';
+import type {
+  AgentletDevice,
+  AgentProfileView,
+  EnrollmentList,
+} from '@huabu/shared';
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/hooks/useElectron', () => ({ getElectronBridge: vi.fn() }));
+vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
+const enrollmentApi = vi.hoisted(() => ({
+  listDeviceEnrollments: vi.fn(
+    async (): Promise<EnrollmentList | null> => null,
+  ),
+  revokeDeviceEnrollment: vi.fn(async () => undefined),
+}));
+vi.mock('@/api/acp', () => enrollmentApi);
 const refresh = vi.hoisted(() => vi.fn(async () => undefined));
 const renameDevice = vi.hoisted(() => vi.fn(async () => undefined));
 let connectedDevices: ConnectedAgentletDevice[] = [];
@@ -69,6 +83,13 @@ const api = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  enrollmentApi.listDeviceEnrollments.mockResolvedValue(null);
+  useDeviceEnrollmentStore.setState({
+    available: undefined,
+    devices: new Map(),
+    loading: false,
+    error: null,
+  });
   renameDevice.mockReset().mockResolvedValue(undefined);
   connectedDevices = [];
   knownDevices = [];
@@ -795,5 +816,386 @@ describe('connected device settings', () => {
       'settings.localAgentDisconnect',
     );
     expect(connectedRows[1].textContent).toContain('Server: linux x64');
+  });
+});
+
+describe('enrolled devices', () => {
+  const entry = (
+    agentletId: string,
+    enrollmentId: string,
+    state: { active: boolean; revokedAt: string | null },
+  ) => ({
+    agentletId,
+    enrollmentId,
+    createdAt: '2026-12-08T10:00:00.000Z',
+    ...state,
+  });
+  const ids = {
+    old: '11111111-1111-4111-8111-111111111111',
+    current: '22222222-2222-4222-8222-222222222222',
+    reset: '33333333-3333-4333-8333-333333333333',
+    replacement: '44444444-4444-4444-8444-444444444444',
+  };
+  const revoked = { active: false, revokedAt: '2026-12-08T10:05:00.000Z' };
+  const active = { active: true, revokedAt: null };
+
+  beforeEach(() => {
+    vi.mocked(getElectronBridge).mockReturnValue(null);
+    vi.mocked(toast).mockClear();
+  });
+
+  function row(agentletId: string) {
+    return container.querySelector<HTMLElement>(
+      `[data-device-id="${agentletId}"]`,
+    );
+  }
+  async function menuItems(agentletId: string) {
+    const trigger = row(agentletId)?.querySelector<HTMLButtonElement>(
+      '[aria-label="settings.deviceActions"]',
+    );
+    await act(async () => trigger?.click());
+    return [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ];
+  }
+  async function chooseRevoke(agentletId: string) {
+    const revoke = (await menuItems(agentletId)).find(
+      (item) => item.textContent === 'settings.revokeDeviceAccess',
+    );
+    expect(revoke).toBeTruthy();
+    await act(async () => revoke?.click());
+    // The menu closes once Revoke access is chosen; the row stays on screen.
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    return document.querySelector('[role="dialog"]');
+  }
+  async function confirm() {
+    const button = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((item) => item.textContent === 'settings.revokeDeviceAccess');
+    await act(async () => button?.click());
+  }
+  const frame = () =>
+    act(
+      async () =>
+        new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+
+  it('refreshes enrollment after connecting or replacing a connection while Settings stays open', async () => {
+    const device = {
+      agentletId: 'lab',
+      displayName: 'Lab',
+      version: '1',
+      connectedAt: '2026-12-08T10:00:00.000Z',
+      profileCount: 0,
+    };
+    let resolveFirst!: (list: EnrollmentList) => void;
+    const first = new Promise<EnrollmentList>((resolve) => {
+      resolveFirst = resolve;
+    });
+    enrollmentApi.listDeviceEnrollments
+      .mockReturnValueOnce(first)
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.replacement, active)]);
+    const render = () =>
+      act(async () => root.render(<ConnectedDevicesSetting />));
+    await render();
+    connectedDevices = [device];
+    await render();
+    expect((await menuItems('lab')).map((item) => item.textContent)).toContain(
+      'settings.revokeDeviceAccess',
+    );
+    await act(async () => resolveFirst([]));
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.current);
+    connectedDevices = [{ ...device, displayName: 'Renamed' }];
+    await render();
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(2);
+    connectedDevices = [{ ...device, connectedAt: '2026-12-08T10:05:00.000Z' }];
+    await render();
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.replacement);
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the confirmed revocation when an older list finishes and accepts a later re-enrollment', async () => {
+    const store = useDeviceEnrollmentStore.getState();
+    let resolveOlder!: (list: EnrollmentList) => void;
+    const older = new Promise<EnrollmentList>((resolve) => {
+      resolveOlder = resolve;
+    });
+    const current = entry('lab', ids.current, active);
+    enrollmentApi.listDeviceEnrollments
+      .mockReturnValueOnce(older)
+      .mockResolvedValueOnce([current])
+      .mockResolvedValueOnce([entry('lab', ids.current, revoked)]);
+    const delayed = store.load();
+    expect(await store.revoke('lab', ids.current)).toEqual({
+      outcome: 'revoked',
+    });
+    resolveOlder([current]);
+    await delayed;
+    expect(useDeviceEnrollmentStore.getState().devices.get('lab')?.status).toBe(
+      'revoked',
+    );
+    enrollmentApi.listDeviceEnrollments.mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    await store.load();
+    expect(useDeviceEnrollmentStore.getState().error).toBe('offline');
+    enrollmentApi.listDeviceEnrollments.mockResolvedValueOnce([
+      entry('lab', ids.replacement, active),
+    ]);
+    await store.load();
+    expect(
+      useDeviceEnrollmentStore.getState().devices.get('lab')
+        ?.activeEnrollmentId,
+    ).toBe(ids.replacement);
+    expect(useDeviceEnrollmentStore.getState().error).toBeNull();
+  });
+
+  it('lists an offline device with no Profile and reports revocation only once a recheck confirms it', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([
+        entry('lab', ids.old, revoked),
+        entry('lab', ids.current, active),
+      ])
+      // Recheck before deleting, then after.
+      .mockResolvedValueOnce([
+        entry('lab', ids.old, revoked),
+        entry('lab', ids.current, active),
+      ])
+      .mockResolvedValueOnce([
+        entry('lab', ids.old, revoked),
+        entry('lab', ids.current, revoked),
+      ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    expect(row('lab')?.textContent).toContain('lab');
+    expect(row('lab')?.textContent).toContain('settings.localAgentDisabled');
+    const dialog = await chooseRevoke('lab');
+    expect(dialog?.textContent).toContain('settings.revokeDeviceAccessConfirm');
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    await confirm();
+    expect(
+      enrollmentApi.revokeDeviceEnrollment,
+    ).toHaveBeenCalledExactlyOnceWith(ids.current);
+    expect(toast).toHaveBeenCalledWith('settings.revokeDeviceAccessDone', {
+      tone: 'success',
+    });
+    expect(refresh).toHaveBeenCalledWith({ background: true });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(row('lab')?.textContent).toContain('settings.deviceAccessRevoked');
+    await frame();
+    // Focus returns to that device's actions.
+    expect(document.activeElement?.getAttribute('data-device-actions')).toBe(
+      'lab',
+    );
+  });
+
+  it('asks again when the device enrolled again while the confirmation was open', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([
+        entry('lab', ids.current, revoked),
+        entry('lab', ids.replacement, active),
+      ])
+      .mockResolvedValueOnce([
+        entry('lab', ids.current, revoked),
+        entry('lab', ids.replacement, active),
+      ])
+      .mockResolvedValueOnce([
+        entry('lab', ids.current, revoked),
+        entry('lab', ids.replacement, revoked),
+      ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    // Nothing deleted yet; the owner sees the replacement and decides.
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      'settings.revokeDeviceReplacedConfirm',
+    );
+    await confirm();
+    expect(
+      enrollmentApi.revokeDeviceEnrollment,
+    ).toHaveBeenCalledExactlyOnceWith(ids.replacement);
+    expect(toast).toHaveBeenCalledWith('settings.revokeDeviceAccessDone', {
+      tone: 'success',
+    });
+  });
+
+  it('does not claim success when nothing was active any more', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, revoked)]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith('settings.revokeDeviceAccessInactive', {
+      tone: 'info',
+    });
+  });
+
+  it('reports an unconfirmed result when the list cannot be read after revoking', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockRejectedValueOnce(new Error('Service unavailable'));
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith(
+      'settings.revokeDeviceAccessUnverified',
+      { tone: 'warning' },
+    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      'settings.enrolledDevicesLoadFailed',
+    );
+  });
+
+  it('revokes nothing when the current state cannot be checked, and keeps the confirmation open', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockRejectedValueOnce(new Error('Service unavailable'));
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    ).toBe('settings.revokeDeviceAccessCheckFailed');
+  });
+
+  it('treats a missing list before revoking as unavailable and sends nothing', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(null);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    ).toBe('settings.revokeDeviceAccessCheckFailed');
+  });
+
+  it('does not report success when the list is missing after revoking', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(null);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).toHaveBeenCalledOnce();
+    expect(toast).toHaveBeenCalledWith(
+      'settings.revokeDeviceAccessUnverified',
+      { tone: 'warning' },
+    );
+    expect(toast).not.toHaveBeenCalledWith(
+      'settings.revokeDeviceAccessDone',
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    [
+      'confirms a revocation whose acknowledgement was lost',
+      [entry('lab', ids.current, revoked)],
+      'settings.revokeDeviceAccessDone',
+      'success',
+    ],
+    [
+      'reports an unconfirmed result when the recheck after a lost acknowledgement is unavailable',
+      null,
+      'settings.revokeDeviceAccessUnverified',
+      'warning',
+    ],
+  ] as const)('%s', async (_name, recheck, message, tone) => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce(recheck as EnrollmentList | null);
+    enrollmentApi.revokeDeviceEnrollment.mockRejectedValueOnce(
+      new TypeError('Failed to fetch'),
+    );
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(enrollmentApi.revokeDeviceEnrollment).toHaveBeenCalledOnce();
+    expect(enrollmentApi.listDeviceEnrollments).toHaveBeenCalledTimes(3);
+    expect(toast).toHaveBeenCalledWith(message, { tone });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it('keeps the confirmation open when a failed revocation left the device active', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)])
+      .mockResolvedValueOnce([entry('lab', ids.current, active)]);
+    enrollmentApi.revokeDeviceEnrollment.mockRejectedValueOnce(
+      new Error('Service unavailable'),
+    );
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    await confirm();
+    expect(toast).not.toHaveBeenCalled();
+    expect(
+      document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    ).toBe('settings.revokeDeviceAccessUnchanged');
+  });
+
+  it('shows a failed list load with a retry, then the enrolled devices', async () => {
+    enrollmentApi.listDeviceEnrollments
+      .mockRejectedValueOnce(new Error('Service unavailable'))
+      .mockResolvedValueOnce([entry('lab', ids.current, active)]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('settings.enrolledDevicesLoadFailed');
+    expect(row('lab')).toBeNull();
+    const retry = [...(alert?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent === 'settings.agentletEnrollmentRetry',
+    );
+    await act(async () => retry?.click());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(row('lab')).not.toBeNull();
+  });
+
+  it('returns focus to the device actions after Cancel', async () => {
+    enrollmentApi.listDeviceEnrollments.mockResolvedValueOnce([
+      entry('lab', ids.current, active),
+    ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    await chooseRevoke('lab');
+    const cancel = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((item) => item.textContent === 'actions.cancel');
+    await act(async () => cancel?.click());
+    await frame();
+    expect(document.activeElement?.getAttribute('data-device-actions')).toBe(
+      'lab',
+    );
+  });
+
+  it('marks a reset-invalidated device for re-enrollment without offering revoke', async () => {
+    knownDevices = [{ agentletId: 'desk', displayName: 'Desk PC' }];
+    enrollmentApi.listDeviceEnrollments.mockResolvedValue([
+      entry('desk', ids.reset, { active: false, revokedAt: null }),
+    ]);
+    await act(async () => root.render(<ConnectedDevicesSetting />));
+    expect(row('desk')?.textContent).toContain(
+      'settings.deviceReenrollmentNeeded',
+    );
+    expect(
+      (await menuItems('desk')).some(
+        (item) => item.textContent === 'settings.revokeDeviceAccess',
+      ),
+    ).toBe(false);
   });
 });
