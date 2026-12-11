@@ -17,13 +17,22 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+/**
+ * Marks the non-text controls of a floating form (the comment form's
+ * destination picker and send button) as keyboard-owned by that form. The
+ * form's text field is deliberately not inside it: editable targets already
+ * keep their own keys.
+ */
+export const FORM_CONTROLS_ATTRIBUTE = 'data-shortcut-scope';
+export const FORM_CONTROLS_SCOPE = 'form-controls';
+
 export function isOutsideCanvasInteraction(
   target: EventTarget | null,
 ): boolean {
   return (
     target instanceof Element &&
     !!target.closest(
-      '[data-canvas-panel], [role="dialog"], [role="menu"], [role="listbox"]',
+      `[data-canvas-panel], [role="dialog"], [role="menu"], [role="listbox"], [${FORM_CONTROLS_ATTRIBUTE}="${FORM_CONTROLS_SCOPE}"]`,
     )
   );
 }

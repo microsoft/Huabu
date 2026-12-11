@@ -8,6 +8,10 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/Common/Button';
 import { Popover } from '@/components/Common/Popover';
 import { TextArea } from '@/components/Common/TextArea';
+import {
+  FORM_CONTROLS_ATTRIBUTE,
+  FORM_CONTROLS_SCOPE,
+} from '@/hooks/shortcuts/isEditableTarget';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { useCommentSelectionHighlight } from '@/hooks/useCommentSelectionHighlight';
 import { formatShortcut } from '@/utils/platform';
@@ -119,7 +123,12 @@ export function FragmentCommentPopover({
               event.currentTarget.form?.requestSubmit();
             }}
           />
-          <div className="mt-2 flex items-center justify-between gap-3">
+          {/* Its controls own the keyboard: Delete or Undo with focus on the
+              destination picker must not reach the Canvas behind the form. */}
+          <div
+            {...{ [FORM_CONTROLS_ATTRIBUTE]: FORM_CONTROLS_SCOPE }}
+            className="mt-2 flex items-center justify-between gap-3"
+          >
             <div className="flex min-w-0 flex-1 flex-col [&_.ink-agent-destination-trigger]:h-7 [&_.ink-agent-destination-trigger]:rounded-lg [&_button]:-ml-2.5">
               {children}
             </div>
