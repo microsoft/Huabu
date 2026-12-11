@@ -254,20 +254,32 @@ export function resolveCanvasDeletionTarget(
   const filename = owned?.filename ?? id;
   const name = normalizeForCompare(filename);
   if (
-    name === 'setting' ||
+    filename === 'setting' ||
     name === WORLD_CANVAS_DIR_NAME ||
-    (!owned && index.findByName(filename))
+    (!owned && (name === 'setting' || index.findByName(filename)))
   ) {
     return null;
   }
 
-  const root = resolveDirectChildPath(getWorkspacePath(), filename);
+  const workspacePath = getWorkspacePath();
+  const root = resolveDirectChildPath(workspacePath, filename);
   const directory = lstatSync(root, { throwIfNoEntry: false });
   if (!directory) return null;
   if (!directory.isDirectory())
     throw new Error(
       `Refusing deletion through a non-directory Space root: ${root}`,
     );
+
+  if (name === 'setting') {
+    const settings = statSync(
+      resolveDirectChildPath(workspacePath, 'setting'),
+      {
+        throwIfNoEntry: false,
+      },
+    );
+    if (settings?.dev === directory.dev && settings.ino === directory.ino)
+      return null;
+  }
 
   const recordPath = resolveDirectChildPath(root, SPACE_JSON_FILENAME);
   const record = lstatSync(recordPath, { throwIfNoEntry: false });

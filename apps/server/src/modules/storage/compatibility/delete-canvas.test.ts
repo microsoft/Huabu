@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -342,6 +343,25 @@ describe('deleteSpace composition', () => {
     });
     expect(existsSync(userMemory)).toBe(true);
     expect(existsSync(file)).toBe(true);
+  });
+
+  it('distinguishes a Setting Space from the Workspace settings directory', async () => {
+    writeCanvas('Setting', 'canvas-settings', 'Setting');
+    const settings = path.join(workspaceState.path, 'setting');
+    mkdirSync(settings, { recursive: true });
+    const preferences = path.join(settings, 'user.md');
+    writeFileSync(preferences, 'keep');
+    const separate = readdirSync(workspaceState.path).includes('setting');
+
+    await expect(deleteSpace('canvas-settings')).resolves.toEqual(
+      separate
+        ? { ok: true, reason: 'deleted' }
+        : { ok: false, reason: 'not-found' },
+    );
+    expect(
+      existsSync(path.join(workspaceState.path, 'Setting', 'space.json')),
+    ).toBe(!separate);
+    expect(existsSync(preferences)).toBe(true);
   });
 
   it('rejects a symlinked Space root before deleting any blob', async () => {
