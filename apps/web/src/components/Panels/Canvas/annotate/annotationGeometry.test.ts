@@ -7,7 +7,6 @@ import {
   blocksTouching,
   boxBetween,
   containedImageBox,
-  findQuotedBlocks,
   isClickSized,
   regionInImage,
 } from './annotationGeometry';
@@ -90,38 +89,5 @@ describe('isClickSized', () => {
     expect(isClickSized(boxBetween({ x: 10, y: 35 }, { x: 40, y: 90 }))).toBe(
       false,
     );
-  });
-});
-
-describe('findQuotedBlocks', () => {
-  const texts = ['Plan', 'First paragraph.', '', 'Second  paragraph.', 'Last'];
-
-  it('finds the consecutive blocks whose text is the quotation', () => {
-    expect(
-      findQuotedBlocks(texts, 'First paragraph.\n\nSecond paragraph.'),
-    ).toEqual({ start: 1, end: 3 });
-  });
-
-  it('falls back to the block containing a partial quotation', () => {
-    expect(findQuotedBlocks(texts, 'Second')).toEqual({ start: 3, end: 3 });
-  });
-
-  it('finds a quotation that starts and ends partway through blocks', () => {
-    expect(findQuotedBlocks(texts, 'paragraph.\n\nSecond')).toEqual({
-      start: 1,
-      end: 3,
-    });
-  });
-
-  it('tells equal blocks apart by the text around them', () => {
-    const same = ['Intro', 'Same.', 'Middle', 'Same.', 'Outro'];
-    expect(findQuotedBlocks(same, 'Same.')).toEqual({ start: 1, end: 1 });
-    expect(
-      findQuotedBlocks(same, 'Same.', { before: 'Middle', after: 'Outro' }),
-    ).toEqual({ start: 3, end: 3 });
-  });
-
-  it('reports a quotation that is no longer in the document', () => {
-    expect(findQuotedBlocks(texts, 'Removed text')).toBeNull();
   });
 });

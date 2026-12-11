@@ -74,6 +74,14 @@ import {
   readonlyCodeBlockView,
 } from './latexCodeFence';
 import { normalizeMathDelimiters } from './markdownUtils';
+import {
+  findQuotation,
+  IMAGE_CLOSE,
+  IMAGE_OPEN,
+  quotationDisplayText,
+  quotationText,
+  type QuoteContext,
+} from './quotationText';
 
 import type {
   MilkdownBackgroundColor,
@@ -306,24 +314,6 @@ function imageReference(node: ProseNode): string | null {
   return `![${caption}](${src})`;
 }
 
-const IMAGE_OPEN = '\uE000';
-const IMAGE_CLOSE = '\uE001';
-
-/**
- * Text read from the document with its images marked between private-use
- * characters, as a quotation: the images become their Markdown references and
- * literal image syntax in the text is escaped, so only a real image is read
- * as one later.
- */
-function quotationText(raw: string): string {
-  return raw
-    .split(new RegExp(`(${IMAGE_OPEN}[^${IMAGE_CLOSE}]*${IMAGE_CLOSE})`))
-    .map((part, index) =>
-      index % 2 ? part.slice(1, -1) : part.replace(/!\[/g, '!\\['),
-    )
-    .join('');
-}
-
 export interface MilkdownTextSelection {
   range: MilkdownTextRange;
   text: string;
@@ -331,6 +321,268 @@ export interface MilkdownTextSelection {
   contextBefore: string;
   contextAfter: string;
 }
+
+/**
+ * The stretch of the document between two viewport points, in document
+ * positions, with the boxes it is drawn in, line by line. Null when the
+ * points are not two different places in the document.
+ */
+function rangeAtPoints(
+  view: EditorView,
+  start: PassageStart,
+  end: { x: number; y: number },
+): { from: number; to: number; rects: DOMRect[] } | null {
+  const size = view.state.doc.content.size;
+  const first =
+    typeof start === 'number'
+      ? Math.min(Math.max(start, 0), size)
+      : view.posAtCoords({ left: start.x, top: start.y })?.pos;
+  const second = view.posAtCoords({ left: end.x, top: end.y });
+  if (first === undefined || !second) return null;
+  let from = Math.min(first, second.pos);
+  let to = Math.max(first, second.pos);
+  // A point on a picture means the picture: the position under it is one
+  // side of the picture or the other, which would leave a picture the
+  // pointer is resting on out of the passage.
+  for (const point of [start, end]) {
+    if (typeof point === 'number') continue;
+    const picture = pictureSpanAt(view, point);
+    if (!picture) continue;
+    from = Math.min(from, picture.from);
+    to = Math.max(to, picture.to);
+  }
+  if (from === to) return null;
+  const range = view.dom.ownerDocument.createRange();
+  const head = view.domAtPos(from);
+  const tail = view.domAtPos(to);
+  range.setStart(head.node, head.offset);
+  range.setEnd(tail.node, tail.offset);
+  return { from, to, rects: [...range.getClientRects()] };
+}
+
+/** The document positions around the picture a viewport point is on. */
+function pictureSpanAt(
+  view: EditorView,
+  point: { x: number; y: number },
+): { from: number; to: number } | null {
+  for (const image of view.dom.querySelectorAll('img')) {
+    const box = image.getBoundingClientRect();
+    if (
+      point.x >= box.left &&
+      point.x <= box.right &&
+      point.y >= box.top &&
+      point.y <= box.bottom
+    ) {
+      const span = pictureSpanOf(view, image);
+      if (span) return span;
+    }
+  }
+  return null;
+}
+
+/** The document positions around a picture, from the element it is drawn as. */
+function pictureSpanOf(
+  view: EditorView,
+  image: Element,
+): { from: number; to: number } | null {
+  let at: number;
+  try {
+    at = view.posAtDOM(image, 0);
+  } catch {
+    return null;
+  }
+  const { doc } = view.state;
+  // The position is at the picture or just inside it, by how it is drawn.
+  for (const pos of [at, at - 1]) {
+    const node = pos >= 0 && pos <= doc.content.size ? doc.nodeAt(pos) : null;
+    if (node && imageReference(node))
+      return { from: pos, to: pos + node.nodeSize };
+  }
+  const inside = doc.resolve(Math.min(at, doc.content.size));
+  for (let depth = inside.depth; depth > 0; depth -= 1) {
+    if (imageReference(inside.node(depth)))
+      return { from: inside.before(depth), to: inside.after(depth) };
+  }
+  return null;
+}
+
+/**
+ * The document positions from the start of one rendered block to the end of
+ * another, pictures in either included. Null when either is not this
+ * document's.
+ */
+function spanOfElements(
+  view: EditorView,
+  first: Element,
+  last: Element,
+): { from: number; to: number } | null {
+  if (!view.dom.contains(first) || !view.dom.contains(last)) return null;
+  let from: number;
+  let to: number;
+  try {
+    from = view.posAtDOM(first, 0);
+    to = view.posAtDOM(last, last.childNodes.length, 1);
+  } catch {
+    return null;
+  }
+  for (const block of [first, last]) {
+    for (const image of block.querySelectorAll('img')) {
+      const picture = pictureSpanOf(view, image);
+      if (!picture) continue;
+      from = Math.min(from, picture.from);
+      to = Math.max(to, picture.to);
+    }
+  }
+  return from < to ? { from, to } : null;
+}
+
+/**
+ * A passage of the document as a comment quotes it: its text with pictures
+ * kept as references and blocks kept apart, its Markdown, and up to 40
+ * characters on either side. Null for a passage with nothing to quote. One
+ * definition, so a passage is quoted the same however it was picked.
+ */
+function quotePassage(
+  ctx: Ctx,
+  from: number,
+  to: number,
+): MilkdownTextSelection | null {
+  const { doc } = ctx.get(editorViewCtx).state;
+  const leafText = (node: ProseNode) => {
+    if (node.type.name === 'hardbreak') return '\n';
+    const image = imageReference(node);
+    return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
+  };
+  const text = quotationText(doc.textBetween(from, to, '\n\n', leafText));
+  if (!text.trim()) return null;
+  const slice = doc.slice(from, to, true);
+  const markdown = ctx.get(serializerCtx)(doc.type.create(null, slice.content));
+  return {
+    range: { from, to },
+    text,
+    markdown,
+    contextBefore: quotationText(
+      doc.textBetween(Math.max(0, from - 40), from, ' ', leafText),
+    ),
+    contextAfter: quotationText(
+      doc.textBetween(to, Math.min(doc.content.size, to + 40), ' ', leafText),
+    ),
+  };
+}
+
+/** Where a quotation is drawn in a rendered document. */
+export interface MilkdownQuotationPlace {
+  /**
+   * The quotation is the whole of the blocks it lies in: `rects` are then
+   * the boxes of the first and the last of them. Otherwise `rects` are the
+   * boxes of its text, line by line.
+   */
+  whole: boolean;
+  rects: DOMRect[];
+}
+
+/**
+ * Where a quotation made by {@link quotePassage} lies in the document now.
+ * It is looked for in the document's own text, read the way a quotation
+ * reads it (a hard break is white space; a picture, a formula and whatever
+ * else is drawn but is not text are left out), so what is found does not
+ * depend on how the document is rendered. Null when the quotation's text is
+ * no longer in the document.
+ */
+function quotationPlace(
+  view: EditorView,
+  quote: string,
+  context: QuoteContext,
+): MilkdownQuotationPlace | null {
+  // Each block of text with white space collapsed, and the document
+  // position of each character of it.
+  const blocks: { at: number; text: string; places: number[] }[] = [];
+  view.state.doc.descendants((node, at) => {
+    if (!node.isTextblock) return true;
+    let text = '';
+    const places: number[] = [];
+    node.forEach((child, offset) => {
+      const raw = child.isText
+        ? (child.text ?? '')
+        : child.type.name === 'hardbreak'
+          ? ' '
+          : '';
+      for (let index = 0; index < raw.length; index += 1) {
+        const space = /\s/.test(raw[index]);
+        if (space && (text === '' || text.endsWith(' '))) continue;
+        text += space ? ' ' : raw[index];
+        places.push(at + 1 + offset + index);
+      }
+    });
+    blocks.push({ at, text: text.trimEnd(), places });
+    return false;
+  });
+  const run = findQuotation(
+    blocks.map((block) => block.text),
+    quotationDisplayText(quote),
+    {
+      before: quotationDisplayText(context.before),
+      after: quotationDisplayText(context.after),
+    },
+  );
+  if (!run) return null;
+  const boxOf = (block: { at: number }) => {
+    const element = view.nodeDOM(block.at);
+    return element instanceof Element ? element.getBoundingClientRect() : null;
+  };
+  // Whole blocks are tinted across the document, which would take in the
+  // other cells of a table row: a quotation that is whole cells counts as
+  // whole only when it is whole rows.
+  const rowOf = (block: { at: number }) => {
+    const inside = view.state.doc.resolve(block.at);
+    for (let depth = inside.depth; depth > 0; depth -= 1)
+      if (inside.node(depth).type.name.includes('row'))
+        return { from: inside.before(depth), to: inside.after(depth) };
+    return null;
+  };
+  const firstRow = rowOf(blocks[run.start]);
+  const lastRow = rowOf(blocks[run.end]);
+  const previous = blocks[run.start - 1];
+  const next = blocks[run.end + 1];
+  const wholeRows =
+    !(firstRow && previous && previous.at > firstRow.from) &&
+    !(lastRow && next && next.at < lastRow.to);
+  if (run.whole && wholeRows) {
+    const rects = [blocks[run.start], blocks[run.end]].flatMap(
+      (block) => boxOf(block) ?? [],
+    );
+    return rects.length ? { whole: true, rects } : null;
+  }
+  // Block by block, so that the boxes are of lines of text and not of the
+  // blocks a range across them would also cover.
+  const rects: DOMRect[] = [];
+  for (let index = run.start; index <= run.end; index += 1) {
+    const block = blocks[index];
+    if (!block.text) continue;
+    const from = block.places[index === run.start ? run.from : 0];
+    const to =
+      block.places[(index === run.end ? run.to : block.text.length) - 1] + 1;
+    const range = view.dom.ownerDocument.createRange();
+    const head = view.domAtPos(from, 1);
+    const tail = view.domAtPos(to, -1);
+    range.setStart(head.node, head.offset);
+    range.setEnd(tail.node, tail.offset);
+    const lines = [...range.getClientRects()];
+    // A block drawn by its own editor has no place for a position inside
+    // it: the block stands for its part of the passage.
+    const whole = lines.length ? null : boxOf(block);
+    rects.push(...(whole ? [whole] : lines));
+  }
+  return rects.length ? { whole: false, rects } : null;
+}
+
+/**
+ * Where a pointed-at passage begins: a viewport point, or the document
+ * position that point was at when the gesture began. The position stays on
+ * its character if the document scrolls under the pointer; the point would
+ * not.
+ */
+export type PassageStart = { x: number; y: number } | number;
 
 export interface MilkdownLinkState {
   href: string;
@@ -400,6 +652,38 @@ export interface MilkdownInstance {
   getSelectionText(): string | null;
   /** Capture selected text and nearby context, preserving block separators. */
   getTextSelection(): MilkdownTextSelection | null;
+  /**
+   * The passage between two viewport points, quoted as a selection of it
+   * would be, with the boxes it is drawn in. Null when the points are not
+   * two different places in the document, or hold nothing to quote.
+   */
+  getTextRangeAtPoints(
+    start: PassageStart,
+    end: { x: number; y: number },
+  ): (MilkdownTextSelection & { rects: DOMRect[] }) | null;
+  /** The document position under a viewport point, to begin a passage at. */
+  getDocumentPositionAt(point: { x: number; y: number }): number | null;
+  /**
+   * Where a quotation of this document, with the context captured around
+   * it, is drawn now; null when its text is no longer in the document.
+   */
+  getQuotationPlace(
+    quote: string,
+    context: QuoteContext,
+  ): MilkdownQuotationPlace | null;
+  /**
+   * The passage from the start of one rendered block of this document to
+   * the end of another, quoted the same way.
+   */
+  getTextRangeOfElements(
+    first: Element,
+    last: Element,
+  ): MilkdownTextSelection | null;
+  /** The boxes alone, for showing the passage while it is being pointed at. */
+  getRangeRectsAtPoints(
+    start: PassageStart,
+    end: { x: number; y: number },
+  ): DOMRect[];
   /** Active link under the current selection or cursor. */
   getActiveLink(): MilkdownLinkState | null;
   /** Capture one whole link or unlinked selected text, without moving selection. */
@@ -2825,7 +3109,7 @@ export async function createMilkdown(
     getTextSelection: () => {
       let result: MilkdownTextSelection | null = null;
       crepe.editor.action((ctx) => {
-        const { selection, doc } = ctx.get(editorViewCtx).state;
+        const { selection } = ctx.get(editorViewCtx).state;
         // A picked image is a quotable passage of its own; any other node
         // selection (a table, a code block) is not.
         if (
@@ -2834,40 +3118,47 @@ export async function createMilkdown(
             !imageReference(selection.node))
         )
           return;
-        const leafText = (node: ProseNode) => {
-          if (node.type.name === 'hardbreak') return '\n';
-          const image = imageReference(node);
-          return image ? `${IMAGE_OPEN}${image}${IMAGE_CLOSE}` : '';
-        };
-        const text = quotationText(
-          doc.textBetween(selection.from, selection.to, '\n\n', leafText),
-        );
-        if (!text.trim()) return;
-        const slice = doc.slice(selection.from, selection.to, true);
-        const markdown = ctx.get(serializerCtx)(
-          doc.type.create(null, slice.content),
-        );
-        result = {
-          range: { from: selection.from, to: selection.to },
-          text,
-          markdown,
-          contextBefore: quotationText(
-            doc.textBetween(
-              Math.max(0, selection.from - 40),
-              selection.from,
-              ' ',
-              leafText,
-            ),
-          ),
-          contextAfter: quotationText(
-            doc.textBetween(
-              selection.to,
-              Math.min(doc.content.size, selection.to + 40),
-              ' ',
-              leafText,
-            ),
-          ),
-        };
+        result = quotePassage(ctx, selection.from, selection.to);
+      });
+      return result;
+    },
+    getTextRangeOfElements: (first, last) => {
+      let result: MilkdownTextSelection | null = null;
+      crepe.editor.action((ctx) => {
+        const span = spanOfElements(ctx.get(editorViewCtx), first, last);
+        if (span) result = quotePassage(ctx, span.from, span.to);
+      });
+      return result;
+    },
+    getDocumentPositionAt: (point) => {
+      let pos: number | null = null;
+      crepe.editor.action((ctx) => {
+        pos =
+          ctx.get(editorViewCtx).posAtCoords({ left: point.x, top: point.y })
+            ?.pos ?? null;
+      });
+      return pos;
+    },
+    getQuotationPlace: (quote, context) => {
+      let place: MilkdownQuotationPlace | null = null;
+      crepe.editor.action((ctx) => {
+        place = quotationPlace(ctx.get(editorViewCtx), quote, context);
+      });
+      return place;
+    },
+    getRangeRectsAtPoints: (start, end) => {
+      let rects: DOMRect[] = [];
+      crepe.editor.action((ctx) => {
+        rects = rangeAtPoints(ctx.get(editorViewCtx), start, end)?.rects ?? [];
+      });
+      return rects;
+    },
+    getTextRangeAtPoints: (start, end) => {
+      let result: (MilkdownTextSelection & { rects: DOMRect[] }) | null = null;
+      crepe.editor.action((ctx) => {
+        const range = rangeAtPoints(ctx.get(editorViewCtx), start, end);
+        const passage = range && quotePassage(ctx, range.from, range.to);
+        if (range && passage) result = { ...passage, rects: range.rects };
       });
       return result;
     },
