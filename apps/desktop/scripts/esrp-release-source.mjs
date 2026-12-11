@@ -49,7 +49,7 @@ export async function prepareRelease(
   ref,
   revision,
   manualTag,
-  { nightly = false, date } = {},
+  { nightly = false, date, buildId } = {},
 ) {
   assert.ok(
     releaseBranch.test(ref) || ref.startsWith('refs/tags/'),
@@ -65,7 +65,8 @@ export async function prepareRelease(
       date instanceof Date && Number.isFinite(date.getTime()),
       'Nightly builds require a valid pipeline start date',
     );
-    tag = `v${nightlyVersion({ productVersion: pkg.version, revision, date })}`;
+    assert.ok(buildId, 'Nightly builds require a pipeline build ID');
+    tag = `v${nightlyVersion({ productVersion: pkg.version, revision, date, buildId })}`;
   } else {
     tag = ref.startsWith('refs/tags/')
       ? ref.slice('refs/tags/'.length)
@@ -110,6 +111,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     {
       nightly: process.env.NIGHTLY_BUILD?.toLowerCase() === 'true',
       date: new Date(process.env.RELEASE_DATE ?? ''),
+      buildId: process.env.NIGHTLY_BUILD_ID,
     },
   );
   console.log(`Desktop version: ${version}`);

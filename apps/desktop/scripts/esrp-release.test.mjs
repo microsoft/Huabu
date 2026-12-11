@@ -436,11 +436,15 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
   const pkg = path.join(repo, 'apps', 'desktop', 'package.json');
   await writeFile(pkg, '{"version":"1.2.3-rc.1"}\n');
   const revision = 'abcdef0123456789abcdef0123456789abcdef01';
-  const options = { nightly: true, date: new Date('2026-12-10T19:00:00Z') };
+  const options = {
+    nightly: true,
+    date: new Date('2026-12-10T19:00:00Z'),
+    buildId: '1430001',
+  };
   const expected = {
-    version: '1.2.3-nightly.20261211.gabcdef0',
-    tag: 'v1.2.3-nightly.20261211.gabcdef0',
-    installerName: 'Huabu-Setup-1.2.3-nightly.20261211.gabcdef0.exe',
+    version: '1.2.3-nightly.20261211.gabcdef0.1430001',
+    tag: 'v1.2.3-nightly.20261211.gabcdef0.1430001',
+    installerName: 'Huabu-Setup-1.2.3-nightly.20261211.gabcdef0.1430001.exe',
   };
   for (let job = 0; job < 3; job++)
     assert.deepEqual(
@@ -460,6 +464,7 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
         RELEASE_TAG: '',
         NIGHTLY_BUILD: 'True',
         RELEASE_DATE: options.date.toISOString(),
+        NIGHTLY_BUILD_ID: options.buildId,
       },
     },
   );
@@ -472,6 +477,12 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
     JSON.parse(await readFile(pkg, 'utf8')).version,
     expected.version,
   );
+  const otherRun = await prepareRelease(repo, 'refs/heads/main', revision, '', {
+    ...options,
+    buildId: '1430002',
+  });
+  assert.equal(otherRun.tag, 'v1.2.3-nightly.20261211.gabcdef0.1430002');
+  assert.notEqual(otherRun.installerName, expected.installerName);
   const before = await readFile(pkg, 'utf8');
   for (const ref of ['refs/heads/release', 'refs/tags/v1.2.3']) {
     await assert.rejects(
@@ -489,6 +500,13 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
       date: new Date('invalid'),
     }),
     /valid pipeline start date/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, '', {
+      ...options,
+      buildId: undefined,
+    }),
+    /pipeline build ID/,
   );
   await assert.rejects(
     prepareRelease(repo, 'refs/heads/main', 'bad-sha', '', options),
@@ -527,6 +545,7 @@ test('ADO owns the daily nightly schedule and publishes only after draft asset u
   for (const { env } of prepareSteps) {
     assert.equal(env.NIGHTLY_BUILD, '$(IsNightly)');
     assert.equal(env.RELEASE_DATE, '$(ReleaseDate)');
+    assert.equal(env.NIGHTLY_BUILD_ID, '$(Build.BuildId)');
   }
   assert.equal(prepareSteps[0].name, 'releaseSource');
   const release = pipeline.stages.find(({ stage }) => stage === 'Release')
