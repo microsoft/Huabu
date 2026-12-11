@@ -21,7 +21,7 @@ schedules:
 variables:
   system.debug: true
   IsNightly: $[or(eq(variables['Build.Reason'], 'Schedule'), eq('${{ parameters.nightly }}', 'True'))]
-  ReleaseDate: $[format('{0:yyyy-MM-ddTHH:mm:ssZ}', pipeline.startTime)]
+  ReleaseDate: $[format('{0:yyyy}-{0:MM}-{0:dd}T{0:HH}:{0:mm}:{0:ss}{0:K}', pipeline.startTime)]
 
 parameters:
   - name: nightly
