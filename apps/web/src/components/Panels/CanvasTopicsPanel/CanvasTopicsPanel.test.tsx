@@ -1627,6 +1627,281 @@ describe('CanvasTopicsPanel', () => {
     ]);
   });
 
+  it('flattens Studio Agents across Spaces, caps only Recent, and excludes hidden Spaces even when revealed or active', async () => {
+    const recentNodes: Node[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `recent-${index}`,
+      type: 'question',
+      position: { x: 0, y: index * 100 },
+      data: {
+        label: `Recent ${index}`,
+        threadId: `recent-thread-${index}`,
+        status: 'done',
+        viewed: true,
+        lastActivityAt: 1000 - index,
+      },
+    }));
+    recentNodes[0].parentId = 'agent-frame';
+    const nodes: Node[] = [
+      {
+        id: 'agent-frame',
+        type: 'frame',
+        position: { x: 0, y: 0 },
+        data: { label: 'Nested Agents' },
+      },
+      ...recentNodes,
+    ];
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      canvasTitle: 'Space One',
+      nodes,
+      edges: [],
+    });
+    useWorkspaceStore.setState({
+      spaceTitles: { 'space-1': 'Space One', 'space-2': 'Space Two' },
+    });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    mocks.getCanvas.mockImplementation(() => new Promise(() => {}));
+    mocks.remoteSpaces = [
+      {
+        canvasId: 'space-1',
+        title: 'Space One',
+        updatedAt: 1000,
+        agents: [
+          {
+            nodeId: 'recent-0',
+            threadId: 'recent-thread-0',
+            title: 'Recent 0',
+            status: 'idle',
+            lastActivityAt: 1000,
+          },
+        ],
+      },
+      {
+        canvasId: 'space-2',
+        title: 'Space Two',
+        updatedAt: 500,
+        agents: [
+          {
+            nodeId: 'remote-running',
+            threadId: 'running-thread',
+            title: 'Running elsewhere',
+            status: 'running',
+            lastActivityAt: 500,
+          },
+          {
+            nodeId: 'remote-approval',
+            threadId: 'approval-thread',
+            title: 'Approval elsewhere',
+            status: 'approval',
+            lastActivityAt: 100,
+          },
+        ],
+      },
+    ];
+
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const activeIds = () =>
+      Array.from(
+        container?.querySelectorAll('[data-active-agent-id]') ?? [],
+        (row) => row.getAttribute('data-active-agent-id'),
+      );
+    expect(activeIds()).toEqual([
+      'space-2:remote-approval',
+      'space-2:remote-running',
+      ...recentNodes.slice(0, 10).map((node) => `space-1:${node.id}`),
+    ]);
+    expect(
+      container?.querySelector(
+        '[data-testid="active-agent-space-2-remote-approval"]',
+      )?.textContent,
+    ).toContain('Space Two');
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>(
+          '[data-testid="active-agent-space-2-remote-approval"]',
+        )
+        ?.click();
+    });
+    expect(
+      selectActiveTab(usePreviewWorkspaceStore.getState())?.target,
+    ).toEqual({
+      kind: 'conversation',
+      canvasId: 'space-2',
+      nodeId: 'remote-approval',
+      threadId: 'approval-thread',
+    });
+    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(useCanvasStore.getState().nodes).toBe(nodes);
+
+    mocks.remoteSpaces = mocks.remoteSpaces.map((space) => ({
+      ...space,
+      agents: space.agents.map((agent) =>
+        agent.nodeId === 'remote-approval'
+          ? { ...agent, status: 'idle' }
+          : agent,
+      ),
+    }));
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    expect(activeIds().slice(0, 2)).toEqual([
+      'space-2:remote-approval',
+      'space-2:remote-running',
+    ]);
+
+    act(() => {
+      useHiddenSpacesStore.getState().hideSpace('space-2');
+      useHiddenSpacesStore.getState().setShowHiddenSpaces(true);
+    });
+    expect(
+      container?.querySelector('[data-testid="topic-space-space-2"]'),
+    ).not.toBeNull();
+    expect(activeIds()).toEqual(
+      recentNodes.slice(0, 10).map((node) => `space-1:${node.id}`),
+    );
+  });
+
+  it('keeps global unread Agents latched and promotes viewed idle Agents without rewriting activity', async () => {
+    const agent = (
+      id: string,
+      viewed: boolean,
+      lastActivityAt: number,
+    ): Node => ({
+      id,
+      type: 'question',
+      position: { x: 0, y: 0 },
+      data: {
+        label: id,
+        threadId: `thread-${id}`,
+        status: 'done',
+        viewed,
+        lastActivityAt,
+      },
+    });
+    const nodes = [
+      agent('unread-new', false, 900),
+      agent('unread-old', false, 200),
+      agent('idle-new', true, 950),
+      agent('idle-old', true, 100),
+    ];
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      canvasTitle: 'Space One',
+      nodes,
+      edges: [],
+    });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space One' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const activeIds = () =>
+      Array.from(
+        container?.querySelectorAll('[data-active-agent-id]') ?? [],
+        (row) => row.getAttribute('data-active-agent-id'),
+      );
+    const clickAgent = (id: string) =>
+      container
+        ?.querySelector<HTMLElement>(
+          `[data-testid="active-agent-space-1-${id}"]`,
+        )
+        ?.click();
+
+    act(() => {
+      clickAgent('unread-old');
+      useCanvasStore.setState({
+        nodes: nodes.map((node) =>
+          node.id === 'unread-old'
+            ? { ...node, data: { ...node.data, viewed: true } }
+            : node,
+        ),
+      });
+    });
+    expect(activeIds()).toEqual([
+      'space-1:unread-new',
+      'space-1:unread-old',
+      'space-1:idle-new',
+      'space-1:idle-old',
+    ]);
+    act(() => clickAgent('idle-old'));
+    expect(activeIds()).toEqual([
+      'space-1:unread-new',
+      'space-1:idle-old',
+      'space-1:unread-old',
+      'space-1:idle-new',
+    ]);
+    expect(
+      useCanvasStore.getState().nodes.find((node) => node.id === 'idle-old')
+        ?.data.lastActivityAt,
+    ).toBe(100);
+  });
+
+  it('collapses only Active, supports keyboard opening, and replaces both sections during search', async () => {
+    const nodes: Node[] = [
+      {
+        id: 'active-question',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Active question',
+          threadId: 'active-thread',
+          status: 'running',
+        },
+      },
+    ];
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({
+      canvasId: 'space-1',
+      canvasTitle: 'Space One',
+      nodes,
+      edges: [],
+    });
+    useWorkspaceStore.setState({ spaceTitles: { 'space-1': 'Space One' } });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+    await act(async () => root?.render(<CanvasTopicsPanel />));
+    const section = container?.querySelector(
+      '[data-testid="studio-active-agents"]',
+    );
+    const toggle = section?.querySelector('button');
+    act(() => toggle?.click());
+    expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(section?.querySelector<HTMLElement>('[role="tree"]')?.hidden).toBe(
+      true,
+    );
+    expect(
+      container?.querySelector('[data-testid="topic-node-active-question"]'),
+    ).not.toBeNull();
+    act(() => toggle?.click());
+    const row = section?.querySelector<HTMLElement>('[data-active-agent-id]');
+    act(() =>
+      row?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          bubbles: true,
+        }),
+      ),
+    );
+    expect(
+      selectActiveTab(usePreviewWorkspaceStore.getState())?.target,
+    ).toEqual({
+      kind: 'node',
+      canvasId: 'space-1',
+      nodeId: 'active-question',
+    });
+    act(() => useSearchStore.setState({ query: 'question' }));
+    expect(
+      container?.querySelector('[data-testid="studio-active-agents"]'),
+    ).toBeNull();
+    expect(
+      container?.querySelector('[data-testid="topic-space-space-1"]'),
+    ).toBeNull();
+    act(() => {
+      useSearchStore.setState({ query: '' });
+      usePanelStore.setState({ isStudio: false });
+    });
+    expect(
+      container?.querySelector('[data-testid="studio-active-agents"]'),
+    ).toBeNull();
+  });
+
   it('hides and unhides Spaces per Workspace in Studio Topics with a toggleable hidden section', async () => {
     usePanelStore.setState({
       isStudio: true,

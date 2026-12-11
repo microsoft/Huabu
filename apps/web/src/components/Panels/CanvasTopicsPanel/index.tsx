@@ -1788,6 +1788,7 @@ export const CanvasTopicsPanel: React.FC<CanvasTopicsPanelProps> = ({
       {isContentMounted ? (
         isStudio ? (
           <StudioWorkspaceTopicsTree
+            key={workspaceId ?? '__default__'}
             isCollapsed={isCollapsed}
             isContentMounted={isContentMounted}
           />
