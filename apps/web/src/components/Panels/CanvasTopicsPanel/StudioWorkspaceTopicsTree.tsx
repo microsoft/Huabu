@@ -1179,6 +1179,15 @@ export function StudioWorkspaceTopicsTree({
               return;
             }
             const studioState = useSidebarSelectionStore.getState();
+            if (
+              studioState.selectedIds?.length &&
+              studioState.canvasId !== entry.canvasId
+            ) {
+              toast(t('moveSelection.sameSpaceSelectionOnly'), {
+                tone: 'warning',
+              });
+              return;
+            }
             const sameSpaceExplicit =
               studioState.canvasId === entry.canvasId &&
               studioState.selectedIds !== null;
@@ -1338,6 +1347,7 @@ export function StudioWorkspaceTopicsTree({
       spaceTitles,
       studioSelectedCanvasId,
       studioSelectedIds,
+      t,
     ],
   );
 
@@ -1363,10 +1373,7 @@ export function StudioWorkspaceTopicsTree({
           : cluster.nodeIds
         : [];
       const showClusterMenu =
-        Boolean(cluster) &&
-        entry.canWrite &&
-        entry.canvasId === canvasId &&
-        clusterActionNodeIds.length > 0;
+        Boolean(cluster) && entry.canWrite && clusterActionNodeIds.length > 0;
       const collapseKey = `sub:${entry.canvasId}:${sectionId}`;
 
       return (
@@ -1422,7 +1429,7 @@ export function StudioWorkspaceTopicsTree({
         </div>
       );
     },
-    [canvasId, isSubSectionCollapsed, renderSpaceNodeRow, toggleCollapseKey],
+    [isSubSectionCollapsed, renderSpaceNodeRow, toggleCollapseKey],
   );
 
   const renderSpaceEntry = useCallback(

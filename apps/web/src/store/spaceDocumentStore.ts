@@ -1100,6 +1100,7 @@ export function useSpaceIsLoading(
 
 export function getSpaceSnapshot(canvasId: string | null | undefined): {
   canvasId: string;
+  version: number;
   title: string;
   nodes: readonly Node[];
   edges: readonly Edge[];
@@ -1110,6 +1111,7 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
   if (!canvasId) {
     return {
       canvasId: '',
+      version: 0,
       title: '',
       nodes: EMPTY_NODES,
       edges: EMPTY_EDGES,
@@ -1122,6 +1124,7 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
   if (isPrimaryCanvasOwner(canvasId, primary)) {
     return {
       canvasId,
+      version: primary.version,
       title: primary.canvasTitle ?? '',
       nodes: primary.nodes ?? EMPTY_NODES,
       edges: primary.edges ?? EMPTY_EDGES,
@@ -1134,6 +1137,7 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
   if (!doc) {
     return {
       canvasId,
+      version: 0,
       title: useWorkspaceStore.getState().spaceTitles[canvasId] ?? '',
       nodes: EMPTY_NODES,
       edges: EMPTY_EDGES,
@@ -1144,6 +1148,7 @@ export function getSpaceSnapshot(canvasId: string | null | undefined): {
   }
   return {
     canvasId,
+    version: doc.version,
     title: doc.title,
     nodes: doc.nodes,
     edges: doc.edges,

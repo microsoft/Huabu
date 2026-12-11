@@ -33,6 +33,7 @@ import {
   openServerFileInDesktop,
 } from '@/hooks/useElectron';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { deleteSpaceNodes, useSpaceNodes } from '@/store/spaceDocumentStore';
@@ -86,6 +87,14 @@ export interface NodeActionMenuItemsProps {
   onSelectAction?: () => void;
 }
 
+function useCanManageHierarchy(canvasId: string, canWrite: boolean): boolean {
+  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const isStudio = usePanelStore((s) => s.isStudio);
+  return (
+    canWrite && Boolean(canvasId) && (isStudio || canvasId === activeCanvasId)
+  );
+}
+
 export function NodeActionMenuItems({
   node,
   canvasId,
@@ -97,7 +106,6 @@ export function NodeActionMenuItems({
 }: NodeActionMenuItemsProps) {
   const { t } = useTranslation();
   const spaceTitles = useWorkspaceStore((s) => s.spaceTitles);
-  const activeCanvasId = useCanvasStore((s) => s.canvasId);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
@@ -116,8 +124,7 @@ export function NodeActionMenuItems({
 
   const canRename = surface === 'sidebar' && Boolean(onRequestRename);
 
-  const canManageHierarchy =
-    canWrite && Boolean(canvasId) && canvasId === activeCanvasId;
+  const canManageHierarchy = useCanManageHierarchy(canvasId, canWrite);
   const canDelete = canWrite;
 
   const hasManageGroup = canRename || canManageHierarchy || canDelete;
@@ -260,7 +267,7 @@ export function NodeActionMenuItems({
             icon={<NODE_ICON.spacePreview />}
             onClick={() => {
               onSelectAction?.();
-              requestCreateChildSpace(undefined, [node.id]);
+              requestCreateChildSpace(undefined, [node.id], { canvasId });
             }}
           >
             {t('spaceHierarchy.collectAction')}
@@ -270,7 +277,12 @@ export function NodeActionMenuItems({
             onClick={() => {
               const targetAnchor = anchorElement ?? null;
               onSelectAction?.();
-              setMoveSelectionDialogOpen(true, targetAnchor, [node.id]);
+              setMoveSelectionDialogOpen(
+                true,
+                targetAnchor,
+                [node.id],
+                canvasId,
+              );
             }}
           >
             {t('moveSelection.action')}
@@ -310,17 +322,12 @@ export function TopicClusterActionMenuItems({
   onSelectAction,
 }: TopicClusterActionMenuItemsProps) {
   const { t } = useTranslation();
-  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const canManageHierarchy = useCanManageHierarchy(canvasId, canWrite);
   const setMoveSelectionDialogOpen = useCanvasStore(
     (s) => s.setMoveSelectionDialogOpen,
   );
 
-  if (
-    !canWrite ||
-    !canvasId ||
-    canvasId !== activeCanvasId ||
-    nodeIds.length === 0
-  ) {
+  if (!canManageHierarchy || nodeIds.length === 0) {
     return null;
   }
 
@@ -330,7 +337,7 @@ export function TopicClusterActionMenuItems({
         icon={<NODE_ICON.spacePreview />}
         onClick={() => {
           onSelectAction?.();
-          requestCreateChildSpace(undefined, [...nodeIds]);
+          requestCreateChildSpace(undefined, [...nodeIds], { canvasId });
         }}
       >
         {t('spaceHierarchy.collectAction')}
@@ -340,7 +347,7 @@ export function TopicClusterActionMenuItems({
         onClick={() => {
           const targetAnchor = anchorElement ?? null;
           onSelectAction?.();
-          setMoveSelectionDialogOpen(true, targetAnchor, nodeIds);
+          setMoveSelectionDialogOpen(true, targetAnchor, nodeIds, canvasId);
         }}
       >
         {t('moveSelection.action')}
@@ -362,7 +369,7 @@ export function BatchNodeActionMenuItems({
   onAfterDelete,
 }: BatchNodeActionMenuItemsProps) {
   const { t } = useTranslation();
-  const activeCanvasId = useCanvasStore((s) => s.canvasId);
+  const canManageHierarchy = useCanManageHierarchy(canvasId, canWrite);
   const nodes = useSpaceNodes(canvasId);
 
   if (!canWrite || !canvasId || nodeIds.length === 0) {
@@ -370,21 +377,18 @@ export function BatchNodeActionMenuItems({
   }
 
   const deletableIds = filterDeletableSidebarNodeIds(nodes, nodeIds);
-  const canManageHierarchy = canvasId === activeCanvasId;
 
   return (
     <>
+      <TopicClusterActionMenuItems
+        nodeIds={nodeIds}
+        canvasId={canvasId}
+        canWrite={canWrite}
+        anchorElement={anchorElement}
+        onSelectAction={onSelectAction}
+      />
       {canManageHierarchy && (
-        <>
-          <TopicClusterActionMenuItems
-            nodeIds={nodeIds}
-            canvasId={canvasId}
-            canWrite={canWrite}
-            anchorElement={anchorElement}
-            onSelectAction={onSelectAction}
-          />
-          <div role="separator" className={MENU_SEPARATOR_CLASS} />
-        </>
+        <div role="separator" className={MENU_SEPARATOR_CLASS} />
       )}
       <DropdownMenuItem
         icon={<Trash2 />}

@@ -164,6 +164,7 @@
     "collapse": "Collapse"
   },
   "moveSelection": {
+    "sameSpaceSelectionOnly": "Batch actions only support nodes from the same Space.",
     "spaces": "Spaces",
     "expand": "Expand {{name}}",
     "collapse": "Collapse {{name}}",

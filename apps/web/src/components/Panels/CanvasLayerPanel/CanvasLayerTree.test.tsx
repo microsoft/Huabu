@@ -1098,6 +1098,32 @@ describe('CanvasLayerTree drag selection and same-parent groups', () => {
     });
   });
 
+  it('preserves selection in another Studio Space when modifier-clicking a Layer row', async () => {
+    const { selectNodes } = await renderTree([item('a', 'note')]);
+    act(() => {
+      usePanelStore.setState({ isStudio: true });
+      useSidebarSelectionStore
+        .getState()
+        .setSelection('other-space', ['other-node'], 'other-node');
+    });
+    for (const modifier of [{ ctrlKey: true }, { shiftKey: true }]) {
+      act(() =>
+        row('a').dispatchEvent(
+          new MouseEvent('click', { bubbles: true, ...modifier }),
+        ),
+      );
+      expect(useSidebarSelectionStore.getState().selectedIds).toEqual([
+        'other-node',
+      ]);
+      expect(useSidebarSelectionStore.getState().canvasId).toBe('other-space');
+    }
+    expect(selectNodes).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith(
+      'moveSelection.sameSpaceSelectionOnly',
+      { tone: 'warning' },
+    );
+  });
+
   it('supports Studio explicit multi-selection, grouped reorder, OQ3 menu normalization, and Escape without calling selectNodes', async () => {
     const { selectNodes } = await renderTree([
       item('a', 'note'),

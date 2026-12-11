@@ -6,11 +6,18 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
 import { listCanvases } from '@/api/canvas';
+import { toast } from '@/components/Common/Toast';
 import {
   moveNodesToSpace,
   resolveMovedSourceNodeIds,
 } from '@/components/Space/moveNodesToSpace';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  getSpaceSnapshot,
+  useSpaceCanWrite,
+  useSpaceNodes,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { resolveSpaceTitle, spaceAncestorIds } from '@/utils/spaceHierarchy';
 
@@ -31,7 +38,14 @@ function MoveSelectionContent() {
   const reference = useCanvasStore((state) => state.moveSelectionAnchor);
   const boundary = useCanvasStore((state) => state.canvasWrapper);
   const currentCanvasId = useCanvasStore((state) => state.canvasId);
-  const [canvasId] = useState(currentCanvasId);
+  const [initialCanvasId] = useState(currentCanvasId);
+  const [canvasId] = useState(
+    () =>
+      useCanvasStore.getState().moveSelectionSourceCanvasId ?? currentCanvasId,
+  );
+  const isStudio = usePanelStore((state) => state.isStudio);
+  const liveNodes = useSpaceNodes(canvasId);
+  const canWrite = useSpaceCanWrite(canvasId);
   const currentWorkspaceId = useWorkspaceStore((state) => state.workspaceId);
   const [workspaceId] = useState(currentWorkspaceId);
   const explicitTargetIds = useCanvasStore(
@@ -39,7 +53,7 @@ function MoveSelectionContent() {
   );
   const [explicitMode] = useState(() => explicitTargetIds !== null);
   const [selection] = useState(() => {
-    const liveNodes = useCanvasStore.getState().nodes;
+    const liveNodes = getSpaceSnapshot(canvasId).nodes;
     if (explicitTargetIds !== null) {
       const targetSet = new Set(explicitTargetIds);
       return liveNodes.filter((node) => targetSet.has(node.id));
@@ -48,35 +62,37 @@ function MoveSelectionContent() {
   });
   const selectedNodeIds = selection.map((node) => node.id);
   const [movedIds] = useState(() =>
-    resolveMovedSourceNodeIds(useCanvasStore.getState().nodes, selectedNodeIds),
+    resolveMovedSourceNodeIds(
+      [...getSpaceSnapshot(canvasId).nodes],
+      selectedNodeIds,
+    ),
   );
   const [boundaryEdgeCount] = useState(
     () =>
-      useCanvasStore
-        .getState()
-        .edges.filter(
-          (edge) => movedIds.has(edge.source) !== movedIds.has(edge.target),
-        ).length,
+      getSpaceSnapshot(canvasId).edges.filter(
+        (edge) => movedIds.has(edge.source) !== movedIds.has(edge.target),
+      ).length,
   );
   const selectionIds = useMemo(
     () => new Set(selection.map((node) => node.id)),
     [selection],
   );
-  const selectionMatches = useCanvasStore((state) => {
+  const selectionMatches = (() => {
     if (selectionIds.size === 0) return false;
     if (explicitMode) {
+      if (explicitTargetIds?.length !== selectionIds.size) return false;
       let found = 0;
-      for (const node of state.nodes) {
+      for (const node of liveNodes) {
         if (selectionIds.has(node.id)) found += 1;
       }
       return found === selectionIds.size;
     }
-    const selected = state.nodes.filter((node) => node.selected);
+    const selected = liveNodes.filter((node) => node.selected);
     return (
       selected.length === selectionIds.size &&
       selected.every((node) => selectionIds.has(node.id))
     );
-  });
+  })();
   const [options, setOptions] = useState<MoveDestinationOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -92,13 +108,28 @@ function MoveSelectionContent() {
   }, []);
 
   useEffect(() => {
-    if (currentCanvasId !== canvasId || currentWorkspaceId !== workspaceId)
+    if (
+      ((!isStudio || !explicitMode) && currentCanvasId !== initialCanvasId) ||
+      currentWorkspaceId !== workspaceId
+    )
       setOpen(false);
-  }, [canvasId, currentCanvasId, currentWorkspaceId, setOpen, workspaceId]);
+  }, [
+    initialCanvasId,
+    currentCanvasId,
+    currentWorkspaceId,
+    isStudio,
+    explicitMode,
+    setOpen,
+    workspaceId,
+  ]);
 
   useEffect(() => {
-    if (!submitting && !selectionMatches) setOpen(false);
-  }, [selectionMatches, setOpen, submitting]);
+    if (!submitting && (!selectionMatches || !canWrite)) {
+      if (explicitMode)
+        toast(t('moveSelection.errors.sourceStale'), { tone: 'danger' });
+      setOpen(false);
+    }
+  }, [canWrite, explicitMode, selectionMatches, setOpen, submitting, t]);
 
   useEffect(() => {
     let active = true;

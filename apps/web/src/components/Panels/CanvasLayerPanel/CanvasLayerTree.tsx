@@ -1256,6 +1256,13 @@ export const CanvasLayerTree = ({
       const snapshot = useCanvasStore.getState();
       if (usePanelStore.getState().isStudio) {
         const studioState = useSidebarSelectionStore.getState();
+        if (
+          studioState.selectedIds?.length &&
+          studioState.canvasId !== snapshot.canvasId
+        ) {
+          toast(t('moveSelection.sameSpaceSelectionOnly'), { tone: 'warning' });
+          return;
+        }
         const hasExplicitSession =
           studioState.canvasId === snapshot.canvasId &&
           studioState.selectedIds !== null;

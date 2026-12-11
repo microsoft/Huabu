@@ -164,6 +164,7 @@
     "collapse": "折叠"
   },
   "moveSelection": {
+    "sameSpaceSelectionOnly": "批量操作仅支持同一个 Space 中的节点。",
     "spaces": "Space",
     "expand": "展开 {{name}}",
     "collapse": "收起 {{name}}",
