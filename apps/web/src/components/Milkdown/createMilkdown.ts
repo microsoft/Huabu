@@ -530,7 +530,24 @@ function quotationPlace(
     const element = view.nodeDOM(block.at);
     return element instanceof Element ? element.getBoundingClientRect() : null;
   };
-  if (run.whole) {
+  // Whole blocks are tinted across the document, which would take in the
+  // other cells of a table row: a quotation that is whole cells counts as
+  // whole only when it is whole rows.
+  const rowOf = (block: { at: number }) => {
+    const inside = view.state.doc.resolve(block.at);
+    for (let depth = inside.depth; depth > 0; depth -= 1)
+      if (inside.node(depth).type.name.includes('row'))
+        return { from: inside.before(depth), to: inside.after(depth) };
+    return null;
+  };
+  const firstRow = rowOf(blocks[run.start]);
+  const lastRow = rowOf(blocks[run.end]);
+  const previous = blocks[run.start - 1];
+  const next = blocks[run.end + 1];
+  const wholeRows =
+    !(firstRow && previous && previous.at > firstRow.from) &&
+    !(lastRow && next && next.at < lastRow.to);
+  if (run.whole && wholeRows) {
     const rects = [blocks[run.start], blocks[run.end]].flatMap(
       (block) => boxOf(block) ?? [],
     );

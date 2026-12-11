@@ -430,7 +430,7 @@ test('a block of any kind quoted whole is marked as one block', async ({
       '> quoted words here',
       'Inline `code` and $x^2$ math and [a link](https://example.com).',
       '- [ ] task one\n- [x] task done',
-      '| H1 | H2 |\n| --- | --- |\n| a | b |',
+      '| H1 | H2 |\n| --- | --- |\n| alpha | b |',
       'After all.',
     ].join('\n\n'),
     900,
@@ -457,5 +457,19 @@ test('a block of any kind quoted whole is marked as one block', async ({
     expect(await staged(page, destination.threadId)).toHaveLength(index + 1);
     await expect(marks, `block ${index + 1}`).toHaveCount(index + 1);
   }
-  await expect(note.locator('[data-annotation-line]')).toHaveCount(0);
+  const lines = note.locator('[data-annotation-line]');
+  await expect(lines).toHaveCount(0);
+
+  // All of one cell is not all of its row: its text is marked, not the row.
+  const cell = await charsBox(
+    note.locator('.ProseMirror td', { hasText: 'alpha' }),
+    0,
+    5,
+  );
+  await dragBetween(page, cell.start, cell.end);
+  await comment(page, 'This cell');
+  expect((await staged(page, destination.threadId)).at(-1)?.quote).toBe(
+    'alpha',
+  );
+  await expect(lines).toHaveCount(1);
 });
