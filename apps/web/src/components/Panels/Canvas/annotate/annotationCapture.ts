@@ -12,8 +12,8 @@ import {
   intersection,
   isClickSized,
   regionInImage,
-  sharedSuffixLength,
   type Box,
+  type QuotedRun,
 } from './annotationGeometry';
 
 import type { PassageStart } from '@/components/Milkdown/createMilkdown';
@@ -82,7 +82,7 @@ export function noteBlockElements(nodeElement: Element): HTMLElement[] | null {
   return blocks;
 }
 
-export const noteBlockText = (block: HTMLElement): string =>
+const noteBlockText = (block: HTMLElement): string =>
   (block.innerText || block.textContent || '').trim();
 
 /**
@@ -207,83 +207,26 @@ export function noteTextAt(
   );
 }
 
-/**
- * The boxes a quoted passage is drawn in, when it is part of the blocks it
- * lies in: the tail of the first, the head of the last and all of those
- * between. Null when the quotation is whole blocks, which are marked as
- * blocks, or when its text cannot be found in them.
- */
-export function notePassageRects(
-  blocks: readonly HTMLElement[],
-  run: { start: number; end: number },
-  quote: string,
-  contextBefore: string,
-): DOMRect[] | null {
-  const collapse = (text: string) => text.replace(/\s+/g, ' ').trim();
-  const lying = blocks
-    .slice(run.start, run.end + 1)
-    .filter((block) => noteBlockText(block));
-  const segments = quote
-    .split(/\n{2,}/)
-    .map(collapse)
-    .filter(Boolean);
-  if (!lying.length || !segments.length) return null;
-  if (
-    collapse(lying.map(noteBlockText).join(' ')) ===
-    collapse(segments.join(' '))
-  )
-    return null;
-  const rects: DOMRect[] = [];
-  for (const [index, block] of lying.entries()) {
-    const single = lying.length === 1;
-    // One block holds the whole passage; otherwise the first holds its
-    // start, the last its end, and those between are quoted whole.
-    const segment = single
-      ? segments.join(' ')
-      : index === 0
-        ? segments[0]
-        : index === lying.length - 1
-          ? segments[segments.length - 1]
-          : null;
-    const range = block.ownerDocument.createRange();
-    if (segment === null) range.selectNodeContents(block);
-    else {
-      const found = rangeOfText(
-        block,
-        segment,
-        single ? 'any' : index === 0 ? 'end' : 'start',
-        single ? collapse(contextBefore) : '',
-      );
-      if (!found) return null;
-      range.setStart(found.start.node, found.start.offset);
-      range.setEnd(found.end.node, found.end.offset);
-    }
-    rects.push(...range.getClientRects());
-  }
-  return rects.length ? rects : null;
+/** A block's text with white space collapsed, and where each character is. */
+export interface NoteBlockPlaces {
+  text: string;
+  places: { node: Node; offset: number }[];
 }
 
 /**
- * Where a stretch of text lies in a block's text nodes, ignoring differences
- * of white space: anywhere, at the block's end or at its start. Among equal
- * stretches the one that follows `before` wins.
+ * A block's text as a quotation of it reads, white space collapsed, with the
+ * text node and offset each character came from. Text in different
+ * paragraphs or cells of the block is apart, as it is in a quotation, though
+ * no white space lies between them in the markup; text that is not laid out
+ * is left out.
  */
-function rangeOfText(
-  block: HTMLElement,
-  target: string,
-  where: 'any' | 'start' | 'end',
-  before: string,
-) {
-  // The block's text with white space collapsed, and where each character
-  // of it came from.
+export function noteBlockPlaces(block: HTMLElement): NoteBlockPlaces {
   let flat = '';
   const places: { node: Node; offset: number }[] = [];
   const walker = block.ownerDocument.createTreeWalker(
     block,
     NodeFilter.SHOW_TEXT,
   );
-  // Text in different paragraphs or cells of the block is apart, as it is
-  // in a quotation, though no white space lies between them in the markup.
   const paragraphOf = (node: Node) => {
     let element = node.parentElement;
     while (
@@ -298,6 +241,7 @@ function rangeOfText(
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? '';
     const within = paragraphOf(node);
+    if (!within || within.getClientRects().length === 0) continue;
     if (paragraph && within !== paragraph && flat && !flat.endsWith(' ')) {
       flat += ' ';
       places.push({ node, offset: 0 });
@@ -310,35 +254,33 @@ function rangeOfText(
       places.push({ node, offset });
     }
   }
-  const trimmed = flat.trimEnd();
-  let at = -1;
-  if (where === 'start') at = trimmed.startsWith(target) ? 0 : -1;
-  else if (where === 'end')
-    at = trimmed.endsWith(target) ? trimmed.length - target.length : -1;
-  else {
-    // Among equal stretches, the one whose preceding text agrees longest
-    // with the context: the context may begin in an earlier block, so only
-    // its end can be expected to match.
-    let best = -1;
-    for (
-      let next = trimmed.indexOf(target);
-      next >= 0;
-      next = trimmed.indexOf(target, next + 1)
-    ) {
-      const agreed = sharedSuffixLength(
-        trimmed.slice(0, next).trimEnd(),
-        before.trimEnd(),
-      );
-      if (agreed > best) {
-        best = agreed;
-        at = next;
-      }
-    }
+  return { text: flat.trimEnd(), places };
+}
+
+/**
+ * The boxes a quoted passage is drawn in, when it is part of the blocks it
+ * lies in: the tail of the first, the head of the last and all of those
+ * between. Null when the quotation is whole blocks, which are marked as
+ * blocks.
+ */
+export function notePassageRects(
+  blocks: readonly NoteBlockPlaces[],
+  run: QuotedRun,
+): DOMRect[] | null {
+  if (run.whole) return null;
+  const rects: DOMRect[] = [];
+  for (let index = run.start; index <= run.end; index += 1) {
+    const { text, places } = blocks[index];
+    const first = places[index === run.start ? run.from : 0];
+    const last = places[(index === run.end ? run.to : text.length) - 1];
+    if (!text || !first || !last) continue;
+    const range = first.node.ownerDocument?.createRange();
+    if (!range) continue;
+    range.setStart(first.node, first.offset);
+    range.setEnd(last.node, last.offset + 1);
+    rects.push(...range.getClientRects());
   }
-  const first = places[at];
-  const last = places[at + target.length - 1];
-  if (at < 0 || !first || !last) return null;
-  return { start: first, end: { node: last.node, offset: last.offset + 1 } };
+  return rects.length ? rects : null;
 }
 
 /**
@@ -403,9 +345,17 @@ export function captureNoteAnnotation(args: {
     '[data-note-content-viewport]',
   );
   if (!viewport) return { kind: 'unavailable' };
-  const picture = args.start
-    ? noteImageAt(args.nodeElement, args.start, boxOf(viewport), args.canvasId)
-    : null;
+  // A gesture that began on text stays a passage, though the Note may have
+  // scrolled a picture to where it was pressed.
+  const picture =
+    args.start && !args.passage
+      ? noteImageAt(
+          args.nodeElement,
+          args.start,
+          boxOf(viewport),
+          args.canvasId,
+        )
+      : null;
   if (picture) {
     return captureImageAnnotation({
       canvasId: args.canvasId,

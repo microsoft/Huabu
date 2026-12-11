@@ -121,10 +121,23 @@ export interface QuoteContext {
   after: string;
 }
 
-type BlockRun = { start: number; end: number };
+/** Where a quotation lies among blocks. */
+export interface QuotedRun {
+  /** The first and last block holding some of it. */
+  start: number;
+  end: number;
+  /**
+   * Where it begins in the first block's text and ends in the last one's,
+   * both with white space collapsed.
+   */
+  from: number;
+  to: number;
+  /** It is the whole of its blocks. */
+  whole: boolean;
+}
 
 /** How many characters two texts share at their ends. */
-export function sharedSuffixLength(a: string, b: string): number {
+function sharedSuffixLength(a: string, b: string): number {
   let length = 0;
   while (
     length < a.length &&
@@ -136,7 +149,7 @@ export function sharedSuffixLength(a: string, b: string): number {
 }
 
 /** How many characters two texts share at their starts. */
-export function sharedPrefixLength(a: string, b: string): number {
+function sharedPrefixLength(a: string, b: string): number {
   let length = 0;
   while (length < a.length && length < b.length && a[length] === b[length])
     length += 1;
@@ -144,102 +157,65 @@ export function sharedPrefixLength(a: string, b: string): number {
 }
 
 /**
- * The run of blocks a quotation refers to. Candidates are the consecutive
- * blocks whose text is the quotation; a quotation that starts or ends partway
- * through a block (its blocks are joined by blank lines);
- * and failing both, a block containing it. When the same text occurs more than
- * once, the run whose neighbours match `context` wins, otherwise the first.
- * Whitespace differences are ignored. Null when the quotation is no longer in
- * the blocks.
+ * Where a quotation lies among blocks. It is looked for in the text of all
+ * of them joined, so it may be whole blocks, begin or end partway through
+ * one, or reach over blocks the quotation writes apart differently (the
+ * cells of table rows). When the same text occurs more than once, the
+ * occurrence whose surroundings agree most with `context` wins: the text
+ * before it against the end of `context.before`, the text after it against
+ * the start of `context.after`, since context can begin inside the block,
+ * reach across several, and be cut short at either end. Failing that, one
+ * that is whole blocks, then the first. Whitespace differences are ignored.
+ * Null when the quotation is no longer in the blocks.
  */
 export function findQuotedBlocks(
   blockTexts: readonly string[],
   quote: string,
   context?: QuoteContext,
-): BlockRun | null {
+): QuotedRun | null {
   const target = collapse(quote);
   if (!target) return null;
-  const texts = blockTexts.map(collapse);
-  const exact: BlockRun[] = [];
-  for (let start = 0; start < texts.length; start += 1) {
-    if (!texts[start] || !target.startsWith(texts[start])) continue;
-    let joined = texts[start];
-    for (let end = start; ; ) {
-      if (joined === target) {
-        exact.push({ start, end });
-        break;
-      }
-      end += 1;
-      if (end >= texts.length) break;
-      if (!texts[end]) continue;
-      joined = `${joined} ${texts[end]}`;
-      if (!target.startsWith(joined)) break;
+  let flat = '';
+  const placed: { index: number; at: number; length: number }[] = [];
+  blockTexts.forEach((raw, index) => {
+    const text = collapse(raw);
+    if (!text) return;
+    if (flat) flat += ' ';
+    placed.push({ index, at: flat.length, length: text.length });
+    flat += text;
+  });
+  const before = collapse(context?.before ?? '');
+  const after = collapse(context?.after ?? '');
+  let best: QuotedRun | null = null;
+  let bestScore = -1;
+  for (
+    let at = flat.indexOf(target);
+    at >= 0;
+    at = flat.indexOf(target, at + 1)
+  ) {
+    const close = at + target.length;
+    // The quotation neither begins nor ends on white space, so both ends
+    // are inside a block.
+    const first = placed.filter((block) => block.at <= at).at(-1);
+    const last = placed.filter((block) => block.at < close).at(-1);
+    if (!first || !last) continue;
+    const from = at - first.at;
+    const to = close - last.at;
+    const whole = from === 0 && to === last.length;
+    let score = whole ? 0.5 : 0;
+    if (context) {
+      const head = flat.slice(0, at).trimEnd();
+      const tail = flat.slice(close).trimStart();
+      score +=
+        sharedSuffixLength(head, before) + sharedPrefixLength(tail, after);
+      // Context that is all there is on a side says how near the document's
+      // edge the quotation is.
+      if (head === before) score += 1;
+      if (tail === after) score += 1;
     }
-  }
-  if (exact.length) return pickByContext(texts, exact, context);
-
-  const segments = quote
-    .split(/\n{2,}/)
-    .map(collapse)
-    .filter(Boolean);
-  const spans: BlockRun[] = [];
-  if (segments.length > 1) {
-    for (let start = 0; start < texts.length; start += 1) {
-      if (!texts[start].endsWith(segments[0])) continue;
-      let end = start;
-      let ok = true;
-      for (let k = 1; k < segments.length && ok; k += 1) {
-        end += 1;
-        while (end < texts.length && !texts[end]) end += 1;
-        const text = texts[end];
-        ok =
-          text !== undefined &&
-          (k === segments.length - 1
-            ? text.startsWith(segments[k])
-            : text === segments[k]);
-      }
-      if (ok) spans.push({ start, end });
-    }
-  }
-  if (spans.length) return pickByContext(texts, spans, context);
-
-  const containing = texts.flatMap((text, index) =>
-    text.includes(target) ? [{ start: index, end: index }] : [],
-  );
-  return containing.length ? pickByContext(texts, containing, context) : null;
-}
-
-function pickByContext(
-  texts: readonly string[],
-  runs: readonly BlockRun[],
-  context?: QuoteContext,
-): BlockRun {
-  if (!context || runs.length === 1) return runs[0];
-  const before = collapse(context.before);
-  const after = collapse(context.after);
-  // Context can reach across several blocks, and can be cut short at either
-  // end, so a run is ranked by how much of the text around it agrees: the
-  // text before it against the end of `before`, the text after against the
-  // start of `after`.
-  const score = ({ start, end }: BlockRun) =>
-    sharedSuffixLength(
-      texts.slice(0, start).filter(Boolean).join(' '),
-      before,
-    ) +
-    sharedPrefixLength(
-      texts
-        .slice(end + 1)
-        .filter(Boolean)
-        .join(' '),
-      after,
-    );
-  let best = runs[0];
-  let bestScore = score(best);
-  for (const run of runs.slice(1)) {
-    const value = score(run);
-    if (value > bestScore) {
-      best = run;
-      bestScore = value;
+    if (score > bestScore) {
+      bestScore = score;
+      best = { start: first.index, end: last.index, from, to, whole };
     }
   }
   return best;

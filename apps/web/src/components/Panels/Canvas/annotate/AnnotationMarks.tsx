@@ -15,7 +15,7 @@ import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
 import {
   noteBlockElements,
-  noteBlockText,
+  noteBlockPlaces,
   notePassageRects,
 } from './annotationCapture';
 import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
@@ -209,7 +209,8 @@ export function NoteAnnotationMarks({
       const hostRect = host.getBoundingClientRect();
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
-      const texts = blocks.map(noteBlockText);
+      const placed = blocks.map(noteBlockPlaces);
+      const texts = placed.map((block) => block.text);
       const pictures = [
         ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
       ];
@@ -266,15 +267,14 @@ export function NoteAnnotationMarks({
           // whatever kind, and with image syntax someone typed as typed.
           const quote = quotationDisplayText(mark.quote);
           if (!quote.trim()) return found;
-          const before = quotationDisplayText(mark.contextBefore);
           const run = findQuotedBlocks(texts, quote, {
-            before,
+            before: quotationDisplayText(mark.contextBefore),
             after: quotationDisplayText(mark.contextAfter),
           });
           if (!run) return found;
           // A passage that is part of its blocks is marked line by line,
           // so the mark shows what was picked and not the paragraph.
-          const lines = notePassageRects(blocks, run, quote, before);
+          const lines = notePassageRects(placed, run);
           if (lines)
             return [
               ...found,

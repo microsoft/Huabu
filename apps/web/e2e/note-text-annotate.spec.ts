@@ -280,11 +280,13 @@ test('a passage is marked where it lies: the right one of equal words, each cell
     [
       'Intro',
       'word word',
+      'Alpha same tail.',
+      'Beta same tail.',
       '| Alpha | Beta |\n| --- | --- |\n| Gamma | Delta |',
       // Image syntax someone typed, shown as text.
       'Typed !\\[alt](a.png) here.',
     ].join('\n\n'),
-    460,
+    560,
   );
   const destination = await armAnnotate(page, canvasId);
   const lines = note.locator('[data-annotation-line]');
@@ -339,6 +341,37 @@ test('a passage is marked where it lies: the right one of equal words, each cell
     'Typed !\\[alt](a.png) here.',
   );
   await expect(marks).toHaveCount(4);
+
+  // A word that an earlier paragraph also holds: marked in its own.
+  const beta = await charsBox(
+    note.locator('.ProseMirror p', { hasText: 'Beta same' }),
+    5,
+    9,
+  );
+  await dragBetween(page, beta.start, beta.end);
+  await comment(page, 'This same');
+  expect((await staged(page, destination.threadId))[3]?.quote).toBe('same');
+  await expect(lines).toHaveCount(4);
+  const sameLine = await lines.nth(3).boundingBox();
+  expect(sameLine?.x).toBeCloseTo(beta.start.x - 1, 0);
+  expect(Math.abs((sameLine?.y ?? 0) - beta.start.y)).toBeLessThan(20);
+
+  // From a cell of one row to a cell of the next: marked where it lies,
+  // though the quotation writes four cells and the rows are two blocks.
+  const alpha = await charsBox(
+    note.locator('.ProseMirror th, .ProseMirror td', { hasText: 'Alpha' }),
+    2,
+    5,
+  );
+  await dragBetween(page, alpha.start, delta.end);
+  await comment(page, 'Both rows');
+  const rows = (await staged(page, destination.threadId))[4]?.quote ?? '';
+  expect(rows.replace(/\s+/g, ' ')).toBe('pha Beta Gamma De');
+  await expect.poll(() => lines.count()).toBeGreaterThan(5);
+  // Only the paragraph quoted whole is tinted as a block.
+  await expect(
+    note.locator('[data-annotation-mark="staged"]:not([data-annotation-line])'),
+  ).toHaveCount(1);
 });
 
 test('a passage keeps its first character when the Note scrolls under the pointer', async ({
