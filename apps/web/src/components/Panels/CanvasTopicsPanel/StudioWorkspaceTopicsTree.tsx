@@ -56,6 +56,10 @@ import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
 import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
 import { buildSpacePath, isMobileViewport } from '@/utils/spaceRoute';
 
+import {
+  StudioActiveAgentsPanel,
+  type StudioActiveAgent,
+} from './StudioActiveAgentsPanel';
 import { useWorkspaceActiveAgents } from './useWorkspaceActiveAgents';
 import { Button } from '../../Common/Button';
 import { DropdownMenuItem } from '../../Common/DropdownMenu';
@@ -177,6 +181,7 @@ interface StudioSpaceEntry {
   nodeById: Map<string, Node>;
   snapshot: StudioSpaceSnapshot | null;
   remoteAgents: SpaceCardAgent[];
+  allRemoteAgents: SpaceCardAgent[];
   attentionStatus: TopicAttentionStatus;
   lastActivityAt: number;
 }
@@ -190,6 +195,7 @@ interface StudioLatchedAgent {
 
 interface StudioTopicMruState {
   seq: number;
+  prevActiveAgentKey: string | null;
   prevLiveStatusesByCanvas: Record<
     string,
     Record<string, TopicAttentionStatus>
@@ -201,10 +207,27 @@ interface StudioTopicMruState {
 function createInitialStudioTopicMruState(): StudioTopicMruState {
   return {
     seq: 0,
+    prevActiveAgentKey: null,
     prevLiveStatusesByCanvas: {},
     viewedAtByCanvas: {},
     latchedAgent: null,
   };
+}
+
+function getEntryAgentNodes(entry: StudioSpaceEntry): Node[] {
+  return entry.isLoaded
+    ? entry.nodes.filter((node) => node.type === 'question')
+    : entry.allRemoteAgents.map((agent) => ({
+        id: agent.nodeId,
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: {
+          ...remoteAgentNodeData(agent),
+          label: agent.title,
+          threadId: agent.threadId,
+          lastActivityAt: agent.lastActivityAt,
+        },
+      }));
 }
 
 function getActiveNodeId(
@@ -278,9 +301,8 @@ function reconcileStudioTopicMruState(
   };
 
   for (const entry of entries) {
-    if (!entry.isLoaded) continue;
     const statuses: Record<string, TopicAttentionStatus> = {};
-    for (const node of entry.nodes) {
+    for (const node of getEntryAgentNodes(entry)) {
       maxObservedActivity = Math.max(
         maxObservedActivity,
         getNodeLastActivityAt(node.data),
@@ -317,17 +339,19 @@ function reconcileStudioTopicMruState(
     ? entries.find((entry) => entry.canvasId === activeTabTarget.canvasId)
     : undefined;
   const activeCanvasId = activeEntry?.canvasId;
+  const activeNodes = activeEntry ? getEntryAgentNodes(activeEntry) : [];
   const activeNodeId = activeEntry
-    ? getActiveNodeId(activeTabTarget, activeEntry.nodes)
+    ? getActiveNodeId(activeTabTarget, activeNodes)
     : null;
   const activeNode = activeNodeId
-    ? activeEntry?.nodeById.get(activeNodeId)
+    ? activeNodes.find((node) => node.id === activeNodeId)
     : undefined;
   const activeStatus =
     activeNode?.type === 'question' && activeCanvasId
       ? liveStatusesByCanvas[activeCanvasId]?.[activeNode.id]
       : undefined;
-
+  const activeAgentKey =
+    activeCanvasId && activeNode ? `${activeCanvasId}:${activeNode.id}` : null;
   let latchedAgent = prev.latchedAgent;
   if (
     latchedAgent &&
@@ -344,6 +368,13 @@ function reconcileStudioTopicMruState(
     }
     latchedAgent = null;
     changed = true;
+  }
+
+  if (activeAgentKey !== prev.prevActiveAgentKey) {
+    changed = true;
+    if (activeCanvasId && activeNode && activeStatus === 'idle') {
+      setViewedAt(activeCanvasId, activeNode.id);
+    }
   }
 
   if (activeEntry && activeNode && activeNodeId && activeStatus) {
@@ -378,6 +409,7 @@ function reconcileStudioTopicMruState(
   if (!changed) return prev;
   return {
     seq: nextSeq,
+    prevActiveAgentKey: activeAgentKey,
     prevLiveStatusesByCanvas: nextPrevLiveStatusesByCanvas,
     viewedAtByCanvas: nextViewedAtByCanvas,
     latchedAgent,
@@ -782,6 +814,7 @@ export function StudioWorkspaceTopicsTree({
           nodeById,
           snapshot,
           remoteAgents: visibleRemoteAgents,
+          allRemoteAgents: remoteAgents,
           attentionStatus,
           lastActivityAt,
         });
@@ -1021,6 +1054,42 @@ export function StudioWorkspaceTopicsTree({
     [spaceTitles, t],
   );
 
+  const activeAgents = useMemo(() => {
+    const agents: StudioActiveAgent[] = [];
+    for (const entry of visibleSpaces) {
+      if (entry.isHidden) continue;
+      const agentNodes = getEntryAgentNodes(entry);
+      const activeNodeId = getActiveNodeId(activeTabTarget, agentNodes);
+      for (const node of agentNodes) {
+        if (typeof node.data.threadId !== 'string' || !node.data.threadId) {
+          continue;
+        }
+        const status = getTopicAgentAttentionStatus(node.data);
+        const latch = topicMruState.latchedAgent;
+        const isLatched =
+          latch?.canvasId === entry.canvasId && latch.nodeId === node.id;
+        agents.push({
+          canvasId: entry.canvasId,
+          spaceTitle: entry.title,
+          node,
+          label: getNodeLabel(node),
+          status,
+          sortStatus: isLatched ? maxAttention(status, latch.status) : status,
+          sortActivityAt: isLatched
+            ? latch.sortActivityAt
+            : Math.max(
+                getNodeLastActivityAt(node.data),
+                topicMruState.viewedAtByCanvas[entry.canvasId]?.[node.id] ?? 0,
+              ),
+          isSelected:
+            activeTabTarget?.canvasId === entry.canvasId &&
+            activeNodeId === node.id,
+        });
+      }
+    }
+    return agents;
+  }, [activeTabTarget, getNodeLabel, topicMruState, visibleSpaces]);
+
   const handleRenameNode = useCallback(
     (
       entry: StudioSpaceEntry,
@@ -1096,6 +1165,29 @@ export function StudioWorkspaceTopicsTree({
       ?.querySelector<HTMLElement>(`[data-testid="${escaped}"]`)
       ?.focus();
   }, []);
+
+  const activateGlobalAgent = useCallback(
+    (agent: StudioActiveAgent) => {
+      const entry = visibleSpaces.find(
+        (space) => space.canvasId === agent.canvasId,
+      );
+      if (!entry) return;
+      if (entry.isLoaded) {
+        activateSpaceNode(entry, agent.node, true);
+      } else {
+        const threadId = agent.node.data.threadId;
+        if (typeof threadId !== 'string' || !threadId) return;
+        useSidebarSelectionStore
+          .getState()
+          .setSelection(entry.canvasId, null, agent.node.id);
+        openSpaceConversation(entry.canvasId, agent.node.id, threadId);
+        if (isMobileViewport()) {
+          usePanelStore.getState().setLeftCollapsed(true);
+        }
+      }
+    },
+    [activateSpaceNode, visibleSpaces],
+  );
 
   const openSpaceInCanvas = useCallback(
     (targetCanvasId: string) => {
@@ -1754,6 +1846,17 @@ export function StudioWorkspaceTopicsTree({
           onToggle={() => setShowMissingOnly(!showMissingOnly)}
           onClear={() => setShowMissingOnly(false)}
         />
+      )}
+      {!isSearchActive && (
+        <>
+          <StudioActiveAgentsPanel
+            agents={activeAgents}
+            onActivate={activateGlobalAgent}
+          />
+          <div className="text-fg-muted shrink-0 px-3 pt-2 pb-1 text-xs font-medium">
+            {t('topics.spaces')}
+          </div>
+        </>
       )}
       {isSearchActive ? (
         <CanvasSearchResults />
