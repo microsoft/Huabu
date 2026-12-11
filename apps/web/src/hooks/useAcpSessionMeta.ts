@@ -196,8 +196,20 @@ export function useAcpSessionMeta({
         preparationRevision,
       );
       if (res.source !== 'thread' && res.sessionMeta.updatedAt === 0) {
-        res = await loadAcpProfileCapabilities(profileId);
+        await loadAcpProfileCapabilities(profileId);
         if (!isCurrent()) return;
+        res = await getAcpThreadCachedMeta(
+          threadId,
+          canvasId ?? undefined,
+          profileId,
+        );
+        if (!isCurrent()) return;
+        observeConversationExecution(
+          canvasId ?? '',
+          threadId,
+          res.execution,
+          preparationRevision,
+        );
       }
       const fetchedAt = Date.now();
       sessionMetaCache.set(cacheKey, {

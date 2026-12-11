@@ -260,6 +260,8 @@ Uploads stage four-MiB blocks with unique per-upload block ids and publish only 
 
 ### Profile verification
 
+Browser storage-profile acceptance waits for real image nodes and their decoded artifact bytes before capturing persisted node identities or restarting the backend. Local import placeholder cards and their object-URL previews are not evidence of a stored node or uploaded bytes.
+
 `pnpm run test:storage-backends` provisions disposable PostgreSQL 18 and Azurite services through Vitest global setup and Testcontainers, exactly as CI does. Each case owns an isolated schema or container, and teardown handles partial startup failures. Contracts and integration cases cover fresh/existing schemas, rollback, constraints, CAS and name allocation across pools, Workspace isolation, peer deletion admission and draining, extension persistence/cascades, byte ranges, key mapping, failed staged uploads, and same-key upload serialization. Conversation and product cases run over every selectable profile, so a Space's records, bytes, and conversation are exercised together on each pairing. Docker is required; unavailable infrastructure fails the suite. Co-located unit tests run in the normal server suite without Docker. Verification against a live Azure account, and coordination between several Servers on one database, remain separate work.
 
 ## 3. Storage composition and ownership

@@ -13,6 +13,7 @@ import {
   openTarget,
 } from '@/store/previewWorkspace/model';
 import { previewTargetKey } from '@/store/previewWorkspace/scrollMemory';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 
 import { PreviewGroup } from './PreviewGroup';
 
@@ -177,6 +178,7 @@ beforeEach(() => {
     canvasId: 'canvas',
     nodes: [node('a'), node('b')],
   });
+  useSpaceDocumentStore.setState({ documents: {} });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -186,6 +188,7 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   useCanvasStore.setState({ canvasId: '', nodes: [] });
+  useSpaceDocumentStore.setState({ documents: {} });
 });
 
 it('records actual tab activation and panel interaction, not restored layout or programmatic focus', async () => {
@@ -271,6 +274,67 @@ describe('PreviewGroup retention', () => {
     });
 
     expect(trackers.tabStripRenders).toBe(rendersBeforeMove);
+  });
+
+  it('ignores pooled content edits but updates retention when a referenced node changes type', async () => {
+    useCanvasStore.setState({ canvasId: 'primary', nodes: [] });
+    const document = {
+      canvasId: 'canvas',
+      title: 'Pooled Space',
+      nodes: [node('a'), node('b')],
+      edges: [],
+      version: 1,
+      basis: null,
+      contentPosition: null,
+      access: { write: true, manage: true },
+      isLoading: false,
+      notFound: false,
+    };
+    useSpaceDocumentStore.setState({
+      documents: {
+        canvas: document,
+        other: { ...document, canvasId: 'other' },
+      },
+    });
+    await act(async () => renderGroup(workspaceWithTwoTabs()));
+    const renders = trackers.tabStripRenders;
+    expect(
+      container.querySelector('[data-testid="renderer-a"]'),
+    ).not.toBeNull();
+
+    for (const canvasId of ['other', 'canvas']) {
+      await act(async () =>
+        useSpaceDocumentStore.setState((state) => ({
+          documents: {
+            ...state.documents,
+            [canvasId]: {
+              ...state.documents[canvasId],
+              nodes: document.nodes.map((item) => ({
+                ...item,
+                data: { ...item.data, content: 'Edited content' },
+              })),
+            },
+          },
+        })),
+      );
+      expect(trackers.tabStripRenders).toBe(renders);
+    }
+
+    await act(async () =>
+      useSpaceDocumentStore.setState((state) => ({
+        documents: {
+          ...state.documents,
+          canvas: {
+            ...document,
+            nodes: [{ ...node('a'), type: 'image' }, node('b')],
+          },
+        },
+      })),
+    );
+    expect(container.querySelector('[data-testid="renderer-a"]')).toBeNull();
+    expect(
+      container.querySelector('[data-testid="renderer-b"]'),
+    ).not.toBeNull();
   });
 
   it('retains state while hidden and restarts effects when shown', async () => {

@@ -168,7 +168,19 @@ export function PreviewGroup({
   ) {
     setRenameRequest(null);
   }
-  const pooledDocuments = useSpaceDocumentStore((s) => s.documents);
+  const pooledRetainableTabIds = useSpaceDocumentStore(
+    useShallow((state) =>
+      group.tabIds.filter((tabId) => {
+        const tab = workspace.tabs[tabId];
+        if (tab?.target.kind !== 'node') return false;
+        const nodeId = tab.target.nodeId;
+        const node = state.documents[tab.target.canvasId]?.nodes.find(
+          (candidate) => candidate.id === nodeId,
+        );
+        return node !== undefined && canRetainPreviewNode(node);
+      }),
+    ),
+  );
   const retainableTabIds = useCanvasStore(
     useShallow((state) =>
       group.tabIds.flatMap((tabId) => {
@@ -181,12 +193,10 @@ export function PreviewGroup({
         )
           return [tabId];
         if (tab.target.kind === 'url') return [];
+        if (tab.target.canvasId !== state.canvasId)
+          return pooledRetainableTabIds.includes(tabId) ? [tabId] : [];
         const nodeId = tab.target.nodeId;
-        const spaceNodes =
-          tab.target.canvasId === state.canvasId
-            ? state.nodes
-            : (pooledDocuments[tab.target.canvasId]?.nodes ?? []);
-        const node = spaceNodes.find((candidate) => candidate.id === nodeId);
+        const node = state.nodes.find((candidate) => candidate.id === nodeId);
         return node && canRetainPreviewNode(node) ? [tabId] : [];
       }),
     ),

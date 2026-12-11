@@ -301,10 +301,13 @@ describe('useAcpSessionMeta', () => {
           locked: { [preparationKey]: locked },
         });
       }
-      apiMocks.getCached.mockResolvedValue({
-        source: 'none',
-        sessionMeta: EMPTY_META,
-      });
+      apiMocks.getCached
+        .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+        .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+        .mockResolvedValue({
+          source: 'profile',
+          sessionMeta: { ...EMPTY_META, updatedAt: 1 },
+        });
       apiMocks.loadProfile
         .mockRejectedValueOnce(new Error('Login required'))
         .mockResolvedValueOnce({
@@ -396,10 +399,13 @@ describe('useAcpSessionMeta', () => {
       source: 'profile';
       sessionMeta: typeof EMPTY_META;
     }) => void;
-    apiMocks.getCached.mockResolvedValue({
-      source: 'none',
-      sessionMeta: EMPTY_META,
-    });
+    apiMocks.getCached
+      .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+      .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+      .mockResolvedValue({
+        source: 'profile',
+        sessionMeta: { ...EMPTY_META, updatedAt: 2 },
+      });
     apiMocks.loadProfile
       .mockImplementationOnce(
         () =>
@@ -495,12 +501,19 @@ describe('useAcpSessionMeta', () => {
     expect(apiMocks.getCached).toHaveBeenCalledTimes(2);
   });
   it('automatically discovers a cold Profile without realizing the conversation', async () => {
-    apiMocks.getCached.mockResolvedValue({
-      source: 'none',
-      availableCommands: [],
-      commandsUpdatedAt: 0,
-      sessionMeta: EMPTY_META,
-    });
+    apiMocks.getCached
+      .mockResolvedValueOnce({
+        source: 'none',
+        availableCommands: [],
+        commandsUpdatedAt: 0,
+        sessionMeta: EMPTY_META,
+      })
+      .mockResolvedValue({
+        source: 'profile',
+        availableCommands: [],
+        commandsUpdatedAt: 0,
+        sessionMeta: { ...EMPTY_META, updatedAt: 1 },
+      });
     apiMocks.loadProfile.mockResolvedValue({
       source: 'profile',
       availableCommands: [],
@@ -509,13 +522,108 @@ describe('useAcpSessionMeta', () => {
     });
 
     await renderHarness();
-    expect(apiMocks.getCached).toHaveBeenCalledOnce();
+    expect(apiMocks.getCached).toHaveBeenCalledTimes(2);
     expect(apiMocks.loadProfile).toHaveBeenCalledExactlyOnceWith('profile-1');
     expect(container?.textContent).toBe('profile:0');
     expect(useConversationPreparationStore.getState().executions).toEqual({});
     expect(
       Object.values(useConversationPreparationStore.getState().locked),
     ).not.toContain(true);
+  });
+
+  it('caches node launch preferences instead of cold discovery defaults', async () => {
+    const profileMeta = {
+      ...EMPTY_META,
+      currentModelId: 'profile-model',
+      selections: { model: 'profile-model', thinking: 'low' },
+      updatedAt: 1,
+    };
+    const nodeMeta = {
+      ...profileMeta,
+      currentModelId: 'node-model',
+      selections: { model: 'node-model', thinking: 'high' },
+    };
+    apiMocks.getCached
+      .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+      .mockResolvedValue({ source: 'profile', sessionMeta: nodeMeta });
+    apiMocks.loadProfile.mockResolvedValue({
+      source: 'profile',
+      sessionMeta: profileMeta,
+    });
+    const observed: AcpSessionMetaSnapshot[] = [];
+    container = document.createElement('div');
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <Harness
+          onCommit={(meta) => {
+            observed.push(meta);
+          }}
+        />,
+      ),
+    );
+
+    expect(apiMocks.getCached).toHaveBeenNthCalledWith(
+      2,
+      'thread-1',
+      'canvas-1',
+      'profile-1',
+    );
+    expect(observed.at(-1)).toEqual(nodeMeta);
+    expect(
+      observed.some((meta) => meta.currentModelId === 'profile-model'),
+    ).toBe(false);
+
+    act(() => root?.unmount());
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <Harness
+          onCommit={(meta) => {
+            observed.push(meta);
+          }}
+        />,
+      ),
+    );
+    expect(observed.at(-1)).toEqual(nodeMeta);
+    expect(apiMocks.loadProfile).toHaveBeenCalledOnce();
+  });
+
+  it('ignores a post-discovery cache read superseded by live thread metadata', async () => {
+    let finish!: (value: {
+      source: 'profile';
+      sessionMeta: typeof EMPTY_META;
+    }) => void;
+    apiMocks.getCached
+      .mockResolvedValueOnce({ source: 'none', sessionMeta: EMPTY_META })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+    apiMocks.loadProfile.mockResolvedValue({
+      source: 'profile',
+      sessionMeta: { ...EMPTY_META, updatedAt: 1 },
+    });
+    await renderHarness();
+    expect(apiMocks.getCached).toHaveBeenCalledTimes(2);
+    const applyEvent = apiMocks.sink.mock.calls.at(-1)?.[1];
+    assert(applyEvent);
+    await act(async () =>
+      applyEvent({
+        type: 'session_mode_update',
+        data: { currentModeId: 'plan' },
+      }),
+    );
+    await act(async () =>
+      finish({
+        source: 'profile',
+        sessionMeta: { ...EMPTY_META, updatedAt: 1 },
+      }),
+    );
+    expect(container?.textContent).toBe('thread:0');
+    expect(container?.querySelector('button')?.dataset.updatedAt).not.toBe('1');
   });
 
   it('renders a Profile capability observation without warming a thread', async () => {
