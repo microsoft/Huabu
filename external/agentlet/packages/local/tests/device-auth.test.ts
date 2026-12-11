@@ -8,7 +8,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { deviceProofInput, ENROLLMENT_CODE_ENV } from '@agentlet/protocol';
+import {
+  deviceProofInput,
+  ENROLLMENT_CODE_ENV,
+  type AgentletHelloResult,
+} from '@agentlet/protocol';
 import { Agentlet, buildAgentProcessEnv } from '../src/agentlet.js';
 import { parseCli } from '../src/cli.js';
 import { Logger } from '../src/logger.js';
@@ -50,6 +54,10 @@ vi.mock('ws', async () => {
 
 const ORIGIN = 'http://127.0.0.1:3001';
 const AGENTLET_ID = 'machine-a';
+const registration = {
+  agentletId: AGENTLET_ID,
+  status: 'registered',
+} satisfies AgentletHelloResult;
 const digest = (text: string) =>
   createHash('sha256').update(text).digest('base64url');
 
@@ -244,7 +252,7 @@ describe('device-authenticated daemon', () => {
       method: 'agentlet/challenge',
       params: { nonce: 'n' },
     });
-    send({ jsonrpc: '2.0', id: 1, result: { sessionId: 'control' } });
+    send({ jsonrpc: '2.0', id: 1, result: registration });
     send({
       jsonrpc: '2.0',
       method: 'server/shutdown',
@@ -352,6 +360,21 @@ async function connectedDaemon(entries: Record<string, unknown>[]) {
 }
 
 describe('device hello failures', () => {
+  it.each([
+    { agentletId: AGENTLET_ID },
+    { agentletId: AGENTLET_ID, status: 'connected' },
+    { status: 'registered' },
+  ])('refuses a non-registration acknowledgement: %j', async (result) => {
+    const entries: Record<string, unknown>[] = [];
+    const { send } = await connectedDaemon(entries);
+    send({ jsonrpc: '2.0', id: 1, result });
+    expect(sockets[0]!.readyState).toBe(3);
+    expect(entries).not.toContainEqual(
+      expect.objectContaining({ event: 'daemon_ready' }),
+    );
+    expect(process.exit).not.toHaveBeenCalled();
+  });
+
   it('leaves the credential alone when the same device is already connected', async () => {
     const fetchMock = vi.fn(async () => new Response(null, { status: 500 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -441,7 +464,7 @@ describe('session credential preparation', () => {
       const { DeviceCredentials } = await import('../src/device-credentials.js');
       const { AgentProcess } = await import('../src/agent-process.js');
       const { send } = await connectedDaemon([]);
-      send({ jsonrpc: '2.0', id: 1, result: { sessionId: 'control' } });
+      send({ jsonrpc: '2.0', id: 1, result: registration });
       const control = sockets[0]!;
       let release!: (value: unknown) => void;
       const prepared = {
@@ -544,7 +567,7 @@ setTimeout(() => process.exit(0), 10000);
     const { DeviceCredentials } = await import('../src/device-credentials.js');
     const { AgentProcess } = await import('../src/agent-process.js');
     const { send } = await connectedDaemon([]);
-    send({ jsonrpc: '2.0', id: 1, result: { sessionId: 'control' } });
+    send({ jsonrpc: '2.0', id: 1, result: registration });
     let release!: (value: unknown) => void;
     // Before the agent starts: access with little life left, as when a cached
     // token barely passed the renewal margin. Before dialing, after the
