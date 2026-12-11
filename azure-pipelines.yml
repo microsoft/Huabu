@@ -5,17 +5,33 @@ trigger:
   tags:
     include:
       - 'v*.*.*'
+    exclude:
+      - 'v*-nightly.*'
 
 pr: none
 
+schedules:
+  - cron: '0 19 * * *'
+    displayName: Nightly at 03:00 Asia/Shanghai
+    branches:
+      include:
+        - main
+    always: true
+
 variables:
   system.debug: true
+  IsNightly: $[or(eq(variables['Build.Reason'], 'Schedule'), eq('${{ parameters.nightly }}', 'True'))]
+  ReleaseDate: $[format('{0:yyyy-MM-ddTHH:mm:ssZ}', pipeline.startTime)]
 
 parameters:
+  - name: nightly
+    displayName: Build and publish a nightly prerelease from main
+    type: boolean
+    default: false
   - name: releaseTag
-    displayName: 'Release tag for manual branch runs (e.g. v0.1.0-rc.1)'
+    displayName: 'Release tag (auto for nightly/tag builds; otherwise e.g. v0.1.0-rc.1)'
     type: string
-    default: ''
+    default: auto
   - name: buildMacOS
     displayName: Build macOS alongside Windows
     type: boolean
@@ -52,9 +68,13 @@ stages:
             displayName: Enable pnpm from packageManager
 
           - pwsh: node .\apps\desktop\scripts\esrp-release-source.mjs
+            name: releaseSource
             displayName: Validate trusted release source and set app version
             env:
               RELEASE_TAG: ${{ parameters.releaseTag }}
+              NIGHTLY_BUILD: $(IsNightly)
+              RELEASE_DATE: $(ReleaseDate)
+              NIGHTLY_BUILD_ID: $(Build.BuildId)
 
           - pwsh: pnpm install --frozen-lockfile
             displayName: Install dependencies
@@ -212,6 +232,9 @@ stages:
             displayName: Validate trusted release source and set app version
             env:
               RELEASE_TAG: ${{ parameters.releaseTag }}
+              NIGHTLY_BUILD: $(IsNightly)
+              RELEASE_DATE: $(ReleaseDate)
+              NIGHTLY_BUILD_ID: $(Build.BuildId)
 
           - pwsh: pnpm install --frozen-lockfile
             displayName: Install dependencies
@@ -336,6 +359,9 @@ stages:
             displayName: Prepare trusted release version and packaging tools
             env:
               RELEASE_TAG: ${{ parameters.releaseTag }}
+              NIGHTLY_BUILD: $(IsNightly)
+              RELEASE_DATE: $(ReleaseDate)
+              NIGHTLY_BUILD_ID: $(Build.BuildId)
           - task: DownloadPipelineArtifact@2
             inputs:
               artifactName: huabu-mac-notarized
@@ -398,6 +424,8 @@ stages:
     jobs:
       - job: Release
         displayName: Publish Windows and macOS assets to GitHub Releases
+        variables:
+          ReleaseTag: $[stageDependencies.BuildMac.Windows.outputs['releaseSource.ReleaseTagOutput']]
         pool:
           vmImage: windows-latest
         steps:
@@ -412,8 +440,8 @@ stages:
                   artifactName: huabu-macos
                   targetPath: '$(Pipeline.Workspace)/release/mac'
           - pwsh: |
-              $tag = if ($env:BUILD_SOURCEBRANCH.StartsWith('refs/tags/')) { $env:BUILD_SOURCEBRANCH.Substring(10) } else { $env:RELEASE_TAG }
-              if ([string]::IsNullOrWhiteSpace($tag)) { throw 'Missing release tag' }
+              $tag = $env:RELEASE_TAG
+              if ([string]::IsNullOrWhiteSpace($tag) -or $tag.StartsWith('$(')) { throw 'Missing release tag from Windows preparation' }
               Write-Host "##vso[task.setvariable variable=ReleaseTag]$tag"
               $connection = $env:GITHUB_RELEASE_SERVICE_CONNECTION
               if ([string]::IsNullOrWhiteSpace($connection) -or $connection.StartsWith('$(')) {
@@ -429,7 +457,7 @@ stages:
               }
             displayName: Validate release tag, service connection and assets
             env:
-              RELEASE_TAG: ${{ parameters.releaseTag }}
+              RELEASE_TAG: $(ReleaseTag)
               GITHUB_RELEASE_SERVICE_CONNECTION: $(GitHubReleaseServiceConnection)
               BUILD_MAC_OS: ${{ parameters.buildMacOS }}
           - task: GitHubRelease@1
@@ -451,8 +479,30 @@ stages:
                 $(Pipeline.Workspace)/release/mac/latest-mac.yml
               assetUploadMode: replace
               isDraft: true
-              isPreRelease: false
+              isPreRelease: $(IsNightly)
+              makeLatest: 'false'
               addChangeLog: false
               releaseNotesSource: inline
-              releaseNotes: |
+              releaseNotesInline: |
+                [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)
+          - task: GitHubRelease@1
+            displayName: Publish completed nightly prerelease
+            condition: and(succeeded(), eq(variables['IsNightly'], 'True'), eq('${{ parameters.buildMacOS }}', 'True'))
+            inputs:
+              gitHubConnection: $(GitHubReleaseServiceConnection)
+              repositoryName: microsoft/Huabu
+              action: edit
+              tagSource: userSpecifiedTag
+              tag: $(ReleaseTag)
+              target: $(Build.SourceVersion)
+              assets: ''
+              assetUploadMode: replace
+              isDraft: false
+              isPreRelease: true
+              makeLatest: 'false'
+              addChangeLog: false
+              releaseNotesSource: inline
+              releaseNotesInline: |
+                Automated nightly build of main. Not a stable release.
+
                 [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)
