@@ -138,7 +138,7 @@ Definition capabilities are the booleans `autoApprove` and `customLaunchCommand`
 
 Compilation occurs inside `server/spawn`; there is no preview RPC. Known commands are generated only from trusted Definition tokens and bounded options, while Custom commands remain user-authorized shell code. Historical `launchPlan` input is schema-validated then ignored, and spawn does not return a new plan. Runtime and recovery therefore compile the frozen launch intent with the target Agentlet's current Definition.
 
-The daemon accepts control methods only after sending `agentlet/hello` and receiving a successful registration response on that socket. This sequencing applies to both shared-token and enrolled-device connections; it does not replace TLS or constrain the commands an authorized server may ask the daemon to run.
+The daemon accepts control methods only after sending `agentlet/hello` and receiving `status: 'registered'` with its own `agentletId` on that socket. This applies to shared-token connections, enrolled devices, and reconnects; it does not replace TLS or constrain the commands an authorized server may ask the daemon to run.
 
 ```text
 agentlet daemon

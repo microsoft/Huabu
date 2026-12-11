@@ -558,7 +558,11 @@ export class Agentlet {
           msg.jsonrpc !== '2.0' ||
           !result ||
           typeof result !== 'object' ||
-          Array.isArray(result)
+          Array.isArray(result) ||
+          !('status' in result) ||
+          result.status !== 'registered' ||
+          !('agentletId' in result) ||
+          result.agentletId !== this.daemonId
         ) {
           this.logger.warn('handshake_failed', {
             message: 'Unexpected control hello response',
@@ -571,10 +575,7 @@ export class Agentlet {
         this.controlHealth?.handshakeComplete();
         this.reconnectAttempt = 0;
         this.logger.info('daemon_ready', {
-          daemonId:
-            'sessionId' in result && typeof result.sessionId === 'string'
-              ? result.sessionId
-              : this.daemonId,
+          daemonId: result.agentletId,
           agentletId: this.daemonId,
           agents: this.agents.size,
         });
