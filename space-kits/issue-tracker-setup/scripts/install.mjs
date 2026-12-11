@@ -496,7 +496,9 @@ function resolveCoordinatorForSetup(current, nodeMap, installerNodeId) {
 
 export async function install({
   baseUrl = process.env.HUABU_RFS_URL,
-  token = process.env.AGENTLET_TOKEN,
+  // The conversation-scoped credential Huabu injects; the device bearer is
+  // the fallback for older agent environments.
+  token = process.env.HUABU_RFS_TOKEN?.trim() || process.env.AGENTLET_TOKEN,
   rfsEntry = process.env.HUABU_RFS_ENTRY,
   threadId = process.env.HUABU_THREAD_ID,
   installerNode,
@@ -506,7 +508,9 @@ export async function install({
   fetchImpl,
 }) {
   if (!baseUrl || !token) {
-    throw new Error('Require HUABU_RFS_URL and AGENTLET_TOKEN');
+    throw new Error(
+      'Require HUABU_RFS_URL and HUABU_RFS_TOKEN (or the legacy AGENTLET_TOKEN)',
+    );
   }
   if (profile === 'huabu') {
     throw new Error('Coordinator Profile must be an external Profile');
@@ -525,11 +529,13 @@ export async function install({
   const httpFetch = fetchImpl ?? fetch;
   let cliModule;
   const runCli = async (args, { correlate = false } = {}) => {
+    // Both paths use the same resolved credential.
     const env = {
       ...process.env,
       HUABU_RFS_URL: baseUrl,
-      AGENTLET_TOKEN: token,
+      HUABU_RFS_TOKEN: token,
     };
+    delete env.AGENTLET_TOKEN;
     if (!correlate) delete env.HUABU_THREAD_ID;
     cliModule ??= await import(pathToFileURL(rfsEntry).href).catch(() => null);
     if (typeof cliModule?.runRfs === 'function') {
@@ -1092,7 +1098,7 @@ if (
   });
   if (values.help) {
     console.log(
-      'Usage: node install.mjs [--installer-node NODE_ID] [--nodes JSON] [--profile PROFILE_ID] [--apply]\nPreview is read-only. Uses HUABU_RFS_ENTRY when present, with HUABU_RFS_URL, AGENTLET_TOKEN and optional HUABU_THREAD_ID. Read SKILL.md first.',
+      'Usage: node install.mjs [--installer-node NODE_ID] [--nodes JSON] [--profile PROFILE_ID] [--apply]\nPreview is read-only. Uses HUABU_RFS_ENTRY when present, with HUABU_RFS_URL, HUABU_RFS_TOKEN (or legacy AGENTLET_TOKEN) and optional HUABU_THREAD_ID. Read SKILL.md first.',
     );
   } else {
     try {

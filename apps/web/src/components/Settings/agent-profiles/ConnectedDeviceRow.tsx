@@ -8,6 +8,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ShieldOff,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +25,7 @@ import { useAcpProfilesStore } from '@/store/acpProfilesStore';
 
 import { DeviceInformation } from './DeviceInformation';
 
+import type { DeviceEnrollmentStatus } from '@/store/deviceEnrollmentStore';
 import type { AgentletDevice } from '@huabu/shared';
 import type { ReactNode } from 'react';
 
@@ -39,6 +41,8 @@ export function ConnectedDeviceRow({
   children,
   onAdd,
   onReconnect,
+  enrollment,
+  onRevoke,
   profileCount = 0,
 }: {
   device: AgentletDevice;
@@ -57,6 +61,10 @@ export function ConnectedDeviceRow({
    * one, leading to the command to run again on that device.
    */
   onReconnect?: () => void;
+  /** The device's key-bound credential, when it was ever enrolled. */
+  enrollment?: DeviceEnrollmentStatus;
+  /** Adds Revoke access to the actions menu, online or offline. */
+  onRevoke?: () => void;
   profileCount?: number;
 }) {
   const { t } = useTranslation();
@@ -70,6 +78,11 @@ export function ConnectedDeviceRow({
   const renameRef = useRef<HTMLButtonElement>(null);
   const wasEditing = useRef(false);
   const [expanded, setExpanded] = useState(true);
+  // Rows whose menu the parent does not control still close it when an item
+  // that keeps the row on screen, such as Revoke access, is chosen.
+  const [ownMenuOpen, setOwnMenuOpen] = useState(false);
+  const isMenuOpen = menuOpen ?? ownMenuOpen;
+  const setMenuOpen = onMenuOpenChange ?? setOwnMenuOpen;
   const profilesId = useId();
   const profilesRef = useRef<HTMLDivElement>(null);
 
@@ -179,11 +192,22 @@ export function ConnectedDeviceRow({
       >
         <div className="flex flex-wrap items-center justify-end gap-1">
           {!editing && connectionControls}
-          {!online && !connectionControls && (
-            <span role="status" className="text-fg-muted px-2 text-xs">
-              {t('settings.localAgentDisabled')}
-            </span>
-          )}
+          {!online &&
+            !connectionControls &&
+            (enrollment === 'revoked' || enrollment === 'inactive' ? (
+              // An offline device whose enrollment no longer works says why.
+              <span role="status" className="text-warning-fg px-2 text-xs">
+                {t(
+                  enrollment === 'revoked'
+                    ? 'settings.deviceAccessRevoked'
+                    : 'settings.deviceReenrollmentNeeded',
+                )}
+              </span>
+            ) : (
+              <span role="status" className="text-fg-muted px-2 text-xs">
+                {t('settings.localAgentDisabled')}
+              </span>
+            ))}
           {online && onAdd && !editing && (
             <Button
               variant="ghost"
@@ -218,8 +242,8 @@ export function ConnectedDeviceRow({
             </>
           ) : (
             <DropdownMenu
-              open={menuOpen}
-              onOpenChange={onMenuOpenChange}
+              open={isMenuOpen}
+              onOpenChange={setMenuOpen}
               align="bottom-right"
               trigger={
                 <Button
@@ -230,6 +254,7 @@ export function ConnectedDeviceRow({
                   data-editor-trigger={
                     onReconnect ? `reconnect:${device.agentletId}` : undefined
                   }
+                  data-device-actions={device.agentletId}
                   aria-label={t('settings.deviceActions', {
                     device: device.displayName,
                   })}
@@ -242,7 +267,7 @@ export function ConnectedDeviceRow({
                 <DropdownMenuItem
                   icon={<Pencil />}
                   onClick={() => {
-                    onMenuOpenChange?.(false);
+                    setMenuOpen(false);
                     setDraft(device.displayName);
                     setRenameError(null);
                     setEditing(true);
@@ -255,7 +280,7 @@ export function ConnectedDeviceRow({
                 <DropdownMenuItem
                   icon={<RefreshCw />}
                   onClick={() => {
-                    onMenuOpenChange?.(false);
+                    setMenuOpen(false);
                     onReconnect();
                   }}
                 >
@@ -263,6 +288,18 @@ export function ConnectedDeviceRow({
                 </DropdownMenuItem>
               )}
               {menuItems}
+              {onRevoke && (
+                <DropdownMenuItem
+                  icon={<ShieldOff />}
+                  className="text-danger-fg"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRevoke();
+                  }}
+                >
+                  {t('settings.revokeDeviceAccess')}
+                </DropdownMenuItem>
+              )}
               <DeviceInformation device={device} />
             </DropdownMenu>
           )}

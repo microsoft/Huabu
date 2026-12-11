@@ -4,6 +4,7 @@
 import {
   agentletConnectionCommandRequestSchema,
   agentletConnectionCredentialsRequestSchema,
+  enrollmentCodeRequest,
 } from '@huabu/shared';
 
 import { getExternalAgentRuntimeConfig } from './runtime-config.js';
@@ -17,8 +18,10 @@ import {
   resetAgentCredentials,
 } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
+import { requireRequestIdentity } from '../../identity/request.js';
 import { canChangeOwnSettings } from '../../security/owner.js';
 
+import type { DeviceEnrollments } from '../../identity/device-enrollments.js';
 import type {
   AgentletConnectionCommandRequest,
   AgentletConnectionCommandResponse,
@@ -26,7 +29,14 @@ import type {
 } from '@huabu/shared';
 import type { FastifyPluginAsync } from 'fastify';
 
-const connectionTokenRoutes: FastifyPluginAsync = async (app) => {
+export interface ConnectionTokenRoutesOptions {
+  /** Present only when the Server accepts key-bound device enrollment. */
+  enrollments?: DeviceEnrollments;
+}
+
+const connectionTokenRoutes: FastifyPluginAsync<
+  ConnectionTokenRoutesOptions
+> = async (app, { enrollments }) => {
   // Revokes every connection command and agent credential the caller was
   // given, and disconnects their devices. Local mode's devices share the
   // machine connection token, which is rotated on the Server instead.
@@ -84,15 +94,46 @@ const connectionTokenRoutes: FastifyPluginAsync = async (app) => {
         .status(400)
         .send({ message: 'Browser origin does not match request origin' });
     }
+    if (parsed.data.credential === 'enrollment') {
+      if (!enrollments)
+        return reply.status(409).send({
+          message: 'This Server does not enroll devices',
+        });
+      if (parsed.data.format !== 'command')
+        return reply.status(400).send({
+          message: 'An enrollment code is copied only as a command',
+        });
+      // The same target rule redemption applies; a code it could never
+      // redeem is not issued.
+      if (
+        !enrollmentCodeRequest.safeParse({ agentletId: parsed.data.agentletId })
+          .success
+      )
+        return reply.status(400).send({
+          message:
+            'This device ID cannot be enrolled; device IDs must be 1 to 256 characters',
+        });
+    }
     try {
-      // A Bubble user's command carries their own device credential; locally
-      // it is the machine token, reported with where it came from.
-      const response = personalSettingsOwner()
-        ? await buildAgentletConnectionCommand(parsed.data, {
-            token: await ownDeviceCredential(),
-            source: 'managed',
-          })
-        : await buildAgentletConnectionCommand(parsed.data);
+      // An enrollment command carries a one-time code for the caller's own
+      // device. Otherwise a Bubble user's command carries their own device
+      // credential; locally it is the machine token, reported with where it
+      // came from.
+      const response =
+        parsed.data.credential === 'enrollment' && enrollments
+          ? await buildAgentletConnectionCommand(parsed.data, {
+              kind: 'enrollment',
+              ...(await enrollments.issueCode(
+                requireRequestIdentity(request).principal.principalId,
+                parsed.data.agentletId,
+              )),
+            })
+          : personalSettingsOwner()
+            ? await buildAgentletConnectionCommand(parsed.data, {
+                token: await ownDeviceCredential(),
+                source: 'managed',
+              })
+            : await buildAgentletConnectionCommand(parsed.data);
       return reply
         .header('Cache-Control', 'no-store')
         .header('Pragma', 'no-cache')

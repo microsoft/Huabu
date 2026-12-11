@@ -22,7 +22,7 @@
  *  - thread control POSTs — canonical realization plus per-session knobs.
  */
 
-import { apiFetch } from './_client';
+import { ApiError, apiFetch } from './_client';
 import { routes } from './_routes';
 
 import type {
@@ -48,8 +48,10 @@ import type {
   ExternalAgentRuntimeConfig,
   ConnectionShell,
   ConnectionCopyFormat,
+  ConnectionCredentialKind,
   AgentletConnectionCommandResponse,
   AcpProfileCapabilitiesResponse,
+  EnrollmentList,
   RenameAgentletDeviceBody,
 } from '@huabu/shared';
 
@@ -206,15 +208,47 @@ export async function createAgentletConnectionCommand(
   shell: ConnectionShell,
   format: ConnectionCopyFormat,
   agentletId?: string,
+  credential?: ConnectionCredentialKind,
 ): Promise<AgentletConnectionCommandResponse> {
   return apiFetch<AgentletConnectionCommandResponse>(
     routes.acpConnectionCommand,
     {
       method: 'POST',
-      json: { origin: window.location.origin, shell, format, agentletId },
+      json: {
+        origin: window.location.origin,
+        shell,
+        format,
+        agentletId,
+        ...(credential ? { credential } : {}),
+      },
       fallbackMessage: 'Failed to create the Agentlet connection command',
     },
   );
+}
+
+/**
+ * The caller's device enrollments, every generation included, or null when
+ * the Server does not enroll devices (its routes are absent).
+ */
+export async function listDeviceEnrollments(): Promise<EnrollmentList | null> {
+  try {
+    return await apiFetch<EnrollmentList>(routes.agentletEnrollments, {
+      fallbackMessage: 'Failed to load enrolled devices',
+    });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Revoke one enrollment: its device disconnects and can no longer renew. */
+export async function revokeDeviceEnrollment(
+  enrollmentId: string,
+): Promise<void> {
+  await apiFetch<void>(routes.agentletEnrollment(enrollmentId), {
+    method: 'DELETE',
+    fallbackMessage: 'Failed to revoke device access',
+  });
 }
 
 /**
