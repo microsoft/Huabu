@@ -31,7 +31,11 @@ export type {
   RefreshEnrollmentRequest,
 } from './device-enrollment.js';
 
-export { parseAcpHarnessLaunch, parseAgentProfileLaunch } from './harness.js';
+export {
+  parseAcpHarnessLaunch,
+  parseAgentProfileLaunch,
+  parseHarnessSessionPreferences,
+} from './harness.js';
 export {
   CUSTOM_COMMAND_WRAPPER_ID,
   CUSTOM_COMMAND_CAPABILITIES,
@@ -42,6 +46,7 @@ export type {
   HarnessCapabilities,
   HarnessLaunchOptions,
   HarnessLaunchPlan,
+  HarnessSessionPreferences,
 } from './harness.js';
 
 export type {

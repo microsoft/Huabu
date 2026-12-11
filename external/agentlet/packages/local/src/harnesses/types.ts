@@ -2,6 +2,7 @@ import type {
   HarnessCapabilities,
   HarnessDiscoveryEntry,
   HarnessLaunchOptions,
+  HarnessSessionPreferences,
 } from '@agentlet/protocol';
 
 export interface HarnessDiagnostic {
@@ -17,6 +18,7 @@ export type HarnessDiscovery = Pick<
 export interface CompiledHarnessLaunch {
   kind: 'shell';
   command: string;
+  appliedSessionPreferences?: HarnessSessionPreferences;
 }
 
 export interface HarnessDefinition {
@@ -25,5 +27,8 @@ export interface HarnessDefinition {
   installHint: string;
   capabilities: HarnessCapabilities;
   discover(): Promise<HarnessDiscovery>;
-  compile(options?: HarnessLaunchOptions): CompiledHarnessLaunch;
+  compile(
+    options?: HarnessLaunchOptions,
+    sessionPreferences?: HarnessSessionPreferences,
+  ): CompiledHarnessLaunch;
 }

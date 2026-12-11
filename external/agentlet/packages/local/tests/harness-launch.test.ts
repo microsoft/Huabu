@@ -112,4 +112,63 @@ describe('typed ACP harness launch', () => {
       }),
     ).toThrow('Unknown harness');
   });
+
+  it('compiles ephemeral sessionPreferences into CLI flags on copilot and leaves unsupported harnesses untouched', () => {
+    expect(
+      compileHarnessLaunch(
+        {
+          kind: 'acp-harness',
+          harnessId: 'copilot',
+          options: { autoApprove: true },
+        },
+        undefined,
+        { model: 'gemini-3.8-flash', thoughtLevel: 'low' },
+      ),
+    ).toEqual({
+      kind: 'shell',
+      command:
+        'copilot --acp --allow-all --model gemini-3.8-flash --reasoning-effort low',
+      appliedSessionPreferences: {
+        model: 'gemini-3.8-flash',
+        thoughtLevel: 'low',
+      },
+    });
+
+    expect(
+      compileHarnessLaunch(
+        { kind: 'acp-harness', harnessId: 'claude' },
+        undefined,
+        { model: 'claude-sonnet-4-6', thoughtLevel: 'high' },
+      ),
+    ).toEqual({
+      kind: 'shell',
+      command: 'claude-agent-acp',
+    });
+
+    expect(
+      compileHarnessLaunch(
+        { kind: 'acp-command', command: 'copilot --acp' },
+        undefined,
+        { model: 'gemini-3.8-flash' },
+      ),
+    ).toEqual({
+      kind: 'shell',
+      command: 'copilot --acp',
+    });
+  });
+
+  it.each([
+    { model: '' },
+    { model: 'gpt 5; rm -rf /' },
+    { thoughtLevel: 'high && whoami' },
+    { extra: 'nope' },
+  ])('rejects malformed sessionPreferences: %j', (prefs) => {
+    expect(() =>
+      compileHarnessLaunch(
+        { kind: 'acp-harness', harnessId: 'copilot' },
+        undefined,
+        prefs,
+      ),
+    ).toThrow('Invalid sessionPreferences');
+  });
 });

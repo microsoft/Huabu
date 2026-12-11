@@ -198,6 +198,7 @@ describe('agentlet daemon integration', () => {
         capabilities: {
           harnessDiscovery: { version: 2 },
           harnessLaunch: { version: 2 },
+          sessionPreferences: true,
         },
       },
     });
@@ -235,6 +236,20 @@ describe('agentlet daemon integration', () => {
         rootPath: fixtureDir,
       }),
     ).toMatchObject({ error: { code: -32602 } });
+    expect(
+      await request(29, ServerMethods.SPAWN, {
+        appId: 'invalid-prefs',
+        sessionSpec: {
+          launch: { kind: 'acp-harness', harnessId: 'copilot' },
+          sessionPreferences: { model: 'bad model with spaces' },
+        },
+      }),
+    ).toMatchObject({
+      error: {
+        code: -32602,
+        message: expect.stringContaining('Invalid sessionPreferences'),
+      },
+    });
 
     for (const [id, env] of [
       [20, { TOOL_ENTRY: ' relative entry=a=b ' }],

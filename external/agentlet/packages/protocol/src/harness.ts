@@ -14,6 +14,63 @@ export interface HarnessLaunchOptions {
   autoApprove?: boolean;
 }
 
+/**
+ * Ephemeral per-session model / thought-level preferences supplied at spawn
+ * time. Harnesses that accept CLI flags apply them to the spawned process
+ * without mutating global harness config; other harnesses leave them unset in
+ * `SpawnResult.appliedSessionPreferences` so the host can fall back to the ACP
+ * control channel.
+ */
+export interface HarnessSessionPreferences {
+  model?: string;
+  thoughtLevel?: string;
+}
+
+const SESSION_PREFERENCE_TOKEN = /^[A-Za-z0-9@%_./:=+-]+$/;
+
+function parseSessionPreferenceToken(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.length < 1 ||
+    value.length > 256 ||
+    !SESSION_PREFERENCE_TOKEN.test(value)
+  ) {
+    throw new Error(`Invalid ${label}: expected safe preference token`);
+  }
+  return value;
+}
+
+export function parseHarnessSessionPreferences(
+  value: unknown,
+): HarnessSessionPreferences | undefined {
+  if (value === undefined) return undefined;
+  if (!object(value)) {
+    throw new Error('Invalid sessionPreferences: expected object');
+  }
+  const extraKeys = Object.keys(value).filter(
+    (k) => k !== 'model' && k !== 'thoughtLevel',
+  );
+  if (extraKeys.length > 0) {
+    throw new Error(
+      `Invalid sessionPreferences: unsupported fields ${extraKeys.join(', ')}`,
+    );
+  }
+  const parsed: HarnessSessionPreferences = {};
+  if (value.model !== undefined) {
+    parsed.model = parseSessionPreferenceToken(
+      value.model,
+      'sessionPreferences.model',
+    );
+  }
+  if (value.thoughtLevel !== undefined) {
+    parsed.thoughtLevel = parseSessionPreferenceToken(
+      value.thoughtLevel,
+      'sessionPreferences.thoughtLevel',
+    );
+  }
+  return Object.keys(parsed).length > 0 ? parsed : undefined;
+}
+
 export interface AcpHarnessLaunch {
   kind: 'acp-harness';
   harnessId: string;

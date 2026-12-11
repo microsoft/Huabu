@@ -1,5 +1,6 @@
 import {
   parseAgentProfileLaunch,
+  parseHarnessSessionPreferences,
   type AgentProfileLaunch,
   type HarnessLaunchPlan,
 } from '@agentlet/protocol';
@@ -30,8 +31,12 @@ function validateLegacyLaunchPlan(value: unknown): void {
 export function compileHarnessLaunch(
   launch: unknown,
   legacyPlan?: HarnessLaunchPlan,
+  sessionPreferencesInput?: unknown,
 ): CompiledHarnessLaunch {
   validateLegacyLaunchPlan(legacyPlan);
+  const sessionPreferences = parseHarnessSessionPreferences(
+    sessionPreferencesInput,
+  );
   const parsed: AgentProfileLaunch = parseAgentProfileLaunch(launch);
   if (parsed.kind === 'acp-command')
     return compileCustomCommand(parsed.command);
@@ -44,5 +49,5 @@ export function compileHarnessLaunch(
       `Harness ${parsed.harnessId} does not support auto-approval`,
     );
   }
-  return definition.compile(parsed.options);
+  return definition.compile(parsed.options, sessionPreferences);
 }

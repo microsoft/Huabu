@@ -10,10 +10,12 @@ import {
   ServerMethods,
   type AgentletHelloAuth,
   PROTOCOL_VERSION,
+  parseHarnessSessionPreferences,
   type AgentletHelloParams,
   type AgentletProfile,
   type AgentHelloParams,
   type AgentHelloResult,
+  type HarnessSessionPreferences,
   type SpawnParams,
   type StopParams,
   type StopResult,
@@ -441,6 +443,7 @@ export class Agentlet {
         maxAgents: this.options.maxAgents,
         harnessDiscovery: { version: 2 },
         harnessLaunch: { version: 2 },
+        sessionPreferences: true,
       },
     };
     const params: AgentletHelloParams = {
@@ -689,6 +692,7 @@ export class Agentlet {
     }
 
     let command: string;
+    let appliedSessionPreferences: HarnessSessionPreferences | undefined;
     if (sessionSpec && 'launch' in sessionSpec) {
       try {
         if ('command' in sessionSpec)
@@ -701,6 +705,7 @@ export class Agentlet {
               ![
                 'launch',
                 'launchPlan',
+                'sessionPreferences',
                 'cwd',
                 'env',
                 'autoRestart',
@@ -728,10 +733,13 @@ export class Agentlet {
         ) {
           throw new Error('Invalid structured sessionSpec process options');
         }
-        command = compileHarnessLaunch(
+        const compiled = compileHarnessLaunch(
           sessionSpec.launch,
           sessionSpec.launchPlan,
-        ).command;
+          sessionSpec.sessionPreferences,
+        );
+        command = compiled.command;
+        appliedSessionPreferences = compiled.appliedSessionPreferences;
       } catch (error) {
         this.sendDaemonResponse(requestId, undefined, {
           code: -32602,
@@ -756,6 +764,7 @@ export class Agentlet {
       return;
     } else {
       try {
+        parseHarnessSessionPreferences(sessionSpec.sessionPreferences);
         command = compileHarnessLaunch({
           kind: 'acp-command',
           command: sessionSpec.command,
@@ -1223,7 +1232,11 @@ export class Agentlet {
       agentWs.connect();
 
       // Return spawn result immediately (agent PID is already known)
-      this.sendDaemonResponse(requestId, { sessionId, pid: managed.pid });
+      this.sendDaemonResponse(requestId, {
+        sessionId,
+        pid: managed.pid,
+        ...(appliedSessionPreferences ? { appliedSessionPreferences } : {}),
+      });
     } catch (err) {
       this.logger.error('spawn_failed', {
         message: err instanceof Error ? err.message : String(err),
