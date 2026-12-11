@@ -262,37 +262,25 @@ let applicationUrl: string | null = null;
 let remoteServerOrigin: string | null = null;
 let localAgentManager: LocalAgentManager | null = null;
 
-/** Explanation shown before the Keychain is first used, by language and use. */
+/**
+ * Explanation shown before the Keychain is first used to save something, by
+ * language. Reading what was already saved gets none: that user has seen it
+ * and the system prompt names the Keychain item itself.
+ */
 const KEYCHAIN_NOTICE = {
   en: {
-    write: {
-      message: 'Huabu will save your keys',
-      detail:
-        'The API keys and sign-in credentials you enter are encrypted and stored on this Mac. The encryption key is kept in your macOS Keychain.',
-    },
-    read: {
-      message: 'Huabu will read the keys you saved',
-      detail:
-        'The API keys and sign-in credentials you saved are stored encrypted. The encryption key is kept in your macOS Keychain.',
-    },
+    message: 'Huabu will save your keys',
+    detail:
+      'The API keys and sign-in credentials you enter are encrypted and stored on this Mac. The encryption key is kept in your macOS Keychain.',
     button: 'Continue',
   },
   zh: {
-    write: {
-      message: 'Huabu 要保存你的密钥',
-      detail:
-        '你填写的 API Key 和登录凭据会加密后存放在这台电脑上，加密用的钥匙放在 macOS 钥匙串里。',
-    },
-    read: {
-      message: 'Huabu 要读取你保存过的密钥',
-      detail:
-        '你之前保存的 API Key 和登录凭据是加密存放的，加密用的钥匙在 macOS 钥匙串里。',
-    },
+    message: 'Huabu 要保存你的密钥',
+    detail:
+      '你填写的 API Key 和登录凭据会加密后存放在这台电脑上，加密用的钥匙放在 macOS 钥匙串里。',
     button: '继续',
   },
 } as const;
-
-type KeychainUse = 'read' | 'write';
 
 /**
  * Whether the OS can protect credentials, asked only where the answer can be
@@ -318,13 +306,13 @@ function keychainNoticePending(): boolean {
   return process.platform === 'darwin' && !existsSync(keychainNoticeMarker());
 }
 
-function keychainNoticeOptions(use: KeychainUse): Electron.MessageBoxOptions {
+function keychainNoticeOptions(): Electron.MessageBoxOptions {
   const text = KEYCHAIN_NOTICE[app.getLocale().startsWith('zh') ? 'zh' : 'en'];
   return {
     type: 'info',
     title: 'Huabu',
-    message: text[use].message,
-    detail: text[use].detail,
+    message: text.message,
+    detail: text.detail,
     buttons: [text.button],
     noLink: true,
   };
@@ -348,10 +336,10 @@ let keychainNoticeInFlight: Promise<void> | null = null;
  * Explain the Keychain prompt before it first appears. Asynchronous, so the
  * caller can tell the Server to keep waiting while it is open.
  */
-async function showKeychainNotice(use: KeychainUse): Promise<void> {
+async function showKeychainNotice(): Promise<void> {
   if (!keychainNoticePending()) return;
   keychainNoticeInFlight ??= dialog
-    .showMessageBox(keychainNoticeOptions(use))
+    .showMessageBox(keychainNoticeOptions())
     .then(markKeychainNoticeShown)
     .finally(() => {
       keychainNoticeInFlight = null;
@@ -359,9 +347,9 @@ async function showKeychainNotice(use: KeychainUse): Promise<void> {
   await keychainNoticeInFlight;
 }
 
-function showKeychainNoticeSync(use: KeychainUse): void {
+function showKeychainNoticeSync(): void {
   if (!keychainNoticePending()) return;
-  dialog.showMessageBoxSync(keychainNoticeOptions(use));
+  dialog.showMessageBoxSync(keychainNoticeOptions());
   markKeychainNoticeShown();
 }
 
@@ -374,11 +362,10 @@ function registerLocalAgent(origin: string): void {
         // Explain the Keychain when it is about to be used, not when the vault
         // is opened: an empty vault is opened (and read) without touching it.
         encryptString: (value) => {
-          showKeychainNoticeSync('write');
+          showKeychainNoticeSync();
           return safeStorage.encryptString(value);
         },
         decryptString: (value) => {
-          showKeychainNoticeSync('read');
           return safeStorage.decryptString(value);
         },
       },
@@ -905,9 +892,6 @@ function buildServerEnv(port: number): NodeJS.ProcessEnv {
 
 async function startServer(port: number): Promise<void> {
   const serverEntry = resolveServerEntry();
-  // Reading saved credentials is the first use of the Keychain; explain it
-  // before the Server exists, so nothing is waiting on the user.
-  if (secureSecretStore?.hasEntries()) await showKeychainNotice('read');
   const secretSnapshot = secureSecretStore?.snapshot() ?? {};
   if (secureSecretStore?.hasEntries()) keychainUsedThisRun = true;
 
@@ -961,7 +945,7 @@ async function startServer(port: number): Promise<void> {
           // with or without our explanation before it, and the Server gives a
           // write 10 seconds: tell it a person is answering.
           child.postMessage({ type: 'secret:pending', requestId });
-          await showKeychainNotice('write');
+          await showKeychainNotice();
         }
         secureSecretStore?.set(key, value as string | null);
         keychainUsedThisRun = true;
