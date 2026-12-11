@@ -622,7 +622,7 @@ describe('panel collapse and cross-Space move cleanup', () => {
     usePanelStore.setState({ isRightCollapsed: false });
     const otherTab = store().openPreviewTarget(node('other-node', OTHER));
 
-    store().closeMovedSourceNodes(CANVAS, ['moved-a']);
+    store().closeRemovedNodeTabs(CANVAS, ['moved-a']);
 
     expect(store().canvasId).toBe(OTHER);
     expect(Object.keys(store().workspace.tabs)).toEqual([otherTab]);
