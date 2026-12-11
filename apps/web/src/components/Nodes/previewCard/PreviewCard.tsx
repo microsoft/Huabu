@@ -3,7 +3,7 @@
 
 import { useStore } from '@xyflow/react';
 import { Image as ImageIcon, RefreshCw } from 'lucide-react';
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
@@ -200,14 +200,28 @@ function PreviewFallback({
   onRetry?: () => void;
 }) {
   const { t } = useTranslation();
+  const statusId = useId();
   const failedLayer = (
-    <span className="preview-card__fallback-layer" data-layer="failed">
+    // Read out by the status below, so not a second time from here.
+    <span
+      className="preview-card__fallback-layer"
+      data-layer="failed"
+      aria-hidden
+    >
       <ImageIcon {...FALLBACK_ICON} />
       <span>{t('node.previewFailed')}</span>
     </span>
   );
   return (
     <div className="preview-card__fallback text-fg-subtle" title={detail}>
+      {/* The button is named for what it does, which hides the text inside
+          it from assistive technology. This says what happened, with the
+          reason when there is one, and announces it when it appears. */}
+      <span id={statusId} role="status" className="sr-only">
+        {detail
+          ? `${t('node.previewFailed')}: ${detail}`
+          : t('node.previewFailed')}
+      </span>
       {onRetry ? (
         <Button
           variant="ghost"
@@ -215,6 +229,7 @@ function PreviewFallback({
           className="preview-card__fallback-button nodrag nopan"
           // Named here because a short box hides both lines of text.
           aria-label={t('messages.retry')}
+          aria-describedby={statusId}
           onKeyDown={handleCanvasNavigationKey}
           onDoubleClick={(event) => event.stopPropagation()}
           onClick={(event) => {

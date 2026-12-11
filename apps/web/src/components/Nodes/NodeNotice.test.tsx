@@ -34,7 +34,7 @@ describe('<NodeNotice>', () => {
     container = undefined;
   });
 
-  it('puts the name first and the status under it, with the detail as the tooltip', () => {
+  it('puts the name first and the status under it, with the detail described', () => {
     const full = render({
       name: 'report.pdf',
       status: 'Upload failed',
@@ -46,8 +46,24 @@ describe('<NodeNotice>', () => {
     expect(document.getElementById(describedBy)?.textContent).toBe(
       'Failed to save file',
     );
-    expect(full.closest('.node-notice')?.getAttribute('title')).toBe(
-      'Failed to save file',
+  });
+
+  it('opens the detail when the keyboard reaches an action', async () => {
+    const full = render({
+      name: 'report.pdf',
+      status: 'Upload failed',
+      detail: 'Failed to save file',
+      actions: [{ label: 'Retry', icon: RefreshCw, onClick: vi.fn() }],
+    });
+    await act(async () =>
+      full.querySelector<HTMLButtonElement>('button')?.focus(),
+    );
+    await vi.waitFor(() =>
+      expect(
+        [...document.body.querySelectorAll('[role="tooltip"]')].map(
+          (tooltip) => tooltip.textContent,
+        ),
+      ).toContain('Failed to save file'),
     );
   });
 

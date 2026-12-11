@@ -45,4 +45,32 @@ describe('Tooltip', () => {
       expect(tooltip?.className).toContain('whitespace-pre-line');
     });
   });
+
+  it.each([
+    [true, 'touch', true],
+    [true, 'mouse', false],
+    [false, 'touch', false],
+  ])(
+    'with openOnTap %s, a %s press leaves it open: %s',
+    async (openOnTap, pointerType, open) => {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      act(() =>
+        root?.render(
+          <Tooltip content="Why it failed" openOnTap={openOnTap}>
+            <div data-trigger>report.pdf</div>
+          </Tooltip>,
+        ),
+      );
+      const trigger = container.querySelector('[data-trigger]');
+      const press = new MouseEvent('pointerdown', { bubbles: true });
+      Object.defineProperty(press, 'pointerType', { value: pointerType });
+      await act(async () => {
+        trigger?.dispatchEvent(press);
+        trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      expect(!!document.body.querySelector('[role="tooltip"]')).toBe(open);
+    },
+  );
 });

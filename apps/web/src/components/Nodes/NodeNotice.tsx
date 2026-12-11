@@ -6,6 +6,7 @@ import { useId } from 'react';
 
 import { Button } from '@/components/Common/Button';
 import { cn } from '@/components/Common/cn';
+import { Tooltip } from '@/components/Common/Tooltip';
 import { handleCanvasNavigationKey } from '@/hooks/shortcuts/handleCanvasNavigationKey';
 
 import { NODE_TYPOGRAPHY } from './design/nodeTypography';
@@ -117,57 +118,70 @@ export function NodeNotice({
         className,
       )}
       style={{ containerType: 'size' }}
-      title={detail}
       aria-describedby={detail ? detailId : undefined}
     >
       {detail && (
-        // The tooltip needs a pointer; this gives the same explanation to
-        // assistive technology.
+        // The tooltip is only there while it is open; this gives the same
+        // explanation to assistive technology at all times.
         <span id={detailId} className="sr-only">
           {detail}
         </span>
       )}
-      <div className="node-notice__compact h-full w-full min-w-0 items-center gap-2.5 overflow-hidden px-4">
-        {mark(BusyIcon ? 'h-9 w-9' : 'h-6 w-6')}
-        <span
-          className="text-fg-default min-w-0 shrink-[2] truncate"
-          style={NAME_TEXT}
-        >
-          {title}
-        </span>
-        {line && (
-          // The status gives way before the actions do: on a narrow node
-          // it truncates, and the buttons at the end stay reachable.
-          <span className="text-fg-subtle min-w-0 truncate" style={STATUS_TEXT}>
-            · {line}
-          </span>
-        )}
-        <span className="node-notice__actions ml-auto flex shrink-0 items-center">
-          {buttons}
-        </span>
-      </div>
-      <div className="node-notice__full h-full w-full flex-col items-center justify-center gap-2.5 overflow-hidden p-4 text-center">
-        {mark(BusyIcon ? 'h-14 w-14' : 'h-10 w-10')}
-        <div className="flex max-w-full flex-col items-center">
-          <span
-            className="text-fg-default max-w-full truncate"
-            style={NAME_TEXT}
-          >
-            {title}
-          </span>
-          <div className="node-notice__swap">
+      {/* The detail opens for a pointer anywhere over the notice, for the
+          keyboard when focus reaches an action, and for a tap. */}
+      <Tooltip
+        content={detail}
+        openOnTap
+        contentClassName="max-w-80"
+        wrapperClassName="block h-full w-full min-w-0"
+      >
+        <div className="contents">
+          <div className="node-notice__compact h-full w-full min-w-0 items-center gap-2.5 overflow-hidden px-4">
+            {mark(BusyIcon ? 'h-9 w-9' : 'h-6 w-6')}
             <span
-              className="node-notice__status text-fg-subtle max-w-full truncate"
-              style={STATUS_TEXT}
+              className="text-fg-default min-w-0 shrink-[2] truncate"
+              style={NAME_TEXT}
             >
-              {line}
+              {title}
             </span>
-            <span className="node-notice__actions flex items-center justify-center">
+            {line && (
+              // The status gives way before the actions do: on a narrow node
+              // it truncates, and the buttons at the end stay reachable.
+              <span
+                className="text-fg-subtle min-w-0 truncate"
+                style={STATUS_TEXT}
+              >
+                · {line}
+              </span>
+            )}
+            <span className="node-notice__actions ml-auto flex shrink-0 items-center">
               {buttons}
             </span>
           </div>
+          <div className="node-notice__full h-full w-full flex-col items-center justify-center gap-2.5 overflow-hidden p-4 text-center">
+            {mark(BusyIcon ? 'h-14 w-14' : 'h-10 w-10')}
+            <div className="flex max-w-full flex-col items-center">
+              <span
+                className="text-fg-default max-w-full truncate"
+                style={NAME_TEXT}
+              >
+                {title}
+              </span>
+              <div className="node-notice__swap">
+                <span
+                  className="node-notice__status text-fg-subtle max-w-full truncate"
+                  style={STATUS_TEXT}
+                >
+                  {line}
+                </span>
+                <span className="node-notice__actions flex items-center justify-center">
+                  {buttons}
+                </span>
+              </div>
+            </div>
+          </div>
         </div>
-      </div>
+      </Tooltip>
     </div>
   );
 }

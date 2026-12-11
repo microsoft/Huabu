@@ -15,11 +15,11 @@ import {
   useHover,
   useInteractions,
 } from '@floating-ui/react';
-import { cloneElement, useId, useState } from 'react';
+import { cloneElement, useId, useRef, useState } from 'react';
 
 import { cn } from './cn';
 
-import type { ReactElement, ReactNode } from 'react';
+import type { PointerEvent, ReactElement, ReactNode } from 'react';
 
 export type TooltipPlacement = 'auto' | 'top' | 'bottom';
 
@@ -31,6 +31,11 @@ export type TooltipProps = {
   contentClassName?: string;
   /** Keeps scrollable content open while the pointer crosses into the bubble. */
   interactive?: boolean;
+  /**
+   * Also open on a tap. A touch screen has no hover, so content that says
+   * something its trigger does not needs this to be reachable there.
+   */
+  openOnTap?: boolean;
   /** Distance in px between the trigger and the tooltip. Defaults to 8. */
   offset?: number;
   /**
@@ -70,11 +75,13 @@ export const Tooltip = ({
   wrapperClassName,
   contentClassName,
   interactive = false,
+  openOnTap = false,
   offset: offsetProp = 8,
   placement = 'auto',
 }: TooltipProps) => {
   const tooltipId = useId();
   const [isOpen, setIsOpen] = useState(false);
+  const touchPress = useRef(false);
 
   const isDisabled =
     content === null || content === undefined || content === '';
@@ -125,6 +132,21 @@ export const Tooltip = ({
     hover,
     focus,
     dismiss,
+    // After `dismiss`, whose reference press also answers the click: a tap
+    // has the last word and leaves open the tooltip its touch just opened.
+    // Touching anywhere else closes it, as leaving does for a mouse.
+    openOnTap
+      ? {
+          reference: {
+            onPointerDown: (event: PointerEvent) => {
+              touchPress.current = event.pointerType === 'touch';
+            },
+            onClick: () => {
+              if (touchPress.current) setIsOpen(true);
+            },
+          },
+        }
+      : {},
   ]);
 
   if (isDisabled) {

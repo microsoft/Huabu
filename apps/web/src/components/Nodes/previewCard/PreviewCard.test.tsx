@@ -995,6 +995,18 @@ describe('PreviewCard', () => {
     },
   );
 
+  it('announces the failure apart from the retry button, which names only its action', () => {
+    render({ error: 'Source failed', onRetry: vi.fn() });
+    const status = container.querySelector(
+      '.preview-card__fallback > [role="status"]',
+    );
+    expect(status?.textContent).toBe('node.previewFailed: Source failed');
+    const button = container.querySelector('button');
+    expect(button?.contains(status)).toBe(false);
+    expect(button?.getAttribute('aria-label')).toBe('messages.retry');
+    expect(button?.getAttribute('aria-describedby')).toBe(status?.id);
+  });
+
   it('requests a source retry only when the user asks', () => {
     const retry = vi.fn();
     render({ error: 'Source failed', onRetry: retry });
