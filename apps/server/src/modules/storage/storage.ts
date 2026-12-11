@@ -41,6 +41,7 @@ import {
 } from '../workspace.js';
 import { AzureBlobStore } from './backends/azure/blob-store.js';
 import { DiskBlobStore } from './backends/disk/blob-store.js';
+import { resolveCanvasDeletionTarget } from './backends/disk/canvas-dirs.js';
 import { getWorldCanvasId as diskWorldCanvasId } from './backends/disk/canvas-dirs.js';
 import {
   diskSpaceBlobRoot,
@@ -326,9 +327,9 @@ function buildBlobStore(profile: StorageProfile): BlobStore {
     // Unreachable: validateStorageProfile rejects unimplemented kinds.
     throw new Error(`Unsupported blob backend: ${profile.blobs.kind}`);
   }
-  return new DiskBlobStore(
-    profile.structured.kind === 'disk' ? canvasRoot : detachedSpaceRoot,
-  );
+  return profile.structured.kind === 'disk'
+    ? new DiskBlobStore(canvasRoot, resolveCanvasDeletionTarget)
+    : new DiskBlobStore(detachedSpaceRoot);
 }
 
 function buildStructuredStore(profile: StorageProfile): StructuredStore {
@@ -908,11 +909,14 @@ export async function deleteSpaceFromValidatedTreeAlreadyLocked(
     // scope per user-visible area, and on a backend where dropping the
     // structured record does not remove the area they sit in, an unswept
     // kind is an orphan.
-    await Promise.all(
-      spaceBlobAreas(storage.blobs.space(canvasId)).map((area) =>
+    const sweeps = await Promise.allSettled(
+      spaceBlobAreas(storage.blobs.space(canvasId)).map(async (area) =>
         area.deleteAll(),
       ),
     );
+    // Keep admission until sibling sweeps settle, even if one area refused.
+    const failure = sweeps.find((result) => result.status === 'rejected');
+    if (failure) throw failure.reason;
     // Where the record is a row, nothing else will ever remove the
     // directory those areas sat in. Sweeping the areas is the port's
     // contract; removing what composition placed them under is this

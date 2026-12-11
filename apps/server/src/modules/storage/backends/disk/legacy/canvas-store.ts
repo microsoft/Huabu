@@ -60,6 +60,7 @@ import {
   registerCanvasDir,
   renameCanvasDirOnDisk,
   isWorldCanvasId,
+  resolveCanvasDeletionTarget,
   unregisterCanvasDir,
 } from '../canvas-dirs.js';
 import {
@@ -1605,27 +1606,30 @@ export class CanvasStore {
   // ── Lifecycle ────────────────────────────────────────────────────────────
 
   /** Recursively delete the entire canvas directory. */
-  destroy(): boolean {
+  destroy(expectedRoot?: string): boolean {
     this.assertActiveWorkspace();
-    if (isWorldCanvasId(this.canvasId)) {
+    refreshCanvasDirIndex();
+    const target = resolveCanvasDeletionTarget(this.canvasId);
+    if (target?.kind === 'world') {
       throw new Error('World canvas cannot be deleted');
     }
-    const root = canvasRoot(this.canvasId);
-    if (!existsSync(root)) {
-      unregisterCanvasDir(this.canvasId);
-      this.invalidateNodeIndex();
-      clearSpaceNodeTombstones(this.#workspacePath, this.canvasId);
-      return false;
+    const root = target?.kind === 'owned' ? target.root : null;
+    if (expectedRoot && root && root !== expectedRoot) {
+      throw new Error(
+        `Space "${this.canvasId}" changed directories during deletion`,
+      );
     }
-    rmSync(root, {
-      recursive: true,
-      force: true,
-      maxRetries: 5,
-      retryDelay: 100,
-    });
+    if (root !== null) {
+      rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
     unregisterCanvasDir(this.canvasId);
     this.invalidateNodeIndex();
     clearSpaceNodeTombstones(this.#workspacePath, this.canvasId);
-    return true;
+    return root !== null;
   }
 }
