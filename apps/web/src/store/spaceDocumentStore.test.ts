@@ -7,6 +7,7 @@ import useCanvasStore from '@/store/canvasStore';
 import { useDataPreviewDraftStore } from '@/store/dataPreviewDraftStore';
 import {
   addSpaceNode,
+  adoptSpaceRemoteNodeContent,
   awaitSpaceNodeCreation,
   deleteSpaceNodes,
   discardPooledSpaceSaves,
@@ -14,6 +15,7 @@ import {
   drainSpacePendingSaves,
   ensureSpaceLoaded,
   hasUnsavedPooledSpaceEdits,
+  retainSpaceDocument,
   saveSpaceForSubmission,
   updateSpaceNodeData,
   useSpaceDocumentStore,
@@ -28,6 +30,7 @@ const apiMocks = vi.hoisted(() => ({
   putNodeContent: vi.fn(),
   getNodeContent: vi.fn(),
   subscribe: vi.fn(),
+  getContentChanges: vi.fn(),
 }));
 
 vi.mock('@/api/canvas', async (importActual) => ({
@@ -39,6 +42,9 @@ vi.mock('@/api/canvas', async (importActual) => ({
 }));
 vi.mock('@/store/canvasSyncSubscription', () => ({
   subscribeCanvasSync: apiMocks.subscribe,
+}));
+vi.mock('@/api/canvasSync', () => ({
+  getCanvasContentChanges: apiMocks.getContentChanges,
 }));
 
 function deferred<T>() {
@@ -91,11 +97,13 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
         edges: [],
       },
     });
+    retainSpaceDocument('pooled-space');
   });
 
   afterEach(() => {
     useSpaceDocumentStore.getState().resetAll();
     useDataPreviewDraftStore.setState({ sessions: {} });
+    vi.useRealTimers();
   });
 
   it('rejects drainPooledSpaceSaves, drainSpacePendingSaves, and saveSpaceForSubmission when pooled content saves fail, then succeeds on retry', async () => {
@@ -604,5 +612,122 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
     expect((current.nodes[0].data as { label?: string }).label).toBe(
       'Streamed v2',
     );
+  });
+
+  it('does not adopt old Workspace content into an identical Space/node address after reset', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    const pending = deferred<unknown>();
+    apiMocks.getNodeContent.mockReturnValueOnce(pending.promise);
+    const adoption = adoptSpaceRemoteNodeContent('pooled-space', ['note-1']);
+    expect(apiMocks.getNodeContent).toHaveBeenCalledOnce();
+
+    useWorkspaceStore.setState({ workspaceId: 'copied-workspace' });
+    await ensureSpaceLoaded('pooled-space');
+    const current = useSpaceDocumentStore.getState().documents['pooled-space'];
+    pending.resolve({
+      rev: 'old-workspace-rev',
+      content: 'Old Workspace body',
+      label: 'Old Workspace label',
+    });
+    await adoption;
+    expect(useSpaceDocumentStore.getState().documents['pooled-space']).toBe(
+      current,
+    );
+    expect(current.nodes[0].data.content).toBe('initial');
+  });
+
+  it('does not apply an old content catch-up result after Workspace replacement', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    useSpaceDocumentStore.setState((state) => ({
+      documents: {
+        ...state.documents,
+        'pooled-space': {
+          ...state.documents['pooled-space'],
+          contentPosition: { epoch: 'same', seq: 1 },
+        },
+      },
+    }));
+    const pending = deferred<unknown>();
+    apiMocks.getContentChanges.mockReturnValueOnce(pending.promise);
+    const handler = apiMocks.subscribe.mock.calls[0][1];
+    handler({ type: 'snapshot', data: { version: 1 } });
+    expect(apiMocks.getContentChanges).toHaveBeenCalledOnce();
+
+    useWorkspaceStore.setState({ workspaceId: 'copied-workspace' });
+    await ensureSpaceLoaded('pooled-space');
+    const current = useSpaceDocumentStore.getState().documents['pooled-space'];
+    pending.resolve({
+      changedNodeIds: ['note-1'],
+      position: { epoch: 'old', seq: 5 },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(apiMocks.getNodeContent).not.toHaveBeenCalled();
+    expect(useSpaceDocumentStore.getState().documents['pooled-space']).toBe(
+      current,
+    );
+  });
+
+  it('shares a subscription between consumers and closes it only after the last release', async () => {
+    useSpaceDocumentStore.getState().resetAll();
+    const unsubscribe = vi.fn();
+    apiMocks.subscribe.mockReturnValue(unsubscribe);
+    const releaseTopics = retainSpaceDocument('pooled-space');
+    const releasePreview = retainSpaceDocument('pooled-space');
+    await ensureSpaceLoaded('pooled-space');
+    expect(apiMocks.subscribe).toHaveBeenCalledOnce();
+    releaseTopics();
+    expect(unsubscribe).not.toHaveBeenCalled();
+    releasePreview();
+    releasePreview();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+
+    await ensureSpaceLoaded('unobserved-space');
+    expect(apiMocks.subscribe).toHaveBeenCalledOnce();
+    const release = retainSpaceDocument('pooled-space');
+    expect(apiMocks.subscribe).toHaveBeenCalledTimes(2);
+    release();
+  });
+
+  it('caps pooled streams, refreshes overflow, and promotes an overflow Space when a slot is freed', async () => {
+    vi.useFakeTimers();
+    useSpaceDocumentStore.getState().resetAll();
+    let active = 0;
+    let peak = 0;
+    apiMocks.subscribe.mockImplementation(() => {
+      active += 1;
+      peak = Math.max(peak, active);
+      return () => {
+        active -= 1;
+      };
+    });
+    const releases = [];
+    for (let index = 0; index < 5; index += 1) {
+      const id = `space-${index}`;
+      releases.push(retainSpaceDocument(id));
+      await ensureSpaceLoaded(id);
+    }
+    expect(active).toBe(2);
+    const beforeRefresh = useSpaceDocumentStore.getState().documents['space-2'];
+    apiMocks.getCanvas.mockClear();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(apiMocks.getCanvas.mock.calls.map(([id]) => id)).toEqual([
+      'space-2',
+      'space-3',
+      'space-4',
+    ]);
+    expect(useSpaceDocumentStore.getState().documents['space-2']).toBe(
+      beforeRefresh,
+    );
+
+    releases[0]();
+    expect(active).toBe(2);
+    expect(apiMocks.subscribe.mock.calls.at(-1)?.[0]).toBe('space-2');
+    expect(peak).toBe(2);
+    for (const release of releases) release();
+    expect(active).toBe(0);
+    apiMocks.getCanvas.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(apiMocks.getCanvas).not.toHaveBeenCalled();
   });
 });

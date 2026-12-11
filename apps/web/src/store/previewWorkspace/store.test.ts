@@ -618,6 +618,16 @@ describe('panel collapse and cross-Space move cleanup', () => {
     expect(usePanelStore.getState().isRightCollapsed).toBe(false);
   });
 
+  it('closes removed nodes only in their owning Space inside Studio', () => {
+    store().loadForStudio('workspace');
+    const removed = store().openPreviewTarget(node('same-id', CANVAS));
+    const kept = store().openPreviewTarget(node('same-id', OTHER));
+    store().closeRemovedNodeTabs(CANVAS, ['same-id']);
+    expect(store().workspace.tabs[removed]).toBeUndefined();
+    expect(store().workspace.tabs[kept]).toBeDefined();
+    expect(usePanelStore.getState().isRightCollapsed).toBe(false);
+  });
+
   it('cleans up persisted layout and marks it collapsed when the source Space left memory before completion', () => {
     store().openPreviewTarget(node('moved-a'));
     store().loadForCanvas(OTHER);

@@ -48,6 +48,7 @@ import {
   canWriteSpaceAccess,
   deleteSpaceNodes,
   ensureSpaceLoaded,
+  retainSpaceDocument,
   tryRenameSpaceNode,
   useSpaceDocumentStore,
 } from '@/store/spaceDocumentStore';
@@ -903,10 +904,14 @@ export function StudioWorkspaceTopicsTree({
   useEffect(() => {
     if (!expandedPooledSpaceKey) return;
     const ids = expandedPooledSpaceKey.split('\n').filter(Boolean);
+    const releases = ids.map(retainSpaceDocument);
     for (const id of ids) {
       void ensureSpaceLoaded(id);
     }
-  }, [expandedPooledSpaceKey]);
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [expandedPooledSpaceKey, workspaceId]);
 
   // Prune Studio multi-selection when the selected Space's nodes change.
   const selectedSpaceEntry = useMemo(
