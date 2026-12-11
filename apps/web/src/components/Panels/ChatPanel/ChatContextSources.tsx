@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 
 import { resolveArtifactUrl } from '@/api/artifact';
 import { Button } from '@/components/Common/Button';
+import { toast } from '@/components/Common/Toast';
 import { Tooltip } from '@/components/Common/Tooltip';
 import { NodeRef } from '@/components/Nodes/NodeRef/NodeRef';
 import { useChatSession } from '@/hooks/useChatSession';
@@ -306,24 +307,30 @@ export const ChatContextSources = memo(function ChatContextSources({
           aria-label={t('chat.addNodeSource', { name: adjacentNodeLabel })}
           tooltipWrapperClassName="max-w-40 min-w-0"
           className={candidateActionClassName}
-          onClick={() => {
-            addPendingAttachment(
-              threadId,
-              isCrossSpaceAdjacent
-                ? buildSpaceNodeChatAttachment(
-                    adjacentNode,
-                    effectiveAdjacentCanvasId,
-                    canvasId,
-                  )
-                : {
-                    type: 'text',
-                    source: 'selection',
-                    originNodeId: adjacentNode.id,
-                    label: adjacentNodeLabel,
-                  },
-            );
-            onCommit?.();
-            onActionComplete?.();
+          onClick={async () => {
+            try {
+              addPendingAttachment(
+                threadId,
+                isCrossSpaceAdjacent
+                  ? await buildSpaceNodeChatAttachment(
+                      adjacentNode,
+                      effectiveAdjacentCanvasId,
+                      canvasId,
+                    )
+                  : {
+                      type: 'text',
+                      source: 'selection',
+                      originNodeId: adjacentNode.id,
+                      label: adjacentNodeLabel,
+                    },
+              );
+              onCommit?.();
+              onActionComplete?.();
+            } catch (error) {
+              toast(error instanceof Error ? error.message : String(error), {
+                tone: 'danger',
+              });
+            }
           }}
         >
           <Plus aria-hidden />

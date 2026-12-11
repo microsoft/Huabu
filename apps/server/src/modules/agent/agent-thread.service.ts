@@ -245,7 +245,7 @@ export interface AgentThreadInvocationOptions {
   agentTarget?: AgentNodeTarget | null;
   fixedTarget?: FixedAgentNodeTarget | null;
   modelId?: string;
-  reasoningEffort?: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort | null;
   signal?: AbortSignal;
   logger: FastifyBaseLogger;
   debugPrompt?: {
@@ -258,9 +258,10 @@ export interface AgentThreadInvocationOptions {
 
 type EffectiveAgentThreadInvocationOptions = Omit<
   AgentThreadInvocationOptions,
-  'signal' | 'envelope'
+  'signal' | 'envelope' | 'reasoningEffort'
 > & {
   signal: AbortSignal;
+  reasoningEffort?: ReasoningEffort;
   envelope?: ChatEnvelope;
   spacePrompt?: string;
   externalRealization?: RealizedExternalAgentThread;
@@ -731,7 +732,7 @@ export class AgentThreadService {
     let spacePrompt: string | undefined;
     let persistedSpacePrompt: PersistedSpacePrompt | undefined;
     let effectiveModelId = options.modelId;
-    let effectiveReasoningEffort = options.reasoningEffort;
+    let effectiveReasoningEffort = options.reasoningEffort ?? undefined;
     try {
       // Resolve only after admission: a queued request must not execute an old draft.
       agentTarget = options.canvasId
@@ -879,9 +880,11 @@ export class AgentThreadService {
             : { realised: false });
         if (!persisted.realised) {
           effectiveModelId ??= nodeLaunchOverrides.model;
-          effectiveReasoningEffort ??= nodeLaunchOverrides.thoughtLevel as
-            | ReasoningEffort
-            | undefined;
+          if (options.reasoningEffort === undefined) {
+            effectiveReasoningEffort = nodeLaunchOverrides.thoughtLevel as
+              | ReasoningEffort
+              | undefined;
+          }
         }
       }
       if (!signal.aborted && envelope && !submission) {

@@ -4,6 +4,7 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { toast } from '@/components/Common/Toast';
 import { useChatSession } from '@/hooks/useChatSession';
 import useCanvasStore from '@/store/canvasStore';
 import {
@@ -244,7 +245,7 @@ export function useNodeMentionTypeahead({
     );
   }
 
-  function accept(index: number) {
+  async function accept(index: number) {
     const item = matches[index];
     if (!item || !token) return;
     const { node, label, canvasId: itemCanvasId } = item;
@@ -260,40 +261,51 @@ export function useNodeMentionTypeahead({
         );
       },
     );
-    if (!alreadyPending) {
-      state.addPendingAttachment(
-        threadId,
-        isCrossSpace
-          ? buildSpaceNodeChatAttachment(node, itemCanvasId, canvasId)
-          : {
-              type: 'text',
-              source: 'selection',
-              originNodeId: node.id,
-              label,
-            },
-      );
+    try {
+      if (!alreadyPending) {
+        state.addPendingAttachment(
+          threadId,
+          isCrossSpace
+            ? await buildSpaceNodeChatAttachment(node, itemCanvasId, canvasId)
+            : {
+                type: 'text',
+                source: 'selection',
+                originNodeId: node.id,
+                label,
+              },
+        );
+      }
+      // PDF hydration must not overwrite edits made while its text was loading.
+      if (textareaRef.current && textareaRef.current.value !== value) {
+        onCommit?.();
+        return;
+      }
+      const replacement = `@${label} `;
+      const next =
+        value.slice(0, token.start) +
+        replacement +
+        value.slice(token.end).replace(/^ /, '');
+      const caret = token.start + replacement.length;
+      onChange(next);
+      onCommit?.();
+      setDismissed(queryKey);
+      setSelection({ start: caret, end: caret });
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus({ preventScroll: true });
+        // Anything typed before this frame has already moved the caret; putting
+        // it back here would send the following keystrokes into the middle of
+        // the text. Restore it only while the text is still the accepted one
+        // (or has not been rendered yet).
+        if (textarea.value === next || textarea.value === value)
+          textarea.setSelectionRange(caret, caret);
+      });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), {
+        tone: 'danger',
+      });
     }
-    const replacement = `@${label} `;
-    const next =
-      value.slice(0, token.start) +
-      replacement +
-      value.slice(token.end).replace(/^ /, '');
-    const caret = token.start + replacement.length;
-    onChange(next);
-    onCommit?.();
-    setDismissed(queryKey);
-    setSelection({ start: caret, end: caret });
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.focus({ preventScroll: true });
-      // Anything typed before this frame has already moved the caret; putting
-      // it back here would send the following keystrokes into the middle of
-      // the text. Restore it only while the text is still the accepted one
-      // (or has not been rendered yet).
-      if (textarea.value === next || textarea.value === value)
-        textarea.setSelectionRange(caret, caret);
-    });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -326,7 +338,7 @@ export function useNodeMentionTypeahead({
         return false;
       }
       event.preventDefault();
-      if (matches.length) accept(activeIndex);
+      if (matches.length) void accept(activeIndex);
       return true;
     }
     return false;

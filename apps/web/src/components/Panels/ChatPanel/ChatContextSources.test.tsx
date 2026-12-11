@@ -7,6 +7,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as canvasApi from '@/api/canvas';
+import * as toastApi from '@/components/Common/Toast';
 import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import en from '@/i18n/resources/en/common.json';
@@ -594,53 +596,106 @@ describe('ChatContextSources', () => {
     expect(container.textContent).toContain('1 selected node');
   });
 
-  it('offers and attaches a cross-Space adjacent node candidate with originCanvasId', () => {
-    useWorkspaceStore.setState({
-      workspaceId: 'ws-1',
-      spaceTitles: { 'space-other': 'Research Space' },
-    });
-    useSpaceDocumentStore.setState({
-      documents: {
-        'space-other': {
-          canvasId: 'space-other',
-          title: 'Research Space',
-          nodes: [
-            node('remote-adj', {
-              data: { label: 'Cross Note', content: 'External body' },
-            }),
-          ],
-          edges: [],
-          version: 1,
-          basis: null,
-          contentPosition: null,
-          access: null,
-          isLoading: false,
-          notFound: false,
+  it.each(['note', 'pdf', 'missing-pdf'])(
+    'attaches a cross-Space adjacent %s only after its content is available',
+    async (kind) => {
+      const isPdf = kind !== 'note';
+      const readContent = vi
+        .spyOn(canvasApi, 'getNodeContent')
+        .mockResolvedValue(
+          kind === 'missing-pdf'
+            ? null
+            : {
+                nodeId: 'remote-adj',
+                type: 'pdf',
+                label: 'Cross Note',
+                content: 'External body',
+                rev: 'revision',
+              },
+        );
+      const showToast = vi
+        .spyOn(toastApi, 'toast')
+        .mockReturnValue('error-toast');
+      const onCommit = vi.fn();
+      useWorkspaceStore.setState({
+        workspaceId: 'ws-1',
+        spaceTitles: { 'space-other': 'Research Space' },
+      });
+      useSpaceDocumentStore.setState({
+        documents: {
+          'space-other': {
+            canvasId: 'space-other',
+            title: 'Research Space',
+            nodes: [
+              node('remote-adj', {
+                type: isPdf ? 'pdf' : 'note',
+                data: isPdf
+                  ? { label: 'Cross Note', src: 'paper.pdf' }
+                  : { label: 'Cross Note', content: 'External body' },
+              }),
+            ],
+            edges: [],
+            version: 1,
+            basis: null,
+            contentPosition: null,
+            access: null,
+            isLoading: false,
+            notFound: false,
+          },
         },
-      },
-    });
+      });
 
-    render({
-      adjacentNodeSourceId: 'remote-adj',
-      adjacentNodeSourceCanvasId: 'space-other',
-    });
+      render({
+        adjacentNodeSourceId: 'remote-adj',
+        adjacentNodeSourceCanvasId: 'space-other',
+        onCommit,
+      });
 
-    const addBtn = button('Add Cross Note (Research Space)');
-    expect(addBtn.textContent).toBe('Cross Note (Research Space)');
-    act(() => addBtn.click());
-    expect(
-      selectThreadPendingAttachments(useChatStore.getState(), session.threadId),
-    ).toEqual([
-      {
-        type: 'text',
-        source: 'selection',
-        originNodeId: 'remote-adj',
-        originCanvasId: 'space-other',
-        label: 'Cross Note (Research Space)',
-        content: 'External body',
-      },
-    ]);
+      const addBtn = button('Add Cross Note (Research Space)');
+      expect(addBtn.textContent).toBe('Cross Note (Research Space)');
+      await act(async () => addBtn.click());
+      if (kind === 'missing-pdf') {
+        expect(
+          selectThreadPendingAttachments(
+            useChatStore.getState(),
+            session.threadId,
+          ),
+        ).toEqual([]);
+        expect(onCommit).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(
+          'Failed to load PDF text for "Cross Note".',
+          { tone: 'danger' },
+        );
+        expect(button('Add Cross Note (Research Space)')).toBeDefined();
+        useSpaceDocumentStore.getState().resetAll();
+        return;
+      }
+      expect(
+        selectThreadPendingAttachments(
+          useChatStore.getState(),
+          session.threadId,
+        ),
+      ).toEqual([
+        {
+          type: isPdf ? 'pdf' : 'text',
+          source: 'selection',
+          originNodeId: 'remote-adj',
+          originCanvasId: 'space-other',
+          label: 'Cross Note (Research Space)',
+          content: 'External body',
+          ...(isPdf ? { url: expect.stringContaining('paper.pdf') } : {}),
+        },
+      ]);
+      expect(onCommit).toHaveBeenCalledOnce();
+      expect(showToast).not.toHaveBeenCalled();
+      if (isPdf)
+        expect(readContent).toHaveBeenCalledExactlyOnceWith(
+          'space-other',
+          'remote-adj',
+        );
+      else expect(readContent).not.toHaveBeenCalled();
 
-    useSpaceDocumentStore.getState().resetAll();
-  });
+      useSpaceDocumentStore.getState().resetAll();
+    },
+  );
 });

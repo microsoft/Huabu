@@ -22,11 +22,14 @@ import {
 } from './persistence';
 import {
   messageListViewKey,
+  nodePreviewViewKey,
+  readChatViewport,
   previewTargetKey,
   readPdfPreviewView,
   reconcilePreviewScrollTargets,
   rememberMessageListScrollPosition,
   rememberPdfPreviewView,
+  rememberChatViewport,
   restoreMessageListScrollPosition,
 } from './scrollMemory';
 
@@ -96,6 +99,29 @@ describe('workspace round trip', () => {
     reconcilePreviewScrollTargets('studio:default', []);
 
     expect(restoreMessageListScrollPosition(container, viewKey)).toBe(false);
+  });
+
+  it('releases Studio-owned PDF/chat snapshots only after the last layout drops them', () => {
+    const target = node('foreign-pdf', 'foreign-space');
+    const viewKey = nodePreviewViewKey('foreign-space', 'foreign-pdf');
+    rememberPdfPreviewView(viewKey, {
+      source: 'paper.pdf',
+      mode: 'page',
+      scale: 1,
+      scrollLeft: 0,
+      naturalWidth: 600,
+      aspectRatio: 1.4,
+    });
+    rememberChatViewport(viewKey, { scrollTop: 24, atBottom: false });
+    reconcilePreviewScrollTargets('studio:ws', [{ target, viewKey }]);
+    reconcilePreviewScrollTargets('foreign-space', [{ target, viewKey }]);
+
+    reconcilePreviewScrollTargets('studio:ws', []);
+    expect(readPdfPreviewView(viewKey)).toBeDefined();
+    expect(readChatViewport(viewKey)).toBeDefined();
+    reconcilePreviewScrollTargets('foreign-space', []);
+    expect(readPdfPreviewView(viewKey)).toBeUndefined();
+    expect(readChatViewport(viewKey)).toBeUndefined();
   });
 
   it('restores PDF and owned-notes views as distinct tabs of the same node', () => {

@@ -1407,6 +1407,50 @@ describe('AgentThreadService', () => {
     expect(harness.release).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    { effort: undefined, realised: false, expectedEffort: 'high' },
+    { effort: null, realised: false, expectedEffort: undefined },
+    { effort: 'low' as const, realised: false, expectedEffort: 'low' },
+    { effort: 'off' as const, realised: false, expectedEffort: 'off' },
+    { effort: undefined, realised: true, expectedEffort: undefined },
+  ])(
+    'respects launch effort inheritance and explicit resets: %j',
+    async ({ effort, realised, expectedEffort }) => {
+      const target: FixedAgentNodeTarget = {
+        ...TARGET,
+        agentBinding: { kind: 'internal' },
+        launchOverrides: { model: 'launch-model', thoughtLevel: 'high' },
+      };
+      const harness = createHarness({
+        target,
+        persistedSpacePrompt: { realised },
+      });
+      const invocation = await harness.service.invoke({
+        ...invocationOptions(),
+        fixedTarget: target,
+        requestBinding: { kind: 'internal' },
+        modelId: effort === null ? 'incompatible-model' : undefined,
+        reasoningEffort: effort,
+      });
+
+      for await (const _event of invocation.events) {
+        // Drain the canonical invocation stream.
+      }
+
+      expect(harness.runInternal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          modelId:
+            effort === null
+              ? 'incompatible-model'
+              : realised
+                ? undefined
+                : 'launch-model',
+          reasoningEffort: expectedEffort,
+        }),
+      );
+    },
+  );
+
   it('applies persisted initial instructions to a Huabu Agent', async () => {
     const target: FixedAgentNodeTarget = {
       ...TARGET,

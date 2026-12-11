@@ -3,6 +3,7 @@
 
 import i18next from 'i18next';
 
+import { toast } from '@/components/Common/Toast';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadPendingAttachments,
@@ -80,14 +81,14 @@ export interface AttachNodesToChatParams {
  * `threadId`, matching `@mention` and adjacent-preview `+` attachment chips.
  * Supports both same-Space references and cross-Space snapshot attachments.
  */
-export function attachNodesToChatThread({
+export async function attachNodesToChatThread({
   threadId,
   canvasId,
   sourceCanvasId,
   nodeIds,
   anchorNodeId,
   onCommit,
-}: AttachNodesToChatParams): number {
+}: AttachNodesToChatParams): Promise<number> {
   const effectiveSourceCanvasId = sourceCanvasId || canvasId;
   if (!threadId || !canvasId || !effectiveSourceCanvasId) return 0;
 
@@ -140,7 +141,11 @@ export function attachNodesToChatThread({
     if (isCrossSpace) {
       chat.addPendingAttachment(
         threadId,
-        buildSpaceNodeChatAttachment(node, effectiveSourceCanvasId, canvasId),
+        await buildSpaceNodeChatAttachment(
+          node,
+          effectiveSourceCanvasId,
+          canvasId,
+        ),
       );
     } else {
       chat.addPendingAttachment(threadId, {
@@ -262,13 +267,17 @@ export function dropNodesOnChatAtPoint(
     sourceCanvasId,
   );
   if (!target) return false;
-  attachNodesToChatThread({
+  void attachNodesToChatThread({
     threadId: target.threadId,
     canvasId: target.canvasId,
     sourceCanvasId,
     nodeIds,
     anchorNodeId: target.anchorNodeId,
-  });
+  }).catch((error: unknown) =>
+    toast(error instanceof Error ? error.message : String(error), {
+      tone: 'danger',
+    }),
+  );
   const textarea = target.surface.querySelector<HTMLTextAreaElement>(
     'textarea:not(:disabled)',
   );

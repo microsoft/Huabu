@@ -14,6 +14,7 @@ import {
   drainPooledSpaceSaves,
   drainSpacePendingSaves,
   ensureSpaceLoaded,
+  getSpaceSnapshot,
   hasUnsavedPooledSpaceEdits,
   retainSpaceDocument,
   saveSpaceForSubmission,
@@ -156,6 +157,106 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
       useSpaceDocumentStore.getState().documents['pooled-space'],
     ).toBeUndefined();
   });
+
+  it('drains pooled structure and content before publishing primary ownership', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    useCanvasStore.setState({ canvasId: '', isLoading: false });
+    const structure = deferred<typeof applied>();
+    apiMocks.executeCommands.mockReturnValueOnce(structure.promise);
+    apiMocks.putNodeContent.mockRejectedValueOnce(new Error('offline'));
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      style: { accent: 'amber' },
+      content: 'unsaved draft',
+    });
+
+    const loading = useCanvasStore.getState().loadCanvas('pooled-space');
+    await vi.waitFor(() =>
+      expect(apiMocks.executeCommands).toHaveBeenCalledOnce(),
+    );
+    expect(useCanvasStore.getState().canvasId).toBe('');
+    expect(apiMocks.getCanvas).toHaveBeenCalledTimes(1);
+    structure.resolve(applied);
+    await expect(loading).resolves.toBe('failed');
+    expect(useCanvasStore.getState().canvasId).toBe('');
+    expect(getSpaceSnapshot('pooled-space').nodes[0].data.content).toBe(
+      'unsaved draft',
+    );
+    expect(hasUnsavedPooledSpaceEdits()).toBe(true);
+
+    apiMocks.putNodeContent.mockResolvedValueOnce({ revision: 'rev-2' });
+    await expect(
+      useCanvasStore.getState().loadCanvas('pooled-space'),
+    ).resolves.toBe('loaded');
+    expect(useCanvasStore.getState().canvasId).toBe('pooled-space');
+    expect(apiMocks.putNodeContent).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes a missing pooled Space read-only without erasing its local text', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    updateSpaceNodeData('pooled-space', 'note-1', { content: 'recover me' });
+    apiMocks.getCanvas.mockResolvedValueOnce(null);
+    await ensureSpaceLoaded('pooled-space', { force: true });
+
+    expect(getSpaceSnapshot('pooled-space')).toMatchObject({
+      notFound: true,
+      canWrite: false,
+    });
+    updateSpaceNodeData('pooled-space', 'note-1', { content: 'lost' });
+    deleteSpaceNodes('pooled-space', ['note-1']);
+    addSpaceNode('pooled-space', { id: 'node-new', nodeType: 'note' });
+    expect(getSpaceSnapshot('pooled-space').nodes).toHaveLength(1);
+    expect(getSpaceSnapshot('pooled-space').nodes[0].data.content).toBe(
+      'recover me',
+    );
+    expect(apiMocks.executeCommands).not.toHaveBeenCalled();
+    expect(getSpaceSnapshot('not-loaded').canWrite).toBe(false);
+  });
+
+  it.each(['stream', 'reload'])(
+    'retains a deleted Data node and JSON draft until explicit discard (%s)',
+    async (source) => {
+      await ensureSpaceLoaded('pooled-space');
+      useDataPreviewDraftStore.getState().setSession('pooled-space:note-1', {
+        draftText: '{"x":2}',
+        baselineText: '{"x":1}',
+        baseRev: 'r1',
+        activeSchema: null,
+        saveError: null,
+        conflict: null,
+      });
+      if (source === 'stream') {
+        apiMocks.subscribe.mock.calls[0][1]({
+          type: 'update',
+          data: {
+            fromVersion: 1,
+            toVersion: 2,
+            deltas: [
+              {
+                type: 'DELETE_NODE',
+                node: getSpaceSnapshot('pooled-space').nodes[0],
+              },
+            ],
+          },
+        });
+      } else {
+        apiMocks.getCanvas.mockResolvedValueOnce({
+          title: 'Pooled Space',
+          version: 2,
+          state: { nodes: [], edges: [] },
+        });
+        await ensureSpaceLoaded('pooled-space', { force: true });
+      }
+      expect(getSpaceSnapshot('pooled-space').nodes).toHaveLength(1);
+      expect(
+        useDataPreviewDraftStore.getState().sessions['pooled-space:note-1']
+          .draftText,
+      ).toBe('{"x":2}');
+
+      useDataPreviewDraftStore.getState().clearSession('pooled-space:note-1');
+      await Promise.resolve();
+      expect(getSpaceSnapshot('pooled-space').nodes).toHaveLength(0);
+    },
+  );
 
   it.each(['resolve', 'reject'] as const)(
     'ignores a stale workspace load on %s',

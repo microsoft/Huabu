@@ -224,6 +224,7 @@ import {
 } from './dataPreviewDraftStore';
 import { useGesturePreviewStore } from './gesturePreviewStore';
 import { usePanelStore } from './panelStore';
+import { preparePooledSpacePrimaryLoad } from './pooledSpaceSaveBridge';
 import {
   selectActiveNodeId,
   selectIsNodeOpen,
@@ -4580,6 +4581,23 @@ const useCanvasStore = create<RFState>()(
       // mounted and usable while the request is under way, so the loading
       // state is not entered and nothing is reset before the answer is in.
       const before = get();
+      const handoff = preparePooledSpacePrimaryLoad(targetId);
+      if (handoff) {
+        try {
+          await handoff;
+        } catch (error) {
+          console.error('Failed to save pooled Space before loading:', error);
+          toast(error instanceof Error ? error.message : String(error), {
+            tone: 'danger',
+          });
+          return 'failed';
+        }
+        if (
+          useWorkspaceStore.getState().workspaceId !== workspaceIdAtStart ||
+          get().canvasId !== before.canvasId
+        )
+          return 'superseded';
+      }
       const inPlace =
         options?.inPlace === true &&
         !!targetId &&

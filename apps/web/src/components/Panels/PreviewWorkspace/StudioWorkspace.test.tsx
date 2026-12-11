@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '@/i18n';
 import * as canvasApi from '@/api/canvas';
+import * as questionCompose from '@/components/Nodes/question/questionCompose';
 import useCanvasStore from '@/store/canvasStore';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
@@ -15,7 +16,10 @@ import {
   resolveWorkspaceScopedCanvasId,
 } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
-import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import {
+  ensureSpaceLoaded,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { PreviewWorkspacePanel } from './PreviewWorkspacePanel';
@@ -122,6 +126,66 @@ describe('Studio PreviewWorkspacePanel', () => {
     useSpaceDocumentStore.getState().resetAll();
     vi.restoreAllMocks();
   });
+
+  it.each(['workspace', 'layout'])(
+    'cancels delayed New Agent creation when its initiating %s changes',
+    async (change) => {
+      let finishLoad!: (
+        value: Awaited<ReturnType<typeof canvasApi.getCanvas>>,
+      ) => void;
+      const getCanvas = vi.spyOn(canvasApi, 'getCanvas').mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishLoad = resolve;
+        }),
+      );
+      const create = vi
+        .spyOn(questionCompose, 'createQuestionNodeAndCompose')
+        .mockResolvedValue();
+      useWorkspaceStore.setState({
+        workspaceId: 'ws-create-a',
+        spaceTitles: { 'space-create': 'Create Space' },
+      });
+      useCanvasStore.setState({ canvasId: '', nodes: [], edges: [] });
+      usePreviewWorkspaceStore.getState().loadForStudio('ws-create-a', '');
+      await act(async () => {
+        root?.render(<PreviewWorkspacePanel isFullscreen isStudio />);
+      });
+      const newAgent = Array.from(
+        container?.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="studio-empty-state"] button',
+        ) ?? [],
+      ).find((button) => button.textContent?.includes('New Agent'));
+      expect(newAgent).toBeDefined();
+      await act(async () => {
+        newAgent?.click();
+      });
+      expect(getCanvas).toHaveBeenCalledWith('space-create');
+
+      const response = {
+        canvasId: 'space-create',
+        title: 'Create Space',
+        version: 1,
+        access: { write: true, manage: true },
+        state: { nodes: [], edges: [] },
+      };
+      await act(async () => {
+        if (change === 'workspace') {
+          useWorkspaceStore.setState({ workspaceId: 'ws-create-b' });
+          getCanvas.mockResolvedValue(response);
+          await ensureSpaceLoaded('space-create');
+        } else {
+          usePreviewWorkspaceStore.setState({
+            workspace: createEmptyWorkspace(),
+          });
+        }
+        finishLoad(response);
+      });
+      expect(create).not.toHaveBeenCalled();
+      expect(
+        useSpaceDocumentStore.getState().documents['space-create'].nodes,
+      ).toHaveLength(0);
+    },
+  );
 
   it('keeps Studio open on Escape and when closing the last tab, showing the Studio Empty State', () => {
     const onToggleFullscreen = vi.fn();

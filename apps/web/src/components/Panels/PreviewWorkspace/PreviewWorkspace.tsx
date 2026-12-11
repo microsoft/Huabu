@@ -472,27 +472,53 @@ export function PreviewWorkspace({
     },
     [resolveCreationCanvasId],
   );
+  const canOfferCreation = (groupId: string) => {
+    const targetCanvasId = resolveCreationCanvasId(groupId);
+    if (!targetCanvasId) return false;
+    const snapshot = getSpaceSnapshot(targetCanvasId);
+    return !snapshot.notFound && (snapshot.isLoading || snapshot.canWrite);
+  };
+  const captureCreationGuard = useCallback(
+    (groupId: string, targetCanvasId: string) => {
+      const workspaceIdAtStart = useWorkspaceStore.getState().workspaceId;
+      const layoutAtStart = usePreviewWorkspaceStore.getState();
+      return () => {
+        const current = usePreviewWorkspaceStore.getState();
+        return (
+          useWorkspaceStore.getState().workspaceId === workspaceIdAtStart &&
+          current.mode === layoutAtStart.mode &&
+          current.canvasId === layoutAtStart.canvasId &&
+          current.studioWorkspaceId === layoutAtStart.studioWorkspaceId &&
+          current.workspace.groups.some((group) => group.id === groupId) &&
+          getSpaceSnapshot(targetCanvasId).canWrite
+        );
+      };
+    },
+    [],
+  );
   const openNewAgent = (groupId: string) => {
     const targetCanvasId = resolveCreationCanvasId(groupId);
     if (!targetCanvasId) return;
+    const isCurrent = captureCreationGuard(groupId, targetCanvasId);
     void (async () => {
       await ensureSpaceLoaded(targetCanvasId);
-      if (!getSpaceSnapshot(targetCanvasId).canWrite) return;
+      if (!isCurrent()) return;
       await createQuestionNodeAndCompose({
         addNode: (input) => {
           addSpaceNode(targetCanvasId, { ...input, selectOnCreate: !isStudio });
         },
         canvasId: targetCanvasId,
         previewOptions: { groupId, transient: false },
-        isCurrent: () => getSpaceSnapshot(targetCanvasId).canWrite,
+        isCurrent,
       });
     })();
   };
   const openNewNote = (groupId: string) => {
     const targetCanvasId = resolveCreationCanvasId(groupId);
     if (!targetCanvasId) return;
+    const isCurrent = captureCreationGuard(groupId, targetCanvasId);
     const createInSpace = () => {
-      if (!getSpaceSnapshot(targetCanvasId).canWrite) return;
+      if (!isCurrent()) return;
       const noteId = createId('node');
       addSpaceNode(targetCanvasId, {
         id: noteId,
@@ -526,8 +552,9 @@ export function PreviewWorkspace({
     (groupId: string) => {
       const targetCanvasId = resolveCreationCanvasId(groupId);
       if (!targetCanvasId) return;
+      const isCurrent = captureCreationGuard(groupId, targetCanvasId);
       const createInSpace = () => {
-        if (!getSpaceSnapshot(targetCanvasId).canWrite) return;
+        if (!isCurrent()) return;
         requestCreateChildSpace(undefined, [], {
           autoPlace: true,
           canvasId: targetCanvasId,
@@ -542,7 +569,7 @@ export function PreviewWorkspace({
       }
       void ensureSpaceLoaded(targetCanvasId).then(createInSpace);
     },
-    [resolveCreationCanvasId],
+    [resolveCreationCanvasId, captureCreationGuard],
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -800,31 +827,17 @@ export function PreviewWorkspace({
                 }
                 onNewChat={() => openNewChat(group.id)}
                 onNewAgent={
-                  (
-                    isStudio
-                      ? Boolean(resolveCreationCanvasId(group.id)) &&
-                        getSpaceSnapshot(resolveCreationCanvasId(group.id))
-                          .canWrite
-                      : canWrite
-                  )
+                  (isStudio ? canOfferCreation(group.id) : canWrite)
                     ? () => openNewAgent(group.id)
                     : undefined
                 }
                 onNewNote={
-                  (
-                    isStudio
-                      ? Boolean(resolveCreationCanvasId(group.id)) &&
-                        getSpaceSnapshot(resolveCreationCanvasId(group.id))
-                          .canWrite
-                      : canWrite
-                  )
+                  (isStudio ? canOfferCreation(group.id) : canWrite)
                     ? () => openNewNote(group.id)
                     : undefined
                 }
                 onNewChildSpace={
-                  isStudio &&
-                  Boolean(resolveCreationCanvasId(group.id)) &&
-                  getSpaceSnapshot(resolveCreationCanvasId(group.id)).canWrite
+                  isStudio && canOfferCreation(group.id)
                     ? () => openNewChildSpace(group.id)
                     : undefined
                 }

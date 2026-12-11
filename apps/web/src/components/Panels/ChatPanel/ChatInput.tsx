@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { uploadImage, uploadPdf } from '@/api/artifact';
+import { toast } from '@/components/Common/Toast';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
@@ -356,16 +357,22 @@ export const ChatInput = ({
       const nodePayload = readChatNodesDragData(e.dataTransfer);
       if (nodePayload) {
         if (!canDropSceneNodes || !canvasId) return;
-        const attached = attachNodesToChatThread({
-          threadId,
-          canvasId,
-          sourceCanvasId: nodePayload.canvasId,
-          nodeIds: nodePayload.nodeIds,
-          anchorNodeId,
-          onCommit,
-        });
-        if (attached > 0) {
-          focusComposer();
+        try {
+          const attached = await attachNodesToChatThread({
+            threadId,
+            canvasId,
+            sourceCanvasId: nodePayload.canvasId,
+            nodeIds: nodePayload.nodeIds,
+            anchorNodeId,
+            onCommit,
+          });
+          if (attached > 0) {
+            focusComposer();
+          }
+        } catch (error) {
+          toast(error instanceof Error ? error.message : String(error), {
+            tone: 'danger',
+          });
         }
         return;
       }

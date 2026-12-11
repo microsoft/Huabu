@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { resolveArtifactUrl } from '@/api/artifact';
+import { getNodeContent } from '@/api/canvas';
 import { getSpaceSnapshot } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
@@ -41,11 +42,11 @@ function resolveSpaceTitle(canvasId: string): string | null {
  *   content without crossing the conversation's RFS Space boundary, while UI
  *   chips still jump directly to `sourceCanvasId`.
  */
-export function buildSpaceNodeChatAttachment(
+export async function buildSpaceNodeChatAttachment(
   node: Node,
   sourceCanvasId: string,
   targetCanvasId: string,
-): ChatAttachment {
+): Promise<ChatAttachment> {
   const rawLabel = readNodeString(node, 'label') || node.id.slice(0, 8);
   if (!sourceCanvasId || sourceCanvasId === targetCanvasId) {
     return {
@@ -72,14 +73,23 @@ export function buildSpaceNodeChatAttachment(
   }
 
   if (node.type === 'pdf' && src) {
-    const content = readNodeString(node, 'content');
+    let content = readNodeString(node, 'content');
+    if (!content) {
+      const persisted = await getNodeContent(sourceCanvasId, node.id);
+      content = persisted?.contentMissing
+        ? ''
+        : (persisted?.content.trim() ?? '');
+      if (!content) {
+        throw new Error(`Failed to load PDF text for "${rawLabel}".`);
+      }
+    }
     return {
       type: 'pdf',
       source: 'selection',
       originCanvasId: sourceCanvasId,
       originNodeId: node.id,
       url: resolveArtifactUrl(src, sourceCanvasId),
-      ...(content ? { content } : {}),
+      content,
       label,
     };
   }

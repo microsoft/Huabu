@@ -1413,7 +1413,12 @@ async function executePreparedAgentTurn(
           // when the thread is created. Ignored server-side for external
           // bindings.
           modelId: prepared.settings.modelId ?? undefined,
-          reasoningEffort: prepared.settings.reasoningEffort ?? undefined,
+          // A selected model owns its effort, including an incompatible
+          // effort reset to null. Only untouched settings inherit launch defaults.
+          reasoningEffort:
+            prepared.settings.modelId !== null
+              ? prepared.settings.reasoningEffort
+              : (prepared.settings.reasoningEffort ?? undefined),
           signal: streamClaim.signal,
         },
       );

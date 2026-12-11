@@ -192,8 +192,7 @@ export function canvasDirName(canvasId: string): string {
   return dirState().index.get(canvasId)?.filename ?? canvasId;
 }
 
-export type CanvasDeletionTarget =
-  { kind: 'owned' | 'orphan'; root: string };
+export type CanvasDeletionTarget = { kind: 'owned' | 'orphan'; root: string };
 
 /** The index locates a candidate; only the current on-disk record proves ownership. */
 export function resolveCanvasDeletionTarget(

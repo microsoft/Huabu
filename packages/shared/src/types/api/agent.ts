@@ -507,10 +507,12 @@ export const agentRequestSchema = z
      * the thread's first message (when the per-thread settings endpoints
      * have no persisted record to target yet). Ignored for external (ACP)
      * bindings. `reasoningEffort` accepts pi thinking levels plus `off`
-     * (the "Auto" / model-default choice).
+     * (the "Auto" / model-default choice). Omission inherits an unrealized
+     * Agent Node's launch effort; null explicitly clears that default after
+     * a model change invalidates the previous effort.
      */
     modelId: z.string().min(1).optional(),
-    reasoningEffort: z.enum(REASONING_EFFORT_VALUES).optional(),
+    reasoningEffort: z.enum(REASONING_EFFORT_VALUES).nullable().optional(),
   })
   .superRefine((request, context) => {
     if (request.inputKind === 'selection-intent') {

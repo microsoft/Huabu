@@ -424,7 +424,7 @@ export const agentApi = {
        * bindings.
        */
       modelId?: string;
-      reasoningEffort?: string;
+      reasoningEffort?: string | null;
       signal?: AbortSignal;
     },
   ): Promise<void> => {

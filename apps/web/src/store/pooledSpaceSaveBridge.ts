@@ -6,6 +6,7 @@ import type { Node } from '@xyflow/react';
 export interface PooledSpaceSaveBridge {
   hasUnsavedEdits: () => boolean;
   drainSaves: () => Promise<void>;
+  preparePrimaryLoad?: (canvasId: string) => Promise<void> | undefined;
   discardSaves?: () => Promise<void>;
   getNodes?: (canvasId: string) => readonly Node[];
   adoptRemoteNodeContent?: (
@@ -30,6 +31,12 @@ export function hasUnsavedPooledSpaceEdits(): boolean {
 
 export async function drainPooledSpaceSaves(): Promise<void> {
   await bridge?.drainSaves();
+}
+
+export function preparePooledSpacePrimaryLoad(
+  canvasId: string,
+): Promise<void> | undefined {
+  return bridge?.preparePrimaryLoad?.(canvasId);
 }
 
 export async function discardPooledSpaceSaves(): Promise<void> {

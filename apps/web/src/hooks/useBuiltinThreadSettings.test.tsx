@@ -430,4 +430,37 @@ describe('useBuiltinThreadSettings', () => {
       reasoningEffort: 'high',
     });
   });
+
+  it('keeps an incompatible launch effort cleared after selecting a model and remounting', async () => {
+    const threadId = 'thread-reset-launch-effort';
+    const harness = (
+      <Harness
+        threadId={threadId}
+        initialLaunchOverrides={{
+          model: 'override-model',
+          thoughtLevel: 'high',
+        }}
+      />
+    );
+    container = document.createElement('div');
+    root = createRoot(container);
+    await act(async () => root?.render(harness));
+    expect(currentSettings.settings.reasoningEffort).toBe('high');
+
+    await act(async () => currentSettings.selectModel('incompatible-model'));
+    expect(selectThreadSettings(useChatStore.getState(), threadId)).toEqual({
+      modelId: 'incompatible-model',
+      reasoningEffort: null,
+    });
+
+    act(() => root?.unmount());
+    root = createRoot(container);
+    await act(async () => root?.render(harness));
+    expect(currentSettings.settings).toEqual({
+      modelId: 'incompatible-model',
+      reasoningEffort: null,
+    });
+    expect(apiMocks.setModel).not.toHaveBeenCalled();
+    expect(apiMocks.setEffort).not.toHaveBeenCalled();
+  });
 });
