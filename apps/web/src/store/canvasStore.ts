@@ -7081,9 +7081,10 @@ function resetCanvasForWorkspaceSwitch(): void {
   });
 }
 
-// Clear any retained primary Space state when leaving an active Workspace so
-// unbound Studio creation actions and sync hooks never target an earlier
-// Workspace's Space.
+// Clear any retained primary Space state when an actual Workspace transition
+// runs (`changeWorkspace` sets `isSyncing: true` with cleared identity and
+// emits `workspace-changed` once ready) so unbound Studio creation actions and
+// sync hooks never retain an earlier Workspace's Space.
 if (typeof useWorkspaceStore.subscribe === 'function') {
   useWorkspaceStore.subscribe((next, previous) => {
     const prevId = previous.workspaceId ?? null;
@@ -7104,8 +7105,22 @@ if (typeof useWorkspaceStore.subscribe === 'function') {
       return;
     }
     if (!changedWorkspace) return;
-    if (nextId !== null && current.canvasWorkspaceId === nextId) return;
-    resetCanvasForWorkspaceSwitch();
+    if (next.isSyncing && nextId === null && nextPath === null) {
+      resetCanvasForWorkspaceSwitch();
+    }
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('workspace-changed', () => {
+    const activeId =
+      typeof useWorkspaceStore.getState === 'function'
+        ? (useWorkspaceStore.getState().workspaceId ?? null)
+        : null;
+    const current = useCanvasStore.getState();
+    if (current.canvasId && current.canvasWorkspaceId !== activeId) {
+      resetCanvasForWorkspaceSwitch();
+    }
   });
 }
 

@@ -338,10 +338,31 @@ describe('Studio PreviewWorkspacePanel', () => {
     });
     expect(useCanvasStore.getState().canvasWorkspaceId).toBe('ws-a');
 
-    // 2. Switch to Workspace B and render unbound Studio (/studio) with no active tabs.
+    // 2. Switch to Workspace B (`changeWorkspace` clears identity with
+    // `isSyncing: true` and emits `workspace-changed` once B is ready).
+    act(() => {
+      useWorkspaceStore.setState({
+        workspaceId: null,
+        workspacePath: null,
+        isSyncing: true,
+        spaceTitles: {},
+        spaceTitlesStatus: 'idle',
+      });
+    });
+    expect(useCanvasStore.getState().canvasId).toBe('');
+    expect(useCanvasStore.getState().canvasWorkspaceId).toBeNull();
+
+    // Even if a stale primary canvasId were still present from Workspace A,
+    // `resolveWorkspaceScopedCanvasId` rejects mismatched Workspace ownership
+    // and `workspace-changed` clears it.
+    useCanvasStore.getState()._setStateRaw({
+      canvasId: 'space-a',
+      canvasWorkspaceId: 'ws-a',
+    });
     act(() => {
       useWorkspaceStore.setState({
         workspaceId: 'ws-b',
+        isSyncing: false,
         spaceTitles: { 'space-b': 'Workspace B Space' },
         spaceTitlesStatus: 'ready',
       });
@@ -350,17 +371,14 @@ describe('Studio PreviewWorkspacePanel', () => {
         workspace: createEmptyWorkspace(),
       });
     });
-
-    // Primary canvas from Workspace A was cleared on the Workspace switch.
+    expect(
+      resolveWorkspaceScopedCanvasId(useCanvasStore.getState(), 'ws-b'),
+    ).toBe('');
+    act(() => {
+      window.dispatchEvent(new Event('workspace-changed'));
+    });
     expect(useCanvasStore.getState().canvasId).toBe('');
     expect(useCanvasStore.getState().canvasWorkspaceId).toBeNull();
-    // Defense-in-depth helper also rejects mismatched Workspace ownership.
-    expect(
-      resolveWorkspaceScopedCanvasId(
-        { canvasId: 'space-a', canvasWorkspaceId: 'ws-a' },
-        'ws-b',
-      ),
-    ).toBe('');
 
     await act(async () => {
       root?.render(<PreviewWorkspacePanel isFullscreen isStudio />);

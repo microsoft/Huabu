@@ -730,7 +730,6 @@ export function resolveWorkspaceScopedCanvasId(
   if (!canvas.canvasId) return '';
   if (
     canvas.canvasWorkspaceId != null &&
-    workspaceId != null &&
     canvas.canvasWorkspaceId !== workspaceId
   ) {
     return '';
