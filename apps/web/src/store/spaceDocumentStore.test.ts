@@ -502,4 +502,107 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
     expect(recovered.title).toBe('Recovered Space');
     expect(apiMocks.getCanvas).toHaveBeenCalledTimes(2);
   });
+
+  it('holds a remotely deleted pooled node while it has unsaved text so its draft and preview survive', async () => {
+    let onEvent:
+      | ((event: { type: string; data: Record<string, unknown> }) => void)
+      | undefined;
+    apiMocks.subscribe.mockImplementation(
+      (_canvasId: string, handler: typeof onEvent) => {
+        onEvent = handler;
+        return () => {};
+      },
+    );
+    const pendingPut = deferred<{
+      contentRevision: string;
+      contentPosition: string;
+    }>();
+    apiMocks.putNodeContent.mockReturnValueOnce(pendingPut.promise);
+
+    await ensureSpaceLoaded('pooled-space');
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      content: 'Unsaved local draft',
+    });
+
+    const before =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    onEvent?.({
+      type: 'update',
+      data: {
+        fromVersion: 1,
+        toVersion: 2,
+        operationId: 'remote-delete',
+        deltas: [{ type: 'DELETE_NODE', node: before }],
+      },
+    });
+
+    const afterDelete =
+      useSpaceDocumentStore.getState().documents['pooled-space'];
+    expect(afterDelete.version).toBe(2);
+    expect(afterDelete.nodes.map((n) => n.id)).toEqual(['note-1']);
+    expect((afterDelete.nodes[0].data as { content?: string }).content).toBe(
+      'Unsaved local draft',
+    );
+  });
+
+  it('rejects a forced reload snapshot older than the live streamed document version', async () => {
+    let onEvent:
+      | ((event: { type: string; data: Record<string, unknown> }) => void)
+      | undefined;
+    apiMocks.subscribe.mockImplementation(
+      (_canvasId: string, handler: typeof onEvent) => {
+        onEvent = handler;
+        return () => {};
+      },
+    );
+
+    await ensureSpaceLoaded('pooled-space');
+    const staleReload = deferred<{
+      id: string;
+      title: string;
+      version: number;
+      state: { nodes: unknown[]; edges: unknown[] };
+      access: { read: boolean; write: boolean };
+    }>();
+    apiMocks.getCanvas.mockReturnValueOnce(staleReload.promise);
+
+    const reloadPromise = ensureSpaceLoaded('pooled-space', { force: true });
+
+    const before =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    onEvent?.({
+      type: 'update',
+      data: {
+        fromVersion: 1,
+        toVersion: 2,
+        operationId: 'remote-v2',
+        deltas: [
+          {
+            type: 'REPLACE_NODE',
+            prev: before,
+            next: {
+              ...before,
+              data: { ...before.data, label: 'Streamed v2' },
+            },
+          },
+        ],
+      },
+    });
+
+    staleReload.resolve({
+      id: 'pooled-space',
+      title: 'Stale v1',
+      version: 1,
+      state: { nodes: [], edges: [] },
+      access: { read: true, write: true },
+    });
+    await reloadPromise;
+
+    const current = useSpaceDocumentStore.getState().documents['pooled-space'];
+    expect(current.version).toBe(2);
+    expect(current.nodes).toHaveLength(1);
+    expect((current.nodes[0].data as { label?: string }).label).toBe(
+      'Streamed v2',
+    );
+  });
 });

@@ -34,15 +34,17 @@ import {
   postCanvasExecute,
 } from '@/api/canvas';
 import { getCanvasContentChanges } from '@/api/canvasSync';
-import { toast } from '@/components/Common/Toast';
+import { dismissToast, toast } from '@/components/Common/Toast';
 import {
   resolveUiIntent,
   type AddNodeInput,
   type UiResolverState,
 } from '@/handler/canvasCommand/uiIntent';
+import { copyToClipboard } from '@/utils/io/clipboard';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { useAcpThreadChangesStore } from './acpThreadChangesStore';
+import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import * as canvasStoreModule from './canvasStore';
 import useCanvasStore, {
   type AgentSourceSelection,
@@ -51,8 +53,11 @@ import useCanvasStore, {
 import { normalizeNodeHeights } from './canvasStore/load/normalizeNodeHeights';
 import { reconcileQuestionStatus } from './canvasStore/load/reconcileQuestionStatus';
 import { stripLegacyNodeLocks } from './canvasStore/load/stripLegacyNodeLocks';
-import { MD_BACKED_NODE_TYPES } from './canvasStore/save/nodeContentFields';
-import { NODE_CONTENT_KEYS } from './canvasStore/save/nodeContentFields';
+import {
+  contentFieldOfUnit,
+  MD_BACKED_NODE_TYPES,
+  NODE_CONTENT_KEYS,
+} from './canvasStore/save/nodeContentFields';
 import {
   createNodeContentQueue,
   type NodeContentQueue,
@@ -71,7 +76,10 @@ import {
 } from './canvasStore/sync/inFlight';
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
 import { writeUnit, type UnitNode } from './canvasStore/sync/propertyUnits';
-import { heldByNodeUnit } from './canvasStore/sync/remoteContent';
+import {
+  heldByNodeUnit,
+  withheldByNode,
+} from './canvasStore/sync/remoteContent';
 import {
   commandsForServer,
   withClientIds,
@@ -118,6 +126,7 @@ interface PooledSpaceRuntime {
   canvasId: string;
   queue: NodeContentQueue;
   inFlight: InFlightSet;
+  deletedElsewhere: Map<string, string>;
   unsubscribeSync: (() => void) | null;
   loadPromise: Promise<void> | null;
   executeChain: Promise<void>;
@@ -191,6 +200,7 @@ export const useSpaceDocumentStore = create<SpaceDocumentStoreState>((set) => ({
     for (const runtime of runtimes.values()) {
       runtime.unsubscribeSync?.();
       runtime.unsubscribeSync = null;
+      forgetPooledDeletedElsewhere(runtime);
     }
     runtimes.clear();
     set({ documents: {} });
@@ -256,6 +266,166 @@ function updatePooledNodes(
   }
 }
 
+function pooledNodeNoticeName(node: Node | undefined): string {
+  const label = (node?.data as { label?: unknown } | undefined)?.label;
+  return typeof label === 'string' && label.trim()
+    ? t('canvasSync.noteName', { name: label.trim() })
+    : t('canvasSync.untitledNote');
+}
+
+function isPooledNodeExistenceHeld(
+  runtime: PooledSpaceRuntime,
+  nodeId: string,
+): boolean {
+  return (
+    runtime.queue.hasUnsaved(nodeId) ||
+    useCanvasPresenceStore.getState().localEditingNodeId === nodeId
+  );
+}
+
+function holdsPooledLocally(
+  runtime: PooledSpaceRuntime,
+): (key: string) => boolean {
+  return heldByNodeUnit((nodeId, unit) =>
+    unit === EXISTENCE_UNIT
+      ? isPooledNodeExistenceHeld(runtime, nodeId)
+      : runtime.queue.holdsUnit(nodeId, unit),
+  );
+}
+
+function holdPooledDeletedNode(
+  canvasId: string,
+  runtime: PooledSpaceRuntime,
+  nodeId: string,
+): void {
+  if (runtime.deletedElsewhere.has(nodeId)) return;
+  runtime.queue.setDeletedElsewhere(nodeId, true);
+  const node = useSpaceDocumentStore
+    .getState()
+    .documents[canvasId]?.nodes.find((n) => n.id === nodeId);
+  const readDraftText = (): string | null => {
+    const live = useSpaceDocumentStore
+      .getState()
+      .documents[canvasId]?.nodes.find((n) => n.id === nodeId);
+    const content = (live?.data as { content?: unknown } | undefined)?.content;
+    return typeof content === 'string' && content.trim() ? content : null;
+  };
+  const hasDraft = readDraftText() !== null;
+  runtime.deletedElsewhere.set(
+    nodeId,
+    toast(
+      t('canvasSync.deletedWhileEditing', { name: pooledNodeNoticeName(node) }),
+      {
+        tone: 'warning',
+        duration: 0,
+        ...(hasDraft
+          ? {
+              action: {
+                label: t('canvasSync.copyMyText'),
+                onClick: () => {
+                  const text = readDraftText();
+                  if (text !== null) void copyToClipboard(text);
+                },
+              },
+            }
+          : {}),
+      },
+    ),
+  );
+}
+
+function unholdPooledDeletedNode(
+  runtime: PooledSpaceRuntime,
+  nodeId: string,
+): void {
+  const toastId = runtime.deletedElsewhere.get(nodeId);
+  if (toastId === undefined) return;
+  runtime.deletedElsewhere.delete(nodeId);
+  dismissToast(toastId);
+  runtime.queue.setDeletedElsewhere(nodeId, false);
+}
+
+function forgetPooledDeletedElsewhere(runtime: PooledSpaceRuntime): void {
+  for (const toastId of runtime.deletedElsewhere.values()) {
+    dismissToast(toastId);
+  }
+  runtime.deletedElsewhere.clear();
+}
+
+function removePooledNodesDeletedElsewhere(
+  canvasId: string,
+  runtime: PooledSpaceRuntime,
+  nodeIds: readonly string[],
+): void {
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc) return;
+  const gone = doc.nodes.filter((node) => nodeIds.includes(node.id));
+  if (gone.length === 0) return;
+  const goneIds = new Set(gone.map((node) => node.id));
+  const notices = gone.map((node) => {
+    const content = (node.data as { content?: unknown } | undefined)?.content;
+    return {
+      name: pooledNodeNoticeName(node),
+      text:
+        runtime.queue.hasUnsaved(node.id) &&
+        typeof content === 'string' &&
+        content.trim()
+          ? content
+          : null,
+    };
+  });
+  const nodes = doc.nodes.filter(
+    (node) => !goneIds.has(node.id) && !goneIds.has(node.parentId ?? ''),
+  );
+  const edges = doc.edges.filter(
+    (edge) => !goneIds.has(edge.source) && !goneIds.has(edge.target),
+  );
+  setPooledDocument(canvasId, { ...doc, nodes, edges });
+  for (const node of doc.nodes) {
+    if (nodes.includes(node)) continue;
+    runtime.queue.forgetNode(node.id);
+    const toastId = runtime.deletedElsewhere.get(node.id);
+    if (toastId !== undefined) dismissToast(toastId);
+    runtime.deletedElsewhere.delete(node.id);
+  }
+  usePreviewWorkspaceStore
+    .getState()
+    .validate(new Set(nodes.map((node) => node.id)), canvasId);
+  for (const { name, text } of notices) {
+    toast(t('canvasSync.deletedElsewhere', { name }), {
+      tone: 'warning',
+      duration: 0,
+      ...(text !== null
+        ? {
+            action: {
+              label: t('canvasSync.copyMyText'),
+              onClick: () => void copyToClipboard(text),
+            },
+          }
+        : {}),
+    });
+  }
+}
+
+useCanvasPresenceStore.subscribe((state, previous) => {
+  if (state.localEditingNodeId === previous.localEditingNodeId) return;
+  queueMicrotask(() => {
+    for (const [canvasId, runtime] of runtimes) {
+      if (runtime.deletedElsewhere.size === 0) continue;
+      const localHeld = holdsPooledLocally(runtime);
+      for (const nodeId of [...runtime.deletedElsewhere.keys()]) {
+        const freed = runtime.inFlight.takeWithheld(
+          nodeId,
+          (key, unit) => unit.unit === EXISTENCE_UNIT && !localHeld(key),
+        );
+        if (freed.length > 0) {
+          applyWithheldPooledUnits(canvasId, runtime, freed);
+        }
+      }
+    }
+  });
+});
+
 function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
   const existing = runtimes.get(canvasId);
   if (existing) return existing;
@@ -267,6 +437,23 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
     retryCreation: () => {
       const current = runtimes.get(canvasId);
       if (current?.executeError) startPooledOperations(canvasId, current);
+    },
+    onHoldsEnded: (targetCanvasId, nodeId, saved) => {
+      const current = runtimes.get(targetCanvasId);
+      if (!current) return;
+      const localHeld = holdsPooledLocally(current);
+      const freed = current.inFlight
+        .takeWithheld(
+          nodeId,
+          (key, unit) =>
+            (contentFieldOfUnit(unit.unit) !== null ||
+              unit.unit === EXISTENCE_UNIT) &&
+            !localHeld(key),
+        )
+        .filter((unit) => !saved(contentFieldOfUnit(unit.unit)?.field ?? ''));
+      if (freed.length > 0) {
+        applyWithheldPooledUnits(targetCanvasId, current, freed);
+      }
     },
     getState: () => {
       const doc =
@@ -301,6 +488,7 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
     canvasId,
     queue,
     inFlight: new InFlightSet(),
+    deletedElsewhere: new Map<string, string>(),
     unsubscribeSync: null,
     loadPromise: null,
     executeChain: Promise.resolve(),
@@ -454,7 +642,7 @@ function connectPooledSync(canvasId: string): void {
       if (isOwn && opId) {
         runtime.ownOperationIds.delete(opId);
         const freed = runtime.inFlight.release(opId, new Set());
-        applyWithheldPooledUnits(canvasId, freed);
+        applyWithheldPooledUnits(canvasId, runtime, freed);
       }
       return;
     }
@@ -492,17 +680,26 @@ function connectPooledSync(canvasId: string): void {
 
 function applyWithheldPooledUnits(
   canvasId: string,
+  runtime: PooledSpaceRuntime,
   units: readonly WithheldUnit[],
 ): void {
   if (units.length === 0) return;
+  const deleted = units
+    .filter((unit) => unit.unit === EXISTENCE_UNIT && !unit.value.present)
+    .map((unit) => unit.nodeId);
+  if (deleted.length > 0) {
+    removePooledNodesDeletedElsewhere(canvasId, runtime, deleted);
+  }
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (!doc) return;
   const byNode = new Map<string, WithheldUnit[]>();
   for (const unit of units) {
+    if (unit.unit === EXISTENCE_UNIT) continue;
     const list = byNode.get(unit.nodeId);
     if (list) list.push(unit);
     else byNode.set(unit.nodeId, [unit]);
   }
+  if (byNode.size === 0) return;
   const nextNodes = doc.nodes.map((node) => {
     const nodeUnits = byNode.get(node.id);
     if (!nodeUnits) return node;
@@ -531,14 +728,14 @@ function applyPooledDeltas(
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (!doc) return;
   const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
-  const contentHeld = heldByNodeUnit(runtime.queue.holdsUnit);
+  const localHeld = holdsPooledLocally(runtime);
   const exceptEntryId = input.isOwn ? input.operationId : undefined;
   const result = toFieldLevelDeltas({
     deltas: expandNodeRows(input.deltas, doc.nodes),
     localNodes: doc.nodes as unknown as UnitNode[],
     localEdges: doc.edges,
     isHeld: (key) =>
-      runtime.inFlight.isHeld(key, exceptEntryId) || contentHeld(key),
+      runtime.inFlight.isHeld(key, exceptEntryId) || localHeld(key),
     stripInsertedSelection: !input.isOwn,
   });
   const applied = applyDeltas(
@@ -561,12 +758,21 @@ function applyPooledDeltas(
   for (const unit of result.withheld) {
     runtime.inFlight.withhold(unit);
   }
+  for (const [nodeId, units] of withheldByNode(result.withheld)) {
+    if (
+      units.has(EXISTENCE_UNIT) &&
+      localHeld(nodeUnitKey(nodeId, EXISTENCE_UNIT))
+    ) {
+      holdPooledDeletedNode(canvasId, runtime, nodeId);
+    }
+  }
   for (const nodeId of result.insertedNodeIds) {
     runtime.inFlight.forgetWithheld(nodeUnitKey(nodeId, EXISTENCE_UNIT));
+    unholdPooledDeletedNode(runtime, nodeId);
   }
   if (input.isOwn && input.operationId) {
     const freed = runtime.inFlight.release(input.operationId, result.covered);
-    applyWithheldPooledUnits(canvasId, freed);
+    applyWithheldPooledUnits(canvasId, runtime, freed);
   }
   const revisions = input.nodeContentRevisions;
   if (revisions) {
@@ -635,6 +841,17 @@ export async function ensureSpaceLoaded(
           notFound: true,
           loadError: null,
         }));
+        return;
+      }
+
+      const currentDoc = useSpaceDocumentStore.getState().documents[canvasId];
+      if (
+        currentDoc &&
+        !currentDoc.isLoading &&
+        !currentDoc.notFound &&
+        !currentDoc.loadError &&
+        response.version < currentDoc.version
+      ) {
         return;
       }
 
@@ -987,7 +1204,7 @@ function startPooledOperations(
             ...current,
             basis: response.basis ?? current.basis,
           });
-          applyWithheldPooledUnits(canvasId, freed);
+          applyWithheldPooledUnits(canvasId, runtime, freed);
         } else if (
           current.version === response.fromVersion &&
           response.deltas !== undefined
@@ -1011,7 +1228,7 @@ function startPooledOperations(
             ...current,
             basis: response.basis ?? current.basis,
           });
-          applyWithheldPooledUnits(canvasId, freed);
+          applyWithheldPooledUnits(canvasId, runtime, freed);
         } else {
           // A version gap exists between local state and the server response
           // (or deltas were omitted on a replayed response): reload instead of
@@ -1666,6 +1883,7 @@ export async function discardPooledSpaceSaves(): Promise<void> {
       runtime.refused = false;
       runtime.refusedCreatedIds = [];
       runtime.ownOperationIds.clear();
+      forgetPooledDeletedElsewhere(runtime);
       runtime.queue.discardCanvas(canvasId);
       useDataPreviewDraftStore.getState().clearSessionsForCanvas(canvasId);
       if (hasUnsaved) {
