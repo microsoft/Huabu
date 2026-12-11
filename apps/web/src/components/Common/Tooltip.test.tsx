@@ -46,6 +46,49 @@ describe('Tooltip', () => {
     });
   });
 
+  /** A press and release of one pointer, then the click and mouse events a touch screen adds. */
+  const tap = async (trigger: Element | null, pointerType: string) => {
+    const event = (type: string) => {
+      const e = new MouseEvent(type, { bubbles: true });
+      Object.defineProperty(e, 'pointerType', { value: pointerType });
+      return e;
+    };
+    await act(async () => {
+      trigger?.dispatchEvent(event('pointerdown'));
+      trigger?.dispatchEvent(event('pointerup'));
+      trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      // What a touch screen emulates after a tap must not close it again.
+      trigger?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+    });
+  };
+
+  const renderTrigger = (openOnTap: boolean) => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <Tooltip content="Why it failed" openOnTap={openOnTap}>
+          <div data-trigger>report.pdf</div>
+        </Tooltip>,
+      ),
+    );
+    return container.querySelector('[data-trigger]');
+  };
+
+  it('opens on a tap even when the canvas stops the pointer event first', async () => {
+    // The canvas's own capture-phase listener sits between the root and the
+    // target and swallows the press.
+    const trigger = renderTrigger(true);
+    container?.addEventListener(
+      'pointerdown',
+      (e) => e.stopPropagation(),
+      true,
+    );
+    await tap(trigger, 'touch');
+    expect(document.body.querySelector('[role="tooltip"]')).not.toBeNull();
+  });
+
   it.each([
     [true, 'touch', true],
     [true, 'mouse', false],
@@ -53,23 +96,7 @@ describe('Tooltip', () => {
   ])(
     'with openOnTap %s, a %s press leaves it open: %s',
     async (openOnTap, pointerType, open) => {
-      container = document.createElement('div');
-      document.body.appendChild(container);
-      root = createRoot(container);
-      act(() =>
-        root?.render(
-          <Tooltip content="Why it failed" openOnTap={openOnTap}>
-            <div data-trigger>report.pdf</div>
-          </Tooltip>,
-        ),
-      );
-      const trigger = container.querySelector('[data-trigger]');
-      const press = new MouseEvent('pointerdown', { bubbles: true });
-      Object.defineProperty(press, 'pointerType', { value: pointerType });
-      await act(async () => {
-        trigger?.dispatchEvent(press);
-        trigger?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-      });
+      await tap(renderTrigger(openOnTap), pointerType);
       expect(!!document.body.querySelector('[role="tooltip"]')).toBe(open);
     },
   );

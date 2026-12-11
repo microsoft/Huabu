@@ -873,8 +873,9 @@ describe('PreviewCard', () => {
     expect(container.textContent).toContain('node.previewFailed');
     expect(container.textContent).toContain('Keep this summary');
     expect(
-      container.querySelector('.preview-card__fallback')?.getAttribute('title'),
-    ).toBe('The preview request failed');
+      container.querySelector('.preview-card__fallback [role="status"]')
+        ?.textContent,
+    ).toBe('node.previewFailed: The preview request failed');
   });
 
   it.each([

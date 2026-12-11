@@ -11,6 +11,7 @@ import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
 import { Button } from '@/components/Common/Button';
 import { Loading } from '@/components/Common/Loading';
 import { SummaryContent } from '@/components/Common/SummaryContent';
+import { Tooltip } from '@/components/Common/Tooltip';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolveFarLabelLayout } from '@/config/semanticZoom';
 import { handleCanvasNavigationKey } from '@/hooks/shortcuts/handleCanvasNavigationKey';
@@ -213,7 +214,7 @@ function PreviewFallback({
     </span>
   );
   return (
-    <div className="preview-card__fallback text-fg-subtle" title={detail}>
+    <div className="preview-card__fallback text-fg-subtle">
       {/* The button is named for what it does, which hides the text inside
           it from assistive technology. This says what happened, with the
           reason when there is one, and announces it when it appears. */}
@@ -222,30 +223,39 @@ function PreviewFallback({
           ? `${t('node.previewFailed')}: ${detail}`
           : t('node.previewFailed')}
       </span>
-      {onRetry ? (
-        <Button
-          variant="ghost"
-          tone="neutral"
-          className="preview-card__fallback-button nodrag nopan"
-          // Named here because a short box hides both lines of text.
-          aria-label={t('messages.retry')}
-          aria-describedby={statusId}
-          onKeyDown={handleCanvasNavigationKey}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation();
-            onRetry();
-          }}
-        >
-          {failedLayer}
-          <span className="preview-card__fallback-layer" data-layer="retry">
-            <RefreshCw {...FALLBACK_ICON} />
-            <span>{t('messages.retry')}</span>
-          </span>
-        </Button>
-      ) : (
-        failedLayer
-      )}
+      {/* The reason shows on hover, with the keyboard and on a tap, over the
+          whole box. */}
+      <Tooltip
+        content={detail}
+        openOnTap
+        contentClassName="max-w-80"
+        wrapperClassName="grid h-full w-full place-items-center"
+      >
+        {onRetry ? (
+          <Button
+            variant="ghost"
+            tone="neutral"
+            className="preview-card__fallback-button nodrag nopan"
+            // Named here because a short box hides both lines of text.
+            aria-label={t('messages.retry')}
+            aria-describedby={statusId}
+            onKeyDown={handleCanvasNavigationKey}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry();
+            }}
+          >
+            {failedLayer}
+            <span className="preview-card__fallback-layer" data-layer="retry">
+              <RefreshCw {...FALLBACK_ICON} />
+              <span>{t('messages.retry')}</span>
+            </span>
+          </Button>
+        ) : (
+          failedLayer
+        )}
+      </Tooltip>
     </div>
   );
 }

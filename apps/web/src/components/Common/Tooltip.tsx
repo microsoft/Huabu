@@ -21,6 +21,12 @@ import { cn } from './cn';
 
 import type { PointerEvent, ReactElement, ReactNode } from 'react';
 
+/** How far a touch may travel and still be a tap, in px. */
+const TAP_SLOP = 10;
+
+/** How long after a tap the emulated mouse events it causes are ignored. */
+const TAP_SETTLE_MS = 500;
+
 export type TooltipPlacement = 'auto' | 'top' | 'bottom';
 
 export type TooltipProps = {
@@ -81,7 +87,9 @@ export const Tooltip = ({
 }: TooltipProps) => {
   const tooltipId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const touchPress = useRef(false);
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  // When a tap last opened the tooltip.
+  const tappedAt = useRef(-Infinity);
 
   const isDisabled =
     content === null || content === undefined || content === '';
@@ -95,7 +103,19 @@ export const Tooltip = ({
 
   const { refs, floatingStyles, context } = useFloating({
     open: isOpen,
-    onOpenChange: setIsOpen,
+    onOpenChange: (open, _event, reason) => {
+      // Just after a tap, the pointer a touch screen emulates leaves again
+      // and the click that follows would close what the tap opened. Neither
+      // is the user moving on, so both are ignored; a later tap elsewhere
+      // moves that pointer away and closes it, as does Escape.
+      if (
+        !open &&
+        (reason === 'hover' || reason === 'reference-press') &&
+        performance.now() - tappedAt.current < TAP_SETTLE_MS
+      )
+        return;
+      setIsOpen(open);
+    },
     placement: initialPlacement,
     middleware: [
       offsetMiddleware(offsetProp),
@@ -132,17 +152,33 @@ export const Tooltip = ({
     hover,
     focus,
     dismiss,
-    // After `dismiss`, whose reference press also answers the click: a tap
-    // has the last word and leaves open the tooltip its touch just opened.
-    // Touching anywhere else closes it, as leaving does for a mouse.
+    // After `dismiss`, whose reference press closes it again: a tap has the
+    // last word and leaves open the tooltip its touch just opened. Touching
+    // anywhere else closes it, as leaving does for a mouse.
+    //
+    // Captured, and on the release rather than the click: the canvas stops
+    // some pointer events and the click that follows on its way down, but
+    // never before React's root sees them.
     openOnTap
       ? {
           reference: {
-            onPointerDown: (event: PointerEvent) => {
-              touchPress.current = event.pointerType === 'touch';
+            onPointerDownCapture: (event: PointerEvent) => {
+              touchStart.current =
+                event.pointerType === 'touch'
+                  ? { x: event.clientX, y: event.clientY }
+                  : null;
             },
-            onClick: () => {
-              if (touchPress.current) setIsOpen(true);
+            onPointerUpCapture: (event: PointerEvent) => {
+              const start = touchStart.current;
+              touchStart.current = null;
+              if (
+                start &&
+                Math.hypot(event.clientX - start.x, event.clientY - start.y) <
+                  TAP_SLOP
+              ) {
+                tappedAt.current = performance.now();
+                setIsOpen(true);
+              }
             },
           },
         }

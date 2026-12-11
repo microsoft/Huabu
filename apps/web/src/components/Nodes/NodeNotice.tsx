@@ -99,6 +99,8 @@ export function NodeNotice({
       // that move around the canvas must stay with the focused button.
       className="nodrag nopan"
       title={action.label}
+      // The notice's own description is not inherited by its buttons.
+      aria-describedby={detail ? detailId : undefined}
       onKeyDown={handleCanvasNavigationKey}
       onDoubleClick={(event) => event.stopPropagation()}
       onClick={(event) => {
@@ -115,6 +117,7 @@ export function NodeNotice({
       className={cn(
         'node-notice bg-surface h-full w-full min-w-0 rounded-[inherit]',
         actions.length > 0 && 'node-notice--actionable',
+        BusyIcon && 'node-notice--busy',
         className,
       )}
       style={{ containerType: 'size' }}

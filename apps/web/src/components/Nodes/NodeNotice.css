@@ -16,13 +16,42 @@
   pointer-events: auto !important;
 }
 
-@container (max-height: 119px) {
+/*
+ * The column needs about 140px of height with a problem mark and its actions
+ * under the name, 16px more with the larger busy mark, and about 20px more on
+ * a touch screen, where the status line and the actions are both shown. A
+ * node shorter than what its state needs gets the single row instead, so the
+ * mark and the buttons are never clipped.
+ */
+@container (max-height: 143px) {
   .node-notice__compact {
     display: flex;
   }
 
   .node-notice__full {
     display: none;
+  }
+}
+
+@container (max-height: 159px) {
+  .node-notice--busy .node-notice__compact {
+    display: flex;
+  }
+
+  .node-notice--busy .node-notice__full {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  @container (max-height: 165px) {
+    .node-notice--actionable .node-notice__compact {
+      display: flex;
+    }
+
+    .node-notice--actionable .node-notice__full {
+      display: none;
+    }
   }
 }
 

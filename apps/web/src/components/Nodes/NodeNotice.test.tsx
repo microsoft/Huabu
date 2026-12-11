@@ -48,6 +48,23 @@ describe('<NodeNotice>', () => {
     );
   });
 
+  it('describes each action by the detail, as the container is not inherited', () => {
+    const full = render({
+      name: 'report.pdf',
+      status: 'Upload failed',
+      detail: 'Failed to save file',
+      actions: [{ label: 'Retry', icon: RefreshCw, onClick: vi.fn() }],
+    });
+    const describedBy = full
+      .closest('.node-notice')
+      ?.getAttribute('aria-describedby');
+    expect(describedBy).toBeTruthy();
+    for (const button of full
+      .closest('.node-notice')
+      ?.querySelectorAll('button') ?? [])
+      expect(button.getAttribute('aria-describedby')).toBe(describedBy);
+  });
+
   it('opens the detail when the keyboard reaches an action', async () => {
     const full = render({
       name: 'report.pdf',
@@ -100,10 +117,9 @@ describe('<NodeNotice>', () => {
     });
     expect(full.querySelector('.node-notice__busy svg')).not.toBeNull();
     expect(full.querySelector('.text-danger')).toBeNull();
-    expect(
-      full
-        .closest('.node-notice')
-        ?.classList.contains('node-notice--actionable'),
-    ).toBe(false);
+    const notice = full.closest('.node-notice');
+    expect(notice?.classList.contains('node-notice--actionable')).toBe(false);
+    // The larger mark needs a taller column, so the stylesheet keys on this.
+    expect(notice?.classList.contains('node-notice--busy')).toBe(true);
   });
 });
