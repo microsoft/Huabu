@@ -161,6 +161,8 @@ describe('typed ACP harness launch', () => {
     { model: '' },
     { model: 'gpt 5; rm -rf /' },
     { thoughtLevel: 'high && whoami' },
+    { model: '%USERPROFILE%' },
+    { thoughtLevel: '%PATH%' },
     { extra: 'nope' },
   ])('rejects malformed sessionPreferences: %j', (prefs) => {
     expect(() =>

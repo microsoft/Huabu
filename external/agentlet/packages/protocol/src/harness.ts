@@ -26,7 +26,7 @@ export interface HarnessSessionPreferences {
   thoughtLevel?: string;
 }
 
-const SESSION_PREFERENCE_TOKEN = /^[A-Za-z0-9@%_./:=+-]+$/;
+const SESSION_PREFERENCE_TOKEN = /^[A-Za-z0-9@_./:=+-]+$/;
 
 function parseSessionPreferenceToken(value: unknown, label: string): string {
   if (
