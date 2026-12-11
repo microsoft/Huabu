@@ -540,6 +540,29 @@ test('ADO owns the daily nightly schedule and publishes only after draft asset u
   assert.match(pipeline.variables.IsNightly, /Build\.Reason.*Schedule/);
   assert.match(pipeline.variables.IsNightly, /parameters\.nightly/);
   assert.match(pipeline.variables.ReleaseDate, /pipeline\.startTime/);
+  const dateFormat = pipeline.variables.ReleaseDate.match(
+    /^\$\[format\('([^']+)', pipeline\.startTime\)\]$/,
+  )?.[1];
+  assert.ok(dateFormat);
+  const dateParts = {
+    yyyy: '2026',
+    MM: '12',
+    dd: '10',
+    HH: '19',
+    mm: '00',
+    ss: '00',
+    K: 'Z',
+  };
+  assert.equal(
+    dateFormat.replace(/\{0:([^}]+)\}/g, (_, specifier) => {
+      assert.ok(
+        Object.hasOwn(dateParts, specifier),
+        `Unsupported Azure DateTime format specifier: ${specifier}`,
+      );
+      return dateParts[specifier];
+    }),
+    '2026-12-10T19:00:00Z',
+  );
   const prepareSteps = pipeline.stages.flatMap(({ jobs }) =>
     jobs.flatMap(({ steps }) =>
       steps.filter(
