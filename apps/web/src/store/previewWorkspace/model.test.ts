@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activateTab,
   activeTabOfGroup,
-  closeMovedNodeTabs,
+  closeNodeTabs,
   closeTab,
   closeTabs,
   closeEmptyGroup,
@@ -909,7 +909,7 @@ describe('device file targets', () => {
   });
 });
 
-describe('closeMovedNodeTabs', () => {
+describe('closeNodeTabs', () => {
   it('closes moved source node and conversation tabs across split groups while preserving unrelated targets', () => {
     let ws = open(
       emptyWorkspace(),
@@ -957,7 +957,7 @@ describe('closeMovedNodeTabs', () => {
     ).workspace;
     ws = activateTab(ws, 't-moved-note');
 
-    const closed = closeMovedNodeTabs(
+    const closed = closeNodeTabs(
       ws,
       CANVAS,
       new Set(['moved-note', 'moved-question']),
@@ -977,8 +977,8 @@ describe('closeMovedNodeTabs', () => {
 
   it('returns the original workspace reference when nothing matches', () => {
     const ws = open(emptyWorkspace(), node('kept'), 't1').workspace;
-    expect(closeMovedNodeTabs(ws, CANVAS, new Set(['missing']))).toBe(ws);
-    expect(closeMovedNodeTabs(ws, '', new Set(['kept']))).toBe(ws);
-    expect(closeMovedNodeTabs(ws, CANVAS, new Set())).toBe(ws);
+    expect(closeNodeTabs(ws, CANVAS, new Set(['missing']))).toBe(ws);
+    expect(closeNodeTabs(ws, '', new Set(['kept']))).toBe(ws);
+    expect(closeNodeTabs(ws, CANVAS, new Set())).toBe(ws);
   });
 });

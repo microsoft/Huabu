@@ -34,6 +34,8 @@ import {
   createFakeSpaceServer,
   seedStoredNodes,
 } from './canvasStore/sync/testing/fakeExecuteServer';
+import { createEmptyWorkspace } from './previewWorkspace/model';
+import { usePreviewWorkspaceStore } from './previewWorkspace/store';
 
 import type * as CanvasApi from '../api';
 import type {
@@ -364,6 +366,55 @@ describe('Question creation settlement', () => {
     expect(useCanvasStore.getState().nodes[0].data.coverUrl).toBe('old-cover');
     await useCanvasStore.getState().redo();
     expect(useCanvasStore.getState().nodes[0].data.coverUrl).toBeUndefined();
+  });
+});
+
+describe('Preview tabs of an Agent node that history takes away', () => {
+  const preview = () => usePreviewWorkspaceStore.getState();
+  const openTab = (nodeId: string) =>
+    preview().openPreviewTarget({
+      kind: 'node',
+      canvasId: 'canvas-restore',
+      nodeId,
+    });
+
+  beforeEach(() => {
+    usePreviewWorkspaceStore.setState({
+      canvasId: 'canvas-restore',
+      workspace: createEmptyWorkspace(),
+    });
+    const server = createFakeSpaceServer();
+    postCanvasExecute.mockImplementation(async (canvasId, request) =>
+      server.execute(canvasId, request),
+    );
+    associateNode.mockResolvedValue({ node: question });
+  });
+
+  it('closes the tab when the creation is undone', async () => {
+    const node = createQuestion('node-undone-creation');
+    openTab(node.id);
+
+    await useCanvasStore.getState().undo();
+
+    expect(useCanvasStore.getState().nodes).toEqual([]);
+    expect(preview().workspace.tabs).toEqual({});
+  });
+
+  it('closes a reopened tab when the deletion is redone', async () => {
+    const node = createQuestion('node-redone-deletion');
+    useCanvasStore
+      .getState()
+      .dispatchUiIntent({ type: 'DELETE_NODES', nodeIds: [node.id] });
+    await useCanvasStore.getState().undo();
+    expect(useCanvasStore.getState().nodes.map(({ id }) => id)).toEqual([
+      node.id,
+    ]);
+    openTab(node.id);
+
+    await useCanvasStore.getState().redo();
+
+    expect(useCanvasStore.getState().nodes).toEqual([]);
+    expect(preview().workspace.tabs).toEqual({});
   });
 });
 

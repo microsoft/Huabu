@@ -14,7 +14,9 @@ import {
 import { createEmptyWorkspace } from './previewWorkspace/model';
 import { readWorkspaceCollapsed } from './previewWorkspace/persistence';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
+import { useRemoteConversationOwnerStore } from './remoteConversationOwner';
 
+import type * as CanvasApiModule from '../api';
 import type * as NodeContentQueueModule from './canvasStore/save/nodeContentQueue';
 
 // Leaving an editor is said on the node's content save; what is asserted
@@ -32,6 +34,12 @@ vi.mock('./canvasStore/save/nodeContentQueue', async (importOriginal) => {
     }),
   };
 });
+
+// A deletion is sent to the server; no answer is needed for what is asserted.
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof CanvasApiModule>()),
+  postCanvasExecute: vi.fn(() => new Promise(() => {})),
+}));
 
 const preview = () => usePreviewWorkspaceStore.getState();
 const node = (id: string, type = 'note') => ({
@@ -73,6 +81,40 @@ it('records the panel choice with the Space layout as soon as it is made', () =>
   expect(readWorkspaceCollapsed('parent')).toBe(true);
   usePanelStore.getState().requestOpenRightPanel();
   expect(readWorkspaceCollapsed('parent')).toBe(false);
+});
+
+it("closes an Agent node's tab when this page deletes the node", () => {
+  useCanvasStore.getState()._setStateRaw({
+    nodes: [
+      ...useCanvasStore.getState().nodes,
+      { ...node('node-agent', 'question'), data: { threadId: 'thread' } },
+    ],
+  });
+  // The conversation is known, so a deletion from elsewhere would keep it.
+  useRemoteConversationOwnerStore.setState({
+    entries: {
+      known: {
+        lastKnownOwner: {
+          canvasId: 'parent',
+          nodeId: 'node-agent',
+          threadId: 'thread',
+          spaceTitle: 'Parent',
+          source: {
+            hasAuthoredContent: true,
+            agentBinding: { kind: 'internal' },
+          },
+        },
+      },
+    },
+  });
+  openPreviewNode('node-agent', { transient: false });
+  const noteTab = openPreviewNode('note', { transient: false });
+
+  useCanvasStore
+    .getState()
+    .dispatchUiIntent({ type: 'DELETE_NODES', nodeIds: ['node-agent'] });
+
+  expect(Object.keys(preview().workspace.tabs)).toEqual([noteTab]);
 });
 
 describe('preview editor departure', () => {
@@ -208,7 +250,7 @@ describe('preview editor departure', () => {
       if (mode === 'validate') {
         preview().validate(new Set(['other', 'pdf']));
       } else {
-        preview().closeMovedSourceNodes('parent', ['note']);
+        preview().closeRemovedNodeTabs('parent', ['note']);
       }
 
       expect(scheduledIds()).toEqual(['note']);

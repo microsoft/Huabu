@@ -100,6 +100,8 @@ import type { Edge, Node } from '@xyflow/react';
 
 const NODE_CONTENT_DEBOUNCE_MS = 500;
 const CONTENT_FETCH_CONCURRENCY = 4;
+const MAX_POOLED_SYNC_SUBSCRIPTIONS = 2;
+const POOLED_REFRESH_INTERVAL_MS = 15_000;
 const EMPTY_NODES: readonly Node[] = [];
 const EMPTY_EDGES: readonly Edge[] = [];
 
@@ -124,6 +126,8 @@ interface SpaceDocumentStoreState {
 
 interface PooledSpaceRuntime {
   canvasId: string;
+  workspaceId: string | null;
+  consumers: number;
   queue: NodeContentQueue;
   inFlight: InFlightSet;
   deletedElsewhere: Map<string, string>;
@@ -147,6 +151,15 @@ interface PooledOperation {
 }
 
 const runtimes = new Map<string, PooledSpaceRuntime>();
+let pooledRefreshTimer: ReturnType<typeof setInterval> | null = null;
+let pooledRefreshRun: object | null = null;
+
+function isCurrentRuntime(runtime: PooledSpaceRuntime): boolean {
+  return (
+    runtimes.get(runtime.canvasId) === runtime &&
+    useWorkspaceStore.getState().workspaceId === runtime.workspaceId
+  );
+}
 
 function getPrimaryCanvasState():
   | ReturnType<typeof useCanvasStore.getState>
@@ -197,12 +210,22 @@ export function canWriteSpaceAccess(
 export const useSpaceDocumentStore = create<SpaceDocumentStoreState>((set) => ({
   documents: {},
   resetAll: () => {
-    for (const runtime of runtimes.values()) {
+    const previous = [...runtimes.values()];
+    runtimes.clear();
+    if (pooledRefreshTimer !== null) clearInterval(pooledRefreshTimer);
+    pooledRefreshTimer = null;
+    pooledRefreshRun = null;
+    for (const runtime of previous) {
       runtime.unsubscribeSync?.();
       runtime.unsubscribeSync = null;
+      runtime.queue.suspendCanvas(runtime.canvasId);
+      for (const node of useSpaceDocumentStore.getState().documents[
+        runtime.canvasId
+      ]?.nodes ?? []) {
+        runtime.queue.forgetNode(node.id);
+      }
       forgetPooledDeletedElsewhere(runtime);
     }
-    runtimes.clear();
     set({ documents: {} });
   },
 }));
@@ -433,14 +456,18 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
   const queue = createNodeContentQueue({
     delayMs: NODE_CONTENT_DEBOUNCE_MS,
     pageId: CANVAS_PAGE_ID,
-    waitForCreation: (_id, nodeId) => awaitSpaceNodeCreation(canvasId, nodeId),
+    waitForCreation: (_id, nodeId) => {
+      if (!isCurrentRuntime(runtime))
+        return Promise.reject(new Error('Space Workspace changed'));
+      return awaitSpaceNodeCreation(canvasId, nodeId);
+    },
     retryCreation: () => {
-      const current = runtimes.get(canvasId);
-      if (current?.executeError) startPooledOperations(canvasId, current);
+      if (isCurrentRuntime(runtime) && runtime.executeError)
+        startPooledOperations(canvasId, runtime);
     },
     onHoldsEnded: (targetCanvasId, nodeId, saved) => {
       const current = runtimes.get(targetCanvasId);
-      if (!current) return;
+      if (current !== runtime || !isCurrentRuntime(runtime)) return;
       const localHeld = holdsPooledLocally(current);
       const freed = current.inFlight
         .takeWithheld(
@@ -457,16 +484,19 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
     },
     getState: () => {
       const doc =
-        useSpaceDocumentStore.getState().documents[canvasId] ??
-        defaultPooledDocument(canvasId);
+        (isCurrentRuntime(runtime)
+          ? useSpaceDocumentStore.getState().documents[canvasId]
+          : undefined) ?? defaultPooledDocument(canvasId);
       return {
-        canvasId,
+        canvasId: isCurrentRuntime(runtime) ? canvasId : '',
         isLoading: doc.isLoading,
         nodes: doc.nodes,
         _setStateRaw: ({ nodes }) => {
+          if (!isCurrentRuntime(runtime)) return;
           updatePooledNodes(canvasId, nodes, { raw: true });
         },
         patchNodeSilent: (nodeId, patch) => {
+          if (!isCurrentRuntime(runtime)) return;
           const current =
             useSpaceDocumentStore.getState().documents[canvasId] ??
             defaultPooledDocument(canvasId);
@@ -486,6 +516,8 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
 
   const runtime: PooledSpaceRuntime = {
     canvasId,
+    workspaceId: useWorkspaceStore.getState().workspaceId,
+    consumers: 0,
     queue,
     inFlight: new InFlightSet(),
     deletedElsewhere: new Map<string, string>(),
@@ -504,11 +536,93 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
   return runtime;
 }
 
+export function retainSpaceDocument(canvasId: string): () => void {
+  const runtime = getOrCreateRuntime(canvasId);
+  runtime.consumers += 1;
+  refreshPooledSubscriptions();
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    runtime.consumers -= 1;
+    if (isCurrentRuntime(runtime)) refreshPooledSubscriptions();
+  };
+}
+
+function refreshPooledSubscriptions(): void {
+  const primaryId = getPrimaryCanvasState()?.canvasId;
+  const wanted = [...runtimes.values()].filter((runtime) => {
+    const doc = useSpaceDocumentStore.getState().documents[runtime.canvasId];
+    return (
+      isCurrentRuntime(runtime) &&
+      runtime.consumers > 0 &&
+      runtime.canvasId !== primaryId &&
+      doc &&
+      !doc.isLoading &&
+      !doc.notFound
+    );
+  });
+  const live = new Set(wanted.slice(0, MAX_POOLED_SYNC_SUBSCRIPTIONS));
+  for (const runtime of runtimes.values()) {
+    if (!live.has(runtime)) {
+      runtime.unsubscribeSync?.();
+      runtime.unsubscribeSync = null;
+    }
+  }
+  for (const runtime of live) connectPooledSync(runtime.canvasId);
+  if (wanted.length > live.size) {
+    pooledRefreshTimer ??= setInterval(() => {
+      void refreshOverflowSpaces();
+    }, POOLED_REFRESH_INTERVAL_MS);
+  } else if (pooledRefreshTimer !== null) {
+    clearInterval(pooledRefreshTimer);
+    pooledRefreshTimer = null;
+  }
+}
+
+async function refreshOverflowSpaces(): Promise<void> {
+  if (pooledRefreshRun) return;
+  const run = {};
+  pooledRefreshRun = run;
+  try {
+    const waiting = [...runtimes.values()].filter(
+      (runtime) =>
+        isCurrentRuntime(runtime) &&
+        runtime.consumers > 0 &&
+        !runtime.unsubscribeSync &&
+        runtime.canvasId !== getPrimaryCanvasState()?.canvasId,
+    );
+    for (
+      let start = 0;
+      start < waiting.length;
+      start += CONTENT_FETCH_CONCURRENCY
+    ) {
+      await Promise.all(
+        waiting
+          .slice(start, start + CONTENT_FETCH_CONCURRENCY)
+          .map(async (runtime) => {
+            if (!isCurrentRuntime(runtime) || runtime.consumers === 0) return;
+            await catchUpPooledContent(runtime.canvasId);
+            if (isCurrentRuntime(runtime) && runtime.consumers > 0) {
+              await ensureSpaceLoaded(runtime.canvasId, {
+                force: true,
+                ifChanged: true,
+              });
+            }
+          }),
+      );
+    }
+  } finally {
+    if (pooledRefreshRun === run) pooledRefreshRun = null;
+  }
+}
+
 async function catchUpPooledContent(canvasId: string): Promise<void> {
   const runtime = runtimes.get(canvasId);
   const doc = useSpaceDocumentStore.getState().documents[canvasId];
   if (
     !runtime ||
+    !isCurrentRuntime(runtime) ||
     !doc ||
     doc.isLoading ||
     !doc.contentPosition ||
@@ -519,6 +633,7 @@ async function catchUpPooledContent(canvasId: string): Promise<void> {
   const since = doc.contentPosition;
   try {
     const answer = await getCanvasContentChanges(canvasId, since);
+    if (!isCurrentRuntime(runtime)) return;
     const current = useSpaceDocumentStore.getState().documents[canvasId];
     if (!current || current.isLoading || current.contentPosition !== since) {
       return;
@@ -535,6 +650,7 @@ async function catchUpPooledContent(canvasId: string): Promise<void> {
       start += CONTENT_FETCH_CONCURRENCY
     ) {
       const slice = nodeIds.slice(start, start + CONTENT_FETCH_CONCURRENCY);
+      if (!isCurrentRuntime(runtime)) return;
       await Promise.all(
         slice.map((nodeId) =>
           runtime.queue.adoptRemoteContent(canvasId, nodeId),
@@ -542,7 +658,12 @@ async function catchUpPooledContent(canvasId: string): Promise<void> {
       );
     }
     const after = useSpaceDocumentStore.getState().documents[canvasId];
-    if (after && !after.isLoading && after.contentPosition === since) {
+    if (
+      isCurrentRuntime(runtime) &&
+      after &&
+      !after.isLoading &&
+      after.contentPosition === since
+    ) {
       setPooledDocument(canvasId, {
         ...after,
         contentPosition: answer.position,
@@ -563,6 +684,7 @@ function connectPooledSync(canvasId: string): void {
   if (runtime.unsubscribeSync) return;
 
   runtime.unsubscribeSync = subscribeCanvasSync(canvasId, (event) => {
+    if (!isCurrentRuntime(runtime)) return;
     if (getPrimaryCanvasState()?.canvasId === canvasId) return;
     const doc = useSpaceDocumentStore.getState().documents[canvasId];
     if (!doc) return;
@@ -790,7 +912,7 @@ function applyPooledDeltas(
 
 export async function ensureSpaceLoaded(
   canvasId: string,
-  options?: { force?: boolean; throwOnError?: boolean },
+  options?: { force?: boolean; throwOnError?: boolean; ifChanged?: boolean },
 ): Promise<void> {
   if (!canvasId || getPrimaryCanvasState()?.canvasId === canvasId) return;
 
@@ -803,7 +925,7 @@ export async function ensureSpaceLoaded(
     !existing.loadError &&
     !options?.force
   ) {
-    connectPooledSync(canvasId);
+    refreshPooledSubscriptions();
     return;
   }
   if (runtime.loadPromise && !options?.force) {
@@ -850,7 +972,8 @@ export async function ensureSpaceLoaded(
         !currentDoc.isLoading &&
         !currentDoc.notFound &&
         !currentDoc.loadError &&
-        response.version < currentDoc.version
+        (response.version < currentDoc.version ||
+          (options?.ifChanged && response.version === currentDoc.version))
       ) {
         return;
       }
@@ -955,7 +1078,7 @@ export async function ensureSpaceLoaded(
         .getState()
         .validate(new Set(loadedNodes.map((n) => n.id)), canvasId);
 
-      connectPooledSync(canvasId);
+      refreshPooledSubscriptions();
     } catch (error) {
       if (!isCurrent()) return;
       console.error(
@@ -1001,10 +1124,13 @@ export function useEnsureSpaceLoaded(
   canvasId: string | null | undefined,
 ): void {
   const isPrimary = useIsPrimarySpace(canvasId);
+  const workspaceId = useWorkspaceStore((s) => s.workspaceId);
   useEffect(() => {
     if (!canvasId || isPrimary) return;
+    const release = retainSpaceDocument(canvasId);
     void ensureSpaceLoaded(canvasId);
-  }, [canvasId, isPrimary]);
+    return release;
+  }, [canvasId, isPrimary, workspaceId]);
 }
 
 export function useSpaceNode(
@@ -1988,6 +2114,7 @@ if (
       runtime.unsubscribeSync = null;
       void runtime.queue.flushAll();
     }
+    refreshPooledSubscriptions();
   });
 }
 

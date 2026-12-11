@@ -1069,6 +1069,12 @@
   },
   "topics": {
     "title": "Topics",
+    "activeAgents": "Active",
+    "needsAttention": "Needs attention",
+    "runningAgents": "Running",
+    "recentAgents": "Recent",
+    "noActiveAgents": "No active or recent Agents",
+    "spaces": "Spaces",
     "empty": "No items in this Space yet",
     "emptyWorkspace": "No Spaces in this Workspace yet",
     "otherSpaces": "Other Spaces",

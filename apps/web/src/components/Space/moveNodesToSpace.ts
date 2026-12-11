@@ -353,7 +353,7 @@ export async function moveNodesToSpace(
       }
       usePreviewWorkspaceStore
         .getState()
-        .closeMovedSourceNodes(canvasId, movedSourceNodeIds);
+        .closeRemovedNodeTabs(canvasId, movedSourceNodeIds);
       const sidebar = useSidebarSelectionStore.getState();
       if (sidebar.canvasId === canvasId)
         sidebar.pruneToNodeIds(
