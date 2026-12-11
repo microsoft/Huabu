@@ -329,7 +329,7 @@ export async function moveNodesToSpace(
       }
       usePreviewWorkspaceStore
         .getState()
-        .closeMovedSourceNodes(canvasId, movedSourceNodeIds);
+        .closeRemovedNodeTabs(canvasId, movedSourceNodeIds);
       useWorkspaceStore
         .getState()
         .setSpaceTitle(result.destination.canvasId, result.destination.title);
