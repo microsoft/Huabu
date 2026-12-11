@@ -4,6 +4,7 @@ import type {
   AcpHarnessLaunch,
   HarnessCapabilities,
   HarnessLaunchPlan,
+  HarnessSessionPreferences,
 } from './harness.js';
 
 // ─── Agentlet Profile ────────────────────────────────────────────────────────
@@ -30,6 +31,7 @@ export interface AgentletProfile {
     maxAgents?: number;
     harnessDiscovery?: { version: 1 | 2 };
     harnessLaunch?: { version: 1 | 2 };
+    sessionPreferences?: boolean;
   };
 }
 
@@ -96,6 +98,8 @@ export interface SessionSpec {
   launch?: AcpHarnessLaunch;
   /** Legacy persisted evidence. Version 2 daemons validate then ignore it. */
   launchPlan?: HarnessLaunchPlan;
+  /** Ephemeral per-session model / thought-level preferences for spawn. */
+  sessionPreferences?: HarnessSessionPreferences;
   /** Working directory for the agent subprocess */
   cwd?: string;
   /** Extra environment variables for the agent */
@@ -229,6 +233,8 @@ export interface SpawnParams {
 export interface SpawnResult {
   sessionId: string;
   pid: number;
+  /** Subset of `sessionPreferences` applied directly via harness CLI flags. */
+  appliedSessionPreferences?: HarnessSessionPreferences;
   launchPlan?: HarnessLaunchPlan;
 }
 

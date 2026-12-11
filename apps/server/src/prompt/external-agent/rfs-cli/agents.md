@@ -6,11 +6,12 @@ Load this guide when work should be handled by a visible Agent conversation inst
 
 ```bash
 huabu-rfs agent profiles
+huabu-rfs agent profiles --discover
 ```
 
 The entry marked `default: true` is the first selectable external Profile used when Agent creation omits `profileId`. If no entry is marked, explicitly choose an available Profile; do not assume Built-In Pi is an implicit fallback.
 
-Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. Choose by these, not by `alias`; when several fit or none does, ask the user.
+Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. When cached or discovered, entries also include `models` (`[{ id, label, description? }]`), `defaultModel`, `thoughtLevels` (`[{ id, label, description? }]`), and `defaultThoughtLevel`; pass `--discover` when you need to probe uncached external Profiles for model or thought-level choices. Choose by these, not by `alias`; when several fit or none does, ask the user.
 
 The `huabu` Profile uses Huabu's configured model provider. Other Profiles use their own configured runtimes and do not depend on that provider.
 
@@ -20,11 +21,12 @@ To use the configured default Profile, send the first prompt directly. This crea
 
 ```bash
 huabu-rfs agent create --text-file ./prompt.txt
+huabu-rfs agent create --model optional-model-id --thought-level optional-level --text-file ./prompt.txt
 ```
 
-The response is standard SSE streamed unchanged to stdout. It begins with `: threadId <id>` and a `created` event whose JSON data contains the new `nodeId`, `threadId`, effective `profileId`, and parent-connection result. In the default final mode, subsequent `data:` frames contain the final answer. Ignore heartbeat comments, and treat `event: error` as Agent failure. Save the `threadId`.
+The response is standard SSE streamed unchanged to stdout. It begins with `: threadId <id>` and a `created` event whose JSON data contains the new `nodeId`, `threadId`, effective `profileId`, optional `model` / `thoughtLevel` overrides, and parent-connection result. In the default final mode, subsequent `data:` frames contain the final answer. Ignore heartbeat comments, and treat `event: error` as Agent failure. Save the `threadId`.
 
-Use JSON to choose a Profile, position, working directory, stable initial instructions, or optional parent conversation:
+Use JSON to choose a Profile, position, working directory, model or thought-level override, stable initial instructions, or optional parent conversation:
 
 ```bash
 huabu-rfs agent create --json '{
@@ -32,6 +34,8 @@ huabu-rfs agent create --json '{
     "prompt": "Complete this bounded piece of work.",
     "position": { "x": 1200, "y": 480 },
     "workingDirPath": "/optional/absolute/path",
+    "model": "optional-model-id",
+    "thoughtLevel": "optional-thought-level",
     "additionalInitialPreamble": "Optional stable role instructions."
   }'
 ```

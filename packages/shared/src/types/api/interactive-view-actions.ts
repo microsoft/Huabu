@@ -89,7 +89,11 @@ export type SpaceReadNodeActionInput = z.infer<
   typeof spaceReadNodeActionInputSchema
 >;
 
-export const agentListProfilesActionInputSchema = z.object({}).strict();
+export const agentListProfilesActionInputSchema = z
+  .object({
+    discover: z.boolean().optional(),
+  })
+  .strict();
 export type AgentListProfilesActionInput = z.infer<
   typeof agentListProfilesActionInputSchema
 >;
@@ -130,6 +134,8 @@ export const agentCreateActionInputSchema = z
       .optional(),
     workingDirPath: z.string().optional(),
     additionalInitialPreamble: z.string().optional(),
+    model: z.string().optional(),
+    thoughtLevel: z.string().optional(),
   })
   .strict();
 export type AgentCreateActionInput = z.infer<

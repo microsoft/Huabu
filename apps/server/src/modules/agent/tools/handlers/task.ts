@@ -39,6 +39,10 @@ export async function handleStartTaskRun(
     ...(args.additionalInitialPreamble !== undefined
       ? { additionalInitialPreamble: args.additionalInitialPreamble }
       : {}),
+    ...(args.model !== undefined ? { model: args.model } : {}),
+    ...(args.thoughtLevel !== undefined
+      ? { thoughtLevel: args.thoughtLevel }
+      : {}),
   });
   return JSON.stringify({ run });
 }

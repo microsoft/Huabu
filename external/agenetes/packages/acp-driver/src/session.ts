@@ -45,6 +45,7 @@ import type { AcpBindingRecipe } from './binding-recipe.js';
 import type { AcpInitializeResult } from './client.js';
 import type { AcpDurableState } from './handle.js';
 import type { AcpSessionEntry } from './session-registry.js';
+import type { HarnessSessionPreferences } from '@agenetes/agentlet-host';
 import type {
   AgentMetadata,
   AgentStateSnapshot,
@@ -654,6 +655,131 @@ const normalizeSelectionKey = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
+const SPAWN_PREFERENCE_TOKEN = /^[A-Za-z0-9@%_./:=+-]+$/;
+
+function sanitizeSpawnPreferenceToken(value: unknown): string | undefined {
+  if (
+    typeof value !== 'string' ||
+    value.length < 1 ||
+    value.length > 256 ||
+    !SPAWN_PREFERENCE_TOKEN.test(value)
+  ) {
+    return undefined;
+  }
+  return value;
+}
+
+function findConfigOptionByCategory(
+  configOptions: readonly unknown[] | undefined,
+  category: string,
+): { id: string; currentValue?: unknown } | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+  for (const raw of configOptions) {
+    const option = raw as {
+      id?: unknown;
+      category?: unknown;
+      currentValue?: unknown;
+    } | null;
+    if (!option) continue;
+    if (normalizeSelectionKey(option.category) === category) {
+      const id = String(option.id ?? '');
+      if (id) return { id, currentValue: option.currentValue };
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Derive ephemeral CLI spawn preferences (`--model`, `--reasoning-effort`)
+ * for either a fresh session or a native session resume.
+ *
+ * On fresh start (`!priorState?.metadata`), uses `opts.initialPreferences`
+ * (falling back to `opts.initialSelections`). On resume, prefers persisted
+ * user `selections` and falls back to the thread's previously observed
+ * `currentModelId` / `configOptions[].currentValue` so even an unoverridden
+ * thread stays pinned to its own session model if another tool mutated the
+ * harness's global config file while idle.
+ */
+export function resolveSpawnSessionPreferences(
+  opts: Pick<
+    EnsureAcpSessionOptions,
+    'initialPreferences' | 'initialSelections'
+  >,
+  priorState?: EnsureAcpSessionOptions['priorState'],
+): HarnessSessionPreferences | undefined {
+  const meta = priorState?.metadata;
+  let rawModel: unknown;
+  let rawThoughtLevel: unknown;
+  if (meta) {
+    const selections =
+      meta.selections && typeof meta.selections === 'object'
+        ? (meta.selections as Record<string, unknown>)
+        : {};
+    const modelOpt = findConfigOptionByCategory(meta.configOptions, 'model');
+    const thoughtOpt = findConfigOptionByCategory(
+      meta.configOptions,
+      'thought_level',
+    );
+    rawModel =
+      (modelOpt ? selections[modelOpt.id] : undefined) ??
+      selections[MODEL_SELECTION_ID] ??
+      selections['model'] ??
+      modelOpt?.currentValue ??
+      meta.currentModelId;
+    rawThoughtLevel =
+      (thoughtOpt ? selections[thoughtOpt.id] : undefined) ??
+      selections['reasoning_effort'] ??
+      selections['thought_level'] ??
+      thoughtOpt?.currentValue;
+  } else {
+    rawModel =
+      opts.initialPreferences?.model ??
+      opts.initialSelections?.[MODEL_SELECTION_ID] ??
+      opts.initialSelections?.['model'];
+    rawThoughtLevel =
+      opts.initialPreferences?.thoughtLevel ??
+      opts.initialSelections?.['reasoning_effort'] ??
+      opts.initialSelections?.['thought_level'];
+  }
+  const model = sanitizeSpawnPreferenceToken(rawModel);
+  const thoughtLevel = sanitizeSpawnPreferenceToken(rawThoughtLevel);
+  if (!model && !thoughtLevel) return undefined;
+  return {
+    ...(model ? { model } : {}),
+    ...(thoughtLevel ? { thoughtLevel } : {}),
+  };
+}
+
+function selectionSatisfiedBySpawnPreferences(
+  entry: AcpSessionEntry,
+  optionId: string,
+  value: string | boolean,
+  appliedSessionPreferences: HarnessSessionPreferences | undefined,
+): boolean {
+  if (!appliedSessionPreferences || typeof value !== 'string') return false;
+  const option = entry.configOptions.find(
+    (raw) => String((raw as { id?: unknown }).id ?? '') === optionId,
+  ) as { category?: unknown } | undefined;
+  const category = option ? normalizeSelectionKey(option.category) : '';
+  if (
+    (optionId === MODEL_SELECTION_ID ||
+      category === 'model' ||
+      (!option && optionId === 'model')) &&
+    appliedSessionPreferences.model === value
+  ) {
+    return true;
+  }
+  if (
+    (category === 'thought_level' ||
+      (!option &&
+        (optionId === 'reasoning_effort' || optionId === 'thought_level'))) &&
+    appliedSessionPreferences.thoughtLevel === value
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Replay this thread's selections onto a freshly opened session.
  *
@@ -688,7 +814,13 @@ const normalizeSelectionKey = (value: unknown): string =>
 async function reconcileSessionSelections(
   entry: AcpSessionEntry,
   logger: AcpSessionLogger,
-  { agentViewIsLive }: { agentViewIsLive: boolean },
+  {
+    agentViewIsLive,
+    appliedSessionPreferences,
+  }: {
+    agentViewIsLive: boolean;
+    appliedSessionPreferences?: HarnessSessionPreferences;
+  },
 ): Promise<void> {
   let dropped = false;
   let applied = 0;
@@ -713,6 +845,16 @@ async function reconcileSessionSelections(
     // here would silently revert the choice the user just made.
     const value = entry.selections[optionId];
     if (value === undefined) continue;
+    if (
+      selectionSatisfiedBySpawnPreferences(
+        entry,
+        optionId,
+        value,
+        appliedSessionPreferences,
+      )
+    ) {
+      continue;
+    }
     if (agentViewIsLive && agentReportedValue(entry, optionId) === value) {
       continue;
     }
@@ -1058,6 +1200,7 @@ async function ensureAcpSessionInner(
     );
   }
   const priorSessionId = priorState?.driverState.sessionId;
+  const spawnPreferences = resolveSpawnSessionPreferences(opts, priorState);
 
   // Resolve the thread to a live agentlet agent. Each thread owns its
   // own CLI process — the orchestrator either returns the cached spawn
@@ -1066,16 +1209,18 @@ async function ensureAcpSessionInner(
   // the daemon can resume a suspended session instead of creating new.
   // Failures here surface as a 503 from the caller with a user-actionable
   // hint pointing at Settings → External Agents.
-  const { sessionId: agentSessionId } = await ensureAgentForThread(
-    agentletId,
-    threadId,
-    recipe,
-    priorSessionId,
-    opts.env,
-    opts.idleTimeoutSecs,
-    opts.workloadType ?? 'Deployment',
-    namespace,
-  );
+  const { sessionId: agentSessionId, appliedSessionPreferences } =
+    await ensureAgentForThread(
+      agentletId,
+      threadId,
+      recipe,
+      priorSessionId,
+      opts.env,
+      opts.idleTimeoutSecs,
+      opts.workloadType ?? 'Deployment',
+      namespace,
+      ...(spawnPreferences ? [spawnPreferences] : []),
+    );
   const conn = gateway.getSession(agentletId, agentSessionId);
   if (!conn || conn.status !== 'connected') {
     // Agentlet acknowledged the spawn but the agent's own WS session
@@ -1279,6 +1424,7 @@ async function ensureAcpSessionInner(
   // guards against an unexpected throw so awaiting is always safe.
   created.selectionsReplay = reconcileSessionSelections(created, logger, {
     agentViewIsLive,
+    appliedSessionPreferences,
   }).catch((err: unknown) => {
     logger.warn(
       {

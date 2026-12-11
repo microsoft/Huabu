@@ -25,6 +25,7 @@ import type { AgentProfile } from '@agenetes/agent-profile';
 import type {
   AcpProfileCapabilitiesResponse,
   AcpSessionMetaSnapshot,
+  AgentLaunchOverrides,
 } from '@huabu/shared';
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -50,19 +51,31 @@ export class ProfileCapabilitiesError extends Error {
 export function profileSessionMetaSnapshot(
   profile: AgentProfile,
   cache: AcpProfileSchemaCacheEntry | null,
+  launchOverrides?: Pick<AgentLaunchOverrides, 'model' | 'thoughtLevel'>,
 ): AcpSessionMetaSnapshot {
   const availableModels = cache?.availableModels ?? [];
   const configOptions = cache?.configOptions ?? [];
+  const remembered = profileSessionPreferences(profile);
+  const effectivePreferences =
+    remembered || launchOverrides?.model || launchOverrides?.thoughtLevel
+      ? {
+          ...remembered,
+          ...(launchOverrides?.model ? { model: launchOverrides.model } : {}),
+          ...(launchOverrides?.thoughtLevel
+            ? { thoughtLevel: launchOverrides.thoughtLevel }
+            : {}),
+        }
+      : undefined;
   return {
     availableModes: cache?.availableModes ?? [],
     currentModeId: cache?.currentModeId ?? null,
     availableModels,
     currentModelId: cache?.currentModelId ?? null,
     configOptions,
-    selections: resolveInitialPreferenceSelections(
-      profileSessionPreferences(profile),
-      { configOptions, availableModels },
-    ),
+    selections: resolveInitialPreferenceSelections(effectivePreferences, {
+      configOptions,
+      availableModels,
+    }),
     sessionInfo: null,
     usage: null,
     updatedAt: cache?.metaUpdatedAt ?? 0,

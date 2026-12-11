@@ -11,16 +11,30 @@ const host = vi.hoisted(() => ({
     visible?: boolean;
     workingDirPath?: string;
     customData?: Record<string, unknown>;
-    launch?: { kind: 'acp-command'; command: string };
+    launch?:
+      | { kind: 'acp-command'; command: string }
+      | { kind: 'acp-harness'; harnessId: string };
   }>,
   connectedIds: [] as string[],
   machines: {} as Record<string, { hostname?: string; platform?: string }>,
   savedNames: {} as Record<string, string>,
+  observations: {} as Record<string, Record<string, unknown>>,
+  discover: vi.fn(),
 }));
 
 vi.mock('./acp/device-names.js', () => ({
   getDeviceNames: async () => host.savedNames,
 }));
+
+vi.mock('./acp/profile-capabilities.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof profileCapabilitiesModule>();
+  return {
+    ...actual,
+    readProfileObservation: (profile: { id: string }) =>
+      host.observations[profile.id] ?? null,
+    discoverProfileCapabilities: (...args: unknown[]) => host.discover(...args),
+  };
+});
 
 vi.mock('@agenetes/agentlet-host', () => ({
   getAgentletGateway: () => ({
@@ -49,11 +63,15 @@ import {
   requireAvailableAgentProfile,
 } from './selectable-agent-profile.js';
 
+import type * as profileCapabilitiesModule from './acp/profile-capabilities.js';
+
 afterEach(() => {
   host.profiles = [];
   host.connectedIds = [];
   host.machines = {};
   host.savedNames = {};
+  host.observations = {};
+  host.discover.mockReset();
 });
 
 describe('listAvailableAgentProfiles', () => {
@@ -178,5 +196,118 @@ describe('listAvailableAgentProfiles', () => {
     await expect(
       requireAvailableAgentProfile('huabu', null),
     ).resolves.toBeUndefined();
+  });
+
+  it('projects warm model and thoughtLevel catalogues and probes on discover', async () => {
+    host.profiles = [
+      {
+        id: 'copilot-dev',
+        alias: 'Copilot CLI',
+        agentletId: 'device-a',
+        launch: { kind: 'acp-harness', harnessId: 'copilot' },
+        customData: {
+          sessionPreferences: { model: 'gpt-5.4', thoughtLevel: 'high' },
+        },
+      },
+      {
+        id: 'cold-claude',
+        alias: 'Claude CLI',
+        agentletId: 'device-a',
+        launch: { kind: 'acp-harness', harnessId: 'claude' },
+      },
+    ];
+    host.connectedIds = ['device-a'];
+    host.observations = {
+      'copilot-dev': {
+        metaUpdatedAt: 10,
+        configOptions: [
+          {
+            id: 'model',
+            category: 'model',
+            currentValue: 'claude-sonnet-4.6',
+            options: [
+              { value: 'claude-sonnet-4.6', name: 'Claude Sonnet 4.6' },
+              { value: 'gpt-5.4', name: 'GPT-5.4' },
+            ],
+          },
+          {
+            id: 'thought_level',
+            category: 'thought_level',
+            currentValue: 'medium',
+            options: [
+              { value: 'medium', name: 'Medium' },
+              { value: 'high', name: 'High' },
+            ],
+          },
+        ],
+      },
+    };
+    host.discover.mockImplementation(async (profileId: string) => {
+      if (profileId === 'cold-claude') {
+        return {
+          source: 'profile',
+          availableCommands: [],
+          commandsUpdatedAt: 1,
+          sessionMeta: {
+            availableModes: [],
+            currentModeId: null,
+            availableModels: [
+              { modelId: 'claude-opus-4.6', name: 'Claude Opus 4.6' },
+            ],
+            currentModelId: 'claude-opus-4.6',
+            configOptions: [
+              {
+                id: 'thought_level',
+                category: 'thought_level',
+                currentValue: 'high',
+                options: [{ value: 'high', name: 'High' }],
+              },
+            ],
+            selections: {
+              model: 'claude-opus-4.6',
+              thought_level: 'high',
+            },
+            sessionInfo: null,
+            usage: null,
+            updatedAt: 1,
+          },
+        };
+      }
+      throw new Error('probe timed out');
+    });
+
+    const warmOnly = await listAvailableAgentProfiles();
+    expect(host.discover).not.toHaveBeenCalled();
+    expect(warmOnly[1]).toMatchObject({
+      id: 'copilot-dev',
+      models: [
+        { id: 'claude-sonnet-4.6', label: 'Claude Sonnet 4.6' },
+        { id: 'gpt-5.4', label: 'GPT-5.4' },
+      ],
+      defaultModel: 'gpt-5.4',
+      thoughtLevels: [
+        { id: 'medium', label: 'Medium' },
+        { id: 'high', label: 'High' },
+      ],
+      defaultThoughtLevel: 'high',
+    });
+    expect(warmOnly[2]).toEqual({
+      id: 'cold-claude',
+      alias: 'Claude CLI',
+    });
+
+    const discovered = await listAvailableAgentProfiles(undefined, {
+      discover: true,
+    });
+    expect(host.discover).toHaveBeenCalledTimes(2);
+    // Warm profile falls back cleanly when live probe throws; cold profile populates from live probe.
+    expect(discovered[1]?.defaultModel).toBe('gpt-5.4');
+    expect(discovered[2]).toMatchObject({
+      id: 'cold-claude',
+      models: [{ id: 'claude-opus-4.6', label: 'Claude Opus 4.6' }],
+      defaultModel: 'claude-opus-4.6',
+      thoughtLevels: [{ id: 'high', label: 'High' }],
+      defaultThoughtLevel: 'high',
+    });
   });
 });

@@ -11,7 +11,7 @@ curl -fsS -H "$AUTH" -H "X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID" \
 
 The entry marked `default: true` is the first selectable external Profile used when Agent creation omits `profileId`. If no entry is marked, explicitly choose an available Profile; do not assume Built-In Pi is an implicit fallback.
 
-Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. Choose by these, not by `alias`; when several fit or none does, ask the user.
+Entries also report `self: true` (the Profile you run as, so "one like you" means this entry), `device`, `workingDirPath`, and the owner's `description`. When cached or discovered, entries also include `models` (`[{ id, label, description? }]`), `defaultModel`, `thoughtLevels` (`[{ id, label, description? }]`), and `defaultThoughtLevel`; pass `?discover=true` when you need to probe uncached external Profiles for model or thought-level choices. Choose by these, not by `alias`; when several fit or none does, ask the user.
 
 The `huabu` Profile uses Huabu's configured model provider. Other Profiles use their own configured runtimes and do not depend on that provider.
 
@@ -24,9 +24,9 @@ curl -N -H "$AUTH" -H "Content-Type: text/plain" \
   --data-binary @./prompt.txt "$HUABU_RFS_URL/agent"
 ```
 
-The response is SSE. Its `created` event contains the new `nodeId`, `threadId`, effective `profileId`, and parent-connection result. Save the `threadId`.
+The response is SSE. Its `created` event contains the new `nodeId`, `threadId`, effective `profileId`, optional `model` / `thoughtLevel` overrides, and parent-connection result. Save the `threadId`.
 
-Use JSON to choose a Profile, position, working directory, stable initial instructions, or optional parent conversation:
+Use JSON to choose a Profile, position, working directory, model or thought-level override, stable initial instructions, or optional parent conversation:
 
 ```bash
 curl -N -H "$AUTH" -H "Content-Type: application/json" \
@@ -36,6 +36,8 @@ curl -N -H "$AUTH" -H "Content-Type: application/json" \
     "prompt": "Complete this bounded piece of work.",
     "position": { "x": 1200, "y": 480 },
     "workingDirPath": "/optional/absolute/path",
+    "model": "optional-model-id",
+    "thoughtLevel": "optional-thought-level",
     "additionalInitialPreamble": "Optional stable role instructions."
   }' "$HUABU_RFS_URL/agent"
 ```

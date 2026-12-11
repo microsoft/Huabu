@@ -107,6 +107,34 @@ describe('Agent Node ownership', () => {
         { agentLaunchOverrides: null },
       ),
     ).toBe(true);
+    expect(
+      changesAgentNodePreparation(
+        {
+          agentLaunchOverrides: {
+            model: 'claude-sonnet-4.6',
+            thoughtLevel: 'high',
+          },
+        },
+        {
+          agentLaunchOverrides: {
+            model: 'claude-sonnet-4.6',
+            thoughtLevel: 'high',
+          },
+        },
+      ),
+    ).toBe(false);
+    expect(
+      changesAgentNodePreparation(
+        { agentLaunchOverrides: { model: 'claude-sonnet-4.6' } },
+        { agentLaunchOverrides: { model: 'claude-opus-4.6' } },
+      ),
+    ).toBe(true);
+    expect(
+      changesAgentNodePreparation(
+        { agentLaunchOverrides: { thoughtLevel: 'medium' } },
+        { agentLaunchOverrides: { thoughtLevel: 'high' } },
+      ),
+    ).toBe(true);
   });
 
   it.each(['pdf', 'note', 'question'])(

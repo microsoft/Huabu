@@ -54,6 +54,7 @@ import {
 } from './session-registry.js';
 
 import type { AcpBindingRecipe } from './binding-recipe.js';
+import type { HarnessSessionPreferences } from '@agenetes/agentlet-host';
 import type { Namespace, WorkloadType } from '@agenetes/protocol';
 
 export function isSessionResumeUnavailableError(error: unknown): boolean {
@@ -62,6 +63,42 @@ export function isSessionResumeUnavailableError(error: unknown): boolean {
   return (
     (error.data as { code?: unknown }).code === 'session_resume_unavailable'
   );
+}
+
+/**
+ * True when `agentlet` reported a bootstrap failure that may be caused by an
+ * unavailable or incompatible CLI session-preference flag (`--model` or
+ * `--reasoning-effort`), rather than a missing binary, capacity limit, daemon
+ * shutdown, or unrecoverable session resume error.
+ */
+export function isRetryableSessionPreferenceBootstrapError(
+  error: unknown,
+): boolean {
+  if (!(error instanceof AgentletRequestError)) return false;
+  if (isSessionResumeUnavailableError(error)) return false;
+  if (error.data && typeof error.data === 'object') {
+    const code = (error.data as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) return false;
+  }
+  return (
+    error.message.startsWith('Session bootstrap failed:') &&
+    !/\(code 127\)/.test(error.message)
+  );
+}
+
+function buildSessionPreferenceAttempts(
+  sessionPreferences: HarnessSessionPreferences | undefined,
+): Array<HarnessSessionPreferences | undefined> {
+  if (
+    !sessionPreferences ||
+    (!sessionPreferences.model && !sessionPreferences.thoughtLevel)
+  ) {
+    return [undefined];
+  }
+  if (sessionPreferences.model && sessionPreferences.thoughtLevel) {
+    return [sessionPreferences, { model: sessionPreferences.model }, undefined];
+  }
+  return [sessionPreferences, undefined];
 }
 
 /**
@@ -85,6 +122,8 @@ interface CachedAgent {
   agentletId: string;
   threadId: string;
   namespace?: Namespace;
+  /** Subset of spawn-time session preferences applied via harness CLI flags. */
+  appliedSessionPreferences?: HarnessSessionPreferences;
   /** A failed compensation must be retried before this slot can be reused. */
   cleanupRequired?: boolean;
 }
@@ -98,7 +137,12 @@ const spawnOperations = new Map<
     threadId: string;
     namespace?: Namespace;
     token: symbol;
-    promise: Promise<{ agentletId: string; sessionId: string; pid: number }>;
+    promise: Promise<{
+      agentletId: string;
+      sessionId: string;
+      pid: number;
+      appliedSessionPreferences?: HarnessSessionPreferences;
+    }>;
   }
 >();
 
@@ -200,15 +244,20 @@ export async function ensureAgentForThread(
   idleTimeoutSecs = 600,
   workloadType: WorkloadType = 'Deployment',
   namespace?: Namespace,
+  sessionPreferences?: HarnessSessionPreferences,
 ): Promise<{
   agentletId: string;
   sessionId: string;
   pid: number;
+  appliedSessionPreferences?: HarnessSessionPreferences;
 }> {
   acpBindingRecipeSchema.parse(recipe);
   namespace = namespace ? captureAcpNamespace(namespace) : undefined;
   recipe = structuredClone(recipe);
   env = env ? { ...env } : undefined;
+  const clonedPreferences = sessionPreferences
+    ? { ...sessionPreferences }
+    : undefined;
   agentletId = resolveConnectedAgentletId(agentletId) ?? agentletId;
   const key = acpTransportKey(agentletId, threadId, namespace);
   if (acpSessionRegistry.isClosing(agentletId, threadId, namespace))
@@ -232,6 +281,7 @@ export async function ensureAgentForThread(
         idleTimeoutSecs,
         workloadType,
         namespace,
+        clonedPreferences,
       );
     } finally {
       if (spawnOperations.get(key)?.token === token)
@@ -252,7 +302,13 @@ async function ensureAgentForThreadInner(
   idleTimeoutSecs: number,
   workloadType: WorkloadType,
   namespace: Namespace | undefined,
-): Promise<{ agentletId: string; sessionId: string; pid: number }> {
+  sessionPreferences: HarnessSessionPreferences | undefined,
+): Promise<{
+  agentletId: string;
+  sessionId: string;
+  pid: number;
+  appliedSessionPreferences?: HarnessSessionPreferences;
+}> {
   const agentlet = await waitForTargetAgentlet(
     agentletId,
     AGENTLET_READY_TIMEOUT_MS,
@@ -281,6 +337,9 @@ async function ensureAgentForThreadInner(
         agentletId: cached.agentletId,
         sessionId: cached.sessionId,
         pid: cached.pid,
+        ...(cached.appliedSessionPreferences
+          ? { appliedSessionPreferences: cached.appliedSessionPreferences }
+          : {}),
       };
     }
     threadToAgent.delete(cacheKey);
@@ -299,28 +358,58 @@ async function ensureAgentForThreadInner(
   // a host port or interprets any entry. AGENTLET_SERVER / AGENTLET_TOKEN
   // are injected by the daemon itself.
   const spawnEnv = env && Object.keys(env).length > 0 ? env : undefined;
+  const supportsSessionPreferences =
+    recipe.launch !== undefined &&
+    gateway.getAgentlet?.(agentlet.agentletId)?.agentletProfile?.capabilities
+      ?.sessionPreferences === true;
+  const preferenceAttempts = supportsSessionPreferences
+    ? buildSessionPreferenceAttempts(sessionPreferences)
+    : [undefined];
 
-  let sessionId: string;
-  let pid: number;
+  let sessionId!: string;
+  let pid!: number;
+  let appliedSessionPreferences: HarnessSessionPreferences | undefined;
   try {
-    const result = await gateway.spawnOnAgentlet(agentlet.agentletId, {
-      appId: namespace ? threadIdentityKey({ threadId, namespace }) : threadId,
-      workloadType,
-      ...(existingSessionId ? { sessionId: existingSessionId } : {}),
-      sessionSpec: {
-        ...(recipe.launch
-          ? {
-              launch: recipe.launch,
-            }
-          : { command: recipe.command }),
-        cwd: recipe.cwd,
-        autoRestart: recipe.autoRestart,
-        idleTimeoutSecs,
-        env: spawnEnv,
-      },
-    });
-    sessionId = result.sessionId;
-    pid = result.pid;
+    for (let index = 0; index < preferenceAttempts.length; index++) {
+      const attemptPreferences = preferenceAttempts[index];
+      try {
+        const result = await gateway.spawnOnAgentlet(agentlet.agentletId, {
+          appId: namespace
+            ? threadIdentityKey({ threadId, namespace })
+            : threadId,
+          workloadType,
+          ...(existingSessionId ? { sessionId: existingSessionId } : {}),
+          sessionSpec: {
+            ...(recipe.launch
+              ? {
+                  launch: recipe.launch,
+                }
+              : { command: recipe.command }),
+            ...(attemptPreferences
+              ? { sessionPreferences: attemptPreferences }
+              : {}),
+            cwd: recipe.cwd,
+            autoRestart: recipe.autoRestart,
+            idleTimeoutSecs,
+            env: spawnEnv,
+          },
+        });
+        sessionId = result.sessionId;
+        pid = result.pid;
+        appliedSessionPreferences = result.appliedSessionPreferences;
+        break;
+      } catch (err) {
+        const hasFallback = index < preferenceAttempts.length - 1;
+        if (
+          attemptPreferences !== undefined &&
+          hasFallback &&
+          isRetryableSessionPreferenceBootstrapError(err)
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (existingSessionId && isSessionResumeUnavailableError(err)) {
@@ -377,6 +466,7 @@ async function ensureAgentForThreadInner(
     agentletId: agentlet.agentletId,
     threadId,
     namespace,
+    ...(appliedSessionPreferences ? { appliedSessionPreferences } : {}),
   };
   threadToAgent.set(cacheKey, spawned);
 
@@ -419,6 +509,7 @@ async function ensureAgentForThreadInner(
     agentletId: agentlet.agentletId,
     sessionId,
     pid,
+    ...(appliedSessionPreferences ? { appliedSessionPreferences } : {}),
   };
 }
 

@@ -12,6 +12,15 @@ export interface InputOptions {
   untilAccepted?: boolean;
 }
 
+export interface AgentProfilesOptions {
+  discover?: boolean;
+}
+
+export interface AgentCreateOptions extends InputOptions {
+  model?: string;
+  thoughtLevel?: string;
+}
+
 export interface ExecuteOptions extends InputOptions {
   operationId?: string;
   basis?: string;
@@ -50,8 +59,8 @@ export interface RfsActions {
     options: UploadOptions,
   ) => Promise<void>;
   snapshot: (nodeIds: string[], options: SnapshotOptions) => Promise<void>;
-  profiles: () => Promise<void>;
-  create: (options: InputOptions) => Promise<void>;
+  profiles: (options?: AgentProfilesOptions) => Promise<void>;
+  create: (options: AgentCreateOptions) => Promise<void>;
   prompt: (thread: string, options: InputOptions) => Promise<void>;
   title: (title?: string) => Promise<void>;
   services: () => Promise<void>;
@@ -232,22 +241,40 @@ export function createRfsProgram(
     program.command('agent').description('Create or continue an Agent'),
     'agents',
   );
-  guide(
-    agent.command('profiles').description('List available Profiles'),
+  const profiles = guide(
+    agent
+      .command('profiles')
+      .description('List available Profiles')
+      .option(
+        '--discover',
+        'Probe uncached external Profiles to populate model and thought-level choices',
+      ),
     'agents',
-  ).action(actions.profiles);
+  );
+  profiles.action(() =>
+    actions.profiles(profiles.opts<AgentProfilesOptions>()),
+  );
   const create = guide(
     inputs(
       agent
         .command('create')
         .description('Create an Agent and optionally start its first turn'),
       true,
-    ).option('--no-start', 'Create idle; requires a JSON input source'),
+    )
+      .option('--no-start', 'Create idle; requires JSON or launch flags')
+      .option(
+        '--model <id>',
+        'Override the Profile default model for this Agent Node',
+      )
+      .option(
+        '--thought-level <level>',
+        'Override the Profile default thought level / reasoning effort for this Agent Node',
+      ),
     'agents',
   );
   create.action(() =>
     actions.create({
-      ...create.opts<InputOptions>(),
+      ...create.opts<AgentCreateOptions>(),
       noStart: create.opts<{ start: boolean }>().start === false,
     }),
   );

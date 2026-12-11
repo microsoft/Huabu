@@ -1,10 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
+
 import {
+  buildAcpSessionSelectors,
   createId,
   getDefaultAgentIcon,
   HUABU_AGENT_PROFILE_ID,
+  REASONING_EFFORT_VALUES,
   readAgentIcon,
   type AgentBinding,
   type AgentLaunchOverrides,
@@ -14,9 +18,14 @@ import {
 } from '@huabu/shared';
 
 import {
+  profileSessionMetaSnapshot,
+  readProfileObservation,
+} from './acp/profile-capabilities.js';
+import {
   InvalidAgentLaunchOverridesError,
   parseAgentLaunchOverrides,
 } from './agent-launch-overrides.js';
+import { getLLMConfig, getModelsForProviderLive } from './llm.js';
 import {
   getFirstSelectableAgentProfileId,
   requireSelectableAgentProfile,
@@ -50,6 +59,8 @@ export interface CreateAgentNodeResult {
   nodeId: CanvasNodeId;
   threadId: string;
   profileId: string;
+  model?: string;
+  thoughtLevel?: string;
   parentConnection: 'not_requested' | 'connected' | 'failed';
 }
 
@@ -86,6 +97,10 @@ interface StoredNode {
 interface AgentNodeServiceDependencies {
   getProfileRegistry: () => AgentProfileRegistryPort | null;
   getFallbackProfileId?: () => Promise<string | null>;
+  validateLaunchOverrides?: (
+    profileId: string,
+    overrides: AgentLaunchOverrides,
+  ) => Promise<void>;
   readCanvasNodes: (canvasId: string) => Promise<StoredNode[] | null>;
   execute: (input: {
     canvasId: string;
@@ -102,9 +117,82 @@ async function defaultReadCanvasNodes(
   return canvas.state.nodes as StoredNode[];
 }
 
+async function defaultValidateLaunchOverrides(
+  profileId: string,
+  overrides: AgentLaunchOverrides,
+): Promise<void> {
+  if (!overrides.model && !overrides.thoughtLevel) return;
+
+  if (profileId === HUABU_AGENT_PROFILE_ID) {
+    if (overrides.model) {
+      const cfg = await getLLMConfig();
+      if (cfg.provider) {
+        const models = await getModelsForProviderLive(cfg.provider);
+        if (
+          models.length > 0 &&
+          !models.some((entry) => entry.id === overrides.model)
+        ) {
+          throw new AgentNodeCreationError(
+            'invalid_launch_overrides',
+            `Model "${overrides.model}" is not available for Profile "${profileId}". Inspect available models via agent profiles.`,
+          );
+        }
+      }
+    }
+    return;
+  }
+
+  const stored = await getAgentProfileRegistry()?.getProfile(profileId);
+  if (!stored) return;
+  const observation = readProfileObservation(stored);
+  if (!observation || (observation.metaUpdatedAt ?? 0) <= 0) return;
+
+  const selectors = buildAcpSessionSelectors(
+    profileSessionMetaSnapshot(stored, observation),
+  );
+  if (overrides.model) {
+    const modelSelector = selectors.find(
+      (s) =>
+        s.kind === 'select' &&
+        (s.category === 'model' || s.id.toLowerCase() === 'model'),
+    );
+    if (
+      modelSelector &&
+      modelSelector.options.length > 0 &&
+      !modelSelector.options.some((opt) => opt.value === overrides.model)
+    ) {
+      throw new AgentNodeCreationError(
+        'invalid_launch_overrides',
+        `Model "${overrides.model}" is not advertised by Agent Profile "${profileId}". Inspect available models via agent profiles --discover.`,
+      );
+    }
+  }
+  if (overrides.thoughtLevel) {
+    const thoughtSelector = selectors.find(
+      (s) =>
+        s.kind === 'select' &&
+        (s.category === 'thought_level' ||
+          s.id.toLowerCase() === 'thought_level'),
+    );
+    if (
+      thoughtSelector &&
+      thoughtSelector.options.length > 0 &&
+      !thoughtSelector.options.some(
+        (opt) => opt.value === overrides.thoughtLevel,
+      )
+    ) {
+      throw new AgentNodeCreationError(
+        'invalid_launch_overrides',
+        `thoughtLevel "${overrides.thoughtLevel}" is not advertised by Agent Profile "${profileId}". Inspect available choices via agent profiles --discover.`,
+      );
+    }
+  }
+}
+
 const DEFAULT_DEPENDENCIES: AgentNodeServiceDependencies = {
   getProfileRegistry: () => null,
   getFallbackProfileId: getFirstSelectableAgentProfileId,
+  validateLaunchOverrides: defaultValidateLaunchOverrides,
   readCanvasNodes: defaultReadCanvasNodes,
   execute: executeOnServer,
 };
@@ -232,6 +320,23 @@ export class AgentNodeService {
           'workingDirPath is not supported by the Huabu Agent Profile',
         );
       }
+      if (
+        launchOverrides?.thoughtLevel &&
+        !(REASONING_EFFORT_VALUES as readonly string[]).includes(
+          launchOverrides.thoughtLevel,
+        )
+      ) {
+        throw new AgentNodeCreationError(
+          'invalid_launch_overrides',
+          `Unsupported thoughtLevel "${launchOverrides.thoughtLevel}" for the Huabu Agent Profile. Supported values: ${REASONING_EFFORT_VALUES.join(', ')}`,
+        );
+      }
+      if (launchOverrides) {
+        await this.dependencies.validateLaunchOverrides?.(
+          profileId,
+          launchOverrides,
+        );
+      }
       binding = { kind: 'internal' };
       agentIcon = getDefaultAgentIcon(profileId);
     } else {
@@ -251,6 +356,12 @@ export class AgentNodeService {
           );
         }
         throw error;
+      }
+      if (launchOverrides) {
+        await this.dependencies.validateLaunchOverrides?.(
+          profile.id,
+          launchOverrides,
+        );
       }
       binding = {
         kind: 'external',
@@ -348,6 +459,10 @@ export class AgentNodeService {
       nodeId,
       threadId,
       profileId,
+      ...(launchOverrides?.model ? { model: launchOverrides.model } : {}),
+      ...(launchOverrides?.thoughtLevel
+        ? { thoughtLevel: launchOverrides.thoughtLevel }
+        : {}),
       parentConnection,
     };
   }

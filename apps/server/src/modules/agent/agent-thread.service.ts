@@ -730,6 +730,8 @@ export class AgentThreadService {
         : refreshApproval();
     let spacePrompt: string | undefined;
     let persistedSpacePrompt: PersistedSpacePrompt | undefined;
+    let effectiveModelId = options.modelId;
+    let effectiveReasoningEffort = options.reasoningEffort;
     try {
       // Resolve only after admission: a queued request must not execute an old draft.
       agentTarget = options.canvasId
@@ -860,13 +862,35 @@ export class AgentThreadService {
           }
         }
       }
+      const nodeLaunchOverrides =
+        agentTarget?.launchOverrides ?? fixedTarget?.launchOverrides;
+      if (
+        !signal.aborted &&
+        binding.kind !== 'external' &&
+        (nodeLaunchOverrides?.model || nodeLaunchOverrides?.thoughtLevel)
+      ) {
+        const persisted =
+          persistedSpacePrompt ??
+          (options.canvasId
+            ? await this.dependencies.resolvePersistedSpacePrompt(
+                options.canvasId,
+                options.threadId,
+              )
+            : { realised: false });
+        if (!persisted.realised) {
+          effectiveModelId ??= nodeLaunchOverrides.model;
+          effectiveReasoningEffort ??= nodeLaunchOverrides.thoughtLevel as
+            | ReasoningEffort
+            | undefined;
+        }
+      }
       if (!signal.aborted && envelope && !submission) {
         submission = await prepareAgentSubmission({
           binding,
           envelope,
           threadId: options.threadId,
           canvasId: options.canvasId,
-          modelId: options.modelId,
+          modelId: effectiveModelId,
           resolveConversationTitle: this.dependencies.resolveConversationTitle,
           logger: options.logger,
         });
@@ -890,6 +914,8 @@ export class AgentThreadService {
 
     const effectiveOptions: EffectiveAgentThreadInvocationOptions = {
       ...options,
+      modelId: effectiveModelId,
+      reasoningEffort: effectiveReasoningEffort,
       agentTarget,
       envelope,
       submission,

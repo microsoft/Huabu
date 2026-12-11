@@ -113,6 +113,37 @@ describe('buildAcpWorkloadSpec', () => {
       });
     });
 
+    it('merges launchOverrides over Profile defaults while letting live initialPreferences win', async () => {
+      mocks.observation = observation;
+
+      const withNodeThoughtOnly = (
+        await buildAcpWorkloadSpec({
+          binding: { profileId: 'profile-a', alias: 'Claude' },
+          threadId: 'thread-a',
+          canvasId: 'canvas-a',
+          launchOverrides: { thoughtLevel: 'high' },
+        })
+      ).spec;
+      expect(withNodeThoughtOnly).toMatchObject({
+        initialPreferences: { model: 'sonnet', thoughtLevel: 'high' },
+        initialSelections: { model_id: 'sonnet', effort: 'high' },
+      });
+
+      const withLiveModelOverride = (
+        await buildAcpWorkloadSpec({
+          binding: { profileId: 'profile-a', alias: 'Claude' },
+          threadId: 'thread-a',
+          canvasId: 'canvas-a',
+          launchOverrides: { model: 'sonnet', thoughtLevel: 'high' },
+          initialPreferences: { model: 'opus' },
+        })
+      ).spec;
+      expect(withLiveModelOverride).toMatchObject({
+        initialPreferences: { model: 'opus', thoughtLevel: 'high' },
+        initialSelections: { model_id: 'opus', effort: 'high' },
+      });
+    });
+
     it('leaves matching to the session when the Profile has no observed catalogue', async () => {
       const spec = await build({ model: 'opus' });
 

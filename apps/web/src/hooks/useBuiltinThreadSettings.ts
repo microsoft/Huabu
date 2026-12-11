@@ -26,7 +26,11 @@ import { selectThreadSettings, useChatStore } from '@/store/chatStore';
 
 import { createWorkspaceCache } from './workspaceCache';
 
-import type { ChatThreadSettings, LLMModelInfo } from '@huabu/shared';
+import type {
+  AgentNodeLaunchOverrides,
+  ChatThreadSettings,
+  LLMModelInfo,
+} from '@huabu/shared';
 
 interface UseBuiltinThreadSettingsArgs {
   threadId: string | null | undefined;
@@ -44,6 +48,15 @@ interface UseBuiltinThreadSettingsArgs {
    * carried on the first message — we skip the POST to avoid a 404.
    */
   threadHasMessages: boolean;
+  /**
+   * Optional creation-time launch overrides persisted on an unrealized
+   * built-in Agent Node so selectors reflect the node's initial model /
+   * reasoning effort before the first turn creates a durable record.
+   */
+  initialLaunchOverrides?: Pick<
+    AgentNodeLaunchOverrides,
+    'model' | 'thoughtLevel'
+  > | null;
 }
 
 const EMPTY_SETTINGS: ChatThreadSettings = {
@@ -88,6 +101,7 @@ export function useBuiltinThreadSettings({
   defaultModelId,
   enabled,
   threadHasMessages,
+  initialLaunchOverrides,
 }: UseBuiltinThreadSettingsArgs) {
   const providerModelsCache = useProviderModelsCache();
   const threadSettingsCache = useThreadSettingsCache();
@@ -100,7 +114,25 @@ export function useBuiltinThreadSettings({
   const cachedSettings = useChatStore((state) =>
     threadId ? selectThreadSettings(state, threadId) : EMPTY_SETTINGS,
   );
-  const settings = enabled ? cachedSettings : EMPTY_SETTINGS;
+  const initialOverrideModelId = initialLaunchOverrides?.model ?? null;
+  const initialOverrideEffort =
+    (initialLaunchOverrides?.thoughtLevel as ChatThreadSettings['reasoningEffort']) ??
+    null;
+  const seededSettings: ChatThreadSettings | null =
+    !threadHasMessages &&
+    (initialOverrideModelId !== null || initialOverrideEffort !== null)
+      ? {
+          modelId: initialOverrideModelId,
+          reasoningEffort: initialOverrideEffort,
+        }
+      : null;
+  const settings = enabled
+    ? cachedSettings.modelId === null &&
+      cachedSettings.reasoningEffort === null &&
+      seededSettings
+      ? seededSettings
+      : cachedSettings
+    : EMPTY_SETTINGS;
   const setThreadSettings = useChatStore((state) => state.setThreadSettings);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -182,7 +214,19 @@ export function useBuiltinThreadSettings({
     const restored =
       cachedThread?.settings ??
       selectThreadSettings(useChatStore.getState(), threadId);
-    setThreadSettings(threadId, restored);
+    const effectiveRestored =
+      !cachedThread &&
+      !threadHasMessages &&
+      mutationGenRef.current === 0 &&
+      restored.modelId === null &&
+      restored.reasoningEffort === null &&
+      (initialOverrideModelId !== null || initialOverrideEffort !== null)
+        ? {
+            modelId: initialOverrideModelId,
+            reasoningEffort: initialOverrideEffort,
+          }
+        : restored;
+    setThreadSettings(threadId, effectiveRestored);
     // Before first send there is no durable server record. The local thread
     // cache is authoritative and is carried on the first message.
     if (!threadHasMessages) {
@@ -229,6 +273,8 @@ export function useBuiltinThreadSettings({
     threadId,
     canvasId,
     threadHasMessages,
+    initialOverrideModelId,
+    initialOverrideEffort,
     setThreadSettings,
     threadSettingsCache,
   ]);
