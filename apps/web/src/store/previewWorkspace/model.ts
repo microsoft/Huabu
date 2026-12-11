@@ -717,3 +717,22 @@ export function validateWorkspace(
 
   return repairTransientTabs(next);
 }
+
+/**
+ * Return a retained primary `canvasId` only when it belongs to the active
+ * Workspace, preventing unbound Studio actions from targeting a primary Space
+ * loaded in an earlier Workspace.
+ */
+export function resolveWorkspaceScopedCanvasId(
+  canvas: { canvasId: string; canvasWorkspaceId?: string | null },
+  workspaceId: string | null,
+): string {
+  if (!canvas.canvasId) return '';
+  if (
+    canvas.canvasWorkspaceId != null &&
+    canvas.canvasWorkspaceId !== workspaceId
+  ) {
+    return '';
+  }
+  return canvas.canvasId;
+}

@@ -65,6 +65,7 @@
   },
   "dependencies": {
     "@agenetes/protocol": "workspace:*",
+    "@agentlet/protocol": "workspace:*",
     "@agentclientprotocol/sdk": "^0.22.1",
     "@xyflow/react": "^12.10.0",
     "@xyflow/system": "0.0.77",

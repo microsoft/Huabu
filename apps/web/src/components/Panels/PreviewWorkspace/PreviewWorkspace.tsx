@@ -62,6 +62,7 @@ import {
 import {
   closeTab as previewCloseTab,
   closeTabs as previewCloseTabs,
+  resolveWorkspaceScopedCanvasId,
 } from '@/store/previewWorkspace/model';
 import {
   messageListViewKey,
@@ -454,7 +455,10 @@ export function PreviewWorkspace({
         : undefined;
       if (activeTargetCanvasId) return activeTargetCanvasId;
       if (canvasId) return canvasId;
-      const activeStoreCanvasId = useCanvasStore.getState().canvasId;
+      const activeStoreCanvasId = resolveWorkspaceScopedCanvasId(
+        useCanvasStore.getState(),
+        useWorkspaceStore.getState().workspaceId,
+      );
       if (activeStoreCanvasId) return activeStoreCanvasId;
       return Object.keys(useWorkspaceStore.getState().spaceTitles)[0] ?? '';
     },

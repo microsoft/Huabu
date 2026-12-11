@@ -71,18 +71,50 @@ export function buildHuabuBootstrapEnv(
   return Object.freeze(env);
 }
 
+/** Daemon credentials that only the launcher may set. */
+const DAEMON_CREDENTIAL_KEYS = new Set([
+  'AGENTLET_TOKEN',
+  'AGENTLET_ENROLLMENT_CODE',
+]);
+
+function launcherEnv(
+  inherited: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(inherited)) {
+    const normalized = platform === 'win32' ? key.toUpperCase() : key;
+    if (
+      normalized.startsWith('HUABU_') ||
+      DAEMON_CREDENTIAL_KEYS.has(normalized)
+    )
+      continue;
+    env[key] = value;
+  }
+  return env;
+}
+
 export function buildDaemonChildEnv(
   inherited: NodeJS.ProcessEnv,
   token: string,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(inherited)) {
-    const normalized = platform === 'win32' ? key.toUpperCase() : key;
-    if (normalized.startsWith('HUABU_') || normalized === 'AGENTLET_TOKEN')
-      continue;
-    env[key] = value;
-  }
+  const env = launcherEnv(inherited, platform);
   env.AGENTLET_TOKEN = token;
+  return env;
+}
+
+/**
+ * Environment for a daemon that authenticates with its device enrollment.
+ * It carries no token; a one-time code, when given, is read and removed by
+ * the daemon at startup and never reaches its agents.
+ */
+export function buildEnrolledDaemonChildEnv(
+  inherited: NodeJS.ProcessEnv,
+  enrollmentCode?: string,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const env = launcherEnv(inherited, platform);
+  if (enrollmentCode) env.AGENTLET_ENROLLMENT_CODE = enrollmentCode;
   return env;
 }

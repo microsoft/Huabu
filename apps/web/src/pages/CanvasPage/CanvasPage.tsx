@@ -11,6 +11,7 @@ import { SpaceActions } from '@/components/Space/SpaceActions';
 import { CenterArea } from '@/pages/CanvasPage/CenterArea.tsx';
 import { MainLayout } from '@/pages/CanvasPage/MainLayout.tsx';
 import { usePanelStore } from '@/store/panelStore';
+import { resolveWorkspaceScopedCanvasId } from '@/store/previewWorkspace/model';
 import {
   selectActiveTab,
   usePreviewWorkspaceStore,
@@ -165,14 +166,16 @@ export default function CanvasPage() {
         usePreviewWorkspaceStore.getState(),
       )?.target.canvasId;
       const targetCanvasId =
-        activeTargetCanvasId || canvasId || useStore.getState().canvasId;
+        activeTargetCanvasId ||
+        canvasId ||
+        resolveWorkspaceScopedCanvasId(useStore.getState(), workspaceId);
       if (targetCanvasId) {
         navigate(buildSpacePath(targetCanvasId, 'canvas'));
       } else {
         navigate('/spaces');
       }
     },
-    [canvasId, navigate],
+    [canvasId, navigate, workspaceId],
   );
   // Subscribed so the very first render can detect a mismatch between the
   // URL canvas and whatever (stale or empty) canvas is currently in the
@@ -180,6 +183,7 @@ export default function CanvasPage() {
   // for one synchronous frame before the mount effect below kicks
   // `loadCanvas` and flips `isLoading` on.
   const storeCanvasId = useStore((s) => s.canvasId);
+  const storeCanvasWorkspaceId = useStore((s) => s.canvasWorkspaceId ?? null);
   useLayoutEffect(() => {
     if (!isStudioRoute || isLoading || storeCanvasId !== canvasId) return;
     const canvas = useStore.getState();
@@ -233,13 +237,19 @@ export default function CanvasPage() {
   // ACP agent writing via the reachback `/execute` route) for the loaded
   // canvas so the frontend auto-refreshes. Keyed on the store's canvasId
   // so we (re)connect once a canvas is actually loaded / switched.
+  const syncCanvasId = canvasId
+    ? storeCanvasId
+    : resolveWorkspaceScopedCanvasId(
+        { canvasId: storeCanvasId, canvasWorkspaceId: storeCanvasWorkspaceId },
+        workspaceId,
+      );
   const connectSync = useCanvasSyncStore((s) => s.connect);
   const disconnectSync = useCanvasSyncStore((s) => s.disconnect);
   useEffect(() => {
-    if (!storeCanvasId) return;
-    connectSync(storeCanvasId);
+    if (!syncCanvasId) return;
+    connectSync(syncCanvasId);
     return () => disconnectSync();
-  }, [storeCanvasId, connectSync, disconnectSync]);
+  }, [syncCanvasId, connectSync, disconnectSync]);
 
   // A create action carries a one-shot placement intent through router state.
   // Capture it before loading, then immediately remove it from browser history

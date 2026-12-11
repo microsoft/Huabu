@@ -15,7 +15,7 @@ import {
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useWorkspaceSwitcherUiStore } from '../../store/workspaceSwitcherUiStore';
 import { setDesktopInputFrozen } from '../../utils/desktopInput';
-import { parseSpaceRoute } from '../../utils/spaceRoute';
+import { isStudioPathname, parseSpaceRoute } from '../../utils/spaceRoute';
 import { dismissToast, toast } from '../Common/Toast';
 import { leaveSpace } from '../Space/spaceDeparture';
 
@@ -69,12 +69,12 @@ export function useWorkspaceSwitchRoute(): void {
  *   frozen as for sign-out: recordings are stopped and kept, imports and
  *   uploads finish, and every save queue drains ({@link savedBeforeLeaving}),
  *   whether or not a Space is open. If any of it fails, nothing changes.
- * - An open Space belongs to the Workspace being left, so the view then
- *   leaves it for the Spaces page through the Space navigation guard, and
- *   the Workspace changes only once the Space is off screen. If the guard
- *   keeps the person in the Space (a late save failed and they chose to
- *   stay), nothing changes. Only after activation does the view go on to the
- *   new Workspace's home (`/`), so that landing resolves against the new
+ * - An open Space or Studio workbench belongs to the Workspace being left, so
+ *   the view then leaves it for the Spaces page through the Space navigation
+ *   guard, and the Workspace changes only once that view is off screen. If the
+ *   guard keeps the person there (a late save failed and they chose to stay),
+ *   nothing changes. Only after activation does the view go on to the new
+ *   Workspace's home (`/`), so that landing resolves against the new
  *   Workspace rather than the old one.
  * - The header shows the new name as soon as the switch lands, and a toast
  *   names it with a button back to the previous Workspace, which is itself a
@@ -120,9 +120,13 @@ async function switchWorkspace(change: () => Promise<void>): Promise<boolean> {
       reportFailure(t('workspace.unsavedBeforeSwitch'));
       return false;
     }
-    // Leave the old Workspace's Space before it stops being reachable, for a
-    // route that does not depend on which Workspace is current.
-    const leaving = parseSpaceRoute(route?.pathname) ? route : null;
+    // Leave the old Workspace's Space or Studio workbench before it stops
+    // being reachable, for a route that does not depend on which Workspace is
+    // current.
+    const leaving =
+      parseSpaceRoute(route?.pathname) || isStudioPathname(route?.pathname)
+        ? route
+        : null;
     if (leaving && !(await leaveSpace(leaving.navigate, '/spaces')))
       return false;
     try {

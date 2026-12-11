@@ -62,6 +62,7 @@ const server = vi.hoisted(() => ({
   failList: false,
 }));
 const mocks = vi.hoisted(() => ({
+  canvasId: 'open-space',
   toast: vi.fn((_message: string, _options?: unknown) => 'toast-id'),
   /** `savedBeforeLeaving`: everything the page owes the Server, saved. */
   saved: vi.fn(async () => true),
@@ -102,7 +103,7 @@ vi.mock('../Common/Toast', () => ({
   dismissToast: vi.fn(),
 }));
 vi.mock('../../store/canvasStore', () => ({
-  default: { getState: () => ({ canvasId: 'open-space' }) },
+  default: { getState: () => ({ canvasId: mocks.canvasId }) },
   savedBeforeLeaving: mocks.saved,
   drainPendingSaves: mocks.drain,
   discardPendingSaves: vi.fn(async () => {}),
@@ -333,6 +334,7 @@ beforeEach(() => {
   server.failCreate = false;
   server.loseActivateAnswer = false;
   server.failList = false;
+  mocks.canvasId = 'open-space';
   mocks.bridge = null;
   vi.clearAllMocks();
   useWorkspaceSwitcherUiStore.getState().close();
@@ -736,6 +738,48 @@ describe('Switch Workspace dialog', () => {
     expect(server.pathsAtActivation).toEqual(['/spaces']);
     expect(path).toBe('/spaces');
     expect(label()).toBe('Research lab');
+  });
+
+  it('drains and leaves unbound /studio before switching Workspaces, even without a loaded Space', async () => {
+    await mount('/studio');
+    await open();
+    await click(document.querySelector('input[type="radio"][value="lab"]'));
+    await click(buttonNamed('workspace.switchTo {"workspace":"Research lab"}'));
+    expect(mocks.saved).toHaveBeenCalledTimes(1);
+    expect(mocks.drain).toHaveBeenCalledWith('open-space');
+    expect(server.pathsAtActivation).toEqual(['/spaces']);
+    expect(path).toBe('/spaces');
+    expect(label()).toBe('Research lab');
+
+    // Also leaves unbound /studio cleanly when no primary Space is retained.
+    mocks.canvasId = '';
+    server.calls = [];
+    server.pathsAtActivation = [];
+    await mount('/studio');
+    await open();
+    await click(document.querySelector('input[type="radio"][value="default"]'));
+    await click(buttonNamed('workspace.switchTo {"workspace":"Default"}'));
+    expect(mocks.drain).toHaveBeenCalledTimes(1);
+    expect(server.pathsAtActivation).toEqual(['/spaces']);
+    expect(path).toBe('/spaces');
+    expect(label()).toBe('Default');
+  });
+
+  it('stays on unbound /studio when a late save fails and the person stays', async () => {
+    mocks.drain.mockRejectedValueOnce(new Error('offline'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await mount('/studio');
+    await open();
+    await click(document.querySelector('input[type="radio"][value="lab"]'));
+    await click(buttonNamed('workspace.switchTo {"workspace":"Research lab"}'));
+    expect(dialog()?.textContent).toContain('app.unsavedChangesTitle');
+    expect(server.calls).toEqual([]);
+
+    await click(buttonNamed('app.stayInSpace'));
+    expect(path).toBe('/studio');
+    expect(server.calls).toEqual([]);
+    expect(label()).toBe('Default');
+    expect(useWorkspaceSwitcherUiStore.getState().switching).toBe(false);
   });
 
   it('keeps a long name from pushing Cancel out of the dialog', async () => {

@@ -25,7 +25,11 @@ import {
   getSpaceSnapshot,
 } from '../spaceDocumentStore';
 import { useWorkspaceStore } from '../workspaceStore';
-import { groupOfTab, normalizePreviewTarget } from './model';
+import {
+  groupOfTab,
+  normalizePreviewTarget,
+  resolveWorkspaceScopedCanvasId,
+} from './model';
 import { previewTargetKey } from './scrollMemory';
 import { selectActiveTab, usePreviewWorkspaceStore } from './store';
 
@@ -323,7 +327,10 @@ function resolveDefaultOwnerCanvasId(
   return (
     selectActiveTab(preview)?.target.canvasId ||
     preview.canvasId ||
-    useCanvasStore.getState().canvasId
+    resolveWorkspaceScopedCanvasId(
+      useCanvasStore.getState(),
+      useWorkspaceStore.getState().workspaceId,
+    )
   );
 }
 

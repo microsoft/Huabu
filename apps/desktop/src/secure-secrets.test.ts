@@ -146,6 +146,85 @@ describe('isDesktopSecretId', () => {
       );
     }
   });
+
+  it('updates several entries in one atomic write', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'huabu-secure-update-'));
+    try {
+      const codec = {
+        encryptString: (value: string) => Buffer.from(`x:${value}`),
+        decryptString: (value: Buffer) => value.toString().slice(2),
+      };
+      const store = new DesktopSecureSecretStore(dir, codec);
+      store.set('keep', 'a');
+      store.set('one', 'b');
+      store.set('two', 'c');
+      store.update({ one: null, two: null });
+      const reopened = new DesktopSecureSecretStore(dir, codec);
+      expect([
+        reopened.get('keep'),
+        reopened.get('one'),
+        reopened.get('two'),
+      ]).toEqual(['a', null, null]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('removes entries and sets non-secret markers while encryption is unavailable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'huabu-secure-marker-'));
+    try {
+      let available = true;
+      const codec = {
+        encryptString: (value: string) => {
+          if (!available) throw new Error('encryption unavailable');
+          return Buffer.from(`x:${value}`);
+        },
+        decryptString: (value: Buffer) => {
+          if (!available) throw new Error('encryption unavailable');
+          return value.toString().slice(2);
+        },
+      };
+      const store = new DesktopSecureSecretStore(dir, codec);
+      store.update({ autostart: 'descriptor', record: 'secret record' });
+      available = false;
+      // One write: the descriptor goes and the marker is set; the other
+      // ciphertext is kept as it was, never re-encrypted or exposed.
+      store.update({ autostart: null }, { 'forget:x': true });
+      expect(() => store.set('new', 'value')).toThrow('encryption unavailable');
+      const raw = readFileSync(join(dir, 'secure-secrets.json'), 'utf-8');
+      expect(raw).not.toContain('secret record');
+      expect(JSON.parse(raw).markers).toEqual(['forget:x']);
+      const reopened = new DesktopSecureSecretStore(dir, codec);
+      expect(reopened.hasMarker('forget:x')).toBe(true);
+      available = true;
+      expect([reopened.get('autostart'), reopened.get('record')]).toEqual([
+        null,
+        'secret record',
+      ]);
+      reopened.update({ record: null }, { 'forget:x': false });
+      const cleared = JSON.parse(
+        readFileSync(join(dir, 'secure-secrets.json'), 'utf-8'),
+      );
+      expect(cleared).toEqual({ version: 1, entries: {} });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a file whose markers are malformed', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'huabu-secure-marker-bad-'));
+    try {
+      writeFileSync(
+        join(dir, 'secure-secrets.json'),
+        JSON.stringify({ version: 1, entries: {}, markers: [1] }),
+      );
+      expect(() => new DesktopSecureSecretStore(dir, codec)).toThrow(
+        'Malformed secure credential markers',
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('DesktopSecureSecretStore.hasEntries', () => {

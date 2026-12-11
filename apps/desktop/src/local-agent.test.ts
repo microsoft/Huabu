@@ -31,7 +31,11 @@ function setup(saved: LocalAgentCredential | null = null) {
     })),
     readCredential: vi.fn(() => saved),
     saveCredential: vi.fn(),
-    requestCredential: vi.fn(async () => credential),
+    forgetDevice: vi.fn(),
+    requestCredential: vi.fn(
+      async (_options: { reenroll: boolean }) =>
+        credential as LocalAgentCredential,
+    ),
     start: vi.fn(async () => {
       const child = new Child();
       children.push(child);
@@ -86,7 +90,9 @@ describe('desktop local Agent lifecycle', () => {
     expect(children[0].postMessage).toHaveBeenCalledWith({
       type: 'agentlet:stop',
     });
-    expect(options.saveCredential).toHaveBeenLastCalledWith(null);
+    // Disconnect saves its intent; forgetDevice then clears it with the record.
+    expect(options.saveCredential).toHaveBeenLastCalledWith({ kind: 'forget' });
+    expect(options.forgetDevice).toHaveBeenCalledOnce();
     expect(manager.getState().status).toBe('disabled');
     expect(manager.getState().agentletId).toBeUndefined();
     expect(options.forceTerminate).not.toHaveBeenCalled();
@@ -301,6 +307,8 @@ describe('desktop local Agent lifecycle', () => {
     expect(manager.getState().error).toContain(
       'cleanup could not be confirmed',
     );
+    // The worker may have stopped mid-renewal: keep its record to recover.
+    expect(options.forgetDevice).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -336,7 +344,9 @@ describe('desktop local Agent lifecycle', () => {
       ),
     });
     await manager.setEnabled(false);
-    expect(options.saveCredential).toHaveBeenLastCalledWith(null);
+    expect(options.saveCredential).toHaveBeenLastCalledWith({ kind: 'forget' });
+    // Cleanup is unverified, so the record stays until a later Disconnect.
+    expect(options.forgetDevice).not.toHaveBeenCalled();
     expect(manager.getState()).toMatchObject({
       enabled: false,
       status: 'error',
@@ -358,5 +368,143 @@ describe('desktop local Agent lifecycle', () => {
     await manager.setEnabled(true);
     expect(options.start).toHaveBeenCalledTimes(2);
     await manager.shutdown();
+  });
+
+  it('saves an enrolled device without its one-time code and restarts without it', async () => {
+    const { manager, options, children } = setup();
+    options.requestCredential.mockResolvedValueOnce({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    } as never);
+    await manager.setEnabled(true);
+    expect(options.saveCredential).toHaveBeenCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+    });
+    expect(options.start).toHaveBeenLastCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    });
+    children[0].emit('message', {
+      type: 'agentlet:credential-store-unavailable',
+      message: 'Operating-system credential encryption is required.',
+    });
+    expect(manager.getState()).toMatchObject({
+      status: 'error',
+      error: 'Operating-system credential encryption is required.',
+    });
+  });
+
+  it('restores an enrolled device from its saved record', async () => {
+    const { manager, options } = setup({ kind: 'device', maxAgents: 2 });
+    await manager.restore();
+    expect(options.requestCredential).not.toHaveBeenCalled();
+    expect(options.start).toHaveBeenCalledWith({
+      kind: 'device',
+      maxAgents: 2,
+    });
+  });
+
+  it('keeps the enrollment record when the worker exits unexpectedly', async () => {
+    const { manager, options, children } = setup();
+    options.requestCredential.mockResolvedValueOnce({
+      kind: 'device',
+      maxAgents: 2,
+      enrollmentCode: 'one-time-code',
+    });
+    await manager.setEnabled(true);
+    children[0].emit('exit', 137);
+    expect(options.saveCredential).toHaveBeenLastCalledWith(null);
+    expect(options.forgetDevice).not.toHaveBeenCalled();
+  });
+
+  it('forgets the enrollment record only after Disconnect verified the worker stopped', async () => {
+    const { manager, options, children } = setup();
+    await manager.setEnabled(true);
+    const order: string[] = [];
+    children[0].once('exit', () => order.push('worker-exit'));
+    options.forgetDevice.mockImplementation(() => order.push('forget'));
+    await manager.setEnabled(false);
+    expect(order).toEqual(['worker-exit', 'forget']);
+  });
+
+  it('enrolls again only after the Server refused the saved enrollment', async () => {
+    const { manager, options, children } = setup();
+    await manager.setEnabled(true);
+    expect(options.requestCredential).toHaveBeenLastCalledWith({
+      reenroll: false,
+    });
+    children[0].emit('message', {
+      type: 'agentlet:authorization-required',
+    });
+    await manager.setEnabled(true);
+    expect(options.requestCredential).toHaveBeenLastCalledWith({
+      reenroll: true,
+    });
+  });
+
+  it('keeps an explicit Disconnect retryable when removing the record fails', async () => {
+    const { manager, options } = setup();
+    await manager.setEnabled(true);
+    options.forgetDevice.mockImplementationOnce(() => {
+      throw new Error('EACCES');
+    });
+    await manager.setEnabled(false);
+    expect(manager.getState()).toMatchObject({
+      enabled: true,
+      status: 'error',
+      error: expect.stringContaining('Disconnect again to finish'),
+    });
+    // Autostart stays off: only the forget marker was saved.
+    expect(options.saveCredential).toHaveBeenLastCalledWith({ kind: 'forget' });
+    await manager.setEnabled(false);
+    expect(options.forgetDevice).toHaveBeenCalledTimes(2);
+    expect(manager.getState()).toMatchObject({
+      enabled: false,
+      status: 'disabled',
+    });
+    expect(options.start).toHaveBeenCalledOnce();
+  });
+
+  it('finishes an unfinished Disconnect at launch without starting a worker', async () => {
+    const { manager, options } = setup({ kind: 'forget' });
+    await manager.restore();
+    expect(options.forgetDevice).toHaveBeenCalledOnce();
+    expect(options.start).not.toHaveBeenCalled();
+    expect(manager.getState()).toMatchObject({
+      enabled: false,
+      status: 'disabled',
+    });
+  });
+
+  it('keeps Disconnect available after launch when the removal still fails', async () => {
+    const { manager, options } = setup({ kind: 'forget' });
+    options.forgetDevice.mockImplementation(() => {
+      throw new Error('EACCES');
+    });
+    await manager.restore();
+    expect(options.start).not.toHaveBeenCalled();
+    expect(manager.getState()).toMatchObject({
+      enabled: true,
+      status: 'error',
+    });
+  });
+
+  it('finishes an unfinished Disconnect before Connect, which then enrolls afresh', async () => {
+    const { manager, options } = setup({ kind: 'forget' });
+    options.forgetDevice.mockImplementationOnce(() => {
+      throw new Error('EACCES');
+    });
+    await manager.restore();
+    const order: string[] = [];
+    options.forgetDevice.mockImplementation(() => order.push('forget'));
+    options.requestCredential.mockImplementation(async () => {
+      order.push('request');
+      return { kind: 'device', maxAgents: 1, enrollmentCode: 'code' };
+    });
+    await manager.setEnabled(true);
+    expect(order).toEqual(['forget', 'request']);
   });
 });
