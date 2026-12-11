@@ -426,7 +426,7 @@ export const QuestionNode = memo(
         {...surface.nodeWrapperProps}
       >
         {isContentMissing ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <QuestionConversationCard
             {...surface.bodyProps}

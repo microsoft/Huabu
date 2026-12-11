@@ -122,6 +122,30 @@ test('the nightly version uses the Shanghai calendar date and the short SHA', ()
   );
 });
 
+test('nightly build IDs isolate publications while preserving their displayed identity', () => {
+  const input = {
+    productVersion: '0.9.2',
+    revision: SHA,
+    date: new Date('2026-11-20T17:00:00Z'),
+  };
+  const first = nightlyVersion({ ...input, buildId: '123' });
+  const second = nightlyVersion({ ...input, buildId: '124' });
+  assert.equal(first, '0.9.2-nightly.20261121.g0b4438c.123');
+  assert.notEqual(first, second);
+  assert.ok(isNightlyVersion(first));
+  assert.equal(buildVersion({ version: first, revision: SHA }), first);
+  assert.equal(
+    buildVersion({ version: first, revision: SHA, dirty: true }),
+    `${first}+dirty`,
+  );
+  for (const buildId of ['', '0', '01', '-1', '123.bad']) {
+    assert.throws(
+      () => nightlyVersion({ ...input, buildId }),
+      /positive integer/,
+    );
+  }
+});
+
 test('SOURCE_REVISION replaces Git and is never dirty', () => {
   assert.deepEqual(
     resolveRevision({ SOURCE_REVISION: ` ${SHA.toUpperCase()} ` }),

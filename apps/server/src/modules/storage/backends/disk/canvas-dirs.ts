@@ -7,14 +7,22 @@
  * when an entry is missing (legacy layout where dirName === canvasId).
  */
 
-import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  renameSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { SPACE_JSON_FILENAME } from './layout.js';
 import { NameIndex, type NameIndexResult } from './name-index.js';
+import { readValidCanvasFile } from './space-record-validation.js';
 import {
   readJsonStrict,
   resolveDirectChildPath,
+  sanitizeId,
 } from '../../../../utils/fs.js';
 import {
   dedupeName,
@@ -184,7 +192,59 @@ export function canvasDirName(canvasId: string): string {
   return dirState().index.get(canvasId)?.filename ?? canvasId;
 }
 
-/** Ordinary user-visible Spaces. */
+export type CanvasDeletionTarget =
+  { kind: 'owned' | 'orphan'; root: string };
+
+/** The index locates a candidate; only the current on-disk record proves ownership. */
+export function resolveCanvasDeletionTarget(
+  canvasId: string,
+): CanvasDeletionTarget | null {
+  const id = sanitizeId(canvasId, 'canvasId');
+  ensureScanned();
+  const { index } = dirState();
+  const owned = index.get(id);
+  const filename = owned?.filename ?? id;
+  const name = normalizeForCompare(filename);
+  if (
+    filename === 'setting' ||
+    filename.startsWith('.') ||
+    (!owned && (name === 'setting' || index.findByName(filename)))
+  ) {
+    return null;
+  }
+
+  const workspacePath = getWorkspacePath();
+  const root = resolveDirectChildPath(workspacePath, filename);
+  const directory = lstatSync(root, { throwIfNoEntry: false });
+  if (!directory) return null;
+  if (!directory.isDirectory())
+    throw new Error(
+      `Refusing deletion through a non-directory Space root: ${root}`,
+    );
+
+  if (name === 'setting') {
+    const settings = statSync(
+      resolveDirectChildPath(workspacePath, 'setting'),
+      {
+        throwIfNoEntry: false,
+      },
+    );
+    if (settings?.dev === directory.dev && settings.ino === directory.ino)
+      return null;
+  }
+
+  const recordPath = resolveDirectChildPath(root, SPACE_JSON_FILENAME);
+  const record = lstatSync(recordPath, { throwIfNoEntry: false });
+  if (!owned) return record ? null : { kind: 'orphan', root };
+  if (!record) return null;
+  if (!record.isFile())
+    throw new Error(
+      `Refusing deletion without a regular Space record: ${recordPath}`,
+    );
+  return readValidCanvasFile(recordPath, id) ? { kind: 'owned', root } : null;
+}
+
+/** Ordinary user-visible Spaces only. */
 export function listCanvasDirEntries(): CanvasDirEntry[] {
   ensureScanned();
   return dirState().index.list();

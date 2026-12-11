@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import { Highlighter, Trash2 } from 'lucide-react';
+import { Highlighter, RefreshCw, Trash2 } from 'lucide-react';
 import {
   startTransition,
   useCallback,
@@ -67,6 +67,7 @@ import {
   updateRetainedPdfPages,
   updateVisiblePdfPages,
 } from './pdfPageRendering';
+import { NodeNotice } from '../NodeNotice';
 import { PDFPageWithOverlay } from './PDFPageWithOverlay';
 import {
   readPdfHighlightText,
@@ -952,19 +953,22 @@ export function PdfPreviewCore({
           {!hasSource || externalFailed ? (
             emptyState
           ) : browserLoadError && showInlineRetryError ? (
-            <div className="text-danger-fg p-4 text-xs">
-              {t('node.errorLoadingPdf')}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setBrowserErrorKey(null);
-                  setFailedSource(null);
-                  setLoadAttempt((attempt) => attempt + 1);
-                }}
-              >
-                {t('messages.retry')}
-              </Button>
+            <div className="min-h-0 flex-1">
+              <NodeNotice
+                name={title}
+                status={t('node.errorLoadingPdf')}
+                actions={[
+                  {
+                    label: t('messages.retry'),
+                    icon: RefreshCw,
+                    onClick: () => {
+                      setBrowserErrorKey(null);
+                      setFailedSource(null);
+                      setLoadAttempt((attempt) => attempt + 1);
+                    },
+                  },
+                ]}
+              />
             </div>
           ) : browserBlobUrl ? (
             <iframe
@@ -1049,18 +1053,23 @@ export function PdfPreviewCore({
                     loading=""
                     error={
                       showInlineRetryError ? (
-                        <div className="text-danger-fg p-4 text-xs">
-                          {t('node.errorLoadingPdf')}
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setFailedSource(null);
-                              setLoadAttempt((attempt) => attempt + 1);
-                            }}
-                          >
-                            {t('messages.retry')}
-                          </Button>
+                        // The notice sizes itself from its container, and
+                        // this slot has no height of its own.
+                        <div className="h-40 w-full">
+                          <NodeNotice
+                            name={title}
+                            status={t('node.errorLoadingPdf')}
+                            actions={[
+                              {
+                                label: t('messages.retry'),
+                                icon: RefreshCw,
+                                onClick: () => {
+                                  setFailedSource(null);
+                                  setLoadAttempt((attempt) => attempt + 1);
+                                },
+                              },
+                            ]}
+                          />
                         </div>
                       ) : (
                         ''
@@ -1068,6 +1077,11 @@ export function PdfPreviewCore({
                     }
                     className={clsx(
                       'flex flex-col items-center',
+                      // Pages centre at their own width, but the error
+                      // message has none: stretch it across the document.
+                      // (Matched by attribute because Tailwind reads the
+                      // underscores in the library's class name as spaces.)
+                      '[&>[class*=message--error]]:self-stretch',
                       pageGapClassName,
                     )}
                   >

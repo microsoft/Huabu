@@ -17,6 +17,7 @@ import {
   listCanvasDirEntries,
   refreshCanvasDirIndex,
   registerCanvasDir,
+  resolveCanvasDeletionTarget,
   suggestCanvasDir,
 } from './canvas-dirs.js';
 import { canvasJsonPath, SPACE_JSON_FILENAME } from './layout.js';
@@ -24,6 +25,7 @@ import {
   forgetCanvasStore,
   getCanvasStore,
 } from './legacy/canvas-store-cache.js';
+import { clearSpaceNodeTombstones } from './legacy/node-tombstones.js';
 import { withSpaceDirHandlesReleased } from './space-dir-handles.js';
 import { readValidCanvasFile } from './space-record-validation.js';
 import { readDiskSpaceRecord } from './space-record.js';
@@ -39,6 +41,7 @@ import {
   beginSpaceDeleteAdmission,
 } from '../../space-lifecycle-admission.js';
 
+import type { CanvasDeletionTarget } from './canvas-dirs.js';
 import type { RenameSelfResult } from './legacy/canvas-store.js';
 import type { CanvasFile } from '../../../canvas/persistence-types.js';
 import type {
@@ -148,11 +151,20 @@ export class DiskSpaceRepository implements SpaceRepository {
   async beginDelete(input: SpaceDeleteInput): Promise<SpaceBeginDeleteResult> {
     this.#assertActiveWorkspace();
     const canvasId = sanitizeId(input.canvasId, 'canvasId');
-    const store = getCanvasStore(canvasId);
     const release = await beginSpaceDeleteAdmission(
       this.#workspacePath,
       canvasId,
     );
+    let target: CanvasDeletionTarget | null;
+    try {
+      this.#assertActiveWorkspace();
+      refreshCanvasDirIndex();
+      target = resolveCanvasDeletionTarget(canvasId);
+    } catch (error) {
+      release();
+      throw error;
+    }
+    const expectedRoot = target?.kind === 'owned' ? target.root : null;
     let state: 'open' | 'finishing' | 'closed' = 'open';
     const close = (): void => {
       if (state === 'closed') return;
@@ -166,8 +178,14 @@ export class DiskSpaceRepository implements SpaceRepository {
         }
         state = 'finishing';
         try {
+          this.#assertActiveWorkspace();
+          if (expectedRoot === null) {
+            forgetCanvasStore(canvasId);
+            clearSpaceNodeTombstones(this.#workspacePath, canvasId);
+            return { ok: false as const, reason: 'not-found' as const };
+          }
           const deleted = await withSpaceDirHandlesReleased(canvasId, () =>
-            store.destroy(),
+            getCanvasStore(canvasId).destroy(expectedRoot),
           );
           forgetCanvasStore(canvasId);
           return deleted

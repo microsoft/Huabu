@@ -87,7 +87,7 @@ export const ImageNode = memo(
         keepAspectRatio={true}
       >
         {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="flex h-full flex-col rounded-[inherit]">
             <div className="relative h-full w-full overflow-hidden rounded-[inherit]">

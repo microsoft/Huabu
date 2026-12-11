@@ -429,6 +429,164 @@ test('release source rejects feature branches and tags outside main/release ance
   );
 });
 
+test('nightly jobs share the pipeline start date and reject non-main sources or explicit tags', async (t) => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'huabu-nightly-source-'));
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  await mkdir(path.join(repo, 'apps', 'desktop'), { recursive: true });
+  const pkg = path.join(repo, 'apps', 'desktop', 'package.json');
+  await writeFile(pkg, '{"version":"1.2.3-rc.1"}\n');
+  const revision = 'abcdef0123456789abcdef0123456789abcdef01';
+  const options = {
+    nightly: true,
+    date: new Date('2026-12-10T19:00:00Z'),
+    buildId: '1430001',
+  };
+  const expected = {
+    version: '1.2.3-nightly.20261211.gabcdef0.1430001',
+    tag: 'v1.2.3-nightly.20261211.gabcdef0.1430001',
+    installerName: 'Huabu-Setup-1.2.3-nightly.20261211.gabcdef0.1430001.exe',
+  };
+  for (let job = 0; job < 3; job++)
+    assert.deepEqual(
+      await prepareRelease(repo, 'refs/heads/main', revision, '', options),
+      expected,
+    );
+  const stdout = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('./esrp-release-source.mjs', import.meta.url))],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BUILD_SOURCESDIRECTORY: repo,
+        BUILD_SOURCEBRANCH: 'refs/heads/main',
+        BUILD_SOURCEVERSION: revision,
+        RELEASE_TAG: 'auto',
+        NIGHTLY_BUILD: 'True',
+        RELEASE_DATE: options.date.toISOString(),
+        NIGHTLY_BUILD_ID: options.buildId,
+      },
+    },
+  );
+  assert.ok(
+    stdout.includes(
+      `##vso[task.setvariable variable=ReleaseTagOutput;isOutput=true]${expected.tag}`,
+    ),
+  );
+  assert.equal(
+    JSON.parse(await readFile(pkg, 'utf8')).version,
+    expected.version,
+  );
+  const otherRun = await prepareRelease(repo, 'refs/heads/main', revision, '', {
+    ...options,
+    buildId: '1430002',
+  });
+  assert.equal(otherRun.tag, 'v1.2.3-nightly.20261211.gabcdef0.1430002');
+  assert.notEqual(otherRun.installerName, expected.installerName);
+  const before = await readFile(pkg, 'utf8');
+  for (const ref of ['refs/heads/release', 'refs/tags/v1.2.3']) {
+    await assert.rejects(
+      prepareRelease(repo, ref, revision, '', options),
+      /Nightly signing requires main/,
+    );
+  }
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, 'v1.2.3', options),
+    /releaseTag as auto/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, '', {
+      nightly: true,
+      date: new Date('invalid'),
+    }),
+    /valid pipeline start date/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, '', {
+      ...options,
+      buildId: undefined,
+    }),
+    /pipeline build ID/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, 'auto'),
+    /Release tag must be valid semver/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', 'bad-sha', '', options),
+    /full commit SHA/,
+  );
+  await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, expected.tag),
+    /Use nightly mode/,
+  );
+  assert.equal(await readFile(pkg, 'utf8'), before);
+});
+
+test('ADO owns the daily nightly schedule and publishes only after draft asset upload succeeds', async () => {
+  assert.equal(
+    pipeline.parameters.find(({ name }) => name === 'releaseTag').default,
+    'auto',
+  );
+  assert.deepEqual(pipeline.schedules, [
+    {
+      cron: '0 19 * * *',
+      displayName: 'Nightly at 03:00 Asia/Shanghai',
+      branches: { include: ['main'] },
+      always: true,
+    },
+  ]);
+  assert.deepEqual(pipeline.trigger.tags.exclude, ['v*-nightly.*']);
+  assert.match(pipeline.variables.IsNightly, /Build\.Reason.*Schedule/);
+  assert.match(pipeline.variables.IsNightly, /parameters\.nightly/);
+  assert.match(pipeline.variables.ReleaseDate, /pipeline\.startTime/);
+  const prepareSteps = pipeline.stages.flatMap(({ jobs }) =>
+    jobs.flatMap(({ steps }) =>
+      steps.filter(
+        ({ pwsh, bash }) =>
+          pwsh?.includes('esrp-release-source.mjs') ||
+          bash?.includes('esrp-release-source.mjs'),
+      ),
+    ),
+  );
+  assert.equal(prepareSteps.length, 3);
+  for (const { env } of prepareSteps) {
+    assert.equal(env.NIGHTLY_BUILD, '$(IsNightly)');
+    assert.equal(env.RELEASE_DATE, '$(ReleaseDate)');
+    assert.equal(env.NIGHTLY_BUILD_ID, '$(Build.BuildId)');
+  }
+  assert.equal(prepareSteps[0].name, 'releaseSource');
+  const release = pipeline.stages.find(({ stage }) => stage === 'Release')
+    .jobs[0];
+  assert.equal(
+    release.variables.ReleaseTag,
+    "$[stageDependencies.BuildMac.Windows.outputs['releaseSource.ReleaseTagOutput']]",
+  );
+  const [upload, publish] = release.steps.filter(
+    ({ task }) => task === 'GitHubRelease@1',
+  );
+  assert.equal(upload.inputs.isDraft, true);
+  assert.equal(upload.inputs.isPreRelease, '$(IsNightly)');
+  assert.equal(
+    publish.condition,
+    "and(succeeded(), eq(variables['IsNightly'], 'True'), eq('${{ parameters.buildMacOS }}', 'True'))",
+  );
+  assert.equal(publish.inputs.isDraft, false);
+  assert.equal(publish.inputs.isPreRelease, true);
+  assert.equal(publish.inputs.assets, '');
+  assert.equal(publish.inputs.assetUploadMode, 'replace');
+  assert.equal(publish.inputs.makeLatest, 'false');
+  assert.match(publish.inputs.releaseNotesInline, /Not a stable release/);
+  assert.equal(publish.inputs.tag, upload.inputs.tag);
+  assert.equal(publish.inputs.gitHubConnection, upload.inputs.gitHubConnection);
+  assert.equal(
+    existsSync(
+      new URL('../../../.github/workflows/nightly.yml', import.meta.url),
+    ),
+    false,
+  );
+});
+
 test('Mac stages copy Windows authentication and stop before finalization or release on ESRP failure', () => {
   const [build, sign, finalize, release] = pipeline.stages;
   assert.deepEqual(

@@ -138,6 +138,59 @@ async function launch(remote = false) {
     'loading desktop Shell',
   );
   await shell.waitForFunction(() => Boolean(window.electronBridge?.tabs));
+  if (process.platform === 'win32') {
+    await shell.getByRole('tab', { name: /首页|Home/ }).waitFor();
+    const chrome = await shell.getByRole('tablist').evaluate((element) => {
+      const strip = element.parentElement;
+      const style = getComputedStyle(strip);
+      const divider = getComputedStyle(strip, '::after');
+      const overlay = window.navigator.windowControlsOverlay;
+      if (!overlay?.visible)
+        throw new Error('Windows title-bar overlay is unavailable');
+      return {
+        left: element.getBoundingClientRect().left,
+        border: style.borderBottomWidth,
+        width: strip.getBoundingClientRect().width,
+        height: strip.getBoundingClientRect().height,
+        overlayBottom: overlay.getTitlebarAreaRect().bottom,
+        divider: {
+          height: parseFloat(divider.height),
+          width: parseFloat(divider.width),
+          top: parseFloat(divider.top),
+          background: divider.backgroundColor,
+          pointerEvents: divider.pointerEvents,
+        },
+        tabRadius: getComputedStyle(
+          element.querySelector('[role="tab"][aria-selected="true"]')
+            .parentElement,
+        ).borderTopRightRadius,
+      };
+    });
+    assert.equal(
+      chrome.left,
+      8,
+      'Home must keep an 8px inset from the left window edge.',
+    );
+    assert.equal(
+      chrome.tabRadius,
+      '8px',
+      'The selected Windows tab must have restrained corner rounding.',
+    );
+    assert.equal(
+      chrome.border,
+      '0px',
+      'The divider must not shrink Tab layout.',
+    );
+    assert.equal(chrome.divider.height, 1);
+    assert.equal(chrome.divider.width, chrome.width);
+    assert.equal(chrome.divider.top, chrome.height - 1);
+    assert.equal(chrome.divider.pointerEvents, 'none');
+    assert.notEqual(chrome.divider.background, 'rgba(0, 0, 0, 0)');
+    assert.ok(
+      chrome.overlayBottom <= chrome.divider.top,
+      'The full-width divider must remain below native caption coverage',
+    );
+  }
   await electron
     .evaluate(({ app, BrowserWindow }) => {
       for (const win of BrowserWindow.getAllWindows())
@@ -351,6 +404,32 @@ try {
       return {
         height: strip.getBoundingClientRect().height,
         controls,
+        tabs: Array.from(strip.querySelectorAll('[role="tab"]')).map((tab) => {
+          const segment = tab.parentElement;
+          const style = getComputedStyle(segment);
+          const bounds = segment.getBoundingClientRect();
+          const stripBounds = strip.getBoundingClientRect();
+          return {
+            nextActive:
+              segment.nextElementSibling
+                ?.querySelector('[role="tab"]')
+                ?.getAttribute('aria-selected') === 'true',
+            separator: getComputedStyle(segment, '::after').display,
+            border: style.borderRightColor,
+            radii: [
+              style.borderTopLeftRadius,
+              style.borderTopRightRadius,
+              style.borderBottomLeftRadius,
+              style.borderBottomRightRadius,
+            ],
+            corners: segment.querySelectorAll(':scope > span[aria-hidden]')
+              .length,
+            insetTop: bounds.top - stripBounds.top,
+            insetBottom: stripBounds.bottom - bounds.bottom,
+          };
+        }),
+        gap: getComputedStyle(strip.querySelector('[role="tablist"]'))
+          .columnGap,
         titles: Array.from(strip.querySelectorAll('[role="tab"]'))
           .filter((tab) => !tab.querySelector('svg'))
           .map((tab) => ({
@@ -360,6 +439,9 @@ try {
           })),
         home: {
           selected: home.getAttribute('aria-selected') === 'true',
+          highlighted: home.parentElement.matches(
+            ':hover, :has(:focus-visible)',
+          ),
           offsetX: glyph.x + glyph.width / 2 - segment.x - segment.width / 2,
           offsetY: glyph.y + glyph.height / 2 - segment.y - segment.height / 2,
           background: getComputedStyle(home.parentElement).backgroundColor,
@@ -372,6 +454,25 @@ try {
       36,
       'The title strip must retain its existing height',
     );
+    if (process.platform === 'win32') {
+      assert.equal(
+        chrome.gap,
+        '0px',
+        'Windows Tabs must form a continuous segmented row',
+      );
+      for (const tab of chrome.tabs) {
+        assert.deepEqual(tab.radii, ['8px', '8px', '4px', '4px']);
+        assert.equal(
+          tab.corners,
+          0,
+          'Independent Tabs must not have outward tails',
+        );
+        assert.equal(tab.insetTop, 4);
+        assert.equal(tab.insetBottom, 4, 'Tabs must not join the content area');
+        assert.equal(tab.border, 'rgba(0, 0, 0, 0)');
+        if (tab.nextActive) assert.equal(tab.separator, 'none');
+      }
+    }
     assert.ok(
       chrome.controls.length >= 4,
       'The persistent chrome icons must be present',
@@ -384,7 +485,7 @@ try {
       Math.abs(chrome.home.offsetY) <= 0.5,
       'Home must be vertically centered within its segment',
     );
-    if (chrome.home.selected) {
+    if (chrome.home.selected || chrome.home.highlighted) {
       assert.notEqual(
         chrome.home.background,
         'rgba(0, 0, 0, 0)',
@@ -403,11 +504,12 @@ try {
       );
     }
     for (const control of chrome.controls) {
-      assert.equal(control.width, 16, `${control.label} must use a 16px icon`);
-      assert.equal(control.height, 16, `${control.label} must use a 16px icon`);
+      const iconSize = 16;
+      assert.equal(control.width, iconSize, `${control.label} icon width`);
+      assert.equal(control.height, iconSize, `${control.label} icon height`);
       assert.ok(
         control.targetWidth >= 28 && control.targetHeight >= 28,
-        `${control.label} must have at least a 28px click target`,
+        `${control.label} must have at least a 28px click target: ${JSON.stringify(control)}`,
       );
     }
     for (const title of chrome.titles) {
@@ -583,6 +685,8 @@ try {
         expectedRight:
           strip.getBoundingClientRect().right -
           parseFloat(getComputedStyle(strip).paddingRight),
+        captionGap:
+          window.innerWidth - 138 - button.getBoundingClientRect().right,
       };
     },
     settingsLabels.open,
@@ -597,6 +701,18 @@ try {
     Math.abs(workspacePosition.right - workspacePosition.expectedRight) <= 1,
     'Workspace must be the rightmost application action',
   );
+  if (process.platform === 'win32') {
+    assert.equal(
+      workspacePosition.gap,
+      4,
+      'Settings and Workspace must have a 4px gap',
+    );
+    assert.equal(
+      workspacePosition.captionGap,
+      8,
+      'Application actions must stay 8px clear of native captions',
+    );
+  }
   async function openSettingsFromShell(page) {
     await shell
       .getByRole('button', { name: settingsLabels.open, exact: true })
@@ -1300,6 +1416,37 @@ try {
     name: 'Navigation parent',
     exact: true,
   });
+  if (process.platform === 'win32') {
+    await parentTab.click();
+    await waitFor(
+      async () => (await parentTab.getAttribute('aria-selected')) === 'true',
+      'selecting the trailing Tab for background-divider checks',
+    );
+    const homeSegment = shell
+      .getByRole('tab', { name: workspaceLabels.home, exact: true })
+      .locator('..');
+    const nextBackground = homeSegment.locator('xpath=following-sibling::*[1]');
+    for (const hovered of [homeSegment, nextBackground]) {
+      await hovered.hover();
+      assert.deepEqual(
+        await homeSegment.evaluate((segment) => {
+          const separator = getComputedStyle(segment, '::after');
+          return {
+            display: separator.display,
+            width: separator.width,
+            height: separator.height,
+          };
+        }),
+        { display: 'block', width: '1px', height: '16px' },
+        'Hovering either side must preserve the short divider between background Tabs',
+      );
+    }
+    await childTab.click();
+    await waitFor(
+      async () => (await childTab.getAttribute('aria-selected')) === 'true',
+      'restoring the selected Tab before drag checks',
+    );
+  }
   const childBounds = await childTab.boundingBox();
   const parentBounds = await parentTab.boundingBox();
   assert.ok(childBounds && parentBounds);
@@ -1311,6 +1458,15 @@ try {
   await shell.mouse.move(dragStartX + 6, dragY);
   const dragOverlay = shell.getByTestId('desktop-tab-drag-overlay');
   await dragOverlay.waitFor({ state: 'visible' });
+  if (process.platform === 'win32') {
+    assert.equal(
+      await dragOverlay.evaluate(
+        (element) => getComputedStyle(element).borderRadius,
+      ),
+      '8px 8px 4px 4px',
+      'Dragging must preserve the Tab corner geometry',
+    );
+  }
   await shell.mouse.move(dragEndX, dragY, { steps: 12 });
   await waitFor(
     async () =>
@@ -1339,7 +1495,7 @@ try {
     await childTab
       .locator('..')
       .evaluate((segment) => getComputedStyle(segment).opacity),
-    '0.3',
+    '0',
   );
   assert.equal(
     (await shell.evaluate(() => window.electronBridge.tabs.getState()))
@@ -1364,7 +1520,70 @@ try {
     'Reduced motion must disable neighbour animation',
   );
   await shell.emulateMedia({ reducedMotion: 'no-preference' });
+  await shell.evaluate(() => {
+    window.tabsSmokeDropFrames = new Promise((resolve) => {
+      document.addEventListener(
+        'pointerup',
+        () => {
+          const frames = [];
+          const sample = () => {
+            frames.push({
+              overlay: !!document.querySelector(
+                '[data-testid="desktop-tab-drag-overlay"]',
+              ),
+              tabs: Array.from(
+                document.querySelectorAll('[data-desktop-tab-id]'),
+              ).map((segment) => {
+                const style = getComputedStyle(segment);
+                const close = segment.querySelector('button:not([role="tab"])');
+                return {
+                  opacity: style.opacity,
+                  offset:
+                    style.transform === 'none'
+                      ? 0
+                      : new DOMMatrixReadOnly(style.transform).m41,
+                  close: close
+                    ? {
+                        opacity: getComputedStyle(close).opacity,
+                        expectedVisible:
+                          segment.matches(':hover, :has(:focus-visible)') ||
+                          window.matchMedia('(hover: none)').matches,
+                      }
+                    : null,
+                };
+              }),
+            });
+            if (frames.length < 18) window.requestAnimationFrame(sample);
+            else resolve(frames);
+          };
+          window.requestAnimationFrame(sample);
+        },
+        { once: true },
+      );
+    });
+  });
   await shell.mouse.up();
+  const dropFrames = await shell.evaluate(() => window.tabsSmokeDropFrames);
+  for (const frame of dropFrames) {
+    assert.equal(frame.overlay, false, 'Release must remove the drag overlay');
+    for (const tab of frame.tabs) {
+      assert.equal(tab.opacity, '1', 'Release must restore Tab visibility');
+      assert.ok(
+        Math.abs(tab.offset) < 0.5,
+        'Release must not leave a sliding Tab ghost',
+      );
+      if (tab.close) {
+        assert.equal(
+          tab.close.opacity,
+          tab.close.expectedVisible ? '1' : '0',
+          'Release must neither dim hovered close controls nor flash background ones',
+        );
+      }
+    }
+  }
+  console.log(
+    'Verified 18 drag-release frames without overlay, opacity, or transform ghosts',
+  );
   await dragOverlay.waitFor({ state: 'detached' });
   await waitFor(async () => {
     const snapshot = await shell.evaluate(() =>
@@ -1427,10 +1646,102 @@ try {
   await home.locator(`a[href="/canvas/${spaces[0].canvasId}"]`).click();
   const a = await content(spaces[0].canvasId);
   await assertTabIconSizes();
+  if (process.platform === 'win32') {
+    const backgroundSegment = shell
+      .getByRole('tab', { selected: true })
+      .locator('..')
+      .locator('xpath=preceding-sibling::*[1]');
+    const bounds = await backgroundSegment.boundingBox();
+    await backgroundSegment.hover();
+    const wasDark = await shell.evaluate(() =>
+      document.documentElement.classList.contains('dark'),
+    );
+    try {
+      for (const dark of [false, true]) {
+        await shell.evaluate(
+          (value) => document.documentElement.classList.toggle('dark', value),
+          dark,
+        );
+        const highlight = await backgroundSegment.evaluate((segment) => {
+          const style = getComputedStyle(segment);
+          const selected = document.querySelector(
+            '[role="tab"][aria-selected="true"]',
+          ).parentElement;
+          const strip = segment.closest('[role="tablist"]').parentElement;
+          const context = document.createElement('canvas').getContext('2d');
+          if (!context) throw new Error('Cannot sample Tab background colors');
+          const sample = (color) => {
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = getComputedStyle(strip).backgroundColor;
+            context.fillRect(0, 0, 1, 1);
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+          };
+          const hoveredColor = sample(style.backgroundColor);
+          const selectedColor = sample(
+            getComputedStyle(selected).backgroundColor,
+          );
+          return {
+            colorDifference:
+              selectedColor.reduce(
+                (sum, channel, index) =>
+                  sum + Math.abs(channel - hoveredColor[index]),
+                0,
+              ) / 3,
+            radius: style.borderRadius,
+            insetLayer: getComputedStyle(segment, '::before').content,
+            corners: segment.querySelectorAll(':scope > span[aria-hidden]')
+              .length,
+            gap:
+              selected.getBoundingClientRect().left -
+              segment.getBoundingClientRect().right,
+            selected: segment
+              .querySelector('[role="tab"]')
+              .getAttribute('aria-selected'),
+          };
+        });
+        assert.ok(
+          highlight.colorDifference >= 6,
+          `Hover and selection must remain distinct (dark=${dark}, RGB difference=${highlight.colorDifference})`,
+        );
+        assert.equal(highlight.radius, '8px 8px 4px 4px');
+        assert.equal(highlight.insetLayer, 'none');
+        assert.equal(highlight.corners, 0);
+        assert.equal(
+          highlight.gap,
+          0,
+          'Hover must preserve the segmented Tab layout',
+        );
+        assert.equal(
+          highlight.selected,
+          'false',
+          'Hover must not activate a Tab',
+        );
+      }
+    } finally {
+      await shell.evaluate(
+        (value) => document.documentElement.classList.toggle('dark', value),
+        wasDark,
+      );
+    }
+    assert.deepEqual(
+      await backgroundSegment.boundingBox(),
+      bounds,
+      'Hover must not change Tab geometry',
+    );
+  }
   const activeSegment = shell
     .getByRole('tab', { name: 'Tabs smoke A', exact: true })
     .locator('..');
   const closeControl = activeSegment.locator('button').last();
+  const disabledCloseOpacity = (button) => {
+    const disabled = button.disabled;
+    button.disabled = true;
+    const opacity = getComputedStyle(button).opacity;
+    button.disabled = disabled;
+    return opacity;
+  };
   await shell.evaluate(() => document.activeElement?.blur());
   await shell.mouse.move(790, 35);
   await waitFor(
@@ -1439,6 +1750,11 @@ try {
         (button) => getComputedStyle(button).opacity === '0',
       ),
     'hiding Tab close controls outside hover and keyboard focus',
+  );
+  assert.equal(
+    await closeControl.evaluate(disabledCloseOpacity),
+    '0',
+    'Disabling a hidden close control must not reveal it at half opacity',
   );
   const restingWidth = await activeSegment.evaluate(
     (segment) => segment.getBoundingClientRect().width,
@@ -1449,12 +1765,50 @@ try {
     '1',
   );
   assert.equal(
+    await closeControl.evaluate(disabledCloseOpacity),
+    '1',
+    'Pending operations must preserve hovered close controls at full opacity',
+  );
+  assert.equal(
     await activeSegment.evaluate(
       (segment) => segment.getBoundingClientRect().width,
     ),
     restingWidth,
     'Revealing the close control must not move the Tab title',
   );
+  if (process.platform === 'win32') {
+    assert.equal(
+      await activeSegment.evaluate(
+        (segment) => getComputedStyle(segment, '::before').content,
+      ),
+      'none',
+      'The selected Tab must not acquire an inset hover layer',
+    );
+    await closeControl.hover();
+    await waitFor(
+      () =>
+        closeControl.evaluate(
+          (button) =>
+            getComputedStyle(button, '::before').backgroundColor !==
+            'rgba(0, 0, 0, 0)',
+        ),
+      'showing independent close-button hover feedback',
+    );
+    assert.deepEqual(
+      await closeControl.evaluate((button) => {
+        const target = button.getBoundingClientRect();
+        const style = getComputedStyle(button, '::before');
+        return {
+          width:
+            target.width - parseFloat(style.left) - parseFloat(style.right),
+          height:
+            target.height - parseFloat(style.top) - parseFloat(style.bottom),
+        };
+      }),
+      { width: 20, height: 20 },
+      'Close hover feedback must stay inset within its preserved 28px target',
+    );
+  }
   if (process.env.HUABU_TABS_SCREENSHOT) {
     await shell.screenshot({
       path: process.env.HUABU_TABS_SCREENSHOT.replace(

@@ -269,6 +269,7 @@ interface ElectronBridge {
   titleBarHeight: number;
   window?: ElectronWindowApi;
   diagnostics?: ElectronDiagnosticsApi;
+  eula?: { open(): Promise<void> };
   dialog?: ElectronDialogApi;
   files?: ElectronFilesApi;
   pagePreview?: ElectronPagePreviewApi;

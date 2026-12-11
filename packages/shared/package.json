@@ -6,6 +6,10 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
+    "./desktop-eula": {
+      "types": "./src/types/desktop-eula.ts",
+      "import": "./src/types/desktop-eula.ts"
+    },
     "./desktop-tabs": {
       "types": "./src/types/desktop-tabs.ts",
       "import": "./src/types/desktop-tabs.ts"

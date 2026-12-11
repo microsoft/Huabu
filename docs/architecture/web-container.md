@@ -9,7 +9,7 @@ The root `Dockerfile` builds the standalone web app for Linux. Its runtime conta
 The scheduled/manual job builds and tests a `linux/amd64` image before publishing those same local image bytes to GHCR:
 
 - `ghcr.io/microsoft/huabu:daily` points to the latest successful daily/manual build.
-- `ghcr.io/microsoft/huabu:<nightly-version>` names the commit's nightly build, for example `0.9.2-nightly.20261120.g0b4438c`. It uses the same nightly version as the desktop nightly for that commit, and a rerun on the same day and commit replaces it.
+- `ghcr.io/microsoft/huabu:<nightly-version>` names the commit's nightly build, for example `0.9.2-nightly.20261120.g0b4438c`. It shares the canonical version generator with desktop nightlies; ADO desktop releases additionally append their numeric Build ID to isolate concurrent publication. An image rerun on the same day and commit replaces that image tag.
 - `ghcr.io/microsoft/huabu:sha-<full-sha>-run-<run-id>-<attempt>` identifies one build.
 - The run summary records the digest. Pin that digest when deploying to App Service.
 

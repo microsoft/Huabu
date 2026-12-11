@@ -124,6 +124,9 @@ test('a failed upload stays as a card that can be retried', async ({
   // The emulated touch device starts with the pen, which owns every pointer.
   await page.keyboard.press('s');
   await expect(page.locator('[data-sketch-overlay]')).toHaveCount(0);
+  // A tap on the card, not on a button, says why it failed.
+  await failed.tap({ position: { x: 12, y: 12 } });
+  await expect(page.getByRole('tooltip')).toHaveText('Failed to save file');
   await failed.getByRole('button', { name: 'Retry' }).tap();
   await expect(page.locator('.react-flow__node-image')).toHaveCount(1);
   await expect(page.locator('[data-import-placeholder]')).toHaveCount(0);

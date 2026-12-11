@@ -29,6 +29,7 @@ import { DiskStructuredStore } from './structured-store.js';
 import { toSafeFilename } from '../../../../utils/naming.js';
 import { describeSpaceExtensionContract } from '../../ports/contracts/space-extension.contract.js';
 import { describeSpaceRepositoryContract } from '../../ports/contracts/space-repository.contract.js';
+import { beginSpaceDeleteAdmission } from '../../space-lifecycle-admission.js';
 
 import type { CanvasFile } from '../../../canvas/persistence-types.js';
 
@@ -83,6 +84,37 @@ afterEach(() => {
   for (const root of roots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('preserves a replacement owner that arrives after deletion admission', async () => {
+  const root = makeWorkspace('huabu-space-delete-owner-');
+  seedSpace(root, 'space-a', 'Project');
+  const spaces = new DiskSpaceRepository();
+  const deletion = await spaces.beginDelete({ canvasId: 'space-a' });
+  if (!deletion.ok) throw new Error('Expected deletion admission');
+
+  writeRecord(root, 'Project', record('space-b', 'Project'));
+  await expect(deletion.session.finish()).resolves.toEqual({
+    ok: false,
+    reason: 'not-found',
+  });
+  expect(await spaces.listIds()).toEqual(['space-b']);
+});
+
+it('releases queued deletion admission when the Workspace changed', async () => {
+  const root = makeWorkspace('huabu-space-delete-admission-');
+  seedSpace(root, 'space-a', 'Project');
+  const spaces = new DiskSpaceRepository();
+  const release = await beginSpaceDeleteAdmission(root, 'space-a');
+  const pending = spaces.beginDelete({ canvasId: 'space-a' });
+  makeWorkspace('huabu-space-delete-other-workspace-');
+  release();
+  await expect(pending).rejects.toThrow(/inactive workspace/i);
+
+  workspaceState.path = root;
+  const retry = await spaces.beginDelete({ canvasId: 'space-a' });
+  if (!retry.ok) throw new Error('Expected deletion admission to be released');
+  await retry.session.abort();
 });
 
 describeSpaceRepositoryContract('Disk', () => {

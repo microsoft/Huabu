@@ -14,6 +14,8 @@ export type { MissingFileKind } from './missingFile';
 export interface MissingFileBannerProps {
   /** Node ID — used by the Remove button to delete this node from the canvas. */
   nodeId: string;
+  /** The node's name, shown above the notice's status line. */
+  name?: string;
 }
 
 /**
@@ -22,34 +24,32 @@ export interface MissingFileBannerProps {
  * renamed outside the app. Always offers a Remove button so the user can
  * clean up the orphaned node with a single click.
  */
-export const MissingFileBanner = memo(({ nodeId }: MissingFileBannerProps) => {
-  const { t } = useTranslation();
-  const deleteNodes = usePreviewDeleteNodes();
+export const MissingFileBanner = memo(
+  ({ nodeId, name }: MissingFileBannerProps) => {
+    const { t } = useTranslation();
+    const deleteNodes = usePreviewDeleteNodes();
 
-  const handleRemove = useCallback(
-    (e: React.MouseEvent) => {
-      e.stopPropagation();
-      deleteNodes([nodeId]);
-    },
-    [deleteNodes, nodeId],
-  );
+    const handleRemove = useCallback(
+      () => deleteNodes([nodeId]),
+      [nodeId, deleteNodes],
+    );
 
-  return (
-    <NodeNotice
-      className="missing-file-banner rounded-md"
-      tone="warning"
-      title={t('node.nodeFileMissing')}
-      description={t('node.fileMissingDescription')}
-      actions={[
-        {
-          label: t('node.removeFromCanvas'),
-          icon: Trash2,
-          tone: 'danger',
-          onClick: handleRemove,
-        },
-      ]}
-    />
-  );
-});
+    return (
+      <NodeNotice
+        className="missing-file-banner"
+        name={name}
+        status={t('node.nodeFileMissing')}
+        detail={t('node.fileMissingDescription')}
+        actions={[
+          {
+            label: t('node.removeFromCanvas'),
+            icon: Trash2,
+            onClick: handleRemove,
+          },
+        ]}
+      />
+    );
+  },
+);
 
 MissingFileBanner.displayName = 'MissingFileBanner';

@@ -284,7 +284,7 @@ export const PDFNode = memo(
         className={missingFileKind ? undefined : 'bg-surface'}
       >
         {missingFileKind ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative flex h-full w-full flex-col">
             {/* Render the first page off-screen to capture a thumbnail when no

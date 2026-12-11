@@ -446,8 +446,8 @@ describe('PDFPreview browser-native PDF viewer toggle', () => {
       expect(createObjectURLSpy).not.toHaveBeenCalled();
       expect(container.querySelector('iframe')).toBeNull();
 
-      const retryButton = [...container.querySelectorAll('button')].find(
-        (button) => button.textContent === 'messages.retry',
+      const retryButton = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="messages.retry"]',
       );
       await act(async () => {
         retryButton?.click();

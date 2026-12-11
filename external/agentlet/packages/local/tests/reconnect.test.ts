@@ -45,7 +45,9 @@ function currentSocket(): ControlSocket {
   return socket;
 }
 
-function handshake(): void {
+function handshake(
+  result: unknown = { agentletId: 'machine-a', status: 'registered' },
+): void {
   const socket = currentSocket();
   socket.readyState = 1;
   socket.emit('open');
@@ -55,7 +57,7 @@ function handshake(): void {
       JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
-        result: { sessionId: 'machine-a' },
+        result,
       }),
     ),
     false,
@@ -107,29 +109,29 @@ afterEach(async () => {
 });
 
 describe('control reconnect lifecycle', () => {
-  it('reports the device identity rather than the server session ID on readiness', async () => {
+  it('requires a fresh registration for the current device on reconnect', async () => {
     const onEntry = vi.fn();
     await startDaemon(onEntry);
-    const socket = currentSocket();
-    socket.readyState = 1;
-    socket.emit('open');
-    socket.emit(
-      'message',
-      Buffer.from(
-        JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          result: { sessionId: 'control-session' },
-        }),
-      ),
-      false,
-    );
+    handshake();
     expect(onEntry).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'daemon_ready',
         agentletId: 'machine-a',
-        daemonId: 'control-session',
+        daemonId: 'machine-a',
       }),
+    );
+    onEntry.mockClear();
+    currentSocket().close();
+    await vi.advanceTimersByTimeAsync(1000);
+    handshake({ status: 'registered', agentletId: 'other-device' });
+    expect(currentSocket().readyState).toBe(3);
+    expect(onEntry).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'daemon_ready' }),
+    );
+    await vi.advanceTimersByTimeAsync(2000);
+    handshake();
+    expect(onEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ event: 'daemon_ready', agentletId: 'machine-a' }),
     );
   });
 

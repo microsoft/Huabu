@@ -10,7 +10,8 @@
  * - A nightly build (desktop nightly release and the daily container image)
  *   is `X.Y.Z-nightly.<YYYYMMDD>.g<sha7>`. The date, in `NIGHTLY_TIME_ZONE`,
  *   keeps nightlies ordered for semver comparison (auto-update); `g<sha7>`
- *   names the commit.
+ *   names the commit. ADO desktop nightlies append their numeric Build ID
+ *   so overlapping runs cannot write to the same release.
  * - Any other build is its product version plus semver build metadata:
  *   `X.Y.Z+g<sha7>`, with `.dirty` appended when the revision was read from
  *   a working tree that has uncommitted changes to tracked files. Metadata
@@ -53,7 +54,7 @@ const SEMVER =
 /** Build metadata identifiers this script owns: a commit, or `dirty`. */
 const OWNED_METADATA = /^(?:g[0-9a-f]{7,40}|dirty)$/;
 const NIGHTLY_VERSION =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-nightly\.(\d{8})\.g([0-9a-f]+)$/;
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-nightly\.(\d{8})\.g([0-9a-f]+)(?:\.[1-9]\d*)?$/;
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -85,15 +86,17 @@ export function isNightlyVersion(version) {
 /**
  * Nightly version for a commit.
  *
- * @param {{ productVersion: string, revision: string, date?: Date }} input
+ * @param {{ productVersion: string, revision: string, date?: Date, buildId?: string }} input
  *   `productVersion` is the package version; only its `X.Y.Z` core is kept.
  *   `date` defaults to now and is read in `NIGHTLY_TIME_ZONE`.
- * @returns {string} `X.Y.Z-nightly.<YYYYMMDD>.g<sha7>`
+ *   `buildId` isolates concurrent desktop publication runs when supplied.
+ * @returns {string} `X.Y.Z-nightly.<YYYYMMDD>.g<sha7>[.<buildId>]`
  */
 export function nightlyVersion({
   productVersion,
   revision,
   date = new Date(),
+  buildId,
 }) {
   const core = productVersion.split(/[+-]/)[0];
   if (!/^\d+\.\d+\.\d+$/.test(core)) {
@@ -102,6 +105,12 @@ export function nightlyVersion({
   const sha = normalizeRevision(revision);
   if (!sha)
     throw new Error(`Nightly builds need a full commit SHA: ${revision}`);
+  if (
+    buildId !== undefined &&
+    (typeof buildId !== 'string' || !/^[1-9]\d*$/.test(buildId))
+  ) {
+    throw new Error(`Nightly build ID must be a positive integer: ${buildId}`);
+  }
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', {
       timeZone: NIGHTLY_TIME_ZONE,
@@ -112,7 +121,8 @@ export function nightlyVersion({
       .formatToParts(date)
       .map((part) => [part.type, part.value]),
   );
-  return `${core}-nightly.${parts.year}${parts.month}${parts.day}.${shortId(sha)}`;
+  const version = `${core}-nightly.${parts.year}${parts.month}${parts.day}.${shortId(sha)}`;
+  return buildId === undefined ? version : `${version}.${buildId}`;
 }
 
 /**

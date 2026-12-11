@@ -2,7 +2,8 @@
 // Licensed under the MIT license.
 
 import { useStore } from '@xyflow/react';
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { Image as ImageIcon, RefreshCw } from 'lucide-react';
+import { memo, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
@@ -10,6 +11,7 @@ import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
 import { Button } from '@/components/Common/Button';
 import { Loading } from '@/components/Common/Loading';
 import { SummaryContent } from '@/components/Common/SummaryContent';
+import { Tooltip } from '@/components/Common/Tooltip';
 import { getNodeIcon } from '@/config/nodeIcons';
 import { resolveFarLabelLayout } from '@/config/semanticZoom';
 import { handleCanvasNavigationKey } from '@/hooks/shortcuts/handleCanvasNavigationKey';
@@ -176,6 +178,88 @@ export function PreviewMark({
   );
 }
 
+/** Kept at 2px however large the icon is drawn, like the icons around it. */
+const FALLBACK_ICON = {
+  className: 'shrink-0',
+  strokeWidth: 2,
+  absoluteStrokeWidth: true,
+} as const;
+
+/**
+ * What the cover's box holds when the preview could not be made: a plain
+ * picture icon and a line saying so. The card is otherwise fine, so this is a
+ * quiet placeholder and not an alarm. When a retry is possible the icon and
+ * line are the button, and pointing at the box swaps the picture for the
+ * retry. The rest of the box stays part of the node, so it still selects,
+ * drags and opens like the cover it stands in for.
+ */
+function PreviewFallback({
+  detail,
+  onRetry,
+}: {
+  detail?: string;
+  onRetry?: () => void;
+}) {
+  const { t } = useTranslation();
+  const statusId = useId();
+  const failedLayer = (
+    // Read out by the status below, so not a second time from here.
+    <span
+      className="preview-card__fallback-layer"
+      data-layer="failed"
+      aria-hidden
+    >
+      <ImageIcon {...FALLBACK_ICON} />
+      <span>{t('node.previewFailed')}</span>
+    </span>
+  );
+  return (
+    <div className="preview-card__fallback text-fg-subtle">
+      {/* The button is named for what it does, which hides the text inside
+          it from assistive technology. This says what happened, with the
+          reason when there is one, and announces it when it appears. */}
+      <span id={statusId} role="status" className="sr-only">
+        {detail
+          ? `${t('node.previewFailed')}: ${detail}`
+          : t('node.previewFailed')}
+      </span>
+      {/* The reason shows on hover, with the keyboard and on a tap, over the
+          whole box. */}
+      <Tooltip
+        content={detail}
+        openOnTap
+        contentClassName="max-w-80"
+        wrapperClassName="grid h-full w-full place-items-center"
+      >
+        {onRetry ? (
+          <Button
+            variant="ghost"
+            tone="neutral"
+            className="preview-card__fallback-button nodrag nopan"
+            // Named here because a short box hides both lines of text.
+            aria-label={t('messages.retry')}
+            aria-describedby={statusId}
+            onKeyDown={handleCanvasNavigationKey}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              onRetry();
+            }}
+          >
+            {failedLayer}
+            <span className="preview-card__fallback-layer" data-layer="retry">
+              <RefreshCw {...FALLBACK_ICON} />
+              <span>{t('messages.retry')}</span>
+            </span>
+          </Button>
+        ) : (
+          failedLayer
+        )}
+      </Tooltip>
+    </div>
+  );
+}
+
 export function PreviewCard(props: PreviewCardProps) {
   return (
     <PreviewCardContent
@@ -210,7 +294,9 @@ function PreviewCardContent({
   );
   const [attempt, setAttempt] = useState(0);
   const failed = imageState === 'failed' || !!error;
-  const textOnly = failed || (!image && !loading);
+  // A failed preview keeps its place: the card lays out as it would with a
+  // cover, and the cover's box holds the notice instead of the picture.
+  const textOnly = !failed && !image && !loading;
   const busy = !failed && (image ? imageState === 'loading' : loading);
   const infoRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -327,19 +413,11 @@ function PreviewCardContent({
       const infoStyle = getComputedStyle(info);
       // Vertical cards budget against the cover's minimum, not the live text
       // area, whose height depends on the result.
-      let available = verticalBudget
+      const available = verticalBudget
         ? verticalBody - minCoverHeight
         : info.clientHeight -
           (parseFloat(infoStyle.paddingTop) || 0) -
           (parseFloat(infoStyle.paddingBottom) || 0);
-      let errorHeight = 0;
-      const errorRow = info.querySelector<HTMLElement>('.preview-card__error');
-      if (errorRow) {
-        const errorStyle = getComputedStyle(errorRow);
-        errorHeight =
-          errorRow.offsetHeight + (parseFloat(errorStyle.marginTop) || 0);
-        available -= errorHeight;
-      }
       // Layout width with its fraction: `clientWidth` rounds, and half a
       // pixel decides whether a line wraps. (Bounding rects would include
       // the canvas zoom transform.)
@@ -401,7 +479,7 @@ function PreviewCardContent({
       });
       const next = {
         ...budget,
-        textHeight: cardTextHeight(sizes, budget) + errorHeight,
+        textHeight: cardTextHeight(sizes, budget),
         visibleTags: visibleTagCount(
           widths,
           rowWidth,
@@ -671,7 +749,7 @@ function PreviewCardContent({
         <div
           className={`preview-card__cover ${!image || (nodeType === 'pdf' && imageFit === 'contain') ? 'bg-bg-default' : 'bg-surface'}`}
         >
-          {image ? (
+          {image && imageState !== 'failed' ? (
             <img
               key={attempt}
               src={image}
@@ -689,6 +767,22 @@ function PreviewCardContent({
             <div role="status" aria-label={t('status.loading')}>
               <Loading layout="overlay" variant="skeleton" />
             </div>
+          ) : null}
+          {failed ? (
+            <PreviewFallback
+              detail={error ?? undefined}
+              onRetry={
+                (error ? !!onRetry : imageState === 'failed')
+                  ? () => {
+                      if (error) onRetry?.();
+                      else {
+                        setImageState('loading');
+                        setAttempt((value) => value + 1);
+                      }
+                    }
+                  : undefined
+              }
+            />
           ) : null}
           {pdfLabel ? (
             <div className="preview-card__cover-label">{pdfLabel}</div>
@@ -794,33 +888,6 @@ function PreviewCardContent({
             }
           >
             <SummaryContent summary={summary} compact={far} />
-          </div>
-        ) : null}
-        {failed ? (
-          <div
-            className="preview-card__error text-fg-subtle"
-            title={error || t('node.previewFailed')}
-          >
-            <span role="status">{t('node.previewFailed')}</span>
-            {(error ? !!onRetry : imageState === 'failed') ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="nodrag nopan shrink-0"
-                onKeyDown={handleCanvasNavigationKey}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (error) onRetry?.();
-                  else {
-                    setImageState('loading');
-                    setAttempt((value) => value + 1);
-                  }
-                }}
-              >
-                {t('messages.retry')}
-              </Button>
-            ) : null}
           </div>
         ) : null}
       </div>

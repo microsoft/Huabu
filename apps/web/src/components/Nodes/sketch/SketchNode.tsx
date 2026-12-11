@@ -124,7 +124,7 @@ export const SketchNode = memo(
         allowOverflow
       >
         {isContentMissing ? (
-          <MissingFileBanner nodeId={id} />
+          <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <InkSigilHighlightHost nodeId={id}>
             <svg

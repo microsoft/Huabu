@@ -1,22 +1,35 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-/**
- * electron-builder afterPack hook.
- *
- * Currently a no-op kept as a hook point: prior versions used this to
- * chmod +x the bundled `agentlet` shell wrapper. The wrapper is no
- * longer shipped (see `electron-builder.yml` `extraResources` and the
- * comment there explaining why), so there is nothing to fix up here.
- * Keeping the file (and the `afterPack:` reference in
- * `electron-builder.yml`) means re-introducing a per-platform
- * post-pack tweak later doesn't need a yml edit.
- *
- * When re-introducing logic, electron-builder calls this with a single
- * argument shaped roughly like:
- *   { appOutDir: string, electronPlatformName: string,
- *     packager: { appInfo: { productFilename: string } } }
- */
-export default async function afterPack() {
-  // No-op. See module-level docstring for context.
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export default async function afterPack(context) {
+  const expected = await readFile(
+    new URL('../packaging/EULA.txt', import.meta.url),
+    'utf8',
+  );
+  const resources =
+    context.electronPlatformName === 'darwin'
+      ? join(
+          context.appOutDir,
+          `${context.packager.appInfo.productFilename}.app`,
+          'Contents',
+          'Resources',
+        )
+      : join(context.appOutDir, 'resources');
+  const bundled = await readFile(join(resources, 'EULA.txt'), 'utf8');
+  if (!expected.trim() || bundled !== expected) {
+    throw new Error(
+      'The packaged EULA.txt must match the canonical license before signing.',
+    );
+  }
+  if (
+    context.electronPlatformName === 'win32' &&
+    (await readFile(join(context.appOutDir, 'EULA.txt'), 'utf8')) !== expected
+  ) {
+    throw new Error(
+      'The Windows installation directory is missing the canonical EULA.txt.',
+    );
+  }
 }
