@@ -476,6 +476,35 @@ export function StudioWorkspaceTopicsTree({
   const [topicMruState, setTopicMruState] = useState(
     createInitialStudioTopicMruState,
   );
+  const [activeMenuSpace, setActiveMenuSpace] = useState<{
+    workspaceId: string;
+    canvasId: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      !activeMenuSpace ||
+      activeMenuSpace.workspaceId !== workspaceId ||
+      activeMenuSpace.canvasId === canvasId
+    ) {
+      return;
+    }
+    const sourceId = activeMenuSpace.canvasId;
+    const release = retainSpaceDocument(sourceId);
+    let current = true;
+    void ensureSpaceLoaded(sourceId).then(() => {
+      if (
+        current &&
+        useSpaceDocumentStore.getState().documents[sourceId]?.loadError
+      ) {
+        toast(t('topics.loadSpaceFailed'), { tone: 'danger' });
+      }
+    });
+    return () => {
+      current = false;
+      release();
+    };
+  }, [activeMenuSpace, canvasId, t, workspaceId]);
 
   useEffect(() => {
     if (
@@ -1089,6 +1118,7 @@ export function StudioWorkspaceTopicsTree({
           isSelected:
             activeTabTarget?.canvasId === entry.canvasId &&
             activeNodeId === node.id,
+          canWrite: entry.isLoaded && entry.canWrite,
         });
       }
     }
@@ -1864,6 +1894,21 @@ export function StudioWorkspaceTopicsTree({
           <StudioActiveAgentsPanel
             agents={activeAgents}
             onActivate={activateGlobalAgent}
+            onRename={(agent, name) => {
+              const entry = visibleSpaces.find(
+                (space) => space.canvasId === agent.canvasId,
+              );
+              return entry?.isLoaded && entry.canWrite
+                ? handleRenameNode(entry, agent.node, name)
+                : false;
+            }}
+            onMenuOpenChange={(agent, open) =>
+              setActiveMenuSpace(
+                open && workspaceId
+                  ? { workspaceId, canvasId: agent.canvasId }
+                  : null,
+              )
+            }
           />
           <div className="text-fg-muted shrink-0 px-3 pt-2 pb-1 text-xs font-medium">
             {t('topics.spaces')}

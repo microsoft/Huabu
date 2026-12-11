@@ -1716,6 +1716,136 @@ describe('CanvasTopicsPanel', () => {
     ]);
   });
 
+  it.each([
+    { canWrite: true, loadFails: false },
+    { canWrite: false, loadFails: false },
+    { canWrite: false, loadFails: true },
+  ])(
+    'loads an Active summary menu before mutations (write: $canWrite, failure: $loadFails)',
+    async ({ canWrite, loadFails }) => {
+      const node: Node = {
+        id: 'remote-idle',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Remote Agent',
+          threadId: 'remote-thread',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 100,
+        },
+      };
+      usePanelStore.setState({ isStudio: true });
+      useCanvasStore.setState({
+        canvasId: 'space-1',
+        nodes: [],
+        edges: [],
+      });
+      useWorkspaceStore.setState({
+        spaceTitles: { 'space-1': 'Space One', 'space-2': 'Space Two' },
+      });
+      usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-1');
+      mocks.remoteSpaces = [
+        {
+          canvasId: 'space-2',
+          title: 'Space Two',
+          updatedAt: 100,
+          agents: [
+            {
+              nodeId: node.id,
+              threadId: 'remote-thread',
+              title: 'Remote Agent',
+              status: 'idle',
+              lastActivityAt: 100,
+            },
+          ],
+        },
+      ];
+      let finishLoading: (() => void) | undefined;
+      mocks.getCanvas.mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            finishLoading = () => {
+              if (loadFails) {
+                reject(new Error('Space unavailable'));
+                return;
+              }
+              resolve({
+                id: 'space-2',
+                title: 'Space Two',
+                state: { nodes: [node], edges: [] },
+                version: 1,
+                access: { write: canWrite, manage: canWrite },
+              });
+            };
+          }),
+      );
+      await act(async () => root?.render(<CanvasTopicsPanel />));
+      expect(mocks.getCanvas).not.toHaveBeenCalled();
+      const row = () =>
+        container?.querySelector<HTMLElement>(
+          '[data-testid="active-agent-space-2-remote-idle"]',
+        );
+      expect(row()).not.toBeNull();
+      await act(async () => {
+        row()?.dispatchEvent(
+          new MouseEvent('contextmenu', {
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+      const menuItem = (label: string) =>
+        Array.from(
+          document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+        ).find((item) => item.textContent?.trim().startsWith(label));
+      expect(menuItem('Copy link to node')).toBeDefined();
+      expect(menuItem('Move to another Space')).toBeUndefined();
+      expect(menuItem('Rename node')).toBeUndefined();
+      expect(mocks.getCanvas).toHaveBeenCalledWith('space-2');
+      await act(async () => finishLoading?.());
+      expect(Boolean(menuItem('Move to another Space'))).toBe(canWrite);
+      expect(Boolean(menuItem('Rename node'))).toBe(canWrite);
+      if (loadFails) {
+        expect(mocks.toast).toHaveBeenCalledWith('Could not load Space.', {
+          tone: 'danger',
+        });
+      }
+      if (canWrite) {
+        await act(async () => menuItem('Move to another Space')?.click());
+        expect(useCanvasStore.getState().moveSelectionSourceCanvasId).toBe(
+          'space-2',
+        );
+        expect(useCanvasStore.getState().moveSelectionTargetIds).toEqual([
+          node.id,
+        ]);
+        const collect = vi.fn();
+        window.addEventListener('huabu:create-child-space', collect);
+        await act(async () =>
+          row()
+            ?.querySelector<HTMLButtonElement>('button[aria-label^="Actions"]')
+            ?.click(),
+        );
+        await act(async () => menuItem('Collect into child Space')?.click());
+        expect(collect).toHaveBeenCalledWith(
+          expect.objectContaining({
+            detail: expect.objectContaining({
+              canvasId: 'space-2',
+              nodeIds: [node.id],
+            }),
+          }),
+        );
+        window.removeEventListener('huabu:create-child-space', collect);
+      }
+      expect(
+        row()?.querySelector('button[aria-label^="Actions"]'),
+      ).not.toBeNull();
+      expect(useCanvasStore.getState().canvasId).toBe('space-1');
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
+    },
+  );
+
   it('flattens Studio Agents across Spaces, caps only Recent, and excludes hidden Spaces even when revealed or active', async () => {
     const recentNodes: Node[] = Array.from({ length: 12 }, (_, index) => ({
       id: `recent-${index}`,
