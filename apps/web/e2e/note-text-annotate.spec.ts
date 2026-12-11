@@ -412,3 +412,50 @@ test('a passage keeps its first character when the Note scrolls under the pointe
   expect(quote.startsWith('number 1.')).toBe(true);
   expect(quote.endsWith('Paragraph')).toBe(true);
 });
+
+test('a block of any kind quoted whole is marked as one block', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  const note = await addNote(
+    page,
+    canvasId,
+    [
+      'Before all.',
+      // What is drawn differs from what is quoted: a break, a code block's
+      // own chrome, a rendered formula.
+      'Line one\\\nline two',
+      '```js\nconst a = 1;\n  return a;\n```',
+      '- item one\n  - nested item\n- item two',
+      '> quoted words here',
+      'Inline `code` and $x^2$ math and [a link](https://example.com).',
+      '- [ ] task one\n- [x] task done',
+      '| H1 | H2 |\n| --- | --- |\n| a | b |',
+      'After all.',
+    ].join('\n\n'),
+    900,
+  );
+  await expect(note.locator('.ProseMirror .katex').first()).toBeVisible();
+  const destination = await armAnnotate(page, canvasId);
+  const blocks = await note.locator('.ProseMirror').evaluate((root) =>
+    [...root.children].flatMap((child) => {
+      const box = child.getBoundingClientRect();
+      return box.height > 0
+        ? [{ x: box.left, y: box.top, height: box.height }]
+        : [];
+    }),
+  );
+  expect(blocks).toHaveLength(9);
+  const marks = note.locator('[data-annotation-mark="staged"]');
+  for (const [index, block] of blocks.entries()) {
+    await dragBetween(
+      page,
+      { x: block.x - 8, y: block.y + 3 },
+      { x: block.x + 40, y: block.y + block.height - 3 },
+    );
+    await comment(page, `Comment ${index + 1}`);
+    expect(await staged(page, destination.threadId)).toHaveLength(index + 1);
+    await expect(marks, `block ${index + 1}`).toHaveCount(index + 1);
+  }
+  await expect(note.locator('[data-annotation-line]')).toHaveCount(0);
+});

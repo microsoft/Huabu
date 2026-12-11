@@ -13,7 +13,6 @@ import {
   isClickSized,
   regionInImage,
   type Box,
-  type QuotedRun,
 } from './annotationGeometry';
 
 import type { PassageStart } from '@/components/Milkdown/createMilkdown';
@@ -205,82 +204,6 @@ export function noteTextAt(
       point.x >= rect.left - TEXT_SLOP_PX &&
       point.x <= rect.right + TEXT_SLOP_PX,
   );
-}
-
-/** A block's text with white space collapsed, and where each character is. */
-export interface NoteBlockPlaces {
-  text: string;
-  places: { node: Node; offset: number }[];
-}
-
-/**
- * A block's text as a quotation of it reads, white space collapsed, with the
- * text node and offset each character came from. Text in different
- * paragraphs or cells of the block is apart, as it is in a quotation, though
- * no white space lies between them in the markup; text that is not laid out
- * is left out.
- */
-export function noteBlockPlaces(block: HTMLElement): NoteBlockPlaces {
-  let flat = '';
-  const places: { node: Node; offset: number }[] = [];
-  const walker = block.ownerDocument.createTreeWalker(
-    block,
-    NodeFilter.SHOW_TEXT,
-  );
-  const paragraphOf = (node: Node) => {
-    let element = node.parentElement;
-    while (
-      element &&
-      element !== block &&
-      getComputedStyle(element).display.startsWith('inline')
-    )
-      element = element.parentElement;
-    return element;
-  };
-  let paragraph: Element | null = null;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const text = node.nodeValue ?? '';
-    const within = paragraphOf(node);
-    if (!within || within.getClientRects().length === 0) continue;
-    if (paragraph && within !== paragraph && flat && !flat.endsWith(' ')) {
-      flat += ' ';
-      places.push({ node, offset: 0 });
-    }
-    paragraph = within;
-    for (let offset = 0; offset < text.length; offset += 1) {
-      const space = /\s/.test(text[offset]);
-      if (space && (flat === '' || flat.endsWith(' '))) continue;
-      flat += space ? ' ' : text[offset];
-      places.push({ node, offset });
-    }
-  }
-  return { text: flat.trimEnd(), places };
-}
-
-/**
- * The boxes a quoted passage is drawn in, when it is part of the blocks it
- * lies in: the tail of the first, the head of the last and all of those
- * between. Null when the quotation is whole blocks, which are marked as
- * blocks.
- */
-export function notePassageRects(
-  blocks: readonly NoteBlockPlaces[],
-  run: QuotedRun,
-): DOMRect[] | null {
-  if (run.whole) return null;
-  const rects: DOMRect[] = [];
-  for (let index = run.start; index <= run.end; index += 1) {
-    const { text, places } = blocks[index];
-    const first = places[index === run.start ? run.from : 0];
-    const last = places[(index === run.end ? run.to : text.length) - 1];
-    if (!text || !first || !last) continue;
-    const range = first.node.ownerDocument?.createRange();
-    if (!range) continue;
-    range.setStart(first.node, first.offset);
-    range.setEnd(last.node, last.offset + 1);
-    rects.push(...range.getClientRects());
-  }
-  return rects.length ? rects : null;
 }
 
 /**

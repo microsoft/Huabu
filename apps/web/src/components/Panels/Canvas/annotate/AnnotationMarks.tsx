@@ -10,15 +10,11 @@ import {
 } from '@huabu/shared';
 
 import { cn } from '@/components/Common/cn';
-import { quotationDisplayText } from '@/components/Milkdown/quotationText';
+import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
 import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
-import {
-  noteBlockElements,
-  noteBlockPlaces,
-  notePassageRects,
-} from './annotationCapture';
-import { containedImageBox, findQuotedBlocks } from './annotationGeometry';
+import { noteBlockElements } from './annotationCapture';
+import { containedImageBox } from './annotationGeometry';
 import {
   useAnnotationHighlight,
   useAnnotationMarks,
@@ -209,8 +205,7 @@ export function NoteAnnotationMarks({
       const hostRect = host.getBoundingClientRect();
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
-      const placed = blocks.map(noteBlockPlaces);
-      const texts = placed.map((block) => block.text);
+      const editor = nodeElement && milkdownInstanceIn(nodeElement);
       const pictures = [
         ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
       ];
@@ -263,22 +258,19 @@ export function NoteAnnotationMarks({
             const box = pictureBox(src);
             return box ? [{ id: `${mark.key}:${index}`, mark, ...box }] : [];
           });
-          // The blocks show a quotation's text without its pictures, of
-          // whatever kind, and with image syntax someone typed as typed.
-          const quote = quotationDisplayText(mark.quote);
-          if (!quote.trim()) return found;
-          const run = findQuotedBlocks(texts, quote, {
-            before: quotationDisplayText(mark.contextBefore),
-            after: quotationDisplayText(mark.contextAfter),
+          // The Note's own editor finds the quotation's text, in the
+          // document it was quoted from.
+          const place = editor?.getQuotationPlace(mark.quote, {
+            before: mark.contextBefore,
+            after: mark.contextAfter,
           });
-          if (!run) return found;
+          if (!place) return found;
           // A passage that is part of its blocks is marked line by line,
           // so the mark shows what was picked and not the paragraph.
-          const lines = notePassageRects(placed, run);
-          if (lines)
+          if (!place.whole)
             return [
               ...found,
-              ...lines.map((rect, index) => ({
+              ...place.rects.map((rect, index) => ({
                 id: `${mark.key}:line:${index}`,
                 mark,
                 line: true as const,
@@ -288,8 +280,8 @@ export function NoteAnnotationMarks({
                 height: rect.height / zoom,
               })),
             ];
-          const top = blocks[run.start].getBoundingClientRect().top;
-          const bottom = blocks[run.end].getBoundingClientRect().bottom;
+          const top = Math.min(...place.rects.map((rect) => rect.top));
+          const bottom = Math.max(...place.rects.map((rect) => rect.bottom));
           return [
             ...found,
             {

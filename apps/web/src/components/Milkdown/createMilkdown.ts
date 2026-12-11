@@ -74,7 +74,14 @@ import {
   readonlyCodeBlockView,
 } from './latexCodeFence';
 import { normalizeMathDelimiters } from './markdownUtils';
-import { IMAGE_CLOSE, IMAGE_OPEN, quotationText } from './quotationText';
+import {
+  findQuotation,
+  IMAGE_CLOSE,
+  IMAGE_OPEN,
+  quotationDisplayText,
+  quotationText,
+  type QuoteContext,
+} from './quotationText';
 
 import type {
   MilkdownBackgroundColor,
@@ -463,6 +470,95 @@ function quotePassage(
   };
 }
 
+/** Where a quotation is drawn in a rendered document. */
+export interface MilkdownQuotationPlace {
+  /**
+   * The quotation is the whole of the blocks it lies in: `rects` are then
+   * the boxes of the first and the last of them. Otherwise `rects` are the
+   * boxes of its text, line by line.
+   */
+  whole: boolean;
+  rects: DOMRect[];
+}
+
+/**
+ * Where a quotation made by {@link quotePassage} lies in the document now.
+ * It is looked for in the document's own text, read the way a quotation
+ * reads it (a hard break is white space; a picture, a formula and whatever
+ * else is drawn but is not text are left out), so what is found does not
+ * depend on how the document is rendered. Null when the quotation's text is
+ * no longer in the document.
+ */
+function quotationPlace(
+  view: EditorView,
+  quote: string,
+  context: QuoteContext,
+): MilkdownQuotationPlace | null {
+  // Each block of text with white space collapsed, and the document
+  // position of each character of it.
+  const blocks: { at: number; text: string; places: number[] }[] = [];
+  view.state.doc.descendants((node, at) => {
+    if (!node.isTextblock) return true;
+    let text = '';
+    const places: number[] = [];
+    node.forEach((child, offset) => {
+      const raw = child.isText
+        ? (child.text ?? '')
+        : child.type.name === 'hardbreak'
+          ? ' '
+          : '';
+      for (let index = 0; index < raw.length; index += 1) {
+        const space = /\s/.test(raw[index]);
+        if (space && (text === '' || text.endsWith(' '))) continue;
+        text += space ? ' ' : raw[index];
+        places.push(at + 1 + offset + index);
+      }
+    });
+    blocks.push({ at, text: text.trimEnd(), places });
+    return false;
+  });
+  const run = findQuotation(
+    blocks.map((block) => block.text),
+    quotationDisplayText(quote),
+    {
+      before: quotationDisplayText(context.before),
+      after: quotationDisplayText(context.after),
+    },
+  );
+  if (!run) return null;
+  const boxOf = (block: { at: number }) => {
+    const element = view.nodeDOM(block.at);
+    return element instanceof Element ? element.getBoundingClientRect() : null;
+  };
+  if (run.whole) {
+    const rects = [blocks[run.start], blocks[run.end]].flatMap(
+      (block) => boxOf(block) ?? [],
+    );
+    return rects.length ? { whole: true, rects } : null;
+  }
+  // Block by block, so that the boxes are of lines of text and not of the
+  // blocks a range across them would also cover.
+  const rects: DOMRect[] = [];
+  for (let index = run.start; index <= run.end; index += 1) {
+    const block = blocks[index];
+    if (!block.text) continue;
+    const from = block.places[index === run.start ? run.from : 0];
+    const to =
+      block.places[(index === run.end ? run.to : block.text.length) - 1] + 1;
+    const range = view.dom.ownerDocument.createRange();
+    const head = view.domAtPos(from, 1);
+    const tail = view.domAtPos(to, -1);
+    range.setStart(head.node, head.offset);
+    range.setEnd(tail.node, tail.offset);
+    const lines = [...range.getClientRects()];
+    // A block drawn by its own editor has no place for a position inside
+    // it: the block stands for its part of the passage.
+    const whole = lines.length ? null : boxOf(block);
+    rects.push(...(whole ? [whole] : lines));
+  }
+  return rects.length ? { whole: false, rects } : null;
+}
+
 /**
  * Where a pointed-at passage begins: a viewport point, or the document
  * position that point was at when the gesture began. The position stays on
@@ -550,6 +646,14 @@ export interface MilkdownInstance {
   ): (MilkdownTextSelection & { rects: DOMRect[] }) | null;
   /** The document position under a viewport point, to begin a passage at. */
   getDocumentPositionAt(point: { x: number; y: number }): number | null;
+  /**
+   * Where a quotation of this document, with the context captured around
+   * it, is drawn now; null when its text is no longer in the document.
+   */
+  getQuotationPlace(
+    quote: string,
+    context: QuoteContext,
+  ): MilkdownQuotationPlace | null;
   /**
    * The passage from the start of one rendered block of this document to
    * the end of another, quoted the same way.
@@ -3017,6 +3121,13 @@ export async function createMilkdown(
             ?.pos ?? null;
       });
       return pos;
+    },
+    getQuotationPlace: (quote, context) => {
+      let place: MilkdownQuotationPlace | null = null;
+      crepe.editor.action((ctx) => {
+        place = quotationPlace(ctx.get(editorViewCtx), quote, context);
+      });
+      return place;
     },
     getRangeRectsAtPoints: (start, end) => {
       let rects: DOMRect[] = [];
