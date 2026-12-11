@@ -427,8 +427,18 @@ export class AgentletGateway {
       const { action, seq } = heartbeat.ledger.tick(
         Date.now(),
         heartbeat.socket.bytesWritten,
+        heartbeat.socket.bytesRead,
       );
       if (action === 'terminate') {
+        // Otherwise the close looks the same as one the peer or a proxy made.
+        this.logger.warn(
+          {
+            bytesWritten: heartbeat.socket.bytesWritten,
+            bytesRead: heartbeat.socket.bytesRead,
+            remoteAddress: heartbeat.socket.remoteAddress,
+          },
+          '[agentlet-gateway] heartbeat unanswered; terminating connection',
+        );
         ws.terminate();
       } else if (action === 'ping' && seq !== undefined) {
         const payload = Buffer.alloc(4);

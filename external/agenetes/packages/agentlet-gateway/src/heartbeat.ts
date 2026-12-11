@@ -55,6 +55,7 @@ export class HeartbeatLedger {
   private outstanding: OutstandingPing[] = [];
   private confirmedBytes = 0;
   private heardAt = Number.NEGATIVE_INFINITY;
+  private bytesFromPeer = 0;
 
   /**
    * @param heartbeatIntervalMs The tick interval. After the peer was last
@@ -91,7 +92,16 @@ export class HeartbeatLedger {
   tick(
     now: number,
     bytesWritten: number,
+    bytesRead = 0,
   ): { action: HeartbeatAction; seq?: number } {
+    // Bytes arriving from the peer prove it is alive even before they add up
+    // to a whole frame. A peer sending a large frame queues its pong behind
+    // it, and a peer receiving one pings while the bytes keep arriving, which
+    // this side cannot see for itself once a proxy has taken them.
+    if (bytesRead > this.bytesFromPeer) {
+      this.bytesFromPeer = bytesRead;
+      this.heardAt = now;
+    }
     const oldest = this.outstanding[0];
     if (!oldest) {
       const seq = this.nextSeq++;

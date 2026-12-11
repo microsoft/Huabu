@@ -791,6 +791,32 @@ describe('AgentletGateway', () => {
     expect(gateway.getAgentlets({ status: 'connected' })).toEqual([]);
   });
 
+  it('keeps an Agentlet that cannot answer yet but says it is still receiving', async () => {
+    // A slow link delivering a large frame: the pong is stuck behind the
+    // frame, and the Agentlet pings for as long as bytes keep arriving.
+    const { gateway, url } = await startHarness({ heartbeatInterval: 20 });
+    const client = await connect(url, {
+      role: 'agentlet',
+      queryId: 'machine-a',
+      token: 'token-a',
+      hello: agentletHello('machine-a'),
+    });
+
+    client.socket.pause();
+    const reporting = setInterval(() => client.socket.ping(), 5);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(gateway.getAgentlet('machine-a')?.status).toBe('connected');
+    } finally {
+      clearInterval(reporting);
+    }
+    // Once the bytes stop arriving, the missing pong counts again.
+    await waitUntil(
+      () => gateway.getAgentlet('machine-a')?.status === 'disconnected',
+    );
+    client.socket.resume();
+  });
+
   it('keeps an Agentlet connected while it answers heartbeats', async () => {
     const { gateway, url } = await startHarness({ heartbeatInterval: 20 });
     await connect(url, {

@@ -158,4 +158,32 @@ describe('HeartbeatLedger', () => {
     expect(ledger.tick(15_000, 100)).toEqual({ action: 'wait' });
     expect(ledger.tick(30_000, 100).action).toBe('terminate');
   });
+
+  it('keeps a connection whose peer keeps saying that the frame is still arriving', () => {
+    // 3.7 MB at the assumed 64 KB/s is 58 s. A link at half that rate needs
+    // twice as long, and the peer pings every few seconds while it receives.
+    const ledger = new HeartbeatLedger(15_000);
+    ledger.tick(0, BIG, 0);
+    for (let now = 15_000; now <= 120_000; now += 15_000) {
+      expect(ledger.tick(now, BIG, now / 100)).toEqual({ action: 'wait' });
+    }
+  });
+
+  it('drops the connection once the peer goes quiet for longer than the bytes allow', () => {
+    const ledger = new HeartbeatLedger(15_000);
+    ledger.tick(0, BIG, 0);
+    expect(ledger.tick(105_000, BIG, 800)).toEqual({ action: 'wait' });
+    // 58 s are allowed from the last bytes the peer sent.
+    expect(ledger.tick(150_000, BIG, 800)).toEqual({ action: 'wait' });
+    expect(ledger.tick(165_000, BIG, 800).action).toBe('terminate');
+  });
+
+  it('counts bytes arriving from the peer as a sign of life before they form a frame', () => {
+    // The peer is sending a large frame of its own, with its pong queued behind.
+    const ledger = new HeartbeatLedger(15_000);
+    ledger.tick(0, 100, 0);
+    expect(ledger.tick(15_000, 100, 500_000)).toEqual({ action: 'wait' });
+    expect(ledger.tick(30_000, 100, 900_000)).toEqual({ action: 'wait' });
+    expect(ledger.tick(45_000, 100, 900_000).action).toBe('terminate');
+  });
 });

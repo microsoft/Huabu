@@ -10,6 +10,7 @@ describe('connection health watchdog', () => {
   async function connect(
     autoPong: boolean,
     onPeer?: (peer: WebSocket) => void,
+    heartbeatSeconds = 0.02,
   ) {
     const server = createServer();
     const gateway = new WebSocketServer({ server, autoPong });
@@ -24,7 +25,7 @@ describe('connection health watchdog', () => {
     const upgraded = new Promise<Socket>((resolve) =>
       client.once('upgrade', (response) => resolve(response.socket)),
     );
-    const health = monitorConnection(client, 0.02);
+    const health = monitorConnection(client, heartbeatSeconds, 10);
     const closed = new Promise<void>((resolve) =>
       client.once('close', () => resolve()),
     );
@@ -106,6 +107,45 @@ describe('connection health watchdog', () => {
       expect(received).toBe(frame.length);
     } finally {
       stopReading();
+      await connection.cleanup();
+    }
+  });
+
+  // The watchdog's own heartbeat is switched off, so every ping is a report.
+  const connectReportingOnly = (onPeer: (peer: WebSocket) => void) =>
+    connect(true, onPeer, 0);
+
+  it('pings the peer while a large frame is still arriving', async () => {
+    const frame = Buffer.alloc(4 * 1024 * 1024, 1).toString('base64');
+    let pings = 0;
+    const connection = await connectReportingOnly((peer) => {
+      peer.on('ping', () => pings++);
+      peer.send(frame);
+    });
+    const stopReading = readSlowly(connection.tcp);
+    try {
+      await new Promise<void>((resolve) =>
+        connection.client.once('message', () => resolve()),
+      );
+      expect(pings).toBeGreaterThan(1);
+    } finally {
+      stopReading();
+      await connection.cleanup();
+    }
+  });
+
+  it('does not ping for the few bytes of a pong', async () => {
+    let pings = 0;
+    const connection = await connectReportingOnly((peer) => {
+      peer.on('ping', () => pings++);
+      // Small frames keep arriving, as pongs and heartbeat pings would.
+      const drip = setInterval(() => peer.ping(), 5);
+      peer.once('close', () => clearInterval(drip));
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(pings).toBe(0);
+    } finally {
       await connection.cleanup();
     }
   });
