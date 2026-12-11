@@ -461,7 +461,7 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
         BUILD_SOURCESDIRECTORY: repo,
         BUILD_SOURCEBRANCH: 'refs/heads/main',
         BUILD_SOURCEVERSION: revision,
-        RELEASE_TAG: '',
+        RELEASE_TAG: 'auto',
         NIGHTLY_BUILD: 'True',
         RELEASE_DATE: options.date.toISOString(),
         NIGHTLY_BUILD_ID: options.buildId,
@@ -492,7 +492,7 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
   }
   await assert.rejects(
     prepareRelease(repo, 'refs/heads/main', revision, 'v1.2.3', options),
-    /Do not supply releaseTag/,
+    /releaseTag as auto/,
   );
   await assert.rejects(
     prepareRelease(repo, 'refs/heads/main', revision, '', {
@@ -509,6 +509,10 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
     /pipeline build ID/,
   );
   await assert.rejects(
+    prepareRelease(repo, 'refs/heads/main', revision, 'auto'),
+    /Release tag must be valid semver/,
+  );
+  await assert.rejects(
     prepareRelease(repo, 'refs/heads/main', 'bad-sha', '', options),
     /full commit SHA/,
   );
@@ -520,6 +524,10 @@ test('nightly jobs share the pipeline start date and reject non-main sources or 
 });
 
 test('ADO owns the daily nightly schedule and publishes only after draft asset upload succeeds', async () => {
+  assert.equal(
+    pipeline.parameters.find(({ name }) => name === 'releaseTag').default,
+    'auto',
+  );
   assert.deepEqual(pipeline.schedules, [
     {
       cron: '0 19 * * *',

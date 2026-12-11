@@ -60,7 +60,10 @@ export async function prepareRelease(
   let tag;
   if (nightly) {
     assert.equal(ref, 'refs/heads/main', 'Nightly signing requires main');
-    assert.ok(!manualTag, 'Do not supply releaseTag for nightly builds');
+    assert.ok(
+      !manualTag || manualTag === 'auto',
+      'Leave releaseTag as auto for nightly builds',
+    );
     assert.ok(
       date instanceof Date && Number.isFinite(date.getTime()),
       'Nightly builds require a valid pipeline start date',

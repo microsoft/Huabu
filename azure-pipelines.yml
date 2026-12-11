@@ -29,9 +29,9 @@ parameters:
     type: boolean
     default: false
   - name: releaseTag
-    displayName: 'Release tag for manual branch runs (e.g. v0.1.0-rc.1)'
+    displayName: 'Release tag (auto for nightly/tag builds; otherwise e.g. v0.1.0-rc.1)'
     type: string
-    default: ''
+    default: auto
   - name: buildMacOS
     displayName: Build macOS alongside Windows
     type: boolean
