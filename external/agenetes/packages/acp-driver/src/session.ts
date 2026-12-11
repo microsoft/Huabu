@@ -655,7 +655,7 @@ const normalizeSelectionKey = (value: unknown): string =>
     .trim()
     .toLowerCase();
 
-const SPAWN_PREFERENCE_TOKEN = /^[A-Za-z0-9@%_./:=+-]+$/;
+const SPAWN_PREFERENCE_TOKEN = /^[A-Za-z0-9@_./:=+-]+$/;
 
 function sanitizeSpawnPreferenceToken(value: unknown): string | undefined {
   if (

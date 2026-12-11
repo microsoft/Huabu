@@ -571,6 +571,29 @@ describe('selection replay ordering', () => {
 });
 
 describe('ephemeral spawn session preferences', () => {
+  it('omits Windows environment expansions from fresh and resumed preferences', () => {
+    expect(
+      resolveSpawnSessionPreferences({
+        initialPreferences: {
+          model: '%USERPROFILE%',
+          thoughtLevel: '%PATH%',
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveSpawnSessionPreferences(
+        {},
+        {
+          driverState: {},
+          metadata: {
+            currentModelId: '%USERPROFILE%',
+            selections: { model: '%USERPROFILE%', thoughtLevel: '%PATH%' },
+          },
+        },
+      ),
+    ).toBeUndefined();
+  });
+
   it('derives fresh spawn preferences from initialPreferences and omits unsafe tokens', () => {
     expect(
       resolveSpawnSessionPreferences({
