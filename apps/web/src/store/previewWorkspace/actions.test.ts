@@ -438,8 +438,38 @@ it('previews a device file without a node, and hands over to a reference node wh
     nodes: [...state.nodes, fileNode('reference')],
   }));
   openFileReference('space', reference, 'code.py');
-  closePreviewFile({ ...reference, path: '/root/missing.py' });
+  closePreviewFile({ ...reference, path: '/root/missing.py' }, 'space');
   expect(tabs().sort()).toEqual(['file', 'node']);
-  closePreviewFile({ ...reference, path: '/root/other.py' });
+  closePreviewFile({ ...reference, path: '/root/other.py' }, 'space');
   expect(tabs()).toEqual(['node']);
+});
+
+it('opens and closes file previews without crossing their owning Space', () => {
+  const sameFile = {
+    kind: 'file' as const,
+    agentletId: reference.agentletId,
+    path: reference.path,
+  };
+  const store = () => usePreviewWorkspaceStore.getState();
+  store().openPreviewTarget({ ...sameFile, canvasId: 'space' });
+  store().openPreviewTarget({ ...sameFile, canvasId: 'other-space' });
+  store().openPreviewTarget(sameFile);
+
+  closePreviewFile(reference, 'space');
+
+  expect(
+    Object.values(store().workspace.tabs).map((tab) => tab.target),
+  ).toEqual([{ ...sameFile, canvasId: 'other-space' }, sameFile]);
+});
+
+it('opens a node-free file when no Space is available', () => {
+  useCanvasStore.setState({ canvasId: '' });
+  usePreviewWorkspaceStore.setState({ canvasId: '' });
+
+  const tabId = openPreviewFile(reference);
+
+  expect(
+    usePreviewWorkspaceStore.getState().workspace.tabs[tabId].target,
+  ).toEqual({ kind: 'file', ...reference });
+  expect(useCanvasStore.getState().nodes).toHaveLength(1);
 });

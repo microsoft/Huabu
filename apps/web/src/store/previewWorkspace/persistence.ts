@@ -99,6 +99,30 @@ function parseTarget(
       threadId: candidate.threadId,
     };
   }
+  if (
+    candidate.kind === 'file' &&
+    typeof candidate.agentletId === 'string' &&
+    typeof candidate.path === 'string'
+  ) {
+    const targetCanvasId =
+      typeof candidate.canvasId === 'string' && candidate.canvasId.length > 0
+        ? candidate.canvasId
+        : undefined;
+    if (candidate.canvasId !== undefined && targetCanvasId === undefined)
+      return null;
+    if (targetCanvasId && canvasId !== null && targetCanvasId !== canvasId) {
+      return null;
+    }
+    return normalizePreviewTarget({
+      kind: 'file',
+      ...(targetCanvasId ? { canvasId: targetCanvasId } : {}),
+      agentletId: candidate.agentletId,
+      path: candidate.path,
+      ...(typeof candidate.deviceName === 'string'
+        ? { deviceName: candidate.deviceName }
+        : {}),
+    });
+  }
   const targetCanvasId =
     typeof candidate.canvasId === 'string' && candidate.canvasId.length > 0
       ? candidate.canvasId
@@ -128,21 +152,6 @@ function parseTarget(
       canvasId: targetCanvasId,
       threadId: candidate.threadId,
     };
-  }
-  if (
-    candidate.kind === 'file' &&
-    typeof candidate.agentletId === 'string' &&
-    typeof candidate.path === 'string'
-  ) {
-    return normalizePreviewTarget({
-      kind: 'file',
-      canvasId: targetCanvasId,
-      agentletId: candidate.agentletId,
-      path: candidate.path,
-      ...(typeof candidate.deviceName === 'string'
-        ? { deviceName: candidate.deviceName }
-        : {}),
-    });
   }
   if (candidate.kind === 'url' && typeof candidate.url === 'string') {
     return normalizePreviewTarget({

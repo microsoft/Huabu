@@ -50,7 +50,7 @@ export function usePreviewCanvasId(): string {
       : (
           canvasStoreSelector as { getState?: () => { canvasId?: string } }
         ).getState?.()?.canvasId;
-  return context?.canvasId ?? storeCanvasId ?? '';
+  return context !== null ? (context.canvasId ?? '') : (storeCanvasId ?? '');
 }
 
 /**

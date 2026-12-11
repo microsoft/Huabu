@@ -230,7 +230,7 @@ describe('DevicePdfPreview via FileReferencePreview', () => {
       reference,
       'attention.PDF',
     );
-    expect(mocks.closePreviewFile).toHaveBeenCalledWith(reference);
+    expect(mocks.closePreviewFile).toHaveBeenCalledWith(reference, 'space-1');
   });
 
   it('allows read-only Space browsing while hiding Add to Space when Space is read-only or already backed by a fileReference node', async () => {

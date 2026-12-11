@@ -175,6 +175,209 @@ interface StudioSpaceEntry {
   lastActivityAt: number;
 }
 
+interface StudioLatchedAgent {
+  canvasId: string;
+  nodeId: string;
+  status: TopicAttentionStatus;
+  sortActivityAt: number;
+}
+
+interface StudioTopicMruState {
+  seq: number;
+  prevLiveStatusesByCanvas: Record<
+    string,
+    Record<string, TopicAttentionStatus>
+  >;
+  viewedAtByCanvas: Record<string, Record<string, number>>;
+  latchedAgent: StudioLatchedAgent | null;
+}
+
+function createInitialStudioTopicMruState(): StudioTopicMruState {
+  return {
+    seq: 0,
+    prevLiveStatusesByCanvas: {},
+    viewedAtByCanvas: {},
+    latchedAgent: null,
+  };
+}
+
+function getActiveNodeId(
+  target: {
+    kind: string;
+    canvasId?: string;
+    nodeId?: string;
+    threadId?: string;
+  } | null,
+  nodes: Node[],
+): string | null {
+  if (!target || target.kind === 'file') return null;
+  if (target.kind === 'node' || target.kind === 'conversation') {
+    return target.nodeId ?? null;
+  }
+  if (target.kind === 'chat') {
+    return (
+      nodes.find(
+        (node) =>
+          node.type === 'question' && node.data.threadId === target.threadId,
+      )?.id ?? null
+    );
+  }
+  return null;
+}
+
+function equalStatusMaps(
+  a: Record<string, TopicAttentionStatus> | undefined,
+  b: Record<string, TopicAttentionStatus>,
+): boolean {
+  if (!a) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => a[key] === b[key]);
+}
+
+function reconcileStudioTopicMruState(
+  prev: StudioTopicMruState,
+  entries: StudioSpaceEntry[],
+  activeTabTarget: {
+    kind: string;
+    canvasId?: string;
+    nodeId?: string;
+    threadId?: string;
+  } | null,
+): StudioTopicMruState {
+  let nextSeq = prev.seq;
+  let changed = false;
+  let nextViewedAtByCanvas = prev.viewedAtByCanvas;
+  let nextPrevLiveStatusesByCanvas = prev.prevLiveStatusesByCanvas;
+  let maxObservedActivity = 0;
+  const liveStatusesByCanvas: Record<
+    string,
+    Record<string, TopicAttentionStatus>
+  > = {};
+
+  const bumpSeq = (latestActivityAt: number): number => {
+    nextSeq = Math.max(Date.now(), latestActivityAt + 1, nextSeq + 1);
+    changed = true;
+    return nextSeq;
+  };
+  const setViewedAt = (canvasId: string, nodeId: string) => {
+    const viewedAt = bumpSeq(maxObservedActivity);
+    if (nextViewedAtByCanvas === prev.viewedAtByCanvas) {
+      nextViewedAtByCanvas = { ...prev.viewedAtByCanvas };
+    }
+    nextViewedAtByCanvas[canvasId] = {
+      ...nextViewedAtByCanvas[canvasId],
+      [nodeId]: viewedAt,
+    };
+  };
+
+  for (const entry of entries) {
+    if (!entry.isLoaded) continue;
+    const statuses: Record<string, TopicAttentionStatus> = {};
+    for (const node of entry.nodes) {
+      maxObservedActivity = Math.max(
+        maxObservedActivity,
+        getNodeLastActivityAt(node.data),
+      );
+      if (node.type === 'question') {
+        statuses[node.id] = getTopicAgentAttentionStatus(node.data);
+      }
+    }
+    liveStatusesByCanvas[entry.canvasId] = statuses;
+    const previousStatuses = prev.prevLiveStatusesByCanvas[entry.canvasId];
+    if (equalStatusMaps(previousStatuses, statuses)) continue;
+
+    if (previousStatuses) {
+      for (const [nodeId, status] of Object.entries(statuses)) {
+        if (
+          previousStatuses[nodeId] !== undefined &&
+          previousStatuses[nodeId] !== 'idle' &&
+          status === 'idle'
+        ) {
+          setViewedAt(entry.canvasId, nodeId);
+        }
+      }
+    }
+    if (nextPrevLiveStatusesByCanvas === prev.prevLiveStatusesByCanvas) {
+      nextPrevLiveStatusesByCanvas = {
+        ...prev.prevLiveStatusesByCanvas,
+      };
+    }
+    nextPrevLiveStatusesByCanvas[entry.canvasId] = statuses;
+    changed = true;
+  }
+
+  const activeEntry = activeTabTarget?.canvasId
+    ? entries.find((entry) => entry.canvasId === activeTabTarget.canvasId)
+    : undefined;
+  const activeCanvasId = activeEntry?.canvasId;
+  const activeNodeId = activeEntry
+    ? getActiveNodeId(activeTabTarget, activeEntry.nodes)
+    : null;
+  const activeNode = activeNodeId
+    ? activeEntry?.nodeById.get(activeNodeId)
+    : undefined;
+  const activeStatus =
+    activeNode?.type === 'question' && activeCanvasId
+      ? liveStatusesByCanvas[activeCanvasId]?.[activeNode.id]
+      : undefined;
+
+  let latchedAgent = prev.latchedAgent;
+  if (
+    latchedAgent &&
+    (latchedAgent.canvasId !== activeEntry?.canvasId ||
+      latchedAgent.nodeId !== activeNodeId)
+  ) {
+    const releasedStatus =
+      liveStatusesByCanvas[latchedAgent.canvasId]?.[latchedAgent.nodeId] ??
+      nextPrevLiveStatusesByCanvas[latchedAgent.canvasId]?.[
+        latchedAgent.nodeId
+      ];
+    if (releasedStatus === 'idle') {
+      setViewedAt(latchedAgent.canvasId, latchedAgent.nodeId);
+    }
+    latchedAgent = null;
+    changed = true;
+  }
+
+  if (activeEntry && activeNode && activeNodeId && activeStatus) {
+    if (activeStatus !== 'idle') {
+      if (
+        !latchedAgent ||
+        latchedAgent.canvasId !== activeEntry.canvasId ||
+        latchedAgent.nodeId !== activeNodeId
+      ) {
+        const priorViewed =
+          nextViewedAtByCanvas[activeEntry.canvasId]?.[activeNodeId] ?? 0;
+        latchedAgent = {
+          canvasId: activeEntry.canvasId,
+          nodeId: activeNodeId,
+          status: activeStatus,
+          sortActivityAt: Math.max(
+            getNodeLastActivityAt(activeNode.data),
+            priorViewed,
+          ),
+        };
+        changed = true;
+      } else if (
+        TOPIC_ATTENTION_PRIORITY[activeStatus] >
+        TOPIC_ATTENTION_PRIORITY[latchedAgent.status]
+      ) {
+        latchedAgent = { ...latchedAgent, status: activeStatus };
+        changed = true;
+      }
+    }
+  }
+
+  if (!changed) return prev;
+  return {
+    seq: nextSeq,
+    prevLiveStatusesByCanvas: nextPrevLiveStatusesByCanvas,
+    viewedAtByCanvas: nextViewedAtByCanvas,
+    latchedAgent,
+  };
+}
+
 function maxAttention(
   a: TopicAttentionStatus,
   b: TopicAttentionStatus,
@@ -231,6 +434,9 @@ export function StudioWorkspaceTopicsTree({
   const [collapseOverrides, setCollapseOverrides] = useState<
     Record<string, boolean>
   >(() => ({}));
+  const [topicMruState, setTopicMruState] = useState(
+    createInitialStudioTopicMruState,
+  );
 
   useEffect(() => {
     if (
@@ -372,7 +578,39 @@ export function StudioWorkspaceTopicsTree({
             : rawNodes;
 
         const nodeById = new Map(nodes.map((node) => [node.id, node]));
-        const snapshot = isLoaded ? computeTopicClusters(nodes, edges) : null;
+        const activeNodeId = getActiveNodeId(activeTabTarget, nodes);
+        const activeLatch =
+          topicMruState.latchedAgent?.canvasId === spaceId &&
+          topicMruState.latchedAgent.nodeId === activeNodeId
+            ? topicMruState.latchedAgent
+            : null;
+        const viewedMap = topicMruState.viewedAtByCanvas[spaceId];
+        const sortActivityOverrides: Record<string, number> = {};
+        for (const [nodeId, viewedAt] of Object.entries(viewedMap ?? {})) {
+          const node = nodeById.get(nodeId);
+          if (node) {
+            sortActivityOverrides[nodeId] = Math.max(
+              getNodeLastActivityAt(node.data),
+              viewedAt,
+            );
+          }
+        }
+        if (activeLatch) {
+          sortActivityOverrides[activeLatch.nodeId] =
+            activeLatch.sortActivityAt;
+        }
+        const sortStatusOverrides = activeLatch
+          ? { [activeLatch.nodeId]: activeLatch.status }
+          : undefined;
+        const snapshot = isLoaded
+          ? computeTopicClusters(nodes, edges, {
+              sortStatusOverrides,
+              sortActivityOverrides:
+                Object.keys(sortActivityOverrides).length > 0
+                  ? sortActivityOverrides
+                  : undefined,
+            })
+          : null;
 
         let attentionStatus: TopicAttentionStatus = 'idle';
         let lastActivityAt = Math.max(
@@ -468,6 +706,7 @@ export function StudioWorkspaceTopicsTree({
         nonHiddenSpaceIds: nonHiddenIds,
       };
     }, [
+      activeTabTarget,
       canvasId,
       canvasTitle,
       hiddenCanvasIds,
@@ -480,8 +719,18 @@ export function StudioWorkspaceTopicsTree({
       showHiddenSpaces,
       spaceSummaries,
       spaceTitles,
+      topicMruState,
       t,
     ]);
+
+  const reconciledTopicMruState = reconcileStudioTopicMruState(
+    topicMruState,
+    visibleSpaces,
+    activeTabTarget,
+  );
+  if (reconciledTopicMruState !== topicMruState) {
+    setTopicMruState(reconciledTopicMruState);
+  }
 
   const nonHiddenVisibleCount = useMemo(
     () => visibleSpaces.filter((s) => !s.isHidden).length,
@@ -631,23 +880,8 @@ export function StudioWorkspaceTopicsTree({
 
   const getActiveNodeIdForSpace = useCallback(
     (entry: StudioSpaceEntry): string | null => {
-      if (!activeTabTarget || activeTabTarget.kind === 'file') return null;
-      if (activeTabTarget.canvasId !== entry.canvasId) return null;
-      if (
-        activeTabTarget.kind === 'node' ||
-        activeTabTarget.kind === 'conversation'
-      ) {
-        return activeTabTarget.nodeId;
-      }
-      if (activeTabTarget.kind === 'chat') {
-        const match = entry.nodes.find(
-          (n) =>
-            n.type === 'question' &&
-            n.data.threadId === activeTabTarget.threadId,
-        );
-        return match?.id ?? null;
-      }
-      return null;
+      if (activeTabTarget?.canvasId !== entry.canvasId) return null;
+      return getActiveNodeId(activeTabTarget, entry.nodes);
     },
     [activeTabTarget],
   );

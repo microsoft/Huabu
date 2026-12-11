@@ -680,5 +680,5 @@ it('keeps the file path readable with a non-zero flex basis and groups toolbar a
     deepReference,
     'guide.md',
   );
-  expect(mocks.closePreviewFile).toHaveBeenCalledWith(deepReference);
+  expect(mocks.closePreviewFile).toHaveBeenCalledWith(deepReference, 'space-1');
 });

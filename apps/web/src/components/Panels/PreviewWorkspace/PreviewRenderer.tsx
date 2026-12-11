@@ -187,6 +187,7 @@ export function PreviewRenderer({
         conversationView: null,
       };
     }
+    if (target.kind !== 'node') return null;
     return node
       ? questionSession(node, target.canvasId, activeCanvasId, isStudio)
       : null;
@@ -202,7 +203,7 @@ export function PreviewRenderer({
 
   if (target.kind === 'file')
     return (
-      <PreviewSpaceScope canvasId={target.canvasId}>
+      <PreviewSpaceScope canvasId={target.canvasId ?? null}>
         <div
           tabIndex={-1}
           data-search-scope="node"

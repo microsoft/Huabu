@@ -476,9 +476,13 @@ export function openPreviewFile(
   const canvasId =
     source?.canvasId ||
     sourceTab?.target.canvasId ||
-    resolveDefaultOwnerCanvasId(preview);
-  if (!canvasId) return '';
-  const target = normalizePreviewTarget({ kind: 'file', canvasId, ...file });
+    resolveDefaultOwnerCanvasId(preview) ||
+    undefined;
+  const target = normalizePreviewTarget({
+    kind: 'file',
+    ...(canvasId ? { canvasId } : {}),
+    ...file,
+  });
   if (!target) return '';
   if (sourceTab) preview.promoteTab(sourceTab.id);
   usePanelStore.getState().requestOpenRightPanel();
@@ -503,7 +507,7 @@ export function closePreviewFile(
     agentletId: string;
     path: string;
   },
-  targetCanvasId?: string,
+  targetCanvasId: string | undefined,
 ): void {
   const preview = usePreviewWorkspaceStore.getState();
   const matches = Object.values(preview.workspace.tabs).filter(
@@ -511,7 +515,7 @@ export function closePreviewFile(
       tab.target.kind === 'file' &&
       tab.target.agentletId === file.agentletId &&
       tab.target.path === file.path &&
-      (!targetCanvasId || tab.target.canvasId === targetCanvasId),
+      tab.target.canvasId === targetCanvasId,
   );
   for (const tab of matches) {
     preview.closeTab(tab.id);

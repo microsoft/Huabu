@@ -68,6 +68,36 @@ beforeEach(() => {
 });
 
 describe('workspace round trip', () => {
+  it('persists node-free device files without an owning Space', () => {
+    const target: PreviewTarget = {
+      kind: 'file',
+      agentletId: 'dev-1',
+      path: '/docs/paper.pdf',
+    };
+    const workspace = openTarget(createEmptyWorkspace('g1'), target).workspace;
+
+    writeWorkspace(CANVAS, workspace);
+    expect(readWorkspace(CANVAS)).toEqual(workspace);
+    writeStudioWorkspace('default', workspace);
+    expect(readStudioWorkspace('default')).toEqual(workspace);
+  });
+
+  it('releases scroll state for an unowned file when its Studio tab closes', () => {
+    const target: PreviewTarget = {
+      kind: 'file',
+      agentletId: 'dev-1',
+      path: '/docs/paper.pdf',
+    };
+    const viewKey = previewTargetKey(target);
+    const container = document.createElement('div');
+    rememberMessageListScrollPosition(viewKey, 100);
+    reconcilePreviewScrollTargets('studio:default', [{ target, viewKey }]);
+
+    reconcilePreviewScrollTargets('studio:default', []);
+
+    expect(restoreMessageListScrollPosition(container, viewKey)).toBe(false);
+  });
+
   it('restores PDF and owned-notes views as distinct tabs of the same node', () => {
     let workspace = openTarget(
       createEmptyWorkspace('g1'),

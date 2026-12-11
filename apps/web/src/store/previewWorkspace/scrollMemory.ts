@@ -34,7 +34,7 @@ export interface PreviewScrollPosition {
 const scrollPositionByViewKey = new Map<string, PreviewScrollPosition>();
 const registrationByTarget = new Map<
   string,
-  { canvasId: string; viewKey: string }
+  { canvasId?: string; viewKey: string }
 >();
 const referenceCountByViewKey = new Map<string, number>();
 
@@ -279,7 +279,10 @@ export function reconcilePreviewScrollTargets(
   }
 
   for (const [key, registration] of registrationByTarget) {
-    if (registration.canvasId === canvasId && !retainedTargetKeys.has(key)) {
+    const belongsToScope =
+      registration.canvasId === canvasId ||
+      (canvasId.startsWith('studio:') && registration.canvasId === undefined);
+    if (belongsToScope && !retainedTargetKeys.has(key)) {
       registrationByTarget.delete(key);
       removeReference(registration.viewKey);
     }

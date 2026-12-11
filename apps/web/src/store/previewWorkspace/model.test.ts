@@ -895,6 +895,17 @@ describe('device file targets', () => {
   it('rejects a file target whose path is not absolute', () => {
     expect(normalizePreviewTarget(file)).toEqual(file);
     expect(normalizePreviewTarget({ ...file, path: 'a.txt' })).toBeNull();
+    expect(
+      normalizePreviewTarget({
+        kind: 'file',
+        agentletId: 'device',
+        path: '/root/a.txt',
+      }),
+    ).toEqual({
+      kind: 'file',
+      agentletId: 'device',
+      path: '/root/a.txt',
+    });
   });
 });
 

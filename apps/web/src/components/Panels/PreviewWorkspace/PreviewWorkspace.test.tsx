@@ -2326,6 +2326,29 @@ describe('right panel host', () => {
     usePreviewSearchStore.getState().close();
   });
 
+  it('renders a node-free file target without an owning Space', () => {
+    const target = {
+      kind: 'file' as const,
+      agentletId: 'dev-1',
+      path: '/docs/standalone.txt',
+    };
+    const tabId = store().openPreviewTarget(target, { transient: true });
+
+    render([]);
+
+    expect(store().workspace.tabs[tabId].target).toEqual(target);
+    expect(
+      container?.querySelector(
+        '[data-search-scope="node"][data-search-node-id]',
+      ),
+    ).not.toBeNull();
+    expect(
+      [...(container?.querySelectorAll('button') ?? [])].some(
+        (button) => button.textContent === 'files.addToSpace',
+      ),
+    ).toBe(false);
+  });
+
   it('exposes node Space actions on PreviewTab context menu and offers New child Space + unselected New Note in Studio', () => {
     openNode('a');
     useCanvasStore.setState({

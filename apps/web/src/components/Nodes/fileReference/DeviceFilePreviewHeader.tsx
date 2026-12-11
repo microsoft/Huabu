@@ -74,7 +74,7 @@ export function DeviceFilePreviewHeader({
                   reference,
                   deviceFileName(reference.path),
                 );
-                closePreviewFile(reference);
+                closePreviewFile(reference, canvasId);
               } catch (failure) {
                 onAddToSpaceError(
                   failure instanceof Error

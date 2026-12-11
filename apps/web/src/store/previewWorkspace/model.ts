@@ -27,7 +27,7 @@ export type PreviewTarget =
   /** A file on a connected device, inspected without placing it in the Space. */
   | {
       kind: 'file';
-      canvasId: string;
+      canvasId?: string;
       agentletId: string;
       path: string;
       deviceName?: string;
@@ -38,7 +38,8 @@ export function normalizePreviewTarget(
   target: PreviewTarget,
 ): PreviewTarget | null {
   if (target.kind === 'file') {
-    const { kind: _kind, canvasId: _canvasId, ...reference } = target;
+    const { kind: _kind, canvasId, ...reference } = target;
+    if (canvasId !== undefined && (!canvasId || !canvasId.trim())) return null;
     return isFileReference(reference) ? target : null;
   }
   if (target.kind !== 'url') return target;

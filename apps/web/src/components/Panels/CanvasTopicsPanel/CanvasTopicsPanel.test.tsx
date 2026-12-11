@@ -1500,6 +1500,133 @@ describe('CanvasTopicsPanel', () => {
     });
   });
 
+  it('keeps an active unread Studio Agent latched and gives it viewed-at MRU position after switching tabs', async () => {
+    const nodes: Node[] = [
+      {
+        id: 'studio-unread-new',
+        type: 'question',
+        position: { x: 0, y: 0 },
+        data: {
+          label: 'Newer unread Agent',
+          threadId: 'studio-thread-new',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 900,
+        },
+      },
+      {
+        id: 'studio-unread-old',
+        type: 'question',
+        position: { x: 0, y: 200 },
+        data: {
+          label: 'Older unread Agent',
+          threadId: 'studio-thread-old',
+          status: 'done',
+          viewed: false,
+          lastActivityAt: 200,
+        },
+      },
+      {
+        id: 'studio-viewed-agent',
+        type: 'question',
+        position: { x: 0, y: 400 },
+        data: {
+          label: 'Recently active Agent',
+          threadId: 'studio-thread-viewed',
+          status: 'done',
+          viewed: true,
+          lastActivityAt: 950,
+        },
+      },
+      {
+        id: 'studio-note',
+        type: 'note',
+        position: { x: 300, y: 0 },
+        data: { label: 'Workspace note', content: 'Notes' },
+      },
+    ];
+    usePanelStore.setState({
+      isStudio: true,
+      leftMode: 'topics',
+      isLeftCollapsed: false,
+      isRightCollapsed: false,
+      isPreviewFullscreen: true,
+    });
+    useCanvasStore.setState({
+      canvasId: 'studio-space',
+      canvasTitle: 'Studio Space',
+      nodes,
+      edges: [],
+    });
+    useWorkspaceStore.setState({
+      workspaceId: 'ws-1',
+      spaceTitles: { 'studio-space': 'Studio Space' },
+      spaceSummaries: { 'studio-space': { updatedAt: 100 } },
+    });
+    usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'studio-space');
+
+    await act(async () => {
+      root?.render(<CanvasTopicsPanel />);
+    });
+
+    const promotedAgentIds = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-promoted-agent-"]',
+        ) ?? [],
+      ).map((row) => row.dataset.testid?.replace('topic-promoted-agent-', ''));
+    expect(promotedAgentIds()).toEqual([
+      'studio-unread-new',
+      'studio-unread-old',
+      'studio-viewed-agent',
+    ]);
+
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>(
+          '[data-testid="topic-node-studio-unread-old"]',
+        )
+        ?.click();
+      useCanvasStore.setState({
+        nodes: nodes.map((node) =>
+          node.id === 'studio-unread-old'
+            ? { ...node, data: { ...node.data, viewed: true } }
+            : node,
+        ),
+      });
+    });
+    expect(
+      selectActiveTab(usePreviewWorkspaceStore.getState())?.target,
+    ).toEqual({
+      kind: 'node',
+      canvasId: 'studio-space',
+      nodeId: 'studio-unread-old',
+    });
+    expect(promotedAgentIds()).toEqual([
+      'studio-unread-new',
+      'studio-unread-old',
+      'studio-viewed-agent',
+    ]);
+
+    act(() => {
+      container
+        ?.querySelector<HTMLElement>('[data-testid="topic-node-studio-note"]')
+        ?.click();
+    });
+    expect(
+      selectActiveTab(usePreviewWorkspaceStore.getState())?.target,
+    ).toEqual({
+      kind: 'node',
+      canvasId: 'studio-space',
+      nodeId: 'studio-note',
+    });
+    expect(promotedAgentIds()).toEqual([
+      'studio-unread-new',
+      'studio-unread-old',
+      'studio-viewed-agent',
+    ]);
+  });
+
   it('hides and unhides Spaces per Workspace in Studio Topics with a toggleable hidden section', async () => {
     usePanelStore.setState({
       isStudio: true,
