@@ -62,13 +62,17 @@ export function rememberCommentDestination(
   threadId: string,
 ) {
   if (!isCommentScopeCurrent(canvasId, scope)) return;
-  const normalizedDestination =
-    destination && destination.canvasId === canvasId
-      ? { nodeId: destination.nodeId, threadId: destination.threadId }
-      : destination;
+  const ownerCanvasId = destination?.canvasId || canvasId || undefined;
+  const storedDestination: CommentDestination | null = destination
+    ? {
+        ...(ownerCanvasId ? { canvasId: ownerCanvasId } : {}),
+        nodeId: destination.nodeId,
+        threadId: destination.threadId,
+      }
+    : null;
   useCommentDestinationMemory.setState({
-    lastComment: normalizedDestination
-      ? { kind: 'agent', destination: normalizedDestination }
+    lastComment: storedDestination
+      ? { kind: 'agent', destination: storedDestination }
       : { kind: 'temporary', threadId },
   });
 }
@@ -99,14 +103,11 @@ export function rememberPreviewedAgent(target: PreviewTarget) {
     (target.kind === 'conversation' && target.threadId !== node.data.threadId)
   )
     return;
-  const destination: CommentDestination =
-    target.canvasId === canvas.canvasId
-      ? { nodeId: node.id, threadId: node.data.threadId }
-      : {
-          canvasId: target.canvasId,
-          nodeId: node.id,
-          threadId: node.data.threadId,
-        };
+  const destination: CommentDestination = {
+    canvasId: target.canvasId,
+    nodeId: node.id,
+    threadId: node.data.threadId,
+  };
   useCommentDestinationMemory.setState((memory) => {
     if (
       (memory.lastPreview?.canvasId ?? canvas.canvasId) === target.canvasId &&

@@ -64,9 +64,13 @@ import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
 import { toast } from '../../Common/Toast';
 import { CanvasSearchInput } from '../CanvasLayerPanel/CanvasSearchInput';
 import { CanvasSearchResults } from '../CanvasLayerPanel/CanvasSearchResults';
+import { LayerFilterBar } from '../CanvasLayerPanel/LayerFilterBar';
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
+import { nodeMatchesLayerFilters } from '../CanvasLayerPanel/missingNodeFilter';
+import { MissingNodesSummary } from '../CanvasLayerPanel/MissingNodesSummary';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
+import { useLayerFilterModel } from '../CanvasLayerPanel/useLayerFilterModel';
 import {
   BatchNodeActionMenuItems,
   NodeActionMenuItems,
@@ -81,6 +85,7 @@ import {
 } from '../sidebarMultiSelection';
 import { SIDEBAR_ROW_ACTION_CLASS } from '../sidebarRowStyles';
 
+import type { DataSourceNodeLike } from '../CanvasLayerPanel/types';
 import type { Edge, Node } from '@xyflow/react';
 
 const SpaceSectionIcon = getNodeIcon('spacePreview');
@@ -165,6 +170,7 @@ interface StudioSpaceEntry {
   isHidden: boolean;
   isLoaded: boolean;
   isLoading: boolean;
+  loadError: string | null;
   canWrite: boolean;
   nodes: Node[];
   edges: Edge[];
@@ -478,6 +484,35 @@ export function StudioWorkspaceTopicsTree({
       ? activeTabTarget.canvasId
       : null;
 
+  const allLoadedNodes = useMemo(() => {
+    const combined: Node[] = [];
+    if (canvasId) {
+      combined.push(...primaryNodes);
+    }
+    for (const [id, doc] of Object.entries(pooledDocuments)) {
+      if (
+        id &&
+        id !== canvasId &&
+        !doc.isLoading &&
+        !doc.notFound &&
+        !doc.loadError
+      ) {
+        combined.push(...doc.nodes);
+      }
+    }
+    return combined;
+  }, [canvasId, pooledDocuments, primaryNodes]);
+
+  const {
+    selectedKeys,
+    showMissingOnly,
+    toggleKey,
+    setShowMissingOnly,
+    availableKeys,
+    missingNodeCount,
+    isFilterActive,
+  } = useLayerFilterModel(allLoadedNodes);
+
   const { visibleSpaces, hiddenSpacesCount, nonHiddenSpaceIds } =
     useMemo(() => {
       const hiddenSet = new Set(hiddenCanvasIds);
@@ -515,9 +550,15 @@ export function StudioWorkspaceTopicsTree({
 
         const isPrimary = Boolean(canvasId && spaceId === canvasId);
         const pooledDoc = !isPrimary ? pooledDocuments[spaceId] : undefined;
+        const loadError = !isPrimary ? (pooledDoc?.loadError ?? null) : null;
         const isLoaded =
           isPrimary ||
-          Boolean(pooledDoc && !pooledDoc.isLoading && !pooledDoc.notFound);
+          Boolean(
+            pooledDoc &&
+            !pooledDoc.isLoading &&
+            !pooledDoc.notFound &&
+            !pooledDoc.loadError,
+          );
         const isLoading = Boolean(!isPrimary && pooledDoc?.isLoading);
         const rawNodes = isPrimary
           ? primaryNodes
@@ -539,6 +580,12 @@ export function StudioWorkspaceTopicsTree({
         const remoteAgents = (remoteEntry?.agents ?? []).filter(
           (a) => a.status !== 'unknown',
         );
+        const visibleRemoteAgents =
+          isFilterActive &&
+          (showMissingOnly ||
+            (selectedKeys.size > 0 && !selectedKeys.has('question')))
+            ? []
+            : remoteAgents;
         const remoteAgentByNodeId = new Map(
           remoteAgents.map((agent) => [agent.nodeId, agent]),
         );
@@ -551,27 +598,34 @@ export function StudioWorkspaceTopicsTree({
                 if (!live) return node;
                 const liveAttention = remoteStatusToAttention(live.status);
                 const localAttention = getTopicAgentAttentionStatus(node.data);
-                const nextStatus =
+                const shouldUpgradeAttention =
                   TOPIC_ATTENTION_PRIORITY[liveAttention] >
-                  TOPIC_ATTENTION_PRIORITY[localAttention]
-                    ? live.status
-                    : node.data.status;
+                  TOPIC_ATTENTION_PRIORITY[localAttention];
+                const localActivity = getNodeLastActivityAt(node.data);
                 const nextActivity = Math.max(
-                  getNodeLastActivityAt(node.data),
+                  localActivity,
                   live.lastActivityAt ?? 0,
                 );
-                if (
-                  nextStatus === node.data.status &&
-                  nextActivity === getNodeLastActivityAt(node.data)
-                ) {
+                if (!shouldUpgradeAttention && nextActivity === localActivity) {
                   return node;
                 }
+                const liveData = shouldUpgradeAttention
+                  ? remoteAgentNodeData(live)
+                  : null;
                 return {
                   ...node,
                   data: {
                     ...node.data,
-                    status: nextStatus,
-                    ...(nextActivity > 0 ? { updatedAt: nextActivity } : {}),
+                    ...(liveData
+                      ? {
+                          status: liveData.status,
+                          awaitingApproval: liveData.awaitingApproval,
+                          viewed: liveData.viewed,
+                        }
+                      : {}),
+                    ...(nextActivity > localActivity
+                      ? { lastActivityAt: nextActivity }
+                      : {}),
                   },
                 };
               })
@@ -602,15 +656,64 @@ export function StudioWorkspaceTopicsTree({
         const sortStatusOverrides = activeLatch
           ? { [activeLatch.nodeId]: activeLatch.status }
           : undefined;
-        const snapshot = isLoaded
+        const unfilteredSnapshot = isLoaded
           ? computeTopicClusters(nodes, edges, {
               sortStatusOverrides,
               sortActivityOverrides:
                 Object.keys(sortActivityOverrides).length > 0
                   ? sortActivityOverrides
                   : undefined,
+              includeSketches: selectedKeys.has('sketch') || showMissingOnly,
             })
           : null;
+        const snapshot = (() => {
+          if (!unfilteredSnapshot || !isFilterActive) {
+            return unfilteredSnapshot;
+          }
+          const keep = (nodeId: string) => {
+            const node = nodeById.get(nodeId);
+            return Boolean(
+              node &&
+              nodeMatchesLayerFilters(
+                node as unknown as DataSourceNodeLike,
+                selectedKeys,
+                showMissingOnly,
+              ),
+            );
+          };
+          const narrow = (cluster: TopicCluster): TopicCluster => ({
+            ...cluster,
+            nodeIds: cluster.nodeIds.filter(keep),
+          });
+          const narrowed = (clusters: TopicCluster[]) =>
+            clusters
+              .map(narrow)
+              .filter((cluster) => cluster.nodeIds.length > 0);
+          return {
+            ...unfilteredSnapshot,
+            clusters: narrowed(unfilteredSnapshot.clusters),
+            instructionClusters: narrowed(
+              unfilteredSnapshot.instructionClusters,
+            ),
+            workingItems: unfilteredSnapshot.workingItems.flatMap(
+              (item): TopicWorkingItem[] => {
+                if (item.kind === 'cluster') {
+                  const cluster = narrow(item.cluster);
+                  return cluster.nodeIds.length > 0
+                    ? [{ ...item, cluster }]
+                    : [];
+                }
+                return keep(item.nodeId) ? [item] : [];
+              },
+            ),
+            idleStandaloneAgentIds:
+              unfilteredSnapshot.idleStandaloneAgentIds.filter(keep),
+            standaloneAgentIds:
+              unfilteredSnapshot.standaloneAgentIds.filter(keep),
+            unclusteredNodeIds:
+              unfilteredSnapshot.unclusteredNodeIds.filter(keep),
+          };
+        })();
 
         let attentionStatus: TopicAttentionStatus = 'idle';
         let lastActivityAt = Math.max(
@@ -672,12 +775,13 @@ export function StudioWorkspaceTopicsTree({
           isHidden,
           isLoaded,
           isLoading,
+          loadError,
           canWrite,
           nodes,
           edges,
           nodeById,
           snapshot,
-          remoteAgents,
+          remoteAgents: visibleRemoteAgents,
           attentionStatus,
           lastActivityAt,
         });
@@ -710,13 +814,16 @@ export function StudioWorkspaceTopicsTree({
       canvasId,
       canvasTitle,
       hiddenCanvasIds,
+      isFilterActive,
       openTabCanvasIds,
       pooledDocuments,
       primaryCanWrite,
       primaryEdges,
       primaryNodes,
       remoteSpaces,
+      selectedKeys,
       showHiddenSpaces,
+      showMissingOnly,
       spaceSummaries,
       spaceTitles,
       topicMruState,
@@ -1494,7 +1601,11 @@ export function StudioWorkspaceTopicsTree({
                   </>
                 ) : (
                   <div className="text-fg-subtle py-1 pr-3 pl-7 text-xs select-none">
-                    {t('topics.empty')}
+                    {showMissingOnly
+                      ? t('topics.noMissingMatches')
+                      : isFilterActive
+                        ? t('topics.noMatches')
+                        : t('topics.empty')}
                   </div>
                 )
               ) : entry.remoteAgents.length > 0 ? (
@@ -1541,6 +1652,22 @@ export function StudioWorkspaceTopicsTree({
                     />
                   );
                 })
+              ) : entry.loadError ? (
+                <div
+                  className="text-danger flex items-center gap-2 py-1 pr-3 pl-7 text-xs select-none"
+                  data-testid={`topic-space-load-error-${entry.canvasId}`}
+                >
+                  <span>{t('topics.loadSpaceFailed')}</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      void ensureSpaceLoaded(entry.canvasId, { force: true });
+                    }}
+                  >
+                    {t('topics.retry')}
+                  </Button>
+                </div>
               ) : (
                 <div className="text-fg-subtle py-1 pr-3 pl-7 text-xs select-none">
                   {entry.isLoading
@@ -1558,16 +1685,34 @@ export function StudioWorkspaceTopicsTree({
       activeTabTarget,
       canvasId,
       hideSpace,
+      isFilterActive,
       isSpaceCollapsed,
       nonHiddenVisibleCount,
       openSpaceInCanvas,
       renderSpaceNodeRow,
       renderSpaceSubSection,
+      showMissingOnly,
       t,
       toggleCollapseKey,
       unhideSpace,
     ],
   );
+
+  const hasAnyExpandedSpace = useMemo(
+    () => visibleSpaces.some((entry) => !isSpaceCollapsed(entry)),
+    [isSpaceCollapsed, visibleSpaces],
+  );
+
+  const toggleAllSpaces = useCallback(() => {
+    const nextCollapsed = hasAnyExpandedSpace;
+    setCollapseOverrides((prev) => {
+      const next = { ...prev };
+      for (const entry of visibleSpaces) {
+        next[`space:${entry.canvasId}`] = nextCollapsed;
+      }
+      return next;
+    });
+  }, [hasAnyExpandedSpace, visibleSpaces]);
 
   const searchableCanvasIds = useMemo(
     () =>
@@ -1588,6 +1733,28 @@ export function StudioWorkspaceTopicsTree({
           workspaceCanvasIds={searchableCanvasIds}
         />
       </div>
+      <LayerFilterBar
+        availableKeys={availableKeys}
+        selectedKeys={selectedKeys}
+        onToggleKey={toggleKey}
+        hasAnyFrame={visibleSpaces.length > 0}
+        hasAnyExpandedFrame={hasAnyExpandedSpace}
+        onToggleAllFrames={toggleAllSpaces}
+        isSearchActive={isSearchActive}
+        collapseAllTitles={{
+          collapse: t('topics.collapseAll'),
+          expand: t('topics.expandAll'),
+        }}
+      />
+      {missingNodeCount > 0 && (
+        <MissingNodesSummary
+          count={missingNodeCount}
+          isActive={showMissingOnly}
+          isDisabled={isSearchActive}
+          onToggle={() => setShowMissingOnly(!showMissingOnly)}
+          onClear={() => setShowMissingOnly(false)}
+        />
+      )}
       {isSearchActive ? (
         <CanvasSearchResults />
       ) : visibleSpaces.length === 0 ? (

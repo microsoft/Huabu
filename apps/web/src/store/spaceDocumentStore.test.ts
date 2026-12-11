@@ -359,4 +359,147 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
     );
     expect(apiMocks.putNodeContent).toHaveBeenCalledOnce();
   });
+
+  it('holds in-flight structural edits against concurrent remote SSE updates', async () => {
+    let onEvent:
+      | ((event: { type: string; data: Record<string, unknown> }) => void)
+      | undefined;
+    apiMocks.subscribe.mockImplementation(
+      (_canvasId: string, handler: typeof onEvent) => {
+        onEvent = handler;
+        return () => {};
+      },
+    );
+    const pendingExecute = deferred<typeof applied & { deltas: unknown[] }>();
+    apiMocks.executeCommands.mockReturnValueOnce(pendingExecute.promise);
+
+    await ensureSpaceLoaded('pooled-space');
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      style: { accent: 'amber' },
+    });
+
+    const before =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    onEvent?.({
+      type: 'update',
+      data: {
+        fromVersion: 1,
+        toVersion: 2,
+        operationId: 'remote-op',
+        deltas: [
+          {
+            type: 'REPLACE_NODE',
+            prev: {
+              ...before,
+              data: { ...before.data, style: undefined },
+            },
+            next: {
+              ...before,
+              data: {
+                ...before.data,
+                label: 'Remote Title',
+                style: { accent: 'blue' },
+              },
+            },
+          },
+        ],
+      },
+    });
+
+    const afterRemote =
+      useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0];
+    expect((afterRemote.data as { label?: string }).label).toBe('Remote Title');
+    expect((afterRemote.data as { style?: { accent?: string } }).style).toEqual(
+      { accent: 'amber' },
+    );
+
+    pendingExecute.resolve({
+      fromVersion: 2,
+      toVersion: 3,
+      edits: [{ applied: true, results: [] }],
+      pendingEffects: {},
+      deltas: [
+        {
+          type: 'REPLACE_NODE',
+          prev: afterRemote,
+          next: {
+            ...afterRemote,
+            data: { ...afterRemote.data, style: { accent: 'amber' } },
+          },
+        },
+      ],
+    });
+    await drainSpacePendingSaves('pooled-space');
+    expect(
+      useSpaceDocumentStore.getState().documents['pooled-space'].version,
+    ).toBe(3);
+  });
+
+  it('reloads instead of advancing version when /execute skips unseen intermediate versions', async () => {
+    await ensureSpaceLoaded('pooled-space');
+    apiMocks.getCanvas.mockClear();
+    apiMocks.getCanvas.mockResolvedValueOnce({
+      id: 'pooled-space',
+      title: 'Pooled Space',
+      version: 3,
+      state: {
+        nodes: [
+          {
+            id: 'note-1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Version 2 + 3', content: 'Initial' },
+          },
+        ],
+        edges: [],
+      },
+      access: { read: true, write: true },
+    });
+    apiMocks.executeCommands.mockResolvedValueOnce({
+      fromVersion: 2,
+      toVersion: 3,
+      edits: [{ applied: true, results: [] }],
+      pendingEffects: {},
+      deltas: [],
+    });
+
+    updateSpaceNodeData('pooled-space', 'note-1', {
+      style: { accent: 'green' },
+    });
+    await drainSpacePendingSaves('pooled-space');
+    await vi.waitFor(() => {
+      expect(apiMocks.getCanvas).toHaveBeenCalledWith('pooled-space');
+    });
+    expect(
+      useSpaceDocumentStore.getState().documents['pooled-space'].version,
+    ).toBe(3);
+    expect(
+      (
+        useSpaceDocumentStore.getState().documents['pooled-space'].nodes[0]
+          .data as { label?: string }
+      ).label,
+    ).toBe('Version 2 + 3');
+  });
+
+  it('records loadError on failed initial load and allows a subsequent ensureSpaceLoaded call to retry', async () => {
+    apiMocks.getCanvas.mockRejectedValueOnce(new Error('network timeout'));
+    await ensureSpaceLoaded('pooled-space');
+    const failed = useSpaceDocumentStore.getState().documents['pooled-space'];
+    expect(failed.isLoading).toBe(false);
+    expect(failed.loadError).toContain('network timeout');
+
+    apiMocks.getCanvas.mockResolvedValueOnce({
+      id: 'pooled-space',
+      title: 'Recovered Space',
+      version: 1,
+      state: { nodes: [], edges: [] },
+      access: { read: true, write: true },
+    });
+    await ensureSpaceLoaded('pooled-space');
+    const recovered =
+      useSpaceDocumentStore.getState().documents['pooled-space'];
+    expect(recovered.loadError).toBeNull();
+    expect(recovered.title).toBe('Recovered Space');
+    expect(apiMocks.getCanvas).toHaveBeenCalledTimes(2);
+  });
 });

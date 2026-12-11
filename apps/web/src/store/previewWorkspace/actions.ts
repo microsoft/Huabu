@@ -128,6 +128,24 @@ export async function openConversationThread(
   threadId: string,
 ): Promise<string> {
   const preview = usePreviewWorkspaceStore.getState();
+  const capturedWorkspaceId = useWorkspaceStore.getState().workspaceId;
+  const assertOpenContextUnchanged = () => {
+    const current = usePreviewWorkspaceStore.getState();
+    const activeWorkspaceId = useWorkspaceStore.getState().workspaceId;
+    if (
+      activeWorkspaceId !== capturedWorkspaceId ||
+      current.mode !== preview.mode ||
+      (current.mode === 'canvas' && current.canvasId !== preview.canvasId) ||
+      (current.mode === 'studio' &&
+        (current.studioWorkspaceId !== preview.studioWorkspaceId ||
+          (activeWorkspaceId !== null &&
+            current.studioWorkspaceId !== activeWorkspaceId)))
+    ) {
+      throw new Error(
+        'The active Space changed while opening the conversation',
+      );
+    }
+  };
   const space = getSpaceSnapshot(canvasId);
   const node = !space.isLoading
     ? space.nodes.find(
@@ -144,14 +162,7 @@ export async function openConversationThread(
   if (space.isLoading) {
     try {
       const owner = await getAgentConversationOwner(canvasId, threadId);
-      const current = usePreviewWorkspaceStore.getState();
-      if (
-        current.mode !== preview.mode ||
-        (current.mode === 'canvas' && current.canvasId !== preview.canvasId)
-      )
-        throw new Error(
-          'The active Space changed while opening the conversation',
-        );
+      assertOpenContextUnchanged();
       return openSpaceConversation(canvasId, owner.nodeId, threadId);
     } catch (error) {
       if (
@@ -163,12 +174,7 @@ export async function openConversationThread(
         throw error;
     }
   }
-  const current = usePreviewWorkspaceStore.getState();
-  if (
-    current.mode !== preview.mode ||
-    (current.mode === 'canvas' && current.canvasId !== preview.canvasId)
-  )
-    throw new Error('The active Space changed while opening the conversation');
+  assertOpenContextUnchanged();
   usePanelStore.getState().requestOpenRightPanel();
   return usePreviewWorkspaceStore
     .getState()

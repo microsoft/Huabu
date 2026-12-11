@@ -1078,6 +1078,8 @@
     "hideHiddenSpaces": "Hide hidden Spaces",
     "hiddenBadge": "Hidden",
     "loadingSpace": "Loading Space…",
+    "loadSpaceFailed": "Could not load Space.",
+    "retry": "Retry",
     "recentIdleLimitLabel": "Recent items shown",
     "recentIdleLimitOption": "{{count}} items",
     "standaloneAgents": "Agents",

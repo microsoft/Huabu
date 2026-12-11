@@ -98,10 +98,31 @@ export function buildSpaceNodeChatAttachment(
   }
 
   if (node.type === 'fileReference') {
-    const path = readNodeString(node, 'path');
+    const rawRef = (node.data as Record<string, unknown> | undefined)
+      ?.fileReference;
+    const refObj =
+      rawRef && typeof rawRef === 'object'
+        ? (rawRef as Record<string, unknown>)
+        : undefined;
+    const path =
+      (typeof refObj?.path === 'string' ? refObj.path.trim() : '') ||
+      readNodeString(node, 'path');
+    const agentletId =
+      typeof refObj?.agentletId === 'string' ? refObj.agentletId.trim() : '';
+    const deviceName =
+      typeof refObj?.deviceName === 'string' ? refObj.deviceName.trim() : '';
+    const deviceLabel =
+      deviceName && agentletId && deviceName !== agentletId
+        ? `${deviceName} (${agentletId})`
+        : deviceName || agentletId;
     const content = readNodeString(node, 'content');
     const body =
-      content || (path ? `[File Reference: ${path}]` : `[Node: ${rawLabel}]`);
+      content ||
+      (path
+        ? deviceLabel
+          ? `[File Reference (${deviceLabel}): ${path}]`
+          : `[File Reference: ${path}]`
+        : `[Node: ${rawLabel}]`);
     return {
       type: 'text',
       source: 'selection',
@@ -112,16 +133,17 @@ export function buildSpaceNodeChatAttachment(
     };
   }
 
-  const plainText = nodesToPlainText([
-    {
-      type: node.type,
-      data: (node.data ?? {}) as Record<string, unknown>,
-    },
-  ]);
+  const content = readNodeString(node, 'content');
+  const plainText = content
+    ? ''
+    : nodesToPlainText([
+        {
+          type: node.type,
+          data: (node.data ?? {}) as Record<string, unknown>,
+        },
+      ]);
   const fallbackContent =
-    plainText ||
-    readNodeString(node, 'content') ||
-    `[${node.type ?? 'node'}: ${rawLabel}]`;
+    content || plainText || `[${node.type ?? 'node'}: ${rawLabel}]`;
 
   return {
     type: 'text',

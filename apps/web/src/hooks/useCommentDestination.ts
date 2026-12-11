@@ -238,13 +238,24 @@ export function useCommentDestination(canvasId: string) {
       ? commentDestinationKey(session.destination)
       : null;
   const recent = session.recent && commentDestinationKey(session.recent);
+  const previewOrderOf = (candidate: CommentDestination) =>
+    (canvasId
+      ? session.previewOrder.get(
+          commentDestinationKey({
+            canvasId: candidate.canvasId || canvasId,
+            nodeId: candidate.nodeId,
+            threadId: candidate.threadId,
+          }),
+        )
+      : undefined) ??
+    session.previewOrder.get(commentDestinationKey(candidate)) ??
+    0;
   candidates.sort((a, b) => {
     const left = commentDestinationKey(a);
     const right = commentDestinationKey(b);
     return (
       Number(right === pinned) - Number(left === pinned) ||
-      (session.previewOrder.get(right) ?? 0) -
-        (session.previewOrder.get(left) ?? 0) ||
+      previewOrderOf(b) - previewOrderOf(a) ||
       Number(right === recent) - Number(left === recent) ||
       (session.activity.get(right) ?? 0) - (session.activity.get(left) ?? 0) ||
       (left < right ? -1 : left > right ? 1 : 0)

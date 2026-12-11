@@ -1125,6 +1125,8 @@
     "hideHiddenSpaces": "Свернуть скрытые Пространства",
     "hiddenBadge": "Скрыто",
     "loadingSpace": "Загрузка Пространства…",
+    "loadSpaceFailed": "Не удалось загрузить Пространство.",
+    "retry": "Повторить",
     "recentIdleLimitLabel": "Показано недавних элементов",
     "recentIdleLimitOption": "Элементов: {{count}}",
     "standaloneAgents": "Агенты",

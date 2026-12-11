@@ -341,7 +341,7 @@ it('keeps an opened snapshot frozen across refresh/error and stages without navi
   expect(usePreviewWorkspaceStore.getState().workspace).toBe(workspace);
   expect(useCommentDestinationMemory.getState().lastComment).toEqual({
     kind: 'agent',
-    destination: { nodeId: 'agent', threadId: 'thread' },
+    destination: { canvasId: 'space', nodeId: 'agent', threadId: 'thread' },
   });
   expect(usePanelStore.getState().focusChatInputRequest).toBeNull();
   expect(useCanvasStore.getState().nodes).toHaveLength(2);

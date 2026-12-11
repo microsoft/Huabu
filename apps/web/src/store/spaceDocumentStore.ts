@@ -62,7 +62,15 @@ import {
   expandNodeRows,
   toFieldLevelDeltas,
 } from './canvasStore/sync/fieldLevelDeltas';
+import {
+  EXISTENCE_UNIT,
+  InFlightSet,
+  deriveHeldKeys,
+  nodeUnitKey,
+  type WithheldUnit,
+} from './canvasStore/sync/inFlight';
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
+import { writeUnit, type UnitNode } from './canvasStore/sync/propertyUnits';
 import { heldByNodeUnit } from './canvasStore/sync/remoteContent';
 import {
   commandsForServer,
@@ -80,7 +88,6 @@ import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
 import { useWorkspaceStore } from './workspaceStore';
 
-import type { UnitNode } from './canvasStore/sync/propertyUnits';
 import type { Edge, Node } from '@xyflow/react';
 
 const NODE_CONTENT_DEBOUNCE_MS = 500;
@@ -99,6 +106,7 @@ export interface PooledSpaceDocument {
   access: CanvasAccess | null;
   isLoading: boolean;
   notFound: boolean;
+  loadError?: string | null;
 }
 
 interface SpaceDocumentStoreState {
@@ -109,6 +117,7 @@ interface SpaceDocumentStoreState {
 interface PooledSpaceRuntime {
   canvasId: string;
   queue: NodeContentQueue;
+  inFlight: InFlightSet;
   unsubscribeSync: (() => void) | null;
   loadPromise: Promise<void> | null;
   executeChain: Promise<void>;
@@ -217,6 +226,7 @@ function defaultPooledDocument(canvasId: string): PooledSpaceDocument {
     access: null,
     isLoading: true,
     notFound: false,
+    loadError: null,
   };
 }
 
@@ -290,6 +300,7 @@ function getOrCreateRuntime(canvasId: string): PooledSpaceRuntime {
   const runtime: PooledSpaceRuntime = {
     canvasId,
     queue,
+    inFlight: new InFlightSet(),
     unsubscribeSync: null,
     loadPromise: null,
     executeChain: Promise.resolve(),
@@ -436,62 +447,33 @@ function connectPooledSync(canvasId: string): void {
       useWorkspaceStore.getState().setSpaceTitle(canvasId, event.data.title);
     }
 
-    if (
-      event.data.operationId &&
-      runtime.ownOperationIds.delete(event.data.operationId)
-    ) {
-      setPooledDocument(canvasId, (prev) =>
-        prev
-          ? {
-              ...prev,
-              version: Math.max(prev.version, toVersion),
-              ...(event.data.title ? { title: event.data.title } : {}),
-            }
-          : defaultPooledDocument(canvasId),
-      );
+    const opId = event.data.operationId;
+    const isOwn = Boolean(opId && runtime.ownOperationIds.has(opId));
+
+    if (toVersion <= doc.version) {
+      if (isOwn && opId) {
+        runtime.ownOperationIds.delete(opId);
+        const freed = runtime.inFlight.release(opId, new Set());
+        applyWithheldPooledUnits(canvasId, freed);
+      }
       return;
     }
 
     if (fromVersion === doc.version) {
-      const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
-      const { deltas: rows } = toFieldLevelDeltas({
-        deltas: expandNodeRows(deltas as Delta[], doc.nodes),
-        localNodes: doc.nodes as unknown as UnitNode[],
-        localEdges: doc.edges,
-        isHeld: heldByNodeUnit(runtime.queue.holdsUnit),
-        stripInsertedSelection: true,
-      });
-      const applied = applyDeltas(
-        { nodes: doc.nodes as NestableNode[], edges: doc.edges },
-        rows,
-      );
-      const orderedNodes = normalizeNodeHeights(
-        normalizeTreeOrder(applied.nodes as NestableNode[]) as Node[],
-      );
-      const nextTitle =
-        event.data.title !== undefined && event.data.title !== null
-          ? event.data.title
-          : doc.title;
-      setPooledDocument(canvasId, {
-        ...doc,
-        title: nextTitle,
-        nodes: orderedNodes,
-        edges: applied.edges as Edge[],
-        version: toVersion,
-      });
-      const revisions = event.data.nodeContentRevisions;
-      if (revisions) {
-        const cleanUpdated = orderedNodes.filter(
-          (n) => Object.hasOwn(revisions, n.id) && !unsavedIds.has(n.id),
-        );
-        if (cleanUpdated.length > 0) {
-          runtime.queue.setBaselines(cleanUpdated, revisions);
-        }
+      if (isOwn && opId) {
+        runtime.ownOperationIds.delete(opId);
       }
-      usePreviewWorkspaceStore
-        .getState()
-        .validate(new Set(orderedNodes.map((n) => n.id)), canvasId);
+      applyPooledDeltas(canvasId, runtime, {
+        deltas: deltas as Delta[],
+        toVersion,
+        title: event.data.title,
+        operationId: opId,
+        isOwn,
+        nodeContentRevisions: event.data.nodeContentRevisions,
+      });
     } else if (toVersion > doc.version) {
+      // Never fast-forward version over an unseen gap — even for our own
+      // operation echo — because intermediate remote versions would be lost.
       void ensureSpaceLoaded(canvasId, { force: true });
     }
 
@@ -508,6 +490,98 @@ function connectPooledSync(canvasId: string): void {
   });
 }
 
+function applyWithheldPooledUnits(
+  canvasId: string,
+  units: readonly WithheldUnit[],
+): void {
+  if (units.length === 0) return;
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc) return;
+  const byNode = new Map<string, WithheldUnit[]>();
+  for (const unit of units) {
+    const list = byNode.get(unit.nodeId);
+    if (list) list.push(unit);
+    else byNode.set(unit.nodeId, [unit]);
+  }
+  const nextNodes = doc.nodes.map((node) => {
+    const nodeUnits = byNode.get(node.id);
+    if (!nodeUnits) return node;
+    let updated = node as unknown as UnitNode;
+    for (const unit of nodeUnits) {
+      updated = writeUnit(updated, unit.unit, unit.value);
+    }
+    return updated as unknown as Node;
+  });
+  setPooledDocument(canvasId, { ...doc, nodes: nextNodes });
+}
+
+function applyPooledDeltas(
+  canvasId: string,
+  runtime: PooledSpaceRuntime,
+  input: {
+    deltas: Delta[];
+    toVersion: number;
+    basis?: string | null;
+    title?: string | null;
+    operationId?: string;
+    isOwn: boolean;
+    nodeContentRevisions?: Readonly<Record<string, string>>;
+  },
+): void {
+  const doc = useSpaceDocumentStore.getState().documents[canvasId];
+  if (!doc) return;
+  const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
+  const contentHeld = heldByNodeUnit(runtime.queue.holdsUnit);
+  const exceptEntryId = input.isOwn ? input.operationId : undefined;
+  const result = toFieldLevelDeltas({
+    deltas: expandNodeRows(input.deltas, doc.nodes),
+    localNodes: doc.nodes as unknown as UnitNode[],
+    localEdges: doc.edges,
+    isHeld: (key) =>
+      runtime.inFlight.isHeld(key, exceptEntryId) || contentHeld(key),
+    stripInsertedSelection: !input.isOwn,
+  });
+  const applied = applyDeltas(
+    { nodes: doc.nodes as NestableNode[], edges: doc.edges },
+    result.deltas,
+  );
+  const orderedNodes = normalizeNodeHeights(
+    normalizeTreeOrder(applied.nodes as NestableNode[]) as Node[],
+  );
+  const nextTitle =
+    input.title !== undefined && input.title !== null ? input.title : doc.title;
+  setPooledDocument(canvasId, {
+    ...doc,
+    title: nextTitle,
+    nodes: orderedNodes,
+    edges: applied.edges as Edge[],
+    version: input.toVersion,
+    basis: input.basis !== undefined ? input.basis : doc.basis,
+  });
+  for (const unit of result.withheld) {
+    runtime.inFlight.withhold(unit);
+  }
+  for (const nodeId of result.insertedNodeIds) {
+    runtime.inFlight.forgetWithheld(nodeUnitKey(nodeId, EXISTENCE_UNIT));
+  }
+  if (input.isOwn && input.operationId) {
+    const freed = runtime.inFlight.release(input.operationId, result.covered);
+    applyWithheldPooledUnits(canvasId, freed);
+  }
+  const revisions = input.nodeContentRevisions;
+  if (revisions) {
+    const cleanUpdated = orderedNodes.filter(
+      (n) => Object.hasOwn(revisions, n.id) && !unsavedIds.has(n.id),
+    );
+    if (cleanUpdated.length > 0) {
+      runtime.queue.setBaselines(cleanUpdated, revisions);
+    }
+  }
+  usePreviewWorkspaceStore
+    .getState()
+    .validate(new Set(orderedNodes.map((n) => n.id)), canvasId);
+}
+
 export async function ensureSpaceLoaded(
   canvasId: string,
   options?: { force?: boolean; throwOnError?: boolean },
@@ -517,7 +591,12 @@ export async function ensureSpaceLoaded(
   const runtime = getOrCreateRuntime(canvasId);
   const workspaceId = useWorkspaceStore.getState().workspaceId;
   const existing = useSpaceDocumentStore.getState().documents[canvasId];
-  if (existing && !existing.isLoading && !options?.force) {
+  if (
+    existing &&
+    !existing.isLoading &&
+    !existing.loadError &&
+    !options?.force
+  ) {
     connectPooledSync(canvasId);
     return;
   }
@@ -533,11 +612,12 @@ export async function ensureSpaceLoaded(
 
   if (!existing) {
     setPooledDocument(canvasId, defaultPooledDocument(canvasId));
-  } else if (!options?.force) {
+  } else if (!options?.force || existing.loadError) {
     setPooledDocument(canvasId, {
       ...existing,
       isLoading: true,
       notFound: false,
+      loadError: null,
     });
   }
 
@@ -553,6 +633,7 @@ export async function ensureSpaceLoaded(
           ...(prev ?? defaultPooledDocument(canvasId)),
           isLoading: false,
           notFound: true,
+          loadError: null,
         }));
         return;
       }
@@ -573,7 +654,10 @@ export async function ensureSpaceLoaded(
         ) as Node[],
       );
       let loadedEdges = topology.edges;
+      runtime.inFlight.clear();
       for (const operation of runtime.operations) {
+        const beforeNodes = loadedNodes;
+        const beforeEdges = loadedEdges;
         const replay = executeCanvasEdits(
           { source: 'ui', edits: [{ commands: operation.commands }] },
           {
@@ -585,6 +669,13 @@ export async function ensureSpaceLoaded(
         loadedNodes = replay.writeResult.nodes as Node[];
         loadedEdges = applySharedPostEffectsFromWriteResult(replay.writeResult)
           .edges as Edge[];
+        runtime.inFlight.hold(
+          operation.operationId,
+          deriveHeldKeys(
+            { nodes: beforeNodes as unknown as UnitNode[], edges: beforeEdges },
+            { nodes: loadedNodes as unknown as UnitNode[], edges: loadedEdges },
+          ),
+        );
       }
       const unsavedIds = new Set(runtime.queue.unsavedNodeIds(canvasId));
       if (unsavedIds.size > 0) {
@@ -631,6 +722,7 @@ export async function ensureSpaceLoaded(
         access: response.access ?? null,
         isLoading: false,
         notFound: false,
+        loadError: null,
       });
 
       const cleanNodes =
@@ -654,9 +746,14 @@ export async function ensureSpaceLoaded(
         canvasId,
         error,
       );
+      const loadError =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Failed to load Space';
       setPooledDocument(canvasId, (prev) => ({
         ...(prev ?? defaultPooledDocument(canvasId)),
         isLoading: false,
+        loadError,
       }));
       if (options?.throwOnError) throw error;
     } finally {
@@ -869,6 +966,7 @@ function startPooledOperations(
       if (response.edits.some((edit) => !edit.applied)) {
         runtime.operations.shift();
         runtime.ownOperationIds.delete(operation.operationId);
+        runtime.inFlight.release(operation.operationId, new Set());
         runtime.refused = true;
         runtime.refusedCreatedIds = operation.createdNodes.map(
           (node) => node.id,
@@ -879,11 +977,49 @@ function startPooledOperations(
       runtime.operations.shift();
       const current = useSpaceDocumentStore.getState().documents[canvasId];
       if (current) {
-        setPooledDocument(canvasId, {
-          ...current,
-          version: Math.max(current.version, response.toVersion),
-          basis: response.basis ?? current.basis,
-        });
+        if (response.toVersion === response.fromVersion) {
+          runtime.ownOperationIds.delete(operation.operationId);
+          const freed = runtime.inFlight.release(
+            operation.operationId,
+            new Set(),
+          );
+          setPooledDocument(canvasId, {
+            ...current,
+            basis: response.basis ?? current.basis,
+          });
+          applyWithheldPooledUnits(canvasId, freed);
+        } else if (
+          current.version === response.fromVersion &&
+          response.deltas !== undefined
+        ) {
+          runtime.ownOperationIds.delete(operation.operationId);
+          applyPooledDeltas(canvasId, runtime, {
+            deltas: response.deltas as Delta[],
+            toVersion: response.toVersion,
+            basis: response.basis ?? current.basis,
+            operationId: operation.operationId,
+            isOwn: true,
+            nodeContentRevisions: response.nodeContentRevisions,
+          });
+        } else if (current.version >= response.toVersion) {
+          runtime.ownOperationIds.delete(operation.operationId);
+          const freed = runtime.inFlight.release(
+            operation.operationId,
+            new Set(),
+          );
+          setPooledDocument(canvasId, {
+            ...current,
+            basis: response.basis ?? current.basis,
+          });
+          applyWithheldPooledUnits(canvasId, freed);
+        } else {
+          // A version gap exists between local state and the server response
+          // (or deltas were omitted on a replayed response): reload instead of
+          // advancing doc.version past unseen SSE updates.
+          runtime.ownOperationIds.delete(operation.operationId);
+          runtime.inFlight.release(operation.operationId, new Set());
+          void ensureSpaceLoaded(canvasId, { force: true });
+        }
         runtime.queue.setBaselines(
           operation.createdNodes,
           response.nodeContentRevisions,
@@ -961,6 +1097,16 @@ function submitPooledCommands(
 
   const operationId = crypto.randomUUID();
   runtime.ownOperationIds.add(operationId);
+  runtime.inFlight.hold(
+    operationId,
+    deriveHeldKeys(
+      { nodes: doc.nodes as unknown as UnitNode[], edges: doc.edges },
+      {
+        nodes: nextNodes as unknown as UnitNode[],
+        edges: sharedOut.edges as Edge[],
+      },
+    ),
+  );
   runtime.operations.push({
     operationId,
     commands: structuredClone(forServer.commands),
