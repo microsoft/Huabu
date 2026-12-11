@@ -20,9 +20,9 @@ afterEach(async () => {
 async function setup() {
   const { content } = await loadKit();
   const html = content['assets/setup-form.html'];
-  window = new Window();
-  window.document.write(html.replace(/<script>[\s\S]*?<\/script>/, ''));
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  window = new Window({ settings: { enableJavaScriptEvaluation: false } });
+  window.document.write(html);
+  const script = window.document.querySelector('script').textContent;
   window.eval(`${script}
     globalThis.setup = {
       readFormValues, validateValues, applyConfigSnapshot,
