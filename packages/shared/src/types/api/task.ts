@@ -113,6 +113,18 @@ export const startTaskRunRequestSchema = z.object({
     .describe(
       'Optional non-empty durable instructions appended to the root Agent initial preamble.',
     ),
+  model: z
+    .string()
+    .optional()
+    .describe(
+      'Optional model identifier overriding the root Agent Profile default for this Run.',
+    ),
+  thoughtLevel: z
+    .string()
+    .optional()
+    .describe(
+      'Optional reasoning-effort / thought-level identifier overriding the root Agent Profile default for this Run.',
+    ),
 });
 export type StartTaskRunRequest = z.infer<typeof startTaskRunRequestSchema>;
 

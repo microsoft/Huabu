@@ -87,7 +87,9 @@ export function changesAgentNodePreparation(
     const after = (patch.agentLaunchOverrides ?? {}) as Record<string, unknown>;
     return (
       before.workingDirPath !== after.workingDirPath ||
-      before.additionalInitialPreamble !== after.additionalInitialPreamble
+      before.additionalInitialPreamble !== after.additionalInitialPreamble ||
+      before.model !== after.model ||
+      before.thoughtLevel !== after.thoughtLevel
     );
   }
   return false;

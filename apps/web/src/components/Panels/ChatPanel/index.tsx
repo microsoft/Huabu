@@ -534,6 +534,11 @@ export const ChatPanel = ({
     threadHasMessages: activeConversationView
       ? conversationOwnerSource?.bindingState === 'bound'
       : messages.length > 0,
+    ...(conversationOwnerSource?.agentLaunchOverrides
+      ? {
+          initialLaunchOverrides: conversationOwnerSource.agentLaunchOverrides,
+        }
+      : {}),
   });
 
   const handleBuiltinSelection = async (select: () => Promise<void>) => {
@@ -1024,10 +1029,16 @@ export const ChatPanel = ({
           ...(workingDirectoryOverride
             ? {
                 agentLaunchOverrides: {
+                  ...conversationOwnerSource?.agentLaunchOverrides,
                   workingDirPath: workingDirectoryOverride,
                 },
               }
-            : {}),
+            : conversationOwnerSource?.agentLaunchOverrides
+              ? {
+                  agentLaunchOverrides:
+                    conversationOwnerSource.agentLaunchOverrides,
+                }
+              : {}),
         },
       },
       {

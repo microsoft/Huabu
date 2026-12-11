@@ -254,6 +254,16 @@ export type RfsAgentProfilesHeaders = z.infer<
   typeof rfsAgentProfilesHeadersSchema
 >;
 
+export const rfsAgentProfilesQuerySchema = z
+  .object({
+    discover: z
+      .enum(['true', 'false'])
+      .transform((value) => value === 'true')
+      .optional(),
+  })
+  .passthrough();
+export type RfsAgentProfilesQuery = z.infer<typeof rfsAgentProfilesQuerySchema>;
+
 /** Canonical request headers for `POST /api/rfs/:canvasId/execute`. */
 export const RFS_EXECUTE_HEADERS = {
   /**
@@ -322,6 +332,8 @@ export const rfsAgentCreateRequestSchema = z.object({
     .optional(),
   workingDirPath: z.string().optional(),
   additionalInitialPreamble: z.string().optional(),
+  model: z.string().optional(),
+  thoughtLevel: z.string().optional(),
 });
 export type RfsAgentCreateRequest = z.infer<typeof rfsAgentCreateRequestSchema>;
 
@@ -345,11 +357,22 @@ export const rfsAgentCreateResponseSchema = z.object({
   nodeId: z.string().min(1),
   threadId: z.string().min(1),
   profileId: z.string().min(1),
+  model: z.string().min(1).optional(),
+  thoughtLevel: z.string().min(1).optional(),
   parentConnection: rfsAgentParentConnectionSchema,
   warnings: z.array(rfsAgentCreationWarningSchema),
 });
 export type RfsAgentCreateResponse = z.infer<
   typeof rfsAgentCreateResponseSchema
+>;
+
+export const rfsAgentSelectorOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().min(1).optional(),
+});
+export type RfsAgentSelectorOption = z.infer<
+  typeof rfsAgentSelectorOptionSchema
 >;
 
 /**
@@ -369,6 +392,14 @@ export const rfsAvailableAgentProfileSchema = z.object({
   workingDirPath: z.string().min(1).optional(),
   /** What the Profile's owner says it is for. */
   description: z.string().min(1).optional(),
+  /** Known model choices for this Profile when cached or discovered. */
+  models: z.array(rfsAgentSelectorOptionSchema).optional(),
+  /** Default model id used when Agent creation omits `model`. */
+  defaultModel: z.string().min(1).optional(),
+  /** Known reasoning-effort / thought-level choices when cached or discovered. */
+  thoughtLevels: z.array(rfsAgentSelectorOptionSchema).optional(),
+  /** Default thought-level id used when Agent creation omits `thoughtLevel`. */
+  defaultThoughtLevel: z.string().min(1).optional(),
 });
 export type RfsAvailableAgentProfile = z.infer<
   typeof rfsAvailableAgentProfileSchema

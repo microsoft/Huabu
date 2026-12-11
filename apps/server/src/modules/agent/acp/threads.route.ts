@@ -34,6 +34,7 @@ import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { agenetes } from '../agenetes/index.js';
+import { agentThreadResolver } from '../agent-thread-resolver.js';
 import { agentThreadService } from '../agent-thread.service.js';
 import { acquireAgentSessionControl } from '../turn-lease.js';
 
@@ -312,11 +313,20 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
         ((profileCache.metaUpdatedAt ?? 0) > 0 ||
           (profileCache.commandsUpdatedAt ?? 0) > 0)
       ) {
+        const target = canvasId
+          ? await agentThreadResolver
+              .resolveAgentNode(canvasId, threadId)
+              .catch(() => null)
+          : null;
         return {
           source: 'profile',
           availableCommands: profileCache.availableCommands ?? [],
           commandsUpdatedAt: profileCache.commandsUpdatedAt ?? 0,
-          sessionMeta: profileSessionMetaSnapshot(profile, profileCache),
+          sessionMeta: profileSessionMetaSnapshot(
+            profile,
+            profileCache,
+            target?.launchOverrides,
+          ),
         };
       }
     }

@@ -146,6 +146,8 @@ describe('RunLauncher', () => {
       rootProfileId: 'profile-override',
       workingDirPath: '/work/task',
       additionalInitialPreamble: 'Focus on the issue.',
+      model: 'gpt-5.4',
+      thoughtLevel: 'high',
     });
 
     expect(run).toEqual({
@@ -168,6 +170,8 @@ describe('RunLauncher', () => {
       launchOverrides: {
         workingDirPath: '/work/task',
         additionalInitialPreamble: 'Focus on the issue.',
+        model: 'gpt-5.4',
+        thoughtLevel: 'high',
       },
     });
     expect(harness.invokeAgent).toHaveBeenCalledWith(
