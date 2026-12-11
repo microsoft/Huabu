@@ -569,7 +569,7 @@ test('ADO owns the daily nightly schedule and publishes only after draft asset u
   assert.equal(upload.inputs.isPreRelease, '$(IsNightly)');
   assert.equal(
     publish.condition,
-    "and(succeeded(), eq(variables['IsNightly'], 'True'))",
+    "and(succeeded(), eq(variables['IsNightly'], 'True'), eq('${{ parameters.buildMacOS }}', 'True'))",
   );
   assert.equal(publish.inputs.isDraft, false);
   assert.equal(publish.inputs.isPreRelease, true);

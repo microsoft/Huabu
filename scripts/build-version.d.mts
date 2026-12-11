@@ -13,7 +13,7 @@ export const SHORT_SHA_LENGTH: number;
 /** The value lowercased when it is a full 40-character commit SHA, else null. */
 export function normalizeRevision(value: unknown): string | null;
 
-/** Whether `version` uses the `X.Y.Z-nightly.<YYYYMMDD>.g<sha7>` format. */
+/** Whether `version` uses the `X.Y.Z-nightly.<YYYYMMDD>.g<sha7>[.<buildId>]` format. */
 export function isNightlyVersion(version: string): boolean;
 
 /** Nightly version for a commit; `date` defaults to now. */
@@ -21,6 +21,7 @@ export function nightlyVersion(input: {
   productVersion: string;
   revision: string;
   date?: Date;
+  buildId?: string;
 }): string;
 
 /** Build identity from a product version and the revision it was built from. */

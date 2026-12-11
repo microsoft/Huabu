@@ -487,7 +487,7 @@ stages:
                 [End-User License Agreement](https://github.com/microsoft/Huabu/releases/download/$(ReleaseTag)/EULA.txt)
           - task: GitHubRelease@1
             displayName: Publish completed nightly prerelease
-            condition: and(succeeded(), eq(variables['IsNightly'], 'True'))
+            condition: and(succeeded(), eq(variables['IsNightly'], 'True'), eq('${{ parameters.buildMacOS }}', 'True'))
             inputs:
               gitHubConnection: $(GitHubReleaseServiceConnection)
               repositoryName: microsoft/Huabu
