@@ -123,6 +123,26 @@ export interface QuoteContext {
 
 type BlockRun = { start: number; end: number };
 
+/** How many characters two texts share at their ends. */
+export function sharedSuffixLength(a: string, b: string): number {
+  let length = 0;
+  while (
+    length < a.length &&
+    length < b.length &&
+    a[a.length - 1 - length] === b[b.length - 1 - length]
+  )
+    length += 1;
+  return length;
+}
+
+/** How many characters two texts share at their starts. */
+export function sharedPrefixLength(a: string, b: string): number {
+  let length = 0;
+  while (length < a.length && length < b.length && a[length] === b[length])
+    length += 1;
+  return length;
+}
+
 /**
  * The run of blocks a quotation refers to. Candidates are the consecutive
  * blocks whose text is the quotation; a quotation that starts or ends partway
@@ -197,18 +217,22 @@ function pickByContext(
   if (!context || runs.length === 1) return runs[0];
   const before = collapse(context.before);
   const after = collapse(context.after);
-  const score = ({ start, end }: BlockRun) => {
-    let value = 0;
-    if (before) {
-      const previous = texts.slice(0, start).filter(Boolean).at(-1) ?? '';
-      if (previous.endsWith(before)) value += 1;
-    }
-    if (after) {
-      const next = texts.slice(end + 1).find(Boolean) ?? '';
-      if (next.startsWith(after)) value += 1;
-    }
-    return value;
-  };
+  // Context can reach across several blocks, and can be cut short at either
+  // end, so a run is ranked by how much of the text around it agrees: the
+  // text before it against the end of `before`, the text after against the
+  // start of `after`.
+  const score = ({ start, end }: BlockRun) =>
+    sharedSuffixLength(
+      texts.slice(0, start).filter(Boolean).join(' '),
+      before,
+    ) +
+    sharedPrefixLength(
+      texts
+        .slice(end + 1)
+        .filter(Boolean)
+        .join(' '),
+      after,
+    );
   let best = runs[0];
   let bestScore = score(best);
   for (const run of runs.slice(1)) {

@@ -10,6 +10,7 @@ import {
 } from '@huabu/shared';
 
 import { cn } from '@/components/Common/cn';
+import { quotationDisplayText } from '@/components/Milkdown/quotationText';
 import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
 import {
@@ -244,10 +245,6 @@ export function NoteAnnotationMarks({
           height: (region.height * height) / zoom,
         };
       };
-      const withoutPictures = (markdown: string) =>
-        splitMarkdownArtifactImages(markdown)
-          .map((segment) => ('image' in segment ? '' : segment.text))
-          .join('');
       setBoxes(
         marks.flatMap((mark) => {
           if (mark.src !== undefined) {
@@ -265,22 +262,19 @@ export function NoteAnnotationMarks({
             const box = pictureBox(src);
             return box ? [{ id: `${mark.key}:${index}`, mark, ...box }] : [];
           });
-          const quote =
-            pictureRefs.length > 0 ? withoutPictures(mark.quote) : mark.quote;
-          if (pictureRefs.length > 0 && !quote.trim()) return found;
+          // The blocks show a quotation's text without its pictures, of
+          // whatever kind, and with image syntax someone typed as typed.
+          const quote = quotationDisplayText(mark.quote);
+          if (!quote.trim()) return found;
+          const before = quotationDisplayText(mark.contextBefore);
           const run = findQuotedBlocks(texts, quote, {
-            before: withoutPictures(mark.contextBefore),
-            after: withoutPictures(mark.contextAfter),
+            before,
+            after: quotationDisplayText(mark.contextAfter),
           });
           if (!run) return found;
           // A passage that is part of its blocks is marked line by line,
           // so the mark shows what was picked and not the paragraph.
-          const lines = notePassageRects(
-            blocks,
-            run,
-            quote,
-            withoutPictures(mark.contextBefore),
-          );
+          const lines = notePassageRects(blocks, run, quote, before);
           if (lines)
             return [
               ...found,

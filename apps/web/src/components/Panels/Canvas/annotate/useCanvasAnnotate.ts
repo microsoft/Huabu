@@ -21,6 +21,7 @@ import {
 import {
   captureImageAnnotation,
   captureNoteAnnotation,
+  notePassageStart,
   noteTextAt,
   noteTextRects,
   type AnnotationOutcome,
@@ -29,6 +30,7 @@ import { boxBetween, isClickSized, type Box } from './annotationGeometry';
 import { usePendingAnnotation } from './annotationMarkStore';
 import { captureWebAnnotation } from './webAnnotationCapture';
 
+import type { PassageStart } from '@/components/Milkdown/createMilkdown';
 import type { CanvasPointerRouterContext } from '@/handler/canvasPointerRouterContext';
 import type { PointerRecognizer } from '@/handler/pointerRouter';
 import type { CanvasTool } from '@/store/toolStore';
@@ -41,10 +43,11 @@ interface AnnotateSession {
   start: { x: number; y: number };
   cursor: { x: number; y: number };
   /**
-   * The press landed on text in a Note: the gesture picks the passage from
-   * there to the pointer, as dragging over text does, not a rectangle.
+   * Set when the press landed on text in a Note: where in its document. The
+   * gesture then picks the passage from there to the pointer, as dragging
+   * over text does, not a rectangle.
    */
-  overText: boolean;
+  passageStart: PassageStart | null;
 }
 
 const ANNOTATABLE = new Set(['image', 'note', 'web']);
@@ -81,7 +84,7 @@ function captureAt(
   nodeId: string,
   area: Box,
   start: { x: number; y: number },
-  end: { x: number; y: number } | undefined,
+  passage: { start: PassageStart; end: { x: number; y: number } } | undefined,
 ): AnnotationOutcome {
   const { nodes, canvasId } = useCanvasStore.getState();
   const node = nodes.find((entry) => entry.id === nodeId);
@@ -97,7 +100,7 @@ function captureAt(
       content: data.content ?? '',
       area,
       start,
-      end,
+      passage,
     });
   }
   if (node.type === 'image' && data.src) {
@@ -163,12 +166,13 @@ export function useCanvasAnnotate({
       const owner = canvas.nodes.find((node) => node.id === session.nodeId);
       // A passage is picked along a line as well as across lines, so it is
       // a click only when the pointer has barely moved.
-      const clicked = session.overText
-        ? Math.hypot(
-            session.cursor.x - session.start.x,
-            session.cursor.y - session.start.y,
-          ) < CLICK_SLOP_PX
-        : isClickSized(area);
+      const clicked =
+        session.passageStart !== null
+          ? Math.hypot(
+              session.cursor.x - session.start.x,
+              session.cursor.y - session.start.y,
+            ) < CLICK_SLOP_PX
+          : isClickSized(area);
       if (clicked && (owner?.type === 'note' || owner?.type === 'web')) {
         // A Note or a page is pointed at with a rectangle. A click selects
         // it, as it does under Select, so it can be scrolled into place
@@ -221,7 +225,9 @@ export function useCanvasAnnotate({
           session.nodeId,
           area,
           session.start,
-          session.overText ? session.cursor : undefined,
+          session.passageStart === null
+            ? undefined
+            : { start: session.passageStart, end: session.cursor },
         ),
       );
     },
@@ -261,11 +267,13 @@ export function useCanvasAnnotate({
           nodeId,
           start,
           cursor: start,
-          overText:
-            !!nodeElement &&
+          passageStart:
+            nodeElement &&
             useCanvasStore.getState().nodes.find((node) => node.id === nodeId)
               ?.type === 'note' &&
-            noteTextAt(nodeElement, start),
+            noteTextAt(nodeElement, start)
+              ? notePassageStart(nodeElement, start)
+              : null,
         };
         suppressClick();
         ctx.wrapper.setPointerCapture(event.pointerId);
@@ -285,10 +293,10 @@ export function useCanvasAnnotate({
         }
         session.cursor = { x: event.clientX, y: event.clientY };
         if (!session.nodeId) return;
-        if (session.overText) {
+        if (session.passageStart !== null) {
           const nodeElement = nodeElementOf(session.nodeId);
           const lines = nodeElement
-            ? noteTextRects(nodeElement, session.start, session.cursor)
+            ? noteTextRects(nodeElement, session.passageStart, session.cursor)
             : [];
           setPreview(lines.length ? lines : null);
           return;

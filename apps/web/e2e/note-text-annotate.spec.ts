@@ -46,6 +46,69 @@ function textBox(paragraph: Locator, from: string, to: string) {
   );
 }
 
+async function openSpace(page: Page) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openNewCanvas(page);
+  await page.keyboard.press('Escape');
+  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  if (!canvasId) throw new Error('Missing Space');
+  return canvasId;
+}
+
+async function addNote(
+  page: Page,
+  canvasId: string,
+  content: string,
+  height: number,
+) {
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: NOTE_ID,
+              nodeType: 'note',
+              data: { label: 'Plan', content },
+              position: { x: 80, y: 80 },
+              size: { width: 520, height },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const note = page.locator(`.react-flow__node[data-id="${NOTE_ID}"]`);
+  await expect(note.locator('.ProseMirror p').first()).toBeVisible();
+  return note;
+}
+
+/**
+ * Where the characters `from` up to `to` of a rendered element's first text
+ * are on screen.
+ */
+function charsBox(element: Locator, from: number, to: number) {
+  return element.evaluate(
+    (node, { from, to }) => {
+      const text = document
+        .createTreeWalker(node, NodeFilter.SHOW_TEXT)
+        .nextNode();
+      if (!text) throw new Error('No text');
+      const range = document.createRange();
+      range.setStart(text, from);
+      range.setEnd(text, to);
+      const rect = range.getBoundingClientRect();
+      return {
+        start: { x: rect.left + 1, y: rect.top + rect.height / 2 },
+        end: { x: rect.right - 1, y: rect.top + rect.height / 2 },
+      };
+    },
+    { from, to },
+  );
+}
+
 async function dragBetween(
   page: Page,
   start: { x: number; y: number },
@@ -62,11 +125,7 @@ async function dragBetween(
 test('a drag that begins on text in a Note quotes the passage, pictures and all', async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await openNewCanvas(page);
-  await page.keyboard.press('Escape');
-  const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
-  if (!canvasId) throw new Error('Missing Space');
+  const canvasId = await openSpace(page);
   const picture = await page.evaluate(async (id) => {
     const artifactPath = '/src/api/artifact.ts';
     const { uploadImage } = (await import(
@@ -88,31 +147,14 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
       id,
     );
   }, canvasId);
-  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
-    data: {
-      edits: personEdits([
-        {
-          type: 'CREATE_NODES',
-          nodes: [
-            {
-              id: NOTE_ID,
-              nodeType: 'note',
-              data: {
-                label: 'Plan',
-                content: `Alpha beta gamma delta epsilon zeta.\n\n![](${picture})\n\nSecond paragraph with more words in it.\n\nA long paragraph that wraps onto a second line, so that there is leading between its two lines to press on and the press counts as on the nearer line.`,
-              },
-              position: { x: 80, y: 80 },
-              // Tall enough to show the whole document once the picture
-              // has loaded: only what is on show can be picked.
-              size: { width: 520, height: 420 },
-            },
-          ],
-        },
-      ]),
-    },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-  const note = page.locator(`.react-flow__node[data-id="${NOTE_ID}"]`);
+  // Tall enough to show the whole document once the picture has loaded:
+  // only what is on show can be picked.
+  const note = await addNote(
+    page,
+    canvasId,
+    `Alpha beta gamma delta epsilon zeta.\n\n![](${picture})\n\nSecond paragraph with more words in it.\n\nA long paragraph that wraps onto a second line, so that there is leading between its two lines to press on and the press counts as on the nearer line.`,
+    420,
+  );
   const first = note.locator('.ProseMirror p', { hasText: 'Alpha' });
   const second = note.locator('.ProseMirror p', {
     hasText: 'Second paragraph',
@@ -226,4 +268,114 @@ test('a drag that begins on text in a Note quotes the passage, pictures and all'
   expect(picked.length).toBeGreaterThan(3);
   expect(picked.length).toBeLessThan(whole.length / 2);
   expect(whole).toContain(picked);
+});
+
+test('a passage is marked where it lies: the right one of equal words, each cell of a row, typed image syntax', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  const note = await addNote(
+    page,
+    canvasId,
+    [
+      'Intro',
+      'word word',
+      '| Alpha | Beta |\n| --- | --- |\n| Gamma | Delta |',
+      // Image syntax someone typed, shown as text.
+      'Typed !\\[alt](a.png) here.',
+    ].join('\n\n'),
+    460,
+  );
+  const destination = await armAnnotate(page, canvasId);
+  const lines = note.locator('[data-annotation-line]');
+  const marks = note.locator('[data-annotation-mark="staged"]');
+
+  // The second of two equal words: the context tells them apart, though it
+  // begins in the paragraph before.
+  const repeated = note.locator('.ProseMirror p', { hasText: 'word word' });
+  const second = await charsBox(repeated, 5, 9);
+  await dragBetween(page, second.start, second.end);
+  await comment(page, 'This one');
+  expect((await staged(page, destination.threadId))[0]?.quote).toBe('word');
+  await expect(lines).toHaveCount(1);
+  expect((await lines.first().boundingBox())?.x).toBeCloseTo(
+    second.start.x - 1,
+    0,
+  );
+
+  // Across two cells of a row: each cell's part is marked, not the row.
+  const gamma = await charsBox(
+    note.locator('.ProseMirror td', { hasText: 'Gamma' }),
+    2,
+    5,
+  );
+  const delta = await charsBox(
+    note.locator('.ProseMirror td', { hasText: 'Delta' }),
+    0,
+    2,
+  );
+  await dragBetween(page, gamma.start, delta.end);
+  await comment(page, 'These two');
+  const cells = (await staged(page, destination.threadId))[1]?.quote ?? '';
+  expect(cells.replace(/\s+/g, ' ')).toBe('mma De');
+  await expect(lines).toHaveCount(3);
+  expect((await lines.nth(1).boundingBox())?.x).toBeCloseTo(
+    gamma.start.x - 1,
+    0,
+  );
+
+  // A paragraph holding typed image syntax, quoted whole from the margin:
+  // the quotation escapes the syntax, and the paragraph is still marked.
+  const typed = note.locator('.ProseMirror p', { hasText: 'Typed' });
+  const box = await typed.boundingBox();
+  if (!box) throw new Error('Missing paragraph');
+  await dragBetween(
+    page,
+    { x: box.x - 8, y: box.y + 2 },
+    { x: box.x + 60, y: box.y + box.height - 2 },
+  );
+  await comment(page, 'What is this?');
+  expect((await staged(page, destination.threadId))[2]?.quote).toBe(
+    'Typed !\\[alt](a.png) here.',
+  );
+  await expect(marks).toHaveCount(4);
+});
+
+test('a passage keeps its first character when the Note scrolls under the pointer', async ({
+  page,
+}) => {
+  const canvasId = await openSpace(page);
+  // Short, so its document scrolls.
+  const note = await addNote(
+    page,
+    canvasId,
+    Array.from(
+      { length: 12 },
+      (_, index) => `Paragraph number ${index + 1}.`,
+    ).join('\n\n'),
+    200,
+  );
+  const destination = await armAnnotate(page, canvasId);
+  // A click selects the Note, and a selected Note scrolls by wheel.
+  const first = note.locator('.ProseMirror p').first();
+  const third = note.locator('.ProseMirror p').nth(2);
+  const click = await charsBox(first, 0, 9);
+  await page.mouse.click(click.start.x, click.start.y);
+  await expect(note).toHaveClass(/selected/);
+
+  const pressed = await charsBox(first, 10, 16);
+  await page.mouse.move(pressed.start.x, pressed.start.y);
+  await page.mouse.down();
+  await page.mouse.wheel(0, 40);
+  await expect
+    .poll(async () => (await charsBox(first, 10, 16)).start.y)
+    .toBeLessThan(pressed.start.y - 20);
+  const released = await charsBox(third, 0, 9);
+  await page.mouse.move(released.end.x, released.end.y, { steps: 6 });
+  await page.mouse.up();
+  await comment(page, 'From here');
+  const quote = (await staged(page, destination.threadId))[0]?.quote ?? '';
+  // From the character pressed, not from whatever is now under that point.
+  expect(quote.startsWith('number 1.')).toBe(true);
+  expect(quote.endsWith('Paragraph')).toBe(true);
 });

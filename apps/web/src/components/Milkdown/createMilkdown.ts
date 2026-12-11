@@ -74,6 +74,7 @@ import {
   readonlyCodeBlockView,
 } from './latexCodeFence';
 import { normalizeMathDelimiters } from './markdownUtils';
+import { IMAGE_CLOSE, IMAGE_OPEN, quotationText } from './quotationText';
 
 import type {
   MilkdownBackgroundColor,
@@ -306,24 +307,6 @@ function imageReference(node: ProseNode): string | null {
   return `![${caption}](${src})`;
 }
 
-const IMAGE_OPEN = '\uE000';
-const IMAGE_CLOSE = '\uE001';
-
-/**
- * Text read from the document with its images marked between private-use
- * characters, as a quotation: the images become their Markdown references and
- * literal image syntax in the text is escaped, so only a real image is read
- * as one later.
- */
-function quotationText(raw: string): string {
-  return raw
-    .split(new RegExp(`(${IMAGE_OPEN}[^${IMAGE_CLOSE}]*${IMAGE_CLOSE})`))
-    .map((part, index) =>
-      index % 2 ? part.slice(1, -1) : part.replace(/!\[/g, '!\\['),
-    )
-    .join('');
-}
-
 export interface MilkdownTextSelection {
   range: MilkdownTextRange;
   text: string;
@@ -339,18 +322,23 @@ export interface MilkdownTextSelection {
  */
 function rangeAtPoints(
   view: EditorView,
-  start: { x: number; y: number },
+  start: PassageStart,
   end: { x: number; y: number },
 ): { from: number; to: number; rects: DOMRect[] } | null {
-  const first = view.posAtCoords({ left: start.x, top: start.y });
+  const size = view.state.doc.content.size;
+  const first =
+    typeof start === 'number'
+      ? Math.min(Math.max(start, 0), size)
+      : view.posAtCoords({ left: start.x, top: start.y })?.pos;
   const second = view.posAtCoords({ left: end.x, top: end.y });
-  if (!first || !second) return null;
-  let from = Math.min(first.pos, second.pos);
-  let to = Math.max(first.pos, second.pos);
+  if (first === undefined || !second) return null;
+  let from = Math.min(first, second.pos);
+  let to = Math.max(first, second.pos);
   // A point on a picture means the picture: the position under it is one
   // side of the picture or the other, which would leave a picture the
   // pointer is resting on out of the passage.
   for (const point of [start, end]) {
+    if (typeof point === 'number') continue;
     const picture = pictureSpanAt(view, point);
     if (!picture) continue;
     from = Math.min(from, picture.from);
@@ -475,6 +463,14 @@ function quotePassage(
   };
 }
 
+/**
+ * Where a pointed-at passage begins: a viewport point, or the document
+ * position that point was at when the gesture began. The position stays on
+ * its character if the document scrolls under the pointer; the point would
+ * not.
+ */
+export type PassageStart = { x: number; y: number } | number;
+
 export interface MilkdownLinkState {
   href: string;
   range: MilkdownTextRange;
@@ -549,9 +545,11 @@ export interface MilkdownInstance {
    * two different places in the document, or hold nothing to quote.
    */
   getTextRangeAtPoints(
-    start: { x: number; y: number },
+    start: PassageStart,
     end: { x: number; y: number },
   ): (MilkdownTextSelection & { rects: DOMRect[] }) | null;
+  /** The document position under a viewport point, to begin a passage at. */
+  getDocumentPositionAt(point: { x: number; y: number }): number | null;
   /**
    * The passage from the start of one rendered block of this document to
    * the end of another, quoted the same way.
@@ -562,7 +560,7 @@ export interface MilkdownInstance {
   ): MilkdownTextSelection | null;
   /** The boxes alone, for showing the passage while it is being pointed at. */
   getRangeRectsAtPoints(
-    start: { x: number; y: number },
+    start: PassageStart,
     end: { x: number; y: number },
   ): DOMRect[];
   /** Active link under the current selection or cursor. */
@@ -3010,6 +3008,15 @@ export async function createMilkdown(
         if (span) result = quotePassage(ctx, span.from, span.to);
       });
       return result;
+    },
+    getDocumentPositionAt: (point) => {
+      let pos: number | null = null;
+      crepe.editor.action((ctx) => {
+        pos =
+          ctx.get(editorViewCtx).posAtCoords({ left: point.x, top: point.y })
+            ?.pos ?? null;
+      });
+      return pos;
     },
     getRangeRectsAtPoints: (start, end) => {
       let rects: DOMRect[] = [];

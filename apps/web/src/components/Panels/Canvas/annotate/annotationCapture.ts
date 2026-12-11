@@ -12,9 +12,11 @@ import {
   intersection,
   isClickSized,
   regionInImage,
+  sharedSuffixLength,
   type Box,
 } from './annotationGeometry';
 
+import type { PassageStart } from '@/components/Milkdown/createMilkdown';
 import type { QuotedComment } from '@huabu/shared';
 
 type Quote = Omit<QuotedComment, 'comment'>;
@@ -280,8 +282,27 @@ function rangeOfText(
     block,
     NodeFilter.SHOW_TEXT,
   );
+  // Text in different paragraphs or cells of the block is apart, as it is
+  // in a quotation, though no white space lies between them in the markup.
+  const paragraphOf = (node: Node) => {
+    let element = node.parentElement;
+    while (
+      element &&
+      element !== block &&
+      getComputedStyle(element).display.startsWith('inline')
+    )
+      element = element.parentElement;
+    return element;
+  };
+  let paragraph: Element | null = null;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const text = node.nodeValue ?? '';
+    const within = paragraphOf(node);
+    if (paragraph && within !== paragraph && flat && !flat.endsWith(' ')) {
+      flat += ' ';
+      places.push({ node, offset: 0 });
+    }
+    paragraph = within;
     for (let offset = 0; offset < text.length; offset += 1) {
       const space = /\s/.test(text[offset]);
       if (space && (flat === '' || flat.endsWith(' '))) continue;
@@ -295,16 +316,22 @@ function rangeOfText(
   else if (where === 'end')
     at = trimmed.endsWith(target) ? trimmed.length - target.length : -1;
   else {
-    const tail = before.slice(-12);
+    // Among equal stretches, the one whose preceding text agrees longest
+    // with the context: the context may begin in an earlier block, so only
+    // its end can be expected to match.
+    let best = -1;
     for (
       let next = trimmed.indexOf(target);
       next >= 0;
       next = trimmed.indexOf(target, next + 1)
     ) {
-      if (at < 0) at = next;
-      if (tail && trimmed.slice(0, next).trimEnd().endsWith(tail.trimEnd())) {
+      const agreed = sharedSuffixLength(
+        trimmed.slice(0, next).trimEnd(),
+        before.trimEnd(),
+      );
+      if (agreed > best) {
+        best = agreed;
         at = next;
-        break;
       }
     }
   }
@@ -312,6 +339,19 @@ function rangeOfText(
   const last = places[at + target.length - 1];
   if (at < 0 || !first || !last) return null;
   return { start: first, end: { node: last.node, offset: last.offset + 1 } };
+}
+
+/**
+ * Where a passage begun at a screen point of a Note's document starts: the
+ * document position under the point, which stays on its character if the
+ * Note scrolls while the passage is dragged out, or the point itself when
+ * the Note's editor cannot say.
+ */
+export function notePassageStart(
+  nodeElement: Element,
+  point: { x: number; y: number },
+): PassageStart {
+  return milkdownInstanceIn(nodeElement)?.getDocumentPositionAt(point) ?? point;
 }
 
 /** A screen point moved to the nearest place inside a box. */
@@ -327,7 +367,7 @@ const clampInto = (point: { x: number; y: number }, box: Box) => ({
  */
 export function noteTextRects(
   nodeElement: Element,
-  start: { x: number; y: number },
+  start: PassageStart,
   end: { x: number; y: number },
 ): Box[] {
   const viewport = nodeElement.querySelector('[data-note-content-viewport]');
@@ -351,11 +391,11 @@ export function captureNoteAnnotation(args: {
   /** Where the gesture began; a rectangle that begins on a picture is about it. */
   start?: { x: number; y: number };
   /**
-   * Where the gesture ended, given when it began on text ({@link noteTextAt}):
-   * it then quotes the passage from there to here, as a selection of it
-   * would.
+   * Given when the gesture began on text ({@link noteTextAt}): it then
+   * quotes the passage from where it began to where it ended, as a selection
+   * of it would.
    */
-  end?: { x: number; y: number };
+  passage?: { start: PassageStart; end: { x: number; y: number } };
 }): AnnotationOutcome {
   const blocks = noteBlockElements(args.nodeElement);
   if (!blocks) return { kind: 'zoom-in' };
@@ -378,14 +418,14 @@ export function captureNoteAnnotation(args: {
       visible: boxOf(viewport),
     });
   }
-  if (args.start && args.end) {
+  if (args.passage) {
     // The Note's own editor quotes the passage, so it reads exactly as it
     // would had it been selected in the expanded Note: text as written,
     // pictures inside it kept, the same context on either side.
     const visible = boxOf(viewport);
     const passage = milkdownInstanceIn(args.nodeElement)?.getTextRangeAtPoints(
-      args.start,
-      clampInto(args.end, visible),
+      args.passage.start,
+      clampInto(args.passage.end, visible),
     );
     if (!passage) return { kind: 'unavailable' };
     const shown = passage.rects.flatMap(
@@ -401,7 +441,7 @@ export function captureNoteAnnotation(args: {
               x: Math.min(...shown.map((rect) => rect.left)),
               y: Math.max(...shown.map((rect) => rect.bottom)),
             }
-          : { x: args.start.x, y: args.start.y },
+          : { x: args.passage.end.x, y: args.passage.end.y },
         quote: {
           quote: passage.text,
           contextBefore: passage.contextBefore,

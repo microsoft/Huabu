@@ -121,6 +121,20 @@ describe('findQuotedBlocks', () => {
     ).toEqual({ start: 3, end: 3 });
   });
 
+  it('tells equal blocks apart by context reaching over several blocks', () => {
+    const same = ['Intro', 'Lead in.', 'Same.', 'Middle', 'Other.', 'Same.'];
+    // The context before holds two blocks, and is cut short at its start.
+    expect(
+      findQuotedBlocks(same, 'Same.', { before: 'ddle\n\nOther.', after: '' }),
+    ).toEqual({ start: 5, end: 5 });
+    expect(
+      findQuotedBlocks(same, 'Same.', {
+        before: 'tro\n\nLead in.',
+        after: 'Middle\n\nOth',
+      }),
+    ).toEqual({ start: 2, end: 2 });
+  });
+
   it('reports a quotation that is no longer in the document', () => {
     expect(findQuotedBlocks(texts, 'Removed text')).toBeNull();
   });
