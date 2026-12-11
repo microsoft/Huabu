@@ -15,7 +15,7 @@ import {
   useHover,
   useInteractions,
 } from '@floating-ui/react';
-import { cloneElement, useId, useRef, useState } from 'react';
+import { cloneElement, useEffect, useId, useRef, useState } from 'react';
 
 import { cn } from './cn';
 
@@ -87,7 +87,8 @@ export const Tooltip = ({
 }: TooltipProps) => {
   const tooltipId = useId();
   const [isOpen, setIsOpen] = useState(false);
-  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  // The touch that may turn out to be a tap: one finger, not yet released.
+  const touchStart = useRef<{ id: number; x: number; y: number } | null>(null);
   // When a tap last opened the tooltip.
   const tappedAt = useRef(-Infinity);
 
@@ -106,8 +107,8 @@ export const Tooltip = ({
     onOpenChange: (open, _event, reason) => {
       // Just after a tap, the pointer a touch screen emulates leaves again
       // and the click that follows would close what the tap opened. Neither
-      // is the user moving on, so both are ignored; a later tap elsewhere
-      // moves that pointer away and closes it, as does Escape.
+      // is the user moving on, so both are ignored; a press elsewhere closes
+      // it (below), as does Escape.
       if (
         !open &&
         (reason === 'hover' || reason === 'reference-press') &&
@@ -163,18 +164,26 @@ export const Tooltip = ({
       ? {
           reference: {
             onPointerDownCapture: (event: PointerEvent) => {
+              // A second finger makes it a pinch, which is never a tap.
               touchStart.current =
-                event.pointerType === 'touch'
-                  ? { x: event.clientX, y: event.clientY }
+                event.pointerType === 'touch' && event.isPrimary
+                  ? {
+                      id: event.pointerId,
+                      x: event.clientX,
+                      y: event.clientY,
+                    }
                   : null;
+            },
+            onPointerCancelCapture: () => {
+              touchStart.current = null;
             },
             onPointerUpCapture: (event: PointerEvent) => {
               const start = touchStart.current;
+              if (start?.id !== event.pointerId) return;
               touchStart.current = null;
               if (
-                start &&
                 Math.hypot(event.clientX - start.x, event.clientY - start.y) <
-                  TAP_SLOP
+                TAP_SLOP
               ) {
                 tappedAt.current = performance.now();
                 setIsOpen(true);
@@ -184,6 +193,26 @@ export const Tooltip = ({
         }
       : {},
   ]);
+
+  // A tap-opened tooltip has no pointer to leave it, so a press anywhere else
+  // closes it. Heard on the document in the capture phase, as `Popover` does:
+  // the canvas stops some presses before they reach their target.
+  const { domReference, floating } = refs;
+  useEffect(() => {
+    if (!openOnTap || !isOpen) return;
+    const closeOnOutsidePress = (event: globalThis.PointerEvent) => {
+      const target = event.target as Node | null;
+      if (
+        domReference.current?.contains(target) ||
+        floating.current?.contains(target)
+      )
+        return;
+      setIsOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePress, true);
+    return () =>
+      document.removeEventListener('pointerdown', closeOnOutsidePress, true);
+  }, [openOnTap, isOpen, domReference, floating]);
 
   if (isDisabled) {
     return children;
