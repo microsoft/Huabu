@@ -48,6 +48,7 @@ import {
   acpBindingRecipeSchema,
   type AcpBindingRecipe,
 } from './binding-recipe.js';
+import { AcpPromptNotSentError } from './client.js';
 import { AcpServiceError } from './errors.js';
 import { applyToolExt } from './overlay.js';
 import { acpSessionRegistry, captureAcpNamespace } from './session-registry.js';
@@ -647,6 +648,8 @@ export class AcpAgentHandle<
     let promptError: unknown = null;
     let stopReason: string | undefined;
     let done = false;
+    // Whether this run has put anything on its stream yet.
+    let emitted = false;
 
     // The turn's assistant transcript is folded from the yielded event
     // stream by L2 (the generic Tier-1 → Tier-2 fold, README I9.8), so this
@@ -762,6 +765,7 @@ export class AcpAgentHandle<
           // union, but `meta`/`end` are transport-synthesized by the route,
           // never emitted here — narrow to the in-stream union we advertise.
           if (evt && evt.type !== 'meta' && evt.type !== 'end') {
+            emitted = true;
             yield* ctx.drainHostEvents?.() ?? [];
             yield evt;
           }
@@ -796,7 +800,24 @@ export class AcpAgentHandle<
     }
 
     await ctx.settleHostEvents?.();
-    yield* ctx.drainHostEvents?.() ?? [];
+    const trailingHostEvents = ctx.drainHostEvents?.() ?? [];
+    // The request never left for the agent and the turn has nothing to show:
+    // fail the same way a session that could not be opened does, by throwing
+    // before the first event, so the turn is recorded as one the agent never
+    // received. A stopped turn keeps its ordinary ending.
+    if (
+      promptError instanceof AcpPromptNotSentError &&
+      !emitted &&
+      trailingHostEvents.length === 0 &&
+      !signal?.aborted
+    ) {
+      logger.warn(
+        { sessionId: entry.sessionId, err: promptError.message },
+        '[acp] session/prompt was not sent',
+      );
+      throw promptError;
+    }
+    yield* trailingHostEvents;
     // Yield terminal event — error wins over done.
     if (promptError) {
       const msg =

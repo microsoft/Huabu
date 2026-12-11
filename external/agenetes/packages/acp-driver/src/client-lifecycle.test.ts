@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { AcpAgentClient } from './client.js';
+import { AcpAgentClient, AcpPromptNotSentError } from './client.js';
 
 import type {
   AgentletConnection,
@@ -252,6 +252,52 @@ describe('AcpAgentClient lifecycle cleanup', () => {
     await expect(
       client.prompt('session-1', [{ type: 'text', text: 'retry' }], vi.fn()),
     ).rejects.toThrow('AcpAgentClient is closed');
+  });
+
+  it('reports a prompt that failed before it was sent as not sent', async () => {
+    const closed = createConnection();
+    const closedClient = new AcpAgentClient(closed.connection, {
+      scopeName: 'test',
+    });
+    closed.emitLifecycle({ type: 'agent/exited', code: 1, signal: null });
+    await expect(
+      closedClient.prompt('session-1', [{ type: 'text', text: 'hi' }], vi.fn()),
+    ).rejects.toBeInstanceOf(AcpPromptNotSentError);
+    expect(closed.connection.send).not.toHaveBeenCalled();
+
+    // The connection refuses the request, as a full outbound buffer does.
+    const refusing = createConnection();
+    vi.mocked(refusing.connection.send).mockImplementation(() => {
+      throw new Error('Outbound buffer full');
+    });
+    const refusedClient = new AcpAgentClient(refusing.connection, {
+      scopeName: 'test',
+    });
+    const refused = refusedClient
+      .prompt('session-1', [{ type: 'text', text: 'hi' }], vi.fn())
+      .catch((error: unknown) => error);
+    expect(await refused).toBeInstanceOf(AcpPromptNotSentError);
+    expect(await refused).toMatchObject({ message: 'Outbound buffer full' });
+    refusing.emitLifecycle({ type: 'agent/disconnected', reason: 'closed' });
+  });
+
+  it('keeps a prompt that failed after it was sent an ordinary error', async () => {
+    const { connection, emitLifecycle } = createConnection();
+    const client = new AcpAgentClient(connection, { scopeName: 'test' });
+    const failure = client
+      .prompt('session-1', [{ type: 'text', text: 'work' }], vi.fn())
+      .catch((error: unknown) => error);
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith(
+        expect.objectContaining({ method: 'session/prompt' }),
+      ),
+    );
+
+    emitLifecycle({ type: 'agent/disconnected', reason: 'websocket_closed' });
+
+    const error = await failure;
+    expect(error).not.toBeInstanceOf(AcpPromptNotSentError);
+    expect(error).toMatchObject({ message: 'ACP connection closed' });
   });
 
   it('closes the client when the session transport disconnects', () => {

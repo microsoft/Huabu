@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AcpPromptNotSentError } from './client.js';
 import { AcpServiceError } from './errors.js';
 import { AcpAgentHandle, lowerAcpInputs } from './handle.js';
 import { emptyAcpOverlay } from './overlay.js';
@@ -204,6 +205,36 @@ describe('ACP durable history recovery', () => {
     expect(events).toContainEqual(hostEvent);
     expect(events.at(-1)?.type).toBe('done');
     expect(events.indexOf(hostEvent)).toBeLessThan(events.length - 1);
+  });
+
+  it('throws before any event when the prompt was never sent', async () => {
+    const { entry, prompt } = sessionEntry();
+    sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+    const handle = new AcpAgentHandle(spec, {
+      recovery: {
+        authorizeHistoryLoad: async () => ({ allowed: true, estimatedSize: 0 }),
+      },
+    });
+    const run = async () => {
+      const events: AgentStreamEvent[] = [];
+      for await (const event of handle.run(submission, {
+        overlay: emptyAcpOverlay(),
+        logger,
+      }))
+        events.push(event);
+      return events;
+    };
+
+    prompt.mockRejectedValueOnce(
+      new AcpPromptNotSentError(new Error('AcpAgentClient is closed')),
+    );
+    await expect(run()).rejects.toThrow('AcpAgentClient is closed');
+
+    // Sent, then the connection closed: the agent may have acted on it.
+    prompt.mockRejectedValueOnce(new Error('ACP connection closed'));
+    expect(await run()).toEqual([
+      { type: 'error', data: { error: 'ACP connection closed' } },
+    ]);
   });
 
   it('lets host events still in flight land before the terminal event', async () => {
