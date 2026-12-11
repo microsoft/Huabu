@@ -65,14 +65,16 @@ const PREFERENCE_KEYS = [
   'huabu-sketch-tools',
   'huabu-chat-preferences',
   'huabu.recentConversationAgentProfile.v1',
-  'huabu:world-enabled',
   'huabu.minimapEnabled',
   'huabu.notifyTurnDone',
   'huabu.notifyNeedsYou',
   'huabu.showEdgeTags',
 ];
+/** Retired preference keys tolerated on disk/legacy reads and dropped on save. */
+const RETIRED_PREFERENCE_KEYS = ['huabu:world-enabled'];
 const isLegacyStorageKey = (key: string) =>
   PREFERENCE_KEYS.includes(key) ||
+  RETIRED_PREFERENCE_KEYS.includes(key) ||
   [
     'huabu-chat',
     'huabu-panel',
@@ -151,14 +153,19 @@ export class DesktopTabs {
           Array.isArray(preferences) ||
           Object.entries(preferences).some(
             ([key, value]) =>
-              !PREFERENCE_KEYS.includes(key) ||
+              (!PREFERENCE_KEYS.includes(key) &&
+                !RETIRED_PREFERENCE_KEYS.includes(key)) ||
               typeof value !== 'string' ||
               value.length > 65_536,
           )
         ) {
           throw new Error('Invalid desktop preferences');
         }
-        this.preferences = preferences as Record<string, string>;
+        this.preferences = Object.fromEntries(
+          Object.entries(preferences as Record<string, string>).filter(
+            ([key]) => PREFERENCE_KEYS.includes(key),
+          ),
+        );
       }
     } catch (error) {
       if (
@@ -1100,7 +1107,9 @@ export class DesktopTabs {
     return {
       ...Object.fromEntries(
         Object.entries(this.legacyStorage).filter(
-          ([key]) => !PREFERENCE_KEYS.includes(key),
+          ([key]) =>
+            !PREFERENCE_KEYS.includes(key) &&
+            !RETIRED_PREFERENCE_KEYS.includes(key),
         ),
       ),
       ...this.preferences,
@@ -1108,6 +1117,8 @@ export class DesktopTabs {
   }
 
   getPreference(key: unknown): string | null {
+    if (typeof key === 'string' && RETIRED_PREFERENCE_KEYS.includes(key))
+      return null;
     if (typeof key !== 'string' || !PREFERENCE_KEYS.includes(key))
       throw new Error('Invalid application preference');
     return this.preferences[key] ?? null;
@@ -1121,6 +1132,16 @@ export class DesktopTabs {
   ): void {
     if (this.isShell(contents))
       throw new Error('Only content pages can update preferences');
+    if (
+      typeof key === 'string' &&
+      RETIRED_PREFERENCE_KEYS.includes(key) &&
+      (value === null ||
+        (typeof value === 'string' && value.length <= 65_536)) &&
+      (expectedValue === undefined ||
+        expectedValue === null ||
+        (typeof expectedValue === 'string' && expectedValue.length <= 65_536))
+    )
+      return;
     if (
       typeof key !== 'string' ||
       !PREFERENCE_KEYS.includes(key) ||

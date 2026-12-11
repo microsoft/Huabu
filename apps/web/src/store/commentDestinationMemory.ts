@@ -4,6 +4,8 @@
 import { create } from 'zustand';
 
 import useCanvasStore from './canvasStore';
+import { usePanelStore } from './panelStore';
+import { getSpaceSnapshot, useSpaceDocumentStore } from './spaceDocumentStore';
 import { useWorkspaceStore } from './workspaceStore';
 
 import type { PreviewTarget } from './previewWorkspace/model';
@@ -11,7 +13,9 @@ import type { RecentCanvasConversationResponse } from '@huabu/shared';
 
 export type CommentDestination = NonNullable<
   RecentCanvasConversationResponse['conversation']
->;
+> & {
+  canvasId?: string;
+};
 type StagedDestination =
   | { kind: 'agent'; destination: CommentDestination }
   | { kind: 'temporary'; threadId: string };
@@ -30,15 +34,23 @@ function emptyMemory() {
 export const useCommentDestinationMemory = create(emptyMemory);
 
 export function commentDestinationKey(destination: CommentDestination) {
-  return `${destination.nodeId}\0${destination.threadId}`;
+  return destination.canvasId
+    ? `${destination.canvasId}\0${destination.nodeId}\0${destination.threadId}`
+    : `${destination.nodeId}\0${destination.threadId}`;
 }
 
 export function isCommentScopeCurrent(canvasId: string, scope: object) {
   const canvas = useCanvasStore.getState();
+  const pooledDoc = canvasId
+    ? useSpaceDocumentStore.getState().documents[canvasId]
+    : undefined;
+  const spaceReady = canvasId
+    ? (canvas.canvasId === canvasId && !canvas.isLoading) ||
+      Boolean(pooledDoc && !pooledDoc.isLoading && !pooledDoc.notFound)
+    : usePanelStore.getState().isStudio;
   return (
     scope === useCommentDestinationMemory.getState().scope &&
-    canvas.canvasId === canvasId &&
-    !canvas.isLoading &&
+    spaceReady &&
     !useWorkspaceStore.getState().isSyncing
   );
 }
@@ -50,24 +62,40 @@ export function rememberCommentDestination(
   threadId: string,
 ) {
   if (!isCommentScopeCurrent(canvasId, scope)) return;
+  const ownerCanvasId = destination?.canvasId || canvasId || undefined;
+  const storedDestination: CommentDestination | null = destination
+    ? {
+        ...(ownerCanvasId ? { canvasId: ownerCanvasId } : {}),
+        nodeId: destination.nodeId,
+        threadId: destination.threadId,
+      }
+    : null;
   useCommentDestinationMemory.setState({
-    lastComment: destination
-      ? { kind: 'agent', destination }
+    lastComment: storedDestination
+      ? { kind: 'agent', destination: storedDestination }
       : { kind: 'temporary', threadId },
   });
 }
 
 /** Call only at user navigation/interaction boundaries, never on tab restore. */
 export function rememberPreviewedAgent(target: PreviewTarget) {
-  const canvas = useCanvasStore.getState();
   if (
-    target.canvasId !== canvas.canvasId ||
-    canvas.isLoading ||
     useWorkspaceStore.getState().isSyncing ||
+    !target.canvasId ||
     (target.kind !== 'node' && target.kind !== 'conversation')
   )
     return;
-  const node = canvas.nodes.find((item) => item.id === target.nodeId);
+  const canvas = useCanvasStore.getState();
+  const pooledDoc = useSpaceDocumentStore.getState().documents[target.canvasId];
+  const nodes =
+    target.canvasId === canvas.canvasId
+      ? canvas.isLoading
+        ? []
+        : canvas.nodes
+      : pooledDoc && !pooledDoc.isLoading && !pooledDoc.notFound
+        ? getSpaceSnapshot(target.canvasId).nodes
+        : [];
+  const node = nodes.find((item) => item.id === target.nodeId);
   if (
     node?.type !== 'question' ||
     typeof node.data.threadId !== 'string' ||
@@ -75,9 +103,14 @@ export function rememberPreviewedAgent(target: PreviewTarget) {
     (target.kind === 'conversation' && target.threadId !== node.data.threadId)
   )
     return;
-  const destination = { nodeId: node.id, threadId: node.data.threadId };
+  const destination: CommentDestination = {
+    canvasId: target.canvasId,
+    nodeId: node.id,
+    threadId: node.data.threadId,
+  };
   useCommentDestinationMemory.setState((memory) => {
     if (
+      (memory.lastPreview?.canvasId ?? canvas.canvasId) === target.canvasId &&
       memory.lastPreview?.nodeId === destination.nodeId &&
       memory.lastPreview.threadId === destination.threadId
     )
@@ -94,18 +127,22 @@ export function rememberPreviewedAgent(target: PreviewTarget) {
   });
 }
 
-useCanvasStore.subscribe((next, previous) => {
-  if (
-    next.canvasId !== previous.canvasId ||
-    (next.isLoading && !previous.isLoading)
-  )
-    useCommentDestinationMemory.setState(emptyMemory(), true);
-});
+if (typeof useCanvasStore.subscribe === 'function') {
+  useCanvasStore.subscribe((next, previous) => {
+    if (
+      next.canvasId !== previous.canvasId ||
+      (next.isLoading && !previous.isLoading)
+    )
+      useCommentDestinationMemory.setState(emptyMemory(), true);
+  });
+}
 
-useWorkspaceStore.subscribe((next, previous) => {
-  if (
-    next.workspaceId !== previous.workspaceId ||
-    next.workspacePath !== previous.workspacePath
-  )
-    useCommentDestinationMemory.setState(emptyMemory(), true);
-});
+if (typeof useWorkspaceStore.subscribe === 'function') {
+  useWorkspaceStore.subscribe((next, previous) => {
+    if (
+      next.workspaceId !== previous.workspaceId ||
+      next.workspacePath !== previous.workspacePath
+    )
+      useCommentDestinationMemory.setState(emptyMemory(), true);
+  });
+}

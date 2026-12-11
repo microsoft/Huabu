@@ -27,6 +27,8 @@ export type {
 export interface ChatAttachment {
   type: 'image' | 'pdf' | 'text' | 'file' | 'web';
   source: 'upload' | 'excerpt' | 'selection';
+  /** Source Space canvas ID when attached from another Space. */
+  originCanvasId?: string;
   /** Single source node (1:1 attachments such as PDF excerpts). */
   originNodeId?: string;
   /**

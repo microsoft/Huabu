@@ -382,10 +382,6 @@ export function useDesktopContent(): {
         if (!tabs) return;
         if (key === 'huabu-chat-preferences')
           void useChatPreferencesStore.persist.rehydrate();
-        if (key === 'huabu:world-enabled')
-          useWorkspaceStore.setState({
-            worldEnabled: readApplicationPreference(key) === 'true',
-          });
         if (key === 'huabu.minimapEnabled')
           useCanvasStore.setState({
             minimapEnabled: readApplicationPreference(key) === 'true',
@@ -405,7 +401,6 @@ export function useDesktopContent(): {
     hydratePreference('huabu-sketch-tools');
     if (tabs) {
       hydratePreference('huabu-chat-preferences');
-      hydratePreference('huabu:world-enabled');
       hydratePreference('huabu.minimapEnabled');
     }
     return unsubscribe;

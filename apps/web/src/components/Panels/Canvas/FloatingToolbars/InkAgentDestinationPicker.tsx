@@ -1,7 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { AlertCircle, Check, ChevronDown, UserRound } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  UserRound,
+} from 'lucide-react';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -13,7 +19,11 @@ import {
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
 import { FLOATING_CHROME_PROPS } from '@/components/Common/floatingChrome';
-import { MENU_CHECK_CLASS } from '@/components/Common/menuStyles';
+import {
+  MENU_CHECK_CLASS,
+  MENU_GROUP_CLASS,
+  MENU_SEPARATOR_CLASS,
+} from '@/components/Common/menuStyles';
 import {
   AGENT_MENU_ROW_CLASS,
   AGENT_MENU_SURFACE_CLASS,
@@ -44,12 +54,23 @@ export interface InkAgentConversationOption {
   disabledReason?: InkAgentDestinationIssue;
 }
 
+export interface InkAgentOtherSpaceConversationOption extends InkAgentConversationOption {
+  canvasId: string;
+  spaceTitle: string;
+}
+
 export interface InkAgentDestinationPickerProps {
   binding: AgentBinding | null;
   mode: AgentMode;
   profiles: AgentProfileView[];
   conversations: InkAgentConversationOption[];
   selectedNodeId?: string;
+  otherSpaceConversations?: InkAgentOtherSpaceConversationOption[];
+  selectedOtherSpaceKey?: string;
+  hasOtherSpaces?: boolean;
+  otherSpacesExpanded?: boolean;
+  otherSpacesLoading?: boolean;
+  hideNewConversation?: boolean;
   unresolved?: boolean;
   loading?: boolean;
   disabled?: boolean;
@@ -68,6 +89,8 @@ export interface InkAgentDestinationPickerProps {
   menuClassName?: string;
   onNewConversation: (choice: AgentChoice) => void;
   onContinueConversation: (nodeId: string) => void;
+  onToggleOtherSpaces?: () => void;
+  onContinueOtherSpaceConversation?: (canvasId: string, nodeId: string) => void;
   onRefreshProfiles: () => void | Promise<void>;
 }
 
@@ -84,6 +107,12 @@ export function InkAgentDestinationPicker({
   profiles,
   conversations,
   selectedNodeId,
+  otherSpaceConversations = [],
+  selectedOtherSpaceKey,
+  hasOtherSpaces = false,
+  otherSpacesExpanded = false,
+  otherSpacesLoading = false,
+  hideNewConversation = false,
   unresolved = false,
   loading = false,
   disabled = false,
@@ -96,22 +125,37 @@ export function InkAgentDestinationPicker({
   menuClassName = 'w-80 max-w-[calc(100vw-24px)]',
   onNewConversation,
   onContinueConversation,
+  onToggleOtherSpaces,
+  onContinueOtherSpaceConversation,
   onRefreshProfiles,
 }: InkAgentDestinationPickerProps) {
   const { t } = useTranslation();
   const id = useId();
   const [open, setOpen] = useState(false);
-  const continuing = selectedNodeId !== undefined;
+  const continuing =
+    selectedNodeId !== undefined || selectedOtherSpaceKey !== undefined;
+  const canContinue = conversations.length > 0 || hasOtherSpaces;
+  const showTabs = canContinue && !hideNewConversation;
   // Continuing is the common case, so the menu opens there. It opens on New
   // only when that is what is chosen now, or when there is nothing to continue.
   const [tab, setTab] = useState<'continue' | 'new'>('continue');
   // A menu opened with a pointer still takes focus into it for assistive
   // technology, but shows no focus ring until the keyboard is used.
   const [quiet, setQuiet] = useState(false);
-  const activeTab = conversations.length > 0 ? tab : 'new';
-  const selected = conversations.find(
+  const activeTab = hideNewConversation
+    ? 'continue'
+    : canContinue
+      ? tab
+      : 'new';
+  const selectedLocal = conversations.find(
     (conversation) => conversation.nodeId === selectedNodeId,
   );
+  const selectedOther = otherSpaceConversations.find(
+    (conversation) =>
+      `${conversation.canvasId}:${conversation.nodeId}` ===
+      selectedOtherSpaceKey,
+  );
+  const selected = selectedLocal ?? selectedOther;
   const currentBinding = continuing ? (selected?.binding ?? binding) : binding;
   const agent = currentBinding
     ? resolveQuestionAgentPresentation({
@@ -127,7 +171,9 @@ export function InkAgentDestinationPicker({
       : t(agent.mode === 'operate' ? 'chat.modeAgent' : 'chat.modeChat')
     : '';
   const label = continuing
-    ? (selected?.title ?? t('toolbar.inkAgentPicker.unavailableConversation'))
+    ? selectedOther
+      ? `${selectedOther.title} · ${selectedOther.spaceTitle}`
+      : (selected?.title ?? t('toolbar.inkAgentPicker.unavailableConversation'))
     : unresolved
       ? t(
           loading
@@ -160,9 +206,7 @@ export function InkAgentDestinationPicker({
   function handleOpenChange(next: boolean) {
     if (next && disabled) return;
     if (next) {
-      setTab(
-        !continuing && binding && conversations.length > 0 ? 'new' : 'continue',
-      );
+      setTab(!continuing && binding && showTabs ? 'new' : 'continue');
     }
     setOpen(next);
     if (next && !open) void onRefreshProfiles();
@@ -239,7 +283,7 @@ export function InkAgentDestinationPicker({
               {reason.message}
             </p>
           )}
-          {conversations.length > 0 && (
+          {showTabs && (
             <div
               role="group"
               aria-label={t('toolbar.inkAgentPicker.menuLabel')}
@@ -328,7 +372,129 @@ export function InkAgentDestinationPicker({
                 </DropdownMenuItem>
               );
             })}
-          {activeTab === 'new' && (
+          {activeTab === 'continue' &&
+            hasOtherSpaces &&
+            onToggleOtherSpaces && (
+              <>
+                {conversations.length > 0 && (
+                  <div
+                    role="separator"
+                    className={cn(MENU_SEPARATOR_CLASS, 'my-2')}
+                  />
+                )}
+                <div
+                  role="group"
+                  aria-labelledby={`${id}-other-spaces`}
+                  className={MENU_GROUP_CLASS}
+                >
+                  <Button
+                    id={`${id}-other-spaces`}
+                    variant="ghost"
+                    size="sm"
+                    data-testid="comment-destination-other-spaces-toggle"
+                    aria-expanded={otherSpacesExpanded}
+                    className="text-fg-muted flex w-full items-center justify-start gap-1.5 px-2.5 py-1.5 text-xs"
+                    onClick={() => onToggleOtherSpaces()}
+                  >
+                    {otherSpacesExpanded ? (
+                      <ChevronDown size={14} aria-hidden />
+                    ) : (
+                      <ChevronRight size={14} aria-hidden />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {t('topics.otherSpaces', 'Other Spaces')}
+                      {otherSpaceConversations.length > 0
+                        ? ` (${otherSpaceConversations.length})`
+                        : ''}
+                    </span>
+                  </Button>
+                  {otherSpacesExpanded &&
+                    (otherSpacesLoading &&
+                    otherSpaceConversations.length === 0 ? (
+                      <p
+                        role="status"
+                        className="text-fg-muted px-3 py-2 text-xs"
+                      >
+                        {t('messages.commentDestinationLoading')}
+                      </p>
+                    ) : otherSpaceConversations.length === 0 ? (
+                      <p
+                        role="status"
+                        className="text-fg-muted px-3 py-2 text-xs"
+                      >
+                        {t('messages.commentNoDestinations')}
+                      </p>
+                    ) : (
+                      otherSpaceConversations.map((conversation) => {
+                        const key = `${conversation.canvasId}:${conversation.nodeId}`;
+                        const isSelected = selectedOtherSpaceKey === key;
+                        const identity = resolveQuestionAgentPresentation({
+                          binding: conversation.binding,
+                          profiles,
+                          agentMode: conversation.mode,
+                          fallbackIcon: conversation.fallbackIcon,
+                        });
+                        const name =
+                          identity.kind === 'external'
+                            ? identity.alias
+                            : t(
+                                identity.mode === 'operate'
+                                  ? 'chat.modeAgent'
+                                  : 'chat.modeChat',
+                              );
+                        return (
+                          <DropdownMenuItem
+                            key={key}
+                            icon={
+                              <AgentAvatarMark
+                                agent={identity}
+                                size={16}
+                                detail="full"
+                              />
+                            }
+                            disabled={disabled || !!conversation.disabledReason}
+                            aria-current={isSelected ? true : undefined}
+                            className={cn(
+                              AGENT_MENU_ROW_CLASS,
+                              'h-auto py-2',
+                              isSelected && 'bg-info-bg',
+                            )}
+                            trailing={
+                              isSelected ? (
+                                <span className={MENU_CHECK_CLASS}>
+                                  <Check aria-hidden />
+                                </span>
+                              ) : undefined
+                            }
+                            onClick={() => {
+                              if (disabled || conversation.disabledReason)
+                                return;
+                              onContinueOtherSpaceConversation?.(
+                                conversation.canvasId,
+                                conversation.nodeId,
+                              );
+                              handleOpenChange(false);
+                            }}
+                          >
+                            <span className="block truncate">
+                              {conversation.title}
+                            </span>
+                            <span className="text-fg-muted block truncate text-xs">
+                              {conversation.spaceTitle} · {name}
+                            </span>
+                            {conversation.disabledReason && (
+                              <span className="text-fg-muted block text-xs whitespace-normal">
+                                {conversation.disabledReason.message}
+                              </span>
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })
+                    ))}
+                </div>
+              </>
+            )}
+          {activeTab === 'new' && !hideNewConversation && (
             <div
               role="group"
               aria-label={t('toolbar.inkAgentPicker.newConversation')}
@@ -337,7 +503,7 @@ export function InkAgentDestinationPicker({
               <AgentMenuOptions
                 // The tab names the group when there are tabs.
                 heading={
-                  conversations.length === 0
+                  !showTabs
                     ? t('toolbar.inkAgentPicker.newConversation')
                     : undefined
                 }

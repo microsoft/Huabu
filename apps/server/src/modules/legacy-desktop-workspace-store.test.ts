@@ -232,8 +232,8 @@ describe('deprecated desktop Workspace store migration', () => {
 
       importInto(legacyFile, repository);
 
-      // Preparation would have added the world canvas directory and run the
-      // whole on-disk migration chain against a Workspace nobody opened.
+      // Preparation would have run the on-disk migration chain against a
+      // Workspace nobody opened.
       expect(readdirSync(home)).toEqual([WORKSPACE_MANIFEST_FILENAME]);
     });
 

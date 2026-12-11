@@ -23,10 +23,20 @@ import {
   requestDataDraftResolution,
   UnsavedDataDraftError,
 } from '@/store/dataPreviewDraftStore';
+import {
+  discardPooledSpaceSaves,
+  drainPooledSpaceSaves,
+  hasUnsavedPooledSpaceEdits,
+} from '@/store/pooledSpaceSaveBridge';
 import { desktopNavigation } from '@/utils/desktopNavigation';
-import { parseSpaceRoute } from '@/utils/spaceRoute';
+import { isStudioPathname, parseSpaceRoute } from '@/utils/spaceRoute';
 
 import { settleDepartures } from './spaceDeparture';
+
+interface FailedDepartureTarget {
+  primaryCanvasId: string | null;
+  includePooled: boolean;
+}
 
 /** Keep mounted in the router root so the blocker survives route changes. */
 export function SpaceNavigationGuard() {
@@ -38,7 +48,8 @@ export function SpaceNavigationGuard() {
   const discarding = useRef(false);
   const [isDraining, setIsDraining] = useState(false);
   const [isDiscarding, setIsDiscarding] = useState(false);
-  const [failedCanvasId, setFailedCanvasId] = useState<string | null>(null);
+  const [failedDeparture, setFailedDeparture] =
+    useState<FailedDepartureTarget | null>(null);
   const [discardError, setDiscardError] = useState(false);
   useLayoutEffect(() => {
     if (!isDraining) return;
@@ -49,19 +60,41 @@ export function SpaceNavigationGuard() {
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (desktopNavigation(tabs?.context, nextLocation) !== null) return true;
     const currentSpace = parseSpaceRoute(currentLocation.pathname);
-    if (!currentSpace) return false;
+    const currentIsStudio = isStudioPathname(currentLocation.pathname);
+    if (!currentSpace && !currentIsStudio) return false;
+    if (currentLocation.pathname === nextLocation.pathname) return false;
     const nextSpace = parseSpaceRoute(nextLocation.pathname);
-    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space;
-    // any other pathname change (leaving the Space or query-only updates inside
-    // `/canvas/:id` handled as before when pathname differs) drains saves.
-    return (
-      currentLocation.pathname !== nextLocation.pathname &&
-      currentSpace.canvasId !== nextSpace?.canvasId
-    );
+    const nextIsStudio = isStudioPathname(nextLocation.pathname);
+    // Switching `/canvas/:id` ⇄ `/studio/:id` stays on the same loaded Space.
+    if (
+      currentSpace &&
+      nextSpace &&
+      currentSpace.canvasId === nextSpace.canvasId
+    ) {
+      return false;
+    }
+    // Navigating between `/studio` and `/studio/:id` keeps Studio mounted; only
+    // block if replacing a loaded primary Space or leaving Studio altogether.
+    if (!currentSpace && currentIsStudio) {
+      const loadedCanvasId = useCanvasStore.getState().canvasId;
+      if (nextIsStudio) {
+        return Boolean(
+          loadedCanvasId && nextSpace && nextSpace.canvasId !== loadedCanvasId,
+        );
+      }
+      return (
+        Boolean(loadedCanvasId) ||
+        hasUnsavedPooledSpaceEdits() ||
+        hasDirtyDataPreviewSessions()
+      );
+    }
+    return true;
   });
   // Off a Space: whoever asked to leave it may go on.
   useEffect(() => {
-    if (!parseSpaceRoute(pathname)) settleDepartures(true);
+    if (!parseSpaceRoute(pathname) && !isStudioPathname(pathname)) {
+      settleDepartures(true);
+    }
   }, [pathname]);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
@@ -86,19 +119,20 @@ export function SpaceNavigationGuard() {
     let cancelled = false;
     const abortController = new AbortController();
     const canvasId = useCanvasStore.getState().canvasId;
+    const leavingStudio = !isStudioPathname(blocker.location.pathname);
+    const hasDepartingDirtyDrafts = () =>
+      leavingStudio
+        ? hasDirtyDataPreviewSessions()
+        : Boolean(canvasId) && hasDirtyDataPreviewSessions(canvasId);
     setIsDraining(false);
-    setFailedCanvasId(null);
+    setFailedDeparture(null);
     setDiscardError(false);
     let timer: number | undefined;
     void (async () => {
-      if (
-        canvasId &&
-        hasDirtyDataPreviewSessions(canvasId) &&
-        isDataDraftResolutionHostMounted()
-      ) {
+      if (hasDepartingDirtyDrafts() && isDataDraftResolutionHostMounted()) {
         const outcome = await requestDataDraftResolution({
           reason: 'close',
-          canvasId,
+          ...(leavingStudio ? {} : { canvasId }),
           signal: abortController.signal,
         });
         if (cancelled) return;
@@ -113,14 +147,22 @@ export function SpaceNavigationGuard() {
       }, 150);
       let saved = false;
       try {
-        if (canvasId && hasDirtyDataPreviewSessions(canvasId)) {
-          throw new UnsavedDataDraftError(canvasId);
+        if (hasDepartingDirtyDrafts()) {
+          throw new UnsavedDataDraftError();
         }
-        await drainPendingSaves(canvasId);
+        if (canvasId) {
+          await drainPendingSaves(canvasId);
+        }
+        await drainPooledSpaceSaves();
         saved = true;
       } catch (error) {
         console.error('Space navigation blocked by unsaved changes:', error);
-        if (!cancelled) setFailedCanvasId(canvasId);
+        if (!cancelled) {
+          setFailedDeparture({
+            primaryCanvasId: canvasId || null,
+            includePooled: leavingStudio,
+          });
+        }
       } finally {
         window.clearTimeout(timer);
         if (!cancelled) setIsDraining(false);
@@ -136,14 +178,14 @@ export function SpaceNavigationGuard() {
 
   const stay = () => {
     if (discarding.current) return;
-    setFailedCanvasId(null);
+    setFailedDeparture(null);
     if (blocker.state === 'blocked') blocker.reset();
     settleDepartures(false);
   };
   const discard = async () => {
     if (
       discarding.current ||
-      failedCanvasId === null ||
+      failedDeparture === null ||
       blocker.state !== 'blocked'
     )
       return;
@@ -151,8 +193,13 @@ export function SpaceNavigationGuard() {
     setIsDiscarding(true);
     setDiscardError(false);
     try {
-      await discardPendingSaves(failedCanvasId);
-      setFailedCanvasId(null);
+      if (failedDeparture.primaryCanvasId) {
+        await discardPendingSaves(failedDeparture.primaryCanvasId);
+      }
+      if (failedDeparture.includePooled) {
+        await discardPooledSpaceSaves();
+      }
+      setFailedDeparture(null);
       blocker.proceed();
     } catch (error) {
       console.error('Failed to discard Space changes:', error);
@@ -184,7 +231,7 @@ export function SpaceNavigationGuard() {
         </dialog>
       )}
       <Modal
-        isOpen={failedCanvasId !== null && blocker.state === 'blocked'}
+        isOpen={failedDeparture !== null && blocker.state === 'blocked'}
         title={t('app.unsavedChangesTitle')}
         description={t('app.unsavedChangesDescription')}
         initialFocusRef={stayRef}

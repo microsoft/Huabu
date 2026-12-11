@@ -18,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   t: (key: string) => key,
   workspace: {
     workspaceId: 'workspace',
-    worldCanvasId: 'world',
     spaceTitles: {
       root: 'Root',
       child: 'Child',

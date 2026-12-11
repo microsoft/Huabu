@@ -1,17 +1,37 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { toast } from '@/components/Common/Toast';
 import { useChatSession } from '@/hooks/useChatSession';
 import useCanvasStore from '@/store/canvasStore';
 import {
   selectThreadPendingAttachments,
   useChatStore,
 } from '@/store/chatStore';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  ensureSpaceLoaded,
+  useSpaceDocumentStore,
+  useSpaceNodes,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import { buildSpaceNodeChatAttachment } from '@/utils/io/crossSpaceAttachment';
 
+import type { Node } from '@xyflow/react';
 import type { KeyboardEvent, RefObject } from 'react';
+
+const MAX_OTHER_SPACES_EAGER_LOAD = 10;
+
+export interface NodeMentionCandidate {
+  node: Node;
+  label: string;
+  canvasId: string;
+  spaceTitle?: string | null;
+}
 
 export function parseNodeMention(value: string, start: number, end = start) {
   if (start !== end || start < 0 || start > value.length) return null;
@@ -42,16 +62,18 @@ export function useNodeMentionTypeahead({
 }) {
   const { t } = useTranslation();
   const {
-    ownerCanvasId: canvasId,
     canvasId: presentationCanvasId,
+    ownerCanvasId: canvasId,
     threadId,
   } = useChatSession();
   const activeCanvasId = useCanvasStore((state) => state.canvasId);
+  const isStudio = usePanelStore((state) => state.isStudio);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [focused, setFocused] = useState(false);
   const [composing, setComposing] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [highlight, setHighlight] = useState({ queryKey: '', index: 0 });
+  const [otherSpacesExpanded, setOtherSpacesExpanded] = useState(false);
   const menuId = useId();
   const token = parseNodeMention(value, selection.start, selection.end);
   const queryKey = JSON.stringify([
@@ -60,33 +82,152 @@ export function useNodeMentionTypeahead({
     selection.start,
     selection.end,
   ]);
+  const sessionMatchesPage =
+    isStudio || !activeCanvasId || activeCanvasId === presentationCanvasId;
   const open =
     !disabled &&
     focused &&
     !composing &&
     !!canvasId &&
-    activeCanvasId === canvasId &&
-    activeCanvasId === presentationCanvasId &&
+    sessionMatchesPage &&
     !!token &&
     dismissed !== queryKey;
   const query = token?.query ?? '';
-  const nodes = useCanvasStore((state) => (open ? state.nodes : null));
-  const matches = useMemo(() => {
-    if (!nodes) return [];
+
+  useEffect(() => {
+    if (!open || !canvasId || activeCanvasId === canvasId) return;
+    if (
+      !activeCanvasId &&
+      !useSpaceDocumentStore.getState().documents[canvasId]
+    ) {
+      return;
+    }
+    void ensureSpaceLoaded(canvasId);
+  }, [activeCanvasId, canvasId, open]);
+
+  const ownerNodes = useSpaceNodes(open ? canvasId : null);
+  const primaryNodes = useCanvasStore((state) => (open ? state.nodes : null));
+  const pooledDocuments = useSpaceDocumentStore((state) =>
+    open ? state.documents : null,
+  );
+  const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
+  const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
+  const hiddenCanvasIds = useHiddenSpacesStore(
+    (state) => state.hiddenCanvasIds,
+  );
+
+  const otherSpaceIds = useMemo(() => {
+    if (!open || !canvasId) return [];
+    const hiddenSet = new Set(hiddenCanvasIds);
+    const candidateIds = new Set<string>();
+    if (
+      activeCanvasId &&
+      activeCanvasId !== canvasId &&
+      !hiddenSet.has(activeCanvasId)
+    ) {
+      candidateIds.add(activeCanvasId);
+    }
+    for (const id of Object.keys(pooledDocuments ?? {})) {
+      if (id !== canvasId && !hiddenSet.has(id)) candidateIds.add(id);
+    }
+    for (const id of Object.keys(spaceTitles)) {
+      if (id !== canvasId && !hiddenSet.has(id)) candidateIds.add(id);
+    }
+    return [...candidateIds].sort((a, b) => {
+      const aUpdated = spaceSummaries[a]?.updatedAt ?? 0;
+      const bUpdated = spaceSummaries[b]?.updatedAt ?? 0;
+      return bUpdated - aUpdated;
+    });
+  }, [
+    activeCanvasId,
+    canvasId,
+    hiddenCanvasIds,
+    open,
+    pooledDocuments,
+    spaceSummaries,
+    spaceTitles,
+  ]);
+
+  useEffect(() => {
+    if (!open || !otherSpacesExpanded) return;
+    for (const otherId of otherSpaceIds.slice(0, MAX_OTHER_SPACES_EAGER_LOAD)) {
+      void ensureSpaceLoaded(otherId);
+    }
+  }, [open, otherSpaceIds, otherSpacesExpanded]);
+
+  const localMatches = useMemo<NodeMentionCandidate[]>(() => {
+    if (!open || !canvasId) return [];
     const needle = query.toLocaleLowerCase();
-    const prefixes: { node: (typeof nodes)[number]; label: string }[] = [];
-    const substrings: typeof prefixes = [];
-    for (const node of nodes) {
+    const prefixes: NodeMentionCandidate[] = [];
+    const substrings: NodeMentionCandidate[] = [];
+    for (const node of ownerNodes) {
       const label =
         typeof node.data.label === 'string' && node.data.label.trim()
           ? node.data.label
           : t('node.untitled');
       const normalized = label.toLocaleLowerCase();
-      if (normalized.startsWith(needle)) prefixes.push({ node, label });
-      else if (normalized.includes(needle)) substrings.push({ node, label });
+      if (normalized.startsWith(needle))
+        prefixes.push({ node, label, canvasId });
+      else if (normalized.includes(needle))
+        substrings.push({ node, label, canvasId });
     }
     return prefixes.concat(substrings);
-  }, [nodes, query, t]);
+  }, [canvasId, open, ownerNodes, query, t]);
+
+  const otherSpaceMatches = useMemo<NodeMentionCandidate[]>(() => {
+    if (!open || !canvasId) return [];
+    const needle = query.toLocaleLowerCase();
+    const prefixes: NodeMentionCandidate[] = [];
+    const substrings: NodeMentionCandidate[] = [];
+    for (const otherId of otherSpaceIds) {
+      const doc = pooledDocuments?.[otherId];
+      const nodesForSpace =
+        otherId === activeCanvasId
+          ? (primaryNodes ?? [])
+          : doc && !doc.isLoading && !doc.notFound
+            ? doc.nodes
+            : [];
+      if (nodesForSpace.length === 0) continue;
+      const spaceTitle =
+        spaceTitles[otherId]?.trim() || doc?.title?.trim() || null;
+      for (const node of nodesForSpace) {
+        const label =
+          typeof node.data.label === 'string' && node.data.label.trim()
+            ? node.data.label
+            : t('node.untitled');
+        const normalized = label.toLocaleLowerCase();
+        const spaceMatch =
+          Boolean(needle) &&
+          Boolean(spaceTitle?.toLocaleLowerCase().includes(needle));
+        if (normalized.startsWith(needle)) {
+          prefixes.push({ node, label, canvasId: otherId, spaceTitle });
+        } else if (normalized.includes(needle) || spaceMatch) {
+          substrings.push({ node, label, canvasId: otherId, spaceTitle });
+        }
+      }
+    }
+    return prefixes.concat(substrings);
+  }, [
+    activeCanvasId,
+    canvasId,
+    open,
+    otherSpaceIds,
+    pooledDocuments,
+    primaryNodes,
+    query,
+    spaceTitles,
+    t,
+  ]);
+
+  const matches = useMemo(
+    () =>
+      otherSpacesExpanded
+        ? localMatches.concat(otherSpaceMatches)
+        : localMatches,
+    [localMatches, otherSpaceMatches, otherSpacesExpanded],
+  );
+  const hasOtherSpaces =
+    otherSpaceIds.length > 0 || otherSpaceMatches.length > 0;
   const activeIndex = Math.min(
     highlight.queryKey === queryKey ? highlight.index : 0,
     Math.max(0, matches.length - 1),
@@ -104,47 +245,67 @@ export function useNodeMentionTypeahead({
     );
   }
 
-  function accept(index: number) {
+  async function accept(index: number) {
     const item = matches[index];
     if (!item || !token) return;
-    const { node, label } = item;
+    const { node, label, canvasId: itemCanvasId } = item;
+    const isCrossSpace = Boolean(itemCanvasId && itemCanvasId !== canvasId);
     const state = useChatStore.getState();
-    if (
-      !selectThreadPendingAttachments(state, threadId).some(
-        (attachment) =>
+    const alreadyPending = selectThreadPendingAttachments(state, threadId).some(
+      (attachment) => {
+        const attCanvasId = attachment.originCanvasId || canvasId;
+        return (
           attachment.originNodeId === node.id &&
-          !attachment.content &&
-          !attachment.url,
-      )
-    ) {
-      state.addPendingAttachment(threadId, {
-        type: 'text',
-        source: 'selection',
-        originNodeId: node.id,
-        label,
+          attCanvasId === itemCanvasId &&
+          (isCrossSpace || (!attachment.content && !attachment.url))
+        );
+      },
+    );
+    try {
+      if (!alreadyPending) {
+        state.addPendingAttachment(
+          threadId,
+          isCrossSpace
+            ? await buildSpaceNodeChatAttachment(node, itemCanvasId, canvasId)
+            : {
+                type: 'text',
+                source: 'selection',
+                originNodeId: node.id,
+                label,
+              },
+        );
+      }
+      // PDF hydration must not overwrite edits made while its text was loading.
+      if (textareaRef.current && textareaRef.current.value !== value) {
+        onCommit?.();
+        return;
+      }
+      const replacement = `@${label} `;
+      const next =
+        value.slice(0, token.start) +
+        replacement +
+        value.slice(token.end).replace(/^ /, '');
+      const caret = token.start + replacement.length;
+      onChange(next);
+      onCommit?.();
+      setDismissed(queryKey);
+      setSelection({ start: caret, end: caret });
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus({ preventScroll: true });
+        // Anything typed before this frame has already moved the caret; putting
+        // it back here would send the following keystrokes into the middle of
+        // the text. Restore it only while the text is still the accepted one
+        // (or has not been rendered yet).
+        if (textarea.value === next || textarea.value === value)
+          textarea.setSelectionRange(caret, caret);
+      });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), {
+        tone: 'danger',
       });
     }
-    const replacement = `@${label} `;
-    const next =
-      value.slice(0, token.start) +
-      replacement +
-      value.slice(token.end).replace(/^ /, '');
-    const caret = token.start + replacement.length;
-    onChange(next);
-    onCommit?.();
-    setDismissed(queryKey);
-    setSelection({ start: caret, end: caret });
-    requestAnimationFrame(() => {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      textarea.focus({ preventScroll: true });
-      // Anything typed before this frame has already moved the caret; putting
-      // it back here would send the following keystrokes into the middle of
-      // the text. Restore it only while the text is still the accepted one
-      // (or has not been rendered yet).
-      if (textarea.value === next || textarea.value === value)
-        textarea.setSelectionRange(caret, caret);
-    });
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -177,7 +338,7 @@ export function useNodeMentionTypeahead({
         return false;
       }
       event.preventDefault();
-      if (matches.length) accept(activeIndex);
+      if (matches.length) void accept(activeIndex);
       return true;
     }
     return false;
@@ -187,6 +348,11 @@ export function useNodeMentionTypeahead({
     open,
     query,
     matches,
+    localMatchCount: localMatches.length,
+    otherSpaceMatchCount: otherSpaceMatches.length,
+    hasOtherSpaces,
+    otherSpacesExpanded,
+    toggleOtherSpaces: () => setOtherSpacesExpanded((prev) => !prev),
     activeIndex,
     menuId,
     activeOptionId:

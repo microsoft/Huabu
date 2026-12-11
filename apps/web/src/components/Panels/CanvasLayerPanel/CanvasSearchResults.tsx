@@ -35,7 +35,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 
+import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
+import {
+  ensureSpaceLoaded,
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 
 import { shouldCanvasSearchOwnKeyboard } from './canvasSearchKeyboard';
@@ -145,16 +152,19 @@ export const CanvasSearchResults = (): React.JSX.Element => {
   // ──────────────────────────────────────────────────────────────────
 
   const nodeGroups = useMemo(() => {
-    const byId = new Map<string, NodeGroup>();
+    const byKey = new Map<string, NodeGroup>();
     const order: string[] = [];
     for (const row of results) {
       const id = row.match.nodeId;
-      const existing = byId.get(id);
+      const groupKey = row.canvasId ? `${row.canvasId}:${id}` : id;
+      const existing = byKey.get(groupKey);
       if (existing) {
         existing.rows.push(row);
         continue;
       }
       const fresh: NodeGroup = {
+        groupKey,
+        canvasId: row.canvasId,
         nodeId: id,
         nodeType: row.match.nodeType,
         label: row.match.label ?? '',
@@ -173,12 +183,12 @@ export const CanvasSearchResults = (): React.JSX.Element => {
               }
             : undefined,
       };
-      byId.set(id, fresh);
-      order.push(id);
+      byKey.set(groupKey, fresh);
+      order.push(groupKey);
     }
     const out: NodeGroup[] = [];
-    for (const id of order) {
-      const g = byId.get(id);
+    for (const key of order) {
+      const g = byKey.get(key);
       if (g) out.push(g);
     }
     return out;
@@ -188,7 +198,7 @@ export const CanvasSearchResults = (): React.JSX.Element => {
     const out: VisibleRow[] = [];
     for (const g of nodeGroups) {
       out.push({ kind: 'header', group: g });
-      if (!collapsedNodeIds.has(g.nodeId)) {
+      if (!collapsedNodeIds.has(g.groupKey)) {
         const fields = new Map<
           SearchResultRow['match']['field'],
           SearchResultRow[]
@@ -223,14 +233,14 @@ export const CanvasSearchResults = (): React.JSX.Element => {
       : visibleRows.findIndex(
           (row) =>
             row.kind === 'header' &&
-            row.group.nodeId === activeSelection?.nodeId,
+            row.group.groupKey === activeSelection?.nodeId,
         ),
   );
   const setActiveIdx = useCallback(
     (index: number) => {
       const row = visibleRows[index];
       setActiveSelection(
-        row ? { key: visibleRowKey(row), nodeId: row.group.nodeId } : null,
+        row ? { key: visibleRowKey(row), nodeId: row.group.groupKey } : null,
       );
     },
     [visibleRows],
@@ -242,9 +252,17 @@ export const CanvasSearchResults = (): React.JSX.Element => {
       setChatThreadEl(null);
       return;
     }
-    const threadId = useCanvasStore
-      .getState()
-      .nodes.find((node) => node.id === expandedNodeId)?.data.threadId;
+    const previewState = usePreviewWorkspaceStore.getState?.();
+    const activeTab = Object.values(previewState?.workspace?.tabs ?? {}).find(
+      (t) => t.target.kind === 'node' && t.target.nodeId === expandedNodeId,
+    );
+    const ownerId =
+      activeTab?.target.kind === 'node'
+        ? activeTab.target.canvasId
+        : useCanvasStore.getState().canvasId;
+    const threadId = getSpaceSnapshot(ownerId).nodes.find(
+      (node) => node.id === expandedNodeId,
+    )?.data.threadId;
     setChatThreadEl(
       Array.from(
         document.querySelectorAll<HTMLElement>('[data-chat-thread-root]'),
@@ -257,14 +275,18 @@ export const CanvasSearchResults = (): React.JSX.Element => {
   }, [expandedNodeId, activeIdx]);
 
   const focusNodeOnCanvas = useCallback(
-    (nodeId: string) => {
+    (nodeId: string, targetCanvasId?: string) => {
+      const activeCanvasId = useCanvasStore.getState().canvasId;
+      if (targetCanvasId && targetCanvasId !== activeCanvasId) return;
       const owner = useCanvasStore
         .getState()
         .nodes.find(
           (node) => node.type === 'pdf' && node.data.noteNodeId === nodeId,
         );
       const visibleId = owner?.id ?? nodeId;
-      selectNodes([visibleId], false);
+      if (!usePanelStore.getState().isStudio) {
+        selectNodes([visibleId], false);
+      }
       if (rfInstance && canvasWrapper) {
         revealNodesOnCanvas(rfInstance, canvasWrapper, [visibleId], 400);
       }
@@ -272,15 +294,10 @@ export const CanvasSearchResults = (): React.JSX.Element => {
     [selectNodes, rfInstance, canvasWrapper],
   );
 
-  /**
-   * Reveal a result group without changing zoom. Node groups
-   * select + reveal the single node; edge groups reveal both
-   * endpoints together (no selection — the edge itself is selected
-   * by React Flow only via direct click, and we don't want to steal
-   * keyboard focus to it from the search input).
-   */
   const focusGroupOnCanvas = useCallback(
     (group: NodeGroup) => {
+      const activeCanvasId = useCanvasStore.getState().canvasId;
+      if (group.canvasId && group.canvasId !== activeCanvasId) return;
       if (group.edgeEndpoints) {
         if (rfInstance && canvasWrapper) {
           revealNodesOnCanvas(
@@ -292,27 +309,32 @@ export const CanvasSearchResults = (): React.JSX.Element => {
         }
         return;
       }
-      focusNodeOnCanvas(group.nodeId);
+      focusNodeOnCanvas(group.nodeId, group.canvasId);
     },
     [focusNodeOnCanvas, rfInstance, canvasWrapper],
   );
 
-  /**
-   * Open the owning question node's chat thread in the right panel so
-   * a `conversation`-tier match can be highlighted + scrolled to in
-   * the thread. Reads `threadId` / `agentBinding` straight off the
-   * live node (the search payload only carries ids), so this no-ops
-   * gracefully when the node has no thread (e.g. it was deleted
-   * mid-search). Returns whether a thread was actually opened.
-   */
-  const openConversationForNode = useCallback((nodeId: string): boolean => {
-    const { nodes } = useCanvasStore.getState();
-    const node = nodes.find((n) => n.id === nodeId);
-    const data = node?.data as { threadId?: string } | undefined;
-    if (!data?.threadId) return false;
-    openPreviewNode(nodeId);
-    return true;
-  }, []);
+  const openLoadedConversationForNode = useCallback(
+    (nodeId: string, targetCanvasId?: string): string | null => {
+      const activeCanvasId = useCanvasStore.getState().canvasId;
+      const effectiveCanvasId = targetCanvasId || activeCanvasId;
+      const { nodes } = getSpaceSnapshot(effectiveCanvasId);
+      const node = nodes.find((n) => n.id === nodeId);
+      const data = node?.data as { threadId?: string } | undefined;
+      if (!data?.threadId) return null;
+      const tabId =
+        targetCanvasId && targetCanvasId !== activeCanvasId
+          ? openPreviewNode(nodeId, { canvasId: targetCanvasId })
+          : openPreviewNode(nodeId);
+      if (tabId) {
+        usePreviewWorkspaceStore
+          .getState?.()
+          ?.requestChatOpen?.(tabId, 'bottom');
+      }
+      return data.threadId;
+    },
+    [],
+  );
 
   const jumpToResult = useCallback(
     (row: SearchResultRow) => {
@@ -321,6 +343,8 @@ export const CanvasSearchResults = (): React.JSX.Element => {
       cancelNavigationRef.current?.();
       cancelNavigationRef.current = null;
       const { nodeId, nodeType } = row.match;
+      const targetCanvasId = row.canvasId;
+      const activeCanvasId = useCanvasStore.getState().canvasId;
       // Edge rows share the group focus path: fit on both endpoints,
       // never open the (non-existent) edge preview.
       if (row.match.kind === 'edge') {
@@ -332,6 +356,8 @@ export const CanvasSearchResults = (): React.JSX.Element => {
               }
             : undefined;
         focusGroupOnCanvas({
+          groupKey: targetCanvasId ? `${targetCanvasId}:${nodeId}` : nodeId,
+          canvasId: targetCanvasId,
           nodeId,
           nodeType,
           label: row.match.label ?? '',
@@ -348,12 +374,13 @@ export const CanvasSearchResults = (): React.JSX.Element => {
         row.match.field === 'conversation' ||
         (nodeType === 'question' && row.match.field === 'content')
       ) {
-        if (openConversationForNode(nodeId) && query) {
-          const node = useCanvasStore
-            .getState()
-            .nodes.find((entry) => entry.id === nodeId);
-          const threadId = node?.data.threadId;
-          cancelNavigationRef.current = scheduleScrollToMatch(
+        const scheduleForThread = (
+          threadId: string | null,
+        ): (() => void) | null => {
+          if (!threadId || !query) return null;
+          const effectiveCanvasId =
+            targetCanvasId || useCanvasStore.getState().canvasId;
+          return scheduleScrollToMatch(
             () =>
               Array.from(
                 document.querySelectorAll<HTMLElement>(
@@ -375,10 +402,10 @@ export const CanvasSearchResults = (): React.JSX.Element => {
               getMatchRoot:
                 row.match.field === 'content'
                   ? (root) => {
-                      const content = useCanvasStore
-                        .getState()
-                        .nodes.find((entry) => entry.id === nodeId)
-                        ?.data.content;
+                      const content = getSpaceSnapshot(
+                        effectiveCanvasId,
+                      ).nodes.find((entry) => entry.id === nodeId)?.data
+                        .content;
                       if (typeof content !== 'string' || !content.trim())
                         return null;
                       const prompts = Array.from(
@@ -406,15 +433,53 @@ export const CanvasSearchResults = (): React.JSX.Element => {
                 }),
             },
           );
+        };
+
+        const needsAsyncSpaceLoad = Boolean(
+          targetCanvasId &&
+          targetCanvasId !== activeCanvasId &&
+          !useSpaceDocumentStore.getState().documents[targetCanvasId],
+        );
+
+        if (needsAsyncSpaceLoad && targetCanvasId) {
+          let cancelled = false;
+          let innerCancel: (() => void) | null = null;
+          cancelNavigationRef.current = () => {
+            cancelled = true;
+            innerCancel?.();
+          };
+          void ensureSpaceLoaded(targetCanvasId).then(() => {
+            if (cancelled) return;
+            const threadId = openLoadedConversationForNode(
+              nodeId,
+              targetCanvasId,
+            );
+            innerCancel = scheduleForThread(threadId);
+          });
+        } else {
+          const threadId = openLoadedConversationForNode(
+            nodeId,
+            targetCanvasId,
+          );
+          cancelNavigationRef.current = scheduleForThread(threadId);
         }
-        focusNodeOnCanvas(nodeId);
+        focusNodeOnCanvas(nodeId, targetCanvasId);
         return;
       }
       // Only open when the node type renders real preview content. Types
       // without a `NodePreviews` entry leave the user's current preview alone.
       if (hasNodePreview(nodeType)) {
+        const isCrossSpace = Boolean(
+          targetCanvasId && targetCanvasId !== activeCanvasId,
+        );
+        if (isCrossSpace && targetCanvasId) {
+          void ensureSpaceLoaded(targetCanvasId);
+        }
         // Browsing results reuses the group's inspection slot (§9.2).
         openPreviewNode(nodeId, {
+          ...(isCrossSpace && targetCanvasId
+            ? { canvasId: targetCanvasId }
+            : {}),
           transient: true,
           focusEditor: false,
         });
@@ -429,11 +494,27 @@ export const CanvasSearchResults = (): React.JSX.Element => {
             );
         }
       } else if (nodeType === 'question') {
-        openConversationForNode(nodeId);
+        if (
+          targetCanvasId &&
+          targetCanvasId !== activeCanvasId &&
+          !useSpaceDocumentStore.getState().documents[targetCanvasId]
+        ) {
+          void ensureSpaceLoaded(targetCanvasId).then(() => {
+            openLoadedConversationForNode(nodeId, targetCanvasId);
+          });
+        } else {
+          openLoadedConversationForNode(nodeId, targetCanvasId);
+        }
       }
-      focusNodeOnCanvas(nodeId);
+      focusNodeOnCanvas(nodeId, targetCanvasId);
     },
-    [focusNodeOnCanvas, focusGroupOnCanvas, openConversationForNode, query, t],
+    [
+      focusNodeOnCanvas,
+      focusGroupOnCanvas,
+      openLoadedConversationForNode,
+      query,
+      t,
+    ],
   );
 
   // Live-follow only on the Canvas. Browsing with ↑ / ↓ must not open,
@@ -464,7 +545,7 @@ export const CanvasSearchResults = (): React.JSX.Element => {
         const v = visibleRows[activeIdx];
         if (!v) return;
         if (v.kind === 'header') {
-          toggleNodeCollapse(v.group.nodeId);
+          toggleNodeCollapse(v.group.groupKey);
         } else {
           jumpToResult(v.row);
         }
@@ -492,14 +573,14 @@ export const CanvasSearchResults = (): React.JSX.Element => {
             const candidate = visibleRows[i];
             if (
               candidate.kind === 'header' &&
-              candidate.group.nodeId === v.group.nodeId
+              candidate.group.groupKey === v.group.groupKey
             ) {
               setActiveIdx(i);
               break;
             }
           }
-        } else if (!collapsedNodeIds.has(v.group.nodeId)) {
-          toggleNodeCollapse(v.group.nodeId);
+        } else if (!collapsedNodeIds.has(v.group.groupKey)) {
+          toggleNodeCollapse(v.group.groupKey);
         }
         return;
       }
@@ -508,8 +589,8 @@ export const CanvasSearchResults = (): React.JSX.Element => {
         e.stopPropagation();
         const v = visibleRows[activeIdx];
         if (!v || v.kind !== 'header') return;
-        if (collapsedNodeIds.has(v.group.nodeId)) {
-          toggleNodeCollapse(v.group.nodeId);
+        if (collapsedNodeIds.has(v.group.groupKey)) {
+          toggleNodeCollapse(v.group.groupKey);
         } else if (v.group.rows.length > 0) {
           setActiveIdx(Math.min(visibleRows.length - 1, activeIdx + 1));
         }
@@ -603,13 +684,14 @@ export const CanvasSearchResults = (): React.JSX.Element => {
               <NodeHeaderItem
                 index={index}
                 group={v.group}
+                showSpaceBadge={scope?.kind === 'workspace'}
                 hasPreviousGroup={index > 0}
-                collapsed={collapsedNodeIds.has(v.group.nodeId)}
+                collapsed={collapsedNodeIds.has(v.group.groupKey)}
                 active={index === activeIdx}
                 onFocus={() => setActiveIdx(index)}
                 onClick={() => {
                   setActiveIdx(index);
-                  toggleNodeCollapse(v.group.nodeId);
+                  toggleNodeCollapse(v.group.groupKey);
                 }}
               />
             ) : (
@@ -645,6 +727,8 @@ export const CanvasSearchResults = (): React.JSX.Element => {
 };
 
 interface NodeGroup {
+  groupKey: string;
+  canvasId?: string;
   nodeId: string;
   nodeType: string;
   /** Server-supplied display label (may be empty / falsy for placeholders). */
@@ -668,12 +752,13 @@ type VisibleRow =
     };
 
 function visibleRowKey(row: VisibleRow): string {
-  return row.kind === 'header' ? `h:${row.group.nodeId}` : `m:${row.row.key}`;
+  return row.kind === 'header' ? `h:${row.group.groupKey}` : `m:${row.row.key}`;
 }
 
 interface NodeHeaderItemProps {
   index: number;
   group: NodeGroup;
+  showSpaceBadge?: boolean;
   hasPreviousGroup: boolean;
   collapsed: boolean;
   active: boolean;
@@ -684,12 +769,16 @@ interface NodeHeaderItemProps {
 const NodeHeaderItem = ({
   index,
   group,
+  showSpaceBadge = false,
   hasPreviousGroup,
   collapsed,
   active,
   onClick,
   onFocus,
 }: NodeHeaderItemProps): React.JSX.Element => {
+  const spaceTitle = useWorkspaceStore((s) =>
+    showSpaceBadge && group.canvasId ? s.spaceTitles[group.canvasId] : null,
+  );
   const displayLabel = group.label || group.nodeId;
   return (
     <div className="px-2">
@@ -746,6 +835,14 @@ const NodeHeaderItem = ({
         >
           {displayLabel}
         </span>
+        {spaceTitle ? (
+          <span
+            className="text-fg-subtle max-w-20 shrink-0 truncate text-[11px]"
+            title={spaceTitle}
+          >
+            {spaceTitle}
+          </span>
+        ) : null}
         <span className="text-fg-subtle shrink-0 tabular-nums">
           {group.rows.length}
         </span>

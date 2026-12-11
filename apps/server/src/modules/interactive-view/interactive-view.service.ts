@@ -1164,7 +1164,16 @@ export class InteractiveViewService {
           );
         }
         try {
-          const profiles = await listAvailableAgentProfiles();
+          const profiles = await listAvailableAgentProfiles(
+            undefined,
+            parsed.data.discover
+              ? {
+                  includeBuiltinCapabilities: true,
+                  discover: true,
+                  logger,
+                }
+              : undefined,
+          );
           return {
             result: {
               profiles: JSON.parse(
@@ -1411,6 +1420,12 @@ export class InteractiveViewService {
                       parsed.data.additionalInitialPreamble,
                   }
                 : {}),
+              ...(parsed.data.model !== undefined
+                ? { model: parsed.data.model }
+                : {}),
+              ...(parsed.data.thoughtLevel !== undefined
+                ? { thoughtLevel: parsed.data.thoughtLevel }
+                : {}),
             },
           });
         } catch (error) {
@@ -1606,6 +1621,10 @@ export class InteractiveViewService {
             nodeId: created.nodeId,
             threadId: created.threadId,
             profileId: created.profileId,
+            ...(created.model ? { model: created.model } : {}),
+            ...(created.thoughtLevel
+              ? { thoughtLevel: created.thoughtLevel }
+              : {}),
             started: shouldStart,
           },
         };

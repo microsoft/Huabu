@@ -7,6 +7,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as canvasApi from '@/api/canvas';
+import * as toastApi from '@/components/Common/Toast';
+import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import en from '@/i18n/resources/en/common.json';
 import zh from '@/i18n/resources/zh-CN/common.json';
@@ -17,6 +20,9 @@ import {
   useChatStore,
 } from '@/store/chatStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { usePanelStore } from '@/store/panelStore';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { ChatContextSources } from './ChatContextSources';
 
@@ -66,11 +72,13 @@ function setNodes(nodes: Node[]) {
 function render({
   owner = session,
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   onCommit = vi.fn(),
   onActionComplete = vi.fn(),
 }: {
   owner?: ChatSession;
   adjacentNodeSourceId?: string;
+  adjacentNodeSourceCanvasId?: string;
   onCommit?: () => void;
   onActionComplete?: () => void;
 } = {}) {
@@ -80,6 +88,7 @@ function render({
         <ChatSessionProvider value={owner}>
           <ChatContextSources
             adjacentNodeSourceId={adjacentNodeSourceId}
+            adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}
             onActionComplete={onActionComplete}
           />
@@ -108,6 +117,7 @@ beforeEach(() => {
     edges: [],
   });
   useGesturePreviewStore.setState({ sketchStrokeSelection: {} });
+  usePanelStore.setState({ isStudio: false });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -539,4 +549,153 @@ describe('ChatContextSources', () => {
     expect(container.textContent).toContain('1 个已选节点');
     expect(button('将此摘录固定到当前对话')).toBeDefined();
   });
+
+  it('suppresses implicit Canvas selection in Studio while preserving explicit attachments and adjacent candidates', () => {
+    usePanelStore.setState({ isStudio: true });
+    setNodes([
+      node('Implicit Selected', { selected: true }),
+      node('Adjacent Note'),
+      node('Pinned Note'),
+    ]);
+    useGesturePreviewStore.setState({
+      sketchStrokeSelection: { ink: ['stroke-1'] },
+    });
+    useChatStore.getState().addPendingAttachment(session.threadId, {
+      type: 'text',
+      source: 'selection',
+      originNodeId: 'Pinned Note',
+      label: 'Pinned Note',
+    });
+
+    render({ adjacentNodeSourceId: 'Adjacent Note' });
+
+    expect(container.textContent).not.toContain('selected node');
+    expect(container.querySelector('[data-context-selection]')).toBeNull();
+    expect(container.textContent).toContain('Pinned Note');
+    expect(button('Add Adjacent Note')).toBeDefined();
+  });
+
+  it('reactively updates implicit selection sources on Studio transitions and ignores transient Studio sidebar multi-selection', () => {
+    setNodes([node('Note A', { selected: true }), node('Note B')]);
+    render();
+    expect(container.textContent).toContain('1 selected node');
+
+    act(() => {
+      usePanelStore.setState({ isStudio: true });
+      useSidebarSelectionStore
+        .getState()
+        .setSelection(session.canvasId, ['Note A', 'Note B'], 'Note B');
+    });
+    expect(container.querySelector('[data-context-selection]')).toBeNull();
+    expect(container.textContent).not.toContain('selected node');
+
+    act(() => {
+      useSidebarSelectionStore.getState().clearSelection();
+      usePanelStore.setState({ isStudio: false });
+    });
+    expect(container.textContent).toContain('1 selected node');
+  });
+
+  it.each(['note', 'pdf', 'missing-pdf'])(
+    'attaches a cross-Space adjacent %s only after its content is available',
+    async (kind) => {
+      const isPdf = kind !== 'note';
+      const readContent = vi
+        .spyOn(canvasApi, 'getNodeContent')
+        .mockResolvedValue(
+          kind === 'missing-pdf'
+            ? null
+            : {
+                nodeId: 'remote-adj',
+                type: 'pdf',
+                label: 'Cross Note',
+                content: 'External body',
+                rev: 'revision',
+              },
+        );
+      const showToast = vi
+        .spyOn(toastApi, 'toast')
+        .mockReturnValue('error-toast');
+      const onCommit = vi.fn();
+      useWorkspaceStore.setState({
+        workspaceId: 'ws-1',
+        spaceTitles: { 'space-other': 'Research Space' },
+      });
+      useSpaceDocumentStore.setState({
+        documents: {
+          'space-other': {
+            canvasId: 'space-other',
+            title: 'Research Space',
+            nodes: [
+              node('remote-adj', {
+                type: isPdf ? 'pdf' : 'note',
+                data: isPdf
+                  ? { label: 'Cross Note', src: 'paper.pdf' }
+                  : { label: 'Cross Note', content: 'External body' },
+              }),
+            ],
+            edges: [],
+            version: 1,
+            basis: null,
+            contentPosition: null,
+            access: null,
+            isLoading: false,
+            notFound: false,
+          },
+        },
+      });
+
+      render({
+        adjacentNodeSourceId: 'remote-adj',
+        adjacentNodeSourceCanvasId: 'space-other',
+        onCommit,
+      });
+
+      const addBtn = button('Add Cross Note (Research Space)');
+      expect(addBtn.textContent).toBe('Cross Note (Research Space)');
+      await act(async () => addBtn.click());
+      if (kind === 'missing-pdf') {
+        expect(
+          selectThreadPendingAttachments(
+            useChatStore.getState(),
+            session.threadId,
+          ),
+        ).toEqual([]);
+        expect(onCommit).not.toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith(
+          'Failed to load PDF text for "Cross Note".',
+          { tone: 'danger' },
+        );
+        expect(button('Add Cross Note (Research Space)')).toBeDefined();
+        useSpaceDocumentStore.getState().resetAll();
+        return;
+      }
+      expect(
+        selectThreadPendingAttachments(
+          useChatStore.getState(),
+          session.threadId,
+        ),
+      ).toEqual([
+        {
+          type: isPdf ? 'pdf' : 'text',
+          source: 'selection',
+          originNodeId: 'remote-adj',
+          originCanvasId: 'space-other',
+          label: 'Cross Note (Research Space)',
+          content: 'External body',
+          ...(isPdf ? { url: expect.stringContaining('paper.pdf') } : {}),
+        },
+      ]);
+      expect(onCommit).toHaveBeenCalledOnce();
+      expect(showToast).not.toHaveBeenCalled();
+      if (isPdf)
+        expect(readContent).toHaveBeenCalledExactlyOnceWith(
+          'space-other',
+          'remote-adj',
+        );
+      else expect(readContent).not.toHaveBeenCalled();
+
+      useSpaceDocumentStore.getState().resetAll();
+    },
+  );
 });

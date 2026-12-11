@@ -274,58 +274,31 @@ for (const kind of ['disk', 'sqlite'] as const) {
         expect(await tool(name, args)).toContain(evidence);
     });
 
-    it('preserves authorized World target reads while denying private targets and subsequent revocation', async () => {
+    it('rejects cross-Space targetCanvasId on read tools', async () => {
       const spaces = opened.storage.structured.spaces();
       const foreignId = 'executor-foreign-space';
       await spaces.create({
         canvasId: foreignId,
         title: 'Foreign private data',
       });
-      const worldId = await spaces.worldId();
-      const world = await opened.storage.space(worldId).read();
-      if (!world) throw new Error('Expected the real World record');
-      expect(
-        await opened.storage.space(worldId).write({
-          expectedVersion: world.version,
-          nextRecord: {
-            ...world,
-            version: world.version + 1,
-            state: {
-              ...world.state,
-              nodes: [SPACE_ID, foreignId].map((canvasId, index) => ({
-                id: `preview-${index}`,
-                type: 'spacePreview',
-                position: { x: index * 400, y: 0 },
-                data: { targetCanvasId: canvasId },
-              })),
-            },
-          },
-          nodeMutations: [],
-        }),
-      ).toEqual({ ok: true });
-      const readTarget = (canvasId: string) =>
+      await expect(
         resumed(() =>
           executeTool(
             'get_space_outline',
-            { targetCanvasId: canvasId },
-            { canvasId: worldId },
+            { targetCanvasId: foreignId },
+            { canvasId: SPACE_ID },
           ),
-        );
-      expect(await readTarget(SPACE_ID)).toContain(NOTE_ID);
-      await expect(readTarget(foreignId)).rejects.toThrow('is not readable');
-      // A global virtual path with an explicit foreign target must not borrow
-      // instruction-layer access from the conversation's World binding.
+        ),
+      ).rejects.toThrow('targetCanvasId is not supported');
       await expect(
         resumed(() =>
           executeTool(
             'read',
             { path: 'skills/space/SKILL.md', targetCanvasId: foreignId },
-            { canvasId: worldId },
+            { canvasId: SPACE_ID },
           ),
         ),
-      ).rejects.toThrow('is not readable');
-      await revokeSpace();
-      await expect(readTarget(SPACE_ID)).rejects.toThrow('is not readable');
+      ).rejects.toThrow('targetCanvasId is not supported');
     });
 
     it('keeps local reads and owning-only snapshots compatible without a caller', async () => {

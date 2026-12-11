@@ -24,13 +24,17 @@ import type {
 } from '@huabu/shared';
 
 /** Where the overlay is mounted. `null` = nothing open. */
-export type SearchScope = { kind: 'canvas'; canvasId: string };
+export type SearchScope =
+  | { kind: 'canvas'; canvasId: string }
+  | { kind: 'workspace'; canvasIds: readonly string[] };
 
 export interface SearchResultRow {
   /** Stable key (`${nodeId}:${field}:${occurrenceIndex}:${tier}`) for React lists. */
   key: string;
   tier: 'meta' | 'content' | 'conversation';
   match: CanvasSearchMatch;
+  /** Owning Space ID when searching across multiple Workspace Spaces. */
+  canvasId?: string;
 }
 
 interface SearchState {
@@ -197,6 +201,8 @@ export const useSearchStore = create<SearchState>((set, get) => ({
   },
 }));
 
+const WORKSPACE_SEARCH_CONCURRENCY = 4;
+
 async function runSearch(
   query: string,
   set: (
@@ -217,6 +223,63 @@ async function runSearch(
     contentPhase: false,
     error: null,
   });
+
+  if (scope.kind === 'workspace') {
+    const targetIds = scope.canvasIds.filter((id) => id.trim().length > 0);
+    if (targetIds.length === 0) {
+      if (controller === currentController) {
+        set({ isStreaming: false });
+        currentController = null;
+      }
+      return;
+    }
+    const request = buildRequest(query, get().nodeTypes);
+    let cursor = 0;
+    let firstError: string | null = null;
+    let succeededCount = 0;
+
+    const worker = async () => {
+      while (cursor < targetIds.length && !controller.signal.aborted) {
+        const idx = cursor++;
+        const spaceId = targetIds[idx];
+        let streamError: string | null = null;
+        try {
+          await streamCanvasSearch(spaceId, {
+            request,
+            signal: controller.signal,
+            onEvent: (event) => {
+              if (controller !== currentController) return;
+              if (event.type === 'error') streamError ??= event.message;
+              handleWorkspaceSpaceEvent(spaceId, event, set);
+            },
+          });
+          if (streamError !== null) {
+            firstError ??= streamError;
+          } else {
+            succeededCount += 1;
+          }
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          firstError ??= err instanceof Error ? err.message : String(err);
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from(
+        { length: Math.min(WORKSPACE_SEARCH_CONCURRENCY, targetIds.length) },
+        () => worker(),
+      ),
+    );
+    if (controller === currentController) {
+      set({
+        isStreaming: false,
+        error: succeededCount === 0 && firstError ? firstError : null,
+      });
+      currentController = null;
+    }
+    return;
+  }
 
   try {
     await streamCanvasSearch(scope.canvasId, {
@@ -290,6 +353,35 @@ function handleEvent(
       return;
     case 'error':
       set({ isStreaming: false, error: event.message });
+      return;
+  }
+}
+
+function handleWorkspaceSpaceEvent(
+  canvasId: string,
+  event: CanvasSearchEvent,
+  set: (
+    partial: Partial<SearchState> | ((s: SearchState) => Partial<SearchState>),
+  ) => void,
+): void {
+  switch (event.type) {
+    case 'match': {
+      const row: SearchResultRow = {
+        key: `${canvasId}:${event.match.nodeId}:${event.match.field}:${event.match.occurrenceIndex}:${event.tier}`,
+        tier: event.tier,
+        match: event.match,
+        canvasId,
+      };
+      set((s) => ({ results: [...s.results, row] }));
+      return;
+    }
+    case 'progress':
+      if (event.phase === 'meta-done') set({ contentPhase: true });
+      return;
+    case 'done':
+      if (event.truncated) set({ truncated: true });
+      return;
+    case 'error':
       return;
   }
 }

@@ -51,7 +51,7 @@ For an Ink-initiated turn, the Agent must deliver an actual Canvas response with
 | `agentBinding`            | ✅        | Acknowledged preparation draft; driver/Profile identity becomes immutable after canonical execution binding                                       |
 | `agentBindingPolicy`      | ✅        | Optional `selectable` / `fixed`; absent means selectable, while service-created Agent Nodes use fixed before first send                           |
 | `agentIcon`               | ✅        | External Agent's bind-time avatar fallback; current Profile icon wins while that Profile still exists                                             |
-| `agentLaunchOverrides`    | ✅        | Optional bounded cwd and additional-initial-preamble overrides for an external Agent Node; user-created Nodes may edit cwd before binding         |
+| `agentLaunchOverrides`    | ✅        | Optional bounded cwd, additional-initial-preamble, model, and thoughtLevel overrides for an Agent Node; immutable after canonical binding         |
 | `agentMode`               | ✅        | `operate` (default) / `ask` for the internal agent                                                                                                |
 | `errorMessage`            | ✅        | Set on `status === 'error'`                                                                                                                       |
 | `viewed`                  | ✅        | Drives unread terminal-state attention on the Agent avatar                                                                                        |

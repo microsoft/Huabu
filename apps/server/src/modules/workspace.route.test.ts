@@ -46,7 +46,6 @@ vi.mock('./storage/index.js', async (importOriginal) => {
   };
 });
 
-import { setRequestIdentity } from './identity/request.js';
 import { getStructuredStore } from './storage/index.js';
 import { activateWorkspacePath } from './workspace-activation.js';
 import workspaceRoutes from './workspace.route.js';
@@ -55,9 +54,6 @@ import { registerLocalTestIdentity } from '../test-support/local-identity.js';
 import type * as StorageModule from './storage/index.js';
 import type * as WorkspaceActivationModule from './workspace-activation.js';
 import type * as WorkspaceModule from './workspace.js';
-
-const worldId = vi.fn<() => Promise<string>>();
-const spaces = vi.fn(() => ({ list: vi.fn(), worldId }));
 
 async function buildApp() {
   const app = fastify();
@@ -73,13 +69,7 @@ beforeEach(() => {
   workspaceState.workspaceId = '00000000-0000-4000-8000-000000000001';
   workspaceState.path = '/tmp/sediment-workspace-route';
   workspaceState.name = 'sediment-workspace-route';
-  worldId.mockReset().mockResolvedValue('world-id');
-  spaces.mockClear();
-  vi.mocked(getStructuredStore)
-    .mockReset()
-    .mockReturnValue({ spaces } as unknown as ReturnType<
-      typeof getStructuredStore
-    >);
+  vi.mocked(getStructuredStore).mockReset();
   vi.mocked(activateWorkspacePath)
     .mockReset()
     .mockImplementation(async (nextPath) => {
@@ -89,52 +79,21 @@ beforeEach(() => {
     });
 });
 
-describe('workspace Space repository integration', () => {
-  it('advertises World only to a per-Space caller who may read it', async () => {
-    workspaceState.configured = true;
-    const app = fastify();
-    app.addHook('onRequest', async (request) => {
-      setRequestIdentity(request, {
-        principal: { principalId: 'carol', kind: 'user' },
-        member: true,
-        owner: false,
-        access: {
-          can: async () => request.headers['x-world'] === 'yes',
-          claim: async () => {},
-          workspaces: async () => 'all' as const,
-        },
-      });
-    });
-    await app.register(workspaceRoutes, { prefix: '/workspace' });
-    try {
-      const world = async (header: string) =>
-        (
-          await app.inject({
-            url: '/workspace',
-            headers: { 'x-world': header },
-          })
-        ).json().worldCanvasId;
-      expect(await world('no')).toBeNull();
-      expect(await world('yes')).toBe('world-id');
-    } finally {
-      await app.close();
-    }
-  });
-
-  it('reads the configured World id from the Space repository', async () => {
+describe('workspace route state and activation', () => {
+  it('returns configured workspace identity without exposing World metadata', async () => {
     workspaceState.configured = true;
     const app = await buildApp();
     try {
       const response = await app.inject({ method: 'GET', url: '/workspace' });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
+      const body = response.json();
+      expect(body).toMatchObject({
         configured: true,
         workspaceId: '00000000-0000-4000-8000-000000000001',
-        worldCanvasId: 'world-id',
       });
-      expect(spaces).toHaveBeenCalledTimes(1);
-      expect(worldId).toHaveBeenCalledTimes(1);
+      expect(body).not.toHaveProperty('worldCanvasId');
+      expect(getStructuredStore).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
@@ -146,18 +105,19 @@ describe('workspace Space repository integration', () => {
       const response = await app.inject({ method: 'GET', url: '/workspace' });
 
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
+      const body = response.json();
+      expect(body).toMatchObject({
         configured: false,
         workspaceId: null,
-        worldCanvasId: null,
       });
+      expect(body).not.toHaveProperty('worldCanvasId');
       expect(getStructuredStore).not.toHaveBeenCalled();
     } finally {
       await app.close();
     }
   });
 
-  it('awaits the World id after activating a Workspace', async () => {
+  it('returns updated workspace state after activating a Workspace', async () => {
     const app = await buildApp();
     try {
       const response = await app.inject({
@@ -172,17 +132,17 @@ describe('workspace Space repository integration', () => {
         workspaceId: '00000000-0000-4000-8000-000000000001',
         path: '/tmp/new-workspace',
         name: 'new-workspace',
-        worldCanvasId: 'world-id',
       });
       expect(activateWorkspacePath).toHaveBeenCalledWith('/tmp/new-workspace');
-      expect(worldId).toHaveBeenCalledTimes(1);
     } finally {
       await app.close();
     }
   });
 
-  it('keeps post-activation World failures inside the PUT error path', async () => {
-    worldId.mockRejectedValueOnce(new Error('World record is corrupt'));
+  it('surfaces activation errors inside the PUT error path', async () => {
+    vi.mocked(activateWorkspacePath).mockRejectedValueOnce(
+      new Error('Workspace activation failed'),
+    );
     const app = await buildApp();
     try {
       const response = await app.inject({
@@ -192,7 +152,9 @@ describe('workspace Space repository integration', () => {
       });
 
       expect(response.statusCode).toBe(400);
-      expect(response.json()).toEqual({ message: 'World record is corrupt' });
+      expect(response.json()).toEqual({
+        message: 'Workspace activation failed',
+      });
     } finally {
       await app.close();
     }

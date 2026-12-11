@@ -119,7 +119,7 @@ export function putSqliteNodeInTransaction(
   const changeSeq = database
     .prepare(
       `UPDATE spaces SET node_change_seq = node_change_seq + 1
-       WHERE workspace_id = ? AND canvas_id = ?
+       WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0
        RETURNING node_change_seq`,
     )
     .get(workspaceId, canvasId)?.['node_change_seq'];
@@ -175,12 +175,10 @@ export class SqliteSpaceNodes implements SpaceNodes {
 
   async read(nodeIdInput: string): Promise<NodeSnapshot | null> {
     const nodeId = sanitizeId(nodeIdInput, 'nodeId');
-    this.#workspace();
-    const current = readNodeRow(
-      this.#context.database(),
-      this.canvasId,
-      nodeId,
-    );
+    const workspaceId = this.#workspace();
+    const database = this.#context.database();
+    if (!spaceRowExists(database, workspaceId, this.canvasId)) return null;
+    const current = readNodeRow(database, this.canvasId, nodeId);
     return current === null
       ? null
       : { record: current.record, revision: current.revision };
@@ -194,10 +192,14 @@ export class SqliteSpaceNodes implements SpaceNodes {
     );
     // Before the empty-batch shortcut: asking a closed store for nothing is
     // still asking a closed store.
-    this.#workspace();
+    const workspaceId = this.#workspace();
     const database = this.#context.database();
     const snapshots = new Map<string, NodeSnapshot>();
-    if (wanted.length === 0) return snapshots;
+    if (
+      wanted.length === 0 ||
+      !spaceRowExists(database, workspaceId, this.canvasId)
+    )
+      return snapshots;
 
     // One statement per batch rather than one per id: a neighbourhood read
     // asks for tens of nodes, and the port exists so that cost stays
@@ -244,9 +246,10 @@ export class SqliteSpaceNodes implements SpaceNodes {
   }
 
   #scan(): Iterable<unknown> {
-    this.#workspace();
-    return this.#context
-      .database()
+    const workspaceId = this.#workspace();
+    const database = this.#context.database();
+    if (!spaceRowExists(database, workspaceId, this.canvasId)) return [];
+    return database
       .prepare(
         `SELECT node_id, record_json, revision, label_collision_key
          FROM nodes
@@ -264,7 +267,7 @@ export class SqliteSpaceNodes implements SpaceNodes {
       .prepare(
         `SELECT node_change_seq, created_at
          FROM spaces
-         WHERE workspace_id = ? AND canvas_id = ?`,
+         WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
       )
       .get(workspaceId, this.canvasId);
     if (row === undefined)

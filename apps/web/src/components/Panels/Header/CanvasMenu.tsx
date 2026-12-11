@@ -44,7 +44,6 @@ export const CanvasMenu: React.FC<{
   const canManage = useCanvasStore(selectCanManageCanvas);
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const bubble = useIdentityStore((s) => s.identity?.provider === 'bubble');
-  const isWorld = useWorkspaceStore((s) => s.worldCanvasId === canvasId);
   const parentSpaceId = useWorkspaceStore(
     (s) => s.spaceSummaries[canvasId]?.parentSpaceId,
   );
@@ -162,43 +161,37 @@ export const CanvasMenu: React.FC<{
       >
         {draftTitle || '\u00a0'}
       </span>
-      {isWorld ? (
-        <span className="text-fg-default h-7 truncate py-0.5 pr-0.5 pl-1.5 text-[15px] leading-6 font-medium">
-          {t('world.title')}
-        </span>
-      ) : (
-        <Input
-          ref={inputRef}
-          name="space-title"
-          title={draftTitle}
-          // The tooltip wraps the input; without a bound of its own the
-          // wrapper takes the title's full width and pushes the menu arrow
-          // out of the clipped group.
-          wrapperClassName="inline-flex max-w-full min-w-0"
-          autoComplete="off"
-          className="text-fg-default focus:shadow-bottom m-0 h-7 max-w-full min-w-8 overflow-hidden bg-transparent py-0.5 pr-0.5 pl-1.5 text-[15px] leading-6 font-medium text-ellipsis outline-none max-md:text-base"
-          value={draftTitle}
-          readOnly={!canManage}
-          onChange={(e) => setDraftTitle(e.target.value)}
-          onBlur={() => void commitTitle()}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              inputRef.current?.blur();
-            } else if (e.key === 'Escape') {
-              setDraftTitle(canvasTitle);
-              inputRef.current?.blur();
-            }
-          }}
-          aria-label={t('canvasHeader.titleAria')}
-        />
-      )}
+      <Input
+        ref={inputRef}
+        name="space-title"
+        title={draftTitle}
+        // The tooltip wraps the input; without a bound of its own the
+        // wrapper takes the title's full width and pushes the menu arrow
+        // out of the clipped group.
+        wrapperClassName="inline-flex max-w-full min-w-0"
+        autoComplete="off"
+        className="text-fg-default focus:shadow-bottom m-0 h-7 max-w-full min-w-8 overflow-hidden bg-transparent py-0.5 pr-0.5 pl-1.5 text-[15px] leading-6 font-medium text-ellipsis outline-none max-md:text-base"
+        value={draftTitle}
+        readOnly={!canManage}
+        onChange={(e) => setDraftTitle(e.target.value)}
+        onBlur={() => void commitTitle()}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            inputRef.current?.blur();
+          } else if (e.key === 'Escape') {
+            setDraftTitle(canvasTitle);
+            inputRef.current?.blur();
+          }
+        }}
+        aria-label={t('canvasHeader.titleAria')}
+      />
 
       <div className="group-hover:border-edge-default h-7 shrink-0 border-l border-transparent transition-colors">
         <DropdownMenu
           open={isOpen}
           onOpenChange={(open) => {
             setIsOpen(open);
-            if (open && !isWorld && !canMove(canvasId))
+            if (open && !canMove(canvasId))
               void useWorkspaceStore.getState().refreshSpaceTitles();
           }}
           trigger={
@@ -239,7 +232,7 @@ export const CanvasMenu: React.FC<{
           >
             {t('actions.redo')}
           </DropdownMenuItem>
-          {!isWorld && onSwitchSpaceView && spaceView && (
+          {onSwitchSpaceView && spaceView && (
             <>
               <div role="separator" className={MENU_SEPARATOR_CLASS} />
               <DropdownMenuItem
@@ -262,33 +255,29 @@ export const CanvasMenu: React.FC<{
           <DropdownMenuItem onClick={() => void handleExport()}>
             {t('canvasHeader.exportCanvas')}
           </DropdownMenuItem>
-          {!isWorld && (
-            <>
-              <DropdownMenuItem
-                disabled={!canManage || busy || !canMove(canvasId)}
-                onClick={() => {
-                  setIsOpen(false);
-                  window.dispatchEvent(
-                    new CustomEvent(REQUEST_REPARENT_SPACE, {
-                      detail: menuRef.current,
-                    }),
-                  );
-                }}
-              >
-                {t('spaceHierarchy.move')}
-              </DropdownMenuItem>
-              {parentSpaceId && (
-                <DropdownMenuItem
-                  disabled={!canManage || busy || !canMove(canvasId)}
-                  onClick={() => {
-                    setIsOpen(false);
-                    void move(canvasId, null, parentSpaceId);
-                  }}
-                >
-                  {t('spaceHierarchy.moveToTopLevel')}
-                </DropdownMenuItem>
-              )}
-            </>
+          <DropdownMenuItem
+            disabled={!canManage || busy || !canMove(canvasId)}
+            onClick={() => {
+              setIsOpen(false);
+              window.dispatchEvent(
+                new CustomEvent(REQUEST_REPARENT_SPACE, {
+                  detail: menuRef.current,
+                }),
+              );
+            }}
+          >
+            {t('spaceHierarchy.move')}
+          </DropdownMenuItem>
+          {parentSpaceId && (
+            <DropdownMenuItem
+              disabled={!canManage || busy || !canMove(canvasId)}
+              onClick={() => {
+                setIsOpen(false);
+                void move(canvasId, null, parentSpaceId);
+              }}
+            >
+              {t('spaceHierarchy.moveToTopLevel')}
+            </DropdownMenuItem>
           )}
         </DropdownMenu>
       </div>

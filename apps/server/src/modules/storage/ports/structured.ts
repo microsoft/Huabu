@@ -21,9 +21,8 @@
  * present; `append` adds to an ordered sequence; `update` changes part of an
  * existing record; `delete` removes one record by id; `write` is the Space's
  * own ordered multi-part mutation. `create` and `put` stay distinct because
- * they behave differently on a duplicate. `worldId()` and `beginDelete()` are
- * the deliberate exceptions: one names what it returns, the other opens a
- * session.
+ * they behave differently on a duplicate. `beginDelete()` is the deliberate
+ * exception because it opens a deletion session.
  *
  * Guarantee scope: the concurrency properties below (single-winner record
  * writes, linearizable appends) are **adapter-local**. They hold for calls
@@ -132,9 +131,10 @@ export interface SpaceDeleteSession {
   abort(): Promise<void>;
 }
 
-export type SpaceBeginDeleteResult =
-  | { readonly ok: true; readonly session: SpaceDeleteSession }
-  | { readonly ok: false; readonly reason: 'world-forbidden' };
+export type SpaceBeginDeleteResult = {
+  readonly ok: true;
+  readonly session: SpaceDeleteSession;
+};
 
 export interface SpaceRenameInput {
   readonly canvasId: string;
@@ -145,7 +145,7 @@ export type SpaceRenameResult =
   | { readonly ok: true; readonly record: CanvasFile }
   | {
       readonly ok: false;
-      readonly reason: 'not-found' | 'world-forbidden';
+      readonly reason: 'not-found';
     }
   | {
       readonly ok: false;
@@ -155,17 +155,11 @@ export type SpaceRenameResult =
     };
 
 /**
- * Membership, World identity, and lifecycle for the Spaces in one backend
- * namespace.
+ * Membership and lifecycle for the Spaces in one backend namespace.
  *
- * Reads and lifecycle mutations share one repository because they share one
- * subject and one invariant: what the collection contains, and which member
- * is the protected World. Splitting them put the World rule in two places and
- * left creation reading membership it could not name.
- *
- * `list` returns ordinary, user-visible Spaces; World is never included, and
- * ordering is deliberately unspecified. Environmental and integrity failures
- * reject rather than returning a partial collection.
+ * `list` returns ordinary, user-visible Spaces; ordering is deliberately
+ * unspecified. Environmental and integrity failures reject rather than
+ * returning a partial collection.
  *
  * Creation returns the authoritative version-0 record. For a repeated
  * non-null requested title, allocation preserves the existing product rule:
@@ -189,32 +183,11 @@ export interface SpaceRepository {
   }): Promise<boolean>;
   list(): Promise<CanvasSummary[]>;
   /**
-   * The ids of the same ordinary Spaces {@link list} returns (never World), in
-   * no promised order, without reading or decoding any Space's contents. For
-   * callers that only count Spaces or check access to them.
+   * The ids of the same ordinary Spaces {@link list} returns, in no promised
+   * order, without reading or decoding any Space's contents. For callers that
+   * only count Spaces or check access to them.
    */
   listIds(): Promise<string[]>;
-  /**
-   * Return the stable id of the hidden World Space.
-   *
-   * A missing or malformed World is an integrity failure and rejects.
-   */
-  worldId(): Promise<string>;
-  /**
-   * Return the stable World, creating it once if this namespace is new.
-   *
-   * The backend-neutral bootstrap hook. Every backend meets an empty
-   * namespace the first time it is mounted, and a Workspace without a World
-   * has no Portal target and no home view — so ensuring one cannot stay a
-   * Disk-shaped step run before the store exists.
-   *
-   * Idempotent, and deliberately narrower than "create if absent": it mints a
-   * version-0 World only when the namespace holds no World at all. An
-   * *established* World that is missing or malformed stays the integrity
-   * error {@link worldId} reports, because regenerating identity there would
-   * silently orphan every Portal that referenced it.
-   */
-  ensureWorld(): Promise<string>;
   create(input: SpaceCreateInput): Promise<SpaceCreateResult>;
   /**
    * Fence mutations before cross-store cleanup begins.
@@ -236,9 +209,8 @@ export interface SpaceRepository {
  * member would put reading it and writing it at two different levels. Every
  * other member is a durable part with its own operations.
  *
- * Reading is scoped deliberately: create, delete, World rules, and title
- * mutation are collection concerns on {@link SpaceRepository}, and every record
- * *write* goes through {@link SpaceHandle.write} — the same version-checked
+   Reading is scoped deliberately: create, delete, and title mutation are
+ * collection concerns on {@link SpaceRepository}, and every record *write* goes through {@link SpaceHandle.write} — the same version-checked
  * replacement with the node batch attached, so a second write entry point would
  * only be a narrower spelling of one operation.
  */

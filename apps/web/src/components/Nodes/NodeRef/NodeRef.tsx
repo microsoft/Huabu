@@ -6,11 +6,16 @@ import { useNavigate } from 'react-router-dom';
 
 import { Button } from '@/components/Common/Button';
 import { Tooltip } from '@/components/Common/Tooltip';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { useSpaceShortcutTarget } from '@/components/Nodes/spacePreview/useSpaceShortcutTarget';
 import { NODE_ICON } from '@/config/nodeIcons';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
+import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { ensureSpaceLoaded, useSpaceNodes } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { openNodePreview } from '@/utils/activateNodeTarget';
 import { revealNodesOnCanvas } from '@/utils/canvasViewport';
 import { buildNodeDeepLink } from '@/utils/nodeDeepLink';
 
@@ -19,6 +24,8 @@ import type { CanvasNodeType, ChatAttachment } from '@huabu/shared';
 interface NodeRefProps {
   /** Existing canvas node ID to focus. */
   nodeId?: string;
+  /** Optional explicit Space canvas ID owning `nodeId`. */
+  canvasId?: string;
   /** Attachment to reference. */
   attachment?: ChatAttachment;
   fallbackLabel?: string;
@@ -54,6 +61,7 @@ const ATTACHMENT_TYPE_TO_NODE: Record<string, CanvasNodeType> = {
  */
 export function NodeRef({
   nodeId,
+  canvasId: explicitCanvasId,
   attachment,
   fallbackLabel,
   snapshotLabel,
@@ -61,10 +69,35 @@ export function NodeRef({
   strokeCount,
 }: NodeRefProps) {
   const { t } = useTranslation();
-  const nodes = useCanvasStore((s) => s.nodes);
+  const primaryCanvasId = useCanvasStore((s) => s.canvasId);
+  const primaryNodes = useCanvasStore((s) => s.nodes);
   const selectNodes = useCanvasStore((s) => s.selectNodes);
   const rfInstance = useCanvasStore((s) => s.rfInstance);
+  const isStudio = usePanelStore((s) => s.isStudio);
   const session = useOptionalChatSession();
+  const previewCanvasId = usePreviewCanvasId();
+  const ownerCanvasId =
+    explicitCanvasId ||
+    attachment?.originCanvasId ||
+    session?.ownerCanvasId ||
+    previewCanvasId;
+  const isCrossSpaceInCanvas = Boolean(
+    !isStudio &&
+    ownerCanvasId &&
+    primaryCanvasId &&
+    ownerCanvasId !== primaryCanvasId,
+  );
+  const spaceNodes = useSpaceNodes(
+    isStudio || isCrossSpaceInCanvas ? ownerCanvasId : null,
+  );
+  const nodes =
+    (isStudio || isCrossSpaceInCanvas) && ownerCanvasId
+      ? spaceNodes.length > 0
+        ? spaceNodes
+        : ownerCanvasId === primaryCanvasId
+          ? primaryNodes
+          : []
+      : primaryNodes;
 
   // Resolve the effective node ID: explicit prop or attachment's originNodeId
   const resolvedNodeId = nodeId ?? attachment?.originNodeId;
@@ -108,15 +141,16 @@ export function NodeRef({
     : ((nodeData?.type ?? node?.type) as string) || 'note';
   const Icon = NODE_ICON[nodeType as CanvasNodeType] ?? NODE_ICON.note;
 
-  if (session && session.ownerCanvasId !== session.canvasId && resolvedNodeId) {
+  if (isCrossSpaceInCanvas && ownerCanvasId && resolvedNodeId) {
     return (
       <RemoteNodeRef
-        canvasId={session.ownerCanvasId}
+        canvasId={ownerCanvasId}
         nodeId={resolvedNodeId}
         label={
           snapshotLabel ??
           attachment?.label ??
           attachment?.filename ??
+          (nodeData?.label as string | undefined) ??
           fallbackLabel ??
           resolvedNodeId.slice(0, 8)
         }
@@ -125,6 +159,27 @@ export function NodeRef({
   }
 
   const focusNode = (id: string) => {
+    if (isStudio && ownerCanvasId) {
+      if (node) {
+        openNodePreview(
+          {
+            id: node.id,
+            type: node.type,
+            data: (node.data ?? {}) as Record<string, unknown>,
+          },
+          { canvasId: ownerCanvasId, markReadIntent: false },
+        );
+      } else {
+        void ensureSpaceLoaded(ownerCanvasId).then(() => {
+          openPreviewNode(id, {
+            canvasId: ownerCanvasId,
+            transient: false,
+            userInitiated: true,
+          });
+        });
+      }
+      return;
+    }
     selectNodes([id]);
     const { canvasWrapper } = useCanvasStore.getState();
     if (rfInstance && canvasWrapper) {

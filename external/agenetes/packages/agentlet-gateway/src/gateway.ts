@@ -191,10 +191,14 @@ export class AgentletGateway {
     agentletId: string,
     params: SpawnParams,
   ): Promise<SpawnResult> {
+    const connection =
+      params.sessionSpec.launch !== undefined ||
+      params.sessionSpec.sessionPreferences !== undefined
+        ? this.requireConnectedAgentlet(agentletId)
+        : undefined;
     if (params.sessionSpec.launch !== undefined) {
-      const connection = this.requireConnectedAgentlet(agentletId);
       if (
-        connection.agentletProfile?.capabilities?.harnessLaunch?.version !== 2
+        connection?.agentletProfile?.capabilities?.harnessLaunch?.version !== 2
       ) {
         throw new AgentletGatewayError(
           'harness_launch_unsupported',
@@ -202,10 +206,18 @@ export class AgentletGateway {
         );
       }
     }
+    let outboundParams = params;
+    if (
+      params.sessionSpec.sessionPreferences !== undefined &&
+      connection?.agentletProfile?.capabilities?.sessionPreferences !== true
+    ) {
+      const { sessionPreferences: _omitted, ...restSpec } = params.sessionSpec;
+      outboundParams = { ...params, sessionSpec: restSpec };
+    }
     return this.sendControlRequest(
       agentletId,
       ServerMethods.SPAWN,
-      params,
+      outboundParams,
       this.spawnRequestTimeout,
     );
   }

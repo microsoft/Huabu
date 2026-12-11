@@ -8,6 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { toast } from '@/components/Common/Toast';
 import { discardPendingSaves, drainPendingSaves } from '@/store/canvasStore';
+import { useDataPreviewDraftStore } from '@/store/dataPreviewDraftStore';
+import { registerPooledSpaceSaveBridge } from '@/store/pooledSpaceSaveBridge';
 
 import { SpaceNavigationGuard } from './SpaceNavigationGuard';
 
@@ -33,9 +35,10 @@ vi.mock('@/hooks/useElectron', async (importActual) => ({
   getElectronBridge: () =>
     desktop.enabled ? { tabs: desktop.tabs } : undefined,
 }));
+const canvasState = vi.hoisted(() => ({ canvasId: 'A' }));
 vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
 vi.mock('@/store/canvasStore', () => ({
-  default: { getState: () => ({ canvasId: 'A' }) },
+  default: { getState: () => canvasState },
   drainPendingSaves: vi.fn(),
   discardPendingSaves: vi.fn(),
 }));
@@ -51,6 +54,9 @@ let router: ReturnType<typeof createMemoryRouter>;
 
 beforeEach(async () => {
   vi.resetAllMocks();
+  canvasState.canvasId = 'A';
+  registerPooledSpaceSaveBridge(null);
+  useDataPreviewDraftStore.setState({ sessions: {} });
   desktop.enabled = false;
   desktop.tabs.context.role = 'space';
   desktop.tabs.context.canvasId = 'A';
@@ -97,6 +103,8 @@ afterEach(() => {
   act(() => root.unmount());
   router.dispose();
   host.remove();
+  registerPooledSpaceSaveBridge(null);
+  useDataPreviewDraftStore.setState({ sessions: {} });
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -270,4 +278,60 @@ it('surfaces rejected desktop navigation and permits another attempt', async () 
   await navigate();
   expect(desktop.tabs.open).toHaveBeenCalledTimes(2);
   expect(drainPendingSaves).not.toHaveBeenCalled();
+});
+
+it('guards loaded primary Space edits when leaving Space-less /studio', async () => {
+  vi.mocked(drainPendingSaves).mockResolvedValueOnce(undefined);
+  await navigate('/studio');
+  expect(router.state.location.pathname).toBe('/studio');
+  vi.mocked(drainPendingSaves).mockClear();
+  vi.mocked(drainPendingSaves).mockRejectedValueOnce(new Error('save failed'));
+
+  await navigate('/spaces');
+  expect(drainPendingSaves).toHaveBeenCalledExactlyOnceWith('A');
+  expect(router.state.location.pathname).toBe('/studio');
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+  await click('app.discardAndLeave');
+  expect(discardPendingSaves).toHaveBeenCalledExactlyOnceWith('A');
+  expect(router.state.location.pathname).toBe('/spaces');
+});
+
+it('blocks leaving Studio when a pooled Space save fails or has a dirty Data draft, and discards pooled edits on confirmation', async () => {
+  vi.mocked(drainPendingSaves).mockResolvedValue(undefined);
+  await navigate('/studio');
+  canvasState.canvasId = '';
+  const drainPooled = vi.fn().mockRejectedValueOnce(new Error('pooled failed'));
+  const discardPooled = vi.fn().mockResolvedValue(undefined);
+  registerPooledSpaceSaveBridge({
+    hasUnsavedEdits: () => true,
+    drainSaves: drainPooled,
+    discardSaves: discardPooled,
+  });
+  useDataPreviewDraftStore.getState().setSession('pooled-B:data-1', {
+    draftText: '{"a":2}',
+    baselineText: '{"a":1}',
+    baseRev: 'r1',
+    activeSchema: null,
+    saveError: null,
+    conflict: null,
+  });
+
+  // Dirty pooled Data draft blocks departure even without a primary Space.
+  await navigate('/spaces');
+  expect(router.state.location.pathname).toBe('/studio');
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+  await click('app.stayInSpace');
+  useDataPreviewDraftStore.setState({ sessions: {} });
+
+  // Pooled save failure also blocks departure and discards pooled saves on confirmation.
+  await navigate('/spaces');
+  expect(drainPooled).toHaveBeenCalledOnce();
+  expect(router.state.location.pathname).toBe('/studio');
+
+  await click('app.discardAndLeave');
+  expect(discardPendingSaves).not.toHaveBeenCalled();
+  expect(discardPooled).toHaveBeenCalledOnce();
+  expect(router.state.location.pathname).toBe('/spaces');
 });

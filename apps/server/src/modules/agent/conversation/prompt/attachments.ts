@@ -92,10 +92,18 @@ export async function buildAttachmentParts(
         : [];
     // Origin node ids surface as an XML `origin` attribute so the model
     // can follow up via inspect_nodes() / read() for surrounding context.
+    // Cross-Space snapshots additionally advertise `space="..."` so the
+    // model knows the node lives in another Space rather than the current one.
+    const isCrossSpace = Boolean(
+      att.originCanvasId && canvasId && att.originCanvasId !== canvasId,
+    );
+    const spaceAttr = isCrossSpace
+      ? ` space="${escapeXmlAttr(att.originCanvasId!)}"`
+      : '';
     const originAttr =
-      originIds.length === 0
+      (originIds.length === 0
         ? ''
-        : ` origin="${escapeXmlAttr(originIds.join(', '))}"`;
+        : ` origin="${escapeXmlAttr(originIds.join(', '))}"`) + spaceAttr;
 
     switch (att.type) {
       case 'image': {
@@ -183,7 +191,7 @@ export async function buildAttachmentParts(
         } else {
           parts.push({
             type: 'text',
-            text: `<attachment type="pdf" name="${escapeXmlAttr(label)}"${att.url ? ` url="${escapeXmlAttr(att.url)}"` : ''} />`,
+            text: `<attachment type="pdf" name="${escapeXmlAttr(label)}"${originAttr}${att.url ? ` url="${escapeXmlAttr(att.url)}"` : ''} />`,
           });
         }
         break;
@@ -209,12 +217,12 @@ export async function buildAttachmentParts(
         if (att.content && att.content.trim().length > 0) {
           parts.push({
             type: 'text',
-            text: `<attachment type="web" name="${escapeXmlAttr(label)}"${att.url ? ` url="${escapeXmlAttr(att.url)}"` : ''}>\n${escapeXmlText(att.content)}\n</attachment>`,
+            text: `<attachment type="web" name="${escapeXmlAttr(label)}"${originAttr}${att.url ? ` url="${escapeXmlAttr(att.url)}"` : ''}>\n${escapeXmlText(att.content)}\n</attachment>`,
           });
         } else if (att.url) {
           parts.push({
             type: 'text',
-            text: `<attachment type="web" name="${escapeXmlAttr(label)}" url="${escapeXmlAttr(att.url)}" />`,
+            text: `<attachment type="web" name="${escapeXmlAttr(label)}"${originAttr} url="${escapeXmlAttr(att.url)}" />`,
           });
         }
         break;
@@ -266,12 +274,12 @@ export async function buildAttachmentParts(
           if (fileContent) {
             parts.push({
               type: 'text',
-              text: `<attachment type="file" name="${escapeXmlAttr(label)}">\n${escapeXmlText(fileContent)}\n</attachment>`,
+              text: `<attachment type="file" name="${escapeXmlAttr(label)}"${originAttr}>\n${escapeXmlText(fileContent)}\n</attachment>`,
             });
           } else {
             parts.push({
               type: 'text',
-              text: `<attachment type="file" name="${escapeXmlAttr(label)}" url="${escapeXmlAttr(att.url)}" />`,
+              text: `<attachment type="file" name="${escapeXmlAttr(label)}"${originAttr} url="${escapeXmlAttr(att.url)}" />`,
             });
           }
         }

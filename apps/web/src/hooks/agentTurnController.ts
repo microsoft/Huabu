@@ -23,10 +23,7 @@ import { agentApi } from '@/api/agent';
 import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
-import useCanvasStore, {
-  saveCanvasForSubmission,
-  type AgentSourceSelection,
-} from '@/store/canvasStore';
+import useCanvasStore, { type AgentSourceSelection } from '@/store/canvasStore';
 import {
   selectThreadBinding,
   selectThreadIsLoading,
@@ -55,6 +52,13 @@ import {
   refreshConversationTitleAfterStream,
 } from '@/store/conversationTitleStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { usePanelStore } from '@/store/panelStore';
+import {
+  getSpaceAgentChatContext,
+  getSpaceSnapshot,
+  saveSpaceForSubmission,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { isPageUnloading, pageLifecycle } from '@/utils/pageLifecycle';
 
 import { readDisplayedInitialPreferences } from './acpSessionMetaCache';
@@ -771,18 +775,32 @@ export function captureAgentTurnSources(
   if (!scope.includeCanvasSelection) {
     return { canvasId: scope.canvasId, canvasContext: { selectedNodes: [] } };
   }
-  if (canvas.canvasId !== scope.canvasId) {
+  const isStudio = usePanelStore.getState().isStudio;
+  const pooledDoc = useSpaceDocumentStore.getState().documents[scope.canvasId];
+  const isPooledSpace = Boolean(
+    canvas.canvasId !== scope.canvasId &&
+    (isStudio || (pooledDoc && !pooledDoc.notFound)),
+  );
+  if (canvas.canvasId !== scope.canvasId && !isPooledSpace) {
     throw new ConversationIntegrityError('Source Canvas is no longer active');
   }
-  const captured = selection ?? {
-    nodeIds: canvas.nodes
-      .filter((node) => node.selected)
-      .map((node) => node.id),
-    strokeSelection: useGesturePreviewStore.getState().sketchStrokeSelection,
-  };
+  if (isPooledSpace && getSpaceSnapshot(scope.canvasId).notFound) {
+    throw new ConversationIntegrityError('Source Canvas is no longer active');
+  }
+  const captured =
+    selection ??
+    (isStudio || isPooledSpace
+      ? { nodeIds: [], strokeSelection: {} }
+      : {
+          nodeIds: canvas.nodes
+            .filter((node) => node.selected)
+            .map((node) => node.id),
+          strokeSelection:
+            useGesturePreviewStore.getState().sketchStrokeSelection,
+        });
   return {
     canvasId: scope.canvasId,
-    canvasContext: canvas.getAgentChatContext({
+    canvasContext: getSpaceAgentChatContext(scope.canvasId, {
       ...captured,
       excludeNodeIds: [
         ...(captured.excludeNodeIds ?? []),
@@ -1145,7 +1163,7 @@ async function executePreparedAgentTurn(
       if (callbacks.canDispatch?.() === false) return;
       if (requestScope.includeCanvasSelection && requestScope.canvasId) {
         await waitForPreparation(
-          saveCanvasForSubmission(requestScope.canvasId),
+          saveSpaceForSubmission(requestScope.canvasId),
           streamClaim.signal,
         );
       }
@@ -1395,7 +1413,12 @@ async function executePreparedAgentTurn(
           // when the thread is created. Ignored server-side for external
           // bindings.
           modelId: prepared.settings.modelId ?? undefined,
-          reasoningEffort: prepared.settings.reasoningEffort ?? undefined,
+          // A selected model owns its effort, including an incompatible
+          // effort reset to null. Only untouched settings inherit launch defaults.
+          reasoningEffort:
+            prepared.settings.modelId !== null
+              ? prepared.settings.reasoningEffort
+              : (prepared.settings.reasoningEffort ?? undefined),
           signal: streamClaim.signal,
         },
       );

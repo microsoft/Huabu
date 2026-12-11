@@ -446,6 +446,86 @@ describe('optional raw RFS client', () => {
     ).toBe(0);
   });
 
+  it('supports --discover on agent profiles and --model/--thought-level on agent create', async () => {
+    const seen: {
+      url?: string;
+      method?: string;
+      contentType?: string;
+      startHeader?: string;
+      body?: string;
+    }[] = [];
+    const env = await server((request, response) => {
+      void bytes(request).then((body) => {
+        seen.push({
+          url: request.url,
+          method: request.method,
+          contentType: String(request.headers['content-type'] ?? ''),
+          startHeader: String(request.headers['x-huabu-agent-start'] ?? ''),
+          body: body.toString(),
+        });
+        response.setHeader('content-type', 'application/json');
+        response.end('{"ok":true}');
+      });
+    });
+
+    expect((await call(['agent', 'profiles', '--discover'], env)).code).toBe(0);
+    expect(
+      (
+        await call(
+          [
+            'agent',
+            'create',
+            '--model',
+            'gpt-5.4',
+            '--thought-level',
+            'high',
+            '--text',
+            'Audit module',
+          ],
+          env,
+        )
+      ).code,
+    ).toBe(0);
+    expect(
+      (
+        await call(
+          ['agent', 'create', '--no-start', '--model', 'claude-sonnet-4.6'],
+          env,
+        )
+      ).code,
+    ).toBe(0);
+
+    expect(seen).toEqual([
+      {
+        url: '/rfs/space/agent/profiles?discover=true',
+        method: 'GET',
+        contentType: '',
+        startHeader: '',
+        body: '',
+      },
+      {
+        url: '/rfs/space/agent',
+        method: 'POST',
+        contentType: 'application/json',
+        startHeader: '',
+        body: JSON.stringify({
+          prompt: 'Audit module',
+          model: 'gpt-5.4',
+          thoughtLevel: 'high',
+        }),
+      },
+      {
+        url: '/rfs/space/agent',
+        method: 'POST',
+        contentType: 'application/json',
+        startHeader: 'false',
+        body: JSON.stringify({
+          model: 'claude-sonnet-4.6',
+        }),
+      },
+    ]);
+  });
+
   it('streams raw SSE before EOF and does not require done/end events', async () => {
     let first!: () => void;
     const observed = new Promise<void>((resolve) => {

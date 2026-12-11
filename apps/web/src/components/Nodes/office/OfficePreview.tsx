@@ -8,7 +8,6 @@ import { useTranslation } from 'react-i18next';
 
 import { MilkdownPreview } from '@/components/Milkdown';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
-import useCanvasStore from '@/store/canvasStore';
 import {
   canDownloadMediaSource,
   officeDefaultExtension,
@@ -19,6 +18,7 @@ import {
 import { getMissingFileKind } from '../MissingFileBanner';
 import { PreviewHeaderButton } from '../PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '../PreviewHeaderSlot';
+import { usePreviewCanvasId } from '../PreviewSpaceContext';
 
 import type { PreviewComponentProps } from '../note/NotePreview';
 
@@ -40,7 +40,7 @@ export const OfficePreview = ({
   const markdown = typeof data.content === 'string' ? data.content : '';
   const rawLabel = typeof data.label === 'string' ? data.label : undefined;
   const format = typeof data.format === 'string' ? data.format : undefined;
-  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = usePreviewCanvasId();
   const { el: headerSlotEl } = usePreviewHeaderSlot();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   usePreviewScrollMemory(scrollContainerRef, scrollViewKey);

@@ -7,9 +7,7 @@
  * Each tool's body lives in its own `handlers/<name>.ts` file. This
  * module's job is just:
  *  1. Inject the request-scoped `canvasId` so every canvas-aware
- *     tool runs against the conversation's Space. Read tools may address
- *     canonical World preview targets; writes and snapshots stay bound to
- *     the conversation's Space.
+ *     tool runs against the conversation's Space.
  *  2. Dispatch the call to the matching handler.
  *  3. Return a string result that pi-agent-core wraps into a
  *     `toolResult` content block.
@@ -74,7 +72,6 @@ import {
   type StartTaskRunArgs,
 } from './handlers/task.js';
 import { handleWebSearch, type WebSearchArgs } from './handlers/web-search.js';
-import { resolveWorldReadCanvasId } from '../../canvas/world-target-access.js';
 import { callerAccess } from '../../identity/personal-settings.js';
 import {
   acquireWorkspaceOperationLease,
@@ -89,8 +86,6 @@ import type { NodeOrigin } from '@huabu/shared';
  * Per-request context every handler call receives.
  *
  * - `canvasId` binds every canvas-aware handler to the conversation's Space.
- *   Read tools can resolve an explicit World preview target; write and
- *   snapshot tools retain this binding.
  * - `origin` is forwarded to `canvas_commands` only; other handlers
  *   ignore it. It controls the `NodeOrigin` stamp on AI-generated
  *   nodes (defaults to `'ai-operate'` when unset).
@@ -172,24 +167,18 @@ export async function executeTool(
     value: Record<string, unknown>,
     toolName: string,
   ): Promise<T> => {
-    const ownerCanvasId = requireCanvasId(toolName);
-    const requested = value.targetCanvasId;
-    if (requested !== undefined && typeof requested !== 'string') {
-      throw new Error('targetCanvasId must be a string');
+    const canvasId = requireCanvasId(toolName);
+    if (value.targetCanvasId !== undefined) {
+      throw new Error('targetCanvasId is not supported');
     }
-    const { targetCanvasId: _targetCanvasId, ...toolArgs } = value;
-    const canvasId = await resolveWorldReadCanvasId(ownerCanvasId, requested);
     const readPath =
-      toolName === 'read' && typeof toolArgs.path === 'string'
-        ? normalizeRel(toolArgs.path)
+      toolName === 'read' && typeof value.path === 'string'
+        ? normalizeRel(value.path)
         : undefined;
-    // Match handleRead's two virtual paths. Explicit cross-Space targets
-    // retain their Space-only authorization even for these instruction files.
     const workspaceInstruction =
-      canvasId === ownerCanvasId &&
-      (readPath?.startsWith('skills/') || readPath === 'memory/user.md');
+      readPath?.startsWith('skills/') || readPath === 'memory/user.md';
     await assertCanvasAccess(canvasId, 'read', workspaceInstruction);
-    return { ...toolArgs, canvasId } as unknown as T;
+    return { ...value, canvasId } as unknown as T;
   };
   const withStableWorkspace = async <T>(
     operation: () => T | Promise<T>,

@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
@@ -13,7 +13,7 @@ import {
   type Request,
 } from '@playwright/test';
 
-import { openNewCanvas, paneCenter } from './helpers';
+import { editsPerCommand, openNewCanvas, paneCenter } from './helpers';
 import { parseHuabuClipboard } from '../src/utils/io/clipboard';
 
 import type {
@@ -173,13 +173,41 @@ async function workspaceInfo(page: Page) {
   return (await response.json()) as WorkspaceInfo;
 }
 
-async function goToWorld(page: Page) {
+async function addSpaceShortcut(
+  page: Page,
+  hostId: string,
+  targetId: string,
+  position = { x: 160, y: 160 },
+) {
+  const response = await page.request.post(`/api/canvas/${hostId}/execute`, {
+    data: {
+      edits: editsPerCommand([
+        {
+          type: 'ADD_NODES',
+          nodes: [
+            {
+              type: 'spacePreview',
+              position,
+              style: { width: 360 },
+              data: { targetCanvasId: targetId, widthMode: 'auto' },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  const current = await snapshot(page, hostId);
+  return current.state.nodes.find(
+    (node) =>
+      node.type === 'spacePreview' && node.data.targetCanvasId === targetId,
+  )!;
+}
+
+async function openSpace(page: Page, id: string) {
   await waitForWrites(page);
-  const info = await workspaceInfo(page);
-  expect(info.worldCanvasId).toBeTruthy();
-  await page.goto(`/canvas/${info.worldCanvasId}`);
+  await page.goto(`/canvas/${id}`);
   await expect(page.locator('.react-flow__pane')).toBeVisible();
-  return info.worldCanvasId!;
 }
 
 async function assertNoRetiredControls(page: Page) {
@@ -250,7 +278,7 @@ async function drag(
   await page.mouse.up();
 }
 
-test('World membership, Open Space, shortcut metadata refresh, and test-Space deletion', async ({
+test('Space shortcut Open Space, metadata refresh, and target-Space deletion', async ({
   page,
 }, testInfo) => {
   await openNewCanvas(page);
@@ -265,24 +293,10 @@ test('World membership, Open Space, shortcut metadata refresh, and test-Space de
     .toContain('Before refresh marker');
   const sourceTitle = (await snapshot(page, sourceId)).title;
   await openNewCanvas(page);
-  const secondId = canvasId(page);
-  const worldId = await goToWorld(page);
-  const world = await snapshot(page, worldId);
-  const ordinary = await (await page.request.get('/api/canvas')).json();
-  const targets = world.state.nodes.filter(
-    (node) => node.type === 'spacePreview',
-  );
-  expect(targets.map((node) => node.data.targetCanvasId).sort()).toEqual(
-    ordinary.canvases
-      .map((space: { canvasId: string }) => space.canvasId)
-      .sort(),
-  );
-  expect(new Set(targets.map((node) => node.data.targetCanvasId)).size).toBe(
-    targets.length,
-  );
-  const previewId = targets.find(
-    (node) => node.data.targetCanvasId === sourceId,
-  )!.id;
+  const hostId = canvasId(page);
+  const created = await addSpaceShortcut(page, hostId, sourceId);
+  const previewId = created.id;
+  await openSpace(page, hostId);
   const preview = page.locator(`.react-flow__node[data-id="${previewId}"]`);
   const body = preview.locator('[data-space-shortcut]');
   await expect(body).toHaveAttribute('data-target-status', 'ready');
@@ -304,7 +318,7 @@ test('World membership, Open Space, shortcut metadata refresh, and test-Space de
   await page.getByRole('button', { name: 'Add Content', exact: true }).click();
   await expect(
     page.getByText('Add Space Shortcut', { exact: true }),
-  ).toHaveCount(0);
+  ).toHaveCount(1);
   await assertNoRetiredControls(page);
   await page.keyboard.press('Escape');
   await body.click();
@@ -315,7 +329,7 @@ test('World membership, Open Space, shortcut metadata refresh, and test-Space de
   );
 
   // Refresh target metadata on focus without projecting source content.
-  await goToWorld(page);
+  await openSpace(page, hostId);
   const source = await page.context().newPage();
   await source.goto(`/canvas/${sourceId}`);
   await source.locator('.react-flow__node-note').dblclick();
@@ -340,12 +354,12 @@ test('World membership, Open Space, shortcut metadata refresh, and test-Space de
   await expect(preview).not.toContainText('After refresh marker');
   await expect(preview.locator('[data-preview-adaptive-text]')).toHaveCount(0);
   await page.screenshot({
-    path: testInfo.outputPath('world-shortcut-metadata-update.png'),
+    path: testInfo.outputPath('space-shortcut-metadata-update.png'),
   });
   await source.close();
 
   await waitForWrites(page);
-  await page.goto('/');
+  await page.goto('/spaces');
   const card = page.locator(`a[href="/canvas/${sourceId}"]`).locator('..');
   await card.getByRole('button', { name: /^Actions for / }).click();
   await page
@@ -356,42 +370,26 @@ test('World membership, Open Space, shortcut metadata refresh, and test-Space de
     .getByRole('button', { name: 'Delete Space', exact: true })
     .click();
   await expect(page.locator(`a[href="/canvas/${sourceId}"]`)).toHaveCount(0);
-  await goToWorld(page);
-  await expect(
-    page.locator(`.react-flow__node[data-id="${previewId}"]`),
-  ).toHaveCount(0);
-  const remaining = (await snapshot(page, worldId)).state.nodes.filter(
-    (node) => node.type === 'spacePreview',
-  );
-  expect(remaining.some((node) => node.data.targetCanvasId === sourceId)).toBe(
-    false,
-  );
-  expect(
-    remaining.filter((node) => node.data.targetCanvasId === secondId),
-  ).toHaveLength(1);
-  await waitForWrites(page);
-  await page.reload();
-  await expect(
-    page.locator(`.react-flow__node[data-id="${previewId}"]`),
-  ).toHaveCount(0);
+  await openSpace(page, hostId);
+  await expect(body).toHaveAttribute('data-target-status', 'missing');
   await assertNoRetiredControls(page);
   testInfo.annotations.push({
     type: 'functional-checks',
     description:
-      'Membership, shortcut metadata, Open Space, source-content isolation, deletion and reload completed without scene requests.',
+      'Shortcut metadata, Open Space, source-content isolation, and target deletion completed without scene requests.',
   });
 });
 
-test('World shortcut move, horizontal resize, reload, and source isolation', async ({
+test('Space shortcut move, horizontal resize, reload, and source isolation', async ({
   page,
 }, testInfo) => {
   await openNewCanvas(page);
   const sourceId = canvasId(page);
   await pasteNote(page, 'Geometry acceptance\n\nStatic scene marker');
-  const worldId = await goToWorld(page);
-  const initial = (await snapshot(page, worldId)).state.nodes.find(
-    (node) => node.data.targetCanvasId === sourceId,
-  )!;
+  await openNewCanvas(page);
+  const hostId = canvasId(page);
+  const initial = await addSpaceShortcut(page, hostId, sourceId);
+  await openSpace(page, hostId);
   const sourceBefore = await snapshot(page, sourceId);
   const preview = page.locator(`.react-flow__node[data-id="${initial.id}"]`);
   const body = preview.locator('[data-space-shortcut]');
@@ -404,12 +402,12 @@ test('World shortcut move, horizontal resize, reload, and source isolation', asy
   await expect
     .poll(
       async () =>
-        (await snapshot(page, worldId)).state.nodes.find(
+        (await snapshot(page, hostId)).state.nodes.find(
           (node) => node.id === initial.id,
         )!.position,
     )
     .not.toEqual(initial.position);
-  const moved = (await snapshot(page, worldId)).state.nodes.find(
+  const moved = (await snapshot(page, hostId)).state.nodes.find(
     (node) => node.id === initial.id,
   )!;
   await body.click();
@@ -421,12 +419,12 @@ test('World shortcut move, horizontal resize, reload, and source isolation', asy
   await expect
     .poll(
       async () =>
-        (await snapshot(page, worldId)).state.nodes.find(
+        (await snapshot(page, hostId)).state.nodes.find(
           (node) => node.id === initial.id,
         )!.style,
     )
     .not.toEqual(moved.style);
-  const resized = (await snapshot(page, worldId)).state.nodes.find(
+  const resized = (await snapshot(page, hostId)).state.nodes.find(
     (node) => node.id === initial.id,
   )!;
   expect(Number(resized.style!.width)).toBeGreaterThan(
@@ -437,7 +435,7 @@ test('World shortcut move, horizontal resize, reload, and source isolation', asy
   await waitForWrites(page);
   await page.reload();
   await expect(body).toHaveAttribute('data-target-status', 'ready');
-  const persisted = (await snapshot(page, worldId)).state.nodes.find(
+  const persisted = (await snapshot(page, hostId)).state.nodes.find(
     (node) => node.id === initial.id,
   )!;
   expect({ position: persisted.position, style: persisted.style }).toEqual({
@@ -668,10 +666,8 @@ test('isolation evidence points to this worktree and disposable storage', async 
     readFileSync(join(meta.dataDir, 'storage/disk/workspaces.json'), 'utf8'),
   );
   expect(JSON.stringify(registry)).toContain(meta.workspace);
-  const world = JSON.parse(
-    readFileSync(join(meta.workspace, '.world/space.json'), 'utf8'),
-  );
-  expect(world.canvasId).toBe(info.worldCanvasId);
+  expect('worldCanvasId' in info).toBe(false);
+  expect(existsSync(join(meta.workspace, '.world'))).toBe(false);
   const processes = [meta.serverPort, meta.webPort].map((port: string) => {
     const pid = execFileSync('lsof', ['-ti', `TCP:${port}`, '-sTCP:LISTEN'], {
       encoding: 'utf8',

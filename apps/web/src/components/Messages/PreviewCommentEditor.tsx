@@ -1,15 +1,17 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
+import { cn } from '@/components/Common/cn';
 import {
   DropdownMenu,
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
+import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
 import {
   commentDestinationTitle,
   useCommentDestination,
@@ -48,20 +50,42 @@ export function PreviewCommentEditor({
       target.candidates,
       t('messages.commentUntitledDestination'),
     );
-  const selected = target.candidates.find(
-    (item) =>
-      item.nodeId === target.destination?.nodeId &&
-      item.threadId === target.destination.threadId,
+  const isCrossSpaceSelected = Boolean(
+    target.destination?.canvasId &&
+    target.destination.canvasId !== capture.source.canvasId,
   );
+  const selected = !isCrossSpaceSelected
+    ? target.candidates.find(
+        (item) =>
+          item.nodeId === target.destination?.nodeId &&
+          item.threadId === target.destination.threadId,
+      )
+    : undefined;
+  const selectedOther = isCrossSpaceSelected
+    ? target.otherSpaceCandidates.find(
+        (item) =>
+          item.canvasId === target.destination?.canvasId &&
+          item.nodeId === target.destination.nodeId &&
+          item.threadId === target.destination.threadId,
+      )
+    : undefined;
   const label = selected
     ? titleFor(selected)
-    : t(
-        target.loading
-          ? 'messages.commentDestinationLoading'
-          : target.destination
-            ? 'messages.commentDestinationUnavailable'
-            : 'messages.commentChooseDestination',
-      );
+    : selectedOther
+      ? `${selectedOther.title || t('messages.commentUntitledDestination')} · ${selectedOther.spaceTitle?.trim() || t('canvasList.untitled')}`
+      : t(
+          target.loading
+            ? 'messages.commentDestinationLoading'
+            : target.destination
+              ? 'messages.commentDestinationUnavailable'
+              : 'messages.commentChooseDestination',
+        );
+  const normalizeSource = (ownerCanvasId: string) =>
+    capture.source.kind === 'file-reference' &&
+    !capture.source.canvasId &&
+    ownerCanvasId
+      ? { ...capture.source, canvasId: ownerCanvasId }
+      : capture.source;
   return (
     <FragmentCommentPopover
       selection={capture.selection}
@@ -82,7 +106,7 @@ export function PreviewCommentEditor({
             contextBefore: capture.selection.contextBefore,
             contextAfter: capture.selection.contextAfter,
             comment,
-            source: capture.source,
+            source: normalizeSource(view.conversationOwner.canvasId),
           });
         target.rememberStaged(view.conversationOwner.threadId);
         onDismiss();
@@ -95,7 +119,7 @@ export function PreviewCommentEditor({
           setStagingError(true);
           return;
         }
-        const { threadId } = view.conversationOwner;
+        const { threadId, canvasId: ownerCanvasId } = view.conversationOwner;
         const destination = { kind: 'agent' as const, view, title: label };
         staged.current = true;
         target.rememberStaged(threadId);
@@ -103,8 +127,8 @@ export function PreviewCommentEditor({
         void sendQuotedCommentDirect({
           session: {
             threadId,
-            canvasId: capture.source.canvasId,
-            ownerCanvasId: view.conversationOwner.canvasId,
+            canvasId: capture.source.canvasId || ownerCanvasId,
+            ownerCanvasId,
             conversationView: view,
           },
           mode: selectThreadLastAction(useChatStore.getState(), threadId),
@@ -113,7 +137,7 @@ export function PreviewCommentEditor({
             contextBefore: capture.selection.contextBefore,
             contextAfter: capture.selection.contextAfter,
             comment,
-            source: capture.source,
+            source: normalizeSource(ownerCanvasId),
           },
           destination,
         });
@@ -142,6 +166,7 @@ export function PreviewCommentEditor({
             title={titleFor(item)}
             disabled={!item.available}
             aria-current={
+              !isCrossSpaceSelected &&
               target.destination?.nodeId === item.nodeId &&
               target.destination.threadId === item.threadId
                 ? 'true'
@@ -156,10 +181,84 @@ export function PreviewCommentEditor({
             {titleFor(item)}
           </DropdownMenuItem>
         ))}
-        {!target.candidates.length ? (
+        {!target.candidates.length && !target.hasOtherSpaces ? (
           <p role="status" className="text-fg-muted px-3 py-2 text-xs">
             {t('messages.commentNoDestinations')}
           </p>
+        ) : null}
+        {target.hasOtherSpaces ? (
+          <>
+            {target.candidates.length > 0 ? (
+              <div
+                role="separator"
+                className={cn(MENU_SEPARATOR_CLASS, 'my-1')}
+              />
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="preview-comment-other-spaces-toggle"
+              aria-expanded={target.otherSpacesExpanded}
+              className="text-fg-muted flex w-full items-center justify-start gap-1.5 px-3 py-1.5 text-xs"
+              onClick={() => target.toggleOtherSpaces()}
+            >
+              {target.otherSpacesExpanded ? (
+                <ChevronDown className="size-3.5 shrink-0" />
+              ) : (
+                <ChevronRight className="size-3.5 shrink-0" />
+              )}
+              <span className="min-w-0 flex-1 truncate text-left">
+                {t('topics.otherSpaces', 'Other Spaces')}
+                {target.otherSpaceCandidates.length > 0
+                  ? ` (${target.otherSpaceCandidates.length})`
+                  : ''}
+              </span>
+            </Button>
+            {target.otherSpacesExpanded ? (
+              target.otherSpacesLoading &&
+              target.otherSpaceCandidates.length === 0 ? (
+                <p role="status" className="text-fg-muted px-3 py-2 text-xs">
+                  {t('messages.commentDestinationLoading')}
+                </p>
+              ) : target.otherSpaceCandidates.length === 0 ? (
+                <p role="status" className="text-fg-muted px-3 py-2 text-xs">
+                  {t('messages.commentNoDestinations')}
+                </p>
+              ) : (
+                target.otherSpaceCandidates.map((item) => {
+                  const itemSpace =
+                    item.spaceTitle?.trim() || t('canvasList.untitled');
+                  const itemTitle = `${item.title || t('messages.commentUntitledDestination')} · ${itemSpace}`;
+                  return (
+                    <DropdownMenuItem
+                      key={`${item.canvasId}:${item.nodeId}`}
+                      title={itemTitle}
+                      disabled={!item.available}
+                      aria-current={
+                        isCrossSpaceSelected &&
+                        target.destination?.canvasId === item.canvasId &&
+                        target.destination.nodeId === item.nodeId &&
+                        target.destination.threadId === item.threadId
+                          ? 'true'
+                          : undefined
+                      }
+                      onClick={() => {
+                        target.choose({
+                          canvasId: item.canvasId,
+                          nodeId: item.nodeId,
+                          threadId: item.threadId,
+                        });
+                        setStagingError(false);
+                        setOpen(false);
+                      }}
+                    >
+                      {itemTitle}
+                    </DropdownMenuItem>
+                  );
+                })
+              )
+            ) : null}
+          </>
         ) : null}
       </DropdownMenu>
       {target.error ? (

@@ -57,6 +57,7 @@ import {
   rfsAgentHeadersSchema,
   rfsAgentPromptRequestSchema,
   rfsAgentProfilesHeadersSchema,
+  rfsAgentProfilesQuerySchema,
   rfsExecuteHeadersSchema,
   rfsExecuteEditsRequestSchema,
   rfsExecuteRequestSchema,
@@ -151,9 +152,9 @@ import {
   ExecuteRequestReusedError,
   InteractiveViewValidationError,
 } from '../canvas/canvas-executor.js';
+import { CanvasWritePolicyError } from '../canvas/canvas-write-policy.js';
 import { NodeCoverError } from '../canvas/import-node-src.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
-import { WorldPreviewMutationError } from '../canvas/world-preview-policy.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { getRequestIdentity } from '../identity/request.js';
 import {
@@ -981,7 +982,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
             .code(404)
             .send(rfsError('Canvas not found.', 'canvas_not_found'));
         }
-        if (error instanceof WorldPreviewMutationError) {
+        if (error instanceof CanvasWritePolicyError) {
           return reply.code(409).send(rfsError(error.message));
         }
         if (error instanceof ExecuteRequestReusedError) {
@@ -1438,6 +1439,12 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
     '/:canvasId/agent/profiles',
     async (request, reply) => {
       const { canvasId } = request.params;
+      const parsedQuery = rfsAgentProfilesQuerySchema.safeParse(request.query);
+      if (!parsedQuery.success) {
+        return reply
+          .code(400)
+          .send(rfsError('Invalid Profile query parameters.', 'invalid_query'));
+      }
       // The caller's own Profile is a convenience mark; a caller that does
       // not name its conversation, or names one this Space cannot resolve,
       // still gets the list.
@@ -1467,6 +1474,13 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         const response: RfsAgentProfilesResponse = {
           profiles: await listAvailableAgentProfiles(undefined, {
             selfProfileId,
+            ...(parsedQuery.data.discover
+              ? {
+                  includeBuiltinCapabilities: true,
+                  discover: true,
+                  logger: request.log,
+                }
+              : {}),
           }),
         };
         return reply.send(response);
@@ -1676,6 +1690,8 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         parentThreadId?: string;
         workingDirPath?: string;
         additionalInitialPreamble?: string;
+        model?: string;
+        thoughtLevel?: string;
       };
       if (contentType.includes('application/json')) {
         let json: unknown;
@@ -1798,6 +1814,10 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
                   additionalInitialPreamble: creation.additionalInitialPreamble,
                 }
               : {}),
+            ...(creation.model !== undefined ? { model: creation.model } : {}),
+            ...(creation.thoughtLevel !== undefined
+              ? { thoughtLevel: creation.thoughtLevel }
+              : {}),
           },
         });
       } catch (error) {
@@ -1859,6 +1879,8 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         nodeId: created.nodeId,
         threadId: created.threadId,
         profileId: created.profileId,
+        ...(created.model ? { model: created.model } : {}),
+        ...(created.thoughtLevel ? { thoughtLevel: created.thoughtLevel } : {}),
         parentConnection,
         warnings,
       };

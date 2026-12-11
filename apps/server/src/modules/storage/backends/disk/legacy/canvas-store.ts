@@ -59,7 +59,6 @@ import {
   refreshCanvasDirIndex,
   registerCanvasDir,
   renameCanvasDirOnDisk,
-  isWorldCanvasId,
   resolveCanvasDeletionTarget,
   unregisterCanvasDir,
 } from '../canvas-dirs.js';
@@ -131,7 +130,6 @@ export type RenameSelfResult =
   | { ok: true; dirName: string }
   | { ok: false; reason: 'conflict'; conflictWith: string }
   | { ok: false; reason: 'not-found' }
-  | { ok: false; reason: 'forbidden' }
   | { ok: false; reason: 'fs-error'; message: string };
 
 /**
@@ -306,8 +304,8 @@ export interface NodeScanOptions {
    * hand-broken sidecar on purpose — the body survives, the unparseable
    * frontmatter is dropped — so a scan that rejected what a read repairs
    * would make the two shapes disagree about the same node. Readers that
-   * treat malformed content as an integrity failure (the World reference
-   * resolver, the Space preview) leave it defaulted.
+   * treat malformed content as an integrity failure (such as Space preview)
+   * leave it defaulted.
    */
   strictRecords?: boolean;
 }
@@ -419,7 +417,7 @@ export class CanvasStore {
       this.canvasId,
       dirName,
     );
-    if (!isWorldCanvasId(this.canvasId) && visibleTitle !== file.title) {
+    if (visibleTitle !== file.title) {
       const next: CanvasFile = {
         ...file,
         title: visibleTitle,
@@ -611,9 +609,6 @@ export class CanvasStore {
   renameSelf(newTitle: string | null): RenameSelfResult {
     this.assertActiveWorkspace();
     assertSpaceMutationAllowed(this.#workspacePath, this.canvasId);
-    if (isWorldCanvasId(this.canvasId)) {
-      return { ok: false, reason: 'forbidden' };
-    }
     const desired = toSafeFilename(newTitle, this.canvasId);
     if (!existsSync(canvasRoot(this.canvasId))) {
       return { ok: false, reason: 'not-found' };
@@ -1610,9 +1605,6 @@ export class CanvasStore {
     this.assertActiveWorkspace();
     refreshCanvasDirIndex();
     const target = resolveCanvasDeletionTarget(this.canvasId);
-    if (target?.kind === 'world') {
-      throw new Error('World canvas cannot be deleted');
-    }
     const root = target?.kind === 'owned' ? target.root : null;
     if (expectedRoot && root && root !== expectedRoot) {
       throw new Error(

@@ -282,6 +282,33 @@ describe('Interactive View capabilities, generic params partial-application, and
       );
     }
 
+    const runtimeModelOverrides = parseInteractiveViewActionInput(
+      'agent.create',
+      {
+        profileId: 'prof-html',
+        start: false,
+        model: 'gpt-5.4',
+        thoughtLevel: 'high',
+      },
+      {
+        model: 'claude-opus-4.6',
+      },
+    );
+    expect(runtimeModelOverrides.ok).toBe(true);
+    if (runtimeModelOverrides.ok) {
+      expect(runtimeModelOverrides.data.model).toBe('claude-opus-4.6');
+      expect(runtimeModelOverrides.data.thoughtLevel).toBe('high');
+    }
+
+    const discoverProfiles = parseInteractiveViewActionInput(
+      'agent.list-profiles',
+      { discover: true },
+    );
+    expect(discoverProfiles).toEqual({
+      ok: true,
+      data: { discover: true },
+    });
+
     // Legacy agent.submit accepts raw scalar/array payloads while honoring preset threadId
     const legacySubmit = resolveInteractiveViewActionParams(
       'agent.submit',

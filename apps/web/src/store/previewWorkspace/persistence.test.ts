@@ -14,17 +14,22 @@ import {
   MAX_PERSISTED_CANVASES,
   deleteWorkspace,
   readPersistedCanvasIndex,
+  readStudioWorkspace,
   readWorkspace,
   seedWorkspaceFromLegacyChat,
+  writeStudioWorkspace,
   writeWorkspace,
 } from './persistence';
 import {
   messageListViewKey,
+  nodePreviewViewKey,
+  readChatViewport,
   previewTargetKey,
   readPdfPreviewView,
   reconcilePreviewScrollTargets,
   rememberMessageListScrollPosition,
   rememberPdfPreviewView,
+  rememberChatViewport,
   restoreMessageListScrollPosition,
 } from './scrollMemory';
 
@@ -66,6 +71,59 @@ beforeEach(() => {
 });
 
 describe('workspace round trip', () => {
+  it('persists node-free device files without an owning Space', () => {
+    const target: PreviewTarget = {
+      kind: 'file',
+      agentletId: 'dev-1',
+      path: '/docs/paper.pdf',
+    };
+    const workspace = openTarget(createEmptyWorkspace('g1'), target).workspace;
+
+    writeWorkspace(CANVAS, workspace);
+    expect(readWorkspace(CANVAS)).toEqual(workspace);
+    writeStudioWorkspace('default', workspace);
+    expect(readStudioWorkspace('default')).toEqual(workspace);
+  });
+
+  it('releases scroll state for an unowned file when its Studio tab closes', () => {
+    const target: PreviewTarget = {
+      kind: 'file',
+      agentletId: 'dev-1',
+      path: '/docs/paper.pdf',
+    };
+    const viewKey = previewTargetKey(target);
+    const container = document.createElement('div');
+    rememberMessageListScrollPosition(viewKey, 100);
+    reconcilePreviewScrollTargets('studio:default', [{ target, viewKey }]);
+
+    reconcilePreviewScrollTargets('studio:default', []);
+
+    expect(restoreMessageListScrollPosition(container, viewKey)).toBe(false);
+  });
+
+  it('releases Studio-owned PDF/chat snapshots only after the last layout drops them', () => {
+    const target = node('foreign-pdf', 'foreign-space');
+    const viewKey = nodePreviewViewKey('foreign-space', 'foreign-pdf');
+    rememberPdfPreviewView(viewKey, {
+      source: 'paper.pdf',
+      mode: 'page',
+      scale: 1,
+      scrollLeft: 0,
+      naturalWidth: 600,
+      aspectRatio: 1.4,
+    });
+    rememberChatViewport(viewKey, { scrollTop: 24, atBottom: false });
+    reconcilePreviewScrollTargets('studio:ws', [{ target, viewKey }]);
+    reconcilePreviewScrollTargets('foreign-space', [{ target, viewKey }]);
+
+    reconcilePreviewScrollTargets('studio:ws', []);
+    expect(readPdfPreviewView(viewKey)).toBeDefined();
+    expect(readChatViewport(viewKey)).toBeDefined();
+    reconcilePreviewScrollTargets('foreign-space', []);
+    expect(readPdfPreviewView(viewKey)).toBeUndefined();
+    expect(readChatViewport(viewKey)).toBeUndefined();
+  });
+
   it('restores PDF and owned-notes views as distinct tabs of the same node', () => {
     let workspace = openTarget(
       createEmptyWorkspace('g1'),
@@ -466,6 +524,36 @@ describe('canvas index', () => {
     testStorage.storage.setItem('huabu.previewWorkspace.index', '{oops');
     writeWorkspace('c1', sampleWorkspace());
     expect(readPersistedCanvasIndex()).toEqual(['c1']);
+  });
+
+  it('persists cross-Space Studio tabs per Workspace separately from per-Space Canvas records', () => {
+    let studioWs = createEmptyWorkspace('g1');
+    studioWs = openTarget(studioWs, {
+      kind: 'node',
+      canvasId: 'space-a',
+      nodeId: 'note-1',
+    }).workspace;
+    studioWs = openTarget(studioWs, {
+      kind: 'node',
+      canvasId: 'space-b',
+      nodeId: 'note-2',
+    }).workspace;
+
+    writeStudioWorkspace('ws-1', studioWs);
+    writeWorkspace('space-a', sampleWorkspace());
+
+    const restoredStudio = readStudioWorkspace('ws-1');
+    expect(
+      Object.values(restoredStudio?.tabs ?? {}).map((t) => t.target),
+    ).toEqual([
+      { kind: 'node', canvasId: 'space-a', nodeId: 'note-1' },
+      { kind: 'node', canvasId: 'space-b', nodeId: 'note-2' },
+    ]);
+    expect(
+      Object.values(readWorkspace('space-a')?.tabs ?? {}).every(
+        (t) => t.target.canvasId === CANVAS,
+      ),
+    ).toBe(true);
   });
 });
 

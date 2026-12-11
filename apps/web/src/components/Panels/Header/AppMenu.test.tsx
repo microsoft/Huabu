@@ -72,14 +72,10 @@ vi.mock('../../../store/workspaceStore', () => ({
   useWorkspaceStore: (
     select: (state: {
       capabilities: { canChangeWorkspace: boolean };
-      worldCanvasId: null;
-      worldEnabled: boolean;
     }) => unknown,
   ) =>
     select({
       capabilities: { canChangeWorkspace: true },
-      worldCanvasId: null,
-      worldEnabled: false,
     }),
 }));
 vi.mock('../../Common/DropdownMenu', async (importOriginal) => {

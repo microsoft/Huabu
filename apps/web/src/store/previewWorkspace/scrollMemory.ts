@@ -34,7 +34,7 @@ export interface PreviewScrollPosition {
 const scrollPositionByViewKey = new Map<string, PreviewScrollPosition>();
 const registrationByTarget = new Map<
   string,
-  { canvasId: string; viewKey: string }
+  { canvasId?: string; scope: string; targetKey: string; viewKey: string }
 >();
 const referenceCountByViewKey = new Map<string, number>();
 
@@ -252,13 +252,17 @@ export function restorePreviewScrollPosition(
 export function registerPreviewScrollTarget(
   target: PreviewTarget,
   viewKey: string,
+  scope = target.canvasId ?? '',
 ): void {
   if (!viewKey) return;
-  const key = previewTargetKey(target);
+  const targetKey = previewTargetKey(target);
+  const key = JSON.stringify([scope, targetKey]);
   const previous = registrationByTarget.get(key);
   if (previous?.viewKey === viewKey) return;
   registrationByTarget.set(key, {
     canvasId: target.canvasId,
+    scope,
+    targetKey,
     viewKey,
   });
   addReference(viewKey);
@@ -266,7 +270,7 @@ export function registerPreviewScrollTarget(
 }
 
 export function reconcilePreviewScrollTargets(
-  canvasId: string,
+  scope: string,
   registrations: ReadonlyArray<{
     target: PreviewTarget;
     viewKey: string;
@@ -275,11 +279,14 @@ export function reconcilePreviewScrollTargets(
   const retainedTargetKeys = new Set<string>();
   for (const { target, viewKey } of registrations) {
     retainedTargetKeys.add(previewTargetKey(target));
-    registerPreviewScrollTarget(target, viewKey);
+    registerPreviewScrollTarget(target, viewKey, scope);
   }
 
   for (const [key, registration] of registrationByTarget) {
-    if (registration.canvasId === canvasId && !retainedTargetKeys.has(key)) {
+    if (
+      registration.scope === scope &&
+      !retainedTargetKeys.has(registration.targetKey)
+    ) {
       registrationByTarget.delete(key);
       removeReference(registration.viewKey);
     }
@@ -297,10 +304,12 @@ export function forgetPreviewScrollPosition(viewKey: string | undefined): void {
 }
 
 export function forgetPreviewScrollTarget(target: PreviewTarget): void {
-  const key = previewTargetKey(target);
-  const registration = registrationByTarget.get(key);
-  registrationByTarget.delete(key);
-  if (registration) removeReference(registration.viewKey);
+  const targetKey = previewTargetKey(target);
+  for (const [key, registration] of registrationByTarget) {
+    if (registration.targetKey !== targetKey) continue;
+    registrationByTarget.delete(key);
+    removeReference(registration.viewKey);
+  }
 }
 
 export function replacePreviewScrollTarget(
@@ -311,18 +320,20 @@ export function replacePreviewScrollTarget(
   const nextKey = previewTargetKey(nextTarget);
   if (previousKey === nextKey) return;
 
-  const previous = registrationByTarget.get(previousKey);
-  if (!previous) return;
-  registrationByTarget.delete(previousKey);
-
-  if (registrationByTarget.has(nextKey)) {
-    removeReference(previous.viewKey);
-    return;
+  for (const [key, previous] of [...registrationByTarget]) {
+    if (previous.targetKey !== previousKey) continue;
+    registrationByTarget.delete(key);
+    const nextRegistrationKey = JSON.stringify([previous.scope, nextKey]);
+    if (registrationByTarget.has(nextRegistrationKey)) {
+      removeReference(previous.viewKey);
+      continue;
+    }
+    registrationByTarget.set(nextRegistrationKey, {
+      ...previous,
+      canvasId: nextTarget.canvasId,
+      targetKey: nextKey,
+    });
   }
-  registrationByTarget.set(nextKey, {
-    canvasId: nextTarget.canvasId,
-    viewKey: previous.viewKey,
-  });
 }
 
 export function forgetPreviewScrollCanvas(canvasId: string): void {

@@ -493,7 +493,6 @@ test('Bubble users open a Server folder as a Workspace where Workspaces are fold
         workspaceId: workspace.workspaceId,
         path: workspace.path,
         name: workspace.name,
-        worldCanvasId: 'world',
         capabilities: {
           canChangeWorkspace: true,
           nativePicker: false,

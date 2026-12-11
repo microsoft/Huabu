@@ -11,6 +11,8 @@ import {
   rememberPreviewedAgent,
   useCommentDestinationMemory,
 } from '@/store/commentDestinationMemory';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { useCommentDestination } from './useCommentDestination';
@@ -390,4 +392,99 @@ it('does not let Retry or an old rejected request replace a manual choice', asyn
   expect(current.destination?.nodeId).toBe('b');
   expect(current.error).toBeNull();
   expect(getRecentCanvasConversation).toHaveBeenCalledTimes(1);
+});
+
+it('surfaces cross-Space conversations under otherSpaces while excluding hidden Spaces and resolves cross-Space selections', async () => {
+  owners('local-a');
+  useWorkspaceStore.setState({
+    workspaceId: 'workspace',
+    spaceTitles: {
+      space: 'Primary Space',
+      'space-b': 'Design Space',
+      'space-hidden': 'Archived Space',
+    },
+  });
+  useHiddenSpacesStore.setState({
+    workspaceScope: 'workspace',
+    hiddenCanvasIds: ['space-hidden'],
+    showHiddenSpaces: false,
+  });
+  useSpaceDocumentStore.setState({
+    documents: {
+      'space-b': {
+        canvasId: 'space-b',
+        title: 'Design Space',
+        nodes: [
+          {
+            id: 'remote-q',
+            type: 'question',
+            position: { x: 0, y: 0 },
+            data: {
+              threadId: 'thread-remote',
+              label: 'Remote Reviewer',
+              status: 'idle',
+            },
+          },
+        ],
+        edges: [],
+        version: 1,
+        basis: null,
+        contentPosition: null,
+        access: null,
+        isLoading: false,
+        notFound: false,
+      },
+      'space-hidden': {
+        canvasId: 'space-hidden',
+        title: 'Archived Space',
+        nodes: [
+          {
+            id: 'hidden-q',
+            type: 'question',
+            position: { x: 0, y: 0 },
+            data: {
+              threadId: 'thread-hidden',
+              label: 'Hidden Agent',
+              status: 'idle',
+            },
+          },
+        ],
+        edges: [],
+        version: 1,
+        basis: null,
+        contentPosition: null,
+        access: null,
+        isLoading: false,
+        notFound: false,
+      },
+    },
+  });
+
+  await act(async () => root.render(<Harness />));
+  expect(current.hasOtherSpaces).toBe(true);
+  expect(current.otherSpacesExpanded).toBe(false);
+
+  act(() => current.toggleOtherSpaces());
+  expect(current.otherSpacesExpanded).toBe(true);
+  expect(current.otherSpaceCandidates).toHaveLength(1);
+  expect(current.otherSpaceCandidates[0].canvasId).toBe('space-b');
+  expect(current.otherSpaceCandidates[0].spaceTitle).toBe('Design Space');
+  expect(current.otherSpaceCandidates[0].threadId).toBe('thread-remote');
+
+  act(() =>
+    current.choose({
+      canvasId: 'space-b',
+      nodeId: 'remote-q',
+      threadId: 'thread-remote',
+    }),
+  );
+  expect(current.available).toBe(true);
+  expect(current.resolve()?.conversationOwner).toEqual({
+    canvasId: 'space-b',
+    nodeId: 'remote-q',
+    threadId: 'thread-remote',
+  });
+
+  useSpaceDocumentStore.getState().resetAll();
+  useHiddenSpacesStore.setState({ hiddenCanvasIds: [] });
 });

@@ -27,7 +27,7 @@ export type PreviewTarget =
   /** A file on a connected device, inspected without placing it in the Space. */
   | {
       kind: 'file';
-      canvasId: string;
+      canvasId?: string;
       agentletId: string;
       path: string;
       deviceName?: string;
@@ -38,7 +38,8 @@ export function normalizePreviewTarget(
   target: PreviewTarget,
 ): PreviewTarget | null {
   if (target.kind === 'file') {
-    const { kind: _kind, canvasId: _canvasId, ...reference } = target;
+    const { kind: _kind, canvasId, ...reference } = target;
+    if (canvasId !== undefined && (!canvasId || !canvasId.trim())) return null;
     return isFileReference(reference) ? target : null;
   }
   if (target.kind !== 'url') return target;
@@ -716,4 +717,23 @@ export function validateWorkspace(
   });
 
   return repairTransientTabs(next);
+}
+
+/**
+ * Return a retained primary `canvasId` only when it belongs to the active
+ * Workspace, preventing unbound Studio actions from targeting a primary Space
+ * loaded in an earlier Workspace.
+ */
+export function resolveWorkspaceScopedCanvasId(
+  canvas: { canvasId: string; canvasWorkspaceId?: string | null },
+  workspaceId: string | null,
+): string {
+  if (!canvas.canvasId) return '';
+  if (
+    canvas.canvasWorkspaceId != null &&
+    canvas.canvasWorkspaceId !== workspaceId
+  ) {
+    return '';
+  }
+  return canvas.canvasId;
 }

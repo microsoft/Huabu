@@ -323,7 +323,7 @@ class DiskBlobScope implements BlobScope {
     let root: string;
     if (this.deletionTarget) {
       const target = this.deletionTarget(this.#canvasId);
-      if (!target || target.kind === 'world') return;
+      if (!target) return;
       if (target.kind === 'orphan' && this.#area !== 'artifacts') return;
       root = target.root;
     } else {

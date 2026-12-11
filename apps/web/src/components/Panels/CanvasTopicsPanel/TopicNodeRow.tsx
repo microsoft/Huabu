@@ -3,19 +3,30 @@
 
 import React from 'react';
 
+import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
+
 import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { useMissingFileLabel } from '../CanvasLayerPanel/useMissingFileLabel';
-import { useNodeRowMenu } from '../CanvasLayerPanel/useNodeRowMenu';
 import { useNodeRowRename } from '../CanvasLayerPanel/useNodeRowRename';
+import {
+  BatchNodeActionMenuItems,
+  NodeActionMenuItems,
+} from '../NodeActionMenuItems';
 
 import type { Node } from '@xyflow/react';
 
 interface TopicNodeRowProps {
   node: Node;
+  canvasId: string;
+  canWrite: boolean;
   depth: number;
   label: string;
   isSelected: boolean;
+  isBatchSelected: boolean;
+  getBatchNodeIds: () => string[];
+  onClearBatchSelection: () => void;
+  onMenuOpenChange: (nodeId: string, open: boolean) => void;
   /** A click activates transiently, a double-click keeps the Preview open. */
   onActivate: (node: Node, permanent: boolean) => void;
   /** Cmd/Ctrl- or Shift-click selects (toggle or range) instead of opening. */
@@ -29,15 +40,22 @@ interface TopicNodeRowProps {
 
 /**
  * A node row of the Topics panel. It behaves like the same node's row in
- * Layers: a click opens a transient Preview, a double-click keeps it, and F2
- * on the focused row renames it.
+ * Layers: a click opens a transient Preview, a double-click keeps it, F2 on
+ * the focused row renames it, and right-click / "..." opens the shared node or
+ * batch action menu.
  */
 export const TopicNodeRow = React.memo(
   ({
     node,
+    canvasId,
+    canWrite,
     depth,
     label,
     isSelected,
+    isBatchSelected,
+    getBatchNodeIds,
+    onClearBatchSelection,
+    onMenuOpenChange,
     onActivate,
     onModifierSelect,
     rowId,
@@ -46,11 +64,8 @@ export const TopicNodeRow = React.memo(
     onRowKeyDown,
   }: TopicNodeRowProps) => {
     const rowRename = useNodeRowRename(node);
+    const canInlineRename = canWrite && rowRename.editable;
     const missingFileLabel = useMissingFileLabel(node.data);
-    const menu = useNodeRowMenu(node, {
-      label,
-      canRename: rowRename.editable,
-    });
     return (
       <TreeRowItem
         depth={depth}
@@ -61,19 +76,53 @@ export const TopicNodeRow = React.memo(
         // One row is the tab stop; the others take focus by click or arrow key.
         tabIndex={tabIndex}
         onFocus={() => onRowFocus(rowId)}
-        onKeyDown={(event) => {
-          if (!menu.handleKeyDown(event)) onRowKeyDown(rowId, event);
-        }}
-        {...menu.rowProps}
-        trailing={menu.trailing}
-        renameRequest={menu.renameRequest}
+        onKeyDown={(event) => onRowKeyDown(rowId, event)}
         icon={<LayerNodeIcon node={node} />}
         label={label}
         isSelected={isSelected}
         missingFileLabel={missingFileLabel}
-        editable={rowRename.editable}
+        draggable={Boolean(canvasId)}
+        onDragStart={(event) => {
+          if (!canvasId) return;
+          const dragIds = isBatchSelected ? getBatchNodeIds() : [node.id];
+          writeChatNodesDragData(event.dataTransfer, {
+            canvasId,
+            nodeIds: dragIds,
+          });
+        }}
+        editable={canInlineRename}
         onRename={rowRename.rename}
+        onMenuOpenChange={(open) => onMenuOpenChange(node.id, open)}
+        renderMenuItems={
+          isBatchSelected
+            ? canWrite && canvasId
+              ? ({ closeMenu, anchorElement }) => (
+                  <BatchNodeActionMenuItems
+                    nodeIds={getBatchNodeIds()}
+                    canvasId={canvasId}
+                    canWrite={canWrite}
+                    anchorElement={anchorElement}
+                    onSelectAction={closeMenu}
+                    onAfterDelete={onClearBatchSelection}
+                  />
+                )
+              : undefined
+            : canvasId
+              ? ({ closeMenu, anchorElement, startRename }) => (
+                  <NodeActionMenuItems
+                    node={node}
+                    canvasId={canvasId}
+                    canWrite={canWrite}
+                    surface="sidebar"
+                    anchorElement={anchorElement}
+                    onRequestRename={canInlineRename ? startRename : undefined}
+                    onSelectAction={closeMenu}
+                  />
+                )
+              : undefined
+        }
         onClick={(event) => {
+          event.stopPropagation();
           if (event.shiftKey || event.metaKey || event.ctrlKey) {
             onModifierSelect(node, event);
           } else {

@@ -10,6 +10,26 @@ import {
 } from './agent.js';
 
 describe('agentRequestSchema input kinds', () => {
+  it.each([undefined, null, 'off', 'high'] as const)(
+    'preserves reasoning-effort inheritance or reset: %s',
+    (reasoningEffort) => {
+      const body = {
+        content: 'Hello',
+        ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      };
+      expect(agentRequestSchema.parse(body)).toEqual(body);
+    },
+  );
+
+  it('rejects invalid reasoning efforts even when explicit resets are accepted', () => {
+    expect(
+      agentRequestSchema.safeParse({
+        content: 'Hello',
+        reasoningEffort: 'unsupported',
+      }).success,
+    ).toBe(false);
+  });
+
   it('accepts node-only lasso requests and retains complete Text and lazy containers', () => {
     const request = {
       inputKind: 'selection-intent',

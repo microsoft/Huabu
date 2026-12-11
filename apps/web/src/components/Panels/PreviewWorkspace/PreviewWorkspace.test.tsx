@@ -48,6 +48,7 @@ import {
   previewTargetKey,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { PreviewTabDragOverlay } from './PreviewTab';
@@ -2323,5 +2324,190 @@ describe('right panel host', () => {
       isOpen: true,
     });
     usePreviewSearchStore.getState().close();
+  });
+
+  it('renders a node-free file target without an owning Space', () => {
+    const target = {
+      kind: 'file' as const,
+      agentletId: 'dev-1',
+      path: '/docs/standalone.txt',
+    };
+    const tabId = store().openPreviewTarget(target, { transient: true });
+
+    render([]);
+
+    expect(store().workspace.tabs[tabId].target).toEqual(target);
+    expect(
+      container?.querySelector(
+        '[data-search-scope="node"][data-search-node-id]',
+      ),
+    ).not.toBeNull();
+    expect(
+      [...(container?.querySelectorAll('button') ?? [])].some(
+        (button) => button.textContent === 'files.addToSpace',
+      ),
+    ).toBe(false);
+  });
+
+  it('exposes node Space actions on PreviewTab context menu and offers New child Space + unselected New Note in Studio', () => {
+    openNode('a');
+    useCanvasStore.setState({
+      nodes: [canvasNode('a', 'Alpha')],
+      canvasId: CANVAS_ID,
+    });
+    const addNode = vi
+      .spyOn(useCanvasStore.getState(), 'addNode')
+      .mockImplementation((input) => {
+        const id = input.id;
+        assert(id);
+        useCanvasStore.setState((state) => ({
+          nodes: [
+            ...state.nodes,
+            {
+              id,
+              type: input.nodeType,
+              position: { x: 0, y: 0 },
+              data: input.data ?? {},
+              selected: Boolean(input.selectOnCreate),
+            },
+          ],
+        }));
+      });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      act(() => root?.render(<PreviewWorkspace isFullscreen isStudio />));
+
+      // Right-click PreviewTab -> node actions appear and Move targets 'a' explicitly.
+      const tabEl = tabs()[0];
+      act(() => {
+        tabEl.dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+        );
+      });
+      const menuLabels = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).map((el) => el.textContent ?? '');
+      expect(menuLabels.some((label) => label.includes('Copy link'))).toBe(
+        true,
+      );
+      expect(
+        menuLabels.some((label) => label.includes('Collect into child Space')),
+      ).toBe(true);
+      const moveItem = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ).find((el) => el.textContent?.includes('Move to another Space'));
+      expect(moveItem).toBeDefined();
+      act(() => moveItem?.click());
+      expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(true);
+      expect(useCanvasStore.getState().moveSelectionTargetIds).toEqual(['a']);
+      useCanvasStore.getState().setMoveSelectionDialogOpen(false);
+
+      // Open Studio creation dropdown -> offers New child Space and creates New Note unselected.
+      const optionsTrigger = container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Conversation creation options"]',
+      );
+      expect(optionsTrigger).not.toBeNull();
+      act(() => optionsTrigger?.click());
+
+      const creationItems = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      );
+      expect(
+        creationItems.some((el) => el.textContent?.includes('New child Space')),
+      ).toBe(true);
+      const newNoteItem = creationItems.find((el) =>
+        el.textContent?.toLowerCase().includes('new note'),
+      );
+      expect(newNoteItem).toBeDefined();
+      act(() => newNoteItem?.click());
+
+      expect(addNode).toHaveBeenCalledOnce();
+      expect(addNode.mock.calls[0][0].selectOnCreate).toBe(false);
+    } finally {
+      addNode.mockRestore();
+    }
+  });
+
+  it('renders cross-Space tabs simultaneously in Studio with owner Space badges', () => {
+    const SPACE_B = 'canvas-2';
+    useCanvasStore.setState({
+      canvasId: CANVAS_ID,
+      canvasTitle: 'Space Alpha',
+      nodes: [canvasNode('alpha-note', 'Alpha Note')],
+    });
+    useSpaceDocumentStore.setState({
+      documents: {
+        [SPACE_B]: {
+          canvasId: SPACE_B,
+          title: 'Space Beta',
+          nodes: [canvasNode('beta-note', 'Beta Note')],
+          edges: [],
+          version: 1,
+          basis: null,
+          contentPosition: null,
+          access: null,
+          isLoading: false,
+          notFound: false,
+        },
+      },
+    });
+    store().openPreviewTarget({
+      kind: 'node',
+      canvasId: CANVAS_ID,
+      nodeId: 'alpha-note',
+    });
+    store().openPreviewTarget({
+      kind: 'node',
+      canvasId: SPACE_B,
+      nodeId: 'beta-note',
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      act(() => root?.render(<PreviewWorkspace isFullscreen isStudio />));
+
+      const spaceBadges = Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-testid="preview-tab-space"]',
+        ),
+      ).map((el) => el.textContent);
+      expect(spaceBadges).toEqual(['Space Alpha', 'Space Beta']);
+      expect(activeTabName()).toBe('Beta Note (note)');
+      expect(mountedNodeId()).toBe('beta-note');
+
+      const childEvents: Array<{ canvasId: string; autoPlace?: boolean }> = [];
+      const onChildRequest = (event: Event) => {
+        childEvents.push(
+          (event as CustomEvent<{ canvasId: string; autoPlace?: boolean }>)
+            .detail,
+        );
+      };
+      window.addEventListener('huabu:create-child-space', onChildRequest);
+      try {
+        const optionsTrigger = container.querySelector<HTMLButtonElement>(
+          'button[aria-label="Conversation creation options"]',
+        );
+        expect(optionsTrigger).not.toBeNull();
+        act(() => optionsTrigger?.click());
+        const newChildItem = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+        ).find((el) => el.textContent?.includes('New child Space'));
+        expect(newChildItem).toBeDefined();
+        act(() => newChildItem?.click());
+        expect(childEvents).toEqual([
+          expect.objectContaining({ canvasId: SPACE_B, autoPlace: true }),
+        ]);
+      } finally {
+        window.removeEventListener('huabu:create-child-space', onChildRequest);
+      }
+    } finally {
+      useSpaceDocumentStore.getState().resetAll();
+    }
   });
 });

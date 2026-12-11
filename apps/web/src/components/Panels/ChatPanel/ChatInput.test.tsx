@@ -6,6 +6,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatSessionProvider } from '@/hooks/useChatSession';
+import {
+  dropNodesOnChatAtPoint,
+  HUABU_CHAT_NODES_MIME,
+} from '@/utils/io/chatNodeDrop';
 
 import { ChatInput, type ChatInputProps } from './ChatInput';
 
@@ -25,8 +29,10 @@ const chatState = {
 };
 
 const panelState: {
+  isStudio: boolean;
   focusChatInputRequest: { threadId: string; nonce: number } | null;
 } = {
+  isStudio: false,
   focusChatInputRequest: null,
 };
 
@@ -52,26 +58,58 @@ vi.mock('@/store/panelStore', () => ({
     selector(panelState),
 }));
 
+const canvasMockState = {
+  canvasId: null as string | null,
+  nodes: [] as Array<{
+    id: string;
+    type: string;
+    data: Record<string, unknown>;
+  }>,
+};
+
 vi.mock('@/store/canvasStore', () => ({
-  default: (selector: (state: { canvasId: null; nodes: never[] }) => unknown) =>
-    selector({ canvasId: null, nodes: [] }),
+  default: Object.assign(
+    (selector: (state: typeof canvasMockState) => unknown) =>
+      selector(canvasMockState),
+    { getState: () => canvasMockState },
+  ),
 }));
 
-vi.mock('@/store/previewWorkspace/store', () => ({
-  usePreviewWorkspaceStore: {
-    getState: () => ({ openPreviewTarget: vi.fn() }),
-  },
-}));
+vi.mock('@/store/previewWorkspace/store', () => {
+  const previewWorkspaceMockState = {
+    isStudio: false,
+    openPreviewTarget: vi.fn(),
+  };
+  return {
+    usePreviewWorkspaceStore: Object.assign(
+      (selector: (state: typeof previewWorkspaceMockState) => unknown) =>
+        selector(previewWorkspaceMockState),
+      { getState: () => previewWorkspaceMockState },
+    ),
+  };
+});
 
 vi.mock('@/store/previewWorkspace/actions', () => ({
   openConversationThread: vi.fn(),
 }));
 
-vi.mock('@/store/workspaceStore', () => ({
-  useWorkspaceStore: { getState: () => ({ workspaceId: null }) },
-}));
+vi.mock('@/store/workspaceStore', () => {
+  const workspaceMockState = {
+    workspaceId: null as string | null,
+    spaceTitles: {} as Record<string, string>,
+    spaceSummaries: {} as Record<string, { updatedAt: number }>,
+  };
+  return {
+    useWorkspaceStore: Object.assign(
+      (selector: (state: typeof workspaceMockState) => unknown) =>
+        selector(workspaceMockState),
+      { getState: () => workspaceMockState },
+    ),
+  };
+});
 
 vi.mock('react-i18next', () => ({
+  initReactI18next: { type: '3rdParty', init: () => {} },
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }));
 
@@ -830,5 +868,106 @@ describe('ChatInput', () => {
     const textarea = container?.querySelector('textarea');
     expect(textarea?.classList.contains('text-sm')).toBe(true);
     expect(textarea?.classList.contains('max-md:text-base')).toBe(true);
+  });
+
+  it('attaches dropped Space nodes to the composer via HTML5 drag-drop and pointer-drop, skipping the anchor node', () => {
+    canvasMockState.canvasId = 'canvas-test';
+    canvasMockState.nodes = [
+      { id: 'node-anchor', type: 'question', data: { label: 'Anchor Agent' } },
+      { id: 'node-spec', type: 'note', data: { label: 'Architecture Spec' } },
+      { id: 'node-data', type: 'data', data: { label: 'Config Data' } },
+    ];
+    chatState.pendingAttachments = [];
+    chatState.addPendingAttachment.mockReset();
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider
+          value={{
+            threadId: 'thread-test',
+            canvasId: 'canvas-test',
+            ownerCanvasId: 'canvas-test',
+            conversationView: {
+              presentationAnchor: {
+                canvasId: 'canvas-test',
+                nodeId: 'node-anchor',
+              },
+              conversationOwner: {
+                canvasId: 'canvas-test',
+                nodeId: 'node-anchor',
+                threadId: 'thread-test',
+              },
+            },
+          }}
+        >
+          <ChatInput
+            value=""
+            onChange={vi.fn()}
+            onSubmit={vi.fn()}
+            onStop={vi.fn()}
+            mode="ask"
+          />
+        </ChatSessionProvider>,
+      ),
+    );
+
+    const surface = container.querySelector<HTMLElement>(
+      '[data-chat-input-surface]',
+    );
+    expect(surface).not.toBeNull();
+
+    const payload = JSON.stringify({
+      canvasId: 'canvas-test',
+      nodeIds: ['node-anchor', 'node-spec'],
+    });
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        types: [HUABU_CHAT_NODES_MIME],
+        getData: (type: string) =>
+          type === HUABU_CHAT_NODES_MIME ? payload : '',
+      },
+    });
+    act(() => {
+      surface?.dispatchEvent(dropEvent);
+    });
+
+    expect(chatState.addPendingAttachment).toHaveBeenCalledExactlyOnceWith(
+      'thread-test',
+      {
+        type: 'text',
+        source: 'selection',
+        originNodeId: 'node-spec',
+        label: 'Architecture Spec',
+      },
+    );
+
+    const originalElementFromPoint = document.elementFromPoint;
+    document.elementFromPoint = vi.fn(() => surface);
+    try {
+      act(() => {
+        expect(
+          dropNodesOnChatAtPoint({ clientX: 20, clientY: 20 }, 'canvas-test', [
+            'node-data',
+          ]),
+        ).toBe(true);
+      });
+      expect(chatState.addPendingAttachment).toHaveBeenLastCalledWith(
+        'thread-test',
+        {
+          type: 'text',
+          source: 'selection',
+          originNodeId: 'node-data',
+          label: 'Config Data',
+        },
+      );
+    } finally {
+      document.elementFromPoint = originalElementFromPoint;
+      canvasMockState.canvasId = null;
+      canvasMockState.nodes = [];
+    }
   });
 });

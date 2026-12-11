@@ -3,11 +3,7 @@
 
 import { afterEach, expect, it } from 'vitest';
 
-import {
-  activateWorkspace,
-  createNamedWorkspace,
-  getWorldCanvasId,
-} from './storage.js';
+import { activateWorkspace, createNamedWorkspace } from './storage.js';
 import { mountTestWorkspace, type MountedTestStorage } from './testing.js';
 import {
   acquireWorkspaceOperationLease,
@@ -22,13 +18,12 @@ afterEach(async () => {
   mounted = null;
 });
 
-it('keeps SQLite scope and World identity unchanged when a lease refuses activation', async () => {
+it('keeps SQLite scope unchanged when a lease refuses activation', async () => {
   mounted = await mountTestWorkspace({
     structured: { kind: 'sqlite' },
     blobs: { kind: 'disk' },
   });
   const original = getWorkspaceHandle();
-  const originalWorld = getWorldCanvasId();
   const spaces = mounted.storage.structured.spaces();
   expect(
     (await spaces.create({ canvasId: 'original-space', title: 'Original' })).ok,
@@ -43,7 +38,6 @@ it('keeps SQLite scope and World identity unchanged when a lease refuses activat
       WorkspaceOperationInProgressError,
     );
     expect(getWorkspaceHandle()).toEqual(original);
-    expect(getWorldCanvasId()).toBe(originalWorld);
     // Both retained handles and newly resolved handles must still serve the
     // original Workspace; checking only process identity misses a split scope.
     expect((await spaces.list()).map((space) => space.canvasId)).toEqual([
@@ -76,10 +70,8 @@ it('keeps SQLite scope and World identity unchanged when a lease refuses activat
   await activateWorkspace(target);
   expect(getWorkspaceHandle()).toEqual(target);
   expect(await mounted.storage.structured.spaces().list()).toEqual([]);
-  expect(getWorldCanvasId()).not.toBe(originalWorld);
   if (!original) throw new Error('Expected original Workspace');
   await activateWorkspace(original);
-  expect(getWorldCanvasId()).toBe(originalWorld);
   expect(
     (await mounted.storage.structured.spaces().list())
       .map((space) => space.canvasId)

@@ -32,6 +32,9 @@ const WORKSPACE_VERSION = 1;
 const workspaceStorageKey = (canvasId: string) =>
   `huabu.previewWorkspace.${canvasId}`;
 
+const studioStorageKey = (workspaceId: string) =>
+  `huabu.studioWorkspace.${workspaceId || 'default'}`;
+
 const INDEX_KEY = 'huabu.previewWorkspace.index';
 
 /**
@@ -74,7 +77,10 @@ function removeRaw(key: string): void {
   }
 }
 
-function parseTarget(value: unknown, canvasId: string): PreviewTarget | null {
+function parseTarget(
+  value: unknown,
+  canvasId: string | null,
+): PreviewTarget | null {
   if (!value || typeof value !== 'object') return null;
   const candidate = value as Record<string, unknown>;
   if (
@@ -93,7 +99,36 @@ function parseTarget(value: unknown, canvasId: string): PreviewTarget | null {
       threadId: candidate.threadId,
     };
   }
-  if (candidate.canvasId !== canvasId) return null;
+  if (
+    candidate.kind === 'file' &&
+    typeof candidate.agentletId === 'string' &&
+    typeof candidate.path === 'string'
+  ) {
+    const targetCanvasId =
+      typeof candidate.canvasId === 'string' && candidate.canvasId.length > 0
+        ? candidate.canvasId
+        : undefined;
+    if (candidate.canvasId !== undefined && targetCanvasId === undefined)
+      return null;
+    if (targetCanvasId && canvasId !== null && targetCanvasId !== canvasId) {
+      return null;
+    }
+    return normalizePreviewTarget({
+      kind: 'file',
+      ...(targetCanvasId ? { canvasId: targetCanvasId } : {}),
+      agentletId: candidate.agentletId,
+      path: candidate.path,
+      ...(typeof candidate.deviceName === 'string'
+        ? { deviceName: candidate.deviceName }
+        : {}),
+    });
+  }
+  const targetCanvasId =
+    typeof candidate.canvasId === 'string' && candidate.canvasId.length > 0
+      ? candidate.canvasId
+      : null;
+  if (!targetCanvasId) return null;
+  if (canvasId !== null && targetCanvasId !== canvasId) return null;
 
   if (
     candidate.kind === 'node' &&
@@ -103,7 +138,7 @@ function parseTarget(value: unknown, canvasId: string): PreviewTarget | null {
     if (candidate.view !== undefined && candidate.view !== 'notes') return null;
     return {
       kind: 'node',
-      canvasId,
+      canvasId: targetCanvasId,
       nodeId: candidate.nodeId,
     };
   }
@@ -112,27 +147,16 @@ function parseTarget(value: unknown, canvasId: string): PreviewTarget | null {
     typeof candidate.threadId === 'string' &&
     candidate.threadId.length > 0
   ) {
-    return { kind: 'chat', canvasId, threadId: candidate.threadId };
-  }
-  if (
-    candidate.kind === 'file' &&
-    typeof candidate.agentletId === 'string' &&
-    typeof candidate.path === 'string'
-  ) {
-    return normalizePreviewTarget({
-      kind: 'file',
-      canvasId,
-      agentletId: candidate.agentletId,
-      path: candidate.path,
-      ...(typeof candidate.deviceName === 'string'
-        ? { deviceName: candidate.deviceName }
-        : {}),
-    });
+    return {
+      kind: 'chat',
+      canvasId: targetCanvasId,
+      threadId: candidate.threadId,
+    };
   }
   if (candidate.kind === 'url' && typeof candidate.url === 'string') {
     return normalizePreviewTarget({
       kind: 'url',
-      canvasId,
+      canvasId: targetCanvasId,
       url: candidate.url,
     });
   }
@@ -141,7 +165,7 @@ function parseTarget(value: unknown, canvasId: string): PreviewTarget | null {
 
 function parseTabs(
   value: unknown,
-  canvasId: string,
+  canvasId: string | null,
 ): Record<string, PreviewTab> {
   if (!value || typeof value !== 'object') return {};
   const tabs: Record<string, PreviewTab> = {};
@@ -216,7 +240,7 @@ function parseGroups(
 
 function parseWorkspace(
   raw: string | null,
-  canvasId: string,
+  canvasId: string | null,
 ): CanvasPreviewWorkspace | null {
   if (!raw) return null;
 
@@ -303,6 +327,23 @@ function touchIndex(canvasId: string): void {
 export function readWorkspace(canvasId: string): CanvasPreviewWorkspace | null {
   if (!canvasId) return null;
   return parseWorkspace(readRaw(workspaceStorageKey(canvasId)), canvasId);
+}
+
+export function readStudioWorkspace(
+  workspaceId: string,
+): CanvasPreviewWorkspace | null {
+  return parseWorkspace(readRaw(studioStorageKey(workspaceId)), null);
+}
+
+export function writeStudioWorkspace(
+  workspaceId: string,
+  workspace: CanvasPreviewWorkspace,
+): void {
+  const payload: PersistedWorkspace = {
+    version: WORKSPACE_VERSION,
+    workspace,
+  };
+  writeRaw(studioStorageKey(workspaceId), JSON.stringify(payload));
 }
 
 /**

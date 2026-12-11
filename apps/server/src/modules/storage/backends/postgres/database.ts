@@ -13,7 +13,6 @@ import {
 
 import type { StorageHealth } from '../../ports/common.js';
 
-export const SQL_WORLD_COLLISION_KEY = '.world';
 // One transactional write order across this database. This conservative first
 // adapter prioritizes the existing CAS/name-allocation contract over throughput.
 const WRITE_LOCK = 184202606;

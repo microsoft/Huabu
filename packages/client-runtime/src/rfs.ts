@@ -932,8 +932,72 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         stdout.write(`${JSON.stringify({ basis: parsed.basis, snapshots })}\n`);
         code = 0;
       },
-      profiles: () => send({ path: '/agent/profiles', correlate: true }),
-      create: (options) => post('/agent', options, false, true),
+      profiles: (options) =>
+        send({
+          path: options?.discover
+            ? '/agent/profiles?discover=true'
+            : '/agent/profiles',
+          correlate: true,
+        }),
+      create: async (options) => {
+        const hasFlagOverrides =
+          options.model !== undefined || options.thoughtLevel !== undefined;
+        if (!hasFlagOverrides) {
+          await post('/agent', options, false, true);
+          return;
+        }
+        const names = ['json', 'jsonFile', 'text', 'textFile'] as const;
+        const selected = names.filter((name) => options[name] !== undefined);
+        let payload: Record<string, unknown>;
+        if (selected.length === 0 && options.noStart === true) {
+          payload = {};
+        } else {
+          const source = await input(
+            options,
+            stdin,
+            options.noStart === true,
+            signal,
+          );
+          if (source.contentType === 'application/json') {
+            let parsedJson: unknown;
+            try {
+              parsedJson = JSON.parse(source.bytes.toString('utf8'));
+            } catch {
+              throw new Error(
+                'JSON input must be a valid JSON object when combined with --model or --thought-level',
+              );
+            }
+            if (
+              !parsedJson ||
+              typeof parsedJson !== 'object' ||
+              Array.isArray(parsedJson)
+            ) {
+              throw new Error(
+                'JSON input must be a valid JSON object when combined with --model or --thought-level',
+              );
+            }
+            payload = { ...(parsedJson as Record<string, unknown>) };
+          } else {
+            payload = { prompt: source.bytes.toString('utf8') };
+          }
+        }
+        if (options.model !== undefined) payload.model = options.model;
+        if (options.thoughtLevel !== undefined) {
+          payload.thoughtLevel = options.thoughtLevel;
+        }
+        await send({
+          path: '/agent',
+          method: 'POST',
+          body: new Uint8Array(Buffer.from(JSON.stringify(payload), 'utf8')),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(options.noStart ? { 'X-Huabu-Agent-Start': 'false' } : {}),
+            'X-Huabu-Awaits-Answer': 'true',
+          },
+          mutation: true,
+          correlate: true,
+        });
+      },
       prompt: (thread, options) =>
         post(
           `/agent/${segment(thread)}/prompt`,

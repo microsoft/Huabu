@@ -7,6 +7,7 @@ import { ApiError } from '@/api/_client';
 import { getAgentConversationOwner } from '@/api/agent';
 import useCanvasStore from '@/store/canvasStore';
 import { useCommentDestinationMemory } from '@/store/commentDestinationMemory';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import {
   openConversationThread,
@@ -376,11 +377,47 @@ it('does not open a source into a Space selected while its owner lookup was pend
   ).toHaveLength(0);
 });
 
+it('aborts openConversationThread in Studio mode when the active Workspace changes during owner lookup', async () => {
+  useWorkspaceStore.setState({ workspaceId: 'ws-a' });
+  usePreviewWorkspaceStore.setState({
+    mode: 'studio',
+    canvasId: undefined,
+    studioWorkspaceId: 'ws-a',
+  });
+  vi.mocked(getAgentConversationOwner).mockImplementation(async () => {
+    useWorkspaceStore.setState({ workspaceId: 'ws-b' });
+    return {
+      canvasId: 'space-a',
+      nodeId: 'agent-a',
+      threadId: 'thread',
+      spaceTitle: 'Space A',
+      source: {
+        hasAuthoredContent: false,
+        agentBinding: { kind: 'internal' },
+        agentMode: 'ask',
+        label: 'Agent A',
+        messages: [],
+        status: 'idle',
+        awaitingApproval: false,
+        viewed: true,
+        lastActivityAt: 0,
+      },
+    };
+  });
+  await expect(openConversationThread('remote', 'thread')).rejects.toThrow(
+    'active Space changed',
+  );
+  expect(
+    Object.keys(usePreviewWorkspaceStore.getState().workspace.tabs),
+  ).toHaveLength(0);
+});
+
 it('records explicit Agent opens but not programmatic navigation or file previews', () => {
   openPreviewNode('agent');
   expect(useCommentDestinationMemory.getState().lastPreview).toBeNull();
   openPreviewNode('agent', { userInitiated: true });
   expect(useCommentDestinationMemory.getState().lastPreview).toEqual({
+    canvasId: 'space',
     nodeId: 'agent',
     threadId: 'owned-thread',
   });
@@ -438,8 +475,38 @@ it('previews a device file without a node, and hands over to a reference node wh
     nodes: [...state.nodes, fileNode('reference')],
   }));
   openFileReference('space', reference, 'code.py');
-  closePreviewFile({ ...reference, path: '/root/missing.py' });
+  closePreviewFile({ ...reference, path: '/root/missing.py' }, 'space');
   expect(tabs().sort()).toEqual(['file', 'node']);
-  closePreviewFile({ ...reference, path: '/root/other.py' });
+  closePreviewFile({ ...reference, path: '/root/other.py' }, 'space');
   expect(tabs()).toEqual(['node']);
+});
+
+it('opens and closes file previews without crossing their owning Space', () => {
+  const sameFile = {
+    kind: 'file' as const,
+    agentletId: reference.agentletId,
+    path: reference.path,
+  };
+  const store = () => usePreviewWorkspaceStore.getState();
+  store().openPreviewTarget({ ...sameFile, canvasId: 'space' });
+  store().openPreviewTarget({ ...sameFile, canvasId: 'other-space' });
+  store().openPreviewTarget(sameFile);
+
+  closePreviewFile(reference, 'space');
+
+  expect(
+    Object.values(store().workspace.tabs).map((tab) => tab.target),
+  ).toEqual([{ ...sameFile, canvasId: 'other-space' }, sameFile]);
+});
+
+it('opens a node-free file when no Space is available', () => {
+  useCanvasStore.setState({ canvasId: '' });
+  usePreviewWorkspaceStore.setState({ canvasId: '' });
+
+  const tabId = openPreviewFile(reference);
+
+  expect(
+    usePreviewWorkspaceStore.getState().workspace.tabs[tabId].target,
+  ).toEqual({ kind: 'file', ...reference });
+  expect(useCanvasStore.getState().nodes).toHaveLength(1);
 });

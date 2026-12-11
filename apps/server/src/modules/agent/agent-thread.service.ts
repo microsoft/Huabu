@@ -154,7 +154,6 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
     try {
       if (await hasAcceptedInCanvas('')) return true;
       const spaces = getStructuredStore().spaces();
-      if (await hasAcceptedInCanvas(await spaces.worldId())) return true;
       for (const space of await spaces.list()) {
         if (await hasAcceptedInCanvas(space.canvasId)) return true;
       }
@@ -246,7 +245,7 @@ export interface AgentThreadInvocationOptions {
   agentTarget?: AgentNodeTarget | null;
   fixedTarget?: FixedAgentNodeTarget | null;
   modelId?: string;
-  reasoningEffort?: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort | null;
   signal?: AbortSignal;
   logger: FastifyBaseLogger;
   debugPrompt?: {
@@ -259,9 +258,10 @@ export interface AgentThreadInvocationOptions {
 
 type EffectiveAgentThreadInvocationOptions = Omit<
   AgentThreadInvocationOptions,
-  'signal' | 'envelope'
+  'signal' | 'envelope' | 'reasoningEffort'
 > & {
   signal: AbortSignal;
+  reasoningEffort?: ReasoningEffort;
   envelope?: ChatEnvelope;
   spacePrompt?: string;
   externalRealization?: RealizedExternalAgentThread;
@@ -731,6 +731,8 @@ export class AgentThreadService {
         : refreshApproval();
     let spacePrompt: string | undefined;
     let persistedSpacePrompt: PersistedSpacePrompt | undefined;
+    let effectiveModelId = options.modelId;
+    let effectiveReasoningEffort = options.reasoningEffort ?? undefined;
     try {
       // Resolve only after admission: a queued request must not execute an old draft.
       agentTarget = options.canvasId
@@ -861,13 +863,37 @@ export class AgentThreadService {
           }
         }
       }
+      const nodeLaunchOverrides =
+        agentTarget?.launchOverrides ?? fixedTarget?.launchOverrides;
+      if (
+        !signal.aborted &&
+        binding.kind !== 'external' &&
+        (nodeLaunchOverrides?.model || nodeLaunchOverrides?.thoughtLevel)
+      ) {
+        const persisted =
+          persistedSpacePrompt ??
+          (options.canvasId
+            ? await this.dependencies.resolvePersistedSpacePrompt(
+                options.canvasId,
+                options.threadId,
+              )
+            : { realised: false });
+        if (!persisted.realised) {
+          effectiveModelId ??= nodeLaunchOverrides.model;
+          if (options.reasoningEffort === undefined) {
+            effectiveReasoningEffort = nodeLaunchOverrides.thoughtLevel as
+              | ReasoningEffort
+              | undefined;
+          }
+        }
+      }
       if (!signal.aborted && envelope && !submission) {
         submission = await prepareAgentSubmission({
           binding,
           envelope,
           threadId: options.threadId,
           canvasId: options.canvasId,
-          modelId: options.modelId,
+          modelId: effectiveModelId,
           resolveConversationTitle: this.dependencies.resolveConversationTitle,
           logger: options.logger,
         });
@@ -891,6 +917,8 @@ export class AgentThreadService {
 
     const effectiveOptions: EffectiveAgentThreadInvocationOptions = {
       ...options,
+      modelId: effectiveModelId,
+      reasoningEffort: effectiveReasoningEffort,
       agentTarget,
       envelope,
       submission,

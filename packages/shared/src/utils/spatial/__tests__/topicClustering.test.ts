@@ -245,6 +245,13 @@ describe('computeTopicClusters', () => {
         },
       },
       {
+        id: 'solo-static',
+        type: 'question',
+        data: {
+          label: 'Static Question',
+        },
+      },
+      {
         id: 'solo-unread',
         type: 'question',
         data: {
@@ -275,9 +282,15 @@ describe('computeTopicClusters', () => {
     expect(hubCluster.id).toBe('topic:q-hub');
     expect(hubCluster.nodeIds).toEqual(['q-secondary', 'q-hub', 'n-spec']);
 
-    expect(result.standaloneAgentIds).toEqual(['solo-unread', 'solo-idle']);
+    expect(result.standaloneAgentIds).toEqual([
+      'solo-unread',
+      'solo-idle',
+      'solo-static',
+    ]);
     expect(result.standaloneAgentsAttentionStatus).toBe('unread');
-    expect(result.idleStandaloneAgentIds).toEqual(['solo-idle']);
+    // Viewed standalone Agents with activity stay in Tier 2 of workingItems;
+    // only static never-run standalone Question nodes fall back to idleStandaloneAgentIds.
+    expect(result.idleStandaloneAgentIds).toEqual(['solo-static']);
     expect(
       result.workingItems.map((item) =>
         item.kind === 'cluster'
@@ -290,6 +303,7 @@ describe('computeTopicClusters', () => {
       ['cluster', 'Paper Review', 'unread'],
       ['standaloneAgent', 'solo-unread', 'unread'],
       ['cluster', 'Benchmark', 'running'],
+      ['standaloneAgent', 'solo-idle', 'idle'],
       ['cluster', 'Architecture Hub', 'idle'],
     ]);
 
@@ -314,7 +328,7 @@ describe('computeTopicClusters', () => {
       ['Benchmark', 'running'],
       ['Architecture Hub', 'idle'],
     ]);
-    expect(latched.idleStandaloneAgentIds).toEqual(['solo-idle']);
+    expect(latched.idleStandaloneAgentIds).toEqual(['solo-static']);
     expect(
       latched.workingItems.map((item) =>
         item.kind === 'cluster'
@@ -327,11 +341,54 @@ describe('computeTopicClusters', () => {
       ['cluster', 'Paper Review', 'idle'],
       ['standaloneAgent', 'solo-unread', 'idle'],
       ['cluster', 'Benchmark', 'running'],
+      ['standaloneAgent', 'solo-idle', 'idle'],
       ['cluster', 'Architecture Hub', 'idle'],
     ]);
+
+    // Once released with sortActivityOverrides (MRU viewedAt timestamps),
+    // newly viewed items settle into Tier 2 immediately below running items
+    // and above older viewed items without mutating canonical lastActivityAt.
+    const postRelease = computeTopicClusters(viewedNodes, edges, {
+      sortActivityOverrides: {
+        'q-unread': 2000,
+        'solo-unread': 2500,
+        'q-hub': 1800,
+      },
+    });
+    expect(
+      postRelease.workingItems.map((item) =>
+        item.kind === 'cluster'
+          ? [
+              'cluster',
+              item.cluster.title,
+              item.cluster.attentionStatus,
+              item.cluster.lastActivityAt,
+            ]
+          : [
+              'standaloneAgent',
+              item.nodeId,
+              item.attentionStatus,
+              item.lastActivityAt,
+            ],
+      ),
+    ).toEqual([
+      ['cluster', 'Release Gate', 'approval', 100],
+      ['cluster', 'Migration', 'error', 200],
+      ['cluster', 'Benchmark', 'running', 900],
+      ['standaloneAgent', 'solo-unread', 'idle', 100],
+      ['cluster', 'Paper Review', 'idle', 300],
+      ['cluster', 'Architecture Hub', 'idle', 800],
+      ['standaloneAgent', 'solo-idle', 'idle', 999],
+    ]);
+    // Inside 'Architecture Hub', q-hub (sortActivityOverride 1800) now sorts
+    // above q-secondary (lastActivityAt 800).
+    const postReleaseHub = postRelease.clusters.find(
+      (c) => c.id === 'topic:q-hub',
+    );
+    expect(postReleaseHub?.nodeIds).toEqual(['q-hub', 'q-secondary', 'n-spec']);
   });
 
-  it('promotes only active Coordinator-like standalone Agents connected to prompt Frames above idle clusters and instruction Frames', () => {
+  it('keeps active and recently active standalone Coordinator Agents in the working queue while static standalone Questions stay in fallback and prompt Frames sink below', () => {
     const result = computeTopicClusters(
       [
         {
@@ -375,6 +432,13 @@ describe('computeTopicClusters', () => {
           },
         },
         {
+          id: 'coord-static',
+          type: 'question',
+          data: {
+            label: 'Draft Question',
+          },
+        },
+        {
           id: 'coord-running',
           type: 'question',
           data: {
@@ -409,8 +473,14 @@ describe('computeTopicClusters', () => {
           lastActivityAt: 900,
         },
       },
+      {
+        kind: 'standaloneAgent',
+        nodeId: 'coord-idle',
+        attentionStatus: 'idle',
+        lastActivityAt: 800,
+      },
     ]);
-    expect(result.idleStandaloneAgentIds).toEqual(['coord-idle']);
+    expect(result.idleStandaloneAgentIds).toEqual(['coord-static']);
     expect(result.instructionClusters).toEqual([
       {
         id: 'topic:frame-prompt',

@@ -39,7 +39,6 @@ function currentPreferences() {
   return {
     input: useToolStore.getState().inputModePreference,
     turns: useChatPreferencesStore.getState().recentTurnCount,
-    world: useWorkspaceStore.getState().worldEnabled,
     minimap: useCanvasStore.getState().minimapEnabled,
   };
 }
@@ -65,7 +64,7 @@ beforeEach(async () => {
   await useToolStore.persist.rehydrate();
   await useChatPreferencesStore.persist.rehydrate();
   useToolStore.getState().setPendingNodeType('note');
-  useWorkspaceStore.setState({ worldEnabled: false, isReady: false });
+  useWorkspaceStore.setState({ isReady: false });
   useCanvasStore.setState({ minimapEnabled: false, canvasId: '' });
   values = {};
   listeners = new Set();
@@ -131,13 +130,12 @@ afterEach(async () => {
 });
 
 it.each(['home', 'space'] as const)(
-  'reconciles all four preferences changed before %s mounts, without writing',
+  'reconciles all three preferences changed before %s mounts, without writing',
   async (role) => {
     tabs.context.role = role;
     expect(currentPreferences()).toEqual({
       input: 'auto',
       turns: 3,
-      world: false,
       minimap: false,
     });
     values = {
@@ -149,7 +147,6 @@ it.each(['home', 'space'] as const)(
         state: { recentTurnCount: 7 },
         version: 1,
       }),
-      'huabu:world-enabled': 'true',
       'huabu.minimapEnabled': 'true',
     };
     for (const key of Object.keys(values) as DesktopPreferenceKey[]) emit(key);
@@ -158,11 +155,10 @@ it.each(['home', 'space'] as const)(
     expect(currentPreferences()).toEqual({
       input: 'finger',
       turns: 7,
-      world: true,
       minimap: true,
     });
     expect(useToolStore.getState().pendingNodeType).toBe('note');
-    expect(tabs.getPreference).toHaveBeenCalledTimes(4);
+    expect(tabs.getPreference).toHaveBeenCalledTimes(3);
     expect(tabs.storageSnapshot).not.toHaveBeenCalled();
     expect(tabs.setPreference).not.toHaveBeenCalled();
     await act(async () => {
@@ -177,7 +173,6 @@ it('reconciles preferences deleted before mount without restoring stale local re
   delete window.electronBridge;
   useToolStore.getState().setInputModePreference('finger');
   useChatPreferencesStore.getState().setRecentTurnCount(7);
-  useWorkspaceStore.setState({ worldEnabled: true });
   useCanvasStore.setState({ minimapEnabled: true });
   window.electronBridge = {
     isElectron: true,
@@ -191,7 +186,6 @@ it('reconciles preferences deleted before mount without restoring stale local re
   expect(currentPreferences()).toEqual({
     input: 'auto',
     turns: 3,
-    world: false,
     minimap: false,
   });
 
@@ -225,22 +219,22 @@ it('reports an initial read failure while retaining the subscription for recover
   const implementation = read.getMockImplementation();
   if (!implementation) throw new Error('Missing preference reader');
   read.mockImplementation((key) =>
-    key === 'huabu:world-enabled'
+    key === 'huabu.minimapEnabled'
       ? { ok: false, error: 'Preferences unavailable' }
       : implementation(key),
   );
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const toast = vi.spyOn(Toast, 'toast').mockReturnValue('test-error');
-  values['huabu:world-enabled'] = 'true';
+  values['huabu.minimapEnabled'] = 'true';
   await render();
-  expect(useWorkspaceStore.getState().worldEnabled).toBe(false);
+  expect(useCanvasStore.getState().minimapEnabled).toBe(false);
   expect(log).toHaveBeenCalled();
   expect(toast).toHaveBeenCalledWith('Preferences unavailable', {
     tone: 'danger',
   });
   read.mockImplementation(implementation);
-  await act(async () => emit('huabu:world-enabled'));
-  expect(useWorkspaceStore.getState().worldEnabled).toBe(true);
+  await act(async () => emit('huabu.minimapEnabled'));
+  expect(useCanvasStore.getState().minimapEnabled).toBe(true);
   expect(tabs.setPreference).not.toHaveBeenCalled();
 });
 

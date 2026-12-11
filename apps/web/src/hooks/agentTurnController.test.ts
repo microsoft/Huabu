@@ -3232,6 +3232,29 @@ describe('shared Agent turn input', () => {
     ]);
   });
 
+  it.each([
+    { modelId: 'incompatible-model', expectedEffort: null },
+    { modelId: null, expectedEffort: undefined },
+  ])(
+    'carries a cleared effort only after a model choice: $modelId',
+    async ({ modelId, expectedEffort }) => {
+      useChatStore.getState().setThreadSettings(session.threadId, {
+        modelId,
+        reasoningEffort: null,
+      });
+
+      await dispatchAgentTurn(request());
+
+      expect(mocks.stream).toHaveBeenCalledWith(
+        'Hello',
+        'thread-1',
+        'operate',
+        expect.anything(),
+        expect.objectContaining({ reasoningEffort: expectedEffort }),
+      );
+    },
+  );
+
   it('preserves text, explicit extras, settings and captured sources across async saving', async () => {
     const gate = deferred();
     mocks.save.mockReturnValueOnce(gate.promise);

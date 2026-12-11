@@ -101,13 +101,11 @@ vi.mock('@/store/workspaceStore', () => ({
       selector: (state: {
         spaceSummaries: typeof mocks.spaceSummaries;
         workspaceId: string;
-        worldCanvasId: string;
       }) => unknown,
     ) =>
       selector({
         spaceSummaries: mocks.spaceSummaries,
         workspaceId: 'workspace',
-        worldCanvasId: 'world',
       }),
     {
       getState: () => ({
@@ -536,14 +534,13 @@ describe('Space Shortcut production node', () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
     expect(host.querySelector('textarea')).toBeNull();
   });
-  it.each(['shortcut', 'child', 'world'])(
+  it.each(['shortcut', 'child'])(
     'shows a small leading Space icon on %s cards without changing width',
     (kind) => {
       if (kind === 'child')
         mocks.spaceSummaries = {
           target: { parentSpaceId: 'source', parentEntryNodeId: 'shortcut' },
         };
-      if (kind === 'world') mocks.state.canvasId = 'world';
       mocks.target.title = 'Medium Space Name';
       render();
       const marker = host.querySelector('[data-space-type-icon]');
@@ -681,12 +678,6 @@ describe('Space Shortcut production node', () => {
     mocks.spaceSummaries = {
       target: { parentSpaceId: 'source', parentEntryNodeId: 'shortcut' },
     };
-    render();
-    expect(
-      host.querySelector('[data-space-shortcut] .lucide-arrow-up-right'),
-    ).toBeNull();
-    mocks.spaceSummaries = {};
-    mocks.state.canvasId = 'world';
     render();
     expect(
       host.querySelector('[data-space-shortcut] .lucide-arrow-up-right'),

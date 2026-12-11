@@ -13,6 +13,8 @@ export const agentNodeLaunchOverridesSchema = z
   .object({
     workingDirPath: z.string().optional(),
     additionalInitialPreamble: z.string().optional(),
+    model: z.string().optional(),
+    thoughtLevel: z.string().optional(),
   })
   .strict();
 export type AgentNodeLaunchOverrides = z.infer<

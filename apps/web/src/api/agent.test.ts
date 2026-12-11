@@ -125,6 +125,28 @@ it('times out a state stream without a first snapshot, but not a slow Agent afte
 });
 
 describe('agent API host acceptance', () => {
+  it.each([undefined, null, 'off'] as const)(
+    'preserves reasoning-effort reset intent on the wire: %s',
+    async (reasoningEffort) => {
+      const fetchMock = respond([{ type: 'end', data: {} }]);
+      await agentApi.streamMessage(
+        'Hello',
+        'thread-a',
+        'operate',
+        callbacks(),
+        {
+          reasoningEffort,
+        },
+      );
+      const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+      if (reasoningEffort === undefined) {
+        expect(body).not.toHaveProperty('reasoningEffort');
+      } else {
+        expect(body.reasoningEffort).toBe(reasoningEffort);
+      }
+    },
+  );
+
   it('sends the same request identity to dispatch and Stop', async () => {
     const fetchMock = respond([{ type: 'end', data: {} }]);
     await agentApi.streamMessage('Hello', 'thread-a', 'operate', callbacks(), {

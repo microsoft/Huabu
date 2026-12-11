@@ -1,8 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { randomUUID } from 'node:crypto';
-
 import { insertSpaceRow, occupiedCollisionKeys, readSpaceRow } from './rows.js';
 import { sanitizeId } from '../../../../utils/fs.js';
 import { decodeSpaceRow, SPACE_COLUMNS } from '../sql/codecs.js';
@@ -130,69 +128,6 @@ export class PostgresSpaceRepository implements SpaceRepository {
     ).map((row) => (row as { canvas_id: string }).canvas_id);
   }
 
-  async worldId(): Promise<string> {
-    const workspaceId = this.#workspace();
-    const database = this.#context.database();
-    const rows = await database.all(
-      `SELECT ${SPACE_COLUMNS}
-         FROM spaces
-         WHERE workspace_id = ? AND is_world = 1`,
-      workspaceId,
-    );
-    if (rows.length !== 1) {
-      throw new Error(
-        rows.length === 0
-          ? 'Postgres namespace has no World Space'
-          : 'Postgres namespace has multiple World Spaces',
-      );
-    }
-    const world = decodeSpaceRow(rows[0]);
-    if (!world.isWorld) throw new Error('Postgres World Space is malformed');
-    return sanitizeId(world.record.canvasId, 'world canvasId');
-  }
-
-  async ensureWorld(): Promise<string> {
-    const workspaceId = this.#workspace();
-    return await this.#context.transaction(async (database) => {
-      const existing = await database.all(
-        `SELECT ${SPACE_COLUMNS}
-           FROM spaces
-           WHERE workspace_id = ? AND is_world = 1`,
-        workspaceId,
-      );
-      if (existing.length > 1) {
-        throw new Error('Postgres namespace has multiple World Spaces');
-      }
-      if (existing.length === 1) {
-        const world = decodeSpaceRow(existing[0]);
-        if (!world.isWorld)
-          throw new Error('Postgres World Space is malformed');
-        return sanitizeId(world.record.canvasId, 'world canvasId');
-      }
-
-      const canvasId = randomUUID();
-      const timestamp = this.#context.now();
-      if (!Number.isFinite(timestamp)) {
-        throw new TypeError('Postgres Space clock returned a non-finite value');
-      }
-      await insertSpaceRow(
-        database,
-        workspaceId,
-        {
-          canvasId,
-          title: 'World',
-          version: 0,
-          state: { nodes: [], edges: [] },
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        },
-        '',
-        true,
-      );
-      return canvasId;
-    });
-  }
-
   async create(input: SpaceCreateInput): Promise<SpaceCreateResult> {
     const canvasId = sanitizeId(input.canvasId, 'canvasId');
     validateTitle(input.title);
@@ -236,29 +171,11 @@ export class PostgresSpaceRepository implements SpaceRepository {
   async beginDelete(input: SpaceDeleteInput): Promise<SpaceBeginDeleteResult> {
     const canvasId = sanitizeId(input.canvasId, 'canvasId');
     const workspaceId = this.#workspace();
-    const beforeAdmission = await readSpaceRow(
-      this.#context.database(),
-      workspaceId,
-      canvasId,
-    );
-    if (beforeAdmission?.isWorld) {
-      return { ok: false, reason: 'world-forbidden' };
-    }
-
-    this.#workspace();
     const release = await this.#context.acquireDelete(canvasId);
     let sessionOwnsGate = false;
     try {
       this.#workspace();
-      const afterAdmission = await readSpaceRow(
-        this.#context.database(),
-        workspaceId,
-        canvasId,
-      );
-      if (afterAdmission?.isWorld) {
-        return { ok: false, reason: 'world-forbidden' };
-      }
-
+      await readSpaceRow(this.#context.database(), workspaceId, canvasId);
       let state: 'open' | 'finishing' | 'closed' = 'open';
       const close = (): void => {
         if (state === 'closed') return;
@@ -279,9 +196,6 @@ export class PostgresSpaceRepository implements SpaceRepository {
                 workspaceId,
                 canvasId,
               );
-              if (current?.isWorld) {
-                throw new Error(`Refusing to delete World Space ${canvasId}`);
-              }
               if (current === null) {
                 return {
                   deleted: false,
@@ -290,7 +204,7 @@ export class PostgresSpaceRepository implements SpaceRepository {
               const deleted = Number(
                 (
                   await database.run(
-                    'DELETE FROM spaces WHERE workspace_id = ? AND canvas_id = ?',
+                    'DELETE FROM spaces WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0',
                     workspaceId,
                     canvasId,
                   )
@@ -335,9 +249,6 @@ export class PostgresSpaceRepository implements SpaceRepository {
     return await this.#context.transaction(async (database) => {
       const current = await readSpaceRow(database, workspaceId, canvasId);
       if (current === null) return { ok: false, reason: 'not-found' } as const;
-      if (current.isWorld) {
-        return { ok: false, reason: 'world-forbidden' } as const;
-      }
       if (current.record.title === input.title) {
         return { ok: true, record: current.record } as const;
       }
@@ -364,7 +275,7 @@ export class PostgresSpaceRepository implements SpaceRepository {
       const result = await database.run(
         `UPDATE spaces
            SET title = ?, collision_key = ?
-           WHERE workspace_id = ? AND canvas_id = ?`,
+           WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0`,
         input.title,
         collisionKey,
         workspaceId,

@@ -7,6 +7,13 @@ import { placeChildSpace } from './placeChildSpace';
 
 const mocks = vi.hoisted(() => ({
   canvas: { canvasId: 'parent' },
+  panel: { isStudio: false },
+  spaceDoc: {
+    documents: {} as Record<string, unknown>,
+    canWrite: true,
+    drain: vi.fn(),
+    ensureLoaded: vi.fn(),
+  },
   workspace: { workspaceId: 'workspace', refreshSpaceTitles: vi.fn() },
   create: vi.fn(),
   drain: vi.fn(),
@@ -19,6 +26,17 @@ vi.mock('@/store/canvasStore', () => ({
   default: { getState: () => mocks.canvas },
   drainPendingSaves: mocks.drain,
 }));
+vi.mock('@/store/panelStore', () => ({
+  usePanelStore: { getState: () => mocks.panel },
+}));
+vi.mock('@/store/spaceDocumentStore', () => ({
+  drainSpacePendingSaves: mocks.spaceDoc.drain,
+  ensureSpaceLoaded: mocks.spaceDoc.ensureLoaded,
+  getSpaceSnapshot: () => ({ canWrite: mocks.spaceDoc.canWrite }),
+  useSpaceDocumentStore: {
+    getState: () => ({ documents: mocks.spaceDoc.documents }),
+  },
+}));
 vi.mock('@/store/workspaceStore', () => ({
   useWorkspaceStore: { getState: () => mocks.workspace },
 }));
@@ -26,6 +44,9 @@ vi.mock('@/store/workspaceStore', () => ({
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.canvas.canvasId = 'parent';
+  mocks.panel.isStudio = false;
+  mocks.spaceDoc.documents = {};
+  mocks.spaceDoc.canWrite = true;
   mocks.workspace.workspaceId = 'workspace';
   mocks.create.mockResolvedValue({
     canvasId: 'child',
@@ -85,4 +106,24 @@ it('does not enter a child after switching Workspace while refreshing titles', a
     mocks.workspace.workspaceId = 'other';
   });
   expect(await placeChildSpace('parent', { x: 0, y: 0 })).toBeUndefined();
+});
+
+it('creates under a pooled Studio Space, drains its saves, and reloads its document', async () => {
+  mocks.canvas.canvasId = 'primary';
+  mocks.panel.isStudio = true;
+  mocks.spaceDoc.documents = { 'pooled-b': {} };
+
+  expect(await placeChildSpace('pooled-b')).toBe('child');
+  expect(mocks.drain).not.toHaveBeenCalled();
+  expect(mocks.spaceDoc.drain).toHaveBeenCalledExactlyOnceWith('pooled-b');
+  expect(mocks.create).toHaveBeenCalledWith('pooled-b', {
+    title: 'canvasList.untitled',
+  });
+  expect(mocks.workspace.refreshSpaceTitles).toHaveBeenCalledWith([
+    'pooled-b',
+    'child',
+  ]);
+  expect(mocks.spaceDoc.ensureLoaded).toHaveBeenCalledWith('pooled-b', {
+    force: true,
+  });
 });

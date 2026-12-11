@@ -65,7 +65,6 @@ beforeEach(() => {
   });
   useWorkspaceStore.setState({
     workspaceId: 'workspace',
-    worldCanvasId: null,
     isReady: true,
     isSyncing: false,
     spaceTitles: { target: 'Before' },

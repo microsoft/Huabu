@@ -12,12 +12,10 @@ import { getRequestWorkspaceChooser } from './identity/request.js';
 import { resetPreprocessDispatcher } from './preprocessing/index.js';
 import { isOwnerRequest } from './security/owner.js';
 import {
-  canReadSpace,
   canWriteWorkspace,
   isRestrictedRequest,
 } from './security/space-access.js';
 import {
-  getStructuredStore,
   materializesWorkspaces,
   resetStorageCache,
   storageServes,
@@ -192,9 +190,6 @@ async function buildWorkspaceState(
     path: workspace && !managed ? getWorkspaceDirectory() : null,
     // Persisted display label. Safe to send in either mode.
     name: workspace?.name ?? null,
-    worldCanvasId: configured
-      ? await getStructuredStore().spaces().worldId()
-      : null,
     capabilities: personal
       ? // Each person switches among, and creates, Workspaces of their own
         // by name, or opens any folder where Workspaces are Disk folders.
@@ -237,15 +232,7 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
   // Always available (clients need to know the mode).
   // ────────────────────────────────────────────────────────────────
   app.get<{ Reply: ApiResult<WorkspaceInfo> }>('/', async (request) => {
-    const state = await buildWorkspaceState(await personalCaller(request));
-    // World is an ordinary Space here, advertised only to who may read it.
-    if (
-      state.worldCanvasId &&
-      isRestrictedRequest(request) &&
-      !(await canReadSpace(request, state.worldCanvasId))
-    )
-      return { ...state, worldCanvasId: null };
-    return state;
+    return buildWorkspaceState(await personalCaller(request));
   });
 
   // ────────────────────────────────────────────────────────────

@@ -146,7 +146,7 @@ export async function writePostgresSpaceInTransaction(
     // other in opposite orders.
     await database.get(
       `SELECT 1 AS locked FROM spaces
-         WHERE workspace_id = ? AND canvas_id = ?
+         WHERE workspace_id = ? AND canvas_id = ? AND is_world = 0
          FOR UPDATE`,
       workspaceId,
       canvasId,

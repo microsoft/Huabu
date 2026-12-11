@@ -39,9 +39,14 @@ let currentSettings: ReturnType<typeof useBuiltinThreadSettings>;
 function Harness({
   threadHasMessages = false,
   threadId = THREAD_ID,
+  initialLaunchOverrides = null,
 }: {
   threadHasMessages?: boolean;
   threadId?: string;
+  initialLaunchOverrides?: {
+    model?: string;
+    thoughtLevel?: string;
+  } | null;
 }) {
   const result = useBuiltinThreadSettings({
     threadId,
@@ -50,6 +55,7 @@ function Harness({
     defaultModelId: 'default-model',
     enabled: true,
     threadHasMessages,
+    initialLaunchOverrides,
   });
   const { settings, selectModel, selectReasoningEffort } = result;
   useEffect(() => {
@@ -391,5 +397,70 @@ describe('useBuiltinThreadSettings', () => {
     expect(
       container.querySelector('[data-testid="settings"]')?.textContent,
     ).toBe('server-model:low');
+  });
+
+  it('seeds an unrealized thread from initialLaunchOverrides when not yet cached in store', async () => {
+    const freshThreadId = 'thread-created-with-overrides';
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(
+        <Harness
+          threadId={freshThreadId}
+          initialLaunchOverrides={{
+            model: 'override-model',
+            thoughtLevel: 'high',
+          }}
+        />,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(apiMocks.getSettings).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-testid="settings"]')?.textContent,
+    ).toBe('override-model:high');
+    expect(
+      selectThreadSettings(useChatStore.getState(), freshThreadId),
+    ).toEqual({
+      modelId: 'override-model',
+      reasoningEffort: 'high',
+    });
+  });
+
+  it('keeps an incompatible launch effort cleared after selecting a model and remounting', async () => {
+    const threadId = 'thread-reset-launch-effort';
+    const harness = (
+      <Harness
+        threadId={threadId}
+        initialLaunchOverrides={{
+          model: 'override-model',
+          thoughtLevel: 'high',
+        }}
+      />
+    );
+    container = document.createElement('div');
+    root = createRoot(container);
+    await act(async () => root?.render(harness));
+    expect(currentSettings.settings.reasoningEffort).toBe('high');
+
+    await act(async () => currentSettings.selectModel('incompatible-model'));
+    expect(selectThreadSettings(useChatStore.getState(), threadId)).toEqual({
+      modelId: 'incompatible-model',
+      reasoningEffort: null,
+    });
+
+    act(() => root?.unmount());
+    root = createRoot(container);
+    await act(async () => root?.render(harness));
+    expect(currentSettings.settings).toEqual({
+      modelId: 'incompatible-model',
+      reasoningEffort: null,
+    });
+    expect(apiMocks.setModel).not.toHaveBeenCalled();
+    expect(apiMocks.setEffort).not.toHaveBeenCalled();
   });
 });

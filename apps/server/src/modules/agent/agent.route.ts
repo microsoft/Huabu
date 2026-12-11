@@ -181,14 +181,29 @@ async function readBuiltinThreadSettings(
   namespace: Namespace,
   threadId: string,
 ): Promise<ChatThreadSettingsResponse> {
-  const driverState = ((await agenetes.record(namespace, threadId))?.state
-    ?.driverState ?? {}) as { modelId?: unknown; reasoningEffort?: unknown };
+  const record = await agenetes.record(namespace, threadId);
+  if (!record && namespace.name) {
+    const target = await agentThreadResolver
+      .resolveAgentNode(namespace.name, threadId)
+      .catch(() => null);
+    return {
+      modelId: target?.launchOverrides?.model ?? null,
+      reasoningEffort:
+        (target?.launchOverrides
+          ?.thoughtLevel as ChatThreadSettingsResponse['reasoningEffort']) ??
+        null,
+    };
+  }
+  const driverState = (record?.state?.driverState ?? {}) as {
+    modelId?: unknown;
+    reasoningEffort?: unknown;
+  };
   return {
     modelId:
       typeof driverState.modelId === 'string' ? driverState.modelId : null,
     reasoningEffort:
       typeof driverState.reasoningEffort === 'string'
-        ? driverState.reasoningEffort
+        ? (driverState.reasoningEffort as ChatThreadSettingsResponse['reasoningEffort'])
         : null,
   };
 }

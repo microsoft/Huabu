@@ -2,12 +2,20 @@
 // Licensed under the MIT license.
 
 import clsx from 'clsx';
-import { ChevronDown, ChevronRight, FileWarning, Plus } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  FileWarning,
+  Plus,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { isKeyboardInteractiveTarget } from '../../../hooks/shortcuts/isKeyboardInteractiveTarget';
 import { Button } from '../../Common/Button';
+import { DropdownMenu } from '../../Common/DropdownMenu';
+import { dismissPopoversWithin } from '../../Common/Popover';
 import { TextInput } from '../../Common/TextInput';
 import { Tooltip } from '../../Common/Tooltip';
 import {
@@ -97,6 +105,15 @@ export interface TreeRowItemProps extends React.HTMLAttributes<HTMLDivElement> {
    */
   onRename?: (newName: string) => void | boolean | Promise<boolean | void>;
 
+  /** Optional row overflow / right-click context menu items. */
+  renderMenuItems?: (context: {
+    closeMenu: () => void;
+    anchorElement: HTMLElement | null;
+    startRename: () => void;
+  }) => ReactNode;
+  /** Optional hook notified when the row overflow/context menu opens or closes. */
+  onMenuOpenChange?: (open: boolean) => void;
+
   // DnD refs and props
   forwardedRef?: React.Ref<HTMLDivElement>;
   dndListeners?: DraggableSyntheticListeners;
@@ -121,9 +138,12 @@ export const TreeRowItem = React.memo(
     onImport,
     onClick,
     onDoubleClick,
-    onKeyDown,
+    onContextMenu,
+    onKeyDown: onRowKeyDown,
     editable = false,
     onRename,
+    renderMenuItems,
+    onMenuOpenChange,
     dropIntent = null,
     dropIntentDepth,
     isIntoFrameHighlight = false,
@@ -136,7 +156,46 @@ export const TreeRowItem = React.memo(
     const { t } = useTranslation();
     const [isEditing, setIsEditing] = useState(false);
     const [editValue, setEditValue] = useState(label);
+    const [menuOpen, setMenuOpen] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    const rowRef = useRef<HTMLDivElement | null>(null);
+    const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+
+    const setMergedRowRef = useCallback(
+      (element: HTMLDivElement | null) => {
+        rowRef.current = element;
+        if (typeof forwardedRef === 'function') {
+          forwardedRef(element);
+        } else if (forwardedRef) {
+          (
+            forwardedRef as React.MutableRefObject<HTMLDivElement | null>
+          ).current = element;
+        }
+      },
+      [forwardedRef],
+    );
+
+    const updateMenuOpen = useCallback(
+      (nextOpen: boolean) => {
+        setMenuOpen(nextOpen);
+        onMenuOpenChange?.(nextOpen);
+      },
+      [onMenuOpenChange],
+    );
+
+    const openRowContextMenu = useCallback(() => {
+      if (typeof document !== 'undefined') {
+        dismissPopoversWithin(document.body);
+      }
+      updateMenuOpen(true);
+    }, [updateMenuOpen]);
+
+    const startRename = useCallback(() => {
+      if (!editable || isExternal) return;
+      updateMenuOpen(false);
+      setEditValue(label);
+      setIsEditing(true);
+    }, [editable, isExternal, label, updateMenuOpen]);
 
     useEffect(() => {
       setEditValue(label);
@@ -149,6 +208,13 @@ export const TreeRowItem = React.memo(
       // A double-click while renaming selects a word; it must not activate the
       // row, which would move focus away and commit the draft.
       if (isEditing) return;
+      if (
+        rowRef.current &&
+        e.target instanceof Node &&
+        !rowRef.current.contains(e.target)
+      ) {
+        return;
+      }
       if (isExternal) {
         e.stopPropagation();
         onImport?.();
@@ -168,21 +234,6 @@ export const TreeRowItem = React.memo(
       // `label` and `canRename` are read as of the request, not re-run on.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [renameRequest]);
-    const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (
-        canRename &&
-        e.key === 'F2' &&
-        e.target === e.currentTarget &&
-        !isEditing
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-        setEditValue(label);
-        setIsEditing(true);
-        return;
-      }
-      onKeyDown?.(e);
-    };
 
     const handleSave = () => {
       if (editValue.trim() && editValue !== label) {
@@ -239,12 +290,17 @@ export const TreeRowItem = React.memo(
     };
 
     const canStartDrag = (target: EventTarget) =>
-      !isEditing && !isExternal && !isKeyboardInteractiveTarget(target);
+      !isEditing &&
+      !menuOpen &&
+      !isExternal &&
+      !isKeyboardInteractiveTarget(target);
+
+    const hasRowMenu = !isExternal && Boolean(renderMenuItems);
 
     return (
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
-        ref={forwardedRef}
+        ref={setMergedRowRef}
         style={mergedStyle}
         data-layer-dragging={isDragging || undefined}
         onMouseDown={(event) => {
@@ -257,9 +313,66 @@ export const TreeRowItem = React.memo(
             dndListeners?.onTouchStart?.(event);
           }
         }}
-        onClick={onClick}
+        onClick={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
+          onClick?.(event);
+        }}
         onDoubleClick={handleDoubleClick}
-        onKeyDown={handleRowKeyDown}
+        onContextMenu={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
+          onContextMenu?.(event);
+          if (
+            event.defaultPrevented ||
+            !hasRowMenu ||
+            isEditing ||
+            event.target instanceof HTMLInputElement
+          ) {
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          openRowContextMenu();
+        }}
+        onKeyDown={(event) => {
+          if (
+            rowRef.current &&
+            event.target instanceof Node &&
+            !rowRef.current.contains(event.target)
+          ) {
+            return;
+          }
+          if (event.target === event.currentTarget && !isEditing) {
+            if (canRename && event.key === 'F2') {
+              event.preventDefault();
+              event.stopPropagation();
+              startRename();
+              return;
+            }
+            if (
+              hasRowMenu &&
+              (event.key === 'ContextMenu' ||
+                (event.shiftKey && event.key === 'F10'))
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              openRowContextMenu();
+              return;
+            }
+          }
+          onRowKeyDown?.(event);
+        }}
         aria-keyshortcuts={canRename ? 'F2' : undefined}
         className={clsx(
           'group/sidebar-row bg-surface flex h-8.5 w-full items-center outline-none',
@@ -392,6 +505,46 @@ export const TreeRowItem = React.memo(
               >
                 <Plus />
               </Button>
+            )}
+            {hasRowMenu && renderMenuItems && (
+              <DropdownMenu
+                floating
+                placement="bottom-end"
+                open={menuOpen}
+                onOpenChange={updateMenuOpen}
+                aria-label={label}
+                trigger={
+                  <Button
+                    ref={moreButtonRef}
+                    variant="ghost"
+                    iconOnly
+                    size="sm"
+                    onClick={(event) => event.stopPropagation()}
+                    className={clsx(
+                      'transition-opacity',
+                      menuOpen
+                        ? 'text-fg-default opacity-100'
+                        : `${SIDEBAR_ROW_ACTION_CLASS} [@media(hover:none)]:opacity-100`,
+                    )}
+                    title={t('layers.rowActions', { name: label })}
+                    aria-label={t('layers.rowActions', { name: label })}
+                  >
+                    <Ellipsis />
+                  </Button>
+                }
+              >
+                {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
+                <div
+                  onContextMenu={(event) => event.preventDefault()}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {renderMenuItems({
+                    closeMenu: () => updateMenuOpen(false),
+                    anchorElement: moreButtonRef.current ?? rowRef.current,
+                    startRename,
+                  })}
+                </div>
+              </DropdownMenu>
             )}
           </div>
         </div>

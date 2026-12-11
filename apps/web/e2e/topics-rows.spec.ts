@@ -133,7 +133,11 @@ for (const panel of ['Layers', 'Topics'] as const) {
     const menu = page.getByRole('menu');
     await expect(menu.getByRole('menuitem')).toContainText([
       'Open and keep',
+      'Open to the side',
+      'Download',
+      'Copy link',
       'Rename',
+      'Collect into child Space',
       'Move to another Space',
       'Delete',
     ]);

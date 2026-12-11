@@ -52,7 +52,7 @@ export type CanvasNodeType = (typeof CANVAS_NODE_TYPES)[number];
  * Node kinds the agent is allowed to construct via `CREATE_NODES`.
  * Excludes:
  * - `sketch` — produced only by the freehand drawing tool.
- * - `spacePreview` — created only by the user-facing target picker or World host operations.
+ * - `spacePreview` — created only by user-facing Space shortcut or child-Space operations.
  */
 export const AGENT_CREATABLE_NODE_TYPES = [
   'note',

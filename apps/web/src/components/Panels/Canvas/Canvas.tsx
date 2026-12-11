@@ -96,11 +96,9 @@ import {
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { useWorkspaceStore } from '@/store/workspaceStore';
 import { anchorViewportCentre } from '@/utils/canvasViewport';
 import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
-import { isVisibleWorldNode } from '@/utils/spaceHierarchy';
 
 import { AnnotateOverlay } from './annotate/AnnotateOverlay';
 import { useSyncOpenableConversations } from './annotate/annotationMarkStore';
@@ -131,7 +129,6 @@ import { EdgeStyleToolbar } from './FloatingToolbars/EdgeStyleToolbar.tsx';
 import { MultiSelectToolbar } from './FloatingToolbars/MultiSelectToolbar.tsx';
 import { StrokeSelectionToolbar } from './FloatingToolbars/StrokeSelectionToolbar.tsx';
 import { ImportPlaceholderNode } from './ImportPlaceholderNode.tsx';
-import { MoveSelectionPopover } from './MoveSelectionPopover.tsx';
 import { MultiSelectResizer } from './MultiSelectResizer.tsx';
 import { CanvasPresenceLayer } from './presence/CanvasPresenceLayer.tsx';
 import { SelectionOutlines } from './SelectionOutlines.tsx';
@@ -420,25 +417,6 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const edges = useCanvasStore((state) => state.edges);
   const canvasId = useCanvasStore((state) => state.canvasId);
   useSyncOpenableConversations(canvasId, nodes);
-  const worldId = useWorkspaceStore((state) => state.worldCanvasId);
-  const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
-  const spaceTitlesStatus = useWorkspaceStore(
-    (state) => state.spaceTitlesStatus,
-  );
-  const worldHiddenIds = useMemo(
-    () =>
-      new Set(
-        canvasId === worldId
-          ? nodes
-              .filter(
-                (node) =>
-                  !isVisibleWorldNode(node, canvasId, worldId, spaceSummaries),
-              )
-              .map((node) => node.id)
-          : [],
-      ),
-    [canvasId, worldId, nodes, spaceSummaries],
-  );
   const minimapEnabled = useCanvasStore((state) => state.minimapEnabled);
   const pendingNodeType = useToolStore((state) => state.pendingNodeType);
   const toolIntent = useToolStore((state) => state.toolIntent);
@@ -529,13 +507,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     defaultViewport,
     fitInitialViewport,
     isPending: isInitialViewportPending,
-  } = useInitialCanvasViewport(
-    canvasId !== worldId || spaceTitlesStatus === 'ready'
-      ? 'ready'
-      : spaceTitlesStatus === 'error'
-        ? 'error'
-        : 'pending',
-  );
+  } = useInitialCanvasViewport();
   useRevealCreatedNodes(isInitialViewportPending);
 
   const isNotMouse = useIsNotMouse();
@@ -976,15 +948,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     nodesById,
   ]);
 
-  // Routing and rendering must agree on World visibility: hidden shortcuts
-  // cannot obstruct visible edges or reserve routing lanes.
-  const visibleNodes = useMemo(
-    () =>
-      worldHiddenIds.size
-        ? displayNodes.filter((node) => !worldHiddenIds.has(node.id))
-        : displayNodes,
-    [displayNodes, worldHiddenIds],
-  );
+  const visibleNodes = displayNodes;
   // Upload cards join the nodes React Flow renders, and only those: routing
   // and everything that reads the store keep seeing stored nodes alone.
   const flow = useImportPlaceholderFlow(canvasId, visibleNodes, isNotMouse, {
@@ -993,17 +957,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     onNodeDrag,
     onNodeDragStop,
   });
-  const visibleEdges = useMemo(
-    () =>
-      worldHiddenIds.size
-        ? displayEdges.filter(
-            (edge) =>
-              !worldHiddenIds.has(edge.source) &&
-              !worldHiddenIds.has(edge.target),
-          )
-        : displayEdges,
-    [displayEdges, worldHiddenIds],
-  );
+  const visibleEdges = displayEdges;
 
   // Cancel any other pending node placement (note / text / question) with Escape.
   useEffect(() => {
@@ -1674,7 +1628,6 @@ const CanvasContent: React.FC<CanvasProps> = ({
             {!isBoxSelecting && <StrokeSelectionToolbar />}
             <InkSigilLayer tool={tool} />
             {!isBoxSelecting && <EdgeStyleToolbar />}
-            <MoveSelectionPopover />
             <ConnectedNodePicker
               anchor={connectPicker?.anchor ?? null}
               tether={

@@ -9,7 +9,7 @@ import { resolveArtifactUrl } from '@/api/artifact';
 import { toast } from '@/components/Common/Toast';
 import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
-import useCanvasStore from '@/store/canvasStore';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import { copyImageToClipboard } from '@/utils/io/clipboard';
 import {
   canDownloadMediaSource,
@@ -28,7 +28,7 @@ export const ImagePreview = ({ data }: PreviewComponentProps) => {
     rawLabel && rawLabel.trim().length > 0
       ? rawLabel.trim()
       : t('node.nodeImage');
-  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = usePreviewCanvasId();
   const { el: headerSlotEl } = usePreviewHeaderSlot();
   const resolvedSrc = src ? resolveArtifactUrl(src, canvasId) : '';
   const isMissing = Boolean(getMissingFileKind(data));

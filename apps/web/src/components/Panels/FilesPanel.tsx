@@ -250,7 +250,7 @@ export function FilesPanel() {
         entry.name,
       );
       // The node's own Preview takes over from the node-free one.
-      if (open) closePreviewFile(reference(entry));
+      if (open) closePreviewFile(reference(entry), source.canvasId);
       setActionError(null);
     } catch (failure) {
       setActionError(

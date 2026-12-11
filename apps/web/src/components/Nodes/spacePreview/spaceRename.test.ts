@@ -272,15 +272,14 @@ describe('resolveSpaceRenameAccess', () => {
     snapshot: undefined,
     bubble: false,
     targetCanvasId: 'a',
-    worldId: 'world',
   };
 
-  it('needs a ready target that is not the World', () => {
+  it('needs a non-empty ready target', () => {
     expect(resolveSpaceRenameAccess(base)).toBe(true);
     expect(resolveSpaceRenameAccess({ ...base, targetStatus: 'loading' })).toBe(
       false,
     );
-    expect(resolveSpaceRenameAccess({ ...base, targetCanvasId: 'world' })).toBe(
+    expect(resolveSpaceRenameAccess({ ...base, targetCanvasId: '' })).toBe(
       false,
     );
   });

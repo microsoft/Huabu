@@ -41,6 +41,10 @@ function createHarness(options?: {
   edgeApplied?: boolean;
   edgeError?: Error;
   fallbackProfileId?: string | null;
+  validateLaunchOverrides?: (
+    profileId: string,
+    overrides: { model?: string; thoughtLevel?: string } | null,
+  ) => Promise<void>;
 }) {
   const execute = vi
     .fn()
@@ -83,6 +87,9 @@ function createHarness(options?: {
           ]
         : options.nodes,
     execute,
+    ...(options?.validateLaunchOverrides && {
+      validateLaunchOverrides: options.validateLaunchOverrides,
+    }),
   });
   return { service, execute };
 }
@@ -297,6 +304,59 @@ describe('AgentNodeService', () => {
         position: { x: 1, y: 2 },
       }),
     ).rejects.toMatchObject({ code: 'default_profile_unconfigured' });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('persists model and thoughtLevel overrides and returns them on the creation result', async () => {
+    const { service, execute } = createHarness({
+      validateLaunchOverrides: async () => {},
+    });
+    const result = await service.create({
+      canvasId: 'canvas-a',
+      profileId: 'profile-a',
+      position: { x: 10, y: 20 },
+      launchOverrides: {
+        model: 'gpt-5.4',
+        thoughtLevel: 'high',
+      },
+    });
+
+    expect(result).toMatchObject({
+      profileId: 'profile-a',
+      model: 'gpt-5.4',
+      thoughtLevel: 'high',
+    });
+    expect(
+      execute.mock.calls[0]?.[0].commands[0].nodes[0].data.agentLaunchOverrides,
+    ).toEqual({
+      model: 'gpt-5.4',
+      thoughtLevel: 'high',
+    });
+  });
+
+  it('rejects unsafe model tokens and unsupported Huabu thoughtLevel values before canvas writes', async () => {
+    const { service, execute } = createHarness({
+      validateLaunchOverrides: async () => {},
+    });
+
+    await expect(
+      service.create({
+        canvasId: 'canvas-a',
+        profileId: 'profile-a',
+        position: { x: 1, y: 2 },
+        launchOverrides: { model: 'bad model token' },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_launch_overrides' });
+
+    await expect(
+      service.create({
+        canvasId: 'canvas-a',
+        profileId: 'huabu',
+        position: { x: 1, y: 2 },
+        launchOverrides: { thoughtLevel: 'extreme' },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_launch_overrides' });
+
     expect(execute).not.toHaveBeenCalled();
   });
 });

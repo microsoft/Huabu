@@ -52,7 +52,6 @@ vi.mock('@/store/workspaceStore', async () => {
       workspaceId: 'workspace',
       isReady: true,
       isSyncing: false,
-      worldCanvasId: 'world',
       spaceTitles: {},
       spaceSummaries: {},
       spaceTitlesStatus: 'ready',
@@ -88,7 +87,6 @@ beforeEach(() => {
       root: 'Root',
       target: 'Target',
       old: 'Old parent',
-      world: 'World',
     },
     spaceSummaries: {
       source: {},
@@ -96,7 +94,6 @@ beforeEach(() => {
       root: {},
       target: { parentSpaceId: 'root' },
       old: {},
-      world: {},
     },
   });
   container = document.createElement('div');
@@ -177,7 +174,7 @@ describe('SpaceOrganizationPopover', () => {
     );
   }
 
-  it('excludes self, ancestors and World and disables existing direct children', async () => {
+  it('excludes self and ancestors and disables existing direct children', async () => {
     useWorkspaceStore.setState({
       spaceSummaries: {
         ...useWorkspaceStore.getState().spaceSummaries,
@@ -185,7 +182,7 @@ describe('SpaceOrganizationPopover', () => {
       },
     });
     await renderSourcePicker();
-    for (const name of ['Source', 'Old parent', 'World'])
+    for (const name of ['Source', 'Old parent'])
       expect(document.querySelector(`button[aria-label="${name}"]`)).toBeNull();
     expect(button('Descendant').disabled).toBe(true);
     expect(button('Target').disabled).toBe(false);
@@ -408,7 +405,7 @@ describe('SpaceOrganizationPopover', () => {
   it('moves the explicit source on destination selection without a confirmation dialog', async () => {
     await renderDialog();
     expect(button('Target').disabled).toBe(false);
-    for (const name of ['Source', 'Descendant', 'World'])
+    for (const name of ['Source', 'Descendant'])
       expect(document.querySelector(`button[aria-label="${name}"]`)).toBeNull();
     expect(document.querySelector('[aria-modal="true"]')).toBeNull();
     expect(document.body.textContent).not.toContain('spaceHierarchy.topLevel');

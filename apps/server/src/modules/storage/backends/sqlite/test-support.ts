@@ -6,19 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import { SqliteStoreContext, SQLITE_SCHEMA_VERSION } from './database.js';
-import { insertSpaceRow } from './rows.js';
+import { SqliteStoreContext } from './database.js';
 import { SqliteStructuredStore } from './structured-store.js';
 import { SqliteWorkspaceRepository } from './workspace-repository.js';
 import { parseJson } from '../sql/codecs.js';
-import { collisionKeyForTitle } from '../sql/identity.js';
 
-import type {
-  CanvasFile,
-  DeltaLogEntry,
-} from '../../../canvas/persistence-types.js';
+import type { DeltaLogEntry } from '../../../canvas/persistence-types.js';
 
-export const SQLITE_TEST_WORLD_ID = 'sqlite-test-world';
 export const SQLITE_TEST_WORKSPACE_NAME = 'Test Workspace';
 
 export interface SqliteTestFile {
@@ -36,9 +30,7 @@ export interface EmptySqliteTestStore extends SqliteTestFile {
   readonly cleanup: () => Promise<void>;
 }
 
-export interface OpenSqliteTestStore extends EmptySqliteTestStore {
-  readonly world: CanvasFile;
-}
+export type OpenSqliteTestStore = EmptySqliteTestStore;
 
 export function createSqliteTestFile(prefix = 'huabu-sqlite-'): SqliteTestFile {
   const directory = mkdtempSync(path.join(tmpdir(), prefix));
@@ -67,47 +59,6 @@ export function withTestDatabase<T>(
   } finally {
     database.close();
   }
-}
-
-/**
- * Seed World without reaching through the adapter under test.
- *
- * The store first creates the production schema. This helper then opens a
- * separate node:sqlite connection and uses the production row encoder, so a
- * contract cannot pass because World creation accidentally shares private
- * adapter state with the operation being exercised.
- */
-export function seedSqliteWorld(
-  filename: string,
-  workspaceId: string,
-  canvasId = SQLITE_TEST_WORLD_ID,
-): CanvasFile {
-  const record: CanvasFile = {
-    canvasId,
-    title: 'World',
-    version: 0,
-    state: { nodes: [], edges: [] },
-    createdAt: 1,
-    updatedAt: 1,
-  };
-  withTestDatabase(filename, (database) => {
-    const version = database.prepare('PRAGMA user_version').get()?.[
-      'user_version'
-    ];
-    if (version !== SQLITE_SCHEMA_VERSION) {
-      throw new Error(
-        `Expected production SQLite schema v${SQLITE_SCHEMA_VERSION}, got ${String(version)}`,
-      );
-    }
-    insertSpaceRow(
-      database,
-      workspaceId,
-      record,
-      collisionKeyForTitle(record.title, record.canvasId),
-      true,
-    );
-  });
-  return record;
 }
 
 /**
@@ -153,14 +104,7 @@ export async function openSqliteTestStore(
   prefix = 'huabu-sqlite-',
   now?: () => number,
 ): Promise<OpenSqliteTestStore> {
-  const opened = await openEmptySqliteTestStore(prefix, now);
-  try {
-    const world = seedSqliteWorld(opened.filename, opened.workspaceId);
-    return { ...opened, world };
-  } catch (error) {
-    await opened.cleanup();
-    throw error;
-  }
+  return openEmptySqliteTestStore(prefix, now);
 }
 
 export function readSqliteDeltaLog(

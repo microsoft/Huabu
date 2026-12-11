@@ -65,7 +65,13 @@ export class SqliteSpaceTasks extends SqlSpaceTasks {
     };
     super(
       () => {
-        context.assertBoundWorkspace(workspaceId, `Space Tasks(${canvasId})`);
+        const currentWorkspaceId = context.assertBoundWorkspace(
+          workspaceId,
+          `Space Tasks(${canvasId})`,
+        );
+        if (!spaceRowExists(context.database(), currentWorkspaceId, canvasId)) {
+          return { ...EMPTY_TASKS, tasks: [], runs: [] };
+        }
         return readSnapshot(context, canvasId);
       },
       mutate,

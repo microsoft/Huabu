@@ -6,6 +6,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerAppNavigate } from '@/utils/appNavigation';
+
 import CanvasPage from './CanvasPage';
 import useCanvasStore from '../../store/canvasStore';
 import { usePanelStore } from '../../store/panelStore';
@@ -13,7 +15,6 @@ import { createEmptyWorkspace } from '../../store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '../../store/previewWorkspace/store';
 
 import type * as PreviewActions from '../../store/previewWorkspace/actions';
-import type { CanvasSummary } from '@huabu/shared';
 import type { Node } from '@xyflow/react';
 
 (
@@ -31,9 +32,17 @@ const mocks = vi.hoisted(() => ({
   disconnect: vi.fn(),
   dismissMoveSuccessToasts: vi.fn(),
   workspaceId: undefined as string | undefined,
+  isReady: true,
+  isSyncing: false,
+  spaceTitles: {} as Record<string, string | null>,
+  spaceTitlesStatus: 'ready' as 'idle' | 'loading' | 'ready' | 'error',
+  spaceTitlesError: null as string | null,
+  spaceSummaries: {} as Record<
+    string,
+    { parentSpaceId?: string; parentEntryNodeId?: string }
+  >,
+  workspaceListeners: new Set<() => void>(),
   refreshSpaceTitles: vi.fn(async () => undefined),
-  worldCanvasId: null as string | null,
-  spaceSummaries: {} as Record<string, Pick<CanvasSummary, 'parentSpaceId'>>,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -97,25 +106,49 @@ vi.mock('../../store/toolStore', () => ({
     selector: (state: { setPendingNodeType: () => void }) => unknown,
   ) => selector({ setPendingNodeType: mocks.setPendingNodeType }),
 }));
-vi.mock('../../store/workspaceStore', () => ({
-  useWorkspaceStore: Object.assign(
-    (
-      selector: (state: {
-        workspaceId: string | undefined;
-        worldCanvasId: string | null;
-        spaceSummaries: typeof mocks.spaceSummaries;
-        refreshSpaceTitles: () => Promise<void>;
-      }) => unknown,
-    ) =>
-      selector({
-        workspaceId: mocks.workspaceId,
-        worldCanvasId: mocks.worldCanvasId,
-        spaceSummaries: mocks.spaceSummaries,
-        refreshSpaceTitles: mocks.refreshSpaceTitles,
-      }),
-    { subscribe: () => () => {} },
-  ),
-}));
+vi.mock('../../store/workspaceStore', async () => {
+  const { useSyncExternalStore } = await import('react');
+  const getSnapshot = () => ({
+    workspaceId: mocks.workspaceId,
+    isReady: mocks.isReady,
+    isSyncing: mocks.isSyncing,
+    spaceTitles: mocks.spaceTitles,
+    spaceTitlesStatus: mocks.spaceTitlesStatus,
+    spaceTitlesError: mocks.spaceTitlesError,
+    spaceSummaries: mocks.spaceSummaries,
+    refreshSpaceTitles: mocks.refreshSpaceTitles,
+  });
+  return {
+    useWorkspaceStore: Object.assign(
+      <T,>(selector: (state: ReturnType<typeof getSnapshot>) => T): T =>
+        useSyncExternalStore(
+          (listener) => {
+            mocks.workspaceListeners.add(listener);
+            return () => mocks.workspaceListeners.delete(listener);
+          },
+          () => selector(getSnapshot()),
+        ),
+      {
+        getState: getSnapshot,
+        subscribe: (
+          listener: (
+            next: ReturnType<typeof getSnapshot>,
+            previous: ReturnType<typeof getSnapshot>,
+          ) => void,
+        ) => {
+          let previous = getSnapshot();
+          const wrapped = () => {
+            const next = getSnapshot();
+            listener(next, previous);
+            previous = next;
+          };
+          mocks.workspaceListeners.add(wrapped);
+          return () => mocks.workspaceListeners.delete(wrapped);
+        },
+      },
+    ),
+  };
+});
 
 const CANVAS_ID = 'canvas-1';
 let container: HTMLDivElement;
@@ -192,9 +225,13 @@ beforeEach(() => {
   mocks.setPendingNodeType.mockClear();
   mocks.requestChatOpen.mockClear();
   mocks.refreshSpaceTitles.mockClear();
-  mocks.worldCanvasId = null;
-  mocks.spaceSummaries = {};
   mocks.workspaceId = undefined;
+  mocks.isReady = true;
+  mocks.isSyncing = false;
+  mocks.spaceTitles = {};
+  mocks.spaceTitlesStatus = 'ready';
+  mocks.spaceTitlesError = null;
+  mocks.spaceSummaries = {};
   mocks.dismissMoveSuccessToasts.mockClear();
   usePanelStore.setState({
     isStudio: false,
@@ -270,56 +307,6 @@ describe('CanvasPage node deep-link navigation', () => {
     expect(mocks.dismissMoveSuccessToasts).toHaveBeenCalledOnce();
   });
 
-  it('cleans loaded World selections when metadata was ready before the nodes', async () => {
-    mocks.worldCanvasId = CANVAS_ID;
-    mocks.spaceSummaries = { child: { parentSpaceId: 'parent' } };
-    await renderAt(`/canvas/${CANVAS_ID}`, node('note'), null);
-    await act(async () => {
-      useCanvasStore.getState()._setStateRaw({ isLoading: true });
-    });
-    const entry = {
-      ...node('spacePreview', { targetCanvasId: 'child' }),
-      selected: true,
-    };
-    await act(async () => {
-      useCanvasStore.getState()._setStateRaw({
-        nodes: [entry],
-        edges: [
-          { id: 'edge-1', source: entry.id, target: entry.id, selected: true },
-        ],
-        isLoading: false,
-      });
-    });
-    expect(useCanvasStore.getState().nodes[0].selected).toBe(false);
-    expect(useCanvasStore.getState().edges[0].selected).toBe(false);
-  });
-  it('clears hidden World selections in fullscreen Preview without changing geometry or saving', async () => {
-    mocks.worldCanvasId = CANVAS_ID;
-    mocks.spaceSummaries = { child: { parentSpaceId: null } };
-    const entry = {
-      ...node('spacePreview', { targetCanvasId: 'child' }),
-      selected: true,
-    };
-    const { router } = await renderAt(`/canvas/${CANVAS_ID}`, entry, null);
-    await act(async () => {
-      usePanelStore.setState({ isPreviewFullscreen: true });
-      useCanvasStore.getState()._setStateRaw({
-        edges: [
-          { id: 'edge-1', source: 'node-1', target: 'node-1', selected: true },
-        ],
-      });
-    });
-    const before = useCanvasStore.getState();
-    mocks.spaceSummaries = { child: { parentSpaceId: 'parent' } };
-    await act(async () => {
-      await router.navigate(`/canvas/${CANVAS_ID}`);
-    });
-    const after = useCanvasStore.getState();
-    expect(after.nodes[0]).toEqual({ ...entry, selected: false });
-    expect(after.edges[0]).toEqual({ ...before.edges[0], selected: false });
-    expect(after.version).toBe(before.version);
-    expect(mocks.fitNodesOnCanvas).not.toHaveBeenCalled();
-  });
   it('waits for the destination, focuses moved IDs once, and preserves return history', async () => {
     const { router, selectNodes } = await renderAt(
       `/canvas/${CANVAS_ID}`,
@@ -577,7 +564,7 @@ describe('CanvasPage node deep-link navigation', () => {
       },
     );
 
-    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(selectNodes).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).toHaveBeenCalledWith('node-1', {
       transient: false,
       markReadIntent: false,
@@ -597,9 +584,78 @@ describe('CanvasPage node deep-link navigation', () => {
       await router.navigate(`/studio/${CANVAS_ID}?node=node-1`);
     });
 
-    expect(selectNodes).toHaveBeenCalledWith(['node-1'], false);
+    expect(selectNodes).not.toHaveBeenCalled();
     expect(mocks.openPreviewNode).not.toHaveBeenCalled();
     expect(usePanelStore.getState().isLeftCollapsed).toBe(false);
     expect(usePanelStore.getState().layerLocateRequest?.nodeId).toBe('node-1');
+  });
+
+  it('clears pre-existing Canvas node selection when entering Studio', async () => {
+    await renderAt(`/studio/${CANVAS_ID}`, {
+      ...node('note'),
+      selected: true,
+    });
+
+    expect(
+      useCanvasStore.getState().nodes.some((candidate) => candidate.selected),
+    ).toBe(false);
+  });
+
+  it('defers cold spacePreview deep links and Studio focusNodeIds until spaceTitles finish loading', async () => {
+    mocks.workspaceId = 'ws-1';
+    mocks.spaceTitlesStatus = 'idle';
+    mocks.spaceTitles = {};
+    const appNav = vi.fn();
+    registerAppNavigate(appNav);
+
+    try {
+      await renderAt(
+        `/studio/${CANVAS_ID}?node=node-1`,
+        node('spacePreview', { targetCanvasId: 'child-space' }),
+        null,
+      );
+
+      // Deferred while spaceTitles are still idle/loading: no false missing toast.
+      expect(mocks.refreshSpaceTitles).toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).not.toHaveBeenCalled();
+
+      // Settle spaceTitles with target present -> deep link automatically activates.
+      await act(async () => {
+        mocks.spaceTitles = { 'child-space': 'Child Space' };
+        mocks.spaceTitlesStatus = 'ready';
+        mocks.workspaceListeners.forEach((listener) => listener());
+      });
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).toHaveBeenCalledOnce();
+
+      // Studio focusNodeIds location state also waits while spaceTitles are loading.
+      appNav.mockClear();
+      mocks.toast.mockClear();
+      mocks.spaceTitlesStatus = 'loading';
+      mocks.spaceTitles = {};
+      await act(async () => {
+        root.unmount();
+      });
+      root = createRoot(container);
+      await renderAt(
+        `/studio/${CANVAS_ID}`,
+        node('spacePreview', { targetCanvasId: 'child-space-2' }),
+        null,
+        { focusNodeIds: ['node-1'], workspaceId: 'ws-1' },
+      );
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).not.toHaveBeenCalled();
+
+      await act(async () => {
+        mocks.spaceTitles = { 'child-space-2': 'Child Space 2' };
+        mocks.spaceTitlesStatus = 'ready';
+        mocks.workspaceListeners.forEach((listener) => listener());
+      });
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(appNav).toHaveBeenCalledOnce();
+    } finally {
+      registerAppNavigate(null);
+    }
   });
 });

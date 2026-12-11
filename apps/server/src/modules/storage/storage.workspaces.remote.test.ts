@@ -6,11 +6,11 @@
  *
  * On Disk the Server waits for a folder; here there is nothing to wait for, so
  * activation is the whole of "open a Workspace" — it creates the first one,
- * points the shared connection at it, mints its World, and records that it was
- * opened. Each of those is a step the process can only take once and can only
- * take correctly: a connection left on the previous Workspace answers
- * confidently with the wrong Spaces, and a second default Workspace on every
- * restart is a database that quietly grows an empty deployment per boot.
+ * points the shared connection at it, and records that it was opened. Each of
+ * those is a step the process can only take once and can only take correctly:
+ * a connection left on the previous Workspace answers confidently with the
+ * wrong Spaces, and a second default Workspace on every restart is a database
+ * that quietly grows an empty deployment per boot.
  *
  * Run against a schema with nothing in it, because "first start" is the case
  * that cannot be reproduced by a harness that has already created a Workspace.
@@ -30,7 +30,6 @@ import {
   createSpace,
   getStorage,
   getWorkspaceRepository,
-  getWorldCanvasId,
   initStorage,
 } from './storage.js';
 import { mountTestWorkspace } from './testing.js';
@@ -88,9 +87,7 @@ it('starts a first Workspace on an empty database and reopens that same one', as
 
   await initStorage(POSTGRES);
   const first = getWorkspaceHandle();
-  const world = getWorldCanvasId();
   expect(first?.name).toBe('Default');
-  expect(world).not.toBeNull();
   expect(await getWorkspaceRepository().list()).toHaveLength(1);
   expect((await createSpace('space-first-start', 'First')).ok).toBe(true);
 
@@ -103,9 +100,6 @@ it('starts a first Workspace on an empty database and reopens that same one', as
   // restart is the failure this forecloses, and nothing would report it.
   expect(getWorkspaceHandle()?.workspaceId).toBe(first?.workspaceId);
   expect(await getWorkspaceRepository().list()).toHaveLength(1);
-  // The World is minted once per Workspace and never changes, so reopening
-  // the same Workspace must not mint a second one.
-  expect(getWorldCanvasId()).toBe(world);
   expect(
     (await getStorage().structured.spaces().list()).map(
       (entry) => entry.canvasId,
@@ -135,11 +129,10 @@ it('creates a Workspace by name here, and says why it cannot on Disk', async () 
   );
 });
 
-it('re-points the connection and the World when the active Workspace changes', async () => {
+it('re-points the connection when the active Workspace changes', async () => {
   await emptyDatabase();
   await initStorage(POSTGRES);
   const first = getWorkspaceHandle();
-  const firstWorld = getWorldCanvasId();
   if (!first) throw new Error('Expected a Workspace to have been activated');
   expect((await createSpace('space-in-first', 'In first')).ok).toBe(true);
 
@@ -151,11 +144,6 @@ it('re-points the connection and the World when the active Workspace changes', a
   // answer after it would be wrong in the same confident way.
   expect(getWorkspaceHandle()?.workspaceId).toBe(second.workspaceId);
   expect(await getStorage().structured.spaces().list()).toEqual([]);
-  // A Workspace's World is its own, so the cached id cannot survive the
-  // switch — a Portal aimed at the previous one would cross the boundary.
-  const secondWorld = getWorldCanvasId();
-  expect(secondWorld).not.toBeNull();
-  expect(secondWorld).not.toBe(firstWorld);
   // Activation also records that this Workspace was opened, which is the
   // recency a Workspace picker orders by.
   expect((await getWorkspaceRepository().list())[0].workspaceId).toBe(
@@ -164,7 +152,6 @@ it('re-points the connection and the World when the active Workspace changes', a
   expect((await createSpace('space-in-second', 'In second')).ok).toBe(true);
 
   await activateWorkspace(first);
-  expect(getWorldCanvasId()).toBe(firstWorld);
   expect(
     (await getStorage().structured.spaces().list()).map(
       (entry) => entry.canvasId,

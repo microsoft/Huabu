@@ -4,6 +4,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
+import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
 import { desktopSpaceStorage } from '@/utils/desktopStorage';
 import { isMobileViewport } from '@/utils/spaceRoute';
 
@@ -116,7 +117,7 @@ export function lastFilesDevice(
 
 export const usePanelStore = create<PanelState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       leftMode: 'layers',
       filesLocation: null,
       filesLastPaths: {},
@@ -149,7 +150,14 @@ export const usePanelStore = create<PanelState>()(
       requestFocusCanvasSearch: () =>
         set((s) => ({
           isLeftCollapsed: false,
-          leftMode: s.leftMode === 'topics' ? 'topics' : 'layers',
+          leftMode:
+            s.leftMode === 'topics'
+              ? 'topics'
+              : s.leftMode === 'layers'
+                ? 'layers'
+                : s.isStudio
+                  ? 'topics'
+                  : 'layers',
           focusCanvasSearchRequest: (s.focusCanvasSearchRequest ?? 0) + 1,
         })),
 
@@ -190,7 +198,10 @@ export const usePanelStore = create<PanelState>()(
           isPreviewFullscreen: !s.isPreviewFullscreen,
           ...(!s.isPreviewFullscreen ? { isRightCollapsed: false } : {}),
         })),
-      enterStudio: ({ openSidebar }) =>
+      enterStudio: ({ openSidebar }) => {
+        if (!get().isStudio) {
+          useSidebarSelectionStore.getState().clearSelection();
+        }
         set((s) => ({
           isStudio: true,
           isPreviewFullscreen: true,
@@ -201,13 +212,16 @@ export const usePanelStore = create<PanelState>()(
             : s.leftMode === 'files'
               ? 'files'
               : 'topics',
-        })),
-      exitStudio: (options) =>
+        }));
+      },
+      exitStudio: (options) => {
+        useSidebarSelectionStore.getState().clearSelection();
         set({
           isStudio: false,
           isPreviewFullscreen: false,
           ...(options?.collapseRightIfEmpty ? { isRightCollapsed: true } : {}),
-        }),
+        });
+      },
       setRightCollapsed: (collapsed) =>
         set((s) => {
           const nextFullscreen = collapsed ? false : s.isPreviewFullscreen;

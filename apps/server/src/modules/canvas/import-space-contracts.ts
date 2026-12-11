@@ -97,6 +97,7 @@ const attachmentFields = {
   content: 'link',
   label: null,
   filename: null,
+  originCanvasId: 'spaceId',
   originNodeId: 'nodeId',
   originNodeIds: 'nodeIds',
   url: 'link',

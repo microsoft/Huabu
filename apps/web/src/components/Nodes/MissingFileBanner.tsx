@@ -5,9 +5,8 @@ import { Trash2 } from 'lucide-react';
 import { memo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import useCanvasStore from '@/store/canvasStore';
-
 import { NodeNotice } from './NodeNotice';
+import { usePreviewDeleteNodes } from './PreviewSpaceContext';
 
 export { getMissingFileKind } from './missingFile';
 export type { MissingFileKind } from './missingFile';
@@ -28,7 +27,7 @@ export interface MissingFileBannerProps {
 export const MissingFileBanner = memo(
   ({ nodeId, name }: MissingFileBannerProps) => {
     const { t } = useTranslation();
-    const deleteNodes = useCanvasStore((s) => s.deleteNodes);
+    const deleteNodes = usePreviewDeleteNodes();
 
     const handleRemove = useCallback(
       () => deleteNodes([nodeId]),

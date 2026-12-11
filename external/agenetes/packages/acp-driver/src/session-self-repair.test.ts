@@ -338,6 +338,7 @@ describe('ACP Handle session self-repair', () => {
         undefined,
         'Deployment',
         namespace,
+        { model: 'model-1' },
       );
 
       spawn.resolve({ sessionId: 'session-repaired', pid: 42 });
@@ -383,6 +384,7 @@ describe('ACP Handle session self-repair', () => {
       undefined,
       'Deployment',
       namespace,
+      { model: 'model-1' },
     );
     expect(repaired.persistedToDisk).toBe(false);
   });

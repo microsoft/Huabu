@@ -19,6 +19,7 @@ import {
   useSensors,
   type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -42,6 +43,7 @@ import { Button } from '@/components/Common/Button';
 import { Modal } from '@/components/Common/Modal';
 import { TabPointerSensor } from '@/components/Common/TabPointerSensor';
 import { createQuestionNodeAndCompose } from '@/components/Nodes/question/questionCompose';
+import { requestCreateChildSpace } from '@/components/Space/createChildSpaceAction';
 import { useConversationTitles } from '@/hooks/useConversationTitles';
 import useCanvasStore, {
   selectCanWriteCanvas,
@@ -60,6 +62,7 @@ import {
 import {
   closeTab as previewCloseTab,
   closeTabs as previewCloseTabs,
+  resolveWorkspaceScopedCanvasId,
 } from '@/store/previewWorkspace/model';
 import {
   messageListViewKey,
@@ -71,6 +74,20 @@ import {
   usePreviewWorkspaceStore,
   type PreviewWorkspaceState,
 } from '@/store/previewWorkspace/store';
+import {
+  addSpaceNode,
+  endSpaceNodeEditing,
+  ensureSpaceLoaded,
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
+import {
+  clearPointerChatDropHover,
+  dropNodesOnChatAtPoint,
+  extractDndPointerCoordinates,
+  updatePointerChatDropHover,
+} from '@/utils/io/chatNodeDrop';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 import { useIsMobileViewport } from '@/utils/spaceRoute';
 
@@ -187,10 +204,17 @@ export function PreviewWorkspace({
       pageLifecycle.register('preview-editors', {
         settle: () => {
           const current = usePreviewWorkspaceStore.getState().workspace;
-          const { nodes } = useCanvasStore.getState();
           for (const group of current.groups) {
-            if (group.activeTabId)
-              settleActivePreviewTab(current, nodes, group.activeTabId);
+            if (!group.activeTabId) continue;
+            const target = current.tabs[group.activeTabId]?.target;
+            if (target?.kind !== 'node') continue;
+            const snapshot = getSpaceSnapshot(target.canvasId);
+            settleActivePreviewTab(
+              current,
+              snapshot.nodes,
+              group.activeTabId,
+              (nodeId) => endSpaceNodeEditing(target.canvasId, nodeId),
+            );
           }
         },
       }),
@@ -198,6 +222,10 @@ export function PreviewWorkspace({
   );
   useConversationTitles(workspace);
   const canvasId = usePreviewWorkspaceStore((s) => s.canvasId);
+  const workspaceMode = usePreviewWorkspaceStore((s) => s.mode);
+  const studioWorkspaceId = usePreviewWorkspaceStore(
+    (s) => s.studioWorkspaceId,
+  );
   const canWrite = useCanvasStore(selectCanWriteCanvas);
   const nodeFocusRequest = usePreviewWorkspaceStore((s) => s.nodeFocusRequest);
   const chatOpenRequest = usePreviewWorkspaceStore((s) => s.chatOpenRequest);
@@ -245,6 +273,7 @@ export function PreviewWorkspace({
     () => Object.values(workspace.tabs).map(({ target }) => target),
     [workspace.tabs],
   );
+  const pooledDocuments = useSpaceDocumentStore((s) => s.documents);
   const scrollViewKeys = useCanvasStore(
     useShallow((state) =>
       scrollTargets.map((target) => {
@@ -255,7 +284,11 @@ export function PreviewWorkspace({
         // Cross-origin frame scroll state is neither accessible nor retained.
         if (target.kind === 'url') return undefined;
 
-        const node = state.nodes.find(
+        const spaceNodes =
+          target.canvasId === state.canvasId
+            ? state.nodes
+            : (pooledDocuments[target.canvasId]?.nodes ?? []);
+        const node = spaceNodes.find(
           (candidate) => candidate.id === target.nodeId,
         );
         if (!node) return undefined;
@@ -281,9 +314,14 @@ export function PreviewWorkspace({
     return registrations;
   }, [scrollTargets, scrollViewKeys]);
 
+  const scrollScopeKey =
+    workspaceMode === 'studio'
+      ? `studio:${studioWorkspaceId || 'default'}`
+      : canvasId;
+
   useEffect(() => {
-    reconcilePreviewScrollTargets(canvasId, scrollRegistrations);
-  }, [canvasId, scrollRegistrations]);
+    reconcilePreviewScrollTargets(scrollScopeKey, scrollRegistrations);
+  }, [scrollScopeKey, scrollRegistrations]);
 
   const activateWorkspaceTab = activateTab;
 
@@ -404,41 +442,135 @@ export function PreviewWorkspace({
     closingFocusRef.current = document.activeElement;
     closeEmptyGroup(groupId);
   };
+  const resolveCreationCanvasId = useCallback(
+    (groupId?: string): string => {
+      if (!isStudio) return canvasId;
+      const current = usePreviewWorkspaceStore.getState().workspace;
+      const group =
+        (groupId ? current.groups.find((g) => g.id === groupId) : undefined) ??
+        current.groups.find((g) => g.id === current.activeGroupId) ??
+        current.groups[0];
+      const activeTargetCanvasId = group?.activeTabId
+        ? current.tabs[group.activeTabId]?.target.canvasId
+        : undefined;
+      if (activeTargetCanvasId) return activeTargetCanvasId;
+      if (canvasId) return canvasId;
+      const activeStoreCanvasId = resolveWorkspaceScopedCanvasId(
+        useCanvasStore.getState(),
+        useWorkspaceStore.getState().workspaceId,
+      );
+      if (activeStoreCanvasId) return activeStoreCanvasId;
+      return Object.keys(useWorkspaceStore.getState().spaceTitles)[0] ?? '';
+    },
+    [canvasId, isStudio],
+  );
   const openNewChat = useCallback(
     (groupId: string) => {
-      if (!canvasId) return;
-      void createWorkspaceChat(groupId);
+      const targetCanvasId = resolveCreationCanvasId(groupId);
+      if (!targetCanvasId) return;
+      void createWorkspaceChat(groupId, targetCanvasId);
     },
-    [canvasId],
+    [resolveCreationCanvasId],
+  );
+  const canOfferCreation = (groupId: string) => {
+    const targetCanvasId = resolveCreationCanvasId(groupId);
+    if (!targetCanvasId) return false;
+    const snapshot = getSpaceSnapshot(targetCanvasId);
+    return !snapshot.notFound && (snapshot.isLoading || snapshot.canWrite);
+  };
+  const captureCreationGuard = useCallback(
+    (groupId: string, targetCanvasId: string) => {
+      const workspaceIdAtStart = useWorkspaceStore.getState().workspaceId;
+      const layoutAtStart = usePreviewWorkspaceStore.getState();
+      return () => {
+        const current = usePreviewWorkspaceStore.getState();
+        return (
+          useWorkspaceStore.getState().workspaceId === workspaceIdAtStart &&
+          current.mode === layoutAtStart.mode &&
+          current.canvasId === layoutAtStart.canvasId &&
+          current.studioWorkspaceId === layoutAtStart.studioWorkspaceId &&
+          current.workspace.groups.some((group) => group.id === groupId) &&
+          getSpaceSnapshot(targetCanvasId).canWrite
+        );
+      };
+    },
+    [],
   );
   const openNewAgent = (groupId: string) => {
-    const canvas = useCanvasStore.getState();
-    if (!canvasId || !selectCanWriteCanvas(canvas)) return;
-    void createQuestionNodeAndCompose({
-      addNode: (input) => canvas.addNode({ ...input, selectOnCreate: true }),
-      canvasId,
-      previewOptions: { groupId, transient: false },
-      isCurrent: () => selectCanWriteCanvas(useCanvasStore.getState()),
-    });
+    const targetCanvasId = resolveCreationCanvasId(groupId);
+    if (!targetCanvasId) return;
+    const isCurrent = captureCreationGuard(groupId, targetCanvasId);
+    void (async () => {
+      await ensureSpaceLoaded(targetCanvasId);
+      if (!isCurrent()) return;
+      await createQuestionNodeAndCompose({
+        addNode: (input) => {
+          addSpaceNode(targetCanvasId, { ...input, selectOnCreate: !isStudio });
+        },
+        canvasId: targetCanvasId,
+        previewOptions: { groupId, transient: false },
+        isCurrent,
+      });
+    })();
   };
   const openNewNote = (groupId: string) => {
-    const canvas = useCanvasStore.getState();
-    if (!canvasId || !selectCanWriteCanvas(canvas)) return;
-    const noteId = createId('node');
-    canvas.addNode({
-      id: noteId,
-      nodeType: 'note',
-      data: { content: '', origin: { type: 'user-created' } },
-      selectOnCreate: true,
-    });
-    if (useCanvasStore.getState().nodes.some((node) => node.id === noteId)) {
-      openPreviewNode(noteId, {
-        groupId,
-        transient: false,
-        userInitiated: true,
+    const targetCanvasId = resolveCreationCanvasId(groupId);
+    if (!targetCanvasId) return;
+    const isCurrent = captureCreationGuard(groupId, targetCanvasId);
+    const createInSpace = () => {
+      if (!isCurrent()) return;
+      const noteId = createId('node');
+      addSpaceNode(targetCanvasId, {
+        id: noteId,
+        nodeType: 'note',
+        data: { content: '', origin: { type: 'user-created' } },
+        selectOnCreate: !isStudio,
       });
+      if (
+        getSpaceSnapshot(targetCanvasId).nodes.some(
+          (node) => node.id === noteId,
+        )
+      ) {
+        openPreviewNode(noteId, {
+          canvasId: targetCanvasId,
+          groupId,
+          transient: false,
+          userInitiated: true,
+        });
+      }
+    };
+    if (
+      useCanvasStore.getState().canvasId === targetCanvasId ||
+      !getSpaceSnapshot(targetCanvasId).isLoading
+    ) {
+      createInSpace();
+      return;
     }
+    void ensureSpaceLoaded(targetCanvasId).then(createInSpace);
   };
+  const openNewChildSpace = useCallback(
+    (groupId: string) => {
+      const targetCanvasId = resolveCreationCanvasId(groupId);
+      if (!targetCanvasId) return;
+      const isCurrent = captureCreationGuard(groupId, targetCanvasId);
+      const createInSpace = () => {
+        if (!isCurrent()) return;
+        requestCreateChildSpace(undefined, [], {
+          autoPlace: true,
+          canvasId: targetCanvasId,
+        });
+      };
+      if (
+        useCanvasStore.getState().canvasId === targetCanvasId ||
+        !getSpaceSnapshot(targetCanvasId).isLoading
+      ) {
+        createInSpace();
+        return;
+      }
+      void ensureSpaceLoaded(targetCanvasId).then(createInSpace);
+    },
+    [resolveCreationCanvasId, captureCreationGuard],
+  );
 
   const containerRef = useRef<HTMLDivElement>(null);
   const separatorDragCleanupRef = useRef<(() => void) | null>(null);
@@ -479,6 +611,7 @@ export function PreviewWorkspace({
   );
 
   const clearTabDrag = useCallback(() => {
+    clearPointerChatDropHover();
     setActiveDragTabId(null);
     setDragOverId(null);
   }, []);
@@ -487,15 +620,46 @@ export function PreviewWorkspace({
     setActiveDragTabId(String(active.id));
   }, []);
 
+  const onTabDragMove = useCallback((event: DragMoveEvent) => {
+    const tab =
+      usePreviewWorkspaceStore.getState().workspace.tabs[
+        String(event.active.id)
+      ];
+    if (tab?.target.kind !== 'node') {
+      clearPointerChatDropHover();
+      return;
+    }
+    if (
+      updatePointerChatDropHover(
+        extractDndPointerCoordinates(event),
+        tab.target.canvasId,
+      )
+    ) {
+      setDragOverId(null);
+    }
+  }, []);
+
   const onTabDragOver = useCallback(({ over }: DragOverEvent) => {
     setDragOverId(over ? String(over.id) : null);
   }, []);
 
   const onTabDragEnd = useCallback(
-    ({ active, over }: DragEndEvent) => {
-      clearTabDrag();
-      if (!over) return;
+    (event: DragEndEvent) => {
+      const { active, over } = event;
       const tabId = String(active.id);
+      const tab = usePreviewWorkspaceStore.getState().workspace.tabs[tabId];
+      clearTabDrag();
+      if (
+        tab?.target.kind === 'node' &&
+        dropNodesOnChatAtPoint(
+          extractDndPointerCoordinates(event),
+          tab.target.canvasId,
+          [tab.target.nodeId],
+        )
+      ) {
+        return;
+      }
+      if (!over) return;
       const destination = resolveTabDropDestination(
         usePreviewWorkspaceStore.getState().workspace,
         tabId,
@@ -587,6 +751,7 @@ export function PreviewWorkspace({
       sensors={sensors}
       collisionDetection={tabCollisionDetection}
       onDragStart={onTabDragStart}
+      onDragMove={onTabDragMove}
       onDragOver={onTabDragOver}
       onDragEnd={onTabDragEnd}
       onDragCancel={clearTabDrag}
@@ -661,8 +826,21 @@ export function PreviewWorkspace({
                     : () => closeWorkspaceEmptyGroup(group.id)
                 }
                 onNewChat={() => openNewChat(group.id)}
-                onNewAgent={canWrite ? () => openNewAgent(group.id) : undefined}
-                onNewNote={canWrite ? () => openNewNote(group.id) : undefined}
+                onNewAgent={
+                  (isStudio ? canOfferCreation(group.id) : canWrite)
+                    ? () => openNewAgent(group.id)
+                    : undefined
+                }
+                onNewNote={
+                  (isStudio ? canOfferCreation(group.id) : canWrite)
+                    ? () => openNewNote(group.id)
+                    : undefined
+                }
+                onNewChildSpace={
+                  isStudio && canOfferCreation(group.id)
+                    ? () => openNewChildSpace(group.id)
+                    : undefined
+                }
                 onOpenTopics={onOpenTopics}
                 tabDropIndicator={tabDropIndicator}
                 isFullscreen={isFullscreen}

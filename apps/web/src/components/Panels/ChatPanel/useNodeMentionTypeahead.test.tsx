@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as canvasApi from '@/api/canvas';
 import { ChatSessionProvider, type ChatSession } from '@/hooks/useChatSession';
 import en from '@/i18n/resources/en/common.json';
 import useCanvasStore from '@/store/canvasStore';
@@ -14,6 +15,9 @@ import {
   selectThreadPendingAttachments,
   useChatStore,
 } from '@/store/chatStore';
+import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
+import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { NodeMentionMenu } from './NodeMentionMenu';
 import {
@@ -329,4 +333,142 @@ describe('node mention typeahead', () => {
     act(() => useChatStore.getState().removePendingAttachment('thread', 0));
     expect(input().value).toBe('@研究笔记 ');
   });
+
+  it.each(['note', 'pdf-edited'])(
+    'keeps Other Spaces collapsed, excludes hidden Spaces, and attaches a cross-Space %s snapshot without overwriting newer edits',
+    async (kind) => {
+      type PdfContent = Awaited<ReturnType<typeof canvasApi.getNodeContent>>;
+      let resolvePdfContent!: (content: PdfContent) => void;
+      const pdfContent = new Promise<PdfContent>((resolve) => {
+        resolvePdfContent = resolve;
+      });
+      const readContent = vi
+        .spyOn(canvasApi, 'getNodeContent')
+        .mockReturnValue(pdfContent);
+      useWorkspaceStore.setState({
+        workspaceId: 'ws-test',
+        spaceTitles: {
+          canvas: 'Alpha Space',
+          'space-b': 'Beta Space',
+          'space-hidden': 'Hidden Space',
+        },
+        spaceSummaries: {
+          'space-b': { updatedAt: 200 },
+          'space-hidden': { updatedAt: 300 },
+        },
+      });
+      useHiddenSpacesStore.setState({
+        workspaceScope: 'ws-test',
+        hiddenCanvasIds: ['space-hidden'],
+        showHiddenSpaces: false,
+      });
+      useSpaceDocumentStore.setState({
+        documents: {
+          'space-b': {
+            canvasId: 'space-b',
+            title: 'Beta Space',
+            nodes: [
+              {
+                id: 'remote-note-1',
+                type: kind === 'note' ? 'note' : 'pdf',
+                position: { x: 0, y: 0 },
+                data:
+                  kind === 'note'
+                    ? { label: 'Remote Spec', content: 'Cross-space spec body' }
+                    : { label: 'Remote Spec', src: 'paper.pdf' },
+              },
+            ],
+            edges: [],
+            version: 1,
+            basis: null,
+            contentPosition: null,
+            access: null,
+            isLoading: false,
+            notFound: false,
+          },
+          'space-hidden': {
+            canvasId: 'space-hidden',
+            title: 'Hidden Space',
+            nodes: [
+              {
+                id: 'hidden-note-1',
+                type: 'note',
+                position: { x: 0, y: 0 },
+                data: { label: 'Secret Note', content: 'Hidden body' },
+              },
+            ],
+            edges: [],
+            version: 1,
+            basis: null,
+            contentPosition: null,
+            access: null,
+            isLoading: false,
+            notFound: false,
+          },
+        },
+      });
+
+      render();
+      type('@Remote');
+      // Before expanding Other Spaces, remote candidates are collapsed behind the toggle.
+      expect(container.querySelectorAll('[role="option"]')).toHaveLength(0);
+      const toggleBtn = Array.from(container.querySelectorAll('button')).find(
+        (btn) => btn.getAttribute('aria-expanded') === 'false',
+      );
+      expect(toggleBtn).toBeDefined();
+
+      act(() => toggleBtn?.click());
+      const options =
+        container.querySelectorAll<HTMLButtonElement>('[role="option"]');
+      expect(options).toHaveLength(1);
+      expect(options[0].textContent).toContain('Remote Spec');
+      expect(options[0].textContent).toContain('Beta Space');
+      expect(container.textContent).not.toContain('Secret Note');
+
+      if (kind === 'note') {
+        await act(async () => options[0].click());
+      } else {
+        act(() => options[0].click());
+        expect(
+          selectThreadPendingAttachments(useChatStore.getState(), 'thread'),
+        ).toEqual([]);
+        type('@Remote with a new edit');
+        await act(async () => {
+          resolvePdfContent({
+            nodeId: 'remote-note-1',
+            type: 'pdf',
+            label: 'Remote Spec',
+            content: 'Cross-space spec body',
+            rev: 'revision',
+          });
+          await pdfContent;
+        });
+        expect(readContent).toHaveBeenCalledExactlyOnceWith(
+          'space-b',
+          'remote-note-1',
+        );
+      }
+      expect(input().value).toBe(
+        kind === 'note' ? '@Remote Spec ' : '@Remote with a new edit',
+      );
+      expect(
+        selectThreadPendingAttachments(useChatStore.getState(), 'thread'),
+      ).toEqual([
+        {
+          type: kind === 'note' ? 'text' : 'pdf',
+          source: 'selection',
+          originNodeId: 'remote-note-1',
+          originCanvasId: 'space-b',
+          label: 'Remote Spec (Beta Space)',
+          content: 'Cross-space spec body',
+          ...(kind === 'note'
+            ? {}
+            : { url: expect.stringContaining('paper.pdf') }),
+        },
+      ]);
+
+      useSpaceDocumentStore.getState().resetAll();
+      useHiddenSpacesStore.setState({ hiddenCanvasIds: [] });
+    },
+  );
 });

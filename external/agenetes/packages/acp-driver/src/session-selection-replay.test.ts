@@ -6,6 +6,7 @@ import {
   hydrateSelectionsFromPersistedMeta,
   reconcileSessionSelections,
   resolveInitialPreferenceSelections,
+  resolveSpawnSessionPreferences,
   seedInitialPreferences,
 } from './session.js';
 
@@ -566,5 +567,179 @@ describe('selection replay ordering', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('ephemeral spawn session preferences', () => {
+  it('omits Windows environment expansions from fresh and resumed preferences', () => {
+    expect(
+      resolveSpawnSessionPreferences({
+        initialPreferences: {
+          model: '%USERPROFILE%',
+          thoughtLevel: '%PATH%',
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      resolveSpawnSessionPreferences(
+        {},
+        {
+          driverState: {},
+          metadata: {
+            currentModelId: '%USERPROFILE%',
+            selections: { model: '%USERPROFILE%', thoughtLevel: '%PATH%' },
+          },
+        },
+      ),
+    ).toBeUndefined();
+  });
+
+  it('derives fresh spawn preferences from initialPreferences and omits unsafe tokens', () => {
+    expect(
+      resolveSpawnSessionPreferences({
+        initialPreferences: {
+          model: 'gemini-3.8-flash',
+          thoughtLevel: 'low',
+        },
+      }),
+    ).toEqual({
+      model: 'gemini-3.8-flash',
+      thoughtLevel: 'low',
+    });
+
+    expect(
+      resolveSpawnSessionPreferences({
+        initialPreferences: {
+          model: 'bad model with spaces',
+          thoughtLevel: 'high',
+        },
+      }),
+    ).toEqual({
+      thoughtLevel: 'high',
+    });
+  });
+
+  it('pins resumed sessions to explicit selections first and observed session defaults second', () => {
+    expect(
+      resolveSpawnSessionPreferences(
+        {
+          initialPreferences: { model: 'profile-default' },
+        },
+        {
+          driverState: {},
+          metadata: {
+            currentModelId: 'gpt-6.2-sol',
+            configOptions: [
+              { ...configOption('model', 'gpt-6.2-sol'), category: 'model' },
+              {
+                ...configOption('reasoning_effort', 'medium'),
+                category: 'thought_level',
+              },
+            ],
+            selections: {
+              model: 'gemini-3.8-flash',
+              reasoning_effort: 'low',
+            },
+          },
+        },
+      ),
+    ).toEqual({
+      model: 'gemini-3.8-flash',
+      thoughtLevel: 'low',
+    });
+
+    // Unoverridden resumed thread (`selections` empty) still pins to its
+    // previously observed session model + thought level across reconnects.
+    expect(
+      resolveSpawnSessionPreferences(
+        {},
+        {
+          driverState: {},
+          metadata: {
+            currentModelId: 'gpt-6.2-sol',
+            configOptions: [
+              {
+                ...configOption('reasoning_effort', 'medium'),
+                category: 'thought_level',
+              },
+            ],
+            selections: {},
+          },
+        },
+      ),
+    ).toEqual({
+      model: 'gpt-6.2-sol',
+      thoughtLevel: 'medium',
+    });
+  });
+
+  it('skips control-channel model and thought-level RPCs when CLI flags already applied them, even on resume', async () => {
+    const e = entry({
+      configOptions: [
+        { ...configOption('model', 'gemini-3.8-flash'), category: 'model' },
+        {
+          ...configOption('reasoning_effort', 'low'),
+          category: 'thought_level',
+        },
+        configOption('allow_all', true),
+      ] as unknown as AcpSessionEntry['configOptions'],
+      selections: {
+        model: 'gemini-3.8-flash',
+        reasoning_effort: 'low',
+        mode: 'plan',
+        allow_all: true,
+      },
+    });
+
+    await reconcileSessionSelections(e, logger, {
+      agentViewIsLive: false,
+      appliedSessionPreferences: {
+        model: 'gemini-3.8-flash',
+        thoughtLevel: 'low',
+      },
+    });
+
+    const c = e.client as unknown as ReturnType<typeof client>;
+    expect(c.setSessionMode).toHaveBeenCalledWith('session_1', 'plan');
+    expect(c.setSessionConfigOption).toHaveBeenCalledTimes(1);
+    expect(c.setSessionConfigOption).toHaveBeenCalledWith(
+      'session_1',
+      'allow_all',
+      true,
+    );
+    expect(c.setSessionModel).not.toHaveBeenCalled();
+  });
+
+  it('still falls back to control-channel RPCs when the harness did not apply CLI flags', async () => {
+    const e = entry({
+      configOptions: [
+        { ...configOption('model', 'default-model'), category: 'model' },
+        {
+          ...configOption('reasoning_effort', 'medium'),
+          category: 'thought_level',
+        },
+      ] as unknown as AcpSessionEntry['configOptions'],
+      selections: {
+        model: 'claude-sonnet-4-6',
+        reasoning_effort: 'high',
+      },
+    });
+
+    await reconcileSessionSelections(e, logger, {
+      agentViewIsLive: false,
+      appliedSessionPreferences: undefined,
+    });
+
+    const c = e.client as unknown as ReturnType<typeof client>;
+    expect(c.setSessionConfigOption).toHaveBeenCalledWith(
+      'session_1',
+      'model',
+      'claude-sonnet-4-6',
+    );
+    expect(c.setSessionConfigOption).toHaveBeenCalledWith(
+      'session_1',
+      'reasoning_effort',
+      'high',
+    );
   });
 });

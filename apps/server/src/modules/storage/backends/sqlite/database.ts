@@ -34,15 +34,6 @@ import type { StorageHealth } from '../../ports/common.js';
 export { SQLITE_MIGRATIONS, SQLITE_SCHEMA_VERSION } from './schema.js';
 export type { SqliteMigration } from './schema.js';
 
-/**
- * The collision key the hidden World Space is filed under.
- *
- * Unreachable from any user title: `toSafeFilename` strips leading dots, so
- * no requested name normalizes to it and the World slot cannot be taken by
- * an ordinary Space.
- */
-export const SQLITE_WORLD_COLLISION_KEY = '.world';
-
 /** Milliseconds a statement waits for a lock before reporting SQLITE_BUSY. */
 export const BUSY_TIMEOUT_MS = 5_000;
 

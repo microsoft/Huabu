@@ -345,11 +345,10 @@ describe('stored order keys on a Disk Workspace folder', () => {
     mounted = await mountTestWorkspace(PROFILES[0], 'huabu-order-keys-files-');
     await writeLegacySpace(mounted);
     const before = recordFiles(mounted.workspacePath);
-    expect(Object.keys(before).sort()).toEqual(['.world', 'Legacy']);
+    expect(Object.keys(before).sort()).toEqual(['Legacy']);
 
     prepareWorkspaceOnDisk(mounted.workspacePath);
     const once = recordFiles(mounted.workspacePath);
-    expect(once['.world']).toBe(before['.world']);
     expect(once['Legacy']).not.toBe(before['Legacy']);
 
     prepareWorkspaceOnDisk(mounted.workspacePath);

@@ -13,6 +13,7 @@ import {
 } from '@/api/threadChanges';
 import useCanvasStore from '@/store/canvasStore';
 import { useSeenChangesStore } from '@/store/seenChangesStore';
+import { getSpaceSnapshot } from '@/store/spaceDocumentStore';
 
 import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
 export { isChangeStale };
@@ -64,6 +65,7 @@ interface AcpThreadChangesState {
     threadId: string,
     records: CanvasChangeRecord[],
     skippedNodeIds?: string[],
+    canvasId?: string,
   ) => void;
   /** Accept (keep) — discard the review record without touching the canvas. */
   accept: (
@@ -82,7 +84,7 @@ interface AcpThreadChangesState {
   /** Revert every non-stale change in a thread (reverse order). */
   revertAll: (canvasId: string, threadId: string) => Promise<void>;
   /** True when the change targets a node modified since (revert unsafe). */
-  isStale: (record: CanvasChangeRecord) => boolean;
+  isStale: (record: CanvasChangeRecord, canvasId?: string) => boolean;
 }
 
 /** As many threads as one Space query names; the route refuses more. */
@@ -160,7 +162,12 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
       }
     },
 
-    replaceFromBroadcast: (threadId, records, skippedNodeIds = []) => {
+    replaceFromBroadcast: (
+      threadId,
+      records,
+      skippedNodeIds = [],
+      canvasId,
+    ) => {
       // The broadcast carries the thread's full coalesced list (one net
       // record per entity), so replace rather than append — this also
       // drops rows whose net effect became nothing (e.g. create+delete).
@@ -174,7 +181,8 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
       );
       // What a broadcast says is newer than any read still in flight for
       // this thread; that read's answer must not replace it.
-      const key = `${useCanvasStore.getState().canvasId}\0${threadId}`;
+      const targetCanvasId = canvasId ?? useCanvasStore.getState().canvasId;
+      const key = `${targetCanvasId}\0${threadId}`;
       loadGenerationByThread.set(
         key,
         (loadGenerationByThread.get(key) ?? 0) + 1,
@@ -229,7 +237,7 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
     revertAll: async (canvasId, threadId) => {
       const list = get().byThread[threadId] ?? [];
       // Only revert non-stale changes; leave stale ones for manual review.
-      const revertable = list.filter((r) => !get().isStale(r));
+      const revertable = list.filter((r) => !get().isStale(r, canvasId));
       if (revertable.length === 0) return;
       const revertableIds = new Set(revertable.map((r) => r.id));
       // Optimistically drop the revertable rows; keep stale ones.
@@ -255,9 +263,11 @@ export const useAcpThreadChangesStore = create<AcpThreadChangesState>(
       if (failed) void get().load(canvasId, threadId);
     },
 
-    isStale: (record) => {
-      const { nodes, edges } = useCanvasStore.getState();
-      return isChangeStale(record, nodes, edges);
+    isStale: (record, canvasId) => {
+      const snap = canvasId
+        ? getSpaceSnapshot(canvasId)
+        : useCanvasStore.getState();
+      return isChangeStale(record, snap.nodes, snap.edges);
     },
   }),
 );

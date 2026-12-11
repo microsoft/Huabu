@@ -189,6 +189,22 @@ export interface BuildAcpWorkloadSpecOptions {
   spacePrompt?: string;
 }
 
+function mergeInitialSessionPreferences(
+  ...layers: Array<AgentInitialPreferences | undefined>
+): AgentInitialPreferences | undefined {
+  let merged: AgentInitialPreferences | undefined;
+  for (const layer of layers) {
+    if (!layer) continue;
+    for (const key of ['model', 'thoughtLevel'] as const) {
+      const value = layer[key];
+      if (typeof value === 'string' && value.length > 0) {
+        merged = { ...merged, [key]: value };
+      }
+    }
+  }
+  return merged;
+}
+
 export async function buildAcpWorkloadSpec(
   opts: BuildAcpWorkloadSpecOptions,
 ): Promise<AcpWorkloadSpec> {
@@ -214,8 +230,16 @@ export async function buildAcpWorkloadSpec(
   cwd = workingDirPath ?? cwd;
   recipe = applyWorkingDirectoryOverride(recipe, workingDirPath);
 
-  const initialPreferences =
-    opts.initialPreferences ?? profileSessionPreferences(stored);
+  const initialPreferences = mergeInitialSessionPreferences(
+    profileSessionPreferences(stored),
+    opts.launchOverrides
+      ? {
+          model: opts.launchOverrides.model,
+          thoughtLevel: opts.launchOverrides.thoughtLevel,
+        }
+      : undefined,
+    opts.initialPreferences,
+  );
   // Resolved against the catalogue the user was shown, so the session starts
   // on those values without waiting for the agent to advertise its own.
   const observation = readProfileObservation(stored);

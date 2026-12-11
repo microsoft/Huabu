@@ -26,6 +26,8 @@ import { TextInput } from '../../Common/TextInput';
 interface CanvasSearchInputProps {
   inputRef?: React.RefObject<HTMLInputElement>;
   closeOnUnmount?: boolean;
+  /** When set (Studio Workspace Topics), searches across all listed Workspace Spaces. */
+  workspaceCanvasIds?: readonly string[];
 }
 
 const searchShortcutKeys = getShortcutKeys('search.open');
@@ -44,9 +46,27 @@ export function ensureCanvasSearchScope(canvasId: string | null): void {
   s.open({ kind: 'canvas', canvasId });
 }
 
+export function ensureWorkspaceSearchScope(canvasIds: readonly string[]): void {
+  const s = useSearchStore.getState();
+  if (s.scope?.kind === 'workspace') {
+    const prev = s.scope.canvasIds;
+    const same =
+      prev.length === canvasIds.length &&
+      prev.every((id, idx) => id === canvasIds[idx]);
+    if (!same) {
+      useSearchStore.setState({
+        scope: { kind: 'workspace', canvasIds },
+      });
+    }
+    return;
+  }
+  s.open({ kind: 'workspace', canvasIds });
+}
+
 export const CanvasSearchInput = ({
   inputRef: externalRef,
   closeOnUnmount = true,
+  workspaceCanvasIds,
 }: CanvasSearchInputProps): React.JSX.Element => {
   const { t } = useTranslation();
   const localRef = useRef<HTMLInputElement>(null);
@@ -63,23 +83,33 @@ export const CanvasSearchInput = ({
   const isLeftCollapsed = usePanelStore((s) => s.isLeftCollapsed);
   const focusRequest = usePanelStore((s) => s.focusCanvasSearchRequest);
 
-  // The store's scope is per-canvas. If the user switches canvases
-  // while a search is active, drop scope (which also cancels the
-  // in-flight request and clears `results`) so the result list
-  // below doesn't render stale rows for the previous canvas. The
-  // input itself stays mounted because it lives in the panel.
+  // The store's scope is per-canvas unless `workspaceCanvasIds` opts into
+  // Workspace-wide Studio search.
   useEffect(() => {
-    if (scope && scope.canvasId !== canvasId) close();
-  }, [scope, canvasId, close]);
+    if (workspaceCanvasIds !== undefined) {
+      if (scope?.kind === 'workspace') {
+        ensureWorkspaceSearchScope(workspaceCanvasIds);
+      }
+      return;
+    }
+    if (scope && (scope.kind !== 'canvas' || scope.canvasId !== canvasId)) {
+      close();
+    }
+  }, [scope, canvasId, close, workspaceCanvasIds]);
 
   useEffect(() => {
     if (focusRequest === null || isLeftCollapsed) return;
     const input = inputRef.current;
     if (!input || input.closest('.hidden')) return;
+    if (workspaceCanvasIds !== undefined) {
+      ensureWorkspaceSearchScope(workspaceCanvasIds);
+    } else {
+      ensureCanvasSearchScope(canvasId);
+    }
     input.focus({ preventScroll: true });
     input.select();
     usePanelStore.setState({ focusCanvasSearchRequest: null });
-  }, [focusRequest, isLeftCollapsed, inputRef]);
+  }, [focusRequest, isLeftCollapsed, inputRef, workspaceCanvasIds, canvasId]);
 
   useEffect(() => {
     if (!closeOnUnmount) return;
@@ -90,10 +120,14 @@ export const CanvasSearchInput = ({
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      ensureCanvasSearchScope(canvasId);
+      if (workspaceCanvasIds !== undefined) {
+        ensureWorkspaceSearchScope(workspaceCanvasIds);
+      } else {
+        ensureCanvasSearchScope(canvasId);
+      }
       setQuery(e.target.value);
     },
-    [canvasId, setQuery],
+    [canvasId, setQuery, workspaceCanvasIds],
   );
 
   const handleClear = useCallback(() => {

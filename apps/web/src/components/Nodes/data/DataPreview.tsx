@@ -21,10 +21,10 @@ import { Modal } from '@/components/Common/Modal';
 import { TextArea } from '@/components/Common/TextArea';
 import { saveDataPreviewDraft } from '@/components/Nodes/data/dataPreviewDraftActions';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
-import useCanvasStore, {
-  adoptRemoteNodeContent,
-  selectCanWriteCanvas,
-} from '@/store/canvasStore';
+import {
+  usePreviewCanvasId,
+  usePreviewCanWrite,
+} from '@/components/Nodes/PreviewSpaceContext';
 import {
   dataPreviewDraftKey,
   isDataDraftResolutionOpen,
@@ -35,6 +35,7 @@ import {
 } from '@/store/dataPreviewDraftStore';
 import { findTabByTarget } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { adoptSpaceRemoteNodeContent } from '@/store/spaceDocumentStore';
 
 import type { PreviewComponentProps } from '../previews';
 import type { DataNodeSchemaV1 } from '@huabu/shared/data-node-validation';
@@ -76,8 +77,8 @@ export function DataPreview({
 }: PreviewComponentProps) {
   const { t } = useTranslation();
   const { el: headerSlotEl } = usePreviewHeaderSlot();
-  const canvasId = useCanvasStore((state) => state.canvasId);
-  const canWriteCanvas = useCanvasStore(selectCanWriteCanvas);
+  const canvasId = usePreviewCanvasId();
+  const canWriteCanvas = usePreviewCanWrite();
   const canEdit = !readOnly && canWriteCanvas;
 
   const rawContent = typeof data.content === 'string' ? data.content : '{}';
@@ -300,7 +301,7 @@ export function DataPreview({
       return;
     }
     if (canvasId && id) {
-      await adoptRemoteNodeContent(canvasId, [id]).catch(() => undefined);
+      await adoptSpaceRemoteNodeContent(canvasId, [id]).catch(() => undefined);
     }
     const formattedLatest = formatDisplayJson(conflict.latestContent).formatted;
     patchSession((current) => ({

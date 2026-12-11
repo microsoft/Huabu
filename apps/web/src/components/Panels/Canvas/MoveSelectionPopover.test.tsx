@@ -25,6 +25,11 @@ import { usePanelStore } from '@/store/panelStore';
 import { createEmptyWorkspace } from '@/store/previewWorkspace/model';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useRemoteConversationOwnerStore } from '@/store/remoteConversationOwner';
+import {
+  drainSpacePendingSaves,
+  ensureSpaceLoaded,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
@@ -32,6 +37,7 @@ import { MoveSelectionPopover } from './MoveSelectionPopover';
 
 import type * as ToastModule from '@/components/Common/Toast';
 import type * as I18nModule from '@/i18n';
+import type * as SpaceDocumentModule from '@/store/spaceDocumentStore';
 import type { MoveSelectionErrorCode } from '@huabu/shared';
 import type { Node } from '@xyflow/react';
 
@@ -105,6 +111,16 @@ vi.mock('@/components/Common/Toast', async (importOriginal) => {
   return { ...original, toast: vi.fn(original.toast) };
 });
 
+vi.mock('@/store/spaceDocumentStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof SpaceDocumentModule>()),
+  drainSpacePendingSaves: vi.fn().mockResolvedValue(undefined),
+  ensureSpaceLoaded: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/store/canvasSyncSubscription', () => ({
+  subscribeCanvasSync: () => () => {},
+}));
+
 const sensitiveMessage =
   'Synthetic Space secret; thread-synthetic; /synthetic/private/content; prompt-synthetic; credential-synthetic';
 const sensitiveDetails = 'synthetic-private-details';
@@ -117,7 +133,6 @@ const knownErrors = {
   MOVE_HIERARCHY_CYCLE: 'hierarchyCycle',
   MOVE_DESTINATION_CREATE_FAILED: 'destinationCreateFailed',
   MOVE_DESTINATION_CLEANUP_FAILED: 'reconcile',
-  MOVE_WORLD_NOT_ALLOWED: 'worldNotAllowed',
   MOVE_AGENT_RUNNING: 'agentRunning',
   MOVE_AGENT_TASK_OWNED: 'agentTaskOwned',
   MOVE_AGENT_PENDING_CHANGES: 'agentPendingChanges',
@@ -138,6 +153,14 @@ let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
 beforeEach(() => {
+  useSpaceDocumentStore.getState().resetAll();
+  vi.mocked(drainSpacePendingSaves).mockReset().mockResolvedValue(undefined);
+  vi.mocked(ensureSpaceLoaded).mockReset().mockResolvedValue(undefined);
+  useCanvasStore.setState({
+    moveSelectionSourceCanvasId: null,
+    moveSelectionTargetIds: null,
+  });
+  usePanelStore.setState({ isStudio: false });
   useWorkspaceStore.setState({
     workspaceId: 'workspace-source',
     isReady: true,
@@ -251,6 +274,188 @@ function expectSafeFailure(key: string, rawCode?: string) {
 }
 
 describe('MoveSelectionPopover', () => {
+  function setPooledSource() {
+    useSpaceDocumentStore.setState({
+      documents: {
+        'pooled-source': {
+          canvasId: 'pooled-source',
+          title: 'Pooled source',
+          nodes: [
+            {
+              id: 'node-selected',
+              type: 'note',
+              position: { x: 0, y: 0 },
+              data: { label: 'Selected' },
+            },
+          ],
+          edges: [],
+          version: 9,
+          basis: null,
+          contentPosition: null,
+          access: { write: true, manage: true },
+          isLoading: false,
+          notFound: false,
+        },
+      },
+    });
+  }
+
+  it.each(['', 'other-canvas'])(
+    'moves an explicit pooled selection without changing the route Canvas (%s)',
+    async (routeCanvasId) => {
+      usePanelStore.setState({ isStudio: true });
+      useCanvasStore.setState({
+        canvasId: routeCanvasId,
+        nodes: [],
+        edges: [],
+      });
+      setPooledSource();
+      listCanvases.mockResolvedValue({
+        canvases: [
+          { canvasId: 'pooled-source', title: 'Source' },
+          { canvasId: 'destination', title: 'Destination' },
+        ],
+      });
+      moveCanvasSelection.mockResolvedValue(moveResult);
+      useCanvasStore
+        .getState()
+        .setMoveSelectionDialogOpen(
+          true,
+          null,
+          ['node-selected'],
+          'pooled-source',
+        );
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      await act(async () => root?.render(<MoveSelectionPopover />));
+      const destination = Array.from(document.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Destination',
+      );
+      expect(destination).toBeDefined();
+      await act(async () => destination?.click());
+      expect(drainSpacePendingSaves).toHaveBeenCalledWith('pooled-source');
+      expect(moveCanvasSelection).toHaveBeenCalledExactlyOnceWith(
+        'pooled-source',
+        expect.objectContaining({
+          selectedNodeIds: ['node-selected'],
+          expectedSourceVersion: 9,
+          expectedMovedNodeIds: ['node-selected'],
+        }),
+      );
+      expect(ensureSpaceLoaded).toHaveBeenCalledWith('pooled-source', {
+        force: true,
+        throwOnError: true,
+      });
+      expect(useCanvasStore.getState().canvasId).toBe(routeCanvasId);
+      expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(false);
+    },
+  );
+
+  it('keeps pooled child collection confirmation open and retries against the source Space', async () => {
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({ canvasId: '' });
+    setPooledSource();
+    moveCanvasSelection
+      .mockRejectedValueOnce(
+        new ApiError(
+          409,
+          {
+            code: 'MOVE_AGENT_PENDING_CHANGES',
+            message: 'Pending changes',
+            details: {
+              kind: 'resolution_required',
+              pendingChanges: {
+                changeCount: 1,
+                affectedNodes: [{ nodeId: 'node-selected', label: 'Selected' }],
+              },
+            },
+          },
+          'Pending changes',
+        ),
+      )
+      .mockResolvedValueOnce(moveResult);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<MoveConfirmationModal />));
+    let pending: Promise<boolean> | undefined;
+    await act(async () => {
+      pending = moveNodesToSpace(
+        'pooled-source',
+        ['node-selected'],
+        { kind: 'new', title: 'Child', asChild: true },
+        navigate,
+      );
+    });
+    const confirm = Array.from(document.querySelectorAll('button')).find(
+      (button) => button.textContent === 'moveSelection.confirmDialog.confirm',
+    );
+    expect(confirm).toBeDefined();
+    await act(async () => confirm?.click());
+    expect(await pending).toBe(true);
+    expect(moveCanvasSelection).toHaveBeenNthCalledWith(
+      2,
+      'pooled-source',
+      expect.objectContaining({
+        createSourcePreview: true,
+        acceptPendingChanges: true,
+        expectedSourceVersion: 9,
+      }),
+    );
+    expect(useCanvasStore.getState().canvasId).toBe('');
+  });
+
+  it('does not move pooled nodes when saving their Space fails', async () => {
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({ canvasId: '' });
+    setPooledSource();
+    vi.mocked(drainSpacePendingSaves).mockRejectedValueOnce(
+      new Error('Save failed'),
+    );
+    expect(
+      await moveNodesToSpace(
+        'pooled-source',
+        ['node-selected'],
+        { kind: 'new', title: 'Child', asChild: true },
+        navigate,
+      ),
+    ).toBe(false);
+    expect(moveCanvasSelection).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith('moveSelection.failed', {
+      tone: 'danger',
+      duration: 0,
+    });
+  });
+
+  it('rechecks pooled permissions after saving and rejects the move', async () => {
+    usePanelStore.setState({ isStudio: true });
+    useCanvasStore.setState({ canvasId: '' });
+    setPooledSource();
+    vi.mocked(drainSpacePendingSaves).mockImplementationOnce(async () => {
+      const doc = useSpaceDocumentStore.getState().documents['pooled-source'];
+      if (!doc) throw new Error('Missing pooled source');
+      useSpaceDocumentStore.setState({
+        documents: {
+          'pooled-source': { ...doc, access: { write: false, manage: false } },
+        },
+      });
+    });
+    expect(
+      await moveNodesToSpace(
+        'pooled-source',
+        ['node-selected'],
+        { kind: 'existing', canvasId: 'destination' },
+        navigate,
+      ),
+    ).toBe(false);
+    expect(moveCanvasSelection).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith('moveSelection.errors.sourceStale', {
+      tone: 'danger',
+      duration: 0,
+    });
+  });
+
   it('dismisses source-page success feedback without dismissing errors or allowing stale actions', async () => {
     useCanvasStore.setState({ canvasId: 'source', version: 3 });
     listCanvases.mockResolvedValue({ canvases: [] });
@@ -1668,5 +1873,70 @@ describe('MoveSelectionPopover', () => {
         useDataPreviewDraftStore.getState().sessions[draftKey],
       ).toBeUndefined();
     });
+  });
+
+  it('moves explicit target node IDs from Studio even when no nodes have selected=true', async () => {
+    listCanvases.mockResolvedValue({
+      canvases: [{ canvasId: 'destination', title: 'Destination' }],
+    });
+    moveCanvasSelection.mockResolvedValue({
+      movedNodeCount: 1,
+      movedConversationCount: 0,
+      destination: {
+        canvasId: 'destination',
+        title: 'Destination',
+      },
+      roots: [
+        {
+          sourceNodeId: 'node-explicit',
+          destinationNodeId: 'moved-node',
+        },
+      ],
+    });
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const trigger = document.createElement('button');
+    container.appendChild(trigger);
+    useCanvasStore.setState({
+      canvasId: 'source',
+      version: 1,
+      nodes: [
+        {
+          id: 'node-explicit',
+          type: 'note',
+          position: { x: 0, y: 0 },
+          data: { label: 'Explicit Studio Note' },
+          selected: false,
+        },
+      ],
+    });
+    useCanvasStore
+      .getState()
+      .setMoveSelectionDialogOpen(true, trigger, ['node-explicit']);
+
+    const host = document.createElement('div');
+    container.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root?.render(<MoveSelectionPopover />));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const destButton = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Destination"]',
+    );
+    expect(destButton).not.toBeNull();
+    await act(async () => destButton?.click());
+
+    expect(moveCanvasSelection).toHaveBeenCalledWith(
+      'source',
+      expect.objectContaining({
+        selectedNodeIds: ['node-explicit'],
+        destination: { kind: 'existing', canvasId: 'destination' },
+      }),
+    );
+    expect(useCanvasStore.getState().moveSelectionDialogOpen).toBe(false);
+    expect(useCanvasStore.getState().moveSelectionTargetIds).toBeNull();
   });
 });

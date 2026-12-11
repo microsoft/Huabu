@@ -145,6 +145,12 @@ export const chatAttachmentSchema = z.object({
   type: z.enum(['image', 'pdf', 'text', 'file', 'web']),
   source: z.enum(['upload', 'excerpt', 'selection']),
   /**
+   * Source Space canvas ID when an attachment originates from a canvas node
+   * (especially across Spaces where `originCanvasId` differs from the
+   * conversation's owning `canvasId`).
+   */
+  originCanvasId: z.string().optional(),
+  /**
    * Single source node — used for 1:1 attachments (PDF excerpt, text
    * selection, image node send-to-chat). The chat UI renders a
    * clickable badge linking back to this node.
@@ -501,10 +507,12 @@ export const agentRequestSchema = z
      * the thread's first message (when the per-thread settings endpoints
      * have no persisted record to target yet). Ignored for external (ACP)
      * bindings. `reasoningEffort` accepts pi thinking levels plus `off`
-     * (the "Auto" / model-default choice).
+     * (the "Auto" / model-default choice). Omission inherits an unrealized
+     * Agent Node's launch effort; null explicitly clears that default after
+     * a model change invalidates the previous effort.
      */
     modelId: z.string().min(1).optional(),
-    reasoningEffort: z.enum(REASONING_EFFORT_VALUES).optional(),
+    reasoningEffort: z.enum(REASONING_EFFORT_VALUES).nullable().optional(),
   })
   .superRefine((request, context) => {
     if (request.inputKind === 'selection-intent') {

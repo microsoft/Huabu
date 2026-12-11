@@ -63,34 +63,21 @@ async function ordinary() {
 }
 
 describeStructuredStoreContract('Postgres', async () => {
-  const h = await openPostgresTestStore(false);
+  const h = await openPostgresTestStore();
   return { store: h.store, cleanup: h.cleanup };
 });
 
 describeSpaceRepositoryContract('Postgres', async () => {
   const h = await openPostgresTestStore();
-  const extra: Array<Awaited<ReturnType<typeof openPostgresTestStore>>> = [];
   return {
     repository: h.store.spaces(),
     read: (id: string) => h.store.space(id).read(),
-    worldCanvasId: h.worldId!,
     attemptMutation: (id: string) =>
       h.store.space(id).nodes.put({
         nodeId: 'fence-node',
         record: note('fence-node', 'Fence', 'body'),
       }),
-    openEmptyNamespace: async () => {
-      const empty = await openPostgresTestStore(false);
-      extra.push(empty);
-      return {
-        repository: empty.store.spaces(),
-        read: (id: string) => empty.store.space(id).read(),
-      };
-    },
-    cleanup: async () => {
-      for (const e of extra) await e.cleanup();
-      await h.cleanup();
-    },
+    cleanup: h.cleanup,
   };
 });
 
@@ -211,7 +198,7 @@ describeSpaceExtensionContract('Postgres', async () => {
 });
 
 describeWorkspaceRepositoryContract('Postgres', async () => {
-  const h = await openPostgresTestStore(false);
+  const h = await openPostgresTestStore();
   await h.context.connection().query('DELETE FROM workspaces');
   const repository = new PostgresWorkspaceRepository(h.context);
   return {
@@ -283,7 +270,7 @@ it('orders node writes of one Space made through two pools at once, without dead
 });
 
 describeServerRecordStoreContract('Postgres', async () => {
-  const h = await openPostgresTestStore(false);
+  const h = await openPostgresTestStore();
   const peers: PostgresStoreContext[] = [];
   const store = new PostgresServerRecordStore(h.context);
   await store.init();
@@ -307,7 +294,7 @@ describeServerRecordStoreContract('Postgres', async () => {
 });
 
 describeServerRecordImportContract('Postgres', async () => {
-  const h = await openPostgresTestStore(false);
+  const h = await openPostgresTestStore();
   const store = new PostgresServerRecordStore(h.context);
   await store.init();
   // Startup asks before it opens, on a connection that has not migrated.

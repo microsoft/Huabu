@@ -2319,7 +2319,7 @@ try {
   await electron.evaluate(({ ipcMain }) => {
     globalThis.tabsSmokePreferenceWrites = [];
     globalThis.tabsSmokePreferenceListener = (_event, key, value) => {
-      if (key === 'huabu.language' || key === 'huabu:world-enabled')
+      if (key === 'huabu.language' || key === 'huabu.minimapEnabled')
         globalThis.tabsSmokePreferenceWrites.push({ key, value });
     };
     ipcMain.on('tabs:set-preference', globalThis.tabsSmokePreferenceListener);
@@ -2333,12 +2333,12 @@ try {
   });
   try {
     await a.evaluate(async () => {
-      const { useWorkspaceStore } =
-        await import('/src/store/workspaceStore.ts');
+      const { default: useCanvasStore } =
+        await import('/src/store/canvasStore.ts');
       const { writeApplicationPreference } =
         await import('/src/utils/desktopStorage.ts');
-      useWorkspaceStore.getState().setWorldEnabled(true);
-      useWorkspaceStore.getState().setWorldEnabled(false);
+      useCanvasStore.getState().toggleMinimap();
+      useCanvasStore.getState().toggleMinimap();
       writeApplicationPreference('huabu.language', 'zh-CN');
       writeApplicationPreference('huabu.language', 'en');
     });
@@ -2349,8 +2349,8 @@ try {
     assert.deepEqual(
       await electron.evaluate(() => globalThis.tabsSmokePreferenceWrites),
       [
-        { key: 'huabu:world-enabled', value: 'true' },
-        { key: 'huabu:world-enabled', value: 'false' },
+        { key: 'huabu.minimapEnabled', value: 'true' },
+        { key: 'huabu.minimapEnabled', value: 'false' },
         { key: 'huabu.language', value: 'zh-CN' },
         { key: 'huabu.language', value: 'en' },
       ],
@@ -2359,14 +2359,14 @@ try {
     assert.deepEqual(
       await b.evaluate(async () => {
         const { i18n } = await import('/src/i18n/index.ts');
-        const { useWorkspaceStore } =
-          await import('/src/store/workspaceStore.ts');
+        const { default: useCanvasStore } =
+          await import('/src/store/canvasStore.ts');
         return {
-          world: useWorkspaceStore.getState().worldEnabled,
+          minimap: useCanvasStore.getState().minimapEnabled,
           language: i18n.language,
         };
       }),
-      { world: false, language: 'en' },
+      { minimap: false, language: 'en' },
     );
     await b.evaluate(async () => {
       const { writeApplicationPreference } =
@@ -2401,6 +2401,13 @@ try {
       { stored: 'en', replica: null, language: 'en' },
       'A stale notification must reread main instead of reverting the local preference',
     );
+    assert.equal(
+      await electron.evaluate(
+        () => globalThis.tabsSmokePreferenceWrites.length,
+      ),
+      5,
+      'Refreshing a stale notification must not echo another write',
+    );
     for (const page of [a, b, shell]) {
       assert.deepEqual(
         await page.evaluate(() =>
@@ -2409,7 +2416,6 @@ try {
             'huabu-sketch-tools',
             'huabu-chat-preferences',
             'huabu.recentConversationAgentProfile.v1',
-            'huabu:world-enabled',
             'huabu.minimapEnabled',
           ].filter((key) => localStorage.getItem(key) !== null),
         ),
@@ -2498,13 +2504,6 @@ try {
     } finally {
       rmdirSync(blockedPreferencePath);
     }
-    assert.equal(
-      await electron.evaluate(
-        () => globalThis.tabsSmokePreferenceWrites.length,
-      ),
-      5,
-      'Refreshing a stale notification must not echo another write',
-    );
   } finally {
     await electron.evaluate(({ ipcMain }) => {
       ipcMain.removeListener(

@@ -13,7 +13,6 @@ import { mkdirSync } from 'node:fs';
 
 import {
   ensureWorkspaceManifestOnDisk,
-  ensureWorldCanvasOnDisk,
   storeSpaceOrderKeysOnDisk,
 } from './storage/index.js';
 import { migrateLegacyAcpSessions } from './workspace/migrations/migrate-acp-sessions.js';
@@ -77,7 +76,6 @@ export function prepareWorkspaceOnDisk(
     workspacePath,
     renderExternalAgentSystemPreamble(),
   );
-  ensureWorldCanvasOnDisk(workspacePath);
   // Store the order keys of Spaces written before nodes carried them, so
   // their order no longer depends on the code that reads them. After the
   // renames above, which give every Space its `space.json`.

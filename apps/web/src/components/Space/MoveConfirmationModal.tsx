@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/Common/Button';
 import { Modal } from '@/components/Common/Modal';
 import useCanvasStore from '@/store/canvasStore';
+import { usePanelStore } from '@/store/panelStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import type {
@@ -78,6 +79,7 @@ export function MoveConfirmationModal() {
   const confirmRef = useRef<HTMLButtonElement>(null);
   const current = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const liveCanvasId = useCanvasStore((state) => state.canvasId);
+  const isStudio = usePanelStore((state) => state.isStudio);
   const liveWorkspaceId = useWorkspaceStore((state) => state.workspaceId);
 
   useEffect(() => {
@@ -91,12 +93,12 @@ export function MoveConfirmationModal() {
   useEffect(() => {
     if (!current) return;
     if (
-      liveCanvasId !== current.canvasId ||
+      (!isStudio && liveCanvasId !== current.canvasId) ||
       liveWorkspaceId !== current.workspaceId
     ) {
       settleActiveConfirmation(false);
     }
-  }, [current, liveCanvasId, liveWorkspaceId]);
+  }, [current, isStudio, liveCanvasId, liveWorkspaceId]);
 
   if (!current) return null;
 

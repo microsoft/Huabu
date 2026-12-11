@@ -176,6 +176,8 @@ export class RunLauncher {
       launchOverrides = parseAgentLaunchOverrides({
         workingDirPath: parsed.data.workingDirPath,
         additionalInitialPreamble: parsed.data.additionalInitialPreamble,
+        model: parsed.data.model,
+        thoughtLevel: parsed.data.thoughtLevel,
       });
     } catch (error) {
       if (error instanceof InvalidAgentLaunchOverridesError) {

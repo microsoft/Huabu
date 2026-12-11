@@ -39,7 +39,7 @@ export async function openPostgresTestDatabase() {
   };
 }
 
-export async function openPostgresTestStore(withWorld = true) {
+export async function openPostgresTestStore() {
   const database = await openPostgresTestDatabase();
   const context = new PostgresStoreContext(database.config);
   const cleanup = async () => {
@@ -55,13 +55,11 @@ export async function openPostgresTestStore(withWorld = true) {
     const workspace = await repository.create('Test Workspace');
     context.useWorkspace(workspace.workspaceId);
     const store = new PostgresStructuredStore(context);
-    const worldId = withWorld ? await store.spaces().ensureWorld() : null;
     return {
       store,
       context,
       config: database.config,
       workspaceId: workspace.workspaceId,
-      worldId,
       cleanup,
     };
   } catch (error) {
@@ -71,7 +69,7 @@ export async function openPostgresTestStore(withWorld = true) {
 }
 
 export async function preparePostgresTestEnvironment() {
-  const h = await openPostgresTestStore(false);
+  const h = await openPostgresTestStore();
   const previous = process.env['HUABU_POSTGRES_URL'];
   const url = new URL(h.config.connectionString);
   url.searchParams.set('options', h.config.options);

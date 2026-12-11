@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { resolveArtifactUrl } from '@/api/artifact';
 import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { usePreviewHeaderSlot } from '@/components/Nodes/PreviewHeaderSlot';
-import useCanvasStore from '@/store/canvasStore';
+import { usePreviewCanvasId } from '@/components/Nodes/PreviewSpaceContext';
 import {
   canDownloadMediaSource,
   triggerMediaDownload,
@@ -44,7 +44,7 @@ export const PDFPreview = ({
 }: PDFPreviewProps) => {
   const { t } = useTranslation();
   const src = typeof data.src === 'string' ? data.src : '';
-  const canvasId = useCanvasStore((s) => s.canvasId);
+  const canvasId = usePreviewCanvasId();
   const resolvedSrc = resolveArtifactUrl(src, canvasId);
   const isMissing = Boolean(getMissingFileKind(data));
 

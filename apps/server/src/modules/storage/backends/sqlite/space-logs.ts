@@ -92,8 +92,9 @@ class SqliteSpaceLogCoordinator {
   }
 
   async readEvents(limit?: number): Promise<CanvasEvent[]> {
-    this.#workspace();
+    const workspaceId = this.#workspace();
     const database = this.#context.database();
+    if (!spaceRowExists(database, workspaceId, this.#canvasId)) return [];
     return decodeEvents(
       database
         .prepare(
@@ -127,9 +128,10 @@ class SqliteSpaceLogCoordinator {
 
   async readChanges(threadIdInput: string): Promise<CanvasChangeRecord[]> {
     const threadId = sanitizeId(threadIdInput, 'threadId');
-    this.#workspace();
-    const row = this.#context
-      .database()
+    const workspaceId = this.#workspace();
+    const database = this.#context.database();
+    if (!spaceRowExists(database, workspaceId, this.#canvasId)) return [];
+    const row = database
       .prepare(
         `SELECT snapshot_json
          FROM changes

@@ -20,7 +20,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { SPACE_JSON_FILENAME, WORLD_CANVAS_DIR_NAME } from './layout.js';
+import { SPACE_JSON_FILENAME } from './layout.js';
 import { atomicWriteJson } from '../../../../utils/fs.js';
 import { canvasFileShapeError } from '../../../canvas/persistence-validation.js';
 import { storedNodesWithOrderKeys } from '../../../canvas/stored-node-order.js';
@@ -55,10 +55,10 @@ function parseSpaceRecord(text: string): CanvasFile | null {
 
 /** Returns how many Spaces had their keys stored. */
 export function storeSpaceOrderKeysOnDisk(workspacePath: string): number {
-  // The same folders the directory index reads as Spaces: the hidden World
-  // and every visible direct child.
+  // The same folders the directory index reads as Spaces: every visible direct
+  // child.
   const folders = readdirSync(workspacePath).filter(
-    (name) => name === WORLD_CANVAS_DIR_NAME || !name.startsWith('.'),
+    (name) => !name.startsWith('.'),
   );
 
   let stored = 0;

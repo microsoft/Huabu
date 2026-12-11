@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { uploadImage, uploadPdf } from '@/api/artifact';
+import { toast } from '@/components/Common/Toast';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
@@ -14,6 +15,11 @@ import {
   useChatStore,
 } from '@/store/chatStore';
 import { usePanelStore } from '@/store/panelStore';
+import {
+  attachNodesToChatThread,
+  hasChatNodesDragData,
+  readChatNodesDragData,
+} from '@/utils/io/chatNodeDrop';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { ChatContextSources } from './ChatContextSources';
@@ -90,6 +96,8 @@ export interface ChatInputProps {
   sessionUsage?: SessionUsageProps;
   /** Active node shown in the other Preview split group. */
   adjacentNodeSourceId?: string;
+  /** Space canvas ID owning `adjacentNodeSourceId`. */
+  adjacentNodeSourceCanvasId?: string;
   disabled?: boolean;
   submitDisabled?: boolean;
   placeholder?: string;
@@ -120,6 +128,7 @@ export const ChatInput = ({
   agentSelectorSlot,
   sessionUsage,
   adjacentNodeSourceId,
+  adjacentNodeSourceCanvasId,
   disabled = false,
   submitDisabled = false,
   placeholder,
@@ -179,7 +188,10 @@ export const ChatInput = ({
     threadId,
     ownerCanvasId: canvasId,
     canvasId: presentationCanvasId,
+    conversationView,
   } = useChatSession();
+  const anchorNodeId = conversationView?.conversationOwner.nodeId;
+  const canDropSceneNodes = Boolean(!disabled && canvasId);
   const quotedComments = useChatStore((state) =>
     selectThreadQuotedComments(state, threadId),
   );
@@ -312,13 +324,29 @@ export const ChatInput = ({
   );
 
   // Handle drag-and-drop
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(true);
-  }, []);
+  const handleDragOver = useCallback(
+    (e: React.DragEvent) => {
+      if (hasChatNodesDragData(e.dataTransfer)) {
+        if (!canDropSceneNodes) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setIsDragOver(true);
+        return;
+      }
+      e.preventDefault();
+      setIsDragOver(true);
+    },
+    [canDropSceneNodes],
+  );
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
+    if (
+      e.relatedTarget instanceof Node &&
+      e.currentTarget.contains(e.relatedTarget)
+    ) {
+      return;
+    }
     setIsDragOver(false);
   }, []);
 
@@ -326,13 +354,43 @@ export const ChatInput = ({
     async (e: React.DragEvent) => {
       e.preventDefault();
       setIsDragOver(false);
+      const nodePayload = readChatNodesDragData(e.dataTransfer);
+      if (nodePayload) {
+        if (!canDropSceneNodes || !canvasId) return;
+        try {
+          const attached = await attachNodesToChatThread({
+            threadId,
+            canvasId,
+            sourceCanvasId: nodePayload.canvasId,
+            nodeIds: nodePayload.nodeIds,
+            anchorNodeId,
+            onCommit,
+          });
+          if (attached > 0) {
+            focusComposer();
+          }
+        } catch (error) {
+          toast(error instanceof Error ? error.message : String(error), {
+            tone: 'danger',
+          });
+        }
+        return;
+      }
       const files = e.dataTransfer?.files;
       if (!files) return;
       for (const file of files) {
         await attachFile(file);
       }
     },
-    [attachFile],
+    [
+      anchorNodeId,
+      attachFile,
+      canDropSceneNodes,
+      canvasId,
+      focusComposer,
+      onCommit,
+      threadId,
+    ],
   );
 
   // Dynamic placeholder based on mode
@@ -434,11 +492,19 @@ export const ChatInput = ({
       <form ref={formRef} onSubmit={handleSubmit} className="w-full">
         <div
           data-chat-input-surface
-          className={`group/composer focus-within:border-info focus-within:ring-info-bg relative border px-3 pt-3 pb-2 transition-colors focus-within:ring-2 ${connectedTop ? 'rounded-t-none rounded-b-2xl' : 'rounded-2xl'} ${isDragOver ? 'border-edge-default bg-info-bg' : 'border-edge-default bg-surface'}`}
+          data-chat-drop-thread-id={canDropSceneNodes ? threadId : undefined}
+          data-chat-drop-canvas-id={
+            canDropSceneNodes && canvasId ? canvasId : undefined
+          }
+          data-chat-drop-anchor-node-id={
+            canDropSceneNodes ? anchorNodeId : undefined
+          }
+          className={`group/composer focus-within:border-info focus-within:ring-info-bg data-[chat-pointer-drop-over=true]:bg-info-bg relative border px-3 pt-3 pb-2 transition-colors focus-within:ring-2 ${connectedTop ? 'rounded-t-none rounded-b-2xl' : 'rounded-2xl'} ${isDragOver ? 'border-edge-default bg-info-bg' : 'border-edge-default bg-surface'}`}
         >
           {mention.open ? <NodeMentionMenu mention={mention} /> : null}
           <ChatContextSources
             adjacentNodeSourceId={adjacentNodeSourceId}
+            adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}
             onCommit={onCommit}
             onActionComplete={focusComposer}
           />

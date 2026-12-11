@@ -82,7 +82,6 @@ export const SpacePreviewNode = memo(
     const expectedTitle = useRef<string | null>(null);
     const canvasId = useCanvasStore((state) => state.canvasId);
     const workspaceId = useWorkspaceStore((state) => state.workspaceId);
-    const worldId = useWorkspaceStore((state) => state.worldCanvasId);
     const isChildEntry = useWorkspaceStore(
       (state) =>
         state.spaceSummaries[data.targetCanvasId]?.parentSpaceId === canvasId &&
@@ -117,7 +116,6 @@ export const SpacePreviewNode = memo(
       snapshot,
       bubble,
       targetCanvasId: data.targetCanvasId,
-      worldId,
     });
     useEffect(() => {
       if (!canRename) {
@@ -382,9 +380,7 @@ export const SpacePreviewNode = memo(
                       : undefined
                   }
                 />
-                {!isChildEntry &&
-                canvasId !== worldId &&
-                targetStatus === 'ready' ? (
+                {!isChildEntry && targetStatus === 'ready' ? (
                   <Tooltip
                     content={t('spacePreview.shortcutLabel')}
                     wrapperClassName="inline-flex h-[1lh] shrink-0 items-center"

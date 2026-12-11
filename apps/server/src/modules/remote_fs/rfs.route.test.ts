@@ -1621,7 +1621,7 @@ describe('POST /api/rfs/:canvasId/execute', () => {
     }
   });
 
-  const writeWorldFixture = (
+  const writeSpaceFixture = (
     directory: string,
     canvasId: string,
     nodes: unknown[],
@@ -1656,9 +1656,8 @@ describe('POST /api/rfs/:canvasId/execute', () => {
     ],
   });
 
-  it('does not recreate legacy Portals for a retired Pin command', async () => {
-    writeWorldFixture('.world', 'canvas-world', []);
-    writeWorldFixture('Project', 'canvas-source', [
+  it('rejects retired Pin commands without mutating the Space', async () => {
+    writeSpaceFixture('Project', 'canvas-source', [
       {
         id: 'node-source',
         type: 'note',
@@ -1679,16 +1678,14 @@ describe('POST /api/rfs/:canvasId/execute', () => {
 
       expect(response.statusCode).toBe(400);
       expect(response.json()).toMatchObject({ code: 'validation_failed' });
-      expect(getCanvasStore('canvas-world').read()?.state.nodes).toEqual([]);
-      expect(getCanvasStore('canvas-world').read()?.version).toBe(0);
+      expect(getCanvasStore('canvas-source').read()?.version).toBe(0);
     } finally {
       await app.close();
     }
   });
 
   it('rejects retired Pin commands before resolving their source', async () => {
-    writeWorldFixture('.world', 'canvas-world', []);
-    writeWorldFixture('Project', 'canvas-source', [
+    writeSpaceFixture('Project', 'canvas-source', [
       {
         id: 'node-source',
         type: 'note',
@@ -1711,7 +1708,7 @@ describe('POST /api/rfs/:canvasId/execute', () => {
       expect(response.json()).toMatchObject({
         code: 'validation_failed',
       });
-      expect(getCanvasStore('canvas-world').read()?.state.nodes).toEqual([]);
+      expect(getCanvasStore('canvas-source').read()?.version).toBe(0);
     } finally {
       await app.close();
     }

@@ -118,7 +118,7 @@ async function openNewSpace(page: Page): Promise<string> {
 /** Every image node's decoded width, which is zero unless the bytes really arrived. */
 async function decodedImageWidths(page: Page): Promise<number[]> {
   return page.evaluate(() =>
-    [...document.querySelectorAll('.react-flow__node img')]
+    [...document.querySelectorAll('.react-flow__node-image img')]
       .filter((img): img is HTMLImageElement => img instanceof HTMLImageElement)
       .map((img) => img.naturalWidth),
   );
@@ -337,14 +337,12 @@ test.describe(`storage profile ${PROFILE}`, () => {
       .click();
 
     await attachFixtureImage(page);
+    const image = page.locator('.react-flow__node-image');
+    await expect(image).toHaveCount(1);
     await expect
       .poll(async () => (await decodedImageWidths(page)).filter(Boolean).length)
       .toBe(1);
-    const imageId = await page
-      .locator('.react-flow__node')
-      .filter({ has: page.locator('img') })
-      .first()
-      .getAttribute('data-id');
+    const imageId = await image.getAttribute('data-id');
     if (!imageId) throw new Error('The uploaded image node exposed no id');
     // The node ids must be in the Space the server holds, and the Note's body
     // must be there too, before the process is allowed to go away.
@@ -363,6 +361,7 @@ test.describe(`storage profile ${PROFILE}`, () => {
     await expect(note).toHaveCount(1);
     await expect(note).toHaveAttribute('data-id', noteId);
     await expect(noteOnCanvas(page)).toBeVisible();
+    await expect(image).toHaveAttribute('data-id', imageId);
     // Non-zero decoded width is the byte-level claim: the blob backend served
     // the image again, from wherever this profile put it.
     await expect

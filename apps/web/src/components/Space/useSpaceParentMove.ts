@@ -16,13 +16,12 @@ import type { SpaceParentBody, SpaceHierarchyResponse } from '@huabu/shared';
 function hasMoveMetadata(
   state: Pick<
     ReturnType<typeof useWorkspaceStore.getState>,
-    'spaceTitles' | 'spaceSummaries' | 'worldCanvasId'
+    'spaceTitles' | 'spaceSummaries'
   >,
   canvasId: string,
 ) {
   return (
     !!canvasId &&
-    canvasId !== state.worldCanvasId &&
     spaceAncestorIds(canvasId, state.spaceSummaries).every(
       (id) =>
         Object.hasOwn(state.spaceTitles, id) && !!state.spaceSummaries[id],
@@ -43,9 +42,8 @@ export function useSpaceParentMove(
   const ready = useWorkspaceStore(isMetadataReady);
   const spaceTitles = useWorkspaceStore((state) => state.spaceTitles);
   const spaceSummaries = useWorkspaceStore((state) => state.spaceSummaries);
-  const worldCanvasId = useWorkspaceStore((state) => state.worldCanvasId);
   const hasMetadata = (canvasId: string) =>
-    hasMoveMetadata({ spaceTitles, spaceSummaries, worldCanvasId }, canvasId);
+    hasMoveMetadata({ spaceTitles, spaceSummaries }, canvasId);
   const canMove = (canvasId: string) => ready && hasMetadata(canvasId);
   const active = useRef(false);
   const submitting = useRef(false);
