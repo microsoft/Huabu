@@ -242,16 +242,22 @@ async function runSearch(
       while (cursor < targetIds.length && !controller.signal.aborted) {
         const idx = cursor++;
         const spaceId = targetIds[idx];
+        let streamError: string | null = null;
         try {
           await streamCanvasSearch(spaceId, {
             request,
             signal: controller.signal,
             onEvent: (event) => {
               if (controller !== currentController) return;
+              if (event.type === 'error') streamError ??= event.message;
               handleWorkspaceSpaceEvent(spaceId, event, set);
             },
           });
-          succeededCount += 1;
+          if (streamError !== null) {
+            firstError ??= streamError;
+          } else {
+            succeededCount += 1;
+          }
         } catch (err) {
           if (controller.signal.aborted) return;
           firstError ??= err instanceof Error ? err.message : String(err);
