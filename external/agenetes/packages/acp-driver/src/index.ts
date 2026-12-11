@@ -31,6 +31,7 @@ export { commandFromRawInput } from './command-from-raw-input.js';
 
 export {
   AcpAgentClient,
+  AcpPromptNotSentError,
   pickPermissionOption,
   agentSupportsLoadSession,
 } from './client.js';

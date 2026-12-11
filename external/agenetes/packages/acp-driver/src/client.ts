@@ -275,10 +275,15 @@ type SessionUpdateInterceptor = (msg: AcpMessage) => boolean;
  * `interceptSessionUpdate` is invoked on every inbound message *before*
  * it reaches the SDK; returning `true` swallows the message (see
  * {@link SessionUpdateInterceptor}).
+ *
+ * `onSent` is invoked with each outgoing message once the connection has
+ * taken it. A message dropped here because the stream is closed, or one the
+ * connection refused, never reaches it.
  */
 function streamFromAgentConnection(
   conn: AgentConnection,
   interceptSessionUpdate?: SessionUpdateInterceptor,
+  onSent?: (message: AnyMessage) => void,
 ): {
   stream: Stream;
   close: () => void;
@@ -311,6 +316,7 @@ function streamFromAgentConnection(
       // agentlet's `AcpMessage` and SDK's `AnyMessage` are both
       // JSON-RPC 2.0 messages — structurally compatible.
       conn.send(msg as unknown as AcpMessage);
+      onSent?.(msg);
     },
   });
 
@@ -325,6 +331,19 @@ function streamFromAgentConnection(
   }
 
   return { stream: { readable, writable }, close };
+}
+
+/**
+ * A `session/prompt` that failed before its request was handed to the
+ * connection, so the agent cannot have received the message. Carries the
+ * original failure's text. A prompt that fails any later is an ordinary
+ * error: the request was on its way and the agent may have acted on it.
+ */
+export class AcpPromptNotSentError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'AcpPromptNotSentError';
+  }
 }
 
 export class AcpAgentClient {
@@ -347,6 +366,12 @@ export class AcpAgentClient {
    * removed in the `prompt` `finally`. Absence ⇒ cancel.
    */
   private readonly permissionNotifiers = new Map<string, PermissionNotifier>();
+  /**
+   * Per-turn marks, keyed by sessionId, that the turn's `session/prompt`
+   * request was handed to the connection. Installed and removed by
+   * {@link prompt}.
+   */
+  private readonly promptSentMarks = new Map<string, () => void>();
   /**
    * Suspended `session/request_permission` calls awaiting a user (or
    * timeout) decision, keyed by the server-generated `requestId`.
@@ -394,8 +419,10 @@ export class AcpAgentClient {
     // child logger directly — no shim layer needed. Defaults to no-op.
     this.logger = opts.logger ?? noopClientLogger;
 
-    const { stream, close } = streamFromAgentConnection(connection, (msg) =>
-      this.tryInterceptSessionUpdate(msg),
+    const { stream, close } = streamFromAgentConnection(
+      connection,
+      (msg) => this.tryInterceptSessionUpdate(msg),
+      (msg) => this.markPromptSent(msg),
     );
     this.closeStream = close;
     this.sdk = new ClientSideConnection(
@@ -524,6 +551,33 @@ export class AcpAgentClient {
     signal?: AbortSignal,
     onPermissionRequest?: PermissionNotifier,
   ): Promise<AcpPromptResult> {
+    // Nothing below this line has reached the agent until the connection
+    // takes the request; a failure before that is reported as such.
+    let sent = false;
+    try {
+      return await this.sendPrompt(
+        sessionId,
+        blocks,
+        onUpdate,
+        () => {
+          sent = true;
+        },
+        signal,
+        onPermissionRequest,
+      );
+    } catch (error) {
+      throw sent ? error : new AcpPromptNotSentError(error);
+    }
+  }
+
+  private async sendPrompt(
+    sessionId: string,
+    blocks: AcpContentBlock[],
+    onUpdate: SessionUpdateHandler,
+    onSent: () => void,
+    signal?: AbortSignal,
+    onPermissionRequest?: PermissionNotifier,
+  ): Promise<AcpPromptResult> {
     if (this._closed) throw new Error('AcpAgentClient is closed');
     const promptCapabilities =
       this._initializeResult?.agentCapabilities?.promptCapabilities;
@@ -544,6 +598,7 @@ export class AcpAgentClient {
       );
     }
     this.updateHandlers.set(sessionId, onUpdate);
+    this.promptSentMarks.set(sessionId, onSent);
     if (onPermissionRequest) {
       this.permissionNotifiers.set(sessionId, onPermissionRequest);
     }
@@ -569,10 +624,19 @@ export class AcpAgentClient {
       return result as AcpPromptResult;
     } finally {
       this.updateHandlers.delete(sessionId);
+      this.promptSentMarks.delete(sessionId);
       this.permissionNotifiers.delete(sessionId);
       this.cancelPendingPermissionsForSession(sessionId, 'turn_ended');
       signal?.removeEventListener('abort', abortListener);
     }
+  }
+
+  /** Record that a turn's `session/prompt` request left for the agent. */
+  private markPromptSent(message: AnyMessage): void {
+    if (!('method' in message) || message.method !== 'session/prompt') return;
+    const sessionId = (message.params as { sessionId?: unknown } | undefined)
+      ?.sessionId;
+    if (typeof sessionId === 'string') this.promptSentMarks.get(sessionId)?.();
   }
 
   /**
@@ -775,6 +839,7 @@ export class AcpAgentClient {
     this.cancelAllPendingPermissions(reason);
     this.permissionNotifiers.clear();
     this.updateHandlers.clear();
+    this.promptSentMarks.clear();
     this.sessionListeners.clear();
     this.orphanUpdates.clear();
     this.closeStream();
