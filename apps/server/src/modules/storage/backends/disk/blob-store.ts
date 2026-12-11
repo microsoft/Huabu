@@ -20,7 +20,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, lstatSync } from 'node:fs';
 import {
   mkdir,
   readdir,
@@ -49,6 +49,7 @@ import {
 } from '../../ports/blob.js';
 import { materializeBlobCopy } from '../blob/materialization.js';
 
+import type { CanvasDeletionTarget } from './canvas-dirs.js';
 import type {
   BlobInfo,
   BlobLease,
@@ -87,6 +88,9 @@ type SpaceBlobArea = keyof SpaceBlobs;
  * silently, by whichever caller forgot to pass one.
  */
 export type SpaceBlobRoot = (canvasId: string) => string;
+type SpaceBlobDeletionTarget = (
+  canvasId: string,
+) => CanvasDeletionTarget | null;
 
 /**
  * Where one area's bytes sit, and which names it owns there.
@@ -131,7 +135,12 @@ class DiskBlobScope implements BlobScope {
   readonly #root: SpaceBlobRoot;
   readonly #workspaceKey: string;
 
-  constructor(area: SpaceBlobArea, canvasId: string, root: SpaceBlobRoot) {
+  constructor(
+    area: SpaceBlobArea,
+    canvasId: string,
+    root: SpaceBlobRoot,
+    private readonly deletionTarget?: SpaceBlobDeletionTarget,
+  ) {
     this.#area = area;
     this.#canvasId = canvasId;
     this.#root = root;
@@ -141,13 +150,17 @@ class DiskBlobScope implements BlobScope {
     this.#workspaceKey = getWorkspaceKey();
   }
 
-  #placement(): ScopePlacement {
+  #assertActiveWorkspace(): void {
     if (getWorkspaceKey() !== this.#workspaceKey) {
       throw new Error(
         `DiskBlobScope(${this.#canvasId}) belongs to an inactive workspace. ` +
           `Resolve a fresh scope after workspace activation.`,
       );
     }
+  }
+
+  #placement(): ScopePlacement {
+    this.#assertActiveWorkspace();
     // Resolve once per operation, before its first await. Every later path in
     // that operation is derived from this absolute directory, so a workspace
     // switch cannot combine a temp in A with a destination in B.
@@ -306,7 +319,23 @@ class DiskBlobScope implements BlobScope {
   }
 
   async deleteAll(): Promise<void> {
-    const placement = this.#placement();
+    this.#assertActiveWorkspace();
+    let root: string;
+    if (this.deletionTarget) {
+      const target = this.deletionTarget(this.#canvasId);
+      if (!target || target.kind === 'world') return;
+      if (target.kind === 'orphan' && this.#area !== 'artifacts') return;
+      root = target.root;
+    } else {
+      root = this.#root(this.#canvasId);
+    }
+    const placement = scopePlacement(this.#area, root);
+    const directory = lstatSync(placement.directory, { throwIfNoEntry: false });
+    if (directory && !directory.isDirectory()) {
+      throw new Error(
+        `Refusing deletion through a non-directory blob scope: ${placement.directory}`,
+      );
+    }
     if (!placement.members) {
       await rm(placement.directory, { recursive: true, force: true });
       return;
@@ -326,7 +355,10 @@ export class DiskBlobStore implements BlobStore {
 
   readonly #root: SpaceBlobRoot;
 
-  constructor(root: SpaceBlobRoot) {
+  constructor(
+    root: SpaceBlobRoot,
+    private readonly deletionTarget?: SpaceBlobDeletionTarget,
+  ) {
     this.#root = root;
   }
 
@@ -342,7 +374,7 @@ export class DiskBlobStore implements BlobStore {
 
   space(canvasId: string): SpaceBlobs {
     const scope = (area: SpaceBlobArea): BlobScope =>
-      new DiskBlobScope(area, canvasId, this.#root);
+      new DiskBlobScope(area, canvasId, this.#root, this.deletionTarget);
     return {
       artifacts: scope('artifacts'),
       guide: scope('guide'),

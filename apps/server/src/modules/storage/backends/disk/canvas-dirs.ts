@@ -7,11 +7,18 @@
  * when an entry is missing (legacy layout where dirName === canvasId).
  */
 
-import { existsSync, readdirSync, renameSync, statSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  renameSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { SPACE_JSON_FILENAME, WORLD_CANVAS_DIR_NAME } from './layout.js';
 import { NameIndex, type NameIndexResult } from './name-index.js';
+import { readValidCanvasFile } from './space-record-validation.js';
 import {
   readJsonStrict,
   resolveDirectChildPath,
@@ -229,6 +236,48 @@ export function canvasDirName(canvasId: string): string {
   ensureScanned();
   if (dirState().worldEntry?.id === canvasId) return WORLD_CANVAS_DIR_NAME;
   return dirState().index.get(canvasId)?.filename ?? canvasId;
+}
+
+export type CanvasDeletionTarget =
+  | { kind: 'world' }
+  | { kind: 'owned' | 'orphan'; root: string };
+
+/** The index locates a candidate; only the current on-disk record proves ownership. */
+export function resolveCanvasDeletionTarget(
+  canvasId: string,
+): CanvasDeletionTarget | null {
+  const id = sanitizeId(canvasId, 'canvasId');
+  ensureScanned();
+  const { index, worldEntry } = dirState();
+  if (worldEntry?.id === id) return { kind: 'world' };
+  const owned = index.get(id);
+  const filename = owned?.filename ?? id;
+  const name = normalizeForCompare(filename);
+  if (
+    name === 'setting' ||
+    name === WORLD_CANVAS_DIR_NAME ||
+    (!owned && index.findByName(filename))
+  ) {
+    return null;
+  }
+
+  const root = resolveDirectChildPath(getWorkspacePath(), filename);
+  const directory = lstatSync(root, { throwIfNoEntry: false });
+  if (!directory) return null;
+  if (!directory.isDirectory())
+    throw new Error(
+      `Refusing deletion through a non-directory Space root: ${root}`,
+    );
+
+  const recordPath = resolveDirectChildPath(root, SPACE_JSON_FILENAME);
+  const record = lstatSync(recordPath, { throwIfNoEntry: false });
+  if (!owned) return record ? null : { kind: 'orphan', root };
+  if (!record) return null;
+  if (!record.isFile())
+    throw new Error(
+      `Refusing deletion without a regular Space record: ${recordPath}`,
+    );
+  return readValidCanvasFile(recordPath, id) ? { kind: 'owned', root } : null;
 }
 
 /** Ordinary user-visible Spaces only. */
