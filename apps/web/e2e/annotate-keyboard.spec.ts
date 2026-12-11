@@ -136,6 +136,11 @@ test('Delete and Undo from the comment form controls do not reach the Canvas', a
     'Meta+Shift+z',
   ]) {
     await page.keyboard.press(key);
+    // Checked after every key: an Undo that leaked and a Redo that restored
+    // the node would otherwise cancel out in a final-state assertion.
+    await page.waitForTimeout(150);
+    await expect(note).toHaveCount(1);
+    expect(await nodeCount()).toBe(before);
     await page
       .locator('[data-shortcut-scope="form-controls"] button')
       .first()
