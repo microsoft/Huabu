@@ -39,6 +39,7 @@ build/Release
 
 # Dependency directories
 node_modules/
+apps/desktop/build-resources/license_en.txt
 jspm_packages/
 
 # Snowpack dependency directory (https://snowpack.dev/)

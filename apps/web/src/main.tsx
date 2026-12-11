@@ -40,14 +40,18 @@ for (const el of [document.documentElement, document.body, rootElement]) {
 }
 
 const tabs = getElectronBridge()?.tabs;
-if (tabs?.context.role !== 'shell') {
-  // Install before React mounts any window-level shortcut listeners. It
-  // blocks input only while frozen: a desktop close or a sign-out.
-  const removeInputGuard = installDesktopInputGuard();
-  import.meta.hot?.dispose(removeInputGuard);
-}
+// Install before React mounts any window-level shortcut listeners. It
+// blocks input only while frozen: a desktop close or a sign-out.
+const removeInputGuard =
+  tabs?.context.role !== 'shell' ? installDesktopInputGuard() : undefined;
 
 const root = ReactDOM.createRoot(rootElement);
+
+import.meta.hot?.dispose(() => {
+  // Retire content save subscriptions before an updated entry mounts again.
+  root.unmount();
+  removeInputGuard?.();
+});
 
 root.render(
   <React.StrictMode>

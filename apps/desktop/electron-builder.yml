@@ -46,6 +46,8 @@ files:
 # inlined into server.js by tsup. @napi-rs/canvas is never called at runtime
 # since pdf2md only uses unpdf's text extraction path.
 extraResources:
+  - from: packaging/EULA.txt
+    to: EULA.txt
   - from: ../server/dist-bundle/server.js
     to: server/server.js
   # Isolated workspace-preparation worker (self-contained tsup bundle).
@@ -160,6 +162,9 @@ mac:
   notarize: true
 
 win:
+  extraFiles:
+    - from: packaging/EULA.txt
+      to: EULA.txt
   target:
     - target: nsis
       arch:
@@ -172,6 +177,7 @@ linux:
         - x64
 
 nsis:
+  license: packaging/EULA.rtf
   oneClick: false
   allowToChangeInstallationDirectory: true
   # Space-free installer name. The default nsis artifactName contains

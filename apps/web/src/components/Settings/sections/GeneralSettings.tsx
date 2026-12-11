@@ -73,6 +73,7 @@ export const GeneralSettings: React.FC = () => {
   const autoSpaceView = resolveEffectiveSpaceView('auto', isMobileViewport);
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
   const updaterAvailable = !!getElectronBridge()?.updater;
+  const eula = getElectronBridge()?.eula;
   const managesDeployment = useManagesDeployment();
 
   const current = (i18n.resolvedLanguage ?? i18n.language) as SupportedLanguage;
@@ -205,6 +206,27 @@ export const GeneralSettings: React.FC = () => {
           ariaLabel={t('settings.inputMode')}
         />
       </SettingRow>
+      {eula ? (
+        <SettingRow
+          title={t('settings.eula')}
+          description={t('settings.eulaDescription')}
+        >
+          <Button
+            variant="outline"
+            size="field"
+            onClick={() => {
+              void eula.open().catch((error: unknown) => {
+                console.error('[settings] Could not open EULA:', error);
+                toast(error instanceof Error ? error.message : String(error), {
+                  tone: 'danger',
+                });
+              });
+            }}
+          >
+            {t('settings.viewEula')}
+          </Button>
+        </SettingRow>
+      ) : null}
     </>
   );
 };

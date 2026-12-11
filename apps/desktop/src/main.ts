@@ -65,6 +65,8 @@ import {
 } from './desktop-tabs.js';
 import { serveDeviceCredential } from './device-credential-port.js';
 import { manageDownloads, type DownloadHost } from './downloads.js';
+import { requireEulaAcceptance } from './eula-consent.js';
+import { showEula } from './eula-window.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
 import { applyApplicationMenu, registerMenuIpc } from './mac-menu.js';
 import { registerPagePreviewIpc } from './page-previews.js';
@@ -84,7 +86,7 @@ import {
   type BasicAuthCredentials,
 } from './server-target.js';
 import { ensureShellPath } from './shell-path.js';
-import { TITLE_BAR_HEIGHT } from './title-bar.js';
+import { WINDOWS_TITLE_BAR_OVERLAY } from './title-bar.js';
 import { registerUpdaterIpc, startAutoUpdateChecks } from './updater.js';
 import { guardSession, sendLaunchToken } from './web-guards.js';
 
@@ -199,6 +201,7 @@ app.setName(resolveAppName());
  * before doing any startup work (port allocation, server fork, etc.).
  */
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
+let startupPending = true;
 if (!gotSingleInstanceLock) {
   app.quit();
 }
@@ -1407,7 +1410,7 @@ function createWindow(url: string): void {
   // *who* draws the caption buttons (min/max/close):
   //   - Windows: `titleBarOverlay` keeps the native buttons in the
   //     top-right corner, just transparent over our HTML chrome. We
-  //     hand it the same height so the buttons line up with our row.
+  //     leave one pixel below the native overlay for the Shell divider.
   //   - macOS: position the native buttons inside the HTML strip and
   //     reserve their left-side gutter in the Shell.
   //   - Linux: no overlay support yet, so we go fully frameless. v1
@@ -1424,9 +1427,8 @@ function createWindow(url: string): void {
       ? {
           titleBarStyle: 'hidden' as const,
           titleBarOverlay: {
-            color: '#ffffff',
-            symbolColor: '#191919',
-            height: TITLE_BAR_HEIGHT,
+            ...WINDOWS_TITLE_BAR_OVERLAY,
+            height: WINDOWS_TITLE_BAR_OVERLAY.height - 1,
           },
         }
       : process.platform === 'darwin'
@@ -1583,6 +1585,26 @@ app.whenReady().then(async () => {
     return;
   }
 
+  try {
+    const accepted = await requireEulaAcceptance({
+      isPackaged: app.isPackaged,
+      userData: app.getPath('userData'),
+      requestAcceptance: () => showEula(true),
+    });
+    if (!accepted || quitInFlight) {
+      app.quit();
+      return;
+    }
+  } catch (error) {
+    console.error('[desktop] EULA acceptance failed:', error);
+    dialog.showErrorBox(
+      'Huabu could not verify license acceptance',
+      error instanceof Error ? error.message : String(error),
+    );
+    app.quit();
+    return;
+  }
+
   let requestedRemoteOrigin: string | undefined;
   try {
     requestedRemoteOrigin = parseServerOption(process.argv);
@@ -1626,6 +1648,10 @@ app.whenReady().then(async () => {
   // bridge is ready on the first render.
   registerWindowIpc();
   registerDiagnosticsIpc();
+  ipcMain.handle('eula:open', (event) => {
+    assertApplicationSender(event);
+    return showEula(false, mainWindow ?? undefined).then(() => undefined);
+  });
   if (!requestedRemoteOrigin) {
     registerDialogIpc();
     ipcMain.handle('files:open', (event, url: unknown) => {
@@ -1807,6 +1833,7 @@ app.whenReady().then(async () => {
       );
     }
     createWindow(applicationUrl);
+    startupPending = false;
     if (requestedRemoteOrigin) {
       registerLocalAgent(requestedRemoteOrigin);
     }
@@ -1836,7 +1863,7 @@ app.on('activate', () => {
 // feels like "bring the running app forward" instead of silently doing
 // nothing.
 app.on('second-instance', () => {
-  const win = mainWindow;
+  const win = mainWindow ?? BrowserWindow.getAllWindows()[0];
   if (win) {
     if (win.isMinimized()) win.restore();
     win.show();
@@ -1850,7 +1877,7 @@ app.on('second-instance', () => {
 
 // Quit when all windows are closed (except on macOS).
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (!startupPending && process.platform !== 'darwin') {
     app.quit();
   }
 });

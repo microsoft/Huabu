@@ -481,7 +481,7 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     await pointer(document, 'pointermove', 180);
   }
 
-  it('keeps a faded source and a labelled overlay during pointer dragging without activating the Tab', async () => {
+  it('keeps the source hidden and a labelled overlay during pointer dragging without activating the Tab', async () => {
     await prepareDrag();
     await startDrag();
     expect(
@@ -489,7 +489,7 @@ describe('DesktopTabShell minimal Tab presentation', () => {
         ?.textContent,
     ).toBe('Space A');
     expect(
-      button('Space A').parentElement?.classList.contains('opacity-30'),
+      button('Space A').parentElement?.classList.contains('opacity-0'),
     ).toBe(true);
     expect(mocks.command).not.toHaveBeenCalled();
     await pointer(document, 'pointermove', 70);
@@ -498,6 +498,10 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     expect(
       document.querySelector('[data-testid="desktop-tab-drag-overlay"]'),
     ).toBeNull();
+    const source = button('Space A').parentElement;
+    expect(source?.classList.contains('opacity-0')).toBe(false);
+    expect(source?.style.transform).toBe('');
+    expect(source?.style.transition).not.toMatch(/[1-9]\d*ms/);
     expect(mocks.activate).not.toHaveBeenCalled();
   });
 

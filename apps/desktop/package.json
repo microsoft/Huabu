@@ -6,10 +6,11 @@
   "author": "Huabu Team",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/build-splash.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-splash.mjs && node scripts/build-eula.mjs && pnpm --filter @huabu/web build:desktop-eula",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run src",
+    "test": "vitest run src && node --test scripts/eula.test.mjs",
     "test:tabs": "pnpm run build && node scripts/test-tabs.mjs",
+    "test:eula": "pnpm run build && node scripts/test-eula.mjs",
     "icons:build": "node scripts/build-icons.mjs",
     "dist": "pnpm run build && electron-builder --publish never",
     "dist:mac": "pnpm run build && electron-builder --mac --publish never",

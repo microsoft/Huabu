@@ -25,9 +25,9 @@
  *
  * If you change the value below, **also update**
  * `apps/desktop/src/title-bar.ts` to match — main.ts feeds that
- * constant to Electron's `titleBarOverlay.height`, and the two
- * must stay pixel-aligned or the OS-drawn caption buttons will
- * float over (or below) the HTML strip.
+ * constant to the Windows title-bar configuration. The main Shell's
+ * native overlay is one pixel shorter than this HTML strip so its
+ * bottom divider remains visible below the OS-drawn caption buttons.
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
@@ -180,6 +180,9 @@ const pagePreview =
     : undefined;
 
 contextBridge.exposeInMainWorld('electronBridge', {
+  eula: {
+    open: (): Promise<void> => ipcRenderer.invoke('eula:open') as Promise<void>,
+  },
   ...(tabs ? { tabs } : {}),
   /** Lets the web app tell a desktop app older or newer than itself. */
   protocol: DESKTOP_BRIDGE_PROTOCOL,
@@ -221,9 +224,9 @@ contextBridge.exposeInMainWorld('electronBridge', {
   /**
    * Height (CSS pixels) of the HTML title bar strip. Sourced from the
    * same `title-bar.ts` constant that the main process feeds to
-   * Electron's `titleBarOverlay.height`, so the renderer can size its
-   * `WindowChrome` element identically without re-declaring the magic
-   * number on its own side.
+   * the Windows title-bar configuration, so the renderer can size its
+   * HTML strip without re-declaring the magic number. The main Shell
+   * reserves the strip's last pixel below the native overlay for a divider.
    */
   titleBarHeight: TITLE_BAR_HEIGHT,
   window: {

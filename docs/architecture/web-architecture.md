@@ -57,6 +57,8 @@ Space deletion runs from Home or a parent Space, so the requesting page and its 
 
 Desktop launches render a dedicated `DesktopTabShell` in the BrowserWindow and the existing App independently inside Home and Space content views. The router root diverts cross-Space navigation through the preload Tab API instead of replacing a content page's singleton Stores. Browser routing remains unchanged. Space-local persisted Stores use Workspace/Space-scoped keys, while application preferences synchronize between pages; see [Desktop Space Tabs](./desktop-tabs.md).
 
+During development, disposal of the React entry module unmounts its root before removing the desktop input guard. This retires content save subscriptions and aborts their pending preparations before a replacement entry mounts, preventing duplicate close handlers on the same renderer. Ordinary component Fast Refresh retains its existing behavior.
+
 The canvas-command **executor, command handlers, post-effects, and delta logic
 are NOT in the web app** — they were extracted to the shared package
 [`packages/shared/src/canvas-engine/`](../../packages/shared/src/canvas-engine) so the

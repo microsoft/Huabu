@@ -58,6 +58,14 @@ The `dist:*` scripts pass `--publish never`: electron-builder generates the upda
 
 The `.exe` and optional `.dmg` are human-facing first installs; macOS users can also extract the `.zip` and move `Huabu.app` to Applications. The `.zip` (Squirrel.Mac) and `latest*.yml` feeds are what the running app consumes. When a build is relocated from the build-source repo to the public distribution repo, these metadata files must move with it.
 
+## Distributed application license
+
+The root MIT `LICENSE` is unchanged and continues to govern repository source code. [`apps/desktop/packaging/EULA.txt`](../../apps/desktop/packaging/EULA.txt) is the canonical UTF-8 agreement body, without DOCX review comments. Desktop builds derive `packaging/EULA.rtf` for the NSIS agreement page and `build-resources/license_en.txt` for electron-builder's optional DMG license from that text. The application build includes the standalone EULA renderer before packaging.
+
+Every packaged application contains `EULA.txt` in its resources directory (`Huabu.app/Contents/Resources` on macOS); Windows additionally includes it at the installation root. The `afterPack` hook verifies the text before any signing, and the final updater ZIP inherits it from the signed app. Never insert or edit license files after signing or notarization. ADO remains ZIP-only on macOS; local/manual fallback DMGs include the generated English license. Both release publishers attach a standalone `EULA.txt` and link to it from release notes, with one publication owner to avoid parallel upload races.
+
+The packaged-only, versioned in-app acceptance gate described in [Desktop Cold Start](./desktop-startup.md#packaged-application-license) also covers direct ZIP installs and auto-updates. Installer acceptance does not bypass the application gate. When changing the agreement, update the canonical text, regenerate the RTF and bump `EULA_VERSION` as appropriate.
+
 ## TypeScript build toolchain
 
 All workspaces that declare TypeScript, including the Agentlet and Agenetes subtrees and the documentation site, use the same `^6.0.3` dependency range and resolve to TypeScript `6.0.3` through the root `pnpm-lock.yaml`. Release builds use the workspace compiler selected by pnpm; no global compiler override is required.

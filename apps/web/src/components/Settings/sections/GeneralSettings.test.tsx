@@ -14,6 +14,8 @@ import type * as SpaceRouteModule from '@/utils/spaceRoute';
 
 const mocks = vi.hoisted(() => ({
   desktop: true,
+  eulaAvailable: false,
+  openEula: vi.fn(),
   isMobileViewport: false,
   spaceViewPreference: 'auto' as 'auto' | 'canvas' | 'studio',
   spaceViewOptions: [] as Array<{ value: string; label: string }>,
@@ -61,7 +63,13 @@ vi.mock('@/hooks/useAppUpdate', () => ({
   canCheckForUpdates: () => false,
 }));
 vi.mock('@/hooks/useElectron', () => ({
-  getElectronBridge: () => (mocks.desktop ? { tabs: {} } : null),
+  getElectronBridge: () =>
+    mocks.desktop
+      ? {
+          tabs: {},
+          ...(mocks.eulaAvailable ? { eula: { open: mocks.openEula } } : {}),
+        }
+      : null,
 }));
 vi.mock('@/hooks/useInputMode', () => ({
   useEffectiveInputMode: () => 'mouse',
@@ -114,6 +122,8 @@ let container: HTMLDivElement;
 
 beforeEach(async () => {
   mocks.desktop = true;
+  mocks.eulaAvailable = false;
+  mocks.openEula.mockReset().mockResolvedValue(undefined);
   mocks.isMobileViewport = false;
   mocks.spaceViewPreference = 'auto';
   mocks.spaceViewOptions = [];
@@ -138,6 +148,20 @@ async function selectLanguage(): Promise<void> {
     throw new Error('Language selector was not rendered');
   await act(async () => mocks.selectLanguage?.('zh-CN'));
 }
+
+it('places the read-only agreement action last in desktop General settings', async () => {
+  mocks.eulaAvailable = true;
+  await act(async () => root.render(<GeneralSettings />));
+  const lastRow = container.lastElementChild;
+  expect(lastRow?.textContent).toContain('settings.eula');
+  const action = lastRow?.querySelector('button');
+  expect(action?.textContent).toBe('settings.viewEula');
+  await act(async () => action?.click());
+  expect(mocks.openEula).toHaveBeenCalledExactlyOnceWith();
+  mocks.desktop = false;
+  await act(async () => root.render(<GeneralSettings />));
+  expect(container.textContent).not.toContain('settings.eula');
+});
 
 it('persists an explicit user language choice before changing the local interface', async () => {
   await selectLanguage();
