@@ -19,7 +19,13 @@ import { useToolStore } from '@/store/toolStore';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
 import { PAGE_RETRY_DELAYS_MS } from './livePages';
-import { attachPageFrame, carriesPageProbe, scrollPageBy } from './pageProbe';
+import {
+  attachPageFrame,
+  carriesPageProbe,
+  reportPageScroll,
+  scrollPageBy,
+  withPageProbe,
+} from './pageProbe';
 import { useParentPointerPressed } from './parentPointer';
 import { ReaderFrame } from './ReaderFrame';
 import { useInteractiveViewBridge } from './useInteractiveViewBridge';
@@ -87,6 +93,8 @@ export function WebReadingView({
     src: string;
     snapshot: boolean;
     kind: 'url' | 'html';
+    /** The page carries the page probe and can say what a rectangle covers. */
+    probed: boolean;
   } | null>(null);
   const [failure, setFailure] = useState<'page' | 'interactive' | null>(null);
   const failed = failure !== null;
@@ -139,13 +147,21 @@ export function WebReadingView({
     void getWebPage({ canvasId, nodeId }).then(
       (result) => {
         if (cancelled) return;
+        const src =
+          result.kind === 'url'
+            ? (normalizeSafeLinkHref(result.src) ?? '')
+            : resolveArtifactUrl(result.src, canvasId);
+        // The Server adds the probe to the pages it serves; a page that is
+        // its own address never reaches it, so the probe is added here.
+        const inline =
+          result.kind === 'html' && src.startsWith('data:')
+            ? withPageProbe(src)
+            : null;
         setPage({
           kind: result.kind,
-          src:
-            result.kind === 'url'
-              ? (normalizeSafeLinkHref(result.src) ?? '')
-              : resolveArtifactUrl(result.src, canvasId),
+          src: inline ?? src,
           snapshot: result.kind === 'html' && result.snapshot === true,
+          probed: inline !== null || carriesPageProbe(src),
         });
       },
       () => {
@@ -185,8 +201,12 @@ export function WebReadingView({
 
   const pageSrc = page?.src;
   const snapshot = page?.snapshot;
-  // A page served with the probe can be asked what a rectangle covers.
-  const probed = !failed && carriesPageProbe(pageSrc);
+  // A page that carries the probe can be asked what a rectangle covers.
+  const probed = !failed && page?.probed === true;
+  // Another site's page is read as its reader view, which the application
+  // scrolls itself and which carries the probe too.
+  const reading = !!remoteHref && !!reader;
+  const readerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const frame = iframeRef.current;
     return probed && frame ? attachPageFrame(nodeId, frame) : undefined;
@@ -205,8 +225,19 @@ export function WebReadingView({
             className={`bg-surface h-full overflow-x-hidden overflow-y-auto ${takesPointer ? 'nodrag nopan nowheel' : 'pointer-events-none'}`}
             inert={!interactive}
             data-web-reader
+            ref={readerRef}
+            onScroll={(event) =>
+              reportPageScroll(nodeId, {
+                x: event.currentTarget.scrollLeft,
+                y: event.currentTarget.scrollTop,
+              })
+            }
           >
-            <ReaderFrame html={reader} title={t('node.readerView')} />
+            <ReaderFrame
+              html={reader}
+              title={t('node.readerView')}
+              probe={nodeId}
+            />
           </div>
         ) : failed ? (
           <div className="text-fg-subtle flex h-full flex-col items-center justify-center gap-2 text-sm">
@@ -261,14 +292,14 @@ export function WebReadingView({
             // Under Annotate the selected page still scrolls, as a selected
             // Note does: the wheel is passed on to it.
             className={
-              interactive && probed
+              interactive && (probed || reading)
                 ? 'nowheel nopan absolute inset-0'
                 : 'absolute inset-0'
             }
             aria-hidden="true"
             data-web-interaction-shield
             onWheel={
-              interactive && probed
+              interactive && (probed || reading)
                 ? (event) => {
                     // A wheel may report lines or pages rather than pixels.
                     const unit =
@@ -277,11 +308,17 @@ export function WebReadingView({
                         : event.deltaMode === 2
                           ? event.currentTarget.clientHeight
                           : 1;
-                    scrollPageBy(
-                      nodeId,
-                      event.deltaX * unit,
-                      event.deltaY * unit,
-                    );
+                    if (reading)
+                      readerRef.current?.scrollBy(
+                        event.deltaX * unit,
+                        event.deltaY * unit,
+                      );
+                    else
+                      scrollPageBy(
+                        nodeId,
+                        event.deltaX * unit,
+                        event.deltaY * unit,
+                      );
                   }
                 : undefined
             }

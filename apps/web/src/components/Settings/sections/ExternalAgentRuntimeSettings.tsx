@@ -21,6 +21,7 @@ import { toast } from '@/components/Common/Toast';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
 import { getElectronBridge } from '@/hooks/useElectron';
 import { useDeploymentReadinessStore } from '@/store/deploymentReadinessStore';
+import { useDeviceEnrollmentStore } from '@/store/deviceEnrollmentStore';
 import { useIdentityStore } from '@/store/identityStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { isWindows } from '@/utils/platform';
@@ -367,6 +368,14 @@ export function ExternalAgentRuntimeSettings() {
  * How to connect a device's Agents to Huabu. For an offline device, the
  * commands explicitly reuse its identity and keep its Agent profiles.
  */
+/** Whether a device ID has any enrollment history on this Server. */
+function agentletIdHasEnrollment(
+  devices: ReadonlyMap<string, unknown>,
+  agentletId: string | undefined,
+): boolean {
+  return agentletId !== undefined && devices.has(agentletId);
+}
+
 export function AgentConnectionSettings({
   device,
 }: { device?: AgentletDevice } = {}) {
@@ -409,31 +418,81 @@ export function AgentConnectionSettings({
   const [copying, setCopying] = useState<ConnectionCopyFormat | null>(null);
   const [connectionInfo, setConnectionInfo] = useState<Pick<
     AgentletConnectionCommandResponse,
-    'source' | 'warnings'
+    'source' | 'warnings' | 'expiresAt'
   > | null>(null);
   const agentletId = device?.agentletId;
+  // Where the Server enrolls devices, the command carries a one-time code
+  // and the device keeps a key-bound credential instead of a reusable one.
+  const enrollment = useDeviceEnrollmentStore((state) => state.available);
+  const metadataReady = useDeviceEnrollmentStore(
+    (state) =>
+      state.available !== undefined && !state.loading && state.error === null,
+  );
+  // Until the first answer, the command kind is unknown; never guess it.
+  const enrollmentError = useDeviceEnrollmentStore((state) =>
+    state.loading ? null : state.error,
+  );
+  useEffect(() => {
+    const { available, load } = useDeviceEnrollmentStore.getState();
+    if (available === undefined) void load();
+  }, []);
+  /**
+   * Where the device will run. Only a source checkout on Linux with a Secret
+   * Service keyring can keep an enrolled credential from the command line;
+   * the browser and shell cannot tell, so the owner says.
+   */
+  const [target, setTarget] = useState<
+    '' | 'secret-service' | 'desktop' | 'other'
+  >('');
+  // A reusable command can still connect a device that was never enrolled;
+  // the Server refuses it for an ID with enrollment history.
+  // Huabu Desktop needs no source checkout, command or terminal.
+  const desktopTarget = enrollment === true && target === 'desktop';
+  const hasEnrollment = useDeviceEnrollmentStore((state) =>
+    agentletIdHasEnrollment(state.devices, agentletId),
+  );
+  const legacyAllowed =
+    metadataReady && (enrollment === false || !hasEnrollment);
+  // No source checkout or terminal step applies when this choice offers no
+  // command: Desktop, or another platform for an ID with enrollment history.
+  const noCommand =
+    desktopTarget ||
+    (enrollment === true && target === 'other' && hasEnrollment);
 
   const copyConnection = useCallback(
-    async (format: ConnectionCopyFormat) => {
+    async (format: ConnectionCopyFormat, enroll = false) => {
       setCopying(format);
       try {
-        const result = await createAgentletConnectionCommand(
-          connectionShell,
-          format,
-          format === 'command' ? agentletId : undefined,
-        );
+        const result = enroll
+          ? await createAgentletConnectionCommand(
+              'posix',
+              format,
+              agentletId,
+              'enrollment',
+            )
+          : await createAgentletConnectionCommand(
+              connectionShell,
+              format,
+              format === 'command' ? agentletId : undefined,
+            );
         await copyToClipboard(result.content);
         const warnings = result.warnings.filter(
           (warning) => warning !== 'insecure',
         );
-        setConnectionInfo({ source: result.source, warnings });
+        setConnectionInfo({
+          source: result.source,
+          warnings,
+          expiresAt: result.expiresAt,
+        });
         const warningKey = warnings.includes('loopback')
           ? 'settings.agentletCommandCopiedLoopback'
           : result.source === 'generated'
             ? 'settings.agentletCommandCopiedGenerated'
             : format === 'env-file'
               ? 'settings.agentletEnvFileCopied'
-              : 'settings.agentletCommandCopied';
+              : enroll
+                ? 'settings.agentletEnrollmentCommandCopied'
+                : 'settings.agentletCommandCopied';
         toast(t(warningKey), {
           tone:
             warnings.length > 0 || result.source === 'generated'
@@ -458,13 +517,20 @@ export function AgentConnectionSettings({
     <div className="text-fg-default space-y-5 px-3.5 py-3 text-[13px] leading-6 [overflow-wrap:anywhere]">
       <p>
         {device
-          ? t('settings.reconnectDeviceDescription', {
-              device: device.displayName,
-            })
+          ? t(
+              desktopTarget
+                ? 'settings.reenrollDeviceDesktopDescription'
+                : noCommand
+                  ? 'settings.reenrollDeviceNoCommandDescription'
+                  : enrollment
+                    ? 'settings.reenrollDeviceDescription'
+                    : 'settings.reconnectDeviceDescription',
+              { device: device.displayName },
+            )
           : t('settings.agentletHowToConnectDescription')}
       </p>
       <ol className="list-decimal space-y-5 pl-5 marker:font-medium">
-        <li className="pl-1">
+        <li className="pl-1" hidden={noCommand}>
           <h4 className="font-medium">{t('settings.agentletPrepareDevice')}</h4>
           <p className="text-fg-muted mt-1">
             {t('settings.agentletRequirements')}
@@ -490,43 +556,197 @@ export function AgentConnectionSettings({
           </pre>
         </li>
         <li className="pl-1">
-          <h4 className="font-medium">{t('settings.agentletRunConnection')}</h4>
+          <h4 className="font-medium">
+            {t(
+              enrollment
+                ? 'settings.agentletChooseConnection'
+                : 'settings.agentletRunConnection',
+            )}
+          </h4>
           <p className="text-fg-muted mt-1">
-            {t('settings.agentletRunConnectionDescription')}
+            {t(
+              enrollment
+                ? 'settings.agentletRunEnrollmentDescription'
+                : 'settings.agentletRunConnectionDescription',
+            )}
           </p>
           {localAccessOnly ? (
             <p role="status" className="text-warning-fg mt-2">
               {t(localAccessHint)}
             </p>
           ) : null}
-          <div className="mt-2 flex w-full flex-wrap items-center gap-2">
-            <Select<ConnectionShell>
-              appearance="field"
-              options={[
-                { value: 'posix', label: t('settings.agentletShellPosix') },
-                { value: 'powershell', label: 'PowerShell' },
-              ]}
-              value={connectionShell}
-              onChange={setConnectionShell}
-              ariaLabel={t('settings.agentletTargetShell')}
-              disabled={copying !== null}
-            />
-            <Button
-              variant="solid"
-              tone="info"
-              size="field"
-              className="shrink-0 whitespace-nowrap"
-              onClick={() => void copyConnection('command')}
-              disabled={copying !== null}
-            >
-              {copying === 'command'
-                ? t('settings.agentletCommandCopying')
-                : t('settings.agentletCommandCopy')}
-            </Button>
-          </div>
-          <p className="text-fg-muted mt-2">
-            {t('settings.agentletConnectionTokenSecurityInfo')}
-          </p>
+          {enrollment ? (
+            <>
+              <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+                <Select<typeof target>
+                  appearance="field"
+                  options={[
+                    {
+                      value: 'secret-service',
+                      label: t('settings.enrollmentTargetLinux'),
+                    },
+                    {
+                      value: 'desktop',
+                      label: t('settings.enrollmentTargetDesktop'),
+                    },
+                    {
+                      value: 'other',
+                      label: t('settings.enrollmentTargetOther'),
+                    },
+                  ]}
+                  value={target}
+                  onChange={(next) => {
+                    setTarget(next);
+                    // A code copied for another choice no longer applies.
+                    setConnectionInfo(null);
+                  }}
+                  placeholder={t('settings.enrollmentTargetPlaceholder')}
+                  ariaLabel={t('settings.enrollmentTarget')}
+                  disabled={copying !== null}
+                />
+              </div>
+              {target === 'secret-service' ? (
+                <>
+                  <p className="text-fg-muted mt-2">
+                    {t('settings.enrollmentTargetLinuxHelp')}
+                  </p>
+                  <Button
+                    variant="solid"
+                    tone="info"
+                    size="field"
+                    className="mt-2 shrink-0 whitespace-nowrap"
+                    onClick={() => void copyConnection('command', true)}
+                    disabled={copying !== null}
+                  >
+                    {copying === 'command'
+                      ? t('settings.agentletCommandCopying')
+                      : t('settings.agentletEnrollmentCommandCopy')}
+                  </Button>
+                  <p className="text-fg-muted mt-2">
+                    {t('settings.agentletEnrollmentSecurityInfo')}
+                  </p>
+                  {device && (
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.enrollmentSameIdHint')}
+                    </p>
+                  )}
+                </>
+              ) : target === 'desktop' ? (
+                <>
+                  <p className="text-fg-muted mt-2">
+                    {t('settings.enrollmentTargetDesktopHelp', {
+                      origin: window.location.origin,
+                    })}
+                  </p>
+                  {device && (
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.enrollmentDesktopSameIdHint', {
+                        device: device.displayName,
+                      })}
+                    </p>
+                  )}
+                </>
+              ) : target === 'other' ? (
+                !hasEnrollment ? (
+                  <>
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.enrollmentTargetOtherLegacy')}
+                    </p>
+                    <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+                      <Select<ConnectionShell>
+                        appearance="field"
+                        options={[
+                          {
+                            value: 'posix',
+                            label: t('settings.agentletShellPosix'),
+                          },
+                          { value: 'powershell', label: 'PowerShell' },
+                        ]}
+                        value={connectionShell}
+                        onChange={setConnectionShell}
+                        ariaLabel={t('settings.agentletTargetShell')}
+                        disabled={copying !== null}
+                      />
+                      <Button
+                        variant="solid"
+                        tone="info"
+                        size="field"
+                        className="shrink-0 whitespace-nowrap"
+                        onClick={() => void copyConnection('command')}
+                        disabled={copying !== null || !legacyAllowed}
+                      >
+                        {copying === 'command'
+                          ? t('settings.agentletCommandCopying')
+                          : t('settings.agentletCommandCopy')}
+                      </Button>
+                    </div>
+                    <p className="text-fg-muted mt-2">
+                      {t('settings.agentletConnectionTokenSecurityInfo')}
+                    </p>
+                  </>
+                ) : (
+                  <p role="status" className="text-warning-fg mt-2">
+                    {t('settings.enrollmentTargetOtherEnrolled')}
+                  </p>
+                )
+              ) : null}
+            </>
+          ) : (
+            <>
+              <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+                <Select<ConnectionShell>
+                  appearance="field"
+                  options={[
+                    { value: 'posix', label: t('settings.agentletShellPosix') },
+                    { value: 'powershell', label: 'PowerShell' },
+                  ]}
+                  value={connectionShell}
+                  onChange={setConnectionShell}
+                  ariaLabel={t('settings.agentletTargetShell')}
+                  disabled={copying !== null}
+                />
+                <Button
+                  variant="solid"
+                  tone="info"
+                  size="field"
+                  className="shrink-0 whitespace-nowrap"
+                  onClick={() => void copyConnection('command')}
+                  disabled={copying !== null || !legacyAllowed}
+                >
+                  {copying === 'command'
+                    ? t('settings.agentletCommandCopying')
+                    : t('settings.agentletCommandCopy')}
+                </Button>
+              </div>
+              <p className="text-fg-muted mt-2">
+                {t('settings.agentletConnectionTokenSecurityInfo')}
+              </p>
+            </>
+          )}
+          {enrollmentError && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <p role="alert" className="text-danger-fg">
+                {enrollmentError}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void useDeviceEnrollmentStore.getState().load()}
+              >
+                {t('settings.agentletEnrollmentRetry')}
+              </Button>
+            </div>
+          )}
+          {connectionInfo?.expiresAt && (
+            <p role="status" className="text-fg-muted mt-2">
+              {t('settings.agentletEnrollmentCodeExpires', {
+                time: new Date(connectionInfo.expiresAt).toLocaleTimeString(
+                  [],
+                  { hour: 'numeric', minute: '2-digit' },
+                ),
+              })}
+            </p>
+          )}
           {connectionInfo &&
             (connectionInfo.source === 'generated' ||
               connectionInfo.warnings.length > 0) && (
@@ -540,7 +760,7 @@ export function AgentConnectionSettings({
               </div>
             )}
         </li>
-        <li className="pl-1">
+        <li className="pl-1" hidden={noCommand}>
           <h4 className="font-medium">
             {t('settings.agentletCheckConnection')}
           </h4>
@@ -568,23 +788,29 @@ export function AgentConnectionSettings({
         </Button>
         {detailsExpanded && (
           <div id={detailsId} className="text-fg-muted mt-3 space-y-3">
-            <p>{t('settings.agentletEnvFileInstructions')}</p>
-            <Button
-              variant="outline"
-              tone="neutral"
-              size="field"
-              onClick={() => void copyConnection('env-file')}
-              disabled={copying !== null}
-            >
-              {copying === 'env-file'
-                ? t('settings.agentletCommandCopying')
-                : t('settings.agentletEnvFileCopy')}
-            </Button>
-            <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
-              <code translate="no">
-                {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
-              </code>
-            </pre>
+            {/* The reusable file cannot reconnect an ID with enrollment
+                history, and Desktop needs no file. */}
+            {legacyAllowed && !desktopTarget ? (
+              <>
+                <p>{t('settings.agentletEnvFileInstructions')}</p>
+                <Button
+                  variant="outline"
+                  tone="neutral"
+                  size="field"
+                  onClick={() => void copyConnection('env-file')}
+                  disabled={copying !== null}
+                >
+                  {copying === 'env-file'
+                    ? t('settings.agentletCommandCopying')
+                    : t('settings.agentletEnvFileCopy')}
+                </Button>
+                <pre className="bg-bg-default text-fg-default border-edge-default overflow-x-auto rounded-md border p-3 text-xs leading-5">
+                  <code translate="no">
+                    {`pnpm start:daemon --env-file ./connection.env${reconnectDeviceOption(agentletId, connectionShell)}`}
+                  </code>
+                </pre>
+              </>
+            ) : null}
             {personalDevices && (
               <div className="space-y-2 pt-1">
                 <p>{t('settings.resetDeviceCredentialsDescription')}</p>

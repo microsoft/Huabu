@@ -41,6 +41,7 @@ import {
 import { isSnapSessionActive } from '../../handler/snap/snapSession';
 import useCanvasStore from '../../store/canvasStore';
 import { useGesturePreviewStore } from '../../store/gesturePreviewStore';
+import { useImportPlaceholderStore } from '../../store/importPlaceholderStore';
 import {
   parseHuabuClipboard,
   readHuabuClipboardPayload,
@@ -404,7 +405,14 @@ export function useCanvasShortcuts(
       // Delete / Backspace — delete selected nodes and edges
       if ((key === 'Delete' || key === 'Backspace') && !editable) {
         e.preventDefault();
-        const { nodes: cur, edges: curEdges } = useCanvasStore.getState();
+        const {
+          nodes: cur,
+          edges: curEdges,
+          canvasId: currentCanvasId,
+        } = useCanvasStore.getState();
+        // A selected upload card is removed with the selection: its file is
+        // not imported. It is no stored node, so nothing is deleted for it.
+        useImportPlaceholderStore.getState().removeSelected(currentCanvasId);
         // When a stroke-level sketch selection is active, StrokeSelectionToolbar
         // owns node + stroke deletion and folds both into one undo entry;
         // skip node deletion here so the same keypress doesn't push a second
@@ -540,13 +548,20 @@ export function useCanvasShortcuts(
         // Whole nodes replace a stroke-level selection, which would
         // otherwise keep owning Delete and block cut.
         useGesturePreviewStore.getState().clearSketchStrokeSelection();
-        const { nodes: cur, selectNodes } = useCanvasStore.getState();
+        const {
+          nodes: cur,
+          selectNodes,
+          canvasId: currentCanvasId,
+        } = useCanvasStore.getState();
         selectNodes(
           cur
             .filter((n) => !n.hidden && n.selectable !== false)
             .map((n) => n.id),
           false,
         );
+        useImportPlaceholderStore
+          .getState()
+          .setAllSelected(currentCanvasId, true);
       } else if (lowerKey === 'x') {
         // Cut is destructive, so unlike copy it never reaches through a
         // focused editor or a live text selection: those keep native cut.

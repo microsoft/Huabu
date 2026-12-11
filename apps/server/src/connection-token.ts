@@ -135,18 +135,30 @@ function dotenvValue(key: string, value: string): string {
   );
 }
 
+/**
+ * The credential a copied command carries. A `token` is reusable; an
+ * `enrollment` code works once, until `expiresAt`, and only with the
+ * Server's configured public origin, which every device proof names.
+ */
+export type AgentletConnectionCredential =
+  | { kind?: 'token'; token: string; source: ConnectionTokenSource }
+  | { kind: 'enrollment'; code: string; expiresAt: string; origin: string };
+
 export async function buildAgentletConnectionCommand(
   request: AgentletConnectionCommandRequest,
-  credential: { token: string; source: ConnectionTokenSource } = {
+  credential: AgentletConnectionCredential = {
     token: getConnectionToken(),
     source: activeSource ?? 'generated',
   },
 ): Promise<AgentletConnectionCommandResponse> {
   await ensureConnectionTokenPersisted();
+  const enrollment = credential.kind === 'enrollment';
   let normalizedOrigin: string;
   try {
     const browserOrigin = normalizePublicOrigin(request.origin);
-    normalizedOrigin = resolveConfiguredPublicOrigin() ?? browserOrigin;
+    normalizedOrigin = enrollment
+      ? credential.origin
+      : (resolveConfiguredPublicOrigin() ?? browserOrigin);
   } catch {
     throw new InvalidAgentletConnectionOriginError(
       'Origin must be an HTTP(S) origin without a path',
@@ -154,45 +166,54 @@ export async function buildAgentletConnectionCommand(
   }
   const origin = new URL(normalizedOrigin);
   const insecure = origin.protocol === 'http:';
-  const { token } = credential;
+  const [secretName, secret] = enrollment
+    ? (['HUABU_ENROLLMENT_CODE', credential.code] as const)
+    : (['HUABU_CONNECTION_TOKEN', credential.token] as const);
   let content: string;
   if (request.format === 'env-file') {
+    // A one-time code has no use in a file that is meant to be kept.
+    if (enrollment)
+      throw new InvalidAgentletConnectionEnvFileError(
+        'An enrollment code is copied only as a command',
+      );
     content =
       dotenvValue('HUABU_PUBLIC_ORIGIN', normalizedOrigin) +
-      dotenvValue('HUABU_CONNECTION_TOKEN', token);
+      dotenvValue(secretName, secret);
   } else {
     const { maxAgents } = await getExternalAgentRuntimeConfig();
-    const command = `pnpm start:daemon --max-agents ${maxAgents}${reconnectDeviceOption(request.agentletId, request.shell)}`;
+    // An enrolled device restarts with the same command minus the code.
+    const command = `pnpm start:daemon${enrollment ? ' --device-auth' : ''} --max-agents ${maxAgents}${reconnectDeviceOption(request.agentletId, request.shell)}`;
     const quotedOrigin = quoteConnectionShellArgument(
       normalizedOrigin,
       request.shell,
     );
-    const quotedToken = quoteConnectionShellArgument(token, request.shell);
+    const quotedSecret = quoteConnectionShellArgument(secret, request.shell);
     content =
       request.shell === 'posix'
-        ? `HUABU_PUBLIC_ORIGIN=${quotedOrigin} HUABU_CONNECTION_TOKEN=${quotedToken} ${command}`
+        ? `HUABU_PUBLIC_ORIGIN=${quotedOrigin} ${secretName}=${quotedSecret} ${command}`
         : [
             '& {',
             "  $huabuPreviousOrigin = [Environment]::GetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', 'Process')",
-            "  $huabuPreviousToken = [Environment]::GetEnvironmentVariable('HUABU_CONNECTION_TOKEN', 'Process')",
+            `  $huabuPreviousToken = [Environment]::GetEnvironmentVariable('${secretName}', 'Process')`,
             '  try {',
             `    $env:HUABU_PUBLIC_ORIGIN = ${quotedOrigin}`,
-            `    $env:HUABU_CONNECTION_TOKEN = ${quotedToken}`,
+            `    $env:${secretName} = ${quotedSecret}`,
             `    ${command}`,
             '  } finally {',
             "    [Environment]::SetEnvironmentVariable('HUABU_PUBLIC_ORIGIN', $huabuPreviousOrigin, 'Process')",
-            "    [Environment]::SetEnvironmentVariable('HUABU_CONNECTION_TOKEN', $huabuPreviousToken, 'Process')",
+            `    [Environment]::SetEnvironmentVariable('${secretName}', $huabuPreviousToken, 'Process')`,
             '  }',
             '}',
           ].join('\n');
   }
   return {
     content,
-    source: credential.source,
+    source: enrollment ? 'managed' : credential.source,
     warnings: [
       ...(isLoopbackHostname(origin.hostname) ? (['loopback'] as const) : []),
       ...(insecure ? (['insecure'] as const) : []),
     ],
+    ...(enrollment ? { expiresAt: credential.expiresAt } : {}),
   };
 }
 
