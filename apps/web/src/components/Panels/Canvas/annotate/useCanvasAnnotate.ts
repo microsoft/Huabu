@@ -277,6 +277,13 @@ export function useCanvasAnnotate({
         };
         suppressClick();
         ctx.wrapper.setPointerCapture(event.pointerId);
+        // The press is claimed without the browser's focus move, so focus would
+        // stay on whatever held it (the toolbar, the page body). Keep it inside
+        // the Canvas, as a Select press does, so Canvas keys such as Ctrl/Cmd
+        // plus/minus keep working after pointing.
+        if (!ctx.wrapper.contains(document.activeElement)) {
+          ctx.wrapper.focus({ preventScroll: true });
+        }
         // Keep the compatibility mousedown from selecting or dragging.
         event.preventDefault();
         event.stopPropagation();
