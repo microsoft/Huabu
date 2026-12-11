@@ -6,6 +6,7 @@ import { getDescendantIds, includePdfNotes } from '@huabu/shared/canvas-engine';
 import { ApiError } from '@/api/_client';
 import { moveCanvasSelection } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
+import { useSidebarSelectionStore } from '@/components/Panels/sidebarMultiSelection';
 import { resolvePreferredSpacePath } from '@/hooks/usePreferredSpacePath';
 import { i18n } from '@/i18n';
 import useCanvasStore, {
@@ -19,7 +20,14 @@ import {
   isDataPreviewNodeDirty,
   requestDataDraftResolution,
 } from '@/store/dataPreviewDraftStore';
+import { usePanelStore } from '@/store/panelStore';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import {
+  drainSpacePendingSaves,
+  ensureSpaceLoaded,
+  getSpaceSnapshot,
+  useSpaceDocumentStore,
+} from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { pageLifecycle } from '@/utils/pageLifecycle';
 import { resolveSpaceTitle } from '@/utils/spaceHierarchy';
@@ -226,6 +234,22 @@ export async function moveNodesToSpace(
   pendingSources.add(canvasId);
   const workspaceId = useWorkspaceStore.getState().workspaceId;
   const generation = feedbackGeneration;
+  const isPooledSource = useCanvasStore.getState().canvasId !== canvasId;
+  const sourceIsCurrent = () => {
+    const source = getSpaceSnapshot(canvasId);
+    return (
+      generation === feedbackGeneration &&
+      useWorkspaceStore.getState().workspaceId === workspaceId &&
+      source.canWrite &&
+      (isPooledSource
+        ? usePanelStore.getState().isStudio &&
+          !source.isLoading &&
+          !source.notFound
+        : useCanvasStore.getState().canvasId === canvasId)
+    );
+  };
+  const drainSource = () =>
+    isPooledSource ? drainSpacePendingSaves(canvasId) : drainPendingSaves();
   let moveRequested = false;
 
   const executeAttempt = (
@@ -235,13 +259,16 @@ export async function moveNodesToSpace(
     | { kind: 'confirm_required'; details: MoveSelectionResolutionDetails }
   > =>
     pageLifecycle.run('updating', async () => {
-      await drainPendingSaves();
-      let source = useCanvasStore.getState();
-      if (
-        generation !== feedbackGeneration ||
-        source.canvasId !== canvasId ||
-        useWorkspaceStore.getState().workspaceId !== workspaceId
-      ) {
+      if (!sourceIsCurrent()) {
+        toast(i18n.t('moveSelection.errors.sourceStale'), {
+          tone: 'danger',
+          duration: 0,
+        });
+        return { kind: 'completed', moved: false };
+      }
+      await drainSource();
+      let source = getSpaceSnapshot(canvasId);
+      if (!sourceIsCurrent()) {
         toast(i18n.t('moveSelection.errors.sourceStale'), {
           tone: 'danger',
           duration: 0,
@@ -249,7 +276,7 @@ export async function moveNodesToSpace(
         return { kind: 'completed', moved: false };
       }
       const movedSourceNodeIds = resolveMovedSourceNodeIds(
-        source.nodes,
+        [...source.nodes],
         selectedNodeIds,
         { includeLinkedPdfOwners: flags.includeLinkedPdfOwners },
       );
@@ -273,12 +300,9 @@ export async function moveNodesToSpace(
         if (draftOutcome === 'cancelled') {
           return { kind: 'completed', moved: false };
         }
-        source = useCanvasStore.getState();
-        if (
-          generation !== feedbackGeneration ||
-          source.canvasId !== canvasId ||
-          useWorkspaceStore.getState().workspaceId !== workspaceId
-        ) {
+        await drainSource();
+        source = getSpaceSnapshot(canvasId);
+        if (!sourceIsCurrent()) {
           toast(i18n.t('moveSelection.errors.sourceStale'), {
             tone: 'danger',
             duration: 0,
@@ -330,6 +354,29 @@ export async function moveNodesToSpace(
       usePreviewWorkspaceStore
         .getState()
         .closeRemovedNodeTabs(canvasId, movedSourceNodeIds);
+      const sidebar = useSidebarSelectionStore.getState();
+      if (sidebar.canvasId === canvasId)
+        sidebar.pruneToNodeIds(
+          canvasId,
+          new Set(
+            source.nodes
+              .filter((node) => !movedSourceNodeIds.has(node.id))
+              .map((node) => node.id),
+          ),
+        );
+      await Promise.all(
+        [canvasId, result.destination.canvasId]
+          .filter(
+            (id) =>
+              Boolean(useSpaceDocumentStore.getState().documents[id]) &&
+              useCanvasStore.getState().canvasId !== id,
+          )
+          .map((id) =>
+            ensureSpaceLoaded(id, { force: true, throwOnError: true }),
+          ),
+      );
+      if (useWorkspaceStore.getState().workspaceId !== workspaceId)
+        return { kind: 'completed', moved: true };
       useWorkspaceStore
         .getState()
         .setSpaceTitle(result.destination.canvasId, result.destination.title);
@@ -338,7 +385,7 @@ export async function moveNodesToSpace(
         .refreshSpaceTitles([canvasId, result.destination.canvasId]);
       if (
         generation !== feedbackGeneration ||
-        useCanvasStore.getState().canvasId !== canvasId
+        (!isPooledSource && useCanvasStore.getState().canvasId !== canvasId)
       ) {
         return { kind: 'completed', moved: true };
       }
@@ -410,6 +457,13 @@ export async function moveNodesToSpace(
       useCanvasSyncStore.getState().canvasId === canvasId
     ) {
       requestCanvasResync(canvasId);
+    }
+    if (
+      code === 'MOVE_SOURCE_STALE' &&
+      isPooledSource &&
+      useWorkspaceStore.getState().workspaceId === workspaceId
+    ) {
+      await ensureSpaceLoaded(canvasId, { force: true });
     }
     const knownCode =
       typeof code === 'string' &&

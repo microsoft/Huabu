@@ -27,6 +27,8 @@ Space shortcuts do not participate in node preprocessing. The web queue excludes
 
 ### Space ownership and lifecycle
 
+Node collection and movement from Studio sidebar rows, same-Space multi-selections, and Topic clusters use the nodes' owner Space as the explicit source, even when it differs from the route Canvas or the route is Space-less `/studio`. The Move picker captures source Space and node IDs rather than relying on live Canvas selection. The migration path drains source-scoped saves, rechecks source availability and write access, submits that document's version, preserves draft/Agent/PDF migration confirmations, and refreshes loaded pooled source/destination documents. Collection creates the child under that source Space without implicitly navigating to or activating a different Canvas.
+
 The shared `SpacePicker` initially expands each displayed root by one level, showing its direct children while deeper branches remain collapsed. It additionally expands the current Space's ancestor path for orientation. Manual collapse overrides these defaults and survives searching and clearing the search within the same picker session. This behavior is shared by Space reparenting, node moves, and shortcut creation.
 
 Once options are available, refreshing or submitting keeps the list, search query, and expansion state visible instead of replacing them with a loading panel. A spinner in the search field announces the busy state; choices remain disabled until metadata is ready or submission finishes. Initial loads without options still use the loading placeholder. Organization pickers derive display options from cached complete metadata, but submission continues to use the stricter live readiness checks before and after save draining.

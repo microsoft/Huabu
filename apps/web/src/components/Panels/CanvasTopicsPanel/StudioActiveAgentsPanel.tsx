@@ -12,6 +12,7 @@ import { LayerNodeIcon } from '../CanvasLayerPanel/LayerNodeIcon';
 import { TopicAttentionDot } from '../CanvasLayerPanel/QuestionStatusDot';
 import { TreeRowItem } from '../CanvasLayerPanel/TreeRowItem';
 import { useTreeKeyboardNav } from '../CanvasLayerPanel/useTreeKeyboardNav';
+import { NodeActionMenuItems } from '../NodeActionMenuItems';
 
 import type { TopicAttentionStatus } from '@huabu/shared';
 import type { Node } from '@xyflow/react';
@@ -25,6 +26,7 @@ export interface StudioActiveAgent {
   sortStatus: TopicAttentionStatus;
   sortActivityAt: number;
   isSelected: boolean;
+  canWrite: boolean;
 }
 
 const RECENT_LIMIT = 10;
@@ -33,9 +35,16 @@ const rowId = (item: StudioActiveAgent) => `${item.canvasId}:${item.node.id}`;
 export function StudioActiveAgentsPanel({
   agents,
   onActivate,
+  onRename,
+  onMenuOpenChange,
 }: {
   agents: StudioActiveAgent[];
   onActivate: (agent: StudioActiveAgent) => void;
+  onRename: (
+    agent: StudioActiveAgent,
+    name: string,
+  ) => boolean | Promise<boolean>;
+  onMenuOpenChange: (agent: StudioActiveAgent, open: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(false);
@@ -163,6 +172,26 @@ export function StudioActiveAgentsPanel({
                       icon={<LayerNodeIcon node={item.node} />}
                       label={item.label}
                       isSelected={item.isSelected}
+                      editable={item.canWrite}
+                      onRename={(name) => onRename(item, name)}
+                      onMenuOpenChange={(open) => onMenuOpenChange(item, open)}
+                      renderMenuItems={({
+                        closeMenu,
+                        anchorElement,
+                        startRename,
+                      }) => (
+                        <NodeActionMenuItems
+                          node={item.node}
+                          canvasId={item.canvasId}
+                          canWrite={item.canWrite}
+                          surface="sidebar"
+                          anchorElement={anchorElement}
+                          onRequestRename={
+                            item.canWrite ? startRename : undefined
+                          }
+                          onSelectAction={closeMenu}
+                        />
+                      )}
                       trailing={
                         <span
                           className="text-fg-subtle max-w-24 truncate text-[10px]"

@@ -574,10 +574,12 @@ type RFState = {
   moveSelectionDialogOpen: boolean;
   moveSelectionAnchor: HTMLElement | null;
   moveSelectionTargetIds: string[] | null;
+  moveSelectionSourceCanvasId: string | null;
   setMoveSelectionDialogOpen: (
     open: boolean,
     anchor?: HTMLElement | null,
     targetIds?: readonly string[] | null,
+    sourceCanvasId?: string,
   ) => void;
 
   /**
@@ -3812,12 +3814,16 @@ const useCanvasStore = create<RFState>()(
     moveSelectionDialogOpen: false,
     moveSelectionAnchor: null,
     moveSelectionTargetIds: null,
-    setMoveSelectionDialogOpen: (open, anchor, targetIds) =>
+    moveSelectionSourceCanvasId: null,
+    setMoveSelectionDialogOpen: (open, anchor, targetIds, sourceCanvasId) =>
       set({
         moveSelectionDialogOpen: open,
         moveSelectionAnchor: open ? (anchor ?? null) : null,
         moveSelectionTargetIds:
           open && targetIds && targetIds.length > 0 ? [...targetIds] : null,
+        moveSelectionSourceCanvasId: open
+          ? (sourceCanvasId ?? get().canvasId)
+          : null,
       }),
     // Placeholder — the contentSaveMiddleware injects the real raw setter
     // that bypasses autosave scheduling. Calling it before middleware has
@@ -7094,6 +7100,7 @@ function resetCanvasForWorkspaceSwitch(): void {
     moveSelectionDialogOpen: false,
     moveSelectionAnchor: null,
     moveSelectionTargetIds: null,
+    moveSelectionSourceCanvasId: null,
     pendingInlineEditNodeId: null,
     pendingRevealNodeIds: [],
     collapsedFrameIds: new Set<string>(),

@@ -166,6 +166,7 @@
     "collapse": "Свернуть"
   },
   "moveSelection": {
+    "sameSpaceSelectionOnly": "Групповые действия поддерживаются только для узлов одного Пространства.",
     "spaces": "Пространства",
     "expand": "Развернуть {{name}}",
     "collapse": "Свернуть {{name}}",

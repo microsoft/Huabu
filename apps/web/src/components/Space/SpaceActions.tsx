@@ -40,15 +40,15 @@ export function SpaceActions() {
       if (creating.current) return;
       const intent = (event as CustomEvent<CreateChildSpaceIntent>).detail;
       const currentCanvasId = useCanvasStore.getState().canvasId;
-      const isPooledStudioPlace =
+      const isPooledStudioAction =
         usePanelStore.getState().isStudio &&
         Boolean(intent.canvasId) &&
-        intent.nodeIds.length === 0 &&
-        Boolean(intent.position || intent.autoPlace) &&
+        (intent.nodeIds.length > 0 ||
+          Boolean(intent.position || intent.autoPlace)) &&
         getSpaceSnapshot(intent.canvasId).canWrite;
       if (
         intent.workspaceId !== useWorkspaceStore.getState().workspaceId ||
-        (intent.canvasId !== currentCanvasId && !isPooledStudioPlace)
+        (intent.canvasId !== currentCanvasId && !isPooledStudioAction)
       )
         return;
       creating.current = true;

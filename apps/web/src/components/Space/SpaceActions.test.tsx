@@ -144,8 +144,30 @@ it('creates a child Space in a non-primary Studio Space when autoPlace is reques
       }),
     );
   });
+
   expect(vi.mocked(placeChildSpace)).toHaveBeenCalledExactlyOnceWith(
     'pooled-b',
     undefined,
+  );
+});
+
+it('collects nodes into a child of their non-primary Studio Space', async () => {
+  mocks.panel.isStudio = true;
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent(REQUEST_CREATE_CHILD_SPACE, {
+        detail: {
+          canvasId: 'pooled-b',
+          workspaceId: 'workspace',
+          nodeIds: ['one', 'two'],
+        },
+      }),
+    );
+  });
+  expect(mocks.move).toHaveBeenCalledExactlyOnceWith(
+    'pooled-b',
+    ['one', 'two'],
+    { kind: 'new', title: 'canvasList.untitled', asChild: true },
+    mocks.navigate,
   );
 });
