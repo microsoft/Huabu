@@ -393,6 +393,56 @@ describe('sendToSpaceAssistant', () => {
     );
   });
 
+  it('says the stayed-busy Agent was replaced, not that the assistant was unavailable', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            degraded: 'worker_busy',
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: '',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    mocks.canvas.nodes = [{ id: 'n' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(mocks.toast).toHaveBeenCalledWith('spaceAssistant.workerBusy', {
+      tone: 'info',
+    });
+  });
+
+  it('warns when a steered message may not have reached the Agent', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            outcome: {
+              kind: 'to_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: 'Pricing',
+              delivery: 'steered',
+              unconfirmed: true,
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    await settle();
+    expect(mocks.toast).toHaveBeenCalledWith(
+      'spaceAssistant.maybeNotDelivered {"title":"Pricing"}',
+      { tone: 'warning' },
+    );
+  });
+
   it('places a message that names no area below its first node', async () => {
     mocks.canvas.nodes = [
       {

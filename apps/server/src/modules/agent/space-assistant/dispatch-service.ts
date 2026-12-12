@@ -475,9 +475,61 @@ export class SpaceDispatchService {
   ): Promise<void> {
     let record = await this.deps.store.get(requestId);
     if (!record) return;
-    // The attempt works on the Workspace it was sent in. Hold that Workspace
-    // still until it ends, so a switch cannot send its reads and writes to
-    // another one; a dispatch whose Workspace is not the active one waits.
+    try {
+      if (record.stage === 'queued') {
+        // Waiting for the router can take minutes and touches nothing of the
+        // Workspace: it is held still only for the steps that read or write it.
+        await slot?.wait;
+        const current: DispatchRecord = record;
+        const read = await this.inWorkspace(current, async () => {
+          // The sender may have lost the Space since they sent it: nothing is done for them then.
+          if (!(await this.deps.canWrite(current.canvasId)))
+            return { failed: new SpaceAccessLostError() };
+          const workers = await this.workersFor(current);
+          return workers
+            ? { workers }
+            : { failed: new SpaceNotFoundError(current.canvasId) };
+        });
+        if (!read) return;
+        if (read.failed) return void (await this.fail(requestId, read.failed));
+        const asked = await this.askRouter(current, read.workers);
+        const decided = await this.inWorkspace(current, () =>
+          this.recordDecision(current, asked),
+        );
+        // The Workspace was switched while the router worked: it decides again when it is back.
+        if (!decided) return;
+        record = decided;
+        // The next decision of the Space may see what this one chose.
+        slot?.release();
+      }
+      if (record.stage === 'decided') {
+        const current: DispatchRecord = record;
+        await this.inWorkspace(current, async () => {
+          if (!(await this.deps.canWrite(current.canvasId)))
+            return void (await this.fail(
+              requestId,
+              new SpaceAccessLostError(),
+            ));
+          if (await this.waitsForEarlier(current)) return;
+          await this.deliver(current);
+        });
+      }
+    } catch (error) {
+      log.error({ error, requestId }, 'Dispatch failed unexpectedly');
+      await this.fail(requestId, error);
+    }
+  }
+
+  /**
+   * Run a step that reads or writes the Workspace the dispatch was sent in, with
+   * that Workspace held still, so a switch cannot send it to another one.
+   * Returns nothing, and runs nothing, when that Workspace is not the active
+   * one: the dispatch looks again shortly.
+   */
+  private async inWorkspace<T>(
+    record: DispatchRecord,
+    step: () => Promise<T>,
+  ): Promise<T | undefined> {
     let lease: ReturnType<typeof acquireWorkspaceOperationLease>;
     try {
       if (record.workspaceId !== (getWorkspaceHandle()?.workspaceId ?? ''))
@@ -485,36 +537,18 @@ export class SpaceDispatchService {
       lease = acquireWorkspaceOperationLease();
     } catch {
       // Look again shortly; not at once, or the pump would spin on it.
-      await this.deps.store.update(requestId, {
+      await this.deps.store.update(record.requestId, {
         notBefore: this.deps.now() + LATER_MS,
       });
-      return;
+      return undefined;
     }
     try {
-      if (record.stage === 'queued') {
-        await slot?.wait;
-        // The sender may have lost the Space since they sent it: nothing is done for them then.
-        if (!(await this.deps.canWrite(record.canvasId)))
-          return void (await this.fail(requestId, new SpaceAccessLostError()));
-        record = await this.decideNow(record);
-        // The next decision of the Space may see what this one chose.
-        slot?.release();
-      }
-      if (record?.stage === 'decided') {
-        if (!(await this.deps.canWrite(record.canvasId)))
-          return void (await this.fail(requestId, new SpaceAccessLostError()));
-        if (await this.waitsForEarlier(record)) return;
-        await this.deliver(record);
-      }
-    } catch (error) {
-      log.error({ error, requestId }, 'Dispatch failed unexpectedly');
-      await this.fail(requestId, error);
+      return await step();
     } finally {
       lease.release();
     }
   }
 
-  /** Ask the router, or fall back to the person's own Agent, and record the decision. */
   /**
    * Take a place in the line of decisions of one Space, in the order the pump
    * reaches the dispatches (their order in the queue). Decisions are made one at
@@ -559,24 +593,28 @@ export class SpaceDispatchService {
     );
   }
 
-  private async decideNow(record: DispatchRecord): Promise<DispatchRecord> {
+  /** The Space's workers as the router is told of them, or null when the Space is gone. */
+  private async workersFor(
+    record: DispatchRecord,
+  ): Promise<SpaceWorker[] | null> {
     const existing = await this.deps.readWorkers(record.canvasId);
-    const workers = existing
-      ? [
-          ...existing,
-          ...(await this.pendingWorkers(record)).filter(
-            (pending) => !existing.some((w) => w.threadId === pending.threadId),
-          ),
-        ].slice(-MAX_WORKERS_SHOWN)
-      : null;
-    if (!workers) {
-      return (
-        (await this.fail(
-          record.requestId,
-          new SpaceNotFoundError(record.canvasId),
-        )) ?? record
-      );
-    }
+    if (!existing) return null;
+    return [
+      ...existing,
+      ...(await this.pendingWorkers(record)).filter(
+        (pending) => !existing.some((w) => w.threadId === pending.threadId),
+      ),
+    ].slice(-MAX_WORKERS_SHOWN);
+  }
+
+  /** Ask the router, or fall back to the person's own Agent; touches nothing of the Workspace. */
+  private async askRouter(
+    record: DispatchRecord,
+    workers: readonly SpaceWorker[],
+  ): Promise<{
+    decision: Decision;
+    degraded: SpaceDispatchDegradedReason | undefined;
+  }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ROUTER_WAIT_LIMIT_MS);
     let degraded: SpaceDispatchDegradedReason | undefined;
@@ -613,10 +651,17 @@ export class SpaceDispatchService {
           threadId: null,
         }
       : newWorkerDecision(chosen?.title ?? '');
+    return { decision, degraded };
+  }
+
+  private async recordDecision(
+    record: DispatchRecord,
+    asked: { decision: Decision; degraded?: SpaceDispatchDegradedReason },
+  ): Promise<DispatchRecord> {
     const decided = await this.deps.store.update(record.requestId, {
       stage: 'decided',
-      decision,
-      ...(degraded ? { degraded } : {}),
+      decision: asked.decision,
+      ...(asked.degraded ? { degraded: asked.degraded } : {}),
     });
     if (decided) this.publish(decided);
     return decided ?? record;
@@ -629,8 +674,10 @@ export class SpaceDispatchService {
       if (record.steerIntent && record.decision?.workerThreadId) {
         // The Server stopped with a steer on its way out: it may have landed,
         // and a steered message cannot be looked up afterwards. Sending it
-        // again could repeat it, so it counts as delivered.
+        // again could repeat it, so it is not sent again; the page is told it
+        // may not have arrived.
         await this.settle(requestId, {
+          unconfirmed: true,
           kind: 'to_worker',
           nodeId: record.decision.nodeId ?? '',
           threadId: record.decision.workerThreadId,
@@ -639,17 +686,42 @@ export class SpaceDispatchService {
         });
         return;
       }
-      const outcome =
-        record.decision?.action === 'to_worker'
-          ? await this.deps.deliverToWorker(record, {
-              beforeSteer: async () => {
-                await this.deps.store.update(requestId, { steerIntent: true });
-              },
-              steerRefused: async () => {
-                await this.deps.store.update(requestId, { steerIntent: false });
-              },
-            })
-          : await this.deps.deliverNewWorker(record);
+      // Whether this attempt noted a steer that it has not since cleared.
+      let intentOpen = false;
+      let outcome: SpaceDispatchOutcome;
+      try {
+        outcome =
+          record.decision?.action === 'to_worker'
+            ? await this.deps.deliverToWorker(record, {
+                beforeSteer: async () => {
+                  await this.deps.store.update(requestId, {
+                    steerIntent: true,
+                  });
+                  intentOpen = true;
+                },
+                steerRefused: async () => {
+                  await this.deps.store.update(requestId, {
+                    steerIntent: false,
+                  });
+                  intentOpen = false;
+                },
+              })
+            : await this.deps.deliverNewWorker(record);
+      } catch (error) {
+        // After the steer was noted, any other failure may have come after the
+        // agent took the message, and the note would make a retry count it as
+        // delivered. It fails in the open instead.
+        if (
+          intentOpen &&
+          !(error instanceof SteerUnconfirmedError) &&
+          !(error instanceof WorkerGoneError)
+        )
+          throw new SteerUnconfirmedError(
+            record.decision?.workerThreadId ?? '',
+            error,
+          );
+        throw error;
+      }
       await this.settle(requestId, outcome);
     } catch (error) {
       await this.deliveryFailed(record, error);
@@ -715,7 +787,7 @@ export class SpaceDispatchService {
     if (error instanceof DeliveryLater) {
       if (now - record.createdAt > WAIT_FOR_WORKER_MS) {
         // A step that runs this long will not free the worker soon: do not lose the message.
-        await this.startNewInstead(record, 'timeout');
+        await this.startNewInstead(record, 'worker_busy');
         return;
       }
       const waits = (record.waits ?? 0) + 1;

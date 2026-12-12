@@ -18,6 +18,8 @@ const script = vi.hoisted(() => ({
   prompts: [] as string[],
   closed: [] as string[],
   created: [] as unknown[],
+  /** What the Profile says it runs on. */
+  profile: { agentletId: 'a', executionRevision: 1 },
 }));
 
 vi.mock('@agenetes/acp-driver', () => ({ emptyAcpOverlay: () => ({}) }));
@@ -28,7 +30,7 @@ vi.mock('../../workspace/paths.js', () => ({
   canvasAcpNamespace: (id: string) => `ns:${id}`,
 }));
 vi.mock('../acp/profile-snapshot.js', () => ({
-  profileSnapshot: (p: unknown) => ({ ...(p as object), agentletId: 'a' }),
+  profileSnapshot: (p: unknown) => ({ ...(p as object), ...script.profile }),
   recipeFromProfileSnapshot: () => ({}),
 }));
 vi.mock('../selectable-agent-profile.js', () => ({
@@ -105,6 +107,7 @@ beforeEach(() => {
   script.prompts = [];
   script.closed = [];
   script.created = [];
+  script.profile = { agentletId: 'a', executionRevision: 1 };
 });
 
 describe('SpaceRouter', () => {
@@ -122,6 +125,18 @@ describe('SpaceRouter', () => {
         },
       },
     });
+  });
+
+  it('gives a Profile that moved to another device or revision a thread of its own', async () => {
+    await started();
+    script.profile = { agentletId: 'b', executionRevision: 1 };
+    await started();
+    script.profile = { agentletId: 'b', executionRevision: 2 };
+    await started();
+    const ids = script.created.map(
+      (spec) => (spec as { threadId: string }).threadId,
+    );
+    expect(new Set(ids).size).toBe(3);
   });
 
   it('keeps one thread for one setup, and a thread of its own for another Profile', async () => {

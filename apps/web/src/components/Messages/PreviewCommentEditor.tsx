@@ -149,6 +149,7 @@ export function PreviewCommentEditor({
       selection={capture.selection}
       onDismiss={onDismiss}
       addDisabled={!spaceChosen && (!target.available || target.loading)}
+      sendOnly={spaceChosen}
       onAdd={(comment) => {
         if (!comment.trim() || staged.current) return;
         if (spaceChosen) return sendSpace(comment);

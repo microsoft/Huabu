@@ -93,9 +93,21 @@ const CANCEL_GRACE_MS = 3_000;
  * stored thread restores the workload it was made with, so a changed Profile or
  * prompt gets a thread of its own rather than silently running the old one.
  */
-function routerThreadId(profileId: string): string {
+function routerThreadId(
+  profileId: string,
+  execution: { agentletId: string; executionRevision?: number | string },
+): string {
+  // The device, directory and model a Profile runs on are part of the thread's
+  // stored workload: a Profile edited in any of them must not meet the old one.
   const digest = createHash('sha256')
-    .update(JSON.stringify([profileId, sessionMeta()]))
+    .update(
+      JSON.stringify([
+        profileId,
+        execution.agentletId,
+        execution.executionRevision,
+        sessionMeta(),
+      ]),
+    )
     .digest('hex')
     .slice(0, 12);
   return `space-router-${digest}`;
@@ -125,21 +137,19 @@ export class SpaceRouter {
   private tail: Promise<unknown> = Promise.resolve();
   private pending = 0;
   private usedTokens = 0;
-  private compacting = false;
   /** A compaction is queued or running: a request arriving now waits for it. */
   private compactQueued = false;
   private unhealthy = false;
-  private lastActivity = Date.now();
 
   private readonly namespace: ReturnType<typeof canvasAcpNamespace>;
-  private readonly threadId: string;
+  /** Set when `start` reads the Profile; the same Profile and options give the same one. */
+  private threadId: string | null = null;
 
   constructor(
     readonly spaceId: string,
     private readonly config: RouterConfig,
   ) {
     this.namespace = canvasAcpNamespace(spaceId);
-    this.threadId = routerThreadId(config.profileId);
   }
 
   /** Whether a request is queued or running; a busy router is not reclaimed. */
@@ -152,10 +162,6 @@ export class SpaceRouter {
     return !this.unhealthy && this.handle !== null;
   }
 
-  get idleMs(): number {
-    return Date.now() - this.lastActivity;
-  }
-
   /** Create the session and send the warm-up request. */
   async start(): Promise<void> {
     const { profileId } = this.config;
@@ -163,7 +169,8 @@ export class SpaceRouter {
     const stored = await getAgentProfileRegistry()?.getProfile(profileId);
     if (!stored) throw new Error(`Agent Profile ${profileId} is unavailable`);
     const profile = profileSnapshot(stored);
-    const threadId = this.threadId;
+    const threadId = routerThreadId(profileId, profile);
+    this.threadId = threadId;
     // A handle left by a router that was not closed cleanly would answer for this thread.
     await agenetes.close(threadId, this.namespace).catch(() => undefined);
     const spec: AcpCreateSpec = {
@@ -197,7 +204,6 @@ export class SpaceRouter {
       throw warm.failure;
     }
     this.handle = handle;
-    this.lastActivity = Date.now();
     // A session that picked up an earlier conversation of this Space may already be large.
     this.noteUsage(warm.usedTokens);
   }
@@ -209,6 +215,8 @@ export class SpaceRouter {
 
   /** Close the session the way every conversation is closed, so no live handle or subscription stays behind. */
   private async release(): Promise<void> {
+    // Never started far enough to have a thread: nothing to close.
+    if (!this.threadId) return;
     await agenetes
       .close(this.threadId, this.namespace)
       .catch((error: unknown) =>
@@ -255,14 +263,12 @@ export class SpaceRouter {
     if (options.signal.aborted)
       throw new RouterError('timeout', 'The caller stopped waiting');
     options.onPhase?.('thinking');
-    this.lastActivity = Date.now();
     const turn = await this.runTurn(
       handle,
       renderRouterRequest(this.spaceId, message, workers),
       this.config.turnTimeoutMs,
       options.signal,
     );
-    this.lastActivity = Date.now();
     if (turn.failure) {
       // A turn that was only cancelled and ended when told to leaves a session
       // that is as good as before: every request carries all it needs. Any
@@ -294,7 +300,6 @@ export class SpaceRouter {
       const handle = this.handle;
       try {
         if (!handle || this.unhealthy) return;
-        this.compacting = true;
         const turn = await this.runTurn(
           handle,
           '/compact',
@@ -307,7 +312,6 @@ export class SpaceRouter {
         }
         this.usedTokens = turn.usedTokens ?? 0;
       } finally {
-        this.compacting = false;
         this.compactQueued = false;
       }
     });

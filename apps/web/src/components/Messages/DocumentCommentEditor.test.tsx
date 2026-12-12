@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     onAdd: (comment: string) => void;
     onSend?: (comment: string) => void;
     addDisabled?: boolean;
+    sendOnly?: boolean;
   },
   target: {} as Record<string, unknown>,
 }));
@@ -72,6 +73,7 @@ vi.mock('./AIMessage/FragmentCommentPopover', () => ({
     onAdd: (comment: string) => void;
     onSend?: (comment: string) => void;
     addDisabled?: boolean;
+    sendOnly?: boolean;
     children: React.ReactNode;
   }) => {
     mocks.popover = props;
@@ -188,6 +190,15 @@ describe('the comment form with the Space Assistant', () => {
       sourceNodeIds: ['note-1'],
       agentBinding: { kind: 'internal' },
     });
+  });
+
+  it('offers no way to keep the comment for later while it is chosen, and again after it is left', async () => {
+    await render();
+    expect(mocks.popover?.sendOnly).toBe(false);
+    await act(async () => mocks.picker?.spaceAssistant?.onSelect());
+    expect(mocks.popover?.sendOnly).toBe(true);
+    await act(async () => mocks.picker?.onContinueConversation('q1'));
+    expect(mocks.popover?.sendOnly).toBe(false);
   });
 
   it('is left by choosing a conversation', async () => {

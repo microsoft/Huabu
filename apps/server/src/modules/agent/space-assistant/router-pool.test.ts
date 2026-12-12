@@ -14,6 +14,9 @@ const fake = vi.hoisted(() => ({
     release: (() => void) | null;
   }>,
   nextStartFails: false,
+  /** Held by a router's `stop` until it resolves. */
+  stopGate: null as Promise<void> | null,
+  events: [] as string[],
 }));
 
 vi.mock('./router-session.js', () => {
@@ -40,12 +43,15 @@ vi.mock('./router-session.js', () => {
     }
     profileId: string;
     async start() {
+      fake.events.push('start');
       if (this.startFails) {
         this.stopped = true;
         throw new Error('cannot start');
       }
     }
     async stop() {
+      await fake.stopGate;
+      fake.events.push('stopped');
       this.stopped = true;
       this.healthy = false;
     }
@@ -92,6 +98,8 @@ afterEach(async () => {
   await Promise.all(pools.splice(0).map((pool) => pool.stopAll()));
   fake.instances.length = 0;
   fake.nextStartFails = false;
+  fake.stopGate = null;
+  fake.events.length = 0;
 });
 
 describe('RouterPool', () => {
@@ -147,6 +155,24 @@ describe('RouterPool', () => {
     await pool.ensure('a', 'claude');
     expect(fake.instances).toHaveLength(2);
     expect(first?.stopped).toBe(true);
+  });
+
+  it('starts a replacement only after the one it replaces has closed', async () => {
+    const pool = newPool();
+    await pool.ensure('a', 'claude');
+    let open: () => void = () => undefined;
+    fake.stopGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const first = fake.instances[0];
+    if (first) first.healthy = false;
+    fake.events.length = 0;
+    const replacement = pool.ensure('a', 'claude');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fake.events).toEqual([]);
+    open();
+    await replacement;
+    expect(fake.events).toEqual(['stopped', 'start']);
   });
 
   it('forgets a router that failed to start, as the reason the caller sees', async () => {

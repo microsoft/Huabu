@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
     onAdd: (comment: string) => void;
     onSend?: (comment: string) => void;
     addDisabled?: boolean;
+    sendOnly?: boolean;
   },
 }));
 
@@ -64,6 +65,7 @@ vi.mock('./AIMessage/FragmentCommentPopover', () => ({
     onAdd: (comment: string) => void;
     onSend?: (comment: string) => void;
     addDisabled?: boolean;
+    sendOnly?: boolean;
     children: React.ReactNode;
   }) => {
     mocks.popover = props;
@@ -160,6 +162,13 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
     expect(items().some((i) => i.textContent === 'spaceAssistant.name')).toBe(
       false,
     );
+  });
+
+  it('offers no way to keep the comment for later while it is chosen', async () => {
+    await render();
+    expect(mocks.popover?.sendOnly).toBe(false);
+    await act(async () => items()[0]?.click());
+    expect(mocks.popover?.sendOnly).toBe(true);
   });
 
   it('keeps the form when the Server did not take the comment', async () => {

@@ -116,6 +116,8 @@ export const SPACE_DISPATCH_DEGRADED_REASONS = [
   'not_configured',
   /** The worker the router chose is gone or cannot take this message; a new one was started. */
   'worker_unavailable',
+  /** The worker stayed busy for as long as a message waits; a new one was started. */
+  'worker_busy',
 ] as const;
 export type SpaceDispatchDegradedReason =
   (typeof SPACE_DISPATCH_DEGRADED_REASONS)[number];
@@ -137,6 +139,8 @@ export const spaceDispatchOutcomeSchema = z.strictObject({
   title: z.string(),
   /** Set for `to_worker`. */
   delivery: z.enum(SPACE_DISPATCH_DELIVERIES).optional(),
+  /** The Server stopped while the message was being steered in: it may not have reached the worker. */
+  unconfirmed: z.boolean().optional(),
 });
 export type SpaceDispatchOutcome = z.infer<typeof spaceDispatchOutcomeSchema>;
 
@@ -150,7 +154,6 @@ export const spaceDispatchDecisionSchema = z.strictObject({
   nodeId: z.string().nullable(),
   threadId: z.string().nullable(),
 });
-export type SpaceDispatchDecision = z.infer<typeof spaceDispatchDecisionSchema>;
 
 /** What the page shows for one dispatch. */
 export interface SpaceDispatchView {

@@ -60,6 +60,8 @@ export class RouterPool {
   private readonly entries = new Map<string, Entry>();
   /** When a Space's router last failed to start, by key: until then it is not tried again. */
   private readonly failedUntil = new Map<string, number>();
+  /** Routers being stopped, by key: a new one for the same key waits for it, as both use one thread. */
+  private readonly stopping = new Map<string, Promise<void>>();
   private sweeper: NodeJS.Timeout | undefined;
 
   constructor(
@@ -89,6 +91,8 @@ export class RouterPool {
         'router_unavailable',
         'The router could not start a moment ago',
       );
+    // The old router's close must not land after the new one has started.
+    await this.stopping.get(key);
     let entry = this.entries.get(key);
     if (entry && (entry.profileId !== profileId || !entry.router.healthy)) {
       if (!entry.ready) {
@@ -184,7 +188,13 @@ export class RouterPool {
     const entry = this.entries.get(key);
     if (!entry) return;
     this.entries.delete(key);
-    await entry.router.stop();
+    const stopped = entry.router.stop().catch(() => undefined);
+    this.stopping.set(key, stopped);
+    try {
+      await stopped;
+    } finally {
+      if (this.stopping.get(key) === stopped) this.stopping.delete(key);
+    }
   }
 
   async stopAll(): Promise<void> {

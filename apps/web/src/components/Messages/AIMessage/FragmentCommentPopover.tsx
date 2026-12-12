@@ -37,6 +37,11 @@ interface FragmentCommentPopoverProps {
   onDismiss: () => void;
   children?: ReactNode;
   addDisabled?: boolean;
+  /**
+   * The comment cannot be kept to be sent later (the Space Assistant takes it at
+   * once): Enter and the button send it, and nothing offers to add it.
+   */
+  sendOnly?: boolean;
 }
 
 export function FragmentCommentPopover({
@@ -46,18 +51,22 @@ export function FragmentCommentPopover({
   onDismiss,
   children,
   addDisabled = false,
+  sendOnly = false,
 }: FragmentCommentPopoverProps) {
   const { t } = useTranslation();
   const [comment, setComment] = useState('');
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useAutoSizeTextArea(inputRef, comment, true);
   useCommentSelectionHighlight(selection.domRange);
-  const addLabel = t('messages.addCommentToInput');
-  const submitTitle = onSend
-    ? t('messages.addCommentToInputShortcutHint', {
-        shortcut: formatShortcut('Ctrl/Cmd+Enter'),
-      })
-    : addLabel;
+  const addLabel = sendOnly ? t('chat.send') : t('messages.addCommentToInput');
+  // What Enter and the button do; with `sendOnly` that is to send.
+  const submit = sendOnly ? (onSend ?? onAdd) : onAdd;
+  const submitTitle =
+    onSend && !sendOnly
+      ? t('messages.addCommentToInputShortcutHint', {
+          shortcut: formatShortcut('Ctrl/Cmd+Enter'),
+        })
+      : addLabel;
 
   return (
     <Popover
@@ -75,7 +84,7 @@ export function FragmentCommentPopover({
         className="flex flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          if (comment.trim() && !addDisabled) onAdd(comment);
+          if (comment.trim() && !addDisabled) submit(comment);
         }}
       >
         {/* The passage is already marked where it was selected, so the form
@@ -145,6 +154,7 @@ export function FragmentCommentPopover({
               onClick={(event) => {
                 if (
                   onSend &&
+                  !sendOnly &&
                   (event.ctrlKey || event.metaKey) &&
                   !event.altKey &&
                   !event.shiftKey

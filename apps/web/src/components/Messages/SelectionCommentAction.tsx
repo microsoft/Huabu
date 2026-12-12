@@ -576,6 +576,7 @@ export function DocumentCommentEditor({
       onDismiss={onDismiss}
       onAdd={stage}
       onSend={send}
+      sendOnly={spaceChosen}
       addDisabled={
         !spaceChosen &&
         (target.loading || unavailable || (!target.destination && !newChoice))

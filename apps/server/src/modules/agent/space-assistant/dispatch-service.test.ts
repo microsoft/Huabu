@@ -529,11 +529,45 @@ describe('SpaceDispatchService', () => {
     expect(deps.deliverNewWorker).not.toHaveBeenCalled();
   });
 
-  it('holds its Workspace still while an attempt runs, and lets go after', async () => {
+  it('holds its Workspace still while it reads and delivers, not while the router thinks', async () => {
     const { service, deps } = setup();
-    let during = 0;
+    let whileReading = -1;
+    let whileThinking = -1;
+    let whileDelivering = -1;
+    deps.readWorkers.mockImplementation(async () => {
+      whileReading = ws.leases;
+      return [];
+    });
     deps.decide.mockImplementation(async () => {
-      during = ws.leases;
+      whileThinking = ws.leases;
+      return {
+        spaceId: 'space-1',
+        action: 'new_worker',
+        worker: null,
+        title: 'x',
+      };
+    });
+    deps.deliverNewWorker.mockImplementation(async () => {
+      whileDelivering = ws.leases;
+      return {
+        kind: 'new_worker' as const,
+        nodeId: 'n',
+        threadId: 't',
+        title: 'x',
+      };
+    });
+    await service.submit(body('r1'));
+    await settled(service, 'r1');
+    expect(whileReading).toBe(1);
+    expect(whileThinking).toBe(0);
+    expect(whileDelivering).toBe(1);
+    expect(ws.leases).toBe(0);
+  });
+
+  it('decides again later when the Workspace was switched while the router thought', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockImplementation(async () => {
+      ws.id = 'other';
       return {
         spaceId: 'space-1',
         action: 'new_worker',
@@ -542,9 +576,10 @@ describe('SpaceDispatchService', () => {
       };
     });
     await service.submit(body('r1'));
-    await settled(service, 'r1');
-    expect(during).toBe(1);
-    expect(ws.leases).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect((await dispatchStore.get('r1'))?.stage).toBe('queued');
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+    ws.id = 'w1';
   });
 
   it('waits when the Workspace cannot be held or is not the one the dispatch was sent in', async () => {
@@ -611,7 +646,7 @@ describe('SpaceDispatchService', () => {
     const view = await settled(service, 'r1');
     expect(view.phase).toBe('done');
     expect(view.outcome?.kind).toBe('new_worker');
-    expect(view.degraded).toBe('timeout');
+    expect(view.degraded).toBe('worker_busy');
   });
 
   it('looks for a busy worker less and less often', async () => {
@@ -953,8 +988,66 @@ describe('SpaceDispatchService', () => {
     expect(view.outcome).toMatchObject({
       kind: 'to_worker',
       delivery: 'steered',
+      unconfirmed: true,
     });
     expect(second.deps.deliverToWorker).not.toHaveBeenCalled();
+  });
+
+  it('fails in the open when a steer noted but not confirmed ends in an error', async () => {
+    const { service, deps } = setup({
+      deliverToWorker: vi.fn(
+        async (_r: unknown, hooks: { beforeSteer: () => Promise<void> }) => {
+          await hooks.beforeSteer();
+          throw new Error('control channel broke');
+        },
+      ),
+    });
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    // Never retried into a silent "delivered".
+    expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+    expect((await dispatchStore.get('r1'))?.outcome).toBeUndefined();
+  });
+
+  it('fails in the open when clearing a refused steer note fails', async () => {
+    const { service, deps } = setup({
+      deliverToWorker: vi.fn(
+        async (
+          _r: unknown,
+          hooks: {
+            beforeSteer: () => Promise<void>;
+            steerRefused: () => Promise<void>;
+          },
+        ) => {
+          await hooks.beforeSteer();
+          const spy = vi
+            .spyOn(dispatchStore, 'update')
+            .mockRejectedValueOnce(new Error('disk full'));
+          try {
+            await hooks.steerRefused();
+          } finally {
+            spy.mockRestore();
+          }
+        },
+      ),
+    });
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
   });
 
   it('forgets a steer intent when the agent did not take the message', async () => {

@@ -241,8 +241,17 @@ async function follow(
     if (last.outcome.kind === 'new_worker')
       await waitForNode(canvasId, last.outcome.nodeId);
     clear();
-    if (last.degraded === 'worker_unavailable') {
+    if (last.outcome.unconfirmed) {
+      toast(
+        i18n.t('spaceAssistant.maybeNotDelivered', {
+          title: last.outcome.title,
+        }),
+        { tone: 'warning' },
+      );
+    } else if (last.degraded === 'worker_unavailable') {
       toast(i18n.t('spaceAssistant.workerUnavailable'), { tone: 'info' });
+    } else if (last.degraded === 'worker_busy') {
+      toast(i18n.t('spaceAssistant.workerBusy'), { tone: 'info' });
     } else if (last.degraded) {
       toast(
         i18n.t('spaceAssistant.degraded', {
