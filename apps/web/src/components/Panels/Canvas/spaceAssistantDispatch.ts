@@ -16,6 +16,7 @@ import {
   IMPORT_PLACEHOLDER_ID_PREFIX,
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
+import { saveSpaceForSubmission } from '@/store/spaceDocumentStore';
 import { getMountedCanvasViewportCenter } from '@/utils/canvasViewport';
 
 import type {
@@ -171,6 +172,9 @@ export async function sendToSpaceAssistant(
     agentBinding: send.agentBinding,
   };
   try {
+    // As an ordinary turn does: what the message is about, drawn strokes
+    // included, is read from storage by the Server, so it must be saved first.
+    await saveSpaceForSubmission(canvasId);
     await submitSpaceDispatch(body);
   } catch (error) {
     clear();

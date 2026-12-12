@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   watch: vi.fn(),
   toast: vi.fn(),
+  save: vi.fn(),
   canvas: { canvasId: 'space-1', nodes: [] as Array<{ id: string }> },
   listeners: new Set<() => void>(),
 }));
@@ -16,6 +17,9 @@ vi.mock('@/api/spaceAssistant', () => ({
   watchSpaceDispatch: mocks.watch,
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));
+vi.mock('@/store/spaceDocumentStore', () => ({
+  saveSpaceForSubmission: mocks.save,
+}));
 vi.mock('@/i18n', () => ({
   i18n: {
     t: (key: string, values?: Record<string, string>) =>
@@ -67,6 +71,7 @@ beforeEach(() => {
   mocks.canvas = { canvasId: 'space-1', nodes: [] };
   mocks.listeners.clear();
   useImportPlaceholderStore.setState({ placeholders: [] });
+  mocks.save.mockResolvedValue(undefined);
   mocks.submit.mockResolvedValue(view('queued'));
   mocks.watch.mockImplementation(
     async (
@@ -449,5 +454,29 @@ describe('sendToSpaceAssistant', () => {
     // Near the frame's offset, not near the origin.
     expect(cards()[0]?.x).toBeGreaterThan(900);
     expect(cards()[0]?.y).toBeGreaterThan(1000);
+  });
+
+  it('saves the Space before it posts, with the card already showing', async () => {
+    let saved: () => void = () => undefined;
+    mocks.save.mockReturnValue(
+      new Promise<void>((resolve) => {
+        saved = resolve;
+      }),
+    );
+    const sending = send();
+    expect(cards()).toHaveLength(1);
+    await settle();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    saved();
+    await sending;
+    expect(mocks.save).toHaveBeenCalledWith('space-1');
+    expect(mocks.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not post, and takes the card back, when the Space cannot be saved', async () => {
+    mocks.save.mockRejectedValue(new Error('save failed'));
+    expect(await send()).toBe(false);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(0);
   });
 });
