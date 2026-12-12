@@ -1276,7 +1276,7 @@ export const ChatPanel = ({
                         : undefined
                     }
                   />
-                  {showWorkingDirectoryOverride ? (
+                  {showWorkingDirectoryOverride && !toSpace ? (
                     <WorkingDirectoryOverride
                       agentletId={selectedExternalDevice?.agentletId}
                       deviceName={selectedExternalDevice?.displayName}
@@ -1301,7 +1301,7 @@ export const ChatPanel = ({
               }
               acpSelectorsSlot={
                 <div className="contents" inert={ownerUnavailable}>
-                  {agentBinding.kind === 'external' ? (
+                  {agentBinding.kind === 'external' && !toSpace ? (
                     <AcpSessionSelectors
                       meta={acpSessionMeta}
                       source={acpSessionMetaSource}
