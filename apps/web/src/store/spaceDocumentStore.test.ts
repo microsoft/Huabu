@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import useCanvasStore from '@/store/canvasStore';
 import { useDataPreviewDraftStore } from '@/store/dataPreviewDraftStore';
+import { getNoteImageSizes } from '@/store/noteImageSizesStore';
 import {
   addSpaceNode,
   adoptSpaceRemoteNodeContent,
@@ -665,6 +666,24 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
       },
     );
 
+    const noteImageSizes = {
+      'pooled-space': { 'figure.png': { width: 100, height: 200 } },
+    };
+    apiMocks.getCanvas.mockResolvedValueOnce({
+      version: 1,
+      noteImageSizes,
+      state: {
+        nodes: [
+          {
+            id: 'note-1',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { content: '![Figure](figure.png)' },
+          },
+        ],
+        edges: [],
+      },
+    });
     await ensureSpaceLoaded('pooled-space');
     const staleReload = deferred<{
       id: string;
@@ -709,6 +728,7 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
 
     const current = useSpaceDocumentStore.getState().documents['pooled-space'];
     expect(current.version).toBe(2);
+    expect(getNoteImageSizes('pooled-space')).toEqual(noteImageSizes);
     expect(current.nodes).toHaveLength(1);
     expect((current.nodes[0].data as { label?: string }).label).toBe(
       'Streamed v2',

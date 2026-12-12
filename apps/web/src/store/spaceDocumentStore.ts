@@ -93,6 +93,10 @@ import {
   useDataPreviewDraftStore,
 } from './dataPreviewDraftStore';
 import { useIdentityStore } from './identityStore';
+import {
+  clearNoteImageSizes,
+  receiveNoteImageSizes,
+} from './noteImageSizesStore';
 import { usePanelStore } from './panelStore';
 import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
@@ -1092,6 +1096,7 @@ export async function ensureSpaceLoaded(
       const title = response.title || 'Untitled';
       useWorkspaceStore.getState().setSpaceTitle(canvasId, title);
 
+      receiveNoteImageSizes(canvasId, response.noteImageSizes, true);
       setPooledDocument(canvasId, {
         canvasId,
         title,
@@ -2167,6 +2172,7 @@ if (typeof useWorkspaceStore.subscribe === 'function') {
   useWorkspaceStore.subscribe((state) => {
     if (state.workspaceId === previousWorkspaceId) return;
     previousWorkspaceId = state.workspaceId;
+    clearNoteImageSizes();
     useSpaceDocumentStore.getState().resetAll();
   });
 }

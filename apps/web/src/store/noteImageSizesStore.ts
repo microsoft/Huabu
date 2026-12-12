@@ -21,6 +21,10 @@ export function useNoteImageSizes(
   return useImageSizes((state) => (canvasId ? state.get(canvasId) : undefined));
 }
 
+export function clearNoteImageSizes(): void {
+  useImageSizes.setState(new Map(), true);
+}
+
 /** Install hints from the same authorized response before exposing its body. */
 export function receiveNoteImageSizes(
   canvasId: string,

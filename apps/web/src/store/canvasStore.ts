@@ -223,6 +223,7 @@ import {
   useDataPreviewDraftStore,
 } from './dataPreviewDraftStore';
 import { useGesturePreviewStore } from './gesturePreviewStore';
+import { receiveNoteImageSizes } from './noteImageSizesStore';
 import { usePanelStore } from './panelStore';
 import { preparePooledSpacePrimaryLoad } from './pooledSpaceSaveBridge';
 import {
@@ -4734,6 +4735,7 @@ const useCanvasStore = create<RFState>()(
         // budget does not cover falls through to the prewarm queue.
         const warmedCanvas = await warmupNodeHeights(loadedNodes, {
           canvasId: targetId,
+          noteImageSizes: response.noteImageSizes,
           edges: loadedEdges,
           centre: viewportCentreOf(loadedViewport),
         });
@@ -4847,6 +4849,7 @@ const useCanvasStore = create<RFState>()(
         // the last step on purpose: the header-inset migration above still
         // sees a Frame the lock pinned and leaves it as stored, as it did
         // while the lock existed, instead of writing new geometry for it.
+        receiveNoteImageSizes(targetId, response.noteImageSizes, true);
         get()._setStateRaw({
           canvasWorkspaceId: useWorkspaceStore.getState().workspaceId,
           nodes: stripLegacyNodeLocks(warmedNodes),

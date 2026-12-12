@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { execFile } from 'node:child_process';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 import { expect, it, vi } from 'vitest';
 
@@ -13,11 +16,17 @@ import {
   lookupImageSizes,
   readImageSize,
 } from '../storage/backends/blob/artifact-image-sizes.js';
-import { createSpace, space } from '../storage/index.js';
+import {
+  createNamedWorkspace,
+  createSpace,
+  openWorkspace,
+  space,
+} from '../storage/index.js';
 import {
   forEachProductProfile,
   mountTestWorkspace,
 } from '../storage/testing.js';
+import { runInWorkspace } from '../workspace/context.js';
 
 import type { FastifyRequest } from 'fastify';
 
@@ -47,6 +56,60 @@ it('extracts oriented JPEG display dimensions without reading past the header bu
   ]);
   expect(readImageSize(lateHeader)).toBeNull();
   expect(readImageSize(Buffer.from('not image bytes'))).toBeNull();
+});
+
+it('backfills only the explicitly selected non-default SQL Workspace', async () => {
+  const mounted = await mountTestWorkspace({
+    structured: { kind: 'sqlite' },
+    blobs: { kind: 'disk' },
+  });
+  try {
+    const second = await openWorkspace(await createNamedWorkspace('Second'));
+    const prepare = async (canvasId: string) => {
+      expect((await createSpace(canvasId)).ok).toBe(true);
+      await mounted.storage.blobs.space(canvasId).artifacts.put('old.png', PNG);
+    };
+    await prepare('first-space');
+    await runInWorkspace(second, () => prepare('second-space'));
+
+    const script = fileURLToPath(
+      new URL(
+        '../../../scripts/backfill-artifact-image-sizes.ts',
+        import.meta.url,
+      ),
+    );
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '--import',
+        'tsx',
+        script,
+        '--workspace',
+        second.handle.workspaceId,
+        'second-space',
+        'old.png',
+      ],
+      {
+        env: {
+          ...process.env,
+          HUABU_DATA_DIR: mounted.workspacePath,
+          HUABU_STRUCTURED_BACKEND: 'sqlite',
+          HUABU_BLOB_BACKEND: 'disk',
+        },
+      },
+    );
+    expect(stdout).toContain('indexed: 1, skipped: 0');
+    expect(await lookupImageSizes(space('first-space'), ['old.png'])).toEqual(
+      new Map(),
+    );
+    expect(
+      await runInWorkspace(second, () =>
+        lookupImageSizes(space('second-space'), ['old.png']),
+      ),
+    ).toEqual(new Map([['old.png', { width: 1, height: 1 }]]));
+  } finally {
+    await mounted.close();
+  }
 });
 
 forEachProductProfile((profile, label) => {

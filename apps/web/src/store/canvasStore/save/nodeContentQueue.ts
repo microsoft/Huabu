@@ -59,6 +59,7 @@ import {
 } from '@/api/canvas';
 import { dismissToast, toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
+import { receiveNoteImageSizes } from '@/store/noteImageSizesStore';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import {
   saveErrorsHandledByCaller,
@@ -1314,6 +1315,7 @@ export function createNodeContentQueue(opts: {
   async function resolveLoadLatest(nodeId: string): Promise<void> {
     const state = opts.getState();
     const canvasId = state.canvasId;
+    const generation = generations.get(nodeId);
     const cur = state.nodes.find((n) => n.id === nodeId);
     const localText =
       cur && typeof cur.data?.['content'] === 'string'
@@ -1325,6 +1327,15 @@ export function createNodeContentQueue(opts: {
     if (!canvasId) return;
 
     const res = await getNodeContent(canvasId, nodeId);
+    const live = opts.getState();
+    if (
+      live.canvasId !== canvasId ||
+      suspendedCanvases.has(canvasId) ||
+      generations.get(nodeId) !== generation ||
+      !frozen.has(nodeId) ||
+      !live.nodes.some((node) => node.id === nodeId)
+    )
+      return;
     if (!res) {
       // Keep the node frozen (still safe) and let the user retry.
       toast(i18n.t('node.contentConflictLoadFailed'), {
@@ -1337,7 +1348,7 @@ export function createNodeContentQueue(opts: {
     // Overlay only the content-owned keys; UI / geometry fields stay
     // untouched. `_setStateRaw` skips the content diff so adopting
     // the server state never schedules a PUT back onto disk.
-    const nextNodes = opts.getState().nodes.map((n) =>
+    const nextNodes = live.nodes.map((n) =>
       n.id === nodeId
         ? {
             ...n,
@@ -1359,7 +1370,9 @@ export function createNodeContentQueue(opts: {
           }
         : n,
     );
-    opts.getState()._setStateRaw({ nodes: nextNodes });
+    if (res.type === 'note' && !res.contentMissing)
+      receiveNoteImageSizes(canvasId, res.noteImageSizes, false);
+    live._setStateRaw({ nodes: nextNodes });
 
     // Re-baseline to the server rev and unfreeze so editing resumes.
     baselineRev.set(nodeId, res.rev);
@@ -1707,6 +1720,12 @@ export function createNodeContentQueue(opts: {
       Object.keys(patch).length > 0
         ? applyRemote(canvasId, node.id, patch)
         : NO_REMOTE_CONTENT;
+    if (
+      res.type === 'note' &&
+      (Object.hasOwn(outcome.applied, 'content') ||
+        node.data?.['content'] === res.content)
+    )
+      receiveNoteImageSizes(canvasId, res.noteImageSizes, false);
     if (propertySaves.has(node.id)) remoteDuringPropertySave.add(node.id);
     if (Object.keys(outcome.applied).length > 0)
       opts.onRemoteContentAdopted?.(canvasId, node.id, outcome.applied);

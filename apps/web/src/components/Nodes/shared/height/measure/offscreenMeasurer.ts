@@ -40,6 +40,7 @@ import { awaitStableHeight, imagesReadyForMeasurement } from './stability';
 
 import type { StableHeight } from './stability';
 import type { MilkdownInstance } from '@/components/Milkdown/createMilkdown';
+import type { NoteImageSizes } from '@huabu/shared';
 
 export interface OffscreenMeasureRequest {
   markdown: string;
@@ -47,6 +48,8 @@ export interface OffscreenMeasureRequest {
   contentWidth: number;
   /** Resolves artifact-key image `src`s. Absent outside a canvas. */
   canvasId?: string;
+  /** A pending load's own hints; null means that snapshot carries none. */
+  noteImageSizes?: NoteImageSizes | null;
 }
 
 interface Host {
@@ -83,10 +86,8 @@ async function measureNow(
 ): Promise<StableHeight> {
   const host = await ensureHost();
   activeCanvasId = request.canvasId;
-  host.instance.setNoteImageSizes(
-    activeCanvasId,
-    getNoteImageSizes(activeCanvasId),
-  );
+  const { noteImageSizes = getNoteImageSizes(activeCanvasId) } = request;
+  host.instance.setNoteImageSizes(activeCanvasId, noteImageSizes ?? undefined);
   host.content.style.width = `${request.contentWidth}px`;
   host.instance.setMarkdown(request.markdown);
   return awaitStableHeight({

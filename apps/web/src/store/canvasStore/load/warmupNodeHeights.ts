@@ -45,6 +45,7 @@ import { measureNoteHeightOffscreen } from '@/components/Nodes/shared/height/mea
 import type {
   CanvasNodeId,
   CanvasNodeMeasuredHeightUpdate,
+  NoteImageSizes,
 } from '@huabu/shared';
 import type { Edge, Node } from '@xyflow/react';
 
@@ -57,6 +58,7 @@ const DEFAULT_BUDGET_MS = 900;
 
 export interface WarmupOptions {
   canvasId: string;
+  noteImageSizes?: NoteImageSizes;
   edges: Edge[];
   /** Canvas-space point the user will be looking at. */
   centre: { x: number; y: number };
@@ -90,6 +92,7 @@ export async function warmupNodeHeights(
         markdown: target.markdown,
         contentWidth: target.contentWidth,
         canvasId: options.canvasId,
+        noteImageSizes: options.noteImageSizes ?? null,
       });
       if (measured.height <= 0) continue;
       measurements.push({
