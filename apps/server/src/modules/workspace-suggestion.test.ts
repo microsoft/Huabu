@@ -21,38 +21,40 @@ describe('suggested Home folder', () => {
     for (const root of roots) rmSync(root, { recursive: true, force: true });
   });
 
-  it('offers Huabu in the home directory without creating it', () => {
+  it('offers Huabu in the home directory without creating it', async () => {
     const dir = home();
-    expect(suggestWorkspacePath(dir)).toBe(path.join(dir, 'Huabu'));
+    expect(await suggestWorkspacePath(dir)).toBe(path.join(dir, 'Huabu'));
     expect(() => mkdirSync(path.join(dir, 'Huabu'))).not.toThrow();
   });
 
-  it('reuses an empty folder and an existing Home folder', () => {
+  it('reuses an empty folder and an existing Home folder', async () => {
     const empty = home();
     mkdirSync(path.join(empty, 'Huabu'));
-    expect(suggestWorkspacePath(empty)).toBe(path.join(empty, 'Huabu'));
+    expect(await suggestWorkspacePath(empty)).toBe(path.join(empty, 'Huabu'));
 
     const existing = home();
     mkdirSync(path.join(existing, 'Huabu'));
     ensureWorkspaceManifestOnDisk(path.join(existing, 'Huabu'));
     writeFileSync(path.join(existing, 'Huabu', 'notes.md'), 'kept');
-    expect(suggestWorkspacePath(existing)).toBe(path.join(existing, 'Huabu'));
+    expect(await suggestWorkspacePath(existing)).toBe(
+      path.join(existing, 'Huabu'),
+    );
   });
 
-  it("skips a name taken by the person's own files", () => {
+  it("skips a name taken by the person's own files", async () => {
     const dir = home();
     mkdirSync(path.join(dir, 'Huabu'));
     writeFileSync(path.join(dir, 'Huabu', 'photo.png'), '');
     writeFileSync(path.join(dir, 'Huabu 2'), 'a file, not a folder');
 
-    expect(suggestWorkspacePath(dir)).toBe(path.join(dir, 'Huabu 3'));
+    expect(await suggestWorkspacePath(dir)).toBe(path.join(dir, 'Huabu 3'));
   });
 
-  it('suggests nothing without a usable home directory', () => {
-    expect(suggestWorkspacePath('')).toBeNull();
-    expect(suggestWorkspacePath('relative/home')).toBeNull();
+  it('suggests nothing without a usable home directory', async () => {
+    expect(await suggestWorkspacePath('')).toBeNull();
+    expect(await suggestWorkspacePath('relative/home')).toBeNull();
     expect(
-      suggestWorkspacePath(path.join(home(), 'does-not-exist')),
+      await suggestWorkspacePath(path.join(home(), 'does-not-exist')),
     ).toBeNull();
   });
 });

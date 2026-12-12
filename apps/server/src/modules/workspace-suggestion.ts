@@ -1,51 +1,58 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { accessSync, constants, readdirSync, statSync } from 'node:fs';
+import { constants } from 'node:fs';
+import { access, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { workspaceIdentityOnDisk } from './storage/index.js';
+import { WORKSPACE_MANIFEST_FILENAME } from './storage/backends/disk/workspace-repository.js';
 import { resolveDirectChildPath } from '../utils/fs.js';
 
 /** The folder name offered in the Server user's home directory. */
 const SUGGESTED_FOLDER_NAME = 'Huabu';
 /** `Huabu`, then `Huabu 2` … up to this number, before giving up. */
 const MAX_SUGGESTED_SUFFIX = 20;
+/**
+ * How long the suggestion may take. A home directory on a network or cloud
+ * drive that does not answer must not hold up `GET /api/workspace`, which the
+ * first-run guide waits on; it then offers no folder.
+ */
+const SUGGESTION_DEADLINE_MS = 1_500;
 
 /**
  * Whether the first-run guide may offer `candidate` as the Home folder: it
  * does not exist yet (activation creates it), it is already a Home folder, or
  * it is an empty folder. Anything else there belongs to the person and is
- * left alone. Nothing is created or written.
+ * left alone. Nothing is created, written or parsed.
  */
-function canSuggest(candidate: string): boolean {
+async function canSuggest(candidate: string): Promise<boolean> {
   let stats;
   try {
-    stats = statSync(candidate);
+    stats = await stat(candidate);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT';
   }
   if (!stats.isDirectory()) return false;
   try {
-    if (workspaceIdentityOnDisk(candidate)) return true;
-    return readdirSync(candidate).length === 0;
+    const manifest = await stat(
+      resolveDirectChildPath(candidate, WORKSPACE_MANIFEST_FILENAME),
+    );
+    if (manifest.isFile()) return true;
   } catch {
-    // Unreadable, or a manifest that does not parse: not ours to offer.
+    // No manifest: an empty folder may still be offered.
+  }
+  try {
+    return (await readdir(candidate)).length === 0;
+  } catch {
+    // Unreadable: not ours to offer.
     return false;
   }
 }
 
-/**
- * The folder the first-run guide prefills as the Home folder: `Huabu` in the
- * Server user's home directory, or the first of `Huabu 2`, `Huabu 3`, … that
- * {@link canSuggest} allows. `null` when the Server user has no writable home
- * directory (a service account, say) or every name is taken.
- */
-export function suggestWorkspacePath(home: string = homedir()): string | null {
-  if (!home || !path.isAbsolute(home)) return null;
+async function firstAvailable(home: string): Promise<string | null> {
   try {
-    accessSync(home, constants.W_OK);
+    await access(home, constants.W_OK);
   } catch {
     return null;
   }
@@ -56,7 +63,33 @@ export function suggestWorkspacePath(home: string = homedir()): string | null {
         ? SUGGESTED_FOLDER_NAME
         : `${SUGGESTED_FOLDER_NAME} ${suffix}`,
     );
-    if (canSuggest(candidate)) return candidate;
+    if (await canSuggest(candidate)) return candidate;
   }
   return null;
+}
+
+/**
+ * The folder the first-run guide prefills as the Home folder: `Huabu` in the
+ * Server user's home directory, or the first of `Huabu 2`, `Huabu 3`, … that
+ * {@link canSuggest} allows. `null` when the Server user has no writable home
+ * directory (a service account, say), every name is taken, or the directory
+ * does not answer within `deadlineMs`.
+ *
+ * Every probe is asynchronous, so a slow drive never blocks the Server.
+ */
+export async function suggestWorkspacePath(
+  home: string = homedir(),
+  deadlineMs: number = SUGGESTION_DEADLINE_MS,
+): Promise<string | null> {
+  if (!home || !path.isAbsolute(home)) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), deadlineMs);
+    timer.unref();
+  });
+  try {
+    return await Promise.race([firstAvailable(home), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { create } from 'zustand';
 
@@ -200,12 +200,22 @@ async function switchWorkspace(
  * The Workspace switch actions for a chooser, and whether a switch is in
  * flight (`busy`). See {@link switchWorkspace} for what a switch does.
  * `onFailure` receives why a switch did not happen, for the chooser to show
- * beside its controls.
+ * beside its controls. A chooser that is gone by then (Settings was closed
+ * while its switch was still running) cannot show it, so it is a toast.
  */
-export function useWorkspaceSwitch(onFailure: (message: string) => void) {
+export function useWorkspaceSwitch(showFailure: (message: string) => void) {
   const busy = useSwitchLock((s) => s.switching);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const actions = useMemo(() => {
     const store = () => useWorkspaceStore.getState();
+    const onFailure = (message: string) =>
+      mounted.current ? showFailure(message) : toastFailure(message);
     return {
       /** Switch to a Workspace the person already has. */
       switchTo: (workspaceId: string) =>
@@ -223,6 +233,6 @@ export function useWorkspaceSwitch(onFailure: (message: string) => void) {
       openFolder: (path: string) =>
         switchWorkspace(() => store().openFolderWorkspace(path), onFailure),
     };
-  }, [onFailure]);
+  }, [showFailure]);
   return { busy, ...actions };
 }

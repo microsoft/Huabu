@@ -632,6 +632,24 @@ describe('named Workspaces', () => {
     expect(mocks.toast).not.toHaveBeenCalled();
   });
 
+  it('says a failure as a toast when Settings was closed meanwhile', async () => {
+    let saved: (ok: boolean) => void = () => {};
+    mocks.saved.mockImplementationOnce(
+      () => new Promise<boolean>((resolve) => (saved = resolve)),
+    );
+    await mount('/canvas/space-in-default');
+    await open();
+    await switchTo(/Research lab/);
+    await act(async () => useSettingsUiStore.getState().close());
+    expect(settings()).toBeNull();
+
+    await act(async () => saved(false));
+    expect(server.calls).toEqual([]);
+    expect(mocks.toast).toHaveBeenCalledWith('workspace.unsavedBeforeSwitch', {
+      tone: 'danger',
+    });
+  });
+
   it('creates a Workspace and switches to it', async () => {
     await mount();
     await open();

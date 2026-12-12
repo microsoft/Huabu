@@ -195,7 +195,7 @@ async function buildWorkspaceState(
     // Only the first-run guide reads it, and only where the caller chooses
     // a Workspace by its folder.
     ...(!configured && !managed && !personal && materializesWorkspaces()
-      ? { suggestedPath: suggestWorkspacePath() }
+      ? { suggestedPath: await suggestWorkspacePath() }
       : {}),
     capabilities: personal
       ? // Each person switches among, and creates, Workspaces of their own

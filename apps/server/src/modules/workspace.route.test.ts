@@ -39,7 +39,7 @@ vi.mock('./workspace-activation.js', async (importOriginal) => {
 });
 
 vi.mock('./workspace-suggestion.js', () => ({
-  suggestWorkspacePath: vi.fn(() => '/home/someone/Huabu'),
+  suggestWorkspacePath: vi.fn(async () => '/home/someone/Huabu'),
 }));
 
 vi.mock('./storage/index.js', async (importOriginal) => {
