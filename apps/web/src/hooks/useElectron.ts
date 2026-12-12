@@ -86,6 +86,7 @@ interface ElectronMenuLabels {
   import: string;
   settings: string;
   checkForUpdates: string;
+  setupGuide: string;
   userHandbook: string;
   keyboardShortcuts: string;
   troubleshooting: string;
@@ -114,7 +115,8 @@ interface ElectronMenuApi {
   /**
    * Subscribe to native menu-item activations; returns an unsubscribe
    * function. Command ids: 'new-canvas' | 'import-canvas' |
-   * 'open-settings' | 'open-handbook' | 'open-shortcuts'.
+   * 'open-settings' | 'open-onboarding' | 'open-handbook' |
+   * 'open-shortcuts'.
    */
   onCommand: (cb: (command: string) => void) => () => void;
 }

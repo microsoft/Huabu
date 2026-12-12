@@ -53,7 +53,7 @@ const TITLE_BAR_HEIGHT = 36;
  * import the shared constant, so the number is written again here; its type
  * is the shared constant's, so a different number does not compile.
  */
-const DESKTOP_BRIDGE_PROTOCOL: typeof SharedBridgeProtocol = 2;
+const DESKTOP_BRIDGE_PROTOCOL: typeof SharedBridgeProtocol = 3;
 const isRemoteServer = process.argv.includes('--huabu-remote-server');
 const readArgument = (name: string): string =>
   decodeURIComponent(

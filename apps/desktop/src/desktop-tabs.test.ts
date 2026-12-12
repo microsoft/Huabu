@@ -1138,6 +1138,7 @@ describe('desktop Space Tab lifecycle', () => {
       'huabu.notifyTurnDone': 'true',
       'huabu.notifyNeedsYou': 'true',
       'huabu.showEdgeTags': 'true',
+      'huabu.onboarding.v1': '{}',
     };
     const home = mocks.views[0].webContents;
     tabs.storageSnapshot(home as never, preferences);

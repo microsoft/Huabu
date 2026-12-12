@@ -780,7 +780,8 @@
     "agentletLoopbackWarning": "当前地址仅适用于 Huabu 服务器本机。连接其他设备时，请使用可访问的服务器地址或配置端口转发。",
     "agentletCommandCopiedGenerated": "连接信息已复制。服务器重启后，请重新复制并运行连接命令。",
     "homeFolder": "Home 文件夹",
-    "workspaces": "工作区"
+    "workspaces": "工作区",
+    "needsHomeFolder": "先选择 Home 文件夹，才能使用这些设置。"
   },
   "status": {
     "loading": "正在加载",
@@ -941,7 +942,21 @@
     "opening": "正在打开…",
     "retry": "重试",
     "serverPathNote": "这是服务器 {{host}} 上的路径",
-    "unavailableTitle": "无法打开 Home 文件夹"
+    "unavailableTitle": "无法打开 Home 文件夹",
+    "steps": "设置步骤",
+    "backToStep": "回到“{{step}}”",
+    "agentStep": "Agent",
+    "agentTitle": "连接你的 Agent",
+    "noAgentFound": "还没有检测到。安装其中一个，再重新检测。",
+    "detecting": "正在检测…",
+    "start": "开始使用",
+    "detectAgain": "重新检测",
+    "later": "稍后设置",
+    "agentReady": "已就绪",
+    "agentNotInstalled": "未安装",
+    "copyInstall": "复制安装命令",
+    "connectThisDevice": "在设置中连接这台电脑",
+    "reopen": "新手指引"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "请从 Home 或父 Space 中删除此 Space。",

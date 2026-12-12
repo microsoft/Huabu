@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { ArrowRight, CircleAlert, RotateCw } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
@@ -13,6 +13,7 @@ import { cn } from '../Common/cn';
 import { FolderPickerButton } from '../Common/FolderPickerButton';
 import { Input } from '../Common/Input';
 import { Spinner } from '../Common/Spinner';
+import { useWorkspaceSwitch } from '../Workspace/useWorkspaceSwitch';
 import { WorkspaceList } from '../Workspace/WorkspaceList';
 
 /**
@@ -97,8 +98,16 @@ function GuideField({
   );
 }
 
+interface HomeFolderStepProps {
+  /** The guide's step strip and corner control, when it has them. */
+  stepper?: ReactNode;
+  corner?: ReactNode;
+  /** Called once a Workspace is open and the person chose to go on. */
+  onDone: () => void;
+}
+
 /**
- * The first-run guide's first step: where the person's Spaces are kept.
+ * The guide's first step: where the person's Spaces are kept.
  *
  * - Where a Workspace is a folder, the Server's suggested folder is filled
  *   in. It can be typed over, or chosen with the system folder picker where
@@ -107,24 +116,35 @@ function GuideField({
  * - Where each person has named Workspaces of their own, the field holds the
  *   new Workspace's name, above any Workspaces they can already open.
  *
+ * The step is also reached with a Workspace already open: back from the next
+ * step, or when the guide is opened again from Help. It then shows the
+ * current one; going on without changing it changes nothing, and choosing
+ * another is a switch like any other (saved first, one at a time).
+ *
  * A failure is said once, under the field, and the step stays as it was.
- * The guard above removes the step as soon as a Workspace is open.
  */
-export function HomeFolderStep() {
+export function HomeFolderStep({
+  stepper,
+  corner,
+  onDone,
+}: HomeFolderStepProps) {
   const { t } = useTranslation();
   const noteId = useId();
   const listId = useId();
   const named = useWorkspaceStore(
     (s) => s.capabilities?.namedWorkspaces === true,
   );
+  const ready = useWorkspaceStore((s) => s.isReady);
+  const currentPath = useWorkspaceStore((s) => s.workspacePath);
   const syncing = useWorkspaceStore((s) => s.isSyncing);
-  const error = useWorkspaceStore((s) => s.error);
+  const storeError = useWorkspaceStore((s) => s.error);
   const workspaces = useWorkspaceStore((s) => s.recentWorkspaces);
   const selectWorkspace = useWorkspaceStore((s) => s.selectWorkspace);
   const createWorkspace = useWorkspaceStore((s) => s.createWorkspace);
   const activateWorkspace = useWorkspaceStore((s) => s.activateRecentWorkspace);
   const [value, setValue] = useState(() => {
     const state = useWorkspaceStore.getState();
+    if (state.isReady) return state.workspacePath ?? '';
     if (state.capabilities?.namedWorkspaces)
       return t('onboarding.defaultWorkspaceName');
     // The folder used last time could not be opened: keep it in the field,
@@ -141,32 +161,78 @@ export function HomeFolderStep() {
   );
   // Whatever the picker itself could not do, such as a Server without one.
   const [pickerError, setPickerError] = useState<string | null>(null);
+  // Why a switch away from the open Workspace did not happen.
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [serverHost] = useState(remoteServerHost);
+  const switcher = useWorkspaceSwitch(setSwitchError);
+  const busy = syncing || switcher.busy;
+  // With a Workspace open there is a name to keep, not one to give.
+  const naming = named && !ready;
 
-  const run = (action: () => Promise<void>, tried: string | null) => {
-    setPickerError(null);
-    setFailed(null);
-    // The store keeps the reason; it is shown below, not in a toast.
-    action().catch((failure: unknown) => {
-      console.error('[onboarding] Could not open Workspace:', failure);
-      setFailed(tried);
-    });
-  };
+  /**
+   * Open a Workspace, then go on. With none open yet the Store opens it;
+   * with one open it is a switch, which saves what is open first.
+   */
+  const run = useCallback(
+    (
+      open: () => Promise<void>,
+      change: () => Promise<boolean>,
+      tried: string | null,
+    ) => {
+      setPickerError(null);
+      setSwitchError(null);
+      setFailed(null);
+      const attempt = useWorkspaceStore.getState().isReady
+        ? change()
+        : open().then(
+            () => true,
+            (failure: unknown) => {
+              // The Store keeps the reason; it is shown below, not in a toast.
+              console.error('[onboarding] Could not open Workspace:', failure);
+              return false;
+            },
+          );
+      void attempt.then((opened) => {
+        if (opened) onDone();
+        else setFailed(tried);
+      });
+    },
+    [onDone],
+  );
   const trimmed = value.trim();
   const submit = () => {
-    if (!trimmed || syncing) return;
-    run(
-      () => (named ? createWorkspace(trimmed) : selectWorkspace(trimmed)),
-      value,
-    );
+    if (busy) return;
+    // Nothing chosen that differs from what is open: just go on.
+    if (ready && (named || trimmed === currentPath)) return onDone();
+    if (!trimmed) return;
+    if (named)
+      run(
+        () => createWorkspace(trimmed),
+        () => switcher.create(trimmed),
+        value,
+      );
+    else
+      run(
+        () => selectWorkspace(trimmed),
+        () => switcher.openPath(trimmed),
+        value,
+      );
   };
 
-  const message = pickerError ?? error;
+  const message = pickerError ?? switchError ?? storeError;
   const retrying = failed !== null && failed === value;
 
   return (
     <OnboardingLayout
-      title={t(named ? 'onboarding.nameTitle' : 'onboarding.homeFolderTitle')}
+      stepper={stepper}
+      corner={corner}
+      title={t(
+        naming
+          ? 'onboarding.nameTitle'
+          : named
+            ? 'workspace.yourWorkspaces'
+            : 'onboarding.homeFolderTitle',
+      )}
       note={
         message ? (
           <p
@@ -187,10 +253,10 @@ export function HomeFolderStep() {
         <Button
           size="lg"
           className="min-w-40"
-          disabled={!trimmed || syncing}
+          disabled={busy || (!trimmed && !(ready && named))}
           onClick={submit}
         >
-          {syncing ? (
+          {busy ? (
             <>
               <Spinner size="sm" />
               {t('onboarding.opening')}
@@ -209,44 +275,56 @@ export function HomeFolderStep() {
         </Button>
       }
     >
-      <GuideField
-        value={value}
-        onChange={(next) => {
-          setValue(next);
-          setPickerError(null);
-        }}
-        onSubmit={submit}
-        label={t(named ? 'onboarding.nameLabel' : 'workspace.folder')}
-        mono={!named}
-        invalid={retrying && !!error}
-        disabled={syncing}
-        describedBy={message || (!named && serverHost) ? noteId : undefined}
-      >
-        {!named && (
-          <FolderPickerButton
-            size="md"
-            label={t('onboarding.change')}
-            disabled={syncing}
-            onPicked={(path) => {
-              setValue(path);
-              setPickerError(null);
-            }}
-            onError={setPickerError}
-          />
-        )}
-      </GuideField>
+      {(naming || !named) && (
+        <GuideField
+          value={value}
+          onChange={(next) => {
+            setValue(next);
+            setPickerError(null);
+          }}
+          onSubmit={submit}
+          label={t(named ? 'onboarding.nameLabel' : 'workspace.folder')}
+          mono={!named}
+          invalid={retrying && !!message}
+          disabled={busy}
+          describedBy={message || (!named && serverHost) ? noteId : undefined}
+        >
+          {!named && (
+            <FolderPickerButton
+              size="md"
+              label={t('onboarding.change')}
+              disabled={busy}
+              onPicked={(path) => {
+                setValue(path);
+                setPickerError(null);
+              }}
+              onError={setPickerError}
+            />
+          )}
+        </GuideField>
+      )}
       {named && workspaces.length > 0 && (
-        <div className="mt-6">
-          <div id={listId} className="text-fg-muted mb-2 px-2.5 text-sm">
-            {t('onboarding.orOpenExisting')}
+        <div className={naming ? 'mt-6' : undefined}>
+          <div
+            id={listId}
+            className={naming ? 'text-fg-muted mb-2 px-2.5 text-sm' : 'sr-only'}
+          >
+            {t(
+              naming ? 'onboarding.orOpenExisting' : 'workspace.yourWorkspaces',
+            )}
           </div>
           <WorkspaceList
             workspaces={workspaces}
             aria-labelledby={listId}
-            disabled={syncing}
-            onChoose={(workspace) =>
-              run(() => activateWorkspace(workspace.workspaceId), null)
-            }
+            disabled={busy}
+            onChoose={(workspace) => {
+              if (workspace.active) return;
+              run(
+                () => activateWorkspace(workspace.workspaceId),
+                () => switcher.switchTo(workspace.workspaceId),
+                null,
+              );
+            }}
           />
         </div>
       )}

@@ -13,7 +13,7 @@
  * side's older build would reject or misread. A desktop app that exposes no
  * number predates this constant and counts as 0.
  */
-export const DESKTOP_BRIDGE_PROTOCOL = 2;
+export const DESKTOP_BRIDGE_PROTOCOL = 3;
 
 export interface DesktopTabContext {
   role: 'shell' | 'home' | 'space';
@@ -116,7 +116,9 @@ export type DesktopPreferenceKey =
   | 'huabu.minimapEnabled'
   | 'huabu.notifyTurnDone'
   | 'huabu.notifyNeedsYou'
-  | 'huabu.showEdgeTags';
+  | 'huabu.showEdgeTags'
+  /** When the first-run guide was finished or skipped; see `onboardingStore`. */
+  | 'huabu.onboarding.v1';
 
 export interface DesktopPreferenceChange {
   key: DesktopPreferenceKey;

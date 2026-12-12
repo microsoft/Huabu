@@ -68,6 +68,7 @@ const PREFERENCE_KEYS = [
   'huabu.notifyTurnDone',
   'huabu.notifyNeedsYou',
   'huabu.showEdgeTags',
+  'huabu.onboarding.v1',
 ];
 /** Retired preference keys tolerated on disk/legacy reads and dropped on save. */
 const RETIRED_PREFERENCE_KEYS = ['huabu:world-enabled'];

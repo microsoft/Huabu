@@ -14,7 +14,7 @@ import { TurnNoticeSettings } from '@/components/Settings/sections/TurnNoticeSet
 import { canCheckForUpdates, useAppUpdate } from '@/hooks/useAppUpdate';
 import { getElectronBridge } from '@/hooks/useElectron';
 import { useEffectiveInputMode } from '@/hooks/useInputMode';
-import { supportedLngs, type SupportedLanguage } from '@/i18n';
+import { changeLanguage, LANGUAGE_OPTIONS } from '@/i18n/language';
 import useCanvasStore from '@/store/canvasStore';
 import { useManagesDeployment } from '@/store/identityStore';
 import {
@@ -22,23 +22,12 @@ import {
   type InputModePreference,
   type SpaceViewPreference,
 } from '@/store/toolStore';
-import { writeApplicationPreference } from '@/utils/desktopStorage';
 import {
   resolveEffectiveSpaceView,
   useIsMobileViewport,
 } from '@/utils/spaceRoute';
 
-/** Native language names, shown regardless of the active UI language. */
-const LANGUAGE_LABELS: Record<SupportedLanguage, string> = {
-  en: 'English',
-  'zh-CN': '简体中文',
-  ru: 'Русский',
-};
-
-const LANGUAGE_OPTIONS = supportedLngs.map((lng) => ({
-  value: lng,
-  label: LANGUAGE_LABELS[lng],
-}));
+import type { SupportedLanguage } from '@/i18n';
 
 /**
  * General application settings. Desktop language changes persist before
@@ -75,21 +64,16 @@ export const GeneralSettings: React.FC = () => {
 
   const current = (i18n.resolvedLanguage ?? i18n.language) as SupportedLanguage;
 
-  const handleChange = useCallback(
-    async (value: SupportedLanguage) => {
-      try {
-        if (getElectronBridge()?.tabs)
-          writeApplicationPreference('huabu.language', value);
-        await i18n.changeLanguage(value);
-      } catch (error) {
-        console.error('[settings] Could not change language:', error);
-        toast(error instanceof Error ? error.message : String(error), {
-          tone: 'danger',
-        });
-      }
-    },
-    [i18n],
-  );
+  const handleChange = useCallback(async (value: SupportedLanguage) => {
+    try {
+      await changeLanguage(value);
+    } catch (error) {
+      console.error('[settings] Could not change language:', error);
+      toast(error instanceof Error ? error.message : String(error), {
+        tone: 'danger',
+      });
+    }
+  }, []);
 
   return (
     <>

@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
     namedWorkspaces?: boolean;
   },
   desktopRole: null as null | 'home' | 'space',
+  workspaceReady: true,
   openHomeFolderSettings: vi.fn(),
 }));
 
@@ -72,8 +73,15 @@ vi.mock('@/store/settingsUiStore', () => ({
 }));
 vi.mock('../../store/workspaceStore', () => ({
   useWorkspaceStore: (
-    selector: (state: { capabilities: typeof mocks.capabilities }) => unknown,
-  ) => selector({ capabilities: mocks.capabilities }),
+    selector: (state: {
+      capabilities: typeof mocks.capabilities;
+      isReady: boolean;
+    }) => unknown,
+  ) =>
+    selector({
+      capabilities: mocks.capabilities,
+      isReady: mocks.workspaceReady,
+    }),
 }));
 vi.mock('../../hooks/useElectron', () => ({
   getElectronBridge: () =>
@@ -152,6 +160,7 @@ beforeEach(() => {
   mocks.requestedTab = null;
   mocks.capabilities = null;
   mocks.desktopRole = null;
+  mocks.workspaceReady = true;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -770,5 +779,47 @@ describe('the Home folder page', () => {
     expect(
       container.querySelector('[data-testid="home-folder-settings"]'),
     ).toBeNull();
+  });
+});
+
+describe('before any Home folder is open', () => {
+  const tab = (label: string) =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('nav button'),
+    ).find((button) => button.textContent === label);
+
+  it('asks for a Home folder instead of loading what a Workspace keeps', async () => {
+    mocks.workspaceReady = false;
+    mocks.capabilities = { canChangeWorkspace: true };
+    await act(async () =>
+      root.render(<SettingsModal isOpen onClose={() => {}} />),
+    );
+    expect(container.textContent).toContain('settings.needsHomeFolder');
+    expect(
+      container.querySelector('[data-testid="profile-management"]'),
+    ).toBeNull();
+    // Nothing is asked of a Server that would only refuse.
+    expect(mocks.init).not.toHaveBeenCalled();
+
+    for (const [label, testId] of [
+      ['settings.agentSettings', 'agent-defaults'],
+      ['settings.services', 'services-settings'],
+    ]) {
+      await act(async () => tab(label)?.click());
+      expect(container.textContent).toContain('settings.needsHomeFolder');
+      expect(container.querySelector(`[data-testid="${testId}"]`)).toBeNull();
+    }
+    expect(mocks.init).not.toHaveBeenCalled();
+
+    // What needs no Workspace stays usable.
+    await act(async () => tab('settings.general')?.click());
+    expect(container.textContent).not.toContain('settings.needsHomeFolder');
+    expect(
+      container.querySelector('[data-testid="general-settings"]'),
+    ).not.toBeNull();
+    await act(async () => tab('settings.homeFolder')?.click());
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).not.toBeNull();
   });
 });

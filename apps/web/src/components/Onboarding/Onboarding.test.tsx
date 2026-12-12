@@ -6,14 +6,24 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { Onboarding } from './Onboarding';
+import { useOnboardingStore } from '../../store/onboardingStore';
 
 import type { WorkspaceDescriptor } from '../../api/workspace';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   remoteServer: false,
+  /** The switch actions used once a Workspace is already open. */
+  switcher: {
+    busy: false,
+    openPath: vi.fn(async (_path: string) => true),
+    create: vi.fn(async (_name: string) => true),
+    switchTo: vi.fn(async (_workspaceId: string) => true),
+  },
   state: {
     mode: 'free' as 'free' | 'managed' | null,
+    isReady: false,
+    workspacePath: null as string | null,
     isSyncing: false,
     error: null as string | null,
     suggestedPath: '/Users/me/Huabu' as string | null,
@@ -51,6 +61,32 @@ vi.mock('../Common/FolderPickerButton', () => ({
       {label}
     </button>
   ),
+}));
+vi.mock('../Workspace/useWorkspaceSwitch', () => ({
+  useWorkspaceSwitch: () => mocks.switcher,
+}));
+vi.mock('./LanguageMenu', () => ({
+  LanguageMenu: () => <div data-testid="language-menu" />,
+}));
+vi.mock('./AgentStep', () => ({
+  AgentStep: ({
+    stepper,
+    onFinish,
+  }: {
+    stepper: React.ReactNode;
+    onFinish: (outcome: 'completed' | 'skipped') => void;
+  }) => (
+    <div data-testid="agent-step">
+      {stepper}
+      <button type="button" onClick={() => onFinish('skipped')}>
+        Later
+      </button>
+    </div>
+  ),
+}));
+vi.mock('../../utils/desktopStorage', () => ({
+  readApplicationPreference: () => null,
+  writeApplicationPreference: vi.fn(),
 }));
 vi.mock('../../store/workspaceStore', () => ({
   useWorkspaceStore: Object.assign(
@@ -95,11 +131,18 @@ beforeEach(() => {
   mocks.remoteServer = false;
   Object.assign(mocks.state, {
     mode: 'free',
+    isReady: false,
+    workspacePath: null,
     isSyncing: false,
     error: null,
     suggestedPath: '/Users/me/Huabu',
     recentWorkspaces: [],
     capabilities: null,
+  });
+  useOnboardingStore.setState({
+    phase: 'pending',
+    step: 'homeFolder',
+    reopened: false,
   });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   container = document.createElement('div');
@@ -278,3 +321,99 @@ it.each(['managed', null] as const)(
     expect(mocks.state.init).toHaveBeenCalledOnce();
   },
 );
+
+it('shows the language on the first screen, and no step strip outside the guide', async () => {
+  await render();
+  expect(
+    container.querySelector('[data-testid="language-menu"]'),
+  ).not.toBeNull();
+  expect(container.querySelector('ol')).toBeNull();
+});
+
+it('moves on to the Agents once the Home folder is open, and back from the strip', async () => {
+  useOnboardingStore.setState({ phase: 'guide' });
+  mocks.state.selectWorkspace.mockImplementation(async () => {
+    mocks.state.isReady = true;
+    mocks.state.workspacePath = '/Users/me/Huabu';
+  });
+  await render();
+  const steps = () =>
+    [
+      ...container.querySelectorAll(
+        'ol > li[aria-current], ol > li:not([aria-hidden])',
+      ),
+    ].map((step) => step.textContent);
+  expect(steps()).toEqual(['1workspace.folder', '2onboarding.agentStep']);
+  expect(
+    container.querySelector('li[aria-current="step"]')?.textContent,
+  ).toContain('workspace.folder');
+
+  await click(button('onboarding.continue'));
+  expect(useOnboardingStore.getState().step).toBe('agent');
+  await render();
+  expect(container.querySelector('[data-testid="agent-step"]')).not.toBeNull();
+  // The language is settled on the first screen only.
+  expect(container.querySelector('[data-testid="language-menu"]')).toBeNull();
+
+  // The finished step is the way back; there is no Back button.
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      'button[aria-label=\'onboarding.backToStep {"step":"workspace.folder"}\']',
+    ) ?? undefined,
+  );
+  expect(field().value).toBe('/Users/me/Huabu');
+
+  // Going on without changing the folder changes nothing.
+  await click(button('onboarding.continue'));
+  expect(mocks.state.selectWorkspace).toHaveBeenCalledOnce();
+  expect(mocks.switcher.openPath).not.toHaveBeenCalled();
+  expect(useOnboardingStore.getState().step).toBe('agent');
+});
+
+it('ends the guide from the Agent step and remembers it', async () => {
+  useOnboardingStore.setState({ phase: 'guide', step: 'agent' });
+  mocks.state.isReady = true;
+  await render();
+  await click(button('Later'));
+  expect(useOnboardingStore.getState().phase).toBe('done');
+});
+
+it('opened again from Help, switches only when another folder is chosen, and can be closed', async () => {
+  useOnboardingStore.getState().reopen();
+  mocks.state.isReady = true;
+  mocks.state.workspacePath = '/Users/me/Huabu';
+  await render();
+  expect(field().value).toBe('/Users/me/Huabu');
+  // Close stands where the language was.
+  expect(container.querySelector('[data-testid="language-menu"]')).toBeNull();
+
+  await type('/Users/me/Elsewhere');
+  await click(button('onboarding.continue'));
+  // An open Workspace is left the way every switch leaves it.
+  expect(mocks.switcher.openPath).toHaveBeenCalledExactlyOnceWith(
+    '/Users/me/Elsewhere',
+  );
+  expect(mocks.state.selectWorkspace).not.toHaveBeenCalled();
+  expect(useOnboardingStore.getState().step).toBe('agent');
+
+  useOnboardingStore.getState().goTo('homeFolder');
+  await render();
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      'button[aria-label="actions.close"]',
+    ) ?? undefined,
+  );
+  expect(useOnboardingStore.getState().phase).toBe('done');
+});
+
+it('stays on the step when a switch away from the open folder fails', async () => {
+  useOnboardingStore.getState().reopen();
+  mocks.state.isReady = true;
+  mocks.state.workspacePath = '/Users/me/Huabu';
+  mocks.switcher.openPath.mockResolvedValueOnce(false);
+  await render();
+  await type('/root/Huabu');
+  await click(button('onboarding.continue'));
+  expect(useOnboardingStore.getState().step).toBe('homeFolder');
+  expect(button('onboarding.retry')).toBeDefined();
+});

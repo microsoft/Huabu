@@ -34,6 +34,7 @@ import { useDisableBrowserZoom } from './hooks/useDisableBrowserZoom';
 import { useInputModeListener } from './hooks/useInputMode';
 import CanvasListPage from './pages/CanvasListPage';
 import { WorkspaceLoadingScreen } from './pages/WorkspaceLoadingScreen';
+import { useOnboardingStore } from './store/onboardingStore';
 import { useWorkspaceStore } from './store/workspaceStore';
 import { registerAppNavigate } from './utils/appNavigation';
 
@@ -191,27 +192,30 @@ function RootLayout() {
 }
 
 /**
- * Layout-route guard: renders the first-run guide while no Workspace is
- * open, otherwise the matched child route via `<Outlet/>`. Initialisation is
- * driven by the top-level `App` effect.
+ * Layout-route guard: renders the first-run guide in place of the matched
+ * child route while the guide is running or no Workspace is open, otherwise
+ * the route via `<Outlet/>`. Initialisation is driven by the top-level `App`
+ * effect, which also decides whether the guide starts (`onboardingStore`).
  *
- * The guide stays mounted from the moment it is needed until a Workspace is
- * open, including while the folder it was given is being opened: a failure
- * then lands on the same step, with what was typed still there. A switch
- * begun from inside the app never starts the guide; it waits on the loading
- * screen.
+ * Without a Workspace, the guide's first step stays mounted from the moment
+ * it is needed until one is open, including while the folder it was given is
+ * being opened: a failure then lands on the same step, with what was typed
+ * still there. A switch begun from inside the app never starts it; that
+ * waits on the loading screen.
  */
 function WorkspaceGuardLayout() {
   const initialising = useContext(InitialisingContext);
   const isReady = useWorkspaceStore((s) => s.isReady);
   const isSyncing = useWorkspaceStore((s) => s.isSyncing);
-  const [guiding, setGuiding] = useState(false);
+  const guide = useOnboardingStore((s) => s.phase);
+  const [choosing, setChoosing] = useState(false);
   const needsWorkspace = !initialising && !isReady;
-  if (guiding !== needsWorkspace && (needsWorkspace ? !isSyncing : true))
-    setGuiding(needsWorkspace);
+  if (choosing !== needsWorkspace && (needsWorkspace ? !isSyncing : true))
+    setChoosing(needsWorkspace);
 
-  if (initialising) return <WorkspaceLoadingScreen />;
-  if (guiding || (needsWorkspace && !isSyncing)) return <Onboarding />;
+  if (initialising || guide === 'pending') return <WorkspaceLoadingScreen />;
+  if (guide === 'guide' || choosing || (needsWorkspace && !isSyncing))
+    return <Onboarding />;
   if (!isReady) return <WorkspaceLoadingScreen />;
   return <Outlet />;
 }
@@ -227,7 +231,17 @@ export default function App() {
   const lastRateLimitToastAtRef = useRef(0);
 
   useEffect(() => {
-    void init().finally(() => setInitialising(false));
+    void init().then(
+      (ready) => {
+        // Whether this is a first launch is known only now.
+        useOnboardingStore.getState().begin(ready);
+        setInitialising(false);
+      },
+      () => {
+        useOnboardingStore.getState().begin(false);
+        setInitialising(false);
+      },
+    );
   }, [init]);
 
   useEffect(() => {
