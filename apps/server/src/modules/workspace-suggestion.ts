@@ -6,8 +6,8 @@ import { access, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { WORKSPACE_MANIFEST_FILENAME } from './storage/backends/disk/workspace-repository.js';
 import { resolveDirectChildPath } from '../utils/fs.js';
+import { WORKSPACE_MANIFEST_FILENAME } from './storage/backends/disk/workspace-repository.js';
 
 /** The folder name offered in the Server user's home directory. */
 const SUGGESTED_FOLDER_NAME = 'Huabu';
