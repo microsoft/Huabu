@@ -50,6 +50,12 @@ describe('suggested Home folder', () => {
     expect(await suggestWorkspacePath(dir)).toBe(path.join(dir, 'Huabu 3'));
   });
 
+  it('suggests nothing, without failing, when the home directory is the root', async () => {
+    await expect(suggestWorkspacePath(path.parse(tmpdir()).root)).resolves.toBe(
+      null,
+    );
+  });
+
   it('suggests nothing without a usable home directory', async () => {
     expect(await suggestWorkspacePath('')).toBeNull();
     expect(await suggestWorkspacePath('relative/home')).toBeNull();

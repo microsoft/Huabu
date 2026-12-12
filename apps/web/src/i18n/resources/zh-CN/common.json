@@ -919,7 +919,7 @@
     "backTo": "返回“{{workspace}}”",
     "back": "返回",
     "unsavedBeforeSwitch": "还有未保存的更改，因此仍停留在当前工作区。请稍后重试。",
-    "pathNotWritable": "没有权限在这里创建文件夹，换一个位置试试。",
+    "pathNotWritable": "没有权限使用这个位置，换一个位置试试。",
     "pathNotAFolder": "这个位置是文件而不是文件夹，换一个位置试试。",
     "pathUnavailable": "找不到这个位置，请检查磁盘是否已连接。",
     "pathNotAbsolute": "请输入从磁盘根目录开始的完整路径。",

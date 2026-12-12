@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { resolveDirectChildPath } from '../utils/fs.js';
-import { WORKSPACE_MANIFEST_FILENAME } from './storage/backends/disk/workspace-repository.js';
+import { WORKSPACE_MANIFEST_FILENAME } from './storage/index.js';
 
 /** The folder name offered in the Server user's home directory. */
 const SUGGESTED_FOLDER_NAME = 'Huabu';
@@ -68,27 +68,44 @@ async function firstAvailable(home: string): Promise<string | null> {
   return null;
 }
 
+/** The probe still running, shared by every request that asks meanwhile. */
+let probing: { home: string; result: Promise<string | null> } | null = null;
+
 /**
  * The folder the first-run guide prefills as the Home folder: `Huabu` in the
  * Server user's home directory, or the first of `Huabu 2`, `Huabu 3`, … that
  * {@link canSuggest} allows. `null` when the Server user has no writable home
- * directory (a service account, say), every name is taken, or the directory
- * does not answer within `deadlineMs`.
+ * directory (a service account, say), every name is taken, the probe fails,
+ * or the directory does not answer within `deadlineMs`.
  *
- * Every probe is asynchronous, so a slow drive never blocks the Server.
+ * Every probe is asynchronous, so a slow drive never blocks the Server, and
+ * at most one runs at a time: a drive that does not answer holds one probe's
+ * filesystem calls, not one per request.
  */
 export async function suggestWorkspacePath(
   home: string = homedir(),
   deadlineMs: number = SUGGESTION_DEADLINE_MS,
 ): Promise<string | null> {
   if (!home || !path.isAbsolute(home)) return null;
+  if (probing?.home !== home) {
+    const started = {
+      home,
+      // A failed probe is no suggestion, never a failed request.
+      result: firstAvailable(home)
+        .catch(() => null)
+        .finally(() => {
+          if (probing === started) probing = null;
+        }),
+    };
+    probing = started;
+  }
   let timer: NodeJS.Timeout | undefined;
   const deadline = new Promise<null>((resolve) => {
     timer = setTimeout(() => resolve(null), deadlineMs);
     timer.unref();
   });
   try {
-    return await Promise.race([firstAvailable(home), deadline]);
+    return await Promise.race([probing.result, deadline]);
   } finally {
     clearTimeout(timer);
   }

@@ -185,7 +185,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // Escape that ends an IME composition belongs to the field.
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       const openDialogs = document.querySelectorAll(
         '[role="dialog"][aria-modal="true"]',
       );

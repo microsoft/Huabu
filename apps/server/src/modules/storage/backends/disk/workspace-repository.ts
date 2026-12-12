@@ -115,8 +115,11 @@ function readManifestFile(
     parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
   } catch (error) {
     if (allowUnreachable && isUnreachable(error)) return null;
+    // The cause keeps the system error code (`EACCES`, …) for callers that
+    // explain it in their own words.
     throw new Error(
       `Workspace manifest at ${filePath} could not be read: ${(error as Error).message}`,
+      { cause: error },
     );
   }
 

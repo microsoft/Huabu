@@ -20,6 +20,19 @@ function finish(result: PreparationResult, exitCode: number): void {
   });
 }
 
+/**
+ * The system error code of a failure, or of the failure it wraps: a step that
+ * rewords a filesystem error keeps the original as its `cause`.
+ */
+function systemErrorCode(error: unknown): string | undefined {
+  for (let current = error, depth = 0; current && depth < 4; depth += 1) {
+    const code = (current as NodeJS.ErrnoException).code;
+    if (typeof code === 'string') return code;
+    current = (current as Error).cause;
+  }
+  return undefined;
+}
+
 const workspacePath = process.argv[2];
 
 if (!workspacePath) {
@@ -37,10 +50,7 @@ if (!workspacePath) {
         message: error instanceof Error ? error.message : String(error),
         // The system error code (`EACCES`, `ENOTDIR`, …), which the Server
         // turns into a reason the person can act on.
-        errno:
-          typeof (error as NodeJS.ErrnoException | null)?.code === 'string'
-            ? (error as NodeJS.ErrnoException).code
-            : undefined,
+        errno: systemErrorCode(error),
       },
       1,
     );

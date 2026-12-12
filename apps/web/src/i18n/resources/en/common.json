@@ -919,7 +919,7 @@
     "backTo": "Back to {{workspace}}",
     "back": "Go back",
     "unsavedBeforeSwitch": "Some changes aren’t saved yet, so you’re still in this Workspace. Try again in a moment.",
-    "pathNotWritable": "There is no permission to create a folder here. Try another location.",
+    "pathNotWritable": "There is no permission to use this location. Try another one.",
     "pathNotAFolder": "This location is a file, not a folder. Try another location.",
     "pathUnavailable": "This location could not be found. Check that the drive is connected.",
     "pathNotAbsolute": "Enter the full path, starting from the root of the drive.",

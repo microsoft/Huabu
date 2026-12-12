@@ -1,7 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -63,6 +69,23 @@ describe('workspace activation isolation', () => {
       code: 'WORKSPACE_PATH_NOT_A_FOLDER',
     });
   });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'names the cause when an existing Home folder cannot be read',
+    async () => {
+      const folder = tempDir('huabu-workspace-unreadable-');
+      const manifest = path.join(folder, '.workspace.json');
+      writeFileSync(manifest, '{}', 'utf8');
+      chmodSync(manifest, 0o000);
+      try {
+        await expect(
+          runWorkspacePreparation(folder, { timeoutMs: 20_000 }),
+        ).rejects.toMatchObject({ code: 'WORKSPACE_PATH_NOT_WRITABLE' });
+      } finally {
+        chmodSync(manifest, 0o600);
+      }
+    },
+  );
 
   it('keeps a failure without a system error code as a plain error', async () => {
     const workerPath = worker(

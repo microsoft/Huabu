@@ -164,7 +164,7 @@ export type PickFolderResult =
  * words. Failures without one of these carry only the Server's message.
  */
 export const WORKSPACE_PATH_ERROR_CODES = [
-  /** The Server may not create or write the folder. */
+  /** The Server may not create, read or write the folder. */
   'WORKSPACE_PATH_NOT_WRITABLE',
   /** The path, or one of its parents, is a file rather than a folder. */
   'WORKSPACE_PATH_NOT_A_FOLDER',
