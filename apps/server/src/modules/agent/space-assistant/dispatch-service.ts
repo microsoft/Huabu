@@ -84,6 +84,8 @@ const MAX_PARALLEL = 8;
 const CAPACITY_RETRY_MS = 1_000;
 /** How often a dispatch of a Workspace that is not active is looked for. */
 const INACTIVE_RETRY_MS = 30_000;
+/** How soon a queue that could not be read is read again. */
+const PUMP_RETRY_MS = 5_000;
 
 export class SpaceAssistantDisabledError extends Error {
   constructor() {
@@ -330,10 +332,24 @@ export class SpaceDispatchService {
     this.pumpScheduled.add(scope);
     queueMicrotask(() => {
       this.pumpScheduled.delete(scope);
-      void this.pump(workspaceId, scope).catch((error: unknown) =>
-        log.error({ error }, 'Dispatch pump failed'),
-      );
+      void this.pump(workspaceId, scope).catch((error: unknown) => {
+        // A queue that could not be read is read again shortly; nothing it
+        // holds is lost, and it must not wait for the next message to be looked at.
+        log.error({ error }, 'Dispatch pump failed');
+        this.retryPumpLater(workspaceId, scope);
+      });
     });
+  }
+
+  /** Look again at a Workspace's queue after a pause, once, unless a look is already planned. */
+  private retryPumpLater(workspaceId: string, scope: string): void {
+    if (this.stopped || this.timers.has(scope)) return;
+    const timer = setTimeout(() => {
+      this.timers.delete(scope);
+      this.kickFor(workspaceId);
+    }, PUMP_RETRY_MS);
+    timer.unref();
+    this.timers.set(scope, timer);
   }
 
   /** Stop starting work; what is running finishes on its own. */

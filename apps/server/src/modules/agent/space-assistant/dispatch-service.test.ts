@@ -856,6 +856,36 @@ describe('SpaceDispatchService', () => {
     }
   });
 
+  it('reads the queue again after a read that failed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, deps } = setup({ now: () => Date.now() });
+      deps.decide.mockResolvedValue({
+        spaceId: 'space-1',
+        action: 'new_worker',
+        worker: null,
+        title: 'x',
+      });
+      const real = dispatchStore.open;
+      let fails = 1;
+      const spy = vi
+        .spyOn(dispatchStore, 'open')
+        .mockImplementation(async () => {
+          if (fails-- > 0) throw new Error('storage hiccup');
+          return real();
+        });
+      await service.submit(body('r1'));
+      await vi.advanceTimersByTimeAsync(100);
+      expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+      // Storage is back; nobody has asked again, and it goes on.
+      await vi.advanceTimersByTimeAsync(6_000);
+      spy.mockRestore();
+      expect(deps.deliverNewWorker).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('delivers messages for one worker in the order they were sent', async () => {
     const { service, deps, advance } = setup();
     deps.decide.mockResolvedValue({
