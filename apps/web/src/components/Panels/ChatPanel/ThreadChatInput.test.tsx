@@ -309,7 +309,7 @@ describe('ThreadChatInput', () => {
     expect(steer).toHaveBeenCalledWith(session, 'queued-2');
   });
 
-  it('shows a steered message as sending at once and offers no second send or removal', () => {
+  it('shows a steered message as sending at once and has no hover actions, which return once it is queued again', () => {
     const session = {
       threadId: 'thread-test',
       canvasId: 'canvas-test',
@@ -351,14 +351,12 @@ describe('ThreadChatInput', () => {
     );
     expect(container.textContent).toContain('chat.queueSending');
     expect(container.textContent).not.toContain('chat.queuePending');
+    // No hover capsule at all: neither send again nor remove.
     expect(
-      container.querySelector('button[aria-label="chat.steerQueuedLabel"]'),
+      container.querySelector(
+        '[aria-label="chat.steerQueuedLabel"], [aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      ),
     ).toBeNull();
-    expect(
-      container.querySelector<HTMLButtonElement>(
-        '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
-      )?.disabled,
-    ).toBe(true);
     // Not taken after all: an ordinary queued message again.
     act(() =>
       useChatStore
@@ -367,6 +365,11 @@ describe('ThreadChatInput', () => {
     );
     expect(container.textContent).not.toContain('chat.queueSending');
     expect(container.textContent).toContain('chat.queuePending');
+    expect(
+      container.querySelector(
+        '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      ),
+    ).not.toBeNull();
   });
 
   it('updates its thread draft without rerendering its parent', () => {
