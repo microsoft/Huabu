@@ -1,3 +1,6 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
 /* global window, fetch, performance, BroadcastChannel */
 // Inlined into index.html's <head> by `startupPrefetchPlugin` (vite.config.ts).
 // Starts the first reads the app makes, before its script graph is downloaded.
