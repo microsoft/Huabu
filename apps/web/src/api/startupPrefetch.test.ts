@@ -464,8 +464,12 @@ describe('session changes', () => {
     const peer = new BroadcastChannel('huabu.session');
     peer.postMessage('changing');
     peer.close();
-    await vi.waitFor(async () =>
-      expect(await prefetch.takeStartupResponse('/api/workspace')).toBeNull(),
+    // Wait for the announcement without taking anything out of the batch.
+    await vi.waitFor(() =>
+      expect(window.__huabuStartupPrefetch).toBeUndefined(),
     );
+    await expect(
+      prefetch.takeStartupResponse('/api/workspace'),
+    ).resolves.toBeNull();
   });
 });
