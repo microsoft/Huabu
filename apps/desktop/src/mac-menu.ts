@@ -85,6 +85,7 @@ interface MenuLabels {
   import: string;
   settings: string;
   checkForUpdates: string;
+  setupGuide: string;
   userHandbook: string;
   keyboardShortcuts: string;
   troubleshooting: string;
@@ -132,6 +133,7 @@ const DEFAULT_MENU_CONFIG: MenuConfig = {
     import: 'Import',
     settings: 'Settings',
     checkForUpdates: 'Check for Updates',
+    setupGuide: 'Setup Guide',
     userHandbook: 'User Handbook',
     keyboardShortcuts: 'Keyboard Shortcuts',
     troubleshooting: 'Troubleshooting',
@@ -202,6 +204,7 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
       import: pick('import'),
       settings: pick('settings'),
       checkForUpdates: pick('checkForUpdates'),
+      setupGuide: pick('setupGuide'),
       userHandbook: pick('userHandbook'),
       keyboardShortcuts: pick('keyboardShortcuts'),
       troubleshooting: pick('troubleshooting'),
@@ -310,6 +313,10 @@ function buildMacMenu(config: MenuConfig): Menu {
     {
       label: labels.help,
       submenu: [
+        {
+          label: labels.setupGuide,
+          click: () => sendMenuCommand('open-onboarding'),
+        },
         {
           label: labels.userHandbook,
           click: () => sendMenuCommand('open-handbook'),

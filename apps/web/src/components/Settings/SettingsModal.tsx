@@ -114,6 +114,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const namedWorkspaces = useWorkspaceStore(
     (s) => s.capabilities?.namedWorkspaces === true,
   );
+  // Everything but General and the Home folder page is kept in a Workspace,
+  // and the Server answers none of it until one is open.
+  const workspaceReady = useWorkspaceStore((s) => s.isReady);
   const openHomeFolderSettings = useOpenHomeFolderSettings();
   // A desktop Space tab cannot change Workspace; its Home view does.
   const forwardsWorkspaceTab =
@@ -167,6 +170,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!isOpen && activeTab === 'builtIn') setSelectedTab('agentSettings');
   }, [isOpen, activeTab]);
 
+  const needsWorkspace =
+    !workspaceReady && activeTab !== 'general' && activeTab !== 'workspace';
+
   useEffect(() => {
     if (!isOpen || !showsReadiness) return;
     void loadDeploymentReadiness();
@@ -174,12 +180,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // Load each registry only when its owning tab is visible.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !workspaceReady) return;
     if (activeTab === 'agent' || activeTab === 'agentSettings') void acpInit();
     if (activeTab === 'builtIn') {
       void llmInit();
     }
-  }, [isOpen, activeTab, admin, llmInit, acpInit]);
+  }, [isOpen, workspaceReady, activeTab, admin, llmInit, acpInit]);
 
   // Close on Escape.
   useEffect(() => {
@@ -353,19 +359,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-0 pb-4 sm:px-5">
               {showsReadiness && <DeploymentReadinessNotice />}
+              {needsWorkspace && (
+                <p className="text-fg-muted px-0.5 text-[13px]">
+                  {t('settings.needsHomeFolder')}
+                </p>
+              )}
               {activeTab === 'general' && (
                 <SettingSection>
                   <GeneralSettings />
                 </SettingSection>
               )}
-              {activeTab === 'agent' && (
+              {activeTab === 'agent' && !needsWorkspace && (
                 <ExternalAgentsSettings
                   onNavigationChange={handleExternalAgentsNavigationChange}
                 />
               )}
               {activeTab === 'workspace' && <HomeFolderSettings />}
-              {activeTab === 'people' && identity?.owner && <PeopleSettings />}
+              {activeTab === 'people' && identity?.owner && !needsWorkspace && (
+                <PeopleSettings />
+              )}
               {isAgentTab &&
+                !needsWorkspace &&
                 (activeTab === 'builtIn' ? (
                   <LLMSettings />
                 ) : (
@@ -409,7 +423,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingSection>
                   </>
                 ))}
-              {activeTab === 'services' && (
+              {activeTab === 'services' && !needsWorkspace && (
                 <>
                   <p className="text-fg-muted mb-4 px-1 text-xs">
                     {t('settings.servicesDescription')}

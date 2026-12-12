@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   settings: vi.fn(),
   onCommand: vi.fn<(listener: (command: string) => void) => () => void>(),
+  reopenOnboarding: vi.fn(),
+  workspaceReady: true,
 }));
 
 vi.mock('react-i18next', () => ({
@@ -52,11 +54,12 @@ vi.mock('../../store/shortcutsUiStore', () => ({
   useShortcutsUiStore: () => vi.fn(),
 }));
 vi.mock('../../store/workspaceStore', () => ({
-  useWorkspaceStore: (
-    select: (state: {
-      capabilities: { canChangeWorkspace: boolean };
-    }) => unknown,
-  ) => select({ capabilities: { canChangeWorkspace: true } }),
+  useWorkspaceStore: {
+    getState: () => ({ isReady: mocks.workspaceReady }),
+  },
+}));
+vi.mock('../Onboarding/useReopenOnboarding', () => ({
+  useReopenOnboarding: () => mocks.reopenOnboarding,
 }));
 
 (
@@ -96,4 +99,15 @@ it('ignores native mutation/navigation commands while saving, then resumes norma
   expect(mocks.create).toHaveBeenCalledOnce();
   expect(mocks.importCanvas).toHaveBeenCalledOnce();
   expect(mocks.settings).toHaveBeenCalledOnce();
+});
+
+it('opens the setup guide again from Help, but not over the guide itself', () => {
+  const dispatch = mocks.onCommand.mock.calls.at(-1)?.[0];
+  if (!dispatch) throw new Error('Native menu listener was not registered');
+  mocks.workspaceReady = false;
+  dispatch('open-onboarding');
+  expect(mocks.reopenOnboarding).not.toHaveBeenCalled();
+  mocks.workspaceReady = true;
+  dispatch('open-onboarding');
+  expect(mocks.reopenOnboarding).toHaveBeenCalledOnce();
 });

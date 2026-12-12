@@ -780,7 +780,8 @@
     "agentletLoopbackWarning": "This address only works on the Huabu server's device. For another device, use a reachable server address or set up port forwarding.",
     "agentletCommandCopiedGenerated": "Connection information copied. After the server restarts, copy and run a new connection command.",
     "homeFolder": "Home folder",
-    "workspaces": "Workspaces"
+    "workspaces": "Workspaces",
+    "needsHomeFolder": "Choose a Home folder first to use these settings."
   },
   "status": {
     "loading": "Loading",
@@ -941,7 +942,22 @@
     "opening": "Opening…",
     "retry": "Try again",
     "serverPathNote": "This is a path on the server {{host}}",
-    "unavailableTitle": "Could not open the Home folder"
+    "unavailableTitle": "Could not open the Home folder",
+    "steps": "Setup steps",
+    "backToStep": "Back to “{{step}}”",
+    "agentStep": "Agent",
+    "agentTitle": "Connect your Agent",
+    "noAgentFound": "None found yet. Install one, then look again.",
+    "detecting": "Looking for Agents…",
+    "start": "Start using Huabu",
+    "detectAgain": "Look again",
+    "later": "Set up later",
+    "agentReady": "Ready",
+    "agentNotInstalled": "Not installed",
+    "copyInstall": "Copy install command",
+    "connectThisDevice": "Connect this computer in Settings",
+    "reopen": "Setup guide",
+    "addAgent": "Add"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "Delete this Space from Home or its parent Space.",

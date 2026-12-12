@@ -13,6 +13,7 @@ const preferenceKeys = [
   'huabu.notifyTurnDone',
   'huabu.notifyNeedsYou',
   'huabu.showEdgeTags',
+  'huabu.onboarding.v1',
 ];
 
 function isPreferenceKey(key: string): key is DesktopPreferenceKey {
