@@ -65,6 +65,11 @@ export type {
 // ─── Storage ports and composition ─────────────────────────────────────────
 
 export {
+  backfillArtifactImageSizes,
+  isImageArtifactKey,
+  lookupImageSizes,
+} from './backends/blob/artifact-image-sizes.js';
+export {
   activateWorkspace,
   openWorkspace,
   overlappingWorkspaceDirectories,

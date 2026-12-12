@@ -27,12 +27,13 @@ vi.mock('@/components/Milkdown/createMilkdown', () => ({
     root.append(prose);
     return {
       setMarkdown: () => mocks.widths.push(root.style.width),
+      setNoteImageSizes: vi.fn(),
       destroy: mocks.destroy,
     };
   },
 }));
 vi.mock('../stability', () => ({
-  imagesDecoded: () => true,
+  imagesReadyForMeasurement: () => true,
   awaitStableHeight: async ({ sample }: { sample: () => number }) => ({
     height: sample(),
     provisional: false,

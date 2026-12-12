@@ -16,6 +16,7 @@
  * trusting the mechanism.
  */
 
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { canvasRoot } from './layout.js';
@@ -46,6 +47,7 @@ export function createDiskSpaceExtension(
 
   return async function extension(
     namespace: string,
+    existingOnly?: boolean,
   ): Promise<SpaceSubstrate | null> {
     assertValidNamespace(namespace);
     assertActiveWorkspace();
@@ -68,7 +70,11 @@ export function createDiskSpaceExtension(
     // than a path it has to prepare. The window between the check above and
     // an owner's own write stays open — a Space deleted inside it is the same
     // race the per-owner guards had — but nothing widens it.
-    mkdirp(directory);
+    if (existingOnly) {
+      if (!existsSync(directory)) return null;
+    } else {
+      mkdirp(directory);
+    }
     return { kind: 'disk', directory };
   };
 }

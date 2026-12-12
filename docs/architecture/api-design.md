@@ -111,6 +111,10 @@ export async function postEcho(body: EchoBody): Promise<EchoResponse> {
 - **Error message**: take from the first zod issue, fall back to a
   fixed string. Never ship `error.format()` — it leaks zod internals.
 
+## Note image geometry
+
+`GET /api/canvas/:canvasId` and `GET /api/canvas/:canvasId/nodes/:nodeId/content` optionally co-deliver `noteImageSizes` for the Markdown in that response. The shared `noteImageSizesSchema` maps source Space IDs to artifact keys and positive integer display dimensions. Only authorized, referenced keys with known dimensions are included; the field is omitted when none are found. These are transient render hints, not part of the node content wire revision. See [Note image geometry](./note-node.md#2-data-model--persistence).
+
 ## RFS Skill delivery
 
 RFS Agent SSE in `all` mode reuses `AGENT_HOST_SSE_EVENTS.Accepted` and `agentTurnAcceptedSchema` from the existing Agent contract. The event is emitted only from the canonical durable acceptance promise, never from HTTP success or Thread creation; `final` mode retains its existing output. The CLI's acceptance-only option is local transport behavior, not a new HTTP response schema or cancellation operation.

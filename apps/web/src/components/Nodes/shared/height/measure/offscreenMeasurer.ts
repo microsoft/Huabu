@@ -34,8 +34,9 @@ import {
   NOTE_CONTENT_HOST_STYLE,
   readNoteIntrinsicHeight,
 } from '@/components/Nodes/note/noteContentHost';
+import { getNoteImageSizes } from '@/store/noteImageSizesStore';
 
-import { awaitStableHeight, imagesDecoded } from './stability';
+import { awaitStableHeight, imagesReadyForMeasurement } from './stability';
 
 import type { StableHeight } from './stability';
 import type { MilkdownInstance } from '@/components/Milkdown/createMilkdown';
@@ -82,11 +83,15 @@ async function measureNow(
 ): Promise<StableHeight> {
   const host = await ensureHost();
   activeCanvasId = request.canvasId;
+  host.instance.setNoteImageSizes(
+    activeCanvasId,
+    getNoteImageSizes(activeCanvasId),
+  );
   host.content.style.width = `${request.contentWidth}px`;
   host.instance.setMarkdown(request.markdown);
   return awaitStableHeight({
     sample: () => readNoteIntrinsicHeight(host.content),
-    imagesSettled: () => imagesDecoded(host.content),
+    imagesSettled: () => imagesReadyForMeasurement(host.content),
   });
 }
 
@@ -140,6 +145,7 @@ async function buildHost(): Promise<Host> {
     editable: false,
     previewMode: false,
     toolbarMode: 'none',
+    noteImages: {},
     resolveImageSrc: (src) =>
       activeCanvasId ? resolveArtifactUrl(src, activeCanvasId) : src,
   });

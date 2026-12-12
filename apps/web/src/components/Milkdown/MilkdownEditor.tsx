@@ -49,6 +49,7 @@ import type {
   MilkdownDecorationSpec,
   MilkdownLinkActivation,
 } from './types';
+import type { NoteImageSizes } from '@huabu/shared';
 
 export interface MilkdownEditorProps {
   /** Source of truth. Controlled. */
@@ -68,6 +69,8 @@ export interface MilkdownEditorProps {
    * `src` and paste / drop upload is disabled.
    */
   canvasId?: string;
+  /** Opt into Note image geometry; null when dimensions are unavailable. */
+  noteImageSizes?: NoteImageSizes | null;
   /**
    * Phase 4 provenance. The editor only renders the `blocks` half
    * (block-level highlights via `Decoration.node`); `tombstones` is
@@ -119,6 +122,7 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
     placeholder,
     className,
     canvasId,
+    noteImageSizes,
     decorations,
     onExternalUpdate,
     onReady,
@@ -154,6 +158,15 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
   /** Track latest canvasId so the mount-only editor reads a fresh value. */
   const canvasIdRef = useRef(canvasId);
   canvasIdRef.current = canvasId;
+  const imageSizesRef = useRef(noteImageSizes);
+  imageSizesRef.current = noteImageSizes;
+  useEffect(() => {
+    if (noteImageSizes !== undefined)
+      instanceRef.current?.setNoteImageSizes(
+        canvasId,
+        noteImageSizes ?? undefined,
+      );
+  }, [canvasId, noteImageSizes]);
   const editableRef = useRef(editable);
   editableRef.current = editable;
 
@@ -190,6 +203,13 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
           const id = canvasIdRef.current;
           return id ? resolveArtifactUrl(src, id) : src;
         },
+        noteImages:
+          imageSizesRef.current !== undefined
+            ? {
+                canvasId: canvasIdRef.current,
+                sizes: imageSizesRef.current ?? undefined,
+              }
+            : undefined,
         uploadImage: async (file) => {
           const id = canvasIdRef.current;
           if (!id) throw new Error('No Space bound for image upload');
@@ -218,6 +238,11 @@ export function MilkdownEditor(props: MilkdownEditorProps): React.JSX.Element {
       });
 
       instanceRef.current = instance;
+      if (imageSizesRef.current !== undefined)
+        instance.setNoteImageSizes(
+          canvasIdRef.current,
+          imageSizesRef.current ?? undefined,
+        );
       instance.setReadonly(!editableRef.current);
       root.setAttribute('data-search-source-ready', '');
       setPopoverInstance(instance);

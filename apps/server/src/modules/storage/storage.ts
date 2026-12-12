@@ -39,6 +39,7 @@ import {
   getWorkspaceKey,
 } from '../workspace.js';
 import { AzureBlobStore } from './backends/azure/blob-store.js';
+import { publishImageArtifact } from './backends/blob/artifact-image-sizes.js';
 import { DiskBlobStore } from './backends/disk/blob-store.js';
 import { resolveCanvasDeletionTarget } from './backends/disk/canvas-dirs.js';
 import {
@@ -265,8 +266,9 @@ function composeSpace(storage: Storage, canvasId: string): Space {
     changes: handle.changes,
     tasks: handle.tasks,
     events: handle.events,
-    extension: (namespace) => handle.extension(namespace),
-    artifacts: guarded(blobs.artifacts),
+    extension: (namespace, existingOnly) =>
+      handle.extension(namespace, existingOnly),
+    artifacts: guardedBlobScope(storage, canvasId, blobs.artifacts, handle),
     guide: guarded(blobs.guide),
     memory: guarded(blobs.memory),
     uploads: guarded(blobs.uploads),
@@ -901,6 +903,7 @@ function guardedBlobScope(
   storage: Storage,
   canvasId: string,
   delegate: BlobScope,
+  artifactOwner?: SpaceHandle,
 ): BlobScope {
   const workspaceKey = activeWorkspaceKey();
 
@@ -918,7 +921,15 @@ function guardedBlobScope(
           assertActiveWorkspace(workspaceKey, canvasId);
           await requireSpace();
           assertActiveWorkspace(workspaceKey, canvasId);
-          return delegate.put(name, body);
+          return artifactOwner
+            ? publishImageArtifact(
+                artifactOwner,
+                delegate,
+                name,
+                body,
+                workspaceKey,
+              )
+            : delegate.put(name, body);
         });
       } catch (error) {
         drainRejectedBody(body);

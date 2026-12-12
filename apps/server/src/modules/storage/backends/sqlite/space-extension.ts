@@ -35,14 +35,27 @@ export function resolveSqliteSpaceExtension(
   boundWorkspaceId: string,
   canvasId: string,
   namespaceInput: string,
+  existingOnly?: boolean,
 ): SqliteSpaceSubstrate | null {
   const namespace = assertValidNamespace(namespaceInput);
   const workspaceId = context.assertBoundWorkspace(
     boundWorkspaceId,
     `SQLite Space extension(${canvasId})`,
   );
-  context.assertMutationAllowed(canvasId);
   const database = context.database();
+  if (existingOnly) {
+    const extensionId = database
+      .prepare(
+        `SELECT e.extension_id FROM space_extensions e
+       JOIN spaces s ON s.canvas_id = e.canvas_id
+       WHERE s.workspace_id = ? AND e.canvas_id = ? AND e.namespace = ?`,
+      )
+      .get(workspaceId, canvasId, namespace)?.['extension_id'];
+    return typeof extensionId === 'number'
+      ? { kind: 'sqlite', database, extensionId }
+      : null;
+  }
+  context.assertMutationAllowed(canvasId);
 
   return withImmediateTransaction(database, () => {
     if (!spaceRowExists(database, workspaceId, canvasId)) return null;
@@ -83,12 +96,16 @@ export function createSqliteSpaceExtension(
   boundWorkspaceId: string,
   canvasId: string,
 ): SpaceHandle['extension'] {
-  return async function extension(namespaceInput: string) {
+  return async function extension(
+    namespaceInput: string,
+    existingOnly?: boolean,
+  ) {
     return resolveSqliteSpaceExtension(
       context,
       boundWorkspaceId,
       canvasId,
       namespaceInput,
+      existingOnly,
     );
   };
 }

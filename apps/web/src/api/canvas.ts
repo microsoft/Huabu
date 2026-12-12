@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { receiveNoteImageSizes } from '@/store/noteImageSizesStore';
+
 import { ApiError, apiFetch, apiUrl } from './_client';
 import { routes } from './_routes';
 
@@ -193,9 +195,14 @@ export async function getCanvas(
   canvasId: string,
 ): Promise<GetCanvasResponse | null> {
   try {
-    return await apiFetch<GetCanvasResponse>(routes.canvas(canvasId), {
-      fallbackMessage: 'Failed to get Space',
-    });
+    const response = await apiFetch<GetCanvasResponse>(
+      routes.canvas(canvasId),
+      {
+        fallbackMessage: 'Failed to get Space',
+      },
+    );
+    receiveNoteImageSizes(canvasId, response.noteImageSizes, true);
+    return response;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
@@ -294,10 +301,14 @@ export async function getNodeContent(
   nodeId: string,
 ): Promise<GetNodeContentResponse | null> {
   try {
-    return await apiFetch<GetNodeContentResponse>(
+    const response = await apiFetch<GetNodeContentResponse>(
       routes.canvasNodeContent(canvasId, nodeId),
       { fallbackMessage: 'Failed to get node content' },
     );
+    if (response.type === 'note') {
+      receiveNoteImageSizes(canvasId, response.noteImageSizes, false);
+    }
+    return response;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     console.error('Failed to get node content:', error);

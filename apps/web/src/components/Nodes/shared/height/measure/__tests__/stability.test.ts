@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { awaitStableHeight, imagesDecoded } from '../stability';
+import { awaitStableHeight, imagesReadyForMeasurement } from '../stability';
 
 describe('awaitStableHeight', () => {
   it('accepts a value only after two consecutive samples agree', async () => {
@@ -39,16 +39,20 @@ describe('awaitStableHeight', () => {
   });
 });
 
-describe('imagesDecoded', () => {
+describe('imagesReadyForMeasurement', () => {
   it('is true for a subtree with no images', () => {
-    expect(imagesDecoded(document.createElement('div'))).toBe(true);
+    expect(imagesReadyForMeasurement(document.createElement('div'))).toBe(true);
   });
 
-  it('is false while an image is still loading', () => {
+  it('waits for loading images unless both dimensions are reserved', () => {
     const root = document.createElement('div');
     const image = document.createElement('img');
     Object.defineProperty(image, 'complete', { value: false });
     root.appendChild(image);
-    expect(imagesDecoded(root)).toBe(false);
+    expect(imagesReadyForMeasurement(root)).toBe(false);
+    image.width = 120;
+    expect(imagesReadyForMeasurement(root)).toBe(false);
+    image.height = 60;
+    expect(imagesReadyForMeasurement(root)).toBe(true);
   });
 });

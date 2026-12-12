@@ -32,6 +32,27 @@ export function artifactApiPath(canvasId: string, filename: string): string {
   return `/api/canvas/${canvasId}/artifact/${filename}`;
 }
 
+/** Match only sources the Note renderer resolves through Huabu's artifact API. */
+export function resolveNoteImageArtifact(
+  src: string,
+  owningSpace: string,
+): { canvasId: string; key: string } | null {
+  const qualified =
+    /^(?:https?:\/\/[^/?#]+)?\/api\/canvas\/([a-zA-Z0-9_-]+)\/artifact\/([^/?#]+)(?:[?#].*)?$/.exec(
+      src,
+    );
+  const canvasId = qualified?.[1] ?? owningSpace;
+  const encoded = qualified?.[2] ?? src;
+  if (!encoded || /[/\\:?#]/.test(encoded)) return null;
+  try {
+    const key = decodeURIComponent(encoded);
+    if (!key || key === '.' || key === '..' || /[/\\\0]/.test(key)) return null;
+    return { canvasId, key };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Parse a canvas-scoped artifact URL into its `(canvasId, key)` parts.
  * Returns `null` for unrelated URLs (data:, https://external, plain
@@ -242,6 +263,48 @@ export function collectMarkdownArtifactRefs(markdown: string): string[] {
     if (parseArtifactRef(destination)) refs.add(destination);
   }
   return [...refs];
+}
+
+/** Image destinations as rendered by CommonMark/GFM, including references. */
+export function collectMarkdownImageSources(markdown: string): string[] {
+  if (!markdown.includes('![')) return [];
+  type Node = {
+    type: string;
+    children?: Node[];
+    url?: string;
+    identifier?: string;
+  };
+  const tree = fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+  const definitions = new Map<string, string>();
+  const images: Node[] = [];
+  const stack: Node[] = [tree];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node) break;
+    if (
+      node.type === 'definition' &&
+      node.identifier &&
+      node.url !== undefined
+    ) {
+      if (!definitions.has(node.identifier))
+        definitions.set(node.identifier, node.url);
+    } else if (node.type === 'image' || node.type === 'imageReference') {
+      images.push(node);
+    }
+    if (node.children) {
+      for (let i = node.children.length - 1; i >= 0; i--)
+        stack.push(node.children[i]);
+    }
+  }
+  const sources = new Set<string>();
+  for (const image of images) {
+    const src = image.url ?? definitions.get(image.identifier ?? '');
+    if (src) sources.add(src);
+  }
+  return [...sources];
 }
 
 /**
