@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { createId } from '@huabu/shared';
 import {
   getSelectionBounds,
   inkSigilLayout,
@@ -71,9 +72,11 @@ import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { useInkSigilStore } from '@/store/inkSigilStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
 
 import './NodeToolbar.css';
 
+import { sendToSpaceAssistant } from '../spaceAssistantDispatch';
 import {
   InkAgentDestinationPicker,
   type InkAgentConversationOption,
@@ -109,10 +112,9 @@ import type {
   InkResourceReference,
 } from '@huabu/shared';
 
-interface InkSubmissionAttempt {
+interface InkSubmissionBase {
   identity: string;
   inputKind: AgentInputKind;
-  session: ChatSession;
   mode: AgentMode;
   sources: CapturedAgentTurnSources;
   groundingVisual?: VisibleCanvasGrounding;
@@ -125,6 +127,24 @@ interface InkSubmissionAttempt {
   };
 }
 
+/**
+ * One submission: into a conversation (`session`), or to the Space Assistant
+ * (`space`), which has no conversation until the Server picks or starts one.
+ */
+type InkSubmissionAttempt = InkSubmissionBase &
+  (
+    | { session: ChatSession; space?: undefined }
+    | {
+        session?: undefined;
+        space: {
+          source: { x: number; y: number; width: number; height: number };
+          nodeIds: string[];
+          /** The same for every try of this submission, so a lost answer does not make a second dispatch. */
+          requestId: string;
+        };
+      }
+  );
+
 function disposePendingGrounding(attempt: InkSubmissionAttempt): void {
   attempt.pendingGrounding?.snapshot.dispose();
   delete attempt.pendingGrounding;
@@ -135,6 +155,7 @@ function inkDestinationIdentity(
   defaultProfileId: string | null,
 ): string {
   if (destination.kind === 'unresolved') return 'unresolved';
+  if (destination.kind === 'space') return 'space';
   if (destination.kind === 'continue')
     return JSON.stringify([
       'continue',
@@ -276,6 +297,12 @@ export const StrokeSelectionToolbar = () => {
       return values;
     }),
   );
+  const spaceAssistantEnabled = useSpaceAssistantStore(
+    (state) => state.enabled,
+  );
+  useEffect(() => {
+    if (hasSelection) void useSpaceAssistantStore.getState().load();
+  }, [hasSelection]);
   const agentProfiles = useAcpProfilesStore((state) => state.profiles);
   const selectableProfileIds = useAcpProfilesStore(
     (state) => state.selectableProfileIds,
@@ -343,6 +370,7 @@ export const StrokeSelectionToolbar = () => {
     hasSelection,
     selecting,
     selectionSession,
+    spaceAssistant: spaceAssistantEnabled,
     conversations: conversations.map((conversation) => ({
       nodeId: conversation.nodeId,
       threadId: conversation.threadId,
@@ -386,23 +414,27 @@ export const StrokeSelectionToolbar = () => {
                 })
               : t('toolbar.inkAgentPicker.chooseConversation'),
         }
-      : destination.kind === 'continue'
-        ? !selectedConversation ||
-          resolveInkQuestionTarget(
-            nodes.find((node) => node.id === selectedTargetId),
-          )?.threadId !== destination.threadId
-          ? {
-              kind: 'unavailable',
-              message: t('toolbar.inkAgentPicker.unavailable'),
-            }
-          : selectedConversation.disabledReason
-        : destination.choice?.binding.kind === 'external' &&
-            !selectableProfileIds.includes(destination.choice.binding.profileId)
-          ? {
-              kind: 'unavailable',
-              message: t('toolbar.inkAgentPicker.unavailable'),
-            }
-          : undefined;
+      : destination.kind === 'space'
+        ? undefined
+        : destination.kind === 'continue'
+          ? !selectedConversation ||
+            resolveInkQuestionTarget(
+              nodes.find((node) => node.id === selectedTargetId),
+            )?.threadId !== destination.threadId
+            ? {
+                kind: 'unavailable',
+                message: t('toolbar.inkAgentPicker.unavailable'),
+              }
+            : selectedConversation.disabledReason
+          : destination.choice?.binding.kind === 'external' &&
+              !selectableProfileIds.includes(
+                destination.choice.binding.profileId,
+              )
+            ? {
+                kind: 'unavailable',
+                message: t('toolbar.inkAgentPicker.unavailable'),
+              }
+            : undefined;
   const isOwnSubmission =
     isPreparing &&
     destination.kind === 'continue' &&
@@ -678,6 +710,25 @@ export const StrokeSelectionToolbar = () => {
                 },
               },
             };
+          } else if (destination.kind === 'space') {
+            attempt = {
+              identity,
+              inputKind: freshCandidate.inputKind,
+              mode: 'ask',
+              pendingGrounding,
+              sources: capturedSources,
+              inkResources: selectedSigils.references,
+              space: {
+                requestId: createId('request'),
+                source: sourceBounds,
+                nodeIds: [
+                  ...new Set([
+                    ...groundingNodeIds,
+                    ...groundingOperands.strokeSubsets.map((s) => s.nodeId),
+                  ]),
+                ],
+              },
+            };
           } else {
             const binding =
               destination.kind === 'new' && destination.choice
@@ -770,6 +821,45 @@ export const StrokeSelectionToolbar = () => {
           strokeSubsets: pendingGrounding.strokeSubsets,
         };
         disposePendingGrounding(attempt);
+      }
+
+      if (attempt.space) {
+        const accepted = await sendToSpaceAssistant({
+          canvasId: canvas.canvasId,
+          turn: {
+            inputKind: attempt.inputKind,
+            content: '',
+            canvasContext: attempt.sources.canvasContext,
+            ...(attempt.groundingVisual
+              ? { groundingVisual: attempt.groundingVisual }
+              : {}),
+            ...(attempt.inkResources?.length
+              ? { inkResources: attempt.inkResources }
+              : {}),
+          },
+          source: attempt.space.source,
+          sourceNodeIds: attempt.space.nodeIds,
+          agentBinding: getDefaultAgentBinding(),
+          requestId: attempt.space.requestId,
+        });
+        // The person may have made another selection while this went out:
+        // only the one that was sent is cleared.
+        const stillCapturedSelection =
+          currentLassoIdentity() === lassoIdentity &&
+          inkSelectionIdentity(
+            useCanvasStore.getState().canvasId,
+            useCanvasStore.getState().nodes,
+            useGesturePreviewStore.getState().sketchStrokeSelection,
+          ) === sourceIdentity;
+        if (accepted && isCurrentAttempt() && stillCapturedSelection) {
+          for (const pendingAttempt of attemptsRef.current.values()) {
+            disposePendingGrounding(pendingAttempt);
+          }
+          attemptsRef.current.clear();
+          clearSelection();
+          useCanvasStore.getState().selectNodes([]);
+        }
+        return;
       }
 
       const prepared = prepareAgentTurn({
@@ -1088,6 +1178,14 @@ export const StrokeSelectionToolbar = () => {
             profiles={selectableProfiles}
             conversations={pickerConversations}
             selectedNodeId={selectedTargetId}
+            spaceAssistant={
+              spaceAssistantEnabled
+                ? {
+                    selected: destination.kind === 'space',
+                    onSelect: () => changeDestination({ kind: 'space' }),
+                  }
+                : undefined
+            }
             disabled={isPreparing}
             unavailableReason={
               destination.kind === 'unresolved' && !destinationError

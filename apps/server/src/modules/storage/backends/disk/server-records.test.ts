@@ -66,6 +66,8 @@ describe('Disk server records', () => {
       'agent-profiles': join('agent-profiles', 'registry.json'),
       'user-agent-profiles': join('user-agent-profiles', 'registry.json'),
       admission: 'people-admission.json',
+      'space-assistant': 'space-assistant.json',
+      'space-dispatches': 'space-dispatches.json',
     };
     expect(Object.keys(files).sort()).toEqual([...SERVER_RECORD_NAMES].sort());
     for (const [name, file] of Object.entries(files)) {

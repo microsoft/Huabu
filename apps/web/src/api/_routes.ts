@@ -22,6 +22,11 @@ export const routes = {
   canaryRedeployCheck: '/deployment/canary/check',
   canaryRedeploy: '/deployment/canary/redeploy',
   agentDefaults: '/agent/defaults',
+  spaceAssistantSettings: '/space-assistant/settings',
+  spaceAssistantDispatches: '/space-assistant/dispatches',
+  spaceAssistantDispatchEvents: (requestId: string, canvasId: string) =>
+    `/space-assistant/dispatches/${enc(requestId)}/events?canvasId=${enc(canvasId)}`,
+  spaceAssistantPreheat: '/space-assistant/preheat',
   agentConversationOwner: (canvasId: string, threadId: string) =>
     `/agent/owner/${enc(threadId)}?canvasId=${enc(canvasId)}`,
   agentConversationOwnerStream: (canvasId: string, threadId: string) =>

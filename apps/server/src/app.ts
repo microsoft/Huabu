@@ -39,6 +39,9 @@ import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
+import { spaceDispatchService } from './modules/agent/space-assistant/dispatch-service.js';
+import { routerPool } from './modules/agent/space-assistant/router-pool.js';
+import spaceAssistantRoutes from './modules/agent/space-assistant/space-assistant.route.js';
 import artifactRoute from './modules/artifact/artifact.route.js';
 import canvasRoutes from './modules/canvas/canvas.route.js';
 import { setCommitReactions } from './modules/canvas/commit-follow-up.js';
@@ -305,6 +308,8 @@ const agentletGateway = mountAgenetes(app, {
 });
 let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
+  // Dispatches a restart left open resume here (local mode) or when their Workspace next calls in.
+  spaceDispatchService.kick();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
@@ -315,6 +320,10 @@ app.addHook('onReady', async () => {
   });
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
+app.addHook('onClose', async () => {
+  spaceDispatchService.stop();
+  await routerPool.stopAll();
+});
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a
 // force-terminated process leaves them open — and on virtual/network
@@ -347,6 +356,7 @@ installAcpProfileCachePort();
 app.register(acpProfilesRoutes, { prefix: '/api/acp' });
 app.register(deviceFilesRoutes, { prefix: '/api/acp' });
 app.register(agentDefaultsRoutes, { prefix: '/api/agent/defaults' });
+app.register(spaceAssistantRoutes, { prefix: '/api/space-assistant' });
 app.register(acpAgentletRoutes, { prefix: '/api/acp' });
 app.register(acpAgentCliRoutes, { prefix: '/api/acp' });
 app.register(acpThreadsRoutes, { prefix: '/api/acp' });

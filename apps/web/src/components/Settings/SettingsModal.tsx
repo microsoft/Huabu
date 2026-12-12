@@ -29,6 +29,7 @@ import { GeneralSettings } from './sections/GeneralSettings';
 import { LLMSettings } from './sections/LLMSettings';
 import { PeopleSettings } from './sections/PeopleSettings';
 import { ServicesSettings } from './sections/ServicesSettings';
+import { SpaceAssistantSettings } from './sections/SpaceAssistantSettings';
 import {
   useIdentityStore,
   useManagesDeployment,
@@ -337,6 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       keepMounted
                     >
                       <AgentBehaviorSettings />
+                      <SpaceAssistantSettings />
                     </SettingSection>
                     <SettingSection
                       title={t('settings.externalAgentRuntime')}

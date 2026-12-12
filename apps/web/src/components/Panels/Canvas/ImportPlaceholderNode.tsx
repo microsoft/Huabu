@@ -73,7 +73,7 @@ export const ImportPlaceholderNode = memo(function ImportPlaceholderNode({
       ) : (
         <NodeNotice
           name={item.name}
-          status={t('node.uploading')}
+          status={item.status ?? t('node.uploading')}
           busyIcon={getNodeIcon(item.nodeType)}
         />
       )}

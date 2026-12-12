@@ -647,4 +647,50 @@ describe('InkAgentDestinationPicker', () => {
     expect(menu()?.textContent).toContain('继续');
     expect(menu()?.textContent).not.toContain('当前画布');
   });
+
+  describe('Space Assistant', () => {
+    it('offers no Space Assistant unless it is on', async () => {
+      await render();
+      await openMenu();
+      expect(menu()?.textContent).not.toContain(en.spaceAssistant.name);
+    });
+
+    it('lists it first, and chooses it', async () => {
+      const onSelect = vi.fn();
+      await render({ spaceAssistant: { selected: false, onSelect } });
+      await openMenu();
+      const items = [
+        ...required(menu()).querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]',
+        ),
+      ];
+      expect(items[0]?.textContent).toContain(en.spaceAssistant.name);
+      await act(async () => items[0]?.click());
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(menu()).toBeNull();
+    });
+
+    it('names it on the trigger when chosen, and marks it in the menu', async () => {
+      await render({
+        binding: null,
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+        conversations: [],
+      });
+      expect(trigger().textContent).toContain(en.spaceAssistant.name);
+      await openMenu();
+      expect(row(en.spaceAssistant.name).getAttribute('aria-current')).toBe(
+        'true',
+      );
+    });
+
+    it('is written in Chinese too', async () => {
+      await i18n.changeLanguage('zh-CN');
+      await render({
+        binding: null,
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+        conversations: [],
+      });
+      expect(trigger().textContent).toContain(zh.spaceAssistant.name);
+    });
+  });
 });

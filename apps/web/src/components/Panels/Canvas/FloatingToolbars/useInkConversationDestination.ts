@@ -11,6 +11,8 @@ import type { RecentCanvasConversationResponse } from '@huabu/shared';
 export type InkDestination =
   | { kind: 'unresolved' }
   | { kind: 'new'; choice?: AgentChoice }
+  /** The Space Assistant: the Server picks or starts the worker. */
+  | { kind: 'space' }
   | { kind: 'continue'; nodeId: string; threadId: string };
 
 interface ConversationCandidate {
@@ -24,6 +26,8 @@ interface DestinationDraft {
   canvasId: string;
   selectionSession: object | null;
   retry: number;
+  /** Whether the Space Assistant was on when the destination was chosen. */
+  spaceAssistant: boolean;
   destination: InkDestination;
   loading: boolean;
   refreshing: boolean;
@@ -35,7 +39,9 @@ const UNRESOLVED: InkDestination = { kind: 'unresolved' };
 function resolveDefaultDestination(
   conversation: RecentCanvasConversationResponse['conversation'],
   candidates: readonly ConversationCandidate[],
+  spaceAssistant: boolean,
 ): InkDestination {
+  if (spaceAssistant) return { kind: 'space' };
   const compatible = candidates.filter((candidate) => candidate.inkCompatible);
   const available = compatible.filter(
     (candidate) => candidate.available && candidate.threadId,
@@ -66,12 +72,15 @@ export function useInkConversationDestination({
   selecting,
   selectionSession,
   conversations,
+  spaceAssistant,
 }: {
   canvasId: string;
   hasSelection: boolean;
   selecting: boolean;
   selectionSession: object | null;
   conversations: readonly ConversationCandidate[];
+  /** The Space Assistant is on, so it is the default destination. */
+  spaceAssistant: boolean;
 }) {
   const [draft, setDraft] = useState<DestinationDraft | null>(null);
   const draftRef = useRef<DestinationDraft | null>(null);
@@ -121,11 +130,12 @@ export function useInkConversationDestination({
       previous?.canvasId === canvasId &&
       previous.selectionSession === selectionSession &&
       previous.retry === retry &&
+      previous.spaceAssistant === spaceAssistant &&
       !previous.refreshing
     )
       return;
     const controller = new AbortController();
-    const scope = { canvasId, selectionSession, retry };
+    const scope = { canvasId, selectionSession, retry, spaceAssistant };
     const prefetched =
       prefetchedRecentRef.current?.canvasId === canvasId
         ? prefetchedRecentRef.current
@@ -133,11 +143,13 @@ export function useInkConversationDestination({
     const localDestination = resolveDefaultDestination(
       null,
       candidatesRef.current,
+      spaceAssistant,
     );
     const destination = prefetched
       ? resolveDefaultDestination(
           prefetched.conversation,
           candidatesRef.current,
+          spaceAssistant,
         )
       : localDestination;
     updateDraft({
@@ -152,7 +164,11 @@ export function useInkConversationDestination({
         if (request !== generation.current || controller.signal.aborted) return;
         const candidates = candidatesRef.current;
         prefetchedRecentRef.current = { canvasId, conversation };
-        const destination = resolveDefaultDestination(conversation, candidates);
+        const destination = resolveDefaultDestination(
+          conversation,
+          candidates,
+          spaceAssistant,
+        );
         updateDraft({
           ...scope,
           destination,
@@ -175,7 +191,15 @@ export function useInkConversationDestination({
     return () => {
       controller.abort();
     };
-  }, [hasSelection, selecting, selectionSession, canvasId, retry, updateDraft]);
+  }, [
+    hasSelection,
+    selecting,
+    selectionSession,
+    canvasId,
+    retry,
+    spaceAssistant,
+    updateDraft,
+  ]);
 
   const choose = useCallback(
     (destination: InkDestination) => {
@@ -185,13 +209,14 @@ export function useInkConversationDestination({
         canvasId,
         selectionSession,
         retry,
+        spaceAssistant,
         destination,
         loading: false,
         refreshing: false,
         error: null,
       });
     },
-    [canvasId, selectionSession, retry, updateDraft],
+    [canvasId, selectionSession, retry, spaceAssistant, updateDraft],
   );
   const retryDefault = useCallback(() => setRetry((value) => value + 1), []);
   const active = hasSelection && !selecting;

@@ -1,0 +1,390 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  submit: vi.fn(),
+  watch: vi.fn(),
+  toast: vi.fn(),
+  canvas: { canvasId: 'space-1', nodes: [] as Array<{ id: string }> },
+  listeners: new Set<() => void>(),
+}));
+
+vi.mock('@/api/spaceAssistant', () => ({
+  submitSpaceDispatch: mocks.submit,
+  watchSpaceDispatch: mocks.watch,
+}));
+vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));
+vi.mock('@/i18n', () => ({
+  i18n: {
+    t: (key: string, values?: Record<string, string>) =>
+      values ? `${key} ${JSON.stringify(values)}` : key,
+  },
+}));
+vi.mock('@/store/canvasStore', () => ({
+  default: {
+    getState: () => mocks.canvas,
+    subscribe: (listener: () => void) => {
+      mocks.listeners.add(listener);
+      return () => mocks.listeners.delete(listener);
+    },
+  },
+}));
+
+import { useImportPlaceholderStore } from '@/store/importPlaceholderStore';
+
+import { sendToSpaceAssistant } from './spaceAssistantDispatch';
+
+import type { SpaceDispatchView } from '@huabu/shared';
+
+const view = (
+  phase: SpaceDispatchView['phase'],
+  extra: Partial<SpaceDispatchView> = {},
+): SpaceDispatchView => ({
+  requestId: 'r',
+  canvasId: 'space-1',
+  phase,
+  ...extra,
+});
+
+const send = () =>
+  sendToSpaceAssistant({
+    canvasId: 'space-1',
+    turn: { content: 'make a chart' },
+    source: { x: 0, y: 0, width: 100, height: 100 },
+    sourceNodeIds: ['n1'],
+    agentBinding: { kind: 'external', profileId: 'claude', alias: 'Claude' },
+  });
+
+const cards = () => useImportPlaceholderStore.getState().placeholders;
+
+/** Let the follow-up work that is not awaited by `send` run. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mocks.canvas = { canvasId: 'space-1', nodes: [] };
+  mocks.listeners.clear();
+  useImportPlaceholderStore.setState({ placeholders: [] });
+  mocks.submit.mockResolvedValue(view('queued'));
+  mocks.watch.mockImplementation(
+    async (
+      _id: string,
+      _canvas: string,
+      on: (v: SpaceDispatchView) => void,
+    ) => {
+      on(view('thinking'));
+    },
+  );
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.clearAllMocks();
+});
+
+describe('sendToSpaceAssistant', () => {
+  it('shows the card before the server has answered, below the source', async () => {
+    let accept: (v: SpaceDispatchView) => void = () => undefined;
+    mocks.submit.mockReturnValue(new Promise((resolve) => (accept = resolve)));
+    const sending = send();
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0]).toMatchObject({
+      canvasId: 'space-1',
+      nodeType: 'question',
+      status: 'spaceAssistant.arranging',
+    });
+    expect(cards()[0]?.y).toBeGreaterThan(100);
+    accept(view('queued'));
+    expect(await sending).toBe(true);
+  });
+
+  it('sends one request that carries the placement, sources and Agent', async () => {
+    await send();
+    const body = mocks.submit.mock.calls[0]?.[0];
+    expect(body).toMatchObject({
+      canvasId: 'space-1',
+      turn: { content: 'make a chart' },
+      sourceNodeIds: ['n1'],
+      agentBinding: { kind: 'external', profileId: 'claude' },
+      placement: { x: expect.any(Number), y: expect.any(Number) },
+    });
+    expect(body.requestId).toMatch(/^request-/);
+    expect(body.placement).toEqual({ x: cards()[0]?.x, y: cards()[0]?.y });
+  });
+
+  it('removes the card and says why when the server refuses', async () => {
+    mocks.submit.mockRejectedValue(new Error('offline'));
+    expect(await send()).toBe(false);
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('offline'),
+      { tone: 'danger' },
+    );
+    expect(mocks.watch).not.toHaveBeenCalled();
+  });
+
+  it('says when a router is starting or tidying up', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(view('starting'));
+        expect(cards()[0]?.status).toBe('spaceAssistant.starting');
+        on(view('compacting'));
+        expect(cards()[0]?.status).toBe('spaceAssistant.compacting');
+        on(view('thinking'));
+        expect(cards()[0]?.status).toBe('spaceAssistant.arranging');
+        on(view('failed', { error: 'x' }));
+      },
+    );
+    await send();
+    await settle();
+  });
+
+  it('says it is slow after a while, and keeps saying so', async () => {
+    let finish: () => void = () => undefined;
+    let report: (v: SpaceDispatchView) => void = () => undefined;
+    mocks.watch.mockImplementation(
+      (_i: string, _c: string, on: (v: SpaceDispatchView) => void) =>
+        new Promise<void>((resolve) => {
+          report = on;
+          finish = resolve;
+        }),
+    );
+    await send();
+    await vi.advanceTimersByTimeAsync(4_100);
+    expect(cards()[0]?.status).toBe('spaceAssistant.slow');
+    report(view('thinking'));
+    expect(cards()[0]?.status).toBe('spaceAssistant.slow');
+    report(view('compacting'));
+    expect(cards()[0]?.status).toBe('spaceAssistant.compacting');
+    finish();
+  });
+
+  it('keeps the card until the new node arrives, then swaps them in one step', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'node-new',
+              threadId: 't',
+              title: 'Chart',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    await settle();
+    expect(cards()).toHaveLength(1);
+    mocks.canvas.nodes = [{ id: 'node-new' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  it('gives up waiting for a node that never arrives', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: '',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    await vi.advanceTimersByTimeAsync(10_100);
+    expect(cards()).toHaveLength(0);
+  });
+
+  it('tells which worker took the message', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            outcome: {
+              kind: 'to_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: 'Chart',
+              delivery: 'steered',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    await settle();
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Chart'), {
+      tone: 'info',
+    });
+  });
+
+  it('says in one line that the default Agent took over', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            degraded: 'timeout',
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: '',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    mocks.canvas.nodes = [{ id: 'n' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('Claude'),
+      { tone: 'info' },
+    );
+    expect(cards()).toHaveLength(0);
+  });
+
+  it('reports a failed dispatch and clears the card', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(view('failed', { error: 'disk full' }));
+      },
+    );
+    await send();
+    await settle();
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('disk full'),
+      { tone: 'danger' },
+    );
+  });
+
+  it('looks again when the stream drops, and does not lose the outcome', async () => {
+    mocks.watch
+      .mockRejectedValueOnce(new Error('network'))
+      .mockImplementationOnce(
+        async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+          on(
+            view('done', {
+              outcome: {
+                kind: 'to_worker',
+                nodeId: 'n',
+                threadId: 't',
+                title: 'Chart',
+              },
+            }),
+          );
+        },
+      );
+    await send();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.watch).toHaveBeenCalledTimes(2);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Chart'), {
+      tone: 'info',
+    });
+  });
+
+  it('lets the card go when the message is queued behind a running step', async () => {
+    let report: (v: SpaceDispatchView) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    mocks.watch.mockImplementation(
+      (_i: string, _c: string, on: (v: SpaceDispatchView) => void) =>
+        new Promise<void>((resolve) => {
+          report = on;
+          finish = resolve;
+        }),
+    );
+    await send();
+    report(view('waiting'));
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith('spaceAssistant.queued', {
+      tone: 'info',
+    });
+    report(view('waiting'));
+    expect(mocks.toast).toHaveBeenCalledTimes(1);
+    finish();
+  });
+
+  it('swaps the card in the step the node arrives, before the dispatch settles', async () => {
+    let report: (v: SpaceDispatchView) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    mocks.watch.mockImplementation(
+      (_i: string, _c: string, on: (v: SpaceDispatchView) => void) =>
+        new Promise<void>((resolve) => {
+          report = on;
+          finish = resolve;
+        }),
+    );
+    await send();
+    report(
+      view('delivering', {
+        outcome: {
+          kind: 'new_worker',
+          nodeId: 'node-new',
+          threadId: 't',
+          title: '',
+        },
+      }),
+    );
+    await settle();
+    expect(cards()).toHaveLength(1);
+    mocks.canvas.nodes = [{ id: 'node-new' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(cards()).toHaveLength(0);
+    finish();
+  });
+
+  it('keeps the request id the caller gave, so a retry is the same dispatch', async () => {
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'x' },
+      source: { x: 0, y: 0, width: 10, height: 10 },
+      sourceNodeIds: [],
+      agentBinding: { kind: 'internal' },
+      requestId: 'request-fixed',
+    });
+    expect(mocks.submit.mock.calls[0]?.[0].requestId).toBe('request-fixed');
+  });
+
+  it('says so when the chosen Agent could not take it and a new one was started', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            degraded: 'worker_unavailable',
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: '',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    mocks.canvas.nodes = [{ id: 'n' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(mocks.toast).toHaveBeenCalledWith(
+      'spaceAssistant.workerUnavailable',
+      {
+        tone: 'info',
+      },
+    );
+  });
+});
