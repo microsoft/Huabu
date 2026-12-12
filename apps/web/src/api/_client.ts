@@ -22,7 +22,10 @@
  * plumbing here.
  */
 
-import { takeStartupResponse } from './startupPrefetch';
+import {
+  invalidateStartupPrefetch,
+  takeStartupResponse,
+} from './startupPrefetch';
 import { API_CONFIG } from '../config/api';
 
 import type { ApiErrorBody } from '@huabu/shared';
@@ -194,6 +197,9 @@ export async function apiFetch<T>(
   const url = apiUrl(path);
   // A plain read, with no request options of its own, may already be on its
   // way from the page's first moments.
+  // Any write may change what the page began to read, a Workspace switch most
+  // of all, so what was read before it is not used after it.
+  if (init.method !== 'GET') invalidateStartupPrefetch();
   const plainRead =
     init.method === 'GET' && !init.headers && Object.keys(rest).length === 0;
   const response =

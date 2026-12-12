@@ -1,4 +1,4 @@
-/* global window, fetch, performance */
+/* global window, fetch, performance, BroadcastChannel */
 // Inlined into index.html's <head> by `startupPrefetchPlugin` (vite.config.ts).
 // Starts the first reads the app makes, before its script graph is downloaded.
 // It runs as a classic script on purpose: it must not wait for any module. The
@@ -16,8 +16,12 @@
       return null;
     });
   };
-  window.__huabuStartupPrefetch = {
+  var batch = {
     startedAt: performance.now(),
+    // Set when any Huabu tab announces a session write while the scripts load:
+    // the listener in the app is not installed yet to hear it.
+    stale: false,
+    close: function () {},
     requests: {
       identity: start('/api/identity', { cache: 'no-store' }),
       workspace: start('/api/workspace'),
@@ -25,4 +29,16 @@
       canvas: start('/api/canvas'),
     },
   };
+  try {
+    var peers = new BroadcastChannel('huabu.session');
+    peers.onmessage = function () {
+      batch.stale = true;
+    };
+    batch.close = function () {
+      peers.close();
+    };
+  } catch (error) {
+    // Without the channel the app's own checks still catch a session change.
+  }
+  window.__huabuStartupPrefetch = batch;
 })();

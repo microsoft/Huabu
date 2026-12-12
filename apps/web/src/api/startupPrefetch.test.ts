@@ -37,6 +37,8 @@ type Key = keyof typeof STARTUP_PREFETCH_PATHS;
 function seedBatch(responses: Partial<Record<Key, Response | null>>) {
   window.__huabuStartupPrefetch = {
     startedAt: performance.now(),
+    stale: false,
+    close: () => undefined,
     requests: Object.fromEntries(
       Object.entries(responses).map(([key, response]) => [
         key,
@@ -60,10 +62,11 @@ describe('the inline script', () => {
     'utf8',
   );
   const run = (win: Record<string, unknown>, fetchImpl: typeof fetch) =>
-    new Function('window', 'fetch', 'performance', source)(
+    new Function('window', 'fetch', 'performance', 'BroadcastChannel', source)(
       win,
       fetchImpl,
       performance,
+      BroadcastChannel,
     );
 
   it('starts exactly the reads the app takes, under the same keys', () => {
@@ -236,6 +239,91 @@ describe('what may be taken, and when', () => {
   });
 });
 
+describe('answers that arrive late or out of order', () => {
+  it('does not use an identity that arrives after its batch grew too old', async () => {
+    let arrive!: (response: Response) => void;
+    seedBatch({});
+    const batch = window.__huabuStartupPrefetch;
+    if (!batch) throw new Error('batch not seeded');
+    batch.requests.identity = new Promise((resolve) => (arrive = resolve));
+
+    const pending = takeStartupIdentity();
+    vi.spyOn(performance, 'now').mockReturnValue(
+      batch.startedAt + STARTUP_PREFETCH_MAX_AGE_MS + 1,
+    );
+    arrive(json(member()));
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('does not use an identity that arrives after its batch was dropped', async () => {
+    let arrive!: (response: Response) => void;
+    seedBatch({});
+    const batch = window.__huabuStartupPrefetch;
+    if (!batch) throw new Error('batch not seeded');
+    batch.requests.identity = new Promise((resolve) => (arrive = resolve));
+
+    const pending = takeStartupIdentity();
+    invalidateStartupPrefetch();
+    arrive(json(member()));
+    await expect(pending).resolves.toBeNull();
+  });
+
+  it('does not use a read that arrives after its batch grew too old', async () => {
+    let arrive!: (response: Response) => void;
+    seedBatch({ identity: json(member()) });
+    const batch = window.__huabuStartupPrefetch;
+    if (!batch) throw new Error('batch not seeded');
+    batch.requests.canvas = new Promise((resolve) => (arrive = resolve));
+    await takeStartupIdentity();
+    settleStartupIdentity(member(), true);
+
+    const pending = takeStartupResponse('/api/canvas');
+    vi.spyOn(performance, 'now').mockReturnValue(
+      batch.startedAt + STARTUP_PREFETCH_MAX_AGE_MS + 1,
+    );
+    arrive(json({ canvases: [] }));
+    await expect(pending).resolves.toBeNull();
+  });
+
+  // Without Web Locks two identity reads can overlap: the network's answer
+  // (Bob) may settle before the prefetched one (Alice) does.
+  it('does not let a late prefetched identity vouch for a batch after another read settled', async () => {
+    seedBatch({ identity: json(member('alice')), workspace: json({ a: 1 }) });
+    const early = await takeStartupIdentity();
+    expect(early).not.toBeNull();
+
+    settleStartupIdentity(member('bob'), false); // the network answer lands first
+    settleStartupIdentity(member('alice'), true); // then the prefetched one
+    await expect(takeStartupResponse('/api/workspace')).resolves.toBeNull();
+  });
+});
+
+describe('a session change heard before the app could listen', () => {
+  it('makes the inline script mark its batch stale', async () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'startup-prefetch.inline.js'),
+      'utf8',
+    );
+    const win: Record<string, unknown> = {};
+    new Function('window', 'fetch', 'performance', 'BroadcastChannel', source)(
+      win,
+      vi.fn(async () => json(member())),
+      performance,
+      BroadcastChannel,
+    );
+    const batch = win.__huabuStartupPrefetch as { stale: boolean };
+
+    const peer = new BroadcastChannel('huabu.session');
+    peer.postMessage('changed');
+    peer.close();
+    await vi.waitFor(() => expect(batch.stale).toBe(true));
+    window.__huabuStartupPrefetch = batch as never;
+
+    await expect(takeStartupIdentity()).resolves.toBeNull();
+    expect(window.__huabuStartupPrefetch).toBeUndefined();
+  });
+});
+
 describe('through the API client', () => {
   it('answers getIdentity and then a plain read from the batch, with no request of their own', async () => {
     const network = vi.fn(async () => new Response('network', { status: 500 }));
@@ -312,19 +400,36 @@ describe('through the API client', () => {
     await expect(getWorkspaceInfo()).resolves.toEqual({ fresh: true });
   });
 
-  it('never takes the batch for a write, a read with a signal, headers or any other option', async () => {
+  it('never takes the batch for a read with a signal, headers or any other option', async () => {
     const network = vi.fn(async () => json({ ok: true }));
     vi.stubGlobal('fetch', network);
     seedBatch({ identity: json(member()), workspace: json({ a: 1 }) });
     await getIdentity();
 
-    await apiFetch('/workspace', { method: 'PUT', json: {} });
     await apiFetch('/workspace', { signal: new AbortController().signal });
     await apiFetch('/workspace', { headers: { 'x-test': '1' } });
     await apiFetch('/workspace', { cache: 'no-store' });
-    expect(network).toHaveBeenCalledTimes(4);
+    expect(network).toHaveBeenCalledTimes(3);
     // The batch was left untouched for the read that can use it.
     expect(await getWorkspaceInfo()).toEqual({ a: 1 });
+  });
+});
+
+describe('writes', () => {
+  it('drop the batch, so a Workspace switch never shows the previous Workspace’s Spaces', async () => {
+    const network = vi.fn(async () => json({ canvases: ['of-B'] }));
+    vi.stubGlobal('fetch', network);
+    seedBatch({
+      identity: json(member()),
+      canvas: json({ canvases: ['of-A'] }),
+    });
+    await getIdentity();
+
+    await apiFetch('/workspace', { method: 'PUT', json: { path: '/b' } });
+    await expect(apiFetch('/canvas')).resolves.toEqual({
+      canvases: ['of-B'],
+    });
+    expect(network).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -38,6 +38,10 @@ export const STARTUP_PREFETCH_MAX_AGE_MS = 15_000;
 interface PrefetchBatch {
   /** `performance.now()` when the inline script ran. */
   startedAt: number;
+  /** A session write was announced before the app could listen. */
+  stale: boolean;
+  /** Stops listening for that announcement. */
+  close: () => void;
   requests: Partial<Record<PrefetchKey, Promise<Response | null>>>;
 }
 
@@ -50,45 +54,54 @@ declare global {
 /** The principal the batch's own identity read vouched for. */
 let verifiedPrincipal: string | null = null;
 
-function currentBatch(): PrefetchBatch | undefined {
-  if (typeof window === 'undefined') return undefined;
-  const batch = window.__huabuStartupPrefetch;
-  if (!batch) return undefined;
-  if (performance.now() - batch.startedAt > STARTUP_PREFETCH_MAX_AGE_MS) {
+function isUsable(batch: PrefetchBatch | undefined): batch is PrefetchBatch {
+  if (!batch || batch !== window.__huabuStartupPrefetch) return false;
+  if (
+    batch.stale ||
+    performance.now() - batch.startedAt > STARTUP_PREFETCH_MAX_AGE_MS
+  ) {
     invalidateStartupPrefetch();
-    return undefined;
+    return false;
   }
-  return batch;
+  return true;
 }
 
 /** Forget every response not yet taken, as when the session changes. */
 export function invalidateStartupPrefetch(): void {
   verifiedPrincipal = null;
-  if (typeof window !== 'undefined') delete window.__huabuStartupPrefetch;
+  if (typeof window === 'undefined') return;
+  window.__huabuStartupPrefetch?.close();
+  delete window.__huabuStartupPrefetch;
 }
 
-function take(key: PrefetchKey): Promise<Response | null> | undefined {
-  const batch = currentBatch();
-  const request = batch?.requests[key];
-  if (!batch || !request) return undefined;
+/** Take one read out of the batch, remembering which batch it came from. */
+function take(
+  key: PrefetchKey,
+): { batch: PrefetchBatch; request: Promise<Response | null> } | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const batch = window.__huabuStartupPrefetch;
+  if (!isUsable(batch)) return undefined;
+  const request = batch.requests[key];
+  if (!request) return undefined;
   delete batch.requests[key];
-  return request;
+  return { batch, request };
 }
 
 /**
  * The batch's identity response, when it is a 200. Any other outcome (no
  * session, denial, a network failure) drops the batch: the caller then asks
- * again the normal way, which also owns the sign-in flow.
+ * again the normal way, which also owns the sign-in flow. A response that
+ * arrives after its batch was dropped or grew too old is not used.
  */
 export async function takeStartupIdentity(): Promise<Response | null> {
-  const request = take('identity');
-  if (!request) return null;
-  const response = await request;
+  const taken = take('identity');
+  if (!taken) return null;
+  const response = await taken.request;
   if (!response || response.status !== 200) {
     invalidateStartupPrefetch();
     return null;
   }
-  return response;
+  return isUsable(taken.batch) ? response : null;
 }
 
 /**
@@ -103,10 +116,13 @@ export function settleStartupIdentity(
   const principal = identity.principal.principalId;
   if (!identity.member) return invalidateStartupPrefetch();
   if (prefetched) {
-    verifiedPrincipal = principal;
+    if (window.__huabuStartupPrefetch) verifiedPrincipal = principal;
     return;
   }
-  if (verifiedPrincipal !== null && verifiedPrincipal !== principal)
+  // An answer from the network can be compared with the batch's only once
+  // the batch has vouched for someone. Before that, which of two overlapping
+  // reads belongs to the live session is unknown, so the batch goes.
+  if (verifiedPrincipal === null || verifiedPrincipal !== principal)
     invalidateStartupPrefetch();
 }
 
@@ -122,10 +138,10 @@ export async function takeStartupResponse(
     (candidate) => STARTUP_PREFETCH_PATHS[candidate] === url,
   );
   if (!key || key === 'identity' || verifiedPrincipal === null) return null;
-  const request = take(key);
-  if (!request) return null;
-  const response = await request;
-  // Re-check after waiting: a session change may have landed meanwhile.
-  if (verifiedPrincipal === null) return null;
+  const taken = take(key);
+  if (!taken) return null;
+  const response = await taken.request;
+  // Re-check after waiting: the batch may have been dropped or aged out.
+  if (verifiedPrincipal === null || !isUsable(taken.batch)) return null;
   return response?.ok ? response : null;
 }
