@@ -509,6 +509,29 @@ describe('steering a running turn', () => {
     running();
   });
 
+  it('puts a steer that joined an in-flight Stop back to a queued message when that Stop fails', async () => {
+    let failStop!: (error: Error) => void;
+    mocks.stop.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failStop = reject;
+      }),
+    );
+    mocks.steerAcp.mockResolvedValueOnce({ outcome: 'unsupported' });
+    queueSteer('Plain');
+    const running = holdAgentTurnQueue(session);
+    stopAgentTurn(session);
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    failStop(new Error('offline'));
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+          ?.steer,
+      ).toBe(false),
+    );
+    running();
+  });
+
   it('puts an interrupting steer back to an ordinary queued message when its send is rejected', async () => {
     mocks.save.mockRejectedValueOnce(new Error('Save failed'));
     mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
