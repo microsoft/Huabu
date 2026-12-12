@@ -798,6 +798,64 @@ describe('SpaceDispatchService', () => {
     expect((await settled(service, 'mine')).phase).toBe('done');
   });
 
+  it('does not hold a message behind an earlier one for ever', async () => {
+    const { service, deps, advance } = setup();
+    // An earlier message of a sender who is not here, for the same worker.
+    await dispatchStore.add(body('theirs'), {
+      workspaceId: 'w1',
+      owner: 'b'.repeat(32),
+      routerProfileId: 'claude',
+    });
+    const decision = {
+      action: 'to_worker' as const,
+      workerThreadId: 'thread-w',
+      title: '',
+      nodeId: 'node-w',
+      threadId: null,
+    };
+    await dispatchStore.update('theirs', { stage: 'decided', decision });
+    await dispatchStore.add(body('mine'), {
+      workspaceId: 'w1',
+      owner: null,
+      routerProfileId: 'claude',
+    });
+    await dispatchStore.update('mine', { stage: 'decided', decision });
+    service.kick();
+    await settled(service, 'mine', (v) => v.phase === 'waiting');
+    expect(deps.deliverToWorker).not.toHaveBeenCalled();
+    advance(16 * 60_000);
+    service.kick();
+    expect((await settled(service, 'mine')).phase).toBe('done');
+    expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it("picks a Workspace's dispatch up again when it is the active one again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, deps } = setup({ now: () => Date.now() });
+      deps.decide.mockResolvedValue({
+        spaceId: 'space-1',
+        action: 'to_worker',
+        worker: 'w1',
+        title: '',
+      });
+      deps.deliverToWorker.mockRejectedValueOnce(new DeliveryLater('busy'));
+      await service.submit(body('r1'));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+      // The person switches to another Workspace while it waits to retry.
+      ws.id = 'w2';
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+      // And back: it goes on without anyone asking.
+      ws.id = 'w1';
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(deps.deliverToWorker).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('delivers messages for one worker in the order they were sent', async () => {
     const { service, deps, advance } = setup();
     deps.decide.mockResolvedValue({
@@ -827,7 +885,8 @@ describe('SpaceDispatchService', () => {
     await service.submit(body('first'));
     await settled(service, 'first', (v) => v.phase === 'delivering');
     await service.submit(body('second'));
-    await settled(service, 'second', (v) => v.phase === 'delivering');
+    // Held behind the first, and shown as waiting.
+    await settled(service, 'second', (v) => v.phase === 'waiting');
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(order).toEqual([]);
     release();

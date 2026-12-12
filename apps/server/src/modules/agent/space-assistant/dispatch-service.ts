@@ -82,6 +82,8 @@ const LATER_MS = 2_000;
 const LATER_MAX_MS = 30_000;
 const MAX_PARALLEL = 8;
 const CAPACITY_RETRY_MS = 1_000;
+/** How often a dispatch of a Workspace that is not active is looked for. */
+const INACTIVE_RETRY_MS = 30_000;
 
 export class SpaceAssistantDisabledError extends Error {
   constructor() {
@@ -316,8 +318,12 @@ export class SpaceDispatchService {
 
   /** Resume dispatches left open, for the Workspace this call runs in. */
   kick(): void {
+    this.kickFor(getWorkspaceHandle()?.workspaceId ?? '');
+  }
+
+  /** Resume the dispatches of one Workspace, whichever Workspace is active when this is called. */
+  private kickFor(workspaceId: string): void {
     if (this.stopped) return;
-    const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
     // Each sender in a Workspace has their own pump, timer and scope.
     const scope = JSON.stringify([workspaceId, personalOwnerKey()]);
     if (this.pumpScheduled.has(scope)) return;
@@ -366,7 +372,15 @@ export class SpaceDispatchService {
     const owner = personalOwnerKey();
     let next = Infinity;
     const open = await this.deps.store.open();
+    // A Workspace that is not the active one does its work when it is again:
+    // its dispatches are looked for now and then, and nothing runs against another.
+    const inactive = workspaceId !== (getWorkspaceHandle()?.workspaceId ?? '');
     for (const [index, record] of open.entries()) {
+      if (inactive) {
+        if (record.workspaceId === workspaceId && record.owner === owner)
+          next = Math.min(next, now + INACTIVE_RETRY_MS);
+        continue;
+      }
       // Each runs as the person who sent it, in their Workspace.
       if (
         record.workspaceId !== workspaceId ||
@@ -379,9 +393,15 @@ export class SpaceDispatchService {
         continue;
       }
       // Messages for one worker reach it in the order they were sent.
-      if (blockedByEarlier(record, open.slice(0, index))) {
+      if (blockedByEarlier(record, open.slice(0, index), now)) {
         // Look again soon: the earlier message may belong to someone else's pump.
         next = Math.min(next, now + LATER_MS);
+        if (!record.waited) {
+          const waiting = await this.deps.store.update(record.requestId, {
+            waited: true,
+          });
+          if (waiting) this.publish(waiting);
+        }
         continue;
       }
       if (this.running.size >= MAX_PARALLEL) {
@@ -404,13 +424,17 @@ export class SpaceDispatchService {
         .finally(() => {
           this.running.delete(record.requestId);
           this.live.delete(record.requestId);
-          this.kick();
+          this.kickFor(record.workspaceId);
         });
     }
     clearTimeout(this.timers.get(scope));
     this.timers.delete(scope);
     if (next < Infinity && !this.stopped) {
-      const timer = setTimeout(() => this.kick(), Math.max(0, next - now));
+      // For the Workspace this pump is for, not whichever one is active then.
+      const timer = setTimeout(
+        () => this.kickFor(workspaceId),
+        Math.max(0, next - now),
+      );
       timer.unref();
       this.timers.set(scope, timer);
     }
@@ -616,11 +640,20 @@ export class SpaceDispatchService {
   private async waitsForEarlier(record: DispatchRecord): Promise<boolean> {
     const open = await this.deps.store.open();
     const index = open.findIndex((o) => o.requestId === record.requestId);
-    if (!blockedByEarlier(record, open.slice(0, Math.max(index, 0))))
+    if (
+      !blockedByEarlier(
+        record,
+        open.slice(0, Math.max(index, 0)),
+        this.deps.now(),
+      )
+    )
       return false;
-    await this.deps.store.update(record.requestId, {
+    // Held behind another message, and says so while it is.
+    const waiting = await this.deps.store.update(record.requestId, {
+      waited: true,
       notBefore: this.deps.now() + LATER_MS,
     });
+    if (waiting) this.publish(waiting);
     return true;
   }
 
@@ -733,10 +766,13 @@ function targetThread(record: DispatchRecord): string | null {
 function blockedByEarlier(
   record: DispatchRecord,
   earlier: readonly DispatchRecord[],
+  now: number,
 ): boolean {
   const target = targetThread(record);
   return (
     record.stage === 'decided' &&
+    // Not for ever: one that waited as long as a busy worker is let through.
+    now - record.createdAt <= WAIT_FOR_WORKER_MS &&
     target !== null &&
     earlier.some(
       (other) =>
