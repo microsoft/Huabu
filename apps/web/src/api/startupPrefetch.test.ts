@@ -378,6 +378,29 @@ describe('through the API client', () => {
     window.removeEventListener(AUTH_REQUIRED_EVENT, heard);
   });
 
+  it('leaves a page with no session exactly as the sign-in flow expects: no event, one normal identity read', async () => {
+    const heard = vi.fn();
+    window.addEventListener(AUTH_REQUIRED_EVENT, heard);
+    const refused = () =>
+      json({ code: 'IDENTITY_REQUIRED', message: 'sign in' }, 401);
+    const network = vi.fn(async () => refused());
+    vi.stubGlobal('fetch', network);
+    seedBatch({
+      identity: refused(),
+      workspace: refused(),
+      workspaces: refused(),
+      canvas: refused(),
+    });
+
+    await expect(getIdentity()).resolves.toBeNull();
+    // The batch is gone and was never shown to the app, so nothing was
+    // announced; only the normal identity read went out.
+    expect(window.__huabuStartupPrefetch).toBeUndefined();
+    expect(heard).not.toHaveBeenCalled();
+    expect(network).toHaveBeenCalledTimes(1);
+    window.removeEventListener(AUTH_REQUIRED_EVENT, heard);
+  });
+
   it('does not use the batch for the identity when the read is refused', async () => {
     const network = vi.fn(async () => json({}, 401));
     vi.stubGlobal('fetch', network);
