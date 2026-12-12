@@ -758,6 +758,44 @@ describe('queued composer turns', () => {
     expect(mocks.stream).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps a pause lifted while a turn runs and sends the queue when that turn ends', async () => {
+    const gate = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await gate.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    // A Stop that could not be confirmed leaves the turn running and the queue
+    // paused.
+    mocks.stop.mockRejectedValueOnce(new Error('Network down'));
+    await act(async () => stopAgentTurn(session));
+    const thread = () => useChatStore.getState().threadsById[session.threadId];
+    await vi.waitFor(() =>
+      expect(
+        selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+      ).toBe('running'),
+    );
+    expect(thread().queuePaused).toBe(true);
+    await act(async () => resumeAgentTurnQueue(session));
+    expect(thread().queuePaused).toBe(false);
+    // The running turn is not interrupted and nothing is sent beside it.
+    expect(thread().queuedTurns).toHaveLength(1);
+    expect(mocks.stream).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await act(async () => {
+      await running;
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2));
+    expect(mocks.stream.mock.calls[1][0]).toBe('Second');
+  });
+
   it('stops exempting the running turn from a failure pause when the interrupting Stop fails', async () => {
     let release!: () => void;
     mocks.stream.mockImplementation(

@@ -114,9 +114,10 @@ export function ThreadChatInput({
               <Button
                 variant="ghost"
                 size="sm"
+                // Resuming while a turn runs only lifts the pause: the queue
+                // sends once that turn has ended.
                 disabled={
-                  props.isStreaming ||
-                  busy ||
+                  stopping ||
                   props.disabled ||
                   props.submitDisabled ||
                   queuedTurns[0].status !== 'pending'
