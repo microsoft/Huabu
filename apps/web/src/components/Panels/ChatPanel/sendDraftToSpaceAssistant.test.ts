@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/components/Panels/Canvas/spaceAssistantDispatch', () => ({
   sendToSpaceAssistant: mocks.send,
+  // As the real one: the same id for the same submission.
+  retainedRequestId: (
+    held: { key: string; id: string } | null | undefined,
+    key: string,
+  ) => (held?.key === key ? held : { key, id: `request-${Math.random()}` }),
 }));
 vi.mock('@/hooks/agentTurnController', () => ({
   captureAgentTurnSources: mocks.capture,
@@ -87,9 +92,32 @@ describe('sendDraftToSpaceAssistant', () => {
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('passes on the request id it was given', async () => {
-    await sendDraftToSpaceAssistant(session, 'make a chart', 'request-kept');
-    expect(mocks.send.mock.calls[0]?.[0].requestId).toBe('request-kept');
+  it('keeps its request id for an unchanged draft sent again after a lost answer', async () => {
+    mocks.send.mockResolvedValueOnce(false).mockResolvedValue(true);
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    const ids = mocks.send.mock.calls.map((call) => call[0].requestId);
+    expect(ids[1]).toBe(ids[0]);
+    // Once the Server has it, the next message is a new one.
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    expect(mocks.send.mock.calls[2]?.[0].requestId).not.toBe(ids[0]);
+  });
+
+  it('takes a new request id as soon as anything in the draft changed', async () => {
+    mocks.send.mockResolvedValue(false);
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    useChatStore.getState().addPendingAttachment('thread-draft', {
+      kind: 'file',
+      name: 'a',
+    } as never);
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    mocks.capture.mockReturnValue({
+      canvasId: 'space-1',
+      canvasContext: { selectedNodes: [] },
+    });
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    const ids = mocks.send.mock.calls.map((call) => call[0].requestId);
+    expect(new Set(ids).size).toBe(3);
   });
 
   it('consumes only the attachments it sent, not ones added while it went out', async () => {

@@ -10,7 +10,10 @@ import { toast } from '@/components/Common/Toast';
 import { createQuestionNode } from '@/components/Nodes/question/questionCompose';
 import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
-import { sendToSpaceAssistant } from '@/components/Panels/Canvas/spaceAssistantDispatch';
+import {
+  retainedRequestId,
+  sendToSpaceAssistant,
+} from '@/components/Panels/Canvas/spaceAssistantDispatch';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
 import {
@@ -234,6 +237,8 @@ export function DocumentCommentEditor({
   const spaceAssistantOffered =
     useSpaceAssistantStore((state) => state.enabled) && !!canvasId && canWrite;
   const [toSpace, setToSpace] = useState(false);
+  // Kept for a comment sent again after an answer was lost.
+  const spaceRequest = useRef<{ key: string; id: string } | null>(null);
   const spaceChosen = toSpace && spaceAssistantOffered;
   const conversations: InkAgentConversationOption[] = target.candidates.flatMap(
     (item) => {
@@ -479,8 +484,13 @@ export function DocumentCommentEditor({
     const source = quoted.source;
     // The form stays until the Server has the message, so a comment it did not
     // take is still there to send again.
+    spaceRequest.current = retainedRequestId(
+      spaceRequest.current,
+      JSON.stringify([canvasId, quoted, comment]),
+    );
     void sendToSpaceAssistant({
       canvasId,
+      requestId: spaceRequest.current.id,
       turn: {
         inputKind: 'text',
         content: '',

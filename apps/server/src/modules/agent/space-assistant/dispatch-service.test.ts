@@ -687,6 +687,39 @@ describe('SpaceDispatchService', () => {
     expect(seen[1]).toEqual(['Chart', 'Chart']);
   });
 
+  it("decides in the order the messages were sent, whatever each one's preparation costs", async () => {
+    const { service, deps } = setup();
+    // The first message's access check is slow; the second one's is not.
+    deps.canWrite
+      .mockImplementationOnce(
+        () => new Promise((resolve) => setTimeout(() => resolve(true), 80)),
+      )
+      .mockResolvedValue(true);
+    const order: string[] = [];
+    deps.decide.mockImplementation(
+      async (
+        record: { requestId: string },
+        workers: Array<{ title: string }>,
+      ) => {
+        order.push(`${record.requestId}:${workers.length}`);
+        return {
+          spaceId: 'space-1',
+          action: 'new_worker',
+          worker: null,
+          title: 'Chart',
+        };
+      },
+    );
+    deps.deliverNewWorker.mockImplementation(
+      () => new Promise(() => undefined),
+    );
+    await service.submit(body('first'));
+    await service.submit(body('second'));
+    await settled(service, 'second', (v) => v.phase === 'delivering');
+    // The second one was decided after the first, and saw the first one's new worker.
+    expect(order).toEqual(['first:1', 'second:2']);
+  });
+
   it('does not show one Workspace the workers another has, nor hold it behind them', async () => {
     const { service, deps } = setup();
     // A dispatch of another Workspace that holds the same Space and worker ids.

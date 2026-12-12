@@ -28,6 +28,11 @@ vi.mock('react-i18next', async (original) => ({
 }));
 vi.mock('@/components/Panels/Canvas/spaceAssistantDispatch', () => ({
   sendToSpaceAssistant: mocks.send,
+  // As the real one: the same id for the same submission.
+  retainedRequestId: (
+    held: { key: string; id: string } | null | undefined,
+    key: string,
+  ) => (held?.key === key ? held : { key, id: `request-${Math.random()}` }),
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
 vi.mock('@/store/acpProfilesStore', () => ({
@@ -213,5 +218,19 @@ describe('the comment form with the Space Assistant', () => {
     expect(mocks.send).toHaveBeenCalledTimes(2);
     await act(async () => undefined);
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends an unchanged comment again under the same request id, and a changed one under a new one', async () => {
+    mocks.send.mockResolvedValue(false);
+    await render();
+    await act(async () => mocks.picker?.spaceAssistant?.onSelect());
+    act(() => mocks.popover?.onSend?.('add a column'));
+    await act(async () => undefined);
+    act(() => mocks.popover?.onSend?.('add a column'));
+    await act(async () => undefined);
+    act(() => mocks.popover?.onSend?.('add two columns'));
+    const ids = mocks.send.mock.calls.map((call) => call[0].requestId);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
   });
 });

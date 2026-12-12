@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { sendToSpaceAssistant } from '@/components/Panels/Canvas/spaceAssistantDispatch';
+import {
+  retainedRequestId,
+  sendToSpaceAssistant,
+} from '@/components/Panels/Canvas/spaceAssistantDispatch';
 import { captureAgentTurnSources } from '@/hooks/agentTurnController';
 import { getDefaultAgentBinding } from '@/store/acpProfilesStore';
 import {
@@ -23,11 +26,12 @@ import type { ChatSession } from '@/hooks/useChatSession';
  *
  * Resolves `true` when the Server accepted the message.
  */
+/** The request id kept for a draft whose answer may have been lost, by conversation. */
+const held = new Map<string, { key: string; id: string }>();
+
 export async function sendDraftToSpaceAssistant(
   session: ChatSession,
   prompt: string,
-  /** Kept by a caller that may send the same draft again, so the Server sees one dispatch. */
-  requestId?: string,
 ): Promise<boolean> {
   const chat = useChatStore.getState();
   const quotedComments = selectThreadQuotedComments(chat, session.threadId);
@@ -48,6 +52,19 @@ export async function sendDraftToSpaceAssistant(
     excludeCanvasSelection ? { nodeIds: [], strokeSelection: {} } : undefined,
   );
   const attachments = [...pending, ...(excerpt ? [excerpt] : [])];
+  // The same id only for the same submission, all of it: the words, the quoted
+  // comments, the attachments and the selection, in this Space.
+  const request = retainedRequestId(
+    held.get(session.threadId),
+    JSON.stringify([
+      sources.canvasId,
+      prompt,
+      quotedComments,
+      attachments,
+      sources.canvasContext,
+    ]),
+  );
+  held.set(session.threadId, request);
   const accepted = await sendToSpaceAssistant({
     canvasId: sources.canvasId,
     turn: {
@@ -71,9 +88,10 @@ export async function sendDraftToSpaceAssistant(
     },
     sourceNodeIds: sources.canvasContext.selectedNodes.map((node) => node.id),
     agentBinding: getDefaultAgentBinding(),
-    ...(requestId ? { requestId } : {}),
+    requestId: request.id,
   });
   if (!accepted) return false;
+  held.delete(session.threadId);
   const current = useChatStore.getState();
   current.consumeDraft(session.threadId, draft, quotedComments);
   if (excludeCanvasSelection)

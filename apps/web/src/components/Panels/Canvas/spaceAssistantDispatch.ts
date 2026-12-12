@@ -57,6 +57,18 @@ function placementSource(canvasId: string, nodeIds: readonly string[]): Rect {
   return { ...centre, width: 0, height: 0 };
 }
 
+/**
+ * The request id of a submission that may be sent again after an answer was
+ * lost: the same for an unchanged submission (`key` describes all of it), a new
+ * one as soon as anything in it changed.
+ */
+export function retainedRequestId(
+  held: { key: string; id: string } | null | undefined,
+  key: string,
+): { key: string; id: string } {
+  return held?.key === key ? held : { key, id: createId('request') };
+}
+
 export interface SpaceAssistantSend {
   canvasId: string;
   turn: SpaceAssistantTurn;

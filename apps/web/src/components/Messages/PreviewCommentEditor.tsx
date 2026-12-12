@@ -13,7 +13,10 @@ import {
 } from '@/components/Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
 import { toast } from '@/components/Common/Toast';
-import { sendToSpaceAssistant } from '@/components/Panels/Canvas/spaceAssistantDispatch';
+import {
+  retainedRequestId,
+  sendToSpaceAssistant,
+} from '@/components/Panels/Canvas/spaceAssistantDispatch';
 import {
   commentDestinationTitle,
   useCommentDestination,
@@ -51,6 +54,8 @@ export function PreviewCommentEditor({
     useSpaceAssistantStore((state) => state.enabled) &&
     !!capture.source.canvasId;
   const [toSpace, setToSpace] = useState(false);
+  // Kept for a comment sent again after an answer was lost.
+  const spaceRequest = useRef<{ key: string; id: string } | null>(null);
   const spaceChosen = toSpace && spaceAssistantOffered;
   const [open, setOpen] = useState(false);
   const staged = useRef(false);
@@ -111,8 +116,13 @@ export function PreviewCommentEditor({
     }
     const { source } = capture;
     staged.current = true;
+    spaceRequest.current = retainedRequestId(
+      spaceRequest.current,
+      JSON.stringify([capture.selection.text, source, comment]),
+    );
     void sendToSpaceAssistant({
       canvasId: source.canvasId,
+      requestId: spaceRequest.current.id,
       turn: {
         inputKind: 'text',
         content: '',
