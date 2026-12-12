@@ -834,7 +834,7 @@
 }
 
 .milkdown img[data-note-image-loading] {
-  background-color: var(--skeleton-2);
+  background-color: var(--skeleton-1);
 }
 
 /* ── Image upload placeholder ───────────────────────────────────────
