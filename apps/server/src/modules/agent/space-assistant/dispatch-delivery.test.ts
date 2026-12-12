@@ -208,17 +208,14 @@ describe('deliverToWorker', () => {
       nodeId: 'node-w',
       threadId: 'thread-w',
       agentMode: 'ask',
+      agentBinding: { kind: 'internal' },
     });
     const outcome = await deliverToWorker(record());
     expect(outcome).toMatchObject({ kind: 'to_worker', delivery: 'new_turn' });
     // Its Agent is not bound yet, so the turn carries the person's own.
     expect(mocks.thread.invoke).toHaveBeenCalledWith(
       expect.objectContaining({
-        requestBinding: {
-          kind: 'external',
-          profileId: 'claude',
-          alias: 'Claude',
-        },
+        requestBinding: { kind: 'internal' },
       }),
     );
   });

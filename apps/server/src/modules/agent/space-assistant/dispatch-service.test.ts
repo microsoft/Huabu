@@ -44,6 +44,9 @@ vi.mock('./router-session.js', () => ({
     }
   },
 }));
+vi.mock('../acp/steer.js', () => ({
+  SteerUnconfirmedError: class SteerUnconfirmedError extends Error {},
+}));
 vi.mock('./worker-table.js', () => ({ readSpaceWorkers: vi.fn() }));
 vi.mock('./dispatch-delivery.js', () => {
   class DeliveryLater extends Error {}
@@ -66,6 +69,7 @@ import {
 } from './dispatch-service.js';
 import { dispatchStore } from './dispatch-store.js';
 import { RouterError } from './router-session.js';
+import { SteerUnconfirmedError } from '../acp/steer.js';
 
 import type { SpaceWorker } from './worker-table.js';
 import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
@@ -467,6 +471,21 @@ describe('SpaceDispatchService', () => {
     const view = await settled(service, 'r1', (v) => v.phase === 'delivering');
     expect(view.outcome).toMatchObject({ kind: 'new_worker', title: 'Chart' });
     expect(view.outcome?.nodeId).toMatch(/^node-/);
+  });
+
+  it('does not send again a message the worker may already have taken', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    deps.deliverToWorker.mockRejectedValue(new SteerUnconfirmedError('x'));
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
   });
 });
 

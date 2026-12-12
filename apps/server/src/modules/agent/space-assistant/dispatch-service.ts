@@ -40,6 +40,7 @@ import { readSpaceWorkers } from './worker-table.js';
 import { getLogger } from '../../../utils/logger.js';
 import { personalOwnerKey } from '../../identity/personal-settings.js';
 import { getWorkspaceHandle } from '../../workspace.js';
+import { SteerUnconfirmedError } from '../acp/steer.js';
 
 import type { DispatchRecord } from './dispatch-store.js';
 import type { SpaceWorker } from './worker-table.js';
@@ -275,11 +276,13 @@ export class SpaceDispatchService {
   kick(): void {
     if (this.stopped) return;
     const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
-    if (this.pumpScheduled.has(workspaceId)) return;
-    this.pumpScheduled.add(workspaceId);
+    // Each sender in a Workspace has their own pump, timer and scope.
+    const scope = JSON.stringify([workspaceId, personalOwnerKey()]);
+    if (this.pumpScheduled.has(scope)) return;
+    this.pumpScheduled.add(scope);
     queueMicrotask(() => {
-      this.pumpScheduled.delete(workspaceId);
-      void this.pump(workspaceId).catch((error: unknown) =>
+      this.pumpScheduled.delete(scope);
+      void this.pump(workspaceId, scope).catch((error: unknown) =>
         log.error({ error }, 'Dispatch pump failed'),
       );
     });
@@ -316,7 +319,7 @@ export class SpaceDispatchService {
     this.publish(record);
   }
 
-  private async pump(workspaceId: string): Promise<void> {
+  private async pump(workspaceId: string, scope: string): Promise<void> {
     const now = this.deps.now();
     const owner = personalOwnerKey();
     let next = Infinity;
@@ -338,18 +341,26 @@ export class SpaceDispatchService {
         break;
       }
       this.running.add(record.requestId);
-      void this.run(record.requestId).finally(() => {
-        this.running.delete(record.requestId);
-        this.live.delete(record.requestId);
-        this.kick();
-      });
+      void this.run(record.requestId)
+        .catch((error: unknown) =>
+          // The record stays as it is and is picked up again; nothing is lost.
+          log.error(
+            { error, requestId: record.requestId },
+            'Dispatch run failed',
+          ),
+        )
+        .finally(() => {
+          this.running.delete(record.requestId);
+          this.live.delete(record.requestId);
+          this.kick();
+        });
     }
-    clearTimeout(this.timers.get(workspaceId));
-    this.timers.delete(workspaceId);
+    clearTimeout(this.timers.get(scope));
+    this.timers.delete(scope);
     if (next < Infinity && !this.stopped) {
       const timer = setTimeout(() => this.kick(), Math.max(0, next - now));
       timer.unref();
-      this.timers.set(workspaceId, timer);
+      this.timers.set(scope, timer);
     }
   }
 
@@ -453,6 +464,11 @@ export class SpaceDispatchService {
           notBefore: now + LATER_MS,
         });
         if (waiting) this.publish(waiting);
+        return;
+      }
+      if (error instanceof SteerUnconfirmedError) {
+        // The worker may have taken the message; sending it again could repeat it.
+        await this.fail(record.requestId, error);
         return;
       }
       const attempts = record.attempts + 1;

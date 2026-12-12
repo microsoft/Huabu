@@ -116,7 +116,12 @@ async function startTurn(
       agentTarget,
       fixedTarget,
       // A node the person made by hand may not have its Agent bound yet.
-      ...(fixedTarget ? {} : { requestBinding: record.body.agentBinding }),
+      ...(fixedTarget
+        ? {}
+        : {
+            requestBinding:
+              agentTarget.agentBinding ?? record.body.agentBinding,
+          }),
       signal: controller.signal,
       logger: log,
     });
