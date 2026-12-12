@@ -11,7 +11,7 @@
 // after the web build, so it costs nothing at run time.
 
 import { readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** Vite's default `[name]-[hash].[ext]`: an 8-character base64url hash. */
@@ -25,7 +25,8 @@ export function unhashedAssets(dist) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) walk(path);
-      else if (!HASHED.test(entry.name)) found.push(relative(root, path));
+      else if (!HASHED.test(entry.name))
+        found.push(relative(root, path).split(sep).join('/'));
     }
   };
   walk(root);
