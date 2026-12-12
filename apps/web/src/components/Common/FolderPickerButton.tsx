@@ -30,7 +30,7 @@ interface FolderPickerButtonProps {
   title?: string;
   /**
    * Show these words instead of the folder icon, for a field that names the
-   * action ("Change…") rather than marking it with an icon.
+   * action ("Change") rather than marking it with an icon.
    */
   label?: string;
   className?: string;
