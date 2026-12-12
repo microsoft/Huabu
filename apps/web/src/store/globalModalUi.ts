@@ -3,7 +3,6 @@
 
 import { useSettingsUiStore } from './settingsUiStore';
 import { useShortcutsUiStore } from './shortcutsUiStore';
-import { useWorkspaceSwitcherUiStore } from './workspaceSwitcherUiStore';
 
 /**
  * Aggregated open-state for every app-wide modal.
@@ -21,6 +20,5 @@ import { useWorkspaceSwitcherUiStore } from './workspaceSwitcherUiStore';
 export function useAnyGlobalModalOpen(): boolean {
   const settingsOpen = useSettingsUiStore((s) => s.isOpen);
   const shortcutsOpen = useShortcutsUiStore((s) => s.isOpen);
-  const workspaceSwitcherOpen = useWorkspaceSwitcherUiStore((s) => s.isOpen);
-  return settingsOpen || shortcutsOpen || workspaceSwitcherOpen;
+  return settingsOpen || shortcutsOpen;
 }

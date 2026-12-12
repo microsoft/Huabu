@@ -157,10 +157,6 @@ describe('desktop Space Tab lifecycle', () => {
     tabs = makeTabs();
     tabs.ready(mocks.views[0].webContents as never);
     tabs.workspaceReady(mocks.views[0].webContents as never, 'workspace');
-    tabs.command(
-      { type: 'sync-workspace-capabilities', canChangeWorkspace: true },
-      mocks.views[0].webContents as never,
-    );
   });
 
   afterEach(() => {
@@ -456,33 +452,6 @@ describe('desktop Space Tab lifecycle', () => {
     expect(tabs.snapshot).toEqual(before);
   });
 
-  it('hides and rejects Workspace switching when Home reports a fixed server Workspace', () => {
-    const a = open('a');
-    const command = {
-      type: 'sync-workspace-capabilities',
-      canChangeWorkspace: false,
-    };
-    expect(() => tabs.command(command, a.webContents as never)).toThrow(
-      'Only Home',
-    );
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    tabs.command(command, mocks.views[0].webContents as never);
-    expect(tabs.snapshot.canChangeWorkspace).toBe(false);
-    expect(shell.webContents.send).toHaveBeenCalledWith('tabs:home-menu', null);
-    expect(() =>
-      tabs.command(
-        { type: 'open-home-menu', x: 76 },
-        shell.webContents as never,
-      ),
-    ).toThrow('Workspace switching is unavailable');
-    expect(() =>
-      tabs.command(
-        { ...command, canChangeWorkspace: 'false' },
-        mocks.views[0].webContents as never,
-      ),
-    ).toThrow('Invalid Workspace capabilities');
-  });
-
   it('rejects reordering and competing navigation while a replacement is saving', async () => {
     const parent = open('parent');
     const id = tabs.snapshot.activeId;
@@ -549,16 +518,13 @@ describe('desktop Space Tab lifecycle', () => {
     expect(space.webContents.reload).not.toHaveBeenCalled();
   });
 
-  it('returns to the Space list when activating a retained blank Tab after visiting Workspace setup', () => {
+  it('returns to the Space list when activating a retained blank Tab', () => {
     newTab();
-    tabs.open({ canvasId: null, homePath: '/setup' });
+    tabs.open({ canvasId: null });
     tabs.activate('new-tab');
     expect(mocks.views[0].webContents.send).toHaveBeenCalledWith(
       'tabs:navigate',
-      {
-        canvasId: null,
-        homePath: '/spaces',
-      },
+      { canvasId: null },
     );
   });
 
@@ -725,97 +691,6 @@ describe('desktop Space Tab lifecycle', () => {
         busy: false,
       }),
     );
-  });
-
-  it('opens the Home menu in Home, not underneath a Space view', () => {
-    const space = open('space-a');
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    expect(tabs.snapshot.activeId).toBe('home');
-    expect(mocks.views[0].webContents.send).toHaveBeenCalledWith(
-      'tabs:home-menu',
-      { x: 76 },
-    );
-    expect(shell.webContents.send).toHaveBeenCalledWith('tabs:home-menu', {
-      x: 76,
-    });
-    expect(space.webContents.send).not.toHaveBeenCalledWith(
-      'tabs:home-menu',
-      expect.anything(),
-    );
-  });
-
-  it('toggles the Home menu and restores Shell focus on Escape', () => {
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    tabs.command('close-home-menu', mocks.views[0].webContents as never);
-    expect(shell.webContents.send).toHaveBeenLastCalledWith(
-      'tabs:home-menu',
-      null,
-    );
-    expect(shell.webContents.focus).toHaveBeenCalledOnce();
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    expect(shell.webContents.send).toHaveBeenLastCalledWith(
-      'tabs:home-menu',
-      null,
-    );
-    expect(shell.webContents.focus).toHaveBeenCalledTimes(2);
-  });
-
-  it('dismisses on an outside press without stealing focus', () => {
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    tabs.command('dismiss-home-menu', mocks.views[0].webContents as never);
-    expect(shell.webContents.send).toHaveBeenLastCalledWith(
-      'tabs:home-menu',
-      null,
-    );
-    expect(shell.webContents.focus).not.toHaveBeenCalled();
-  });
-
-  it('closes Home menus when another Tab or Settings is opened', () => {
-    open('space-a');
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    const spaceId = tabs.snapshot.tabs.find(
-      (tab) => tab.canvasId === 'space-a',
-    )?.id;
-    if (!spaceId) throw new Error('Space Tab was not created');
-    tabs.activate(spaceId);
-    expect(
-      mocks.views[0].webContents.send.mock.calls.findLast(
-        ([channel]) => channel === 'tabs:home-menu',
-      ),
-    ).toEqual(['tabs:home-menu', null]);
-    tabs.command({ type: 'open-home-menu', x: 76 }, shell.webContents as never);
-    tabs.command('open-settings', shell.webContents as never);
-    expect(shell.webContents.send).toHaveBeenLastCalledWith(
-      'tabs:home-menu',
-      null,
-    );
-    expect(mocks.views[0].webContents.send).toHaveBeenLastCalledWith(
-      'menu:command',
-      'open-settings',
-    );
-  });
-
-  it.each([-1, NaN, Infinity, 1401])(
-    'rejects an invalid Home menu anchor: %s',
-    (x) => {
-      expect(() =>
-        tabs.command({ type: 'open-home-menu', x }, shell.webContents as never),
-      ).toThrow('Invalid Home menu position');
-    },
-  );
-
-  it('does not allow Space renderers to open or dismiss the Home menu', () => {
-    const space = open('space-a');
-    expect(() =>
-      tabs.command(
-        { type: 'open-home-menu', x: 76 },
-        space.webContents as never,
-      ),
-    ).toThrow('Only the desktop shell');
-    expect(() =>
-      tabs.command('close-home-menu', space.webContents as never),
-    ).toThrow('Only Home or the desktop shell');
   });
 
   it('keeps independent content pages alive and deduplicates navigation', () => {

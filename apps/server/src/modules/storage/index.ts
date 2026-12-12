@@ -49,6 +49,7 @@ export { storeSpaceOrderKeysOnDisk } from './backends/disk/space-order-keys.js';
 export {
   ensureWorkspaceManifestOnDisk,
   workspaceIdentityOnDisk,
+  WORKSPACE_MANIFEST_FILENAME,
 } from './backends/disk/workspace-repository.js';
 export { withCanvasMutex, updateNode } from '../canvas/write-coordinator.js';
 export type {

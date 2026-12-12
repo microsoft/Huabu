@@ -11,7 +11,13 @@ import { useIdentityStore } from '../../store/identityStore';
 import type { ExternalAgentsNavigation } from './agent-profiles/ExternalAgentsSettings';
 import type { Root } from 'react-dom/client';
 
-type RequestedTab = 'builtIn' | 'services' | 'agent' | 'people' | null;
+type RequestedTab =
+  | 'builtIn'
+  | 'services'
+  | 'agent'
+  | 'people'
+  | 'workspace'
+  | null;
 
 const mocks = vi.hoisted(() => ({
   init: vi.fn(),
@@ -20,6 +26,12 @@ const mocks = vi.hoisted(() => ({
   llmInit: vi.fn(),
   profileId: 'external',
   requestedTab: null as RequestedTab,
+  capabilities: null as null | {
+    canChangeWorkspace: boolean;
+    namedWorkspaces?: boolean;
+  },
+  desktopRole: null as null | 'home' | 'space',
+  openHomeFolderSettings: vi.fn(),
 }));
 
 vi.mock('react-i18next', () => ({
@@ -57,6 +69,23 @@ vi.mock('@/store/settingsUiStore', () => ({
       requestedTab: mocks.requestedTab,
       clearRequestedTab: mocks.clear,
     }),
+}));
+vi.mock('../../store/workspaceStore', () => ({
+  useWorkspaceStore: (
+    selector: (state: { capabilities: typeof mocks.capabilities }) => unknown,
+  ) => selector({ capabilities: mocks.capabilities }),
+}));
+vi.mock('../../hooks/useElectron', () => ({
+  getElectronBridge: () =>
+    mocks.desktopRole
+      ? { tabs: { context: { role: mocks.desktopRole } } }
+      : undefined,
+}));
+vi.mock('../Workspace/useOpenHomeFolderSettings', () => ({
+  useOpenHomeFolderSettings: () => mocks.openHomeFolderSettings,
+}));
+vi.mock('./sections/HomeFolderSettings', () => ({
+  HomeFolderSettings: () => <div data-testid="home-folder-settings" />,
 }));
 vi.mock('./agent-profiles/AgentDefaultsSettings', () => ({
   AgentDefaultsSettings: () => (
@@ -121,6 +150,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.profileId = 'external';
   mocks.requestedTab = null;
+  mocks.capabilities = null;
+  mocks.desktopRole = null;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -685,6 +716,59 @@ describe('Built-In Pi placement', () => {
     ).not.toBeNull();
     expect(
       container.querySelector('[data-testid="profile-management"]'),
+    ).toBeNull();
+  });
+});
+
+describe('the Home folder page', () => {
+  const tab = (label: string) =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('nav button'),
+    ).find((button) => button.textContent === label);
+  const open = () =>
+    act(async () => root.render(<SettingsModal isOpen onClose={() => {}} />));
+
+  it('is offered only where the caller may change the Workspace', async () => {
+    await open();
+    expect(tab('settings.homeFolder')).toBeUndefined();
+    expect(tab('settings.workspaces')).toBeUndefined();
+
+    // A request for it then falls back to a page that exists.
+    mocks.requestedTab = 'workspace';
+    await open();
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).toBeNull();
+    expect(
+      container.querySelector('[data-testid="agent-defaults"]'),
+    ).not.toBeNull();
+  });
+
+  it('opens on request, named for what a Workspace is on this Server', async () => {
+    mocks.capabilities = { canChangeWorkspace: true };
+    mocks.requestedTab = 'workspace';
+    await open();
+    expect(tab('settings.homeFolder')?.getAttribute('aria-current')).toBe(
+      'page',
+    );
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
+    ).not.toBeNull();
+
+    mocks.capabilities = { canChangeWorkspace: true, namedWorkspaces: true };
+    await open();
+    expect(tab('settings.homeFolder')).toBeUndefined();
+    expect(tab('settings.workspaces')).toBeDefined();
+  });
+
+  it('hands over to Home from a desktop Space tab instead of opening there', async () => {
+    mocks.capabilities = { canChangeWorkspace: true };
+    mocks.desktopRole = 'space';
+    await open();
+    await act(async () => tab('settings.homeFolder')?.click());
+    expect(mocks.openHomeFolderSettings).toHaveBeenCalledOnce();
+    expect(
+      container.querySelector('[data-testid="home-folder-settings"]'),
     ).toBeNull();
   });
 });

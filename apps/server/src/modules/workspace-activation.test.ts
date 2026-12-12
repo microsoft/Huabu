@@ -1,7 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -12,6 +18,7 @@ import {
   WorkspaceActivationInProgressError,
   WorkspaceActivationTimeoutError,
 } from './workspace-activation.js';
+import { WorkspacePathError } from './workspace-path-error.js';
 import {
   acquireWorkspaceOperationLease,
   getWorkspacePath,
@@ -49,6 +56,49 @@ describe('workspace activation isolation', () => {
         timeoutMs: 1_000,
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('names the cause when the real worker cannot create the folder', async () => {
+    const file = path.join(tempDir('huabu-workspace-file-'), 'not-a-folder');
+    writeFileSync(file, '', 'utf8');
+
+    await expect(
+      runWorkspacePreparation(path.join(file, 'Huabu'), { timeoutMs: 20_000 }),
+    ).rejects.toMatchObject({
+      name: 'WorkspacePathError',
+      code: 'WORKSPACE_PATH_NOT_A_FOLDER',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'names the cause when an existing Home folder cannot be read',
+    async () => {
+      const folder = tempDir('huabu-workspace-unreadable-');
+      const manifest = path.join(folder, '.workspace.json');
+      writeFileSync(manifest, '{}', 'utf8');
+      chmodSync(manifest, 0o000);
+      try {
+        await expect(
+          runWorkspacePreparation(folder, { timeoutMs: 20_000 }),
+        ).rejects.toMatchObject({ code: 'WORKSPACE_PATH_NOT_WRITABLE' });
+      } finally {
+        chmodSync(manifest, 0o600);
+      }
+    },
+  );
+
+  it('keeps a failure without a system error code as a plain error', async () => {
+    const workerPath = worker(
+      `process.send({ ok: false, message: 'Migration failed' });`,
+    );
+    const failure = await runWorkspacePreparation(
+      tempDir('huabu-workspace-target-'),
+      { workerPath, timeoutMs: 1_000 },
+    ).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toBeInstanceOf(WorkspacePathError);
+    expect((failure as Error).message).toBe('Migration failed');
   });
 
   it('terminates and rejects an unresponsive preparation child', async () => {

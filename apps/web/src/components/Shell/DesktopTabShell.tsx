@@ -16,7 +16,7 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { AlertTriangle, Folder, House, Plus, Settings, X } from 'lucide-react';
+import { AlertTriangle, House, Plus, Settings, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
@@ -177,7 +177,6 @@ function DesktopTabItem({
 export default function DesktopTabShell() {
   const bridge = getElectronBridge();
   const tabs = bridge?.tabs;
-  const homeMenuSupported = typeof tabs?.onHomeMenu === 'function';
   const { t } = useTranslation();
   const [snapshot, setSnapshot] = useState<DesktopTabsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -190,7 +189,6 @@ export default function DesktopTabShell() {
     [],
   );
   const [fullScreen, setFullScreen] = useState(false);
-  const [homeMenuOpen, setHomeMenuOpen] = useState(false);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [pendingMove, setPendingMove] = useState<{
     id: string;
@@ -223,10 +221,6 @@ export default function DesktopTabShell() {
       live = false;
       unsubscribe();
     };
-  }, [tabs]);
-
-  useEffect(() => {
-    return tabs?.onHomeMenu?.((position) => setHomeMenuOpen(position !== null));
   }, [tabs]);
 
   useEffect(() => {
@@ -304,15 +298,6 @@ export default function DesktopTabShell() {
         if (!result.ok && !result.cancelled) setError(result.error);
       })
       .catch((failure: unknown) => setError(String(failure)));
-  };
-  const openWorkspaceMenu = (button: HTMLButtonElement) => {
-    button.focus();
-    run(
-      tabs.command({
-        type: 'open-home-menu',
-        x: button.getBoundingClientRect().left,
-      }),
-    );
   };
   const onTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -486,28 +471,6 @@ export default function DesktopTabShell() {
         >
           <Settings aria-hidden />
         </Button>
-        {homeMenuSupported && snapshot?.canChangeWorkspace && (
-          <Button
-            variant="ghost"
-            size="md"
-            iconOnly
-            className={cn('shrink-0', bridge.platform === 'win32' && 'ml-1')}
-            style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
-            aria-label={t('workspace.switcher')}
-            aria-haspopup="menu"
-            aria-expanded={homeMenuOpen}
-            disabled={snapshot?.busy}
-            onClick={(event) => openWorkspaceMenu(event.currentTarget)}
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                openWorkspaceMenu(event.currentTarget);
-              }
-            }}
-          >
-            <Folder aria-hidden />
-          </Button>
-        )}
       </div>
       {createPortal(
         <DragOverlay dropAnimation={null}>

@@ -2,11 +2,9 @@
 // Licensed under the MIT license.
 
 import {
-  ChevronDown,
   Download,
   FolderInput,
   FolderUp,
-  Layers,
   MoreHorizontal,
   Plus,
   Search,
@@ -35,7 +33,7 @@ import { Header } from '../components/Panels/Header/Header';
 import { SpaceDeletionDialog } from '../components/Space/SpaceDeletionDialog';
 import { SpaceOrganizationPopover } from '../components/Space/SpaceOrganizationPopover';
 import { useSpaceParentMove } from '../components/Space/useSpaceParentMove';
-import { WorkspaceSwitcherButton } from '../components/Workspace/WorkspaceSwitcherPopover';
+import { useOpenHomeFolderSettings } from '../components/Workspace/useOpenHomeFolderSettings';
 import { APP_NAME } from '../config/app';
 import { useCanvasActions } from '../hooks/useCanvasActions';
 import {
@@ -113,6 +111,7 @@ export default function CanvasListPage() {
     (s) => s.capabilities?.namedWorkspaces === true,
   );
   const canCreateSpaces = useCanCreateSpaces();
+  const openHomeFolderSettings = useOpenHomeFolderSettings();
   const setCanvasCount = useWorkspaceStore((s) => s.setCanvasCount);
   const setSpaceTitle = useWorkspaceStore((s) => s.setSpaceTitle);
   const workspaceSyncing = useWorkspaceStore((s) => s.isSyncing);
@@ -330,8 +329,8 @@ export default function CanvasListPage() {
   );
 
   // A named Workspace is shown by its name alone: a "Workspace:" prefix
-  // read as "Workspace: Workspace" for the default one. The chevron marks
-  // it as the switcher it is; the tooltip still names the category.
+  // read as "Workspace: Workspace" for the default one. The tooltip still
+  // names the category.
   const workspaceName = (
     <span className="inline-flex max-w-full items-center gap-0.5">
       <span className="truncate">
@@ -342,29 +341,10 @@ export default function CanvasListPage() {
             : t('workspace.workspacePrefix')}
         {workspaceLabel}
       </span>
-      {canChangeWorkspace && (
-        <ChevronDown size={12} className="shrink-0" aria-hidden />
-      )}
     </span>
   );
   const workspaceSwitcher =
-    isDesktopHome || !workspaceLabel ? null : namedWorkspaces &&
-      canChangeWorkspace ? (
-      // Named Workspaces switch in place, from a popover over this page.
-      <WorkspaceSwitcherButton
-        label={workspaceLabel}
-        className="group border-info bg-info-bg text-info-fg hover:bg-info-bg-hover focus-visible:ring-info ml-1 inline-flex h-8 max-w-[min(20rem,45vw)] min-w-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-      >
-        <Layers size={14} className="shrink-0" aria-hidden />
-        <span className="truncate">{workspaceLabel}</span>
-        {/* Points up while the quick switch is open. */}
-        <ChevronDown
-          size={12}
-          className="shrink-0 transition-transform group-aria-expanded:rotate-180"
-          aria-hidden
-        />
-      </WorkspaceSwitcherButton>
-    ) : (
+    isDesktopHome || !workspaceLabel ? null : (
       <Tooltip
         content={
           <div className="text-center">
@@ -385,12 +365,14 @@ export default function CanvasListPage() {
         }
       >
         {canChangeWorkspace ? (
-          <Link
-            to="/setup"
-            className="text-fg-subtle hover:text-fg-default mt-0.5 ml-1 truncate text-xs transition-colors"
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-fg-subtle hover:text-fg-default mt-0.5 ml-1 min-w-0"
+            onClick={openHomeFolderSettings}
           >
             {workspaceName}
-          </Link>
+          </Button>
         ) : (
           <span className="text-fg-subtle mt-0.5 ml-1 cursor-default truncate text-xs">
             {workspaceName}

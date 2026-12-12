@@ -59,9 +59,10 @@ export default function QuickStart() {
 
       <H2>2. Choose a Home Folder</H2>
       <P>
-        On first launch, select a local folder and open it as your{' '}
-        <strong>Home</strong>. Huabu stores your Spaces and their materials in
-        this folder so you can choose where your work lives.
+        On first launch, Huabu suggests a folder to open as your{' '}
+        <strong>Home</strong>; keep it or choose another. Huabu stores your
+        Spaces and their materials in this folder so you can choose where your
+        work lives.
       </P>
 
       <H2>3. Connect your agent</H2>
