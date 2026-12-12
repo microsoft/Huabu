@@ -61,10 +61,12 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
         });
       }
       // A field the page does not send keeps its saved value.
-      return setSpaceAssistantSettings({
+      await setSpaceAssistantSettings({
         ...(await getSpaceAssistantSettings()),
         ...parsed.data,
       });
+      // The answer is what was stored, read back, not what the request said.
+      return getSpaceAssistantSettings();
     },
   );
 
