@@ -218,6 +218,10 @@ describe('ThreadChatInput', () => {
     act(() =>
       chat.setQueuedTurnStatus(session.threadId, 'queued-1', 'pending'),
     );
+    // A running turn does not stop the pause from being lifted.
+    act(() => chat.setThreadLoading(session.threadId, true));
+    expect(resume?.disabled).toBe(false);
+    act(() => chat.setThreadLoading(session.threadId, false));
     act(() =>
       container
         ?.querySelector<HTMLButtonElement>(
