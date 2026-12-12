@@ -447,11 +447,14 @@ export class SpaceDispatchService {
     this.timers.delete(scope);
     if (next < Infinity && !this.stopped) {
       // For the Workspace this pump is for, not whichever one is active then.
-      const timer = setTimeout(() => {
-        // A fired timer must not block a retry if the pump fails before it clears it.
-        this.timers.delete(scope);
-        this.kickFor(workspaceId);
-      }, Math.max(0, next - now));
+      const timer = setTimeout(
+        () => {
+          // A fired timer must not block a retry if the pump fails before it clears it.
+          this.timers.delete(scope);
+          this.kickFor(workspaceId);
+        },
+        Math.max(0, next - now),
+      );
       timer.unref();
       this.timers.set(scope, timer);
     }
