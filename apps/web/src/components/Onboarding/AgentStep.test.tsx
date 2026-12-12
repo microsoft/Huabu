@@ -12,6 +12,9 @@ const mocks = vi.hoisted(() => ({
   openSettings: vi.fn(),
   recheck: vi.fn(),
   remoteDesktop: false,
+  /** This computer's own connection, in a desktop app on a remote Server. */
+  localAgent: { status: 'disabled' } as { status: string; agentletId?: string },
+  copy: vi.fn(async (_text: string) => {}),
   /** What the connected device's catalogue says about each supported Agent. */
   catalogue: [] as Array<{
     id: string;
@@ -40,7 +43,18 @@ vi.mock('react-i18next', () => ({
 vi.mock('../Common/Toast', () => ({ toast: mocks.toast }));
 vi.mock('../../hooks/useElectron', () => ({
   getElectronBridge: () =>
-    mocks.remoteDesktop ? { isRemoteServer: true, localAgent: {} } : null,
+    mocks.remoteDesktop
+      ? {
+          isRemoteServer: true,
+          localAgent: {
+            getState: async () => mocks.localAgent,
+            onState: () => () => {},
+          },
+        }
+      : null,
+}));
+vi.mock('../../utils/io/clipboard', () => ({
+  copyToClipboard: (text: string) => mocks.copy(text),
 }));
 vi.mock('../../store/acpProfilesStore', () => ({
   useAcpProfilesStore: (select: (state: typeof mocks.state) => unknown) =>
@@ -70,7 +84,6 @@ vi.mock('../Settings/agent-profiles/useDetectedClis', () => ({
 let root: Root;
 let container: HTMLDivElement;
 const onFinish = vi.fn();
-const writeText = vi.fn(async (_text: string) => {});
 
 const render = () =>
   act(async () => root.render(<AgentStep onFinish={onFinish} />));
@@ -107,10 +120,7 @@ beforeEach(() => {
     connectedDevices: [],
     folderPickerAgentletId: null,
   });
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
-  });
+  mocks.localAgent = { status: 'disabled' };
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -143,8 +153,12 @@ it('lists the Agents that are ready, and only those', async () => {
   mocks.state.connectedDevices = [
     { agentletId: 'this', displayName: 'studio: darwin arm64' },
   ];
+  mocks.state.folderPickerAgentletId = 'this';
   mocks.catalogue = [{ ...COPILOT_MISSING }];
   await render();
+
+  // With Agents ready nothing is asked about the ones that are not.
+  expect(mocks.catalogueEnabled).toBe(false);
 
   // The device a Profile is named after goes without saying here. Hidden Profiles, ones whose device left, and Agents that are not
   // installed are all left out.
@@ -176,11 +190,17 @@ it('with no Agent ready, lists what this machine could run and copies its instal
     },
   ];
   await render();
-  // What is missing is asked of this machine's own device.
+  // What is missing is asked of this machine's own device. An Agent that is
+  // installed but has no Profile is added in Settings.
   expect(mocks.catalogueTarget).toEqual({ agentletId: 'this' });
-  expect(rows()).toEqual(['GitHub Copilotonboarding.copyInstall']);
+  expect(rows()).toEqual([
+    'GitHub Copilotonboarding.copyInstall',
+    'Claude Agentonboarding.addAgent',
+  ]);
+  await click(button('onboarding.addAgent'));
+  expect(mocks.openSettings).toHaveBeenCalledExactlyOnceWith('agent');
   await click(button('onboarding.copyInstall'));
-  expect(writeText).toHaveBeenCalledExactlyOnceWith(
+  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(
     'npm install -g @github/copilot',
   );
   expect(mocks.toast).toHaveBeenCalledWith('settings.installHintCopied', {
@@ -210,6 +230,29 @@ it('does not hold anyone when the Agents could not be read', async () => {
   await render();
   expect(button('onboarding.detecting')).toBeUndefined();
   expect(button('onboarding.later')).toBeDefined();
+});
+
+it("asks only this computer what it could run, not another person's device", async () => {
+  mocks.state.connectedDevices = [
+    { agentletId: 'server', displayName: 'server' },
+    { agentletId: 'laptop', displayName: 'laptop' },
+  ];
+  mocks.state.folderPickerAgentletId = 'server';
+  mocks.catalogue = [{ ...COPILOT_MISSING }];
+
+  // A desktop app on someone else's Server, before this computer connects.
+  mocks.remoteDesktop = true;
+  await render();
+  expect(mocks.catalogueEnabled).toBe(false);
+  expect(container.querySelector('ul')).toBeNull();
+
+  // Once it is connected, its own catalogue is the one shown.
+  mocks.localAgent = { status: 'connected', agentletId: 'laptop' };
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render();
+  expect(mocks.catalogueEnabled).toBe(true);
+  expect(mocks.catalogueTarget).toEqual({ agentletId: 'laptop' });
 });
 
 it("offers to connect this computer in a desktop app on someone else's Server", async () => {

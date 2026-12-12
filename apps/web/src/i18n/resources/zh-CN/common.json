@@ -956,7 +956,8 @@
     "agentNotInstalled": "未安装",
     "copyInstall": "复制安装命令",
     "connectThisDevice": "在设置中连接这台电脑",
-    "reopen": "新手指引"
+    "reopen": "新手指引",
+    "addAgent": "添加"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "请从 Home 或父 Space 中删除此 Space。",

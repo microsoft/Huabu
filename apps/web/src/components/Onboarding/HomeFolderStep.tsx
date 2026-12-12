@@ -135,6 +135,11 @@ export function HomeFolderStep({
     (s) => s.capabilities?.namedWorkspaces === true,
   );
   const ready = useWorkspaceStore((s) => s.isReady);
+  // An open Workspace the Server does not let the caller change (managed
+  // mode, say) is shown as it is; there is nothing to choose.
+  const fixed = useWorkspaceStore(
+    (s) => s.isReady && s.capabilities?.canChangeWorkspace !== true,
+  );
   const currentPath = useWorkspaceStore((s) => s.workspacePath);
   const syncing = useWorkspaceStore((s) => s.isSyncing);
   const storeError = useWorkspaceStore((s) => s.error);
@@ -144,7 +149,8 @@ export function HomeFolderStep({
   const activateWorkspace = useWorkspaceStore((s) => s.activateRecentWorkspace);
   const [value, setValue] = useState(() => {
     const state = useWorkspaceStore.getState();
-    if (state.isReady) return state.workspacePath ?? '';
+    // A Workspace without a folder the caller may see is named instead.
+    if (state.isReady) return state.workspacePath ?? state.workspaceName ?? '';
     if (state.capabilities?.namedWorkspaces)
       return t('onboarding.defaultWorkspaceName');
     // The folder used last time could not be opened: keep it in the field,
@@ -203,7 +209,7 @@ export function HomeFolderStep({
   const submit = () => {
     if (busy) return;
     // Nothing chosen that differs from what is open: just go on.
-    if (ready && (named || trimmed === currentPath)) return onDone();
+    if (fixed || (ready && (named || trimmed === currentPath))) return onDone();
     if (!trimmed) return;
     if (named)
       run(
@@ -253,7 +259,7 @@ export function HomeFolderStep({
         <Button
           size="lg"
           className="min-w-40"
-          disabled={busy || (!trimmed && !(ready && named))}
+          disabled={busy || (!trimmed && !fixed && !(ready && named))}
           onClick={submit}
         >
           {busy ? (
@@ -286,10 +292,10 @@ export function HomeFolderStep({
           label={t(named ? 'onboarding.nameLabel' : 'workspace.folder')}
           mono={!named}
           invalid={retrying && !!message}
-          disabled={busy}
+          disabled={busy || fixed}
           describedBy={message || (!named && serverHost) ? noteId : undefined}
         >
-          {!named && (
+          {!named && !fixed && (
             <FolderPickerButton
               size="md"
               label={t('onboarding.change')}
@@ -316,7 +322,7 @@ export function HomeFolderStep({
           <WorkspaceList
             workspaces={workspaces}
             aria-labelledby={listId}
-            disabled={busy}
+            disabled={busy || fixed}
             onChoose={(workspace) => {
               if (workspace.active) return;
               run(

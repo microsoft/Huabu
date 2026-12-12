@@ -956,7 +956,8 @@
     "agentNotInstalled": "Not installed",
     "copyInstall": "Copy install command",
     "connectThisDevice": "Connect this computer in Settings",
-    "reopen": "Setup guide"
+    "reopen": "Setup guide",
+    "addAgent": "Add"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "Delete this Space from Home or its parent Space.",

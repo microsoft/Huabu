@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { ArrowRight, Check, Copy, RefreshCw } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
@@ -10,6 +10,7 @@ import { getElectronBridge } from '../../hooks/useElectron';
 import { useAcpProfilesStore } from '../../store/acpProfilesStore';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
 import { getDefaultAgentIcon, readAgentIcon } from '../../utils/agentIcon';
+import { copyToClipboard } from '../../utils/io/clipboard';
 import { AgentIcon, type AgentIconValue } from '../Common/AgentIcon';
 import { Button } from '../Common/Button';
 import { cn } from '../Common/cn';
@@ -22,6 +23,36 @@ interface AgentStepProps {
   corner?: ReactNode;
   /** Called to end the guide: with an Agent ready, or leaving it for later. */
   onFinish: (outcome: 'completed' | 'skipped') => void;
+}
+
+/**
+ * The device that is this computer, among the connected ones.
+ *
+ * A desktop app on someone else's Server knows it from its own connection to
+ * that Server, and has none until this computer is connected. Otherwise the
+ * Server runs on this computer and names its own device.
+ */
+function useThisDeviceId(serverDeviceId: string | null): string | undefined {
+  const bridge = getElectronBridge();
+  const localAgent = bridge?.isRemoteServer ? bridge.localAgent : undefined;
+  const [ownDeviceId, setOwnDeviceId] = useState<string>();
+  useEffect(() => {
+    if (!localAgent) return;
+    let live = true;
+    const apply = (state: { agentletId?: string; status: string }) => {
+      if (live)
+        setOwnDeviceId(
+          state.status === 'connected' ? state.agentletId : undefined,
+        );
+    };
+    void localAgent.getState().then(apply, () => {});
+    const unsubscribe = localAgent.onState(apply);
+    return () => {
+      live = false;
+      unsubscribe();
+    };
+  }, [localAgent]);
+  return localAgent ? ownDeviceId : (serverDeviceId ?? undefined);
 }
 
 /** One line of the Agent list: its avatar, its name, and where it stands. */
@@ -64,10 +95,11 @@ function AgentRow({
  * would only be noise beside them. Which Agent a conversation uses is decided
  * as it always is, not here.
  *
- * With no Agent ready the step explains itself in one line, lists the Agents
- * a connected device could run, each with its install command to copy, and
- * offers to look again or to set one up later; the guide never holds anyone
- * here.
+ * With no Agent ready the step explains itself in one line and lists the
+ * Agents this computer could run: one that is not installed has its install
+ * command to copy, one that is installed but not yet added leads to Settings,
+ * where Agents are added. It offers to look again or to set one up later; the
+ * guide never holds anyone here.
  */
 export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
   const { t } = useTranslation();
@@ -79,21 +111,13 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
   const profiles = useAcpProfilesStore((s) => s.profiles);
   const selectable = useAcpProfilesStore((s) => s.selectableProfileIds);
   const devices = useAcpProfilesStore((s) => s.connectedDevices);
-  const localDeviceId = useAcpProfilesStore((s) => s.folderPickerAgentletId);
+  const serverDeviceId = useAcpProfilesStore((s) => s.folderPickerAgentletId);
   const openSettings = useSettingsUiStore((s) => s.open);
+  const thisDeviceId = useThisDeviceId(serverDeviceId);
 
   useEffect(() => {
     void init();
   }, [init]);
-
-  // The device whose missing Agents are worth listing: this machine's when
-  // it is connected, otherwise the first connected one.
-  const deviceId =
-    devices.find((device) => device.agentletId === localDeviceId)?.agentletId ??
-    devices[0]?.agentletId;
-  const catalogue = useDetectedClis(deviceId !== undefined, {
-    agentletId: deviceId,
-  });
 
   // An automatic Profile is named "Agent (device)". With the device already
   // implied, the Agent's own name is enough here.
@@ -106,10 +130,16 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
   const ready = profiles.filter(
     (profile) => profile.visible !== false && selectable.includes(profile.id),
   );
-  const missing =
-    ready.length === 0
-      ? catalogue.detectedClis.filter((agent) => agent.status !== 'ready')
-      : [];
+  // What could be installed is asked only when nothing is ready, and only of
+  // this computer: another device's install commands are for another system.
+  const deviceId = devices.find(
+    (device) => device.agentletId === thisDeviceId,
+  )?.agentletId;
+  const catalogue = useDetectedClis(
+    loaded && ready.length === 0 && deviceId !== undefined,
+    { agentletId: deviceId },
+  );
+  const available = ready.length === 0 ? catalogue.detectedClis : [];
   // Before the first answer there is nothing to say about any Agent yet.
   const detecting = !loaded && !failed;
   const lookAgain = () => {
@@ -117,7 +147,7 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
     catalogue.recheck();
   };
   const copyInstall = (command: string) => {
-    navigator.clipboard.writeText(command).then(
+    copyToClipboard(command).then(
       () => toast(t('settings.installHintCopied'), { tone: 'success' }),
       (error: unknown) =>
         toast(error instanceof Error ? error.message : String(error), {
@@ -190,7 +220,7 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
         ) : undefined
       }
     >
-      {(ready.length > 0 || missing.length > 0) && (
+      {(ready.length > 0 || available.length > 0) && (
         <ul
           aria-label={t('onboarding.agentTitle')}
           // A long catalogue scrolls inside the panel; the buttons stay put.
@@ -209,14 +239,24 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
               </span>
             </AgentRow>
           ))}
-          {missing.map((agent) => (
+          {available.map((agent) => (
             <AgentRow
               key={agent.id}
               icon={getDefaultAgentIcon(agent.id)}
               name={agent.displayName}
               ready={false}
             >
-              {agent.installHint ? (
+              {agent.status === 'ready' ? (
+                // Installed, but no Profile for it yet: Settings adds one.
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => openSettings('agent')}
+                >
+                  {t('onboarding.addAgent')}
+                </Button>
+              ) : agent.installHint ? (
                 <Button
                   variant="ghost"
                   tone="info"

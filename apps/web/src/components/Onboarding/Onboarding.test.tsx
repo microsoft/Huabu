@@ -28,7 +28,11 @@ const mocks = vi.hoisted(() => ({
     error: null as string | null,
     suggestedPath: '/Users/me/Huabu' as string | null,
     recentWorkspaces: [] as WorkspaceDescriptor[],
-    capabilities: null as null | { namedWorkspaces: boolean },
+    workspaceName: null as string | null,
+    capabilities: null as null | {
+      namedWorkspaces?: boolean;
+      canChangeWorkspace?: boolean;
+    },
     init: vi.fn(async () => true),
     selectWorkspace: vi.fn(async (_path: string) => {}),
     createWorkspace: vi.fn(async (_name: string) => {}),
@@ -133,11 +137,12 @@ beforeEach(() => {
     mode: 'free',
     isReady: false,
     workspacePath: null,
+    workspaceName: null,
     isSyncing: false,
     error: null,
     suggestedPath: '/Users/me/Huabu',
     recentWorkspaces: [],
-    capabilities: null,
+    capabilities: { canChangeWorkspace: true },
   });
   useOnboardingStore.setState({
     phase: 'pending',
@@ -260,7 +265,10 @@ it("says whose folders the path names when the Server is another machine's", asy
 });
 
 it('creates a named Workspace from the suggested name', async () => {
-  mocks.state.capabilities = { namedWorkspaces: true };
+  mocks.state.capabilities = {
+    namedWorkspaces: true,
+    canChangeWorkspace: true,
+  };
   await render();
   expect(container.querySelector('h1')?.textContent).toBe(
     'onboarding.nameTitle',
@@ -279,7 +287,10 @@ it('creates a named Workspace from the suggested name', async () => {
 });
 
 it('opens a Workspace the person can already enter', async () => {
-  mocks.state.capabilities = { namedWorkspaces: true };
+  mocks.state.capabilities = {
+    namedWorkspaces: true,
+    canChangeWorkspace: true,
+  };
   mocks.state.recentWorkspaces = [
     {
       workspaceId: 'team',
@@ -416,4 +427,23 @@ it('stays on the step when a switch away from the open folder fails', async () =
   await click(button('onboarding.continue'));
   expect(useOnboardingStore.getState().step).toBe('homeFolder');
   expect(button('onboarding.retry')).toBeDefined();
+});
+
+it('shows a Workspace the Server fixes as it is, and lets the guide go on', async () => {
+  useOnboardingStore.getState().reopen();
+  Object.assign(mocks.state, {
+    mode: 'managed',
+    isReady: true,
+    workspacePath: null,
+    workspaceName: 'Team Home',
+    capabilities: { canChangeWorkspace: false },
+  });
+  await render();
+  expect(field().value).toBe('Team Home');
+  expect(field().disabled).toBe(true);
+  expect(button('onboarding.change')).toBeUndefined();
+
+  await click(button('onboarding.continue'));
+  expect(mocks.switcher.openPath).not.toHaveBeenCalled();
+  expect(useOnboardingStore.getState().step).toBe('agent');
 });
