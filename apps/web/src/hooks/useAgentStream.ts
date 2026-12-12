@@ -277,14 +277,15 @@ export function useAgentStream(
           return;
         }
         const prepared = prepareAgentTurnRetry(session, message, mode);
-        // Like any direct send, the resend is the user's answer to the failure
-        // that paused the queue: a failure of its own pauses it again.
-        useChatStore.getState().setQueuePaused(session.threadId, false);
         await dispatchAgentTurn(prepared, {
           canDispatch,
-          // The resend takes the place of an attempt that was never delivered,
-          // which history would otherwise keep beside it.
           onStarted: () => {
+            // The resend is the user's answer to the failure that paused the
+            // queue. Only a retry that really starts lifts the pause (one
+            // refused as busy leaves it); a failure of its own pauses it again.
+            useChatStore.getState().setQueuePaused(session.threadId, false);
+            // It also takes the place of an attempt that was never delivered,
+            // which history would otherwise keep beside it.
             if (message.delivery !== 'undelivered') return;
             const chat = useChatStore.getState();
             chat.setMessages(

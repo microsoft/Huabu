@@ -722,6 +722,37 @@ describe('queued composer turns', () => {
     expect(mocks.stream.mock.calls[2][0]).toBe('Second');
   });
 
+  it('keeps the queue paused when a Retry is refused as busy', async () => {
+    const gate = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await gate.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    act(() => useChatStore.getState().setQueuePaused(session.threadId, true));
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    await act(async () => hook.retryStream(message, 'operate'));
+    expect(mocks.stream).toHaveBeenCalledTimes(1);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(true);
+    gate.resolve();
+    await act(async () => {
+      await running;
+    });
+  });
+
   it('pauses the queue again when a Retry fails too', async () => {
     const failFirst = deferred();
     mocks.stream.mockImplementationOnce(
