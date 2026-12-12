@@ -2,7 +2,8 @@
 // Licensed under the MIT license.
 
 import { execFile } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -14,6 +15,7 @@ import { UNRESTRICTED_ACCESS } from '../identity/service.js';
 import {
   backfillArtifactImageSizes,
   lookupImageSizes,
+  publishImageArtifact,
   readImageSize,
 } from '../storage/backends/blob/artifact-image-sizes.js';
 import {
@@ -56,6 +58,48 @@ it('extracts oriented JPEG display dimensions without reading past the header bu
   ]);
   expect(readImageSize(lateHeader)).toBeNull();
   expect(readImageSize(Buffer.from('not image bytes'))).toBeNull();
+});
+
+it('cancels a stalled image upload on a downstream write failure', async () => {
+  const mounted = await mountTestWorkspace({
+    structured: { kind: 'disk' },
+    blobs: { kind: 'disk' },
+  });
+  const upload = new Readable({ read() {} });
+  const failure = new Error('Write failed');
+  let timedOut = false;
+  const cleanup = setTimeout(() => {
+    timedOut = true;
+    upload.destroy();
+  }, 1000);
+  try {
+    expect((await createSpace('owner')).ok).toBe(true);
+    const blobs = mounted.storage.blobs.space('owner').artifacts;
+    vi.spyOn(blobs, 'put').mockImplementationOnce(async (_name, body) => {
+      if (Buffer.isBuffer(body)) throw new Error('Expected an upload stream');
+      await pipeline(
+        body,
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            setImmediate(() => callback(failure));
+          },
+        }),
+      );
+      throw new Error('Expected the pipeline to fail');
+    });
+    upload.push(PNG);
+    const owner = space('owner');
+    await expect(
+      publishImageArtifact(owner, blobs, 'stalled.png', upload, 'workspace'),
+    ).rejects.toBe(failure);
+    expect(upload.destroyed).toBe(true);
+    expect(timedOut).toBe(false);
+    expect(await lookupImageSizes(owner, ['stalled.png'])).toEqual(new Map());
+  } finally {
+    clearTimeout(cleanup);
+    upload.destroy();
+    await mounted.close();
+  }
 });
 
 it('backfills only the explicitly selected non-default SQL Workspace', async () => {

@@ -655,6 +655,44 @@ describe('spaceDocumentStore pooled save draining and discard', () => {
     );
   });
 
+  it('keeps reserved dimensions for an unsaved Note body retained on reload', async () => {
+    const local = {
+      id: 'note-1',
+      type: 'note',
+      position: { x: 0, y: 0 },
+      data: { content: '![Local](local.png)' },
+    };
+    const localSize = { width: 100, height: 200 };
+    const remoteSize = { width: 200, height: 100 };
+    apiMocks.getCanvas.mockResolvedValueOnce({
+      version: 1,
+      state: { nodes: [local], edges: [] },
+      access: { write: true },
+      noteImageSizes: { 'pooled-space': { 'local.png': localSize } },
+    });
+    await ensureSpaceLoaded('pooled-space');
+    const draft = `${local.data.content}\n\nUnsaved text`;
+    updateSpaceNodeData('pooled-space', local.id, { content: draft });
+
+    apiMocks.getCanvas.mockResolvedValueOnce({
+      version: 2,
+      state: {
+        nodes: [{ ...local, data: { content: '![Remote](remote.png)' } }],
+        edges: [],
+      },
+      access: { write: true },
+      noteImageSizes: { 'pooled-space': { 'remote.png': remoteSize } },
+    });
+    await ensureSpaceLoaded('pooled-space', { force: true });
+
+    const current = useSpaceDocumentStore.getState().documents['pooled-space'];
+    expect(current.version).toBe(2);
+    expect(current.nodes[0].data.content).toBe(draft);
+    expect(getNoteImageSizes('pooled-space')).toEqual({
+      'pooled-space': { 'local.png': localSize, 'remote.png': remoteSize },
+    });
+  });
+
   it('rejects a forced reload snapshot older than the live streamed document version', async () => {
     let onEvent:
       | ((event: { type: string; data: Record<string, unknown> }) => void)

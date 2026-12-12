@@ -3,7 +3,8 @@
 
 import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { Readable } from 'node:stream';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 import { imageSize } from 'image-size';
 
@@ -15,6 +16,7 @@ import { normalizeBlobName } from '../../ports/blob.js';
 import type { BlobScope } from '../../ports/blob.js';
 import type { SpaceHandle } from '../../ports/structured.js';
 import type { ArtifactImageSize } from '@huabu/shared';
+import type { Readable } from 'node:stream';
 import type { Pool } from 'pg';
 
 const log = getLogger('artifact-image-sizes');
@@ -51,22 +53,32 @@ export function readImageSize(bytes: Buffer): ArtifactImageSize | null {
   }
 }
 
-function capturePrefix(body: Readable) {
+async function withCapturedPrefix<T>(
+  body: Readable,
+  consume: (stream: Readable) => Promise<T>,
+): Promise<{ result: T; size: ArtifactImageSize | null }> {
   const header = Buffer.allocUnsafe(HEADER_BYTES);
   let length = 0;
-  const stream = Readable.from(
-    (async function* () {
-      for await (const chunk of body) {
-        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        if (length < header.length) {
-          length += bytes.copy(header, length, 0, header.length - length);
-        }
-        yield bytes;
-      }
-    })(),
-    { objectMode: false },
-  );
-  return { stream, header: () => header.subarray(0, length) };
+  const stream = new Transform({
+    transform(bytes: Buffer, _encoding, callback) {
+      if (length < header.length)
+        length += bytes.copy(header, length, 0, header.length - length);
+      callback(null, bytes);
+    },
+  });
+  const [consumed, transferred] = await Promise.allSettled([
+    Promise.resolve()
+      .then(() => consume(stream))
+      // Abort the upstream pipeline even when the consumer fails before reading.
+      .finally(() => stream.destroy()),
+    pipeline(body, stream),
+  ]);
+  if (consumed.status === 'rejected') throw consumed.reason;
+  if (transferred.status === 'rejected') throw transferred.reason;
+  return {
+    result: consumed.value,
+    size: readImageSize(header.subarray(0, length)),
+  };
 }
 
 /**
@@ -86,11 +98,9 @@ export async function publishImageArtifact(
   return serializePublication(
     JSON.stringify([workspaceKey, handle.canvasId, key]),
     async () => {
-      const captured = Buffer.isBuffer(body)
-        ? { stream: body, header: () => body }
-        : capturePrefix(body);
-      const info = await blobs.put(name, captured.stream);
-      const size = readImageSize(captured.header());
+      const { result: info, size } = Buffer.isBuffer(body)
+        ? { result: await blobs.put(name, body), size: readImageSize(body) }
+        : await withCapturedPrefix(body, (stream) => blobs.put(name, stream));
       try {
         await storeImageSize(handle, info.name, size);
       } catch (error) {
@@ -257,12 +267,11 @@ export async function backfillArtifactImageSizes(
     if (!isImageArtifactKey(key) || /[/\\\0]/.test(key)) continue;
     const opened = await blobs.open(key, { start: 0, end: HEADER_BYTES - 1 });
     if (!opened) continue;
-    const captured = capturePrefix(opened.body);
-    // Consume the bounded range using the same prefix collector as writes.
-    for await (const _ of captured.stream) {
-      /* drain */
-    }
-    const size = readImageSize(captured.header());
+    const { size } = await withCapturedPrefix(opened.body, async (stream) => {
+      for await (const _ of stream) {
+        /* drain the bounded range */
+      }
+    });
     await storeImageSize(handle, key, size);
     if (size) indexed++;
   }
