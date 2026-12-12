@@ -3,12 +3,10 @@
 
 import { getQuestionNodeStatus } from '@huabu/shared';
 
+import { MAX_WORKERS_SHOWN } from './router-prompt.js';
 import { space } from '../../storage/index.js';
 
 import type { RouterWorker } from '@huabu/shared';
-
-/** Most workers a router is shown; the rest are not candidates. */
-const MAX_WORKERS = 20;
 
 interface StoredNode {
   id: string;
@@ -19,6 +17,7 @@ interface StoredNode {
 /** An Agent Node of the Space that can receive a message. */
 export interface SpaceWorker extends RouterWorker {
   nodeId: string;
+  threadId: string;
 }
 
 /**
@@ -38,7 +37,7 @@ export async function readSpaceWorkers(
         typeof node.data?.threadId === 'string' &&
         node.data.threadId,
     )
-    .slice(-MAX_WORKERS);
+    .slice(-MAX_WORKERS_SHOWN);
   // A node's label is part of its content record, not of the Space's structure.
   const records = await space(canvasId).nodes.readMany(
     agents.map((node) => node.id),

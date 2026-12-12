@@ -17,6 +17,8 @@ import { z } from 'zod';
 import {
   SPACE_DISPATCH_DEGRADED_REASONS,
   spaceDispatchBodySchema,
+  spaceDispatchDecisionSchema,
+  spaceDispatchOutcomeSchema,
 } from '@huabu/shared';
 
 import { getLogger } from '../../../utils/logger.js';
@@ -59,29 +61,13 @@ const dispatchRecordSchema = z.strictObject({
   notBefore: z.number().optional(),
   /** The target was busy with a turn that could not take the message, so it waited. */
   waited: z.boolean().optional(),
-  decision: z
-    .strictObject({
-      action: z.enum(['new_worker', 'to_worker']),
-      /** Set for `to_worker`: the thread the message goes to. */
-      workerThreadId: z.string().nullable(),
-      title: z.string(),
-      /** Ids reserved for a new worker, so a repeated delivery finds the same node. */
-      nodeId: z.string().nullable(),
-      threadId: z.string().nullable(),
-    })
-    .optional(),
+  /** How many times it waited; the wait between looks grows with it. */
+  waits: z.number().int().nonnegative().optional(),
+  /** A steer was about to be sent: if the Server stopped, it may have landed. */
+  steerIntent: z.boolean().optional(),
+  decision: spaceDispatchDecisionSchema.optional(),
   degraded: z.enum(SPACE_DISPATCH_DEGRADED_REASONS).optional(),
-  outcome: z
-    .strictObject({
-      kind: z.enum(['new_worker', 'to_worker']),
-      nodeId: z.string(),
-      threadId: z.string(),
-      title: z.string(),
-      delivery: z
-        .enum(['steered', 'next_turn', 'new_turn', 'woken'])
-        .optional(),
-    })
-    .optional(),
+  outcome: spaceDispatchOutcomeSchema.optional(),
   error: z.string().optional(),
 });
 export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;

@@ -30,7 +30,7 @@ import {
 } from './dispatch-delivery.js';
 import { dispatchStore } from './dispatch-store.js';
 import { routerPool } from './router-pool.js';
-import { workerIndex } from './router-prompt.js';
+import { MAX_WORKERS_SHOWN, workerIndex } from './router-prompt.js';
 import { RouterError } from './router-session.js';
 import {
   getSpaceAssistantSettings,
@@ -38,8 +38,14 @@ import {
 } from './settings.js';
 import { readSpaceWorkers } from './worker-table.js';
 import { getLogger } from '../../../utils/logger.js';
-import { personalOwnerKey } from '../../identity/personal-settings.js';
-import { getWorkspaceHandle } from '../../workspace.js';
+import {
+  callerAccess,
+  personalOwnerKey,
+} from '../../identity/personal-settings.js';
+import {
+  acquireWorkspaceOperationLease,
+  getWorkspaceHandle,
+} from '../../workspace.js';
 import { SteerUnconfirmedError } from '../acp/steer.js';
 
 import type { DispatchRecord } from './dispatch-store.js';
@@ -48,19 +54,26 @@ import type {
   RouterDecision,
   SpaceDispatchBody,
   SpaceDispatchDegradedReason,
+  SpaceDispatchOutcome,
   SpaceDispatchPhase,
   SpaceDispatchView,
 } from '@huabu/shared';
 
 const log = getLogger('space-dispatch');
 
-/** How long the router may take before the person's own Agent takes over. */
-const DECIDE_DEADLINE_MS = 12_000;
+/**
+ * The most a message waits for its decision: a router that must start, or
+ * finish compacting, first, and then think. A turn that is only slow is cut
+ * off sooner, by the router's own limit.
+ */
+const ROUTER_WAIT_LIMIT_MS = 120_000;
 /** Failed deliveries tried before the dispatch is reported failed. */
 const MAX_ATTEMPTS = 5;
 /** How long a message waits for a worker that cannot take it mid-turn. */
 const WAIT_FOR_WORKER_MS = 15 * 60_000;
 const LATER_MS = 2_000;
+/** The wait between looks for a worker that is busy grows to this. */
+const LATER_MAX_MS = 30_000;
 const MAX_PARALLEL = 8;
 const CAPACITY_RETRY_MS = 1_000;
 
@@ -76,6 +89,14 @@ export class DispatchConflictError extends Error {
   constructor() {
     super('This request id belongs to another dispatch');
     this.name = 'DispatchConflictError';
+  }
+}
+
+/** The sender no longer has write access to the Space the dispatch is for. */
+export class SpaceAccessLostError extends Error {
+  constructor() {
+    super('You no longer have write access to this Space');
+    this.name = 'SpaceAccessLostError';
   }
 }
 
@@ -118,6 +139,8 @@ type Decision = NonNullable<DispatchRecord['decision']>;
 interface Dependencies {
   store: Pick<typeof dispatchStore, 'add' | 'update' | 'get' | 'open'>;
   readWorkers: (canvasId: string) => Promise<SpaceWorker[] | null>;
+  /** Whether the sender may write to the Space now, not when they sent the message. */
+  canWrite: (canvasId: string) => Promise<boolean>;
   decide: (
     record: DispatchRecord,
     workers: readonly SpaceWorker[],
@@ -134,6 +157,11 @@ interface Dependencies {
 const defaultDependencies: Dependencies = {
   store: dispatchStore,
   readWorkers: readSpaceWorkers,
+  canWrite: async (canvasId) => {
+    const access = callerAccess();
+    // No access object: local mode, the machine credential, or startup work are unrestricted.
+    return access ? access.can('write', { type: 'space', id: canvasId }) : true;
+  },
   decide: (record, workers, options) => {
     if (!record.routerProfileId)
       throw new RouterError('not_configured', 'No router Agent is configured');
@@ -212,6 +240,8 @@ export class SpaceDispatchService {
   >();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly pumpScheduled = new Set<string>();
+  /** The tail of each Space's decisions, so they run in order. */
+  private readonly deciding = new Map<string, Promise<unknown>>();
   private stopped = false;
 
   constructor(private readonly deps: Dependencies = defaultDependencies) {}
@@ -323,7 +353,8 @@ export class SpaceDispatchService {
     const now = this.deps.now();
     const owner = personalOwnerKey();
     let next = Infinity;
-    for (const record of await this.deps.store.open()) {
+    const open = await this.deps.store.open();
+    for (const [index, record] of open.entries()) {
       // Each runs as the person who sent it, in their Workspace.
       if (
         record.workspaceId !== workspaceId ||
@@ -335,6 +366,8 @@ export class SpaceDispatchService {
         next = Math.min(next, record.notBefore);
         continue;
       }
+      // Messages for one worker reach it in the order they were sent.
+      if (blockedByEarlier(record, open.slice(0, index))) continue;
       if (this.running.size >= MAX_PARALLEL) {
         // Look again soon: a slot freed by another Workspace's work does not wake this one.
         next = Math.min(next, now + CAPACITY_RETRY_MS);
@@ -366,18 +399,94 @@ export class SpaceDispatchService {
 
   private async run(requestId: string): Promise<void> {
     let record = await this.deps.store.get(requestId);
+    if (!record) return;
+    // The attempt works on the Workspace it was sent in. Hold that Workspace
+    // still until it ends, so a switch cannot send its reads and writes to
+    // another one; a dispatch whose Workspace is not the active one waits.
+    let lease: ReturnType<typeof acquireWorkspaceOperationLease>;
     try {
-      if (record?.stage === 'queued') record = await this.decide(record);
-      if (record?.stage === 'decided') await this.deliver(record);
+      if (record.workspaceId !== (getWorkspaceHandle()?.workspaceId ?? ''))
+        throw new Error('Not the active Workspace');
+      lease = acquireWorkspaceOperationLease();
+    } catch {
+      // Look again shortly; not at once, or the pump would spin on it.
+      await this.deps.store.update(requestId, {
+        notBefore: this.deps.now() + LATER_MS,
+      });
+      return;
+    }
+    try {
+      if (record.stage === 'queued') {
+        // The sender may have lost the Space since they sent it: nothing is done for them then.
+        if (!(await this.deps.canWrite(record.canvasId)))
+          return void (await this.fail(requestId, new SpaceAccessLostError()));
+        record = await this.decide(record);
+      }
+      if (record?.stage === 'decided') {
+        if (!(await this.deps.canWrite(record.canvasId)))
+          return void (await this.fail(requestId, new SpaceAccessLostError()));
+        if (await this.waitsForEarlier(record)) return;
+        await this.deliver(record);
+      }
     } catch (error) {
       log.error({ error, requestId }, 'Dispatch failed unexpectedly');
       await this.fail(requestId, error);
+    } finally {
+      lease.release();
     }
   }
 
   /** Ask the router, or fall back to the person's own Agent, and record the decision. */
-  private async decide(record: DispatchRecord): Promise<DispatchRecord> {
-    const workers = await this.deps.readWorkers(record.canvasId);
+  /**
+   * Decide dispatches of one Space one at a time, in the order they came: the
+   * second message must see the worker the first one just chose.
+   */
+  private decide(record: DispatchRecord): Promise<DispatchRecord> {
+    const before = this.deciding.get(record.canvasId) ?? Promise.resolve();
+    const run = before.then(() => this.decideNow(record));
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.deciding.set(record.canvasId, tail);
+    void tail.then(() => {
+      if (this.deciding.get(record.canvasId) === tail)
+        this.deciding.delete(record.canvasId);
+    });
+    return run;
+  }
+
+  /** New workers earlier dispatches decided on and have not made yet: they are workers already. */
+  private async pendingWorkers(record: DispatchRecord): Promise<SpaceWorker[]> {
+    return (await this.deps.store.open()).flatMap((other) =>
+      other.canvasId === record.canvasId &&
+      other.requestId !== record.requestId &&
+      other.stage === 'decided' &&
+      other.decision?.action === 'new_worker' &&
+      other.decision.nodeId &&
+      other.decision.threadId
+        ? [
+            {
+              nodeId: other.decision.nodeId,
+              threadId: other.decision.threadId,
+              title: other.decision.title || 'Agent',
+              status: 'running' as const,
+            },
+          ]
+        : [],
+    );
+  }
+
+  private async decideNow(record: DispatchRecord): Promise<DispatchRecord> {
+    const existing = await this.deps.readWorkers(record.canvasId);
+    const workers = existing
+      ? [
+          ...existing,
+          ...(await this.pendingWorkers(record)).filter(
+            (pending) => !existing.some((w) => w.threadId === pending.threadId),
+          ),
+        ].slice(-MAX_WORKERS_SHOWN)
+      : null;
     if (!workers) {
       return (
         (await this.fail(
@@ -387,7 +496,7 @@ export class SpaceDispatchService {
       );
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DECIDE_DEADLINE_MS);
+    const timer = setTimeout(() => controller.abort(), ROUTER_WAIT_LIMIT_MS);
     let degraded: SpaceDispatchDegradedReason | undefined;
     let chosen: RouterDecision | undefined;
     try {
@@ -418,7 +527,7 @@ export class SpaceDispatchService {
           action: 'to_worker',
           workerThreadId: target.threadId,
           title: target.title,
-          nodeId: null,
+          nodeId: target.nodeId,
           threadId: null,
         }
       : newWorkerDecision(chosen?.title ?? '');
@@ -433,57 +542,134 @@ export class SpaceDispatchService {
 
   private async deliver(record: DispatchRecord): Promise<void> {
     this.live.delete(record.requestId);
+    const { requestId } = record;
     try {
+      if (record.steerIntent && record.decision?.workerThreadId) {
+        // The Server stopped with a steer on its way out: it may have landed,
+        // and a steered message cannot be looked up afterwards. Sending it
+        // again could repeat it, so it counts as delivered.
+        await this.settle(requestId, {
+          kind: 'to_worker',
+          nodeId: record.decision.nodeId ?? '',
+          threadId: record.decision.workerThreadId,
+          title: record.decision.title || 'Agent',
+          delivery: 'steered',
+        });
+        return;
+      }
       const outcome =
         record.decision?.action === 'to_worker'
-          ? await this.deps.deliverToWorker(record)
+          ? await this.deps.deliverToWorker(record, {
+              beforeSteer: async () => {
+                await this.deps.store.update(requestId, { steerIntent: true });
+              },
+              steerRefused: async () => {
+                await this.deps.store.update(requestId, { steerIntent: false });
+              },
+            })
           : await this.deps.deliverNewWorker(record);
-      const done = await this.deps.store.update(record.requestId, {
-        stage: 'done',
-        outcome,
-      });
-      if (done) this.publish(done);
+      await this.settle(requestId, outcome);
     } catch (error) {
-      if (error instanceof WorkerGoneError) {
-        // The worker left the Space since the decision: start a new one.
-        const next = await this.deps.store.update(record.requestId, {
-          decision: newWorkerDecision(''),
-          degraded: 'invalid_decision',
+      await this.deliveryFailed(record, error);
+    }
+  }
+
+  /** Whether an earlier message for the same worker is still to be delivered; if so, look again shortly. */
+  private async waitsForEarlier(record: DispatchRecord): Promise<boolean> {
+    const open = await this.deps.store.open();
+    const index = open.findIndex((o) => o.requestId === record.requestId);
+    if (!blockedByEarlier(record, open.slice(0, Math.max(index, 0))))
+      return false;
+    await this.deps.store.update(record.requestId, {
+      notBefore: this.deps.now() + LATER_MS,
+    });
+    return true;
+  }
+
+  /** Record that the dispatch is done; a store that fails once is tried again before the delivery is repeated. */
+  private async settle(
+    requestId: string,
+    outcome: SpaceDispatchOutcome,
+  ): Promise<void> {
+    let failure: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const done = await this.deps.store.update(requestId, {
+          stage: 'done',
+          outcome,
         });
-        if (next) await this.deliver(next);
+        if (done) this.publish(done);
+        return;
+      } catch (error) {
+        failure = error;
+      }
+    }
+    throw failure;
+  }
+
+  private async deliveryFailed(
+    record: DispatchRecord,
+    error: unknown,
+  ): Promise<void> {
+    const { requestId } = record;
+    if (
+      error instanceof WorkerGoneError &&
+      record.decision?.action === 'to_worker'
+    ) {
+      // The worker left the Space, or cannot take this message: start a new one.
+      await this.startNewInstead(record, 'worker_unavailable');
+      return;
+    }
+    const now = this.deps.now();
+    if (error instanceof DeliveryLater) {
+      if (now - record.createdAt > WAIT_FOR_WORKER_MS) {
+        // A step that runs this long will not free the worker soon: do not lose the message.
+        await this.startNewInstead(record, 'timeout');
         return;
       }
-      const now = this.deps.now();
-      if (error instanceof DeliveryLater) {
-        if (now - record.createdAt > WAIT_FOR_WORKER_MS) {
-          await this.fail(record.requestId, error);
-          return;
-        }
-        const waiting = await this.deps.store.update(record.requestId, {
-          waited: true,
-          notBefore: now + LATER_MS,
-        });
-        if (waiting) this.publish(waiting);
-        return;
-      }
-      if (error instanceof SteerUnconfirmedError) {
-        // The worker may have taken the message; sending it again could repeat it.
-        await this.fail(record.requestId, error);
-        return;
-      }
-      const attempts = record.attempts + 1;
-      if (attempts >= MAX_ATTEMPTS) {
-        await this.fail(record.requestId, error);
-        return;
-      }
-      log.warn(
-        { error, requestId: record.requestId, attempts },
-        'Dispatch delivery failed; will retry',
-      );
-      await this.deps.store.update(record.requestId, {
-        attempts,
-        notBefore: now + Math.min(2000 * 2 ** attempts, 60_000),
+      const waits = (record.waits ?? 0) + 1;
+      const waiting = await this.deps.store.update(requestId, {
+        waited: true,
+        waits,
+        notBefore: now + Math.min(LATER_MS * 1.5 ** (waits - 1), LATER_MAX_MS),
       });
+      if (waiting) this.publish(waiting);
+      return;
+    }
+    if (error instanceof SteerUnconfirmedError) {
+      // The worker may have taken the message; sending it again could repeat it.
+      await this.fail(requestId, error);
+      return;
+    }
+    const attempts = record.attempts + 1;
+    if (attempts >= MAX_ATTEMPTS) {
+      await this.fail(requestId, error);
+      return;
+    }
+    log.warn(
+      { error, requestId, attempts },
+      'Dispatch delivery failed; will retry',
+    );
+    await this.deps.store.update(requestId, {
+      attempts,
+      notBefore: now + Math.min(2000 * 2 ** attempts, 60_000),
+    });
+  }
+
+  /** Give up on the chosen worker and start a new one for the message, saying why. */
+  private async startNewInstead(
+    record: DispatchRecord,
+    reason: SpaceDispatchDegradedReason,
+  ): Promise<void> {
+    const next = await this.deps.store.update(record.requestId, {
+      decision: newWorkerDecision(''),
+      degraded: reason,
+      waited: false,
+      steerIntent: false,
+    });
+    if (next) {
+      this.publish(next);
+      await this.deliver(next);
     }
   }
 
@@ -498,6 +684,29 @@ export class SpaceDispatchService {
     if (failed) this.publish(failed);
     return failed;
   }
+}
+
+/** The thread a decided dispatch delivers to: the worker, or the one it will create. */
+function targetThread(record: DispatchRecord): string | null {
+  return record.decision?.workerThreadId ?? record.decision?.threadId ?? null;
+}
+
+/** Whether an earlier dispatch of the Space is still to be delivered to the thread this one targets. */
+function blockedByEarlier(
+  record: DispatchRecord,
+  earlier: readonly DispatchRecord[],
+): boolean {
+  const target = targetThread(record);
+  return (
+    record.stage === 'decided' &&
+    target !== null &&
+    earlier.some(
+      (other) =>
+        other.canvasId === record.canvasId &&
+        other.stage === 'decided' &&
+        targetThread(other) === target,
+    )
+  );
 }
 
 /** The worker a `to_worker` decision refers to, or `undefined` when it names none of this Space's. */

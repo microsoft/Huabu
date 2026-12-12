@@ -211,6 +211,10 @@ export async function deliverNewWorker(
  */
 export async function deliverToWorker(
   record: DispatchRecord,
+  hooks: {
+    beforeSteer?: () => Promise<void>;
+    steerRefused?: () => Promise<void>;
+  } = {},
 ): Promise<SpaceDispatchOutcome> {
   const threadId = record.decision?.workerThreadId;
   if (!threadId) throw new Error('A hand-over has no worker thread');
@@ -244,8 +248,12 @@ export async function deliverToWorker(
       !record.body.turn.quotedComments?.length &&
       !record.body.turn.canvasContext?.selectedNodes.length;
     if (plain) {
+      // Noted first: a steered message cannot be looked up once it is sent.
+      await hooks.beforeSteer?.();
       const result = await steerThread({ canvasId, threadId, text: message });
       if (result === 'injected') return outcome('steered');
+      // The agent did not take it: nothing was sent.
+      await hooks.steerRefused?.();
     }
     if (agentThreadService.isActive(threadId, canvasId))
       throw new DeliveryLater(

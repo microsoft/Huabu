@@ -359,4 +359,32 @@ describe('sendToSpaceAssistant', () => {
     });
     expect(mocks.submit.mock.calls[0]?.[0].requestId).toBe('request-fixed');
   });
+
+  it('says so when the chosen Agent could not take it and a new one was started', async () => {
+    mocks.watch.mockImplementation(
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            degraded: 'worker_unavailable',
+            outcome: {
+              kind: 'new_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: '',
+            },
+          }),
+        );
+      },
+    );
+    await send();
+    mocks.canvas.nodes = [{ id: 'n' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(mocks.toast).toHaveBeenCalledWith(
+      'spaceAssistant.workerUnavailable',
+      {
+        tone: 'info',
+      },
+    );
+  });
 });

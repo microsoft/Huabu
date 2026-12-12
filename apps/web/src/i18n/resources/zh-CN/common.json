@@ -2086,6 +2086,7 @@
     "starting": "正在唤起助手…",
     "compacting": "正在整理…",
     "slow": "安排较慢…",
+    "workerUnavailable": "原来的 Agent 不能接收，已新建一个。",
     "queued": "已排队，等它做完当前这一步。",
     "handedTo": "已交给 {{title}}",
     "locate": "定位",

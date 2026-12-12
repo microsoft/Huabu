@@ -26,6 +26,9 @@ export const ROUTER_SYSTEM_PROMPT = [
   'You have only the read-only tools Read, Grep and Glob. You rarely need them: use one only when the message names a file whose content decides the routing.',
 ].join('\n');
 
+/** The most workers a router is shown; the rest are not candidates. */
+export const MAX_WORKERS_SHOWN = 20;
+
 /** The warm-up request that primes a new session. */
 export const ROUTER_WARMUP_MESSAGE = 'Make an image of a red apple.';
 

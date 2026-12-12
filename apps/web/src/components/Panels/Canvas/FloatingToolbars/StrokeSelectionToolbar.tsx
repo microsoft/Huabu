@@ -842,7 +842,16 @@ export const StrokeSelectionToolbar = () => {
           agentBinding: getDefaultAgentBinding(),
           requestId: attempt.space.requestId,
         });
-        if (accepted && isCurrentAttempt()) {
+        // The person may have made another selection while this went out:
+        // only the one that was sent is cleared.
+        const stillCapturedSelection =
+          currentLassoIdentity() === lassoIdentity &&
+          inkSelectionIdentity(
+            useCanvasStore.getState().canvasId,
+            useCanvasStore.getState().nodes,
+            useGesturePreviewStore.getState().sketchStrokeSelection,
+          ) === sourceIdentity;
+        if (accepted && isCurrentAttempt() && stillCapturedSelection) {
           for (const pendingAttempt of attemptsRef.current.values()) {
             disposePendingGrounding(pendingAttempt);
           }

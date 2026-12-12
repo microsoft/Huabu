@@ -191,7 +191,9 @@ async function follow(
     if (last.outcome.kind === 'new_worker')
       await waitForNode(canvasId, last.outcome.nodeId);
     clear();
-    if (last.degraded) {
+    if (last.degraded === 'worker_unavailable') {
+      toast(i18n.t('spaceAssistant.workerUnavailable'), { tone: 'info' });
+    } else if (last.degraded) {
       toast(
         i18n.t('spaceAssistant.degraded', {
           agent: binding.kind === 'external' ? binding.alias : 'Built-In Pi',

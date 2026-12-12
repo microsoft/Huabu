@@ -33,6 +33,7 @@ import {
   selectActiveTab,
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
+import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
 
 import { StrokeSelectionToolbar } from './StrokeSelectionToolbar';
 
@@ -55,11 +56,15 @@ const mocks = vi.hoisted(() => ({
   getViewport: vi.fn(),
   listProfiles: vi.fn(),
   recentConversation: vi.fn(),
+  sendToSpace: vi.fn(),
   selecting: false,
   popoverAnchor: null as unknown,
 }));
 
 vi.mock('@/api/acp', () => ({ listAcpProfiles: mocks.listProfiles }));
+vi.mock('../spaceAssistantDispatch', () => ({
+  sendToSpaceAssistant: mocks.sendToSpace,
+}));
 vi.mock('@/api/canvas', async (original) => ({
   ...((await original()) as object),
   getRecentCanvasConversation: mocks.recentConversation,
@@ -262,6 +267,7 @@ function addQuestion(data: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useSpaceAssistantStore.setState({ enabled: false, loaded: true });
   usePreviewWorkspaceStore.setState({
     canvasId: 'canvas-1',
     workspace: createEmptyWorkspace('main'),
@@ -2668,5 +2674,47 @@ describe('StrokeSelectionToolbar Ink submission', () => {
       accepted: { threadId: 'thread-1', turnStartSeq: 1 },
     });
     await act(async () => pending.promise);
+  });
+
+  describe('sending to the Space Assistant', () => {
+    beforeEach(() => {
+      useSpaceAssistantStore.setState({ enabled: true, loaded: true });
+    });
+    afterEach(() => {
+      useSpaceAssistantStore.setState({ enabled: false, loaded: true });
+    });
+
+    it('sends the selection without making a conversation, then clears it', async () => {
+      mocks.sendToSpace.mockResolvedValue(true);
+      const button = await renderToolbar();
+      await act(async () => button.click());
+      expect(mocks.sendToSpace).toHaveBeenCalledTimes(1);
+      expect(mocks.dispatch).not.toHaveBeenCalled();
+      expect(mocks.createQuestion).not.toHaveBeenCalled();
+      expect(useGesturePreviewStore.getState().sketchStrokeSelection).toEqual(
+        {},
+      );
+    });
+
+    it('keeps a selection the person made while the message was going out', async () => {
+      let accept: (accepted: boolean) => void = () => undefined;
+      mocks.sendToSpace.mockReturnValue(
+        new Promise<boolean>((resolve) => {
+          accept = resolve;
+        }),
+      );
+      const button = await renderToolbar();
+      await act(async () => button.click());
+      // Another selection is made before the server has answered.
+      act(() =>
+        useGesturePreviewStore.getState().setSketchStrokeSelection({
+          'sketch-1': ['stroke-2'],
+        }),
+      );
+      await act(async () => accept(true));
+      expect(useGesturePreviewStore.getState().sketchStrokeSelection).toEqual({
+        'sketch-1': ['stroke-2'],
+      });
+    });
   });
 });

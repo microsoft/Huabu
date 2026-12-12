@@ -1,0 +1,245 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+/**
+ * The state machine and the real delivery layer together, with the Server
+ * stopping at the worst moments: whatever happens, a message makes one node
+ * and one turn.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const world = vi.hoisted(() => ({
+  records: null as unknown,
+  nodes: [] as Array<{ id: string; data: { threadId: string } }>,
+  turns: [] as Array<{ threadId: string; requestId: string }>,
+  creates: 0,
+  /** Make the next invoke hang, as if the Server stopped while it ran. */
+  hangNextInvoke: false,
+}));
+
+vi.mock('../../storage/index.js', () => ({
+  getServerRecords: () => ({
+    get: async () => structuredClone(world.records),
+    update: async (_key: unknown, change: (v: unknown) => unknown) => {
+      world.records = structuredClone(change(structuredClone(world.records)));
+      return world.records;
+    },
+  }),
+  space: () => ({
+    read: async () => ({ state: { nodes: world.nodes, edges: [] } }),
+  }),
+}));
+vi.mock('../../workspace.js', () => ({
+  getWorkspaceHandle: () => ({ workspaceId: 'w1' }),
+  acquireWorkspaceOperationLease: () => ({ release: () => undefined }),
+}));
+vi.mock('../../identity/personal-settings.js', () => ({
+  personalOwnerKey: () => null,
+  callerAccess: () => null,
+}));
+vi.mock('../../workspace/paths.js', () => ({
+  canvasAcpNamespace: (id: string) => id,
+}));
+vi.mock('./settings.js', () => ({
+  getSpaceAssistantSettings: async () => ({ enabled: true }),
+  resolveRouterProfileId: async () => 'claude',
+}));
+vi.mock('./router-pool.js', () => ({ routerPool: {} }));
+vi.mock('./router-session.js', () => ({
+  RouterError: class RouterError extends Error {},
+}));
+vi.mock('../acp/steer.js', () => ({
+  steerThread: vi.fn(),
+  SteerUnconfirmedError: class SteerUnconfirmedError extends Error {},
+}));
+vi.mock('../agenetes/drivers.js', () => ({ agenetes: { get: () => ({}) } }));
+vi.mock('../ink-response.js', () => ({
+  InkAgentModeError: class InkAgentModeError extends Error {},
+}));
+vi.mock('../conversation/envelope.js', () => ({
+  buildChatEnvelope: async () => ({ user: { text: '' } }),
+}));
+vi.mock('../../canvas/canvas-executor.js', () => ({
+  executeOnServer: async () => ({}),
+}));
+vi.mock('../agent-node.service.js', () => ({
+  agentNodeService: {
+    // Like the real one: a node under a given id is made once.
+    create: async (input: { nodeId: string; threadId: string }) => {
+      world.creates += 1;
+      const existed = world.nodes.some((n) => n.id === input.nodeId);
+      if (!existed)
+        world.nodes.push({
+          id: input.nodeId,
+          data: { threadId: input.threadId },
+        });
+      return { nodeId: input.nodeId, threadId: input.threadId, existed };
+    },
+  },
+}));
+vi.mock('../agent-thread.service.js', () => {
+  class AgentThreadBusyError extends Error {}
+  const target = (threadId: string) => {
+    const node = world.nodes.find((n) => n.data.threadId === threadId);
+    return node
+      ? {
+          nodeId: node.id,
+          threadId,
+          agentBinding: { kind: 'internal' },
+          agentMode: 'operate',
+        }
+      : null;
+  };
+  return {
+    AgentThreadBusyError,
+    agentThreadService: {
+      hasAcceptedRequest: async (_c: string, threadId: string, id: string) =>
+        world.turns.some((t) => t.threadId === threadId && t.requestId === id),
+      resolveFixedTarget: async (_c: string, threadId: string) =>
+        target(threadId),
+      resolveTarget: async (_c: string, threadId: string) => target(threadId),
+      isActive: () => false,
+      invoke: async (options: { threadId: string; requestId: string }) => {
+        if (world.hangNextInvoke) {
+          world.hangNextInvoke = false;
+          return new Promise(() => undefined);
+        }
+        world.turns.push({
+          threadId: options.threadId,
+          requestId: options.requestId,
+        });
+        return {
+          acceptance: Promise.resolve({ threadId: options.threadId }),
+          events: (async function* () {})(),
+        };
+      },
+    },
+  };
+});
+
+import { deliverNewWorker, deliverToWorker } from './dispatch-delivery.js';
+import { SpaceDispatchService } from './dispatch-service.js';
+import { dispatchStore } from './dispatch-store.js';
+
+import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
+
+const body = (requestId: string): SpaceDispatchBody => ({
+  requestId,
+  canvasId: 'space-1',
+  turn: { content: 'make a chart' },
+  placement: { x: 0, y: 0 },
+  sourceNodeIds: [],
+  agentBinding: { kind: 'internal' },
+});
+
+/** A Server process: the real state machine and delivery over the shared store. */
+function boot(decision: {
+  action: 'new_worker' | 'to_worker';
+  worker: string | null;
+}) {
+  return new SpaceDispatchService({
+    store: dispatchStore,
+    readWorkers: async () =>
+      world.nodes.map((n) => ({
+        nodeId: n.id,
+        threadId: n.data.threadId,
+        title: 'Chart',
+        status: 'idle' as const,
+      })),
+    canWrite: async () => true,
+    decide: async () => ({
+      spaceId: 'space-1',
+      title: 'Chart',
+      ...decision,
+    }),
+    deliverNewWorker,
+    deliverToWorker,
+    now: Date.now,
+  });
+}
+
+async function until(
+  service: SpaceDispatchService,
+  want: (view: SpaceDispatchView) => boolean,
+): Promise<SpaceDispatchView> {
+  for (let i = 0; i < 300; i++) {
+    const view = await service.get('r1', 'space-1');
+    if (view && want(view)) return view;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('did not get there');
+}
+
+beforeEach(() => {
+  world.records = null;
+  world.nodes = [];
+  world.turns = [];
+  world.creates = 0;
+  world.hangNextInvoke = false;
+});
+
+describe('a dispatch across a restart', () => {
+  it('makes one node and one turn when the Server stops after making the node', async () => {
+    world.hangNextInvoke = true;
+    const first = boot({ action: 'new_worker', worker: null });
+    await first.submit(body('r1'));
+    await until(first, (v) => v.phase === 'delivering');
+    await vi.waitFor(() => expect(world.nodes).toHaveLength(1));
+    first.stop();
+
+    const second = boot({ action: 'new_worker', worker: null });
+    second.kick();
+    const view = await until(second, (v) => v.phase === 'done');
+    expect(view.outcome?.kind).toBe('new_worker');
+    expect(world.nodes).toHaveLength(1);
+    expect(world.turns).toHaveLength(1);
+    // The router is not asked again, and the node is the one reserved before.
+    expect(view.outcome?.nodeId).toBe(world.nodes[0]?.id);
+  });
+
+  it('starts no second turn when the Server stops after the turn began', async () => {
+    const first = boot({ action: 'new_worker', worker: null });
+    const real = dispatchStore.update;
+    // The turn is accepted, but the Server dies before it can write "done".
+    const spy = vi
+      .spyOn(dispatchStore, 'update')
+      .mockImplementation(async (id, patch, now) => {
+        if (patch.stage === 'done') return new Promise(() => undefined);
+        return real(id, patch, now);
+      });
+    await first.submit(body('r1'));
+    await vi.waitFor(() => expect(world.turns).toHaveLength(1));
+    first.stop();
+    spy.mockRestore();
+
+    const second = boot({ action: 'new_worker', worker: null });
+    second.kick();
+    const view = await until(second, (v) => v.phase === 'done');
+    expect(view.phase).toBe('done');
+    expect(world.nodes).toHaveLength(1);
+    expect(world.turns).toHaveLength(1);
+  });
+
+  it('sends a hand-over once even when the Server stops after the turn began', async () => {
+    world.nodes.push({ id: 'node-w', data: { threadId: 'thread-w' } });
+    const first = boot({ action: 'to_worker', worker: 'w1' });
+    const real = dispatchStore.update;
+    const spy = vi
+      .spyOn(dispatchStore, 'update')
+      .mockImplementation(async (id, patch, now) => {
+        if (patch.stage === 'done') return new Promise(() => undefined);
+        return real(id, patch, now);
+      });
+    await first.submit(body('r1'));
+    await vi.waitFor(() => expect(world.turns).toHaveLength(1));
+    first.stop();
+    spy.mockRestore();
+
+    const second = boot({ action: 'to_worker', worker: 'w1' });
+    second.kick();
+    await until(second, (v) => v.phase === 'done');
+    expect(world.turns).toHaveLength(1);
+    expect(world.nodes).toHaveLength(1);
+  });
+});

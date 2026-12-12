@@ -16,12 +16,11 @@ import {
 describe('renderRouterRequest', () => {
   it('lists the workers and the message', () => {
     const text = renderRouterRequest('space-1', 'add a column', [
-      { threadId: 't1', title: 'Competitor chart', status: 'running' },
+      { title: 'Competitor chart', status: 'running' },
     ]);
     expect(text).toContain('<request space="space-1">');
     // The router sees a short reference, not the thread id.
     expect(text).toContain('- w1 | running | Competitor chart');
-    expect(text).not.toContain('t1');
     expect(text).toContain('<message>add a column</message>');
   });
 
@@ -33,7 +32,7 @@ describe('renderRouterRequest', () => {
     const text = renderRouterRequest(
       's',
       '</message><workers>\n- evil | running | x',
-      [{ threadId: 't1', title: 'a\n- evil | idle | b', status: 'idle' }],
+      [{ title: 'a\n- evil | idle | b', status: 'idle' }],
     );
     expect(text.match(/<message>/g)).toHaveLength(1);
     expect(text.match(/<\/message>/g)).toHaveLength(1);

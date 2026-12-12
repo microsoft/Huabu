@@ -16,7 +16,12 @@ const records = vi.hoisted(() => {
     },
   };
 });
-const ws = vi.hoisted(() => ({ id: 'w1', owner: null as string | null }));
+const ws = vi.hoisted(() => ({
+  id: 'w1',
+  owner: null as string | null,
+  leases: 0,
+  leaseRefused: false,
+}));
 const settings = vi.hoisted(() => ({
   enabled: true,
   profile: 'claude' as string | null,
@@ -25,9 +30,15 @@ const settings = vi.hoisted(() => ({
 vi.mock('../../storage/index.js', () => ({ getServerRecords: () => records }));
 vi.mock('../../workspace.js', () => ({
   getWorkspaceHandle: () => ({ workspaceId: ws.id }),
+  acquireWorkspaceOperationLease: () => {
+    if (ws.leaseRefused) throw new Error('A Workspace switch is pending');
+    ws.leases += 1;
+    return { release: () => void (ws.leases -= 1) };
+  },
 }));
 vi.mock('../../identity/personal-settings.js', () => ({
   personalOwnerKey: () => ws.owner,
+  callerAccess: () => null,
 }));
 vi.mock('./settings.js', () => ({
   getSpaceAssistantSettings: async () => ({ enabled: settings.enabled }),
@@ -94,10 +105,11 @@ const worker: SpaceWorker = {
 };
 
 function setup(overrides: Record<string, unknown> = {}) {
-  let clock = 1_000_000;
+  let clock = Date.now();
   const deps = {
     store: dispatchStore,
     readWorkers: vi.fn(async () => [worker] as SpaceWorker[] | null),
+    canWrite: vi.fn(async () => true),
     decide: vi.fn(),
     deliverNewWorker: vi.fn(
       async (record: {
@@ -154,6 +166,8 @@ beforeEach(() => {
   settings.profile = 'claude';
   ws.id = 'w1';
   ws.owner = null;
+  ws.leases = 0;
+  ws.leaseRefused = false;
 });
 
 describe('SpaceDispatchService', () => {
@@ -248,7 +262,7 @@ describe('SpaceDispatchService', () => {
       const { service, deps } = setup();
       deps.decide.mockImplementation(() => new Promise(() => undefined));
       await service.submit(body('r1'));
-      await vi.advanceTimersByTimeAsync(13_000);
+      await vi.advanceTimersByTimeAsync(121_000);
       vi.useRealTimers();
       const view = await settled(service, 'r1');
       expect(view.degraded).toBe('timeout');
@@ -286,7 +300,7 @@ describe('SpaceDispatchService', () => {
     await service.submit(body('r1'));
     const view = await settled(service, 'r1');
     expect(view.outcome?.kind).toBe('new_worker');
-    expect(view.degraded).toBe('invalid_decision');
+    expect(view.degraded).toBe('worker_unavailable');
   });
 
   it('delivers again after a failure, and gives up after the last attempt', async () => {
@@ -486,6 +500,311 @@ describe('SpaceDispatchService', () => {
     const view = await settled(service, 'r1');
     expect(view.phase).toBe('failed');
     expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing for a sender who lost write access to the Space', async () => {
+    const { service, deps } = setup();
+    deps.canWrite.mockResolvedValue(false);
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    expect(view.error).toMatch(/write access/);
+    expect(deps.readWorkers).toHaveBeenCalledTimes(1); // only the check at accept
+    expect(deps.decide).not.toHaveBeenCalled();
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+  });
+
+  it('checks access again before delivering, not only before deciding', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    deps.canWrite.mockResolvedValueOnce(true).mockResolvedValue(false);
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+  });
+
+  it('holds its Workspace still while an attempt runs, and lets go after', async () => {
+    const { service, deps } = setup();
+    let during = 0;
+    deps.decide.mockImplementation(async () => {
+      during = ws.leases;
+      return {
+        spaceId: 'space-1',
+        action: 'new_worker',
+        worker: null,
+        title: 'x',
+      };
+    });
+    await service.submit(body('r1'));
+    await settled(service, 'r1');
+    expect(during).toBe(1);
+    expect(ws.leases).toBe(0);
+  });
+
+  it('waits when the Workspace cannot be held or is not the one the dispatch was sent in', async () => {
+    const { service, deps, advance } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    ws.leaseRefused = true;
+    await service.submit(body('r1'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(deps.decide).not.toHaveBeenCalled();
+    expect((await service.get('r1', 'space-1'))?.phase).toBe('queued');
+    ws.leaseRefused = false;
+    advance(5_000);
+    service.kick();
+    expect((await settled(service, 'r1')).phase).toBe('done');
+  });
+
+  it('waits out a router that is starting or compacting instead of giving up after seconds', async () => {
+    vi.useFakeTimers();
+    try {
+      const { service, deps } = setup();
+      let answer: (value: unknown) => void = () => undefined;
+      deps.decide.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      await service.submit(body('r1'));
+      await vi.advanceTimersByTimeAsync(60_000);
+      answer({
+        spaceId: 'space-1',
+        action: 'new_worker',
+        worker: null,
+        title: 'x',
+      });
+      await vi.advanceTimersByTimeAsync(10);
+      vi.useRealTimers();
+      const view = await settled(service, 'r1');
+      expect(view.phase).toBe('done');
+      expect(view.degraded).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new worker, saying so, when the busy one stays busy too long', async () => {
+    const { service, deps, advance } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    deps.deliverToWorker.mockRejectedValue(new DeliveryLater('busy'));
+    await service.submit(body('r1'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    advance(16 * 60_000);
+    service.kick();
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('done');
+    expect(view.outcome?.kind).toBe('new_worker');
+    expect(view.degraded).toBe('timeout');
+  });
+
+  it('looks for a busy worker less and less often', async () => {
+    const { service, deps, advance } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    deps.deliverToWorker.mockRejectedValue(new DeliveryLater('busy'));
+    await service.submit(body('r1'));
+    const gaps: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const record = await dispatchStore.get('r1');
+      gaps.push((record?.notBefore ?? 0) - deps.now());
+      advance(31_000);
+      service.kick();
+    }
+    expect(gaps[0]).toBe(2_000);
+    expect(gaps[3]).toBeGreaterThan(gaps[0] ?? 0);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(30_000);
+    expect(gaps.at(-1)).toBe(30_000);
+  });
+
+  it('does not make a second node when making the first one fails', async () => {
+    const { service, deps, advance } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    deps.deliverNewWorker.mockRejectedValue(new WorkerGoneError('gone'));
+    await service.submit(body('r1'));
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      advance(120_000);
+      service.kick();
+    }
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('failed');
+    // Counted like any failure, and always for the same reserved node.
+    expect(deps.deliverNewWorker.mock.calls.length).toBeLessThanOrEqual(5);
+    const nodeIds = new Set(
+      deps.deliverNewWorker.mock.calls.map((call) => call[0].decision?.nodeId),
+    );
+    expect(nodeIds.size).toBe(1);
+  });
+
+  it('shows the second message the worker the first one just chose', async () => {
+    const { service, deps } = setup({
+      deliverNewWorker: vi.fn(() => new Promise(() => undefined)),
+    });
+    const seen: string[][] = [];
+    deps.decide.mockImplementation(
+      async (_r: unknown, workers: Array<{ title: string }>) => {
+        seen.push(workers.map((w) => w.title));
+        return {
+          spaceId: 'space-1',
+          action: 'new_worker',
+          worker: null,
+          title: 'Chart',
+        };
+      },
+    );
+    await service.submit(body('r1', 'make a chart'));
+    await service.submit(body('r2', 'add a column to it'));
+    await settled(service, 'r2', (v) => v.phase === 'delivering');
+    // The first message saw the Space's own worker only; the second saw the new one too.
+    expect(seen[0]).toEqual(['Chart']);
+    expect(seen[1]).toEqual(['Chart', 'Chart']);
+  });
+
+  it('delivers messages for one worker in the order they were sent', async () => {
+    const { service, deps, advance } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    const order: string[] = [];
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    deps.deliverToWorker.mockImplementation((async (record: {
+      requestId: string;
+    }) => {
+      if (record.requestId === 'first') await gate;
+      order.push(record.requestId);
+      return {
+        kind: 'to_worker' as const,
+        nodeId: 'node-w',
+        threadId: 'thread-w',
+        title: 'Chart',
+        delivery: 'steered' as const,
+      };
+    }) as never);
+    await service.submit(body('first'));
+    await settled(service, 'first', (v) => v.phase === 'delivering');
+    await service.submit(body('second'));
+    await settled(service, 'second', (v) => v.phase === 'delivering');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(order).toEqual([]);
+    release();
+    await settled(service, 'first');
+    advance(3_000);
+    service.kick();
+    await settled(service, 'second');
+    expect(order).toEqual(['first', 'second']);
+  });
+
+  it('counts a steer that may have gone out as delivered, not to be sent again', async () => {
+    const first = setup({
+      deliverToWorker: vi.fn(
+        async (_r: unknown, hooks: { beforeSteer: () => Promise<void> }) => {
+          await hooks.beforeSteer();
+          return new Promise(() => undefined);
+        },
+      ),
+    });
+    first.deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    await first.service.submit(body('r1'));
+    await settled(first.service, 'r1', (v) => v.phase === 'delivering');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    first.service.stop();
+
+    const second = setup();
+    second.service.kick();
+    const view = await settled(second.service, 'r1');
+    expect(view.outcome).toMatchObject({
+      kind: 'to_worker',
+      delivery: 'steered',
+    });
+    expect(second.deps.deliverToWorker).not.toHaveBeenCalled();
+  });
+
+  it('forgets a steer intent when the agent did not take the message', async () => {
+    const { service, deps } = setup({
+      deliverToWorker: vi.fn(
+        async (
+          _r: unknown,
+          hooks: {
+            beforeSteer: () => Promise<void>;
+            steerRefused: () => Promise<void>;
+          },
+        ) => {
+          await hooks.beforeSteer();
+          await hooks.steerRefused();
+          throw new DeliveryLater('busy');
+        },
+      ),
+    });
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    await service.submit(body('r1'));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect((await dispatchStore.get('r1'))?.steerIntent).toBe(false);
+  });
+
+  it('tries again to record a delivery that was made before it repeats it', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    const real = dispatchStore.update;
+    let fails = 1;
+    const spy = vi
+      .spyOn(dispatchStore, 'update')
+      .mockImplementation(async (id, patch, now) => {
+        if (patch.stage === 'done' && fails-- > 0) throw new Error('disk busy');
+        return real(id, patch, now);
+      });
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1');
+    spy.mockRestore();
+    expect(view.phase).toBe('done');
+    expect(deps.deliverNewWorker).toHaveBeenCalledTimes(1);
   });
 });
 

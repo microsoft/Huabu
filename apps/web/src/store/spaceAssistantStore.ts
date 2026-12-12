@@ -19,6 +19,8 @@ export const useSpaceAssistantStore = create<SpaceAssistantState>((set) => ({
   enabled: false,
   loaded: false,
   load: () => {
+    // Asked once per page; a save in Settings updates it directly.
+    if (useSpaceAssistantStore.getState().loaded) return Promise.resolve();
     loading ??= getSpaceAssistantSettings()
       .then((settings) => set({ enabled: settings.enabled, loaded: true }))
       .catch((error: unknown) => {

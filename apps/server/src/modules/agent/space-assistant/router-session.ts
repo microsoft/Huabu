@@ -64,6 +64,8 @@ export interface RouterConfig {
   profileId: string;
   /** A turn that takes longer than this is cancelled. */
   turnTimeoutMs: number;
+  /** A compaction that takes longer than this fails and the session is replaced. */
+  compactTimeoutMs: number;
   /** Compact the conversation once it holds this many tokens. */
   compactAtTokens: number;
 }
@@ -77,7 +79,14 @@ interface Turn {
   usedTokens: number | null;
   /** Set when the turn must not be trusted. */
   failure?: RouterError;
+  /** The turn was cancelled and the session confirmed it by ending the turn: the session is still good. */
+  cancelledCleanly?: boolean;
 }
+
+/** How long a cancelled turn has to end before the session is given up on. */
+const CANCEL_GRACE_MS = 3_000;
+/** One Space has one router thread; a replacement reuses its record instead of adding another. */
+const ROUTER_THREAD_ID = 'space-router';
 
 /**
  * The harness's own session options for `session/new`: only the read-only
@@ -104,17 +113,23 @@ export class SpaceRouter {
   private pending = 0;
   private usedTokens = 0;
   private compacting = false;
+  /** A compaction is queued or running: a request arriving now waits for it. */
+  private compactQueued = false;
   private unhealthy = false;
   private lastActivity = Date.now();
+
+  private readonly namespace: ReturnType<typeof canvasAcpNamespace>;
 
   constructor(
     readonly spaceId: string,
     private readonly config: RouterConfig,
-  ) {}
+  ) {
+    this.namespace = canvasAcpNamespace(spaceId);
+  }
 
   /** Whether a request is queued or running; a busy router is not reclaimed. */
   get busy(): boolean {
-    return this.pending > 0 || this.compacting;
+    return this.pending > 0 || this.compactQueued;
   }
 
   /** False once a turn failed; the pool replaces the router. */
@@ -133,13 +148,15 @@ export class SpaceRouter {
     const stored = await getAgentProfileRegistry()?.getProfile(profileId);
     if (!stored) throw new Error(`Agent Profile ${profileId} is unavailable`);
     const profile = profileSnapshot(stored);
-    const threadId = `space-router-${Date.now().toString(36)}`;
+    const threadId = ROUTER_THREAD_ID;
+    // A handle left by a router that was not closed cleanly would answer for this thread.
+    await agenetes.close(threadId, this.namespace).catch(() => undefined);
     const spec: AcpCreateSpec = {
       kind: EXTERNAL_DRIVER_KIND,
       workloadType: 'Deployment',
       threadId,
       // The Space's own namespace, as for any conversation of that Space.
-      namespace: canvasAcpNamespace(this.spaceId),
+      namespace: this.namespace,
       spec: {
         binding: { profileId, alias: selected.alias },
         agentletId: profile.agentletId,
@@ -161,18 +178,30 @@ export class SpaceRouter {
       this.config.turnTimeoutMs * 4,
     );
     if (warm.failure) {
-      await Promise.resolve(handle.close()).catch(() => undefined);
+      await this.release();
       throw warm.failure;
     }
     this.handle = handle;
-    this.usedTokens = warm.usedTokens ?? 0;
     this.lastActivity = Date.now();
+    // A session that picked up an earlier conversation of this Space may already be large.
+    this.noteUsage(warm.usedTokens);
   }
 
   async stop(): Promise<void> {
-    const handle = this.handle;
     this.handle = null;
-    if (handle) await Promise.resolve(handle.close()).catch(() => undefined);
+    await this.release();
+  }
+
+  /** Close the session the way every conversation is closed, so no live handle or subscription stays behind. */
+  private async release(): Promise<void> {
+    await agenetes
+      .close(ROUTER_THREAD_ID, this.namespace)
+      .catch((error: unknown) =>
+        log.warn(
+          { error, spaceId: this.spaceId },
+          'Router session did not close',
+        ),
+      );
   }
 
   /**
@@ -186,7 +215,8 @@ export class SpaceRouter {
     options: { signal: AbortSignal; onPhase?: (phase: RouterPhase) => void },
   ): Promise<RouterDecision> {
     this.pending += 1;
-    if (this.compacting) options.onPhase?.('compacting');
+    // A request that arrives while a compaction is queued or running waits for it.
+    if (this.compactQueued) options.onPhase?.('compacting');
     const run = this.tail.then(() => this.serve(message, workers, options));
     this.tail = run.then(
       () => undefined,
@@ -206,7 +236,9 @@ export class SpaceRouter {
     if (!handle || this.unhealthy) {
       throw new RouterError('router_unavailable', 'The router is not running');
     }
-    options.signal.throwIfAborted();
+    // A caller that gave up while this waited its turn has nothing to wait for.
+    if (options.signal.aborted)
+      throw new RouterError('timeout', 'The caller stopped waiting');
     options.onPhase?.('thinking');
     this.lastActivity = Date.now();
     const turn = await this.runTurn(
@@ -217,8 +249,10 @@ export class SpaceRouter {
     );
     this.lastActivity = Date.now();
     if (turn.failure) {
-      // A cancelled or failed turn leaves the session in an unknown state.
-      this.unhealthy = true;
+      // A turn that was only cancelled and ended when told to leaves a session
+      // that is as good as before: every request carries all it needs. Any
+      // other failure leaves it in an unknown state.
+      if (!turn.cancelledCleanly) this.unhealthy = true;
       throw turn.failure;
     }
     this.noteUsage(turn.usedTokens);
@@ -239,16 +273,17 @@ export class SpaceRouter {
 
   /** Queue a compaction behind the requests already waiting. */
   private compact(): void {
-    if (this.compacting) return;
-    this.compacting = true;
+    if (this.compactQueued) return;
+    this.compactQueued = true;
     this.tail = this.tail.then(async () => {
       const handle = this.handle;
       try {
         if (!handle || this.unhealthy) return;
+        this.compacting = true;
         const turn = await this.runTurn(
           handle,
           '/compact',
-          this.config.turnTimeoutMs * 6,
+          this.config.compactTimeoutMs,
         );
         if (turn.failure) {
           log.warn({ error: turn.failure }, 'Router compaction failed');
@@ -258,6 +293,7 @@ export class SpaceRouter {
         this.usedTokens = turn.usedTokens ?? 0;
       } finally {
         this.compacting = false;
+        this.compactQueued = false;
       }
     });
   }
@@ -270,60 +306,86 @@ export class SpaceRouter {
   ): Promise<Turn> {
     const result: Turn = { text: '', usedTokens: null };
     const controller = new AbortController();
+    let stuck: () => void = () => undefined;
+    const gaveUp = new Promise<void>((resolve) => {
+      stuck = resolve;
+    });
+    let grace: NodeJS.Timeout | undefined;
     const abort = (error: RouterError) => {
       result.failure ??= error;
+      if (controller.signal.aborted) return;
       controller.abort(error);
+      // The turn is told to stop; it has a moment to say it has.
+      grace = setTimeout(stuck, CANCEL_GRACE_MS);
     };
     const timer = setTimeout(
       () => abort(new RouterError('timeout', 'The router timed out')),
       timeoutMs,
     );
     const onCallerAbort = () =>
-      abort(new RouterError('timeout', 'The router was cancelled'));
-    signal?.addEventListener('abort', onCallerAbort, { once: true });
+      abort(new RouterError('timeout', 'The caller stopped waiting'));
+    if (signal?.aborted) onCallerAbort();
+    else signal?.addEventListener('abort', onCallerAbort, { once: true });
     const ctx: AcpTurnCtx = {
       overlay: emptyAcpOverlay(),
       signal: controller.signal,
       logger: log,
     };
-    try {
-      for await (const event of handle.run(
-        {
-          type: 'huabu.space-router',
-          content: prompt,
-          rendered: [{ type: 'text', text: prompt }],
-        },
-        ctx,
-      )) {
-        if (event.type === 'text_delta') {
-          result.text += event.data.content;
-        } else if (event.type === 'session_usage_update') {
-          result.usedTokens = event.data.used;
-        } else if (event.type === 'tool_call') {
-          // Anything but a read is refused at once.
-          if (!READ_TOOL_KINDS.includes(event.data.toolKind ?? ''))
-            abort(new RouterError('tool_used', 'The router used a tool'));
-        } else if (event.type === 'permission_request') {
-          abort(
-            new RouterError('tool_used', 'The router asked for permission'),
-          );
-        } else if (event.type === 'error') {
-          result.failure ??= new RouterError(
-            'router_unavailable',
-            event.data.error,
-          );
-        }
-      }
-    } catch (error) {
-      result.failure ??=
-        controller.signal.reason instanceof RouterError
-          ? controller.signal.reason
-          : new RouterError(
-              'router_unavailable',
-              error instanceof Error ? error.message : String(error),
+    const consume = (async () => {
+      try {
+        for await (const event of handle.run(
+          {
+            type: 'huabu.space-router',
+            content: prompt,
+            rendered: [{ type: 'text', text: prompt }],
+          },
+          ctx,
+        )) {
+          if (event.type === 'text_delta') {
+            result.text += event.data.content;
+          } else if (event.type === 'session_usage_update') {
+            result.usedTokens = event.data.used;
+          } else if (event.type === 'tool_call') {
+            // Anything but a read is refused at once.
+            if (!READ_TOOL_KINDS.includes(event.data.toolKind ?? ''))
+              abort(new RouterError('tool_used', 'The router used a tool'));
+          } else if (event.type === 'permission_request') {
+            abort(
+              new RouterError('tool_used', 'The router asked for permission'),
             );
+          } else if (event.type === 'error') {
+            result.failure ??= new RouterError(
+              'router_unavailable',
+              event.data.error,
+            );
+          }
+        }
+        return 'ended' as const;
+      } catch (error) {
+        // The turn ending because it was told to is not a failure of the session.
+        if (controller.signal.aborted && error === controller.signal.reason)
+          return 'ended' as const;
+        result.failure ??= new RouterError(
+          'router_unavailable',
+          error instanceof Error ? error.message : String(error),
+        );
+        return 'broken' as const;
+      }
+    })();
+    try {
+      const outcome = await Promise.race([
+        consume,
+        gaveUp.then(() => 'stuck' as const),
+      ]);
+      // Only a timeout or the caller leaving, confirmed by the turn ending,
+      // keeps the session; a tool call or an error does not.
+      result.cancelledCleanly =
+        outcome === 'ended' &&
+        result.failure?.reason === 'timeout' &&
+        controller.signal.aborted;
     } finally {
       clearTimeout(timer);
+      clearTimeout(grace);
       signal?.removeEventListener('abort', onCallerAbort);
     }
     return result;

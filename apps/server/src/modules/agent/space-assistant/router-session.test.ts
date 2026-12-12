@@ -7,9 +7,16 @@ type Event = { type: string; data: Record<string, unknown> };
 
 /** What the fake agent does for each prompt it is given, in order. */
 const script = vi.hoisted(() => ({
-  turns: [] as Array<{ events: Event[]; hang?: boolean }>,
+  turns: [] as Array<{
+    events: Event[];
+    hang?: boolean;
+    /** Keeps running after it is told to stop. */
+    deaf?: boolean;
+    /** Waits this long before ending, ignoring nothing. */
+    delayMs?: number;
+  }>,
   prompts: [] as string[],
-  closed: 0,
+  closed: [] as string[],
   created: [] as unknown[],
 }));
 
@@ -30,12 +37,12 @@ vi.mock('../selectable-agent-profile.js', () => ({
 vi.mock('../agenetes/drivers.js', () => ({
   EXTERNAL_DRIVER_KIND: 'external',
   agenetes: {
+    close: async (threadId: string) => {
+      script.closed.push(threadId);
+    },
     create: async (spec: unknown) => {
       script.created.push(spec);
       return {
-        close: async () => {
-          script.closed += 1;
-        },
         async *run(input: { content: string }, ctx: { signal: AbortSignal }) {
           script.prompts.push(input.content);
           const turn = script.turns.shift() ?? { events: [] };
@@ -43,6 +50,9 @@ vi.mock('../agenetes/drivers.js', () => ({
             if (ctx.signal.aborted) return;
             yield event;
           }
+          if (turn.delayMs)
+            await new Promise((resolve) => setTimeout(resolve, turn.delayMs));
+          if (turn.deaf) await new Promise<void>(() => undefined);
           if (turn.hang) {
             await new Promise<void>((resolve) =>
               ctx.signal.addEventListener('abort', () => resolve()),
@@ -75,7 +85,12 @@ const usage = (used: number): Event => ({
   data: { used },
 });
 
-const config = { profileId: 'p', turnTimeoutMs: 200, compactAtTokens: 1000 };
+const config = {
+  profileId: 'p',
+  turnTimeoutMs: 200,
+  compactTimeoutMs: 400,
+  compactAtTokens: 1000,
+};
 const options = () => ({ signal: new AbortController().signal });
 
 async function started(overrides: Partial<typeof config> = {}) {
@@ -88,7 +103,7 @@ async function started(overrides: Partial<typeof config> = {}) {
 beforeEach(() => {
   script.turns = [];
   script.prompts = [];
-  script.closed = 0;
+  script.closed = [];
   script.created = [];
 });
 
@@ -163,15 +178,20 @@ describe('SpaceRouter', () => {
     expect(failure.reason).toBe('invalid_decision');
   });
 
-  it('cuts a turn off when it takes too long', async () => {
+  it('cancels a turn that takes too long and keeps the session', async () => {
     const router = await started();
     script.turns.push({ events: [], hang: true });
     const failure = await router.decide('x', [], options()).catch((e) => e);
     expect(failure.reason).toBe('timeout');
-    expect(router.healthy).toBe(false);
+    expect(router.healthy).toBe(true);
+    // The next request is answered, not turned away because of the last one.
+    script.turns.push({ events: [text(decision())] });
+    await expect(router.decide('y', [], options())).resolves.toMatchObject({
+      action: 'new_worker',
+    });
   });
 
-  it('cuts a turn off when the caller gives up', async () => {
+  it('cancels a turn the caller gave up on, and keeps the session', async () => {
     const router = await started({ turnTimeoutMs: 60_000 });
     script.turns.push({ events: [], hang: true });
     const controller = new AbortController();
@@ -180,12 +200,50 @@ describe('SpaceRouter', () => {
       .catch((e) => e);
     setTimeout(() => controller.abort(), 20);
     expect(((await pending) as RouterError).reason).toBe('timeout');
-    expect(router.healthy).toBe(false);
+    expect(router.healthy).toBe(true);
   });
 
-  it('refuses to answer once it is unhealthy', async () => {
+  it('does not take a request whose caller already left while it waited', async () => {
     const router = await started();
-    script.turns.push({ events: [], hang: true });
+    script.turns.push({ events: [text(decision())], delayMs: 50 });
+    const first = router.decide('a', [], options());
+    const gone = new AbortController();
+    const second = router
+      .decide('b', [], { signal: gone.signal })
+      .catch((e) => e);
+    gone.abort();
+    await first;
+    expect(((await second) as RouterError).reason).toBe('timeout');
+    // The second request was never sent.
+    expect(script.prompts.some((p) => p.includes('<message>b</message>'))).toBe(
+      false,
+    );
+    expect(script.prompts.some((p) => p.includes('<message>a</message>'))).toBe(
+      true,
+    );
+    expect(router.healthy).toBe(true);
+  });
+
+  it('gives the session up when a cancelled turn does not end', async () => {
+    vi.useFakeTimers();
+    try {
+      const router = await started();
+      script.turns.push({ events: [], deaf: true });
+      const pending = router.decide('x', [], options()).catch((e) => e);
+      await vi.advanceTimersByTimeAsync(config.turnTimeoutMs + 3_100);
+      expect(((await pending) as RouterError).reason).toBe('timeout');
+      expect(router.healthy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('refuses to answer once a turn used a tool', async () => {
+    const router = await started();
+    script.turns.push({
+      events: [{ type: 'tool_call', data: { toolKind: 'execute' } }],
+      hang: true,
+    });
     await router.decide('x', [], options()).catch(() => undefined);
     const failure = await router.decide('y', [], options()).catch((e) => e);
     expect(failure.reason).toBe('router_unavailable');
@@ -213,6 +271,40 @@ describe('SpaceRouter', () => {
     expect(router.healthy).toBe(true);
   });
 
+  it('answers a request that arrives during a slow compaction once it ends', async () => {
+    const router = await started();
+    script.turns.push({ events: [text(decision()), usage(1500)] });
+    script.turns.push({ events: [usage(200)], delayMs: 150 }); // the compaction
+    script.turns.push({ events: [text(decision()), usage(300)] });
+    await router.decide('one', [], options());
+    const phases: string[] = [];
+    const started2 = Date.now();
+    // The caller's own limit is longer than the compaction, so it is waited out.
+    const decided = await router.decide('two', [], {
+      signal: AbortSignal.timeout(2_000),
+      onPhase: (phase) => phases.push(phase),
+    });
+    expect(decided.action).toBe('new_worker');
+    expect(Date.now() - started2).toBeGreaterThanOrEqual(140);
+    expect(phases).toEqual(['compacting', 'thinking']);
+    expect(router.healthy).toBe(true);
+  });
+
+  it('compacts at once a session that started out large', async () => {
+    script.turns.push({ events: [text(decision()), usage(5000)] }); // warm-up
+    script.turns.push({ events: [usage(300)] }); // the compaction
+    script.turns.push({ events: [text(decision())] });
+    const router = new SpaceRouter('space-1', config);
+    await router.start();
+    const phases: string[] = [];
+    await router.decide('x', [], {
+      ...options(),
+      onPhase: (phase) => phases.push(phase),
+    });
+    expect(script.prompts[1]).toBe('/compact');
+    expect(phases[0]).toBe('compacting');
+  });
+
   it('is replaced when compaction fails', async () => {
     const router = await started();
     script.turns.push({ events: [text(decision()), usage(1500)] });
@@ -225,7 +317,8 @@ describe('SpaceRouter', () => {
   it('closes its session when stopped', async () => {
     const router = await started();
     await router.stop();
-    expect(script.closed).toBe(1);
+    // The way every conversation is closed, under the one thread a Space's router uses.
+    expect(script.closed.at(-1)).toBe('space-router');
     expect(router.healthy).toBe(false);
   });
 });

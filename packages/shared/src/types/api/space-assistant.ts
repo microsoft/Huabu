@@ -54,13 +54,11 @@ export const routerDecisionSchema = z.strictObject({
 });
 export type RouterDecision = z.infer<typeof routerDecisionSchema>;
 
-/** One Agent Node the router may hand a message to. */
-export const routerWorkerSchema = z.strictObject({
-  threadId: idSchema,
-  title: z.string().max(80),
-  status: z.enum(['idle', 'running', 'done', 'error']),
-});
-export type RouterWorker = z.infer<typeof routerWorkerSchema>;
+/** One Agent Node as the router is told of it; it refers to it by position, not by thread id. */
+export interface RouterWorker {
+  title: string;
+  status: 'idle' | 'running' | 'done' | 'error';
+}
 
 /**
  * What the page would have sent as `POST /api/agent`, minus the conversation:
@@ -116,25 +114,43 @@ export const SPACE_DISPATCH_DEGRADED_REASONS = [
   'tool_used',
   'pool_full',
   'not_configured',
+  /** The worker the router chose is gone or cannot take this message; a new one was started. */
+  'worker_unavailable',
 ] as const;
 export type SpaceDispatchDegradedReason =
   (typeof SPACE_DISPATCH_DEGRADED_REASONS)[number];
 
 /** How a message reached an existing worker. */
-export type SpaceDispatchDelivery =
-  | 'steered'
-  | 'next_turn'
-  | 'new_turn'
-  | 'woken';
+export const SPACE_DISPATCH_DELIVERIES = [
+  'steered',
+  'next_turn',
+  'new_turn',
+  'woken',
+] as const;
+export type SpaceDispatchDelivery = (typeof SPACE_DISPATCH_DELIVERIES)[number];
 
-export interface SpaceDispatchOutcome {
-  kind: 'new_worker' | 'to_worker';
-  nodeId: string;
-  threadId: string;
-  title: string;
+/** What a settled dispatch did, and for a hand-over how the message reached the worker. */
+export const spaceDispatchOutcomeSchema = z.strictObject({
+  kind: z.enum(['new_worker', 'to_worker']),
+  nodeId: z.string(),
+  threadId: z.string(),
+  title: z.string(),
   /** Set for `to_worker`. */
-  delivery?: SpaceDispatchDelivery;
-}
+  delivery: z.enum(SPACE_DISPATCH_DELIVERIES).optional(),
+});
+export type SpaceDispatchOutcome = z.infer<typeof spaceDispatchOutcomeSchema>;
+
+/** The router's decision as the Server records it, with the ids a new worker will have. */
+export const spaceDispatchDecisionSchema = z.strictObject({
+  action: z.enum(['new_worker', 'to_worker']),
+  /** Set for `to_worker`: the thread the message goes to. */
+  workerThreadId: z.string().nullable(),
+  title: z.string(),
+  /** Reserved for a new worker, so a repeated delivery finds the same node. */
+  nodeId: z.string().nullable(),
+  threadId: z.string().nullable(),
+});
+export type SpaceDispatchDecision = z.infer<typeof spaceDispatchDecisionSchema>;
 
 /** What the page shows for one dispatch. */
 export interface SpaceDispatchView {

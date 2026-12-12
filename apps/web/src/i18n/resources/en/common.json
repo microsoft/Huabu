@@ -2086,6 +2086,7 @@
     "starting": "Starting assistant…",
     "compacting": "Tidying up…",
     "slow": "Taking a while…",
+    "workerUnavailable": "That Agent cannot take this, so a new one was started.",
     "queued": "Queued until the running Agent finishes its step.",
     "handedTo": "Sent to {{title}}",
     "locate": "Show",

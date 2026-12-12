@@ -23,7 +23,7 @@ page            POST /dispatches ──> dispatch store (durable, keyed by reque
 4. The decision is recorded (`decided`) together with the ids a new worker will have. Only then is it delivered. A delivery that fails or is cut off by a restart runs again and finds what already happened.
 5. The dispatch settles `done` (with the outcome) or `failed`. `GET /dispatches/:requestId/events` streams each view change (`queued → starting | compacting → thinking → delivering | waiting → done`; `waiting` is a decided message queued behind a running step) and ends when the dispatch settles; `GET /dispatches/:requestId` gives the current view.
 
-A router that cannot answer never blocks the message. When the router is not configured, is unavailable, fails, answers invalidly, uses a tool, or takes longer than 12 s, the dispatch is decided as "a new worker on the Agent the person selected" and its view says why (`degraded`). A `to_worker` decision naming a thread that is not an Agent Node of this Space is treated the same way.
+A router that cannot answer never blocks the message. A queued dispatch re-checks that its sender can still write to the Space before the router is asked and before each delivery, and does nothing for them if not; it holds its Workspace still (an operation lease) while it runs. When the router is not configured, is unavailable, fails, answers invalidly, uses a tool, or a turn takes longer than 15 s, the dispatch is decided as "a new worker on the Agent the person selected" and its view says why (`degraded`). A `to_worker` decision naming a thread that is not an Agent Node of this Space is treated the same way. Time spent waiting for a router to start or to finish compacting is not a slow turn: a message waits for it, up to 120 s, and the page shows `starting` or `compacting` meanwhile. Decisions of one Space are made one at a time, in the order sent, and a worker an earlier message just decided to create is already in the worker table the next one sees.
 
 ## Delivery
 
@@ -36,9 +36,9 @@ Delivery lives in [dispatch-delivery.ts](../../apps/server/src/modules/agent/spa
 | `to_worker`, running | A text-only message is steered into the turn (`steered`). A message with ink, selection or attachments, or an agent that cannot take input mid-turn, waits for the turn to end and starts the next one (`next_turn`). |
 | the worker has left  | The dispatch starts a new worker instead and says `invalid_decision`.                                                                                                                                                 |
 
-A message that waits is not a failure: the dispatch is retried every 2 s for up to 15 minutes. Other failures retry with a growing delay and the dispatch fails after 5 attempts.
+A message that waits is not a failure: the dispatch is looked at again after 2 s, then after longer and longer gaps up to 30 s; after 15 minutes a new worker is started for it instead, and the view says why. Messages for one worker are delivered in the order they were sent. Other failures retry with a growing delay and the dispatch fails after 5 attempts; the worker a message was sent to being gone, or unable to take it, is not a failure but a new worker.
 
-Idempotency per step: ids are reserved when the decision is recorded; node creation checks the id; edges are looked up before they are added; a turn is started only when `hasAcceptedRequest(threadId, requestId)` is false (the `requestId` travels in the turn's envelope). A steered message cannot be looked up afterwards, so a crash between the steer and the settle can deliver it twice (at-least-once for steers, exactly-once for turns).
+Idempotency per step: ids are reserved when the decision is recorded; node creation checks the id; edges are looked up before they are added; a turn is started only when `hasAcceptedRequest(threadId, requestId)` is false (the `requestId` travels in the turn's envelope). A steered message cannot be looked up afterwards (dsh does, by the id it gives the message; here that needs a field in the agenetes `user_steer` event and its fold into history, a protocol change left for later). So the intent to steer is recorded first, and a dispatch found with that intent after a stop counts as delivered: at-most-once for a steer in that moment, exactly-once for turns.
 
 ## Durable queue
 
@@ -51,9 +51,10 @@ Each dispatch records its Workspace and its sender and runs inside that Workspac
 One router per Space ([router-session.ts](../../apps/server/src/modules/agent/space-assistant/router-session.ts)): an external-agent conversation in the Space's own ACP namespace, started as a reserved, idle-exempt agentlet session so it takes no `maxAgents` capacity (`launchPolicy.reserved`, `idleTimeoutSecs: 0`) and with the harness's own session options set through `sessionNewMeta`: only `Read`, `Grep` and `Glob`, no user or project settings, no prompt suggestions, and the router's system prompt ([router-prompt.ts](../../apps/server/src/modules/agent/space-assistant/router-prompt.ts)) in place of the harness's. This keeps a request's context near 4k tokens.
 
 - Every request carries everything the router needs; its history is never relied on.
-- Requests run one at a time. Any tool call that is not a read, any permission request, a timeout or a cancelled turn aborts the turn and makes the router unhealthy; the pool replaces it.
-- Once the conversation holds 30k tokens (`session_usage_update`), `/compact` runs between requests; a request that arrives meanwhile waits and reports `compacting`.
-- [router-pool.ts](../../apps/server/src/modules/agent/space-assistant/router-pool.ts) keeps at most 3 routers (starting ones included), reclaims the least recently used idle one for a new Space, reclaims one idle for 10 minutes, and answers `pool_full` when all are busy. `POST /preheat` starts a Space's router ahead of its first message.
+- Requests run one at a time. A tool call that is not a read, or a permission request, aborts the turn and makes the router unhealthy; so does an error, or a cancelled turn that does not end within 3 s. A turn cut off because the caller stopped waiting, or because it was slow, is cancelled and the session is kept: it is as good as before, since every request carries all it needs. A router that failed to start is not tried again for 30 s, so an offline device does not make every message wait.
+- Once the conversation holds 30k tokens (`session_usage_update`), `/compact` runs between requests, also at once for a session that started out large; a request that arrives meanwhile waits for it (up to its own 90 s limit) and reports `compacting`.
+- A Space's router always uses the thread id `space-router` and is closed through `agenetes.close`, so a Space has one router record in its `.history` however often the router is replaced; it travels with the Space as its conversations do.
+- [router-pool.ts](../../apps/server/src/modules/agent/space-assistant/router-pool.ts) keeps at most 3 routers (starting ones included, kept per Workspace and Space), reclaims the least recently used idle one for a new Space, reclaims one idle for 10 minutes, and answers `pool_full` when all are busy. `POST /preheat` starts a Space's router ahead of its first message; the page calls it when a Space is opened or switched to, while the feature is on.
 - The routers run on the person's chosen Profile, else the first connected Claude Profile.
 
 ## Settings and wire contracts
@@ -76,7 +77,7 @@ The lasso / ink "send" menu gets a **Space Assistant** destination when the feat
 
 ## Not included
 
-The gate modes, worker hand-back, agent cursors and any proactive behaviour are not part of this design. The ✨ chat panel and the comment form do not offer the Space Assistant yet. Page-side "hand it to my Agent now" and re-routing a mistaken decision are not offered; the Server's 12 s limit is the only fallback.
+The gate modes, worker hand-back, agent cursors and any proactive behaviour are not part of this design. The ✨ chat panel and the comment form do not offer the Space Assistant yet. Page-side "hand it to my Agent now" and re-routing a mistaken decision are not offered; the Server's limits are the only fallback.
 
 ## Code entry points
 
@@ -93,4 +94,3 @@ The gate modes, worker hand-back, agent cursors and any proactive behaviour are 
 | [router-prompt.ts](../../apps/server/src/modules/agent/space-assistant/router-prompt.ts)                 | System prompt, request rendering                                   |
 | [steer.ts](../../apps/server/src/modules/agent/acp/steer.ts)                                             | Steer a message into a running turn (also used by the steer route) |
 | [spaceAssistantDispatch.ts](../../apps/web/src/components/Panels/Canvas/spaceAssistantDispatch.ts)       | Card, progress, hand-off to the node                               |
-| [apps/server/scripts/space-assistant-bench.mjs](../../apps/server/scripts/space-assistant-bench.mjs)     | Router latency benchmark                                           |

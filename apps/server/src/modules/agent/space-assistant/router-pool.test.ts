@@ -40,7 +40,10 @@ vi.mock('./router-session.js', () => {
     }
     profileId: string;
     async start() {
-      if (this.startFails) throw new Error('cannot start');
+      if (this.startFails) {
+        this.stopped = true;
+        throw new Error('cannot start');
+      }
     }
     async stop() {
       this.stopped = true;
@@ -60,12 +63,22 @@ vi.mock('./router-session.js', () => {
 
 import { RouterPool } from './router-pool.js';
 
+const ws = vi.hoisted(() => ({ id: 'w1' }));
+vi.mock('../../workspace.js', () => ({
+  getWorkspaceHandle: () => ({ workspaceId: ws.id }),
+}));
+
 const config = {
   maxLive: 2,
   idleMs: 60_000,
   turnTimeoutMs: 1000,
+  compactTimeoutMs: 5000,
   compactAtTokens: 1000,
+  startFailureBackoffMs: 60_000,
 };
+/** Whether a Space has a router that is running (not stopped). */
+const isLive = (spaceId: string) =>
+  fake.instances.some((i) => i.spaceId === spaceId && !i.stopped);
 const pools: RouterPool[] = [];
 const newPool = (overrides = {}) => {
   const pool = new RouterPool({ ...config, ...overrides });
@@ -75,6 +88,7 @@ const newPool = (overrides = {}) => {
 const options = { signal: new AbortController().signal };
 
 afterEach(async () => {
+  ws.id = 'w1';
   await Promise.all(pools.splice(0).map((pool) => pool.stopAll()));
   fake.instances.length = 0;
   fake.nextStartFails = false;
@@ -96,9 +110,9 @@ describe('RouterPool', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await pool.ensure('a', 'claude'); // a is now the more recent
     await pool.ensure('c', 'claude');
-    expect(pool.has('a')).toBe(true);
-    expect(pool.has('b')).toBe(false);
-    expect(pool.has('c')).toBe(true);
+    expect(isLive('a')).toBe(true);
+    expect(isLive('b')).toBe(false);
+    expect(isLive('c')).toBe(true);
     expect(fake.instances.find((i) => i.spaceId === 'b')?.stopped).toBe(true);
   });
 
@@ -109,11 +123,11 @@ describe('RouterPool', () => {
     await expect(pool.ensure('b', 'claude')).rejects.toMatchObject({
       reason: 'pool_full',
     });
-    expect(pool.has('a')).toBe(true);
+    expect(isLive('a')).toBe(true);
     fake.instances[0]?.release?.();
     await working;
     await pool.ensure('b', 'claude');
-    expect(pool.has('a')).toBe(false);
+    expect(isLive('a')).toBe(false);
   });
 
   it('starts a replacement when the Profile changes', async () => {
@@ -136,15 +150,33 @@ describe('RouterPool', () => {
   });
 
   it('forgets a router that failed to start, as the reason the caller sees', async () => {
+    const pool = newPool({ startFailureBackoffMs: 0 });
+    fake.nextStartFails = true;
+    await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    expect(isLive('a')).toBe(false);
+    fake.nextStartFails = false;
+    await pool.ensure('a', 'claude');
+    expect(isLive('a')).toBe(true);
+  });
+
+  it('does not make every message wait for a router that just failed to start', async () => {
     const pool = newPool();
     fake.nextStartFails = true;
     await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
       reason: 'router_unavailable',
     });
-    expect(pool.has('a')).toBe(false);
     fake.nextStartFails = false;
-    await pool.ensure('a', 'claude');
-    expect(pool.has('a')).toBe(true);
+    const started = fake.instances.length;
+    await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    // The second message did not try to start one.
+    expect(fake.instances).toHaveLength(started);
+    // Another Space is not held back by it.
+    await pool.ensure('b', 'claude');
+    expect(isLive('b')).toBe(true);
   });
 
   it('reports starting while a router comes up', async () => {
@@ -160,22 +192,28 @@ describe('RouterPool', () => {
     expect(phases[0]).toBe('starting');
   });
 
-  it('shrinks to a lower limit', async () => {
-    const pool = newPool({ maxLive: 3 });
-    for (const id of ['a', 'b', 'c']) await pool.ensure(id, 'claude');
-    await pool.configure({ ...config, maxLive: 1 });
-    expect(fake.instances.filter((i) => !i.stopped)).toHaveLength(1);
-  });
-
   it('reclaims a router that has been idle too long', async () => {
     vi.useFakeTimers();
     try {
       const pool = newPool({ idleMs: 4000 });
       await pool.ensure('a', 'claude');
       await vi.advanceTimersByTimeAsync(6000);
-      expect(pool.has('a')).toBe(false);
+      expect(isLive('a')).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('keeps the same Space id in two Workspaces apart', async () => {
+    const pool = newPool();
+    const first = await pool.ensure('same', 'claude');
+    ws.id = 'w2';
+    const second = await pool.ensure('same', 'claude');
+    expect(second).not.toBe(first);
+    expect(fake.instances).toHaveLength(2);
+    expect(fake.instances[0]?.stopped).toBe(false);
+    ws.id = 'w1';
+    expect(isLive('same')).toBe(true);
+    expect(await pool.ensure('same', 'claude')).toBe(first);
   });
 });

@@ -40,9 +40,10 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Reply: ApiResult<SpaceAssistantSettings> }>(
     '/settings',
     async () => {
-      // A page that loads the settings is a Workspace calling in: resume what a restart left open.
-      spaceDispatchService.kick();
-      return getSpaceAssistantSettings();
+      const settings = await getSpaceAssistantSettings();
+      // Resume what a restart left open, for a person who has the feature on; with it off nothing is read.
+      if (settings.enabled) spaceDispatchService.kick();
+      return settings;
     },
   );
 
