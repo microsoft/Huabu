@@ -309,6 +309,69 @@ describe('ThreadChatInput', () => {
     expect(steer).toHaveBeenCalledWith(session, 'queued-2');
   });
 
+  it('shows a steered message as sending at once and has no hover actions, which return once it is queued again', () => {
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.enqueueTurn(session.threadId, {
+      id: 'queued-1',
+      status: 'pending',
+      steer: true,
+      prepared: {
+        session,
+        inputKind: 'text',
+        content: 'Steered message',
+        mode: 'operate',
+        agentBinding: { kind: 'internal' },
+        settings: { modelId: null, reasoningEffort: null },
+        sources: {
+          canvasId: session.canvasId,
+          canvasContext: { selectedNodes: [] },
+        },
+      },
+    });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput
+            onSubmit={vi.fn()}
+            onStop={vi.fn()}
+            mode="operate"
+            isStreaming
+          />
+        </ChatSessionProvider>,
+      ),
+    );
+    expect(container.textContent).toContain('chat.queueSending');
+    expect(container.textContent).not.toContain('chat.queuePending');
+    // No hover capsule at all: neither send again nor remove.
+    expect(
+      container.querySelector(
+        '[aria-label="chat.steerQueuedLabel"], [aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      ),
+    ).toBeNull();
+    // Not taken after all: an ordinary queued message again.
+    act(() =>
+      useChatStore
+        .getState()
+        .clearQueuedTurnSteer(session.threadId, 'queued-1'),
+    );
+    expect(container.textContent).not.toContain('chat.queueSending');
+    expect(container.textContent).toContain('chat.queuePending');
+    expect(
+      container.querySelector(
+        '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
+      ),
+    ).not.toBeNull();
+  });
+
   it('updates its thread draft without rerendering its parent', () => {
     let parentRenderCount = 0;
     const onSubmit = vi.fn();
