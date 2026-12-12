@@ -37,7 +37,7 @@
     batch.close = function () {
       peers.close();
     };
-  } catch (error) {
+  } catch {
     // Without the channel the app's own checks still catch a session change.
   }
   window.__huabuStartupPrefetch = batch;
