@@ -420,6 +420,11 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
     workspaceInitInFlight ??= (async () => {
       set({ ...resetSpaceTitles(), isSyncing: true, error: null });
 
+      // The registry does not depend on the Workspace's own answer, so ask
+      // for both at once; only a free-mode Server reads the list, and a
+      // failure matters only there.
+      const registryRequest = listWorkspaces();
+      registryRequest.catch(() => undefined);
       let info: WorkspaceInfo;
       try {
         info = await getWorkspaceInfo();
@@ -450,7 +455,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
 
       let registered: WorkspaceDescriptor[] = [];
       try {
-        registered = await listWorkspaces();
+        registered = await registryRequest;
         set({ recentWorkspaces: registered });
       } catch (err) {
         // Only an owner reads the registry. Anyone else uses the Workspace

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -15,6 +16,31 @@ import {
   resolveDeploymentEnvironment,
 } from '../server/src/security/deployment-settings';
 import { SECRET_IDS } from '../server/src/security/secret-ids';
+
+/**
+ * Inline `startup-prefetch.inline.js` into `index.html` where it carries the
+ * `<!-- startup-prefetch -->` marker, so the page's first reads start before
+ * any module is fetched. Skipped when the API lives on another origin
+ * (`VITE_API_BASE`): its paths are not this origin's, and the app's own
+ * requests would never take the responses.
+ */
+export function startupPrefetchPlugin(apiBase: string | undefined): Plugin {
+  let script: string | undefined;
+  return {
+    name: 'huabu-startup-prefetch',
+    transformIndexHtml(html) {
+      if (apiBase) return html.replace('<!-- startup-prefetch -->', '');
+      script ??= `<script>${readFileSync(
+        fileURLToPath(new URL('./startup-prefetch.inline.js', import.meta.url)),
+        'utf8',
+      )
+        // The source file's leading comments are for readers, not the page.
+        .replace(/^(?:\s*(?:\/\/.*|\/\*[\s\S]*?\*\/)\s*\n)+/, '')
+        .trim()}</script>`;
+      return html.replace('<!-- startup-prefetch -->', script);
+    },
+  };
+}
 
 /**
  * Single-owner access gate for the dev server. Loopback keeps its
@@ -141,6 +167,7 @@ export default defineConfig(async ({ mode, command }) => {
   return {
     plugins: [
       react(),
+      startupPrefetchPlugin(env.VITE_API_BASE),
       accessGatePlugin(authUser, authPass, authenticationDisabled),
     ],
     define: {

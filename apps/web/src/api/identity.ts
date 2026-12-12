@@ -2,6 +2,11 @@
 // Licensed under the MIT license.
 
 import { apiFetch } from './_client';
+import {
+  invalidateStartupPrefetch,
+  settleStartupIdentity,
+  takeStartupIdentity,
+} from './startupPrefetch';
 import { API_CONFIG } from '../config/api';
 
 import type { IdentityResponse } from '@huabu/shared';
@@ -33,11 +38,17 @@ export class IdentityDeniedError extends Error {
  */
 export function getIdentity(): Promise<IdentityResponse | null> {
   return withSessionLock(async () => {
-    const response = await fetch(`${API_CONFIG.API_URL}/identity`, {
-      cache: 'no-store',
-    });
-    if (response.status === 401) return null;
+    // The page's first moments may have asked already; see startupPrefetch.ts.
+    const early = await takeStartupIdentity();
+    const response =
+      early ??
+      (await fetch(`${API_CONFIG.API_URL}/identity`, { cache: 'no-store' }));
+    if (response.status === 401) {
+      invalidateStartupPrefetch();
+      return null;
+    }
     if (response.status === 403) {
+      invalidateStartupPrefetch();
       const body = (await response.json().catch(() => null)) as {
         providerSignOut?: unknown;
       } | null;
@@ -45,7 +56,9 @@ export function getIdentity(): Promise<IdentityResponse | null> {
     }
     if (!response.ok)
       throw new Error(`Identity request failed: ${response.status}`);
-    return (await response.json()) as IdentityResponse;
+    const identity = (await response.json()) as IdentityResponse;
+    settleStartupIdentity(identity, early !== null);
+    return identity;
   });
 }
 
@@ -111,15 +124,19 @@ const sessionPeers =
     : null;
 sessionPeers?.addEventListener('message', (event: MessageEvent) => {
   const phase: unknown = event.data;
-  if (phase === 'changing' || phase === 'changed')
+  if (phase === 'changing' || phase === 'changed') {
+    invalidateStartupPrefetch();
     window.dispatchEvent(
       new CustomEvent<SessionChangePhase>(SESSION_CHANGE_EVENT, {
         detail: phase,
       }),
     );
+  }
 });
 
 function notifySessionPeers(phase: SessionChangePhase): void {
+  // This tab writes the cookie too: reads begun before it may name the old one.
+  invalidateStartupPrefetch();
   try {
     sessionPeers?.postMessage(phase);
   } catch {

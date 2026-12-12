@@ -22,6 +22,7 @@
  * plumbing here.
  */
 
+import { takeStartupResponse } from './startupPrefetch';
 import { API_CONFIG } from '../config/api';
 
 import type { ApiErrorBody } from '@huabu/shared';
@@ -190,7 +191,14 @@ export async function apiFetch<T>(
   init.method = method ?? (init.body ? 'POST' : 'GET');
   init.headers = mergedHeaders;
 
-  const response = await fetch(apiUrl(path), init);
+  const url = apiUrl(path);
+  // A plain read, with no request options of its own, may already be on its
+  // way from the page's first moments.
+  const plainRead =
+    init.method === 'GET' && !init.headers && Object.keys(rest).length === 0;
+  const response =
+    (plainRead ? await takeStartupResponse(url) : null) ??
+    (await fetch(url, init));
 
   if (!response.ok) {
     throw await apiErrorFromResponse(

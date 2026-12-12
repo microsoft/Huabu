@@ -1,0 +1,28 @@
+/* global window, fetch, performance */
+// Inlined into index.html's <head> by `startupPrefetchPlugin` (vite.config.ts).
+// Starts the first reads the app makes, before its script graph is downloaded.
+// It runs as a classic script on purpose: it must not wait for any module. The
+// app takes each response at most once and only after it has checked the
+// caller's identity; see `src/api/startupPrefetch.ts`, which owns the rules.
+// Keep the key names and paths in sync with STARTUP_PREFETCH_PATHS there; a
+// test fails when they drift.
+(function () {
+  var bridge = window.electronBridge;
+  var tabs = bridge && bridge.tabs;
+  // The desktop Shell page reads nothing; only Home and Space pages do.
+  if (tabs && tabs.context && tabs.context.role === 'shell') return;
+  var start = function (url, init) {
+    return fetch(url, init).catch(function () {
+      return null;
+    });
+  };
+  window.__huabuStartupPrefetch = {
+    startedAt: performance.now(),
+    requests: {
+      identity: start('/api/identity', { cache: 'no-store' }),
+      workspace: start('/api/workspace'),
+      workspaces: start('/api/workspaces'),
+      canvas: start('/api/canvas'),
+    },
+  };
+})();
