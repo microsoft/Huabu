@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Sparkles,
   UserRound,
 } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -265,15 +264,15 @@ export function InkAgentDestinationPicker({
             }}
             onKeyDown={() => setQuiet(false)}
           >
-            <span className="shrink-0" aria-hidden>
-              {assistantSelected ? (
-                <Sparkles size={16} />
-              ) : agent ? (
-                <AgentAvatarMark agent={agent} size={16} detail="full" />
-              ) : (
-                <UserRound size={16} />
-              )}
-            </span>
+            {!assistantSelected && (
+              <span className="shrink-0" aria-hidden>
+                {agent ? (
+                  <AgentAvatarMark agent={agent} size={16} detail="full" />
+                ) : (
+                  <UserRound size={16} />
+                )}
+              </span>
+            )}
             <span className="min-w-0 truncate">{label}</span>
             {reason?.kind === 'unavailable' && (
               <AlertCircle size={12} className="text-warning-fg" aria-hidden />
@@ -301,7 +300,6 @@ export function InkAgentDestinationPicker({
           )}
           {spaceAssistant && (
             <DropdownMenuItem
-              icon={<Sparkles size={16} aria-hidden />}
               disabled={disabled}
               aria-current={assistantSelected ? true : undefined}
               className={cn(

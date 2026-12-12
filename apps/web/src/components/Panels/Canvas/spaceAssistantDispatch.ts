@@ -13,6 +13,7 @@ import {
   IMPORT_PLACEHOLDER_ID_PREFIX,
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
+import { getMountedCanvasViewportCenter } from '@/utils/canvasViewport';
 
 import type {
   AgentBinding,
@@ -27,11 +28,37 @@ const SLOW_AFTER_MS = 4_000;
 const NODE_WAIT_MS = 10_000;
 const WATCH_RETRIES = 3;
 
+type Rect = { x: number; y: number; width: number; height: number };
+
+/** Where a message that names no area is placed from: its first node, else the centre of the view. */
+function placementSource(canvasId: string, nodeIds: readonly string[]): Rect {
+  const canvas = useCanvasStore.getState();
+  const node =
+    canvas.canvasId === canvasId
+      ? canvas.nodes.find((item) => item.id === nodeIds[0])
+      : undefined;
+  if (node) {
+    const size = getNodeDefaultSize(node.type ?? 'question');
+    return {
+      x: node.position.x,
+      y: node.position.y,
+      width: node.measured?.width ?? node.width ?? size.width ?? 200,
+      height: node.measured?.height ?? node.height ?? size.height ?? 100,
+    };
+  }
+  const centre = getMountedCanvasViewportCenter(canvas) ?? { x: 0, y: 0 };
+  return { ...centre, width: 0, height: 0 };
+}
+
 export interface SpaceAssistantSend {
   canvasId: string;
   turn: SpaceAssistantTurn;
-  /** What the message is about: the new node goes below it, and is connected to its nodes. */
-  source: { x: number; y: number; width: number; height: number };
+  /**
+   * What the message is about: the new node goes below it, and is connected to
+   * its nodes. Without it the node goes where the person is looking: below the
+   * first source node, else at the nearest free place to the centre of the view.
+   */
+  source?: Rect;
   sourceNodeIds: string[];
   /** The Agent that starts a new worker. */
   agentBinding: AgentBinding;
@@ -88,7 +115,7 @@ export async function sendToSpaceAssistant(
   const size = getNodeDefaultSize('question');
   const placement = computeAdjacentNodePlacement({
     nodes: useCanvasStore.getState().nodes as NestableNode[],
-    source: send.source,
+    source: send.source ?? placementSource(canvasId, send.sourceNodeIds),
     nodeType: 'question',
     side: 'bottom',
   });

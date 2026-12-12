@@ -12,11 +12,15 @@ import {
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
+import { toast } from '@/components/Common/Toast';
+import { sendToSpaceAssistant } from '@/components/Panels/Canvas/spaceAssistantDispatch';
 import {
   commentDestinationTitle,
   useCommentDestination,
 } from '@/hooks/useCommentDestination';
+import { getDefaultAgentBinding } from '@/store/acpProfilesStore';
 import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
+import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
 import {
@@ -42,6 +46,12 @@ export function PreviewCommentEditor({
   const { t } = useTranslation();
   const target = useCommentDestination(capture.source.canvasId);
   const [stagingError, setStagingError] = useState(false);
+  // The Space Assistant is a destination for a Space; a preview with none has no Space to send to.
+  const spaceAssistantOffered =
+    useSpaceAssistantStore((state) => state.enabled) &&
+    !!capture.source.canvasId;
+  const [toSpace, setToSpace] = useState(false);
+  const spaceChosen = toSpace && spaceAssistantOffered;
   const [open, setOpen] = useState(false);
   const staged = useRef(false);
   const titleFor = (item: (typeof target.candidates)[number]) =>
@@ -69,30 +79,66 @@ export function PreviewCommentEditor({
           item.threadId === target.destination.threadId,
       )
     : undefined;
-  const label = selected
-    ? titleFor(selected)
-    : selectedOther
-      ? `${selectedOther.title || t('messages.commentUntitledDestination')} · ${selectedOther.spaceTitle?.trim() || t('canvasList.untitled')}`
-      : t(
-          target.loading
-            ? 'messages.commentDestinationLoading'
-            : target.destination
-              ? 'messages.commentDestinationUnavailable'
-              : 'messages.commentChooseDestination',
-        );
+  const label = spaceChosen
+    ? t('spaceAssistant.name')
+    : selected
+      ? titleFor(selected)
+      : selectedOther
+        ? `${selectedOther.title || t('messages.commentUntitledDestination')} · ${selectedOther.spaceTitle?.trim() || t('canvasList.untitled')}`
+        : t(
+            target.loading
+              ? 'messages.commentDestinationLoading'
+              : target.destination
+                ? 'messages.commentDestinationUnavailable'
+                : 'messages.commentChooseDestination',
+          );
   const normalizeSource = (ownerCanvasId: string) =>
     capture.source.kind === 'file-reference' &&
     !capture.source.canvasId &&
     ownerCanvasId
       ? { ...capture.source, canvasId: ownerCanvasId }
       : capture.source;
+  /** Send the comment to the Space Assistant, which picks or starts the Agent. */
+  const sendSpace = (comment: string) => {
+    let agentBinding;
+    try {
+      agentBinding = getDefaultAgentBinding();
+    } catch (failure) {
+      toast(failure instanceof Error ? failure.message : String(failure), {
+        tone: 'danger',
+      });
+      return;
+    }
+    const { source } = capture;
+    staged.current = true;
+    onDismiss();
+    void sendToSpaceAssistant({
+      canvasId: source.canvasId,
+      turn: {
+        inputKind: 'text',
+        content: '',
+        quotedComments: [
+          {
+            quote: capture.selection.text,
+            contextBefore: capture.selection.contextBefore,
+            contextAfter: capture.selection.contextAfter,
+            comment,
+            source,
+          },
+        ],
+      },
+      sourceNodeIds: 'nodeId' in source && source.nodeId ? [source.nodeId] : [],
+      agentBinding,
+    });
+  };
   return (
     <FragmentCommentPopover
       selection={capture.selection}
       onDismiss={onDismiss}
-      addDisabled={!target.available || target.loading}
+      addDisabled={!spaceChosen && (!target.available || target.loading)}
       onAdd={(comment) => {
         if (!comment.trim() || staged.current) return;
+        if (spaceChosen) return sendSpace(comment);
         const view = target.resolve();
         if (!view) {
           setStagingError(true);
@@ -114,6 +160,7 @@ export function PreviewCommentEditor({
       }}
       onSend={(comment) => {
         if (!comment.trim() || staged.current) return;
+        if (spaceChosen) return sendSpace(comment);
         const view = target.resolve();
         if (!view) {
           setStagingError(true);
@@ -160,6 +207,18 @@ export function PreviewCommentEditor({
           </Button>
         }
       >
+        {spaceAssistantOffered ? (
+          <DropdownMenuItem
+            aria-current={spaceChosen ? 'true' : undefined}
+            onClick={() => {
+              setToSpace(true);
+              setStagingError(false);
+              setOpen(false);
+            }}
+          >
+            {t('spaceAssistant.name')}
+          </DropdownMenuItem>
+        ) : null}
         {target.candidates.map((item) => (
           <DropdownMenuItem
             key={item.nodeId}
@@ -173,6 +232,7 @@ export function PreviewCommentEditor({
                 : undefined
             }
             onClick={() => {
+              setToSpace(false);
               target.choose({ nodeId: item.nodeId, threadId: item.threadId });
               setStagingError(false);
               setOpen(false);
@@ -243,6 +303,7 @@ export function PreviewCommentEditor({
                           : undefined
                       }
                       onClick={() => {
+                        setToSpace(false);
                         target.choose({
                           canvasId: item.canvasId,
                           nodeId: item.nodeId,
@@ -274,9 +335,10 @@ export function PreviewCommentEditor({
           {t('messages.commentTemporaryDestination')}
         </p>
       ) : null}
-      {stagingError ||
-      !target.scopeValid ||
-      (target.destination && !target.available) ? (
+      {!spaceChosen &&
+      (stagingError ||
+        !target.scopeValid ||
+        (target.destination && !target.available)) ? (
         <p role="alert" className="text-danger text-xs">
           {t('messages.commentDestinationUnavailable')}
         </p>

@@ -265,4 +265,69 @@ describe('AgentSelector', () => {
       }
     },
   );
+
+  describe('with the Space Assistant', () => {
+    function renderSelector(spaceAssistant?: {
+      selected: boolean;
+      onSelect: () => void;
+    }) {
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      return act(async () => {
+        root?.render(
+          <AgentSelector
+            currentBinding={{ kind: 'internal' }}
+            currentMode="operate"
+            profiles={profiles}
+            editable
+            onSelect={vi.fn()}
+            spaceAssistant={spaceAssistant}
+          />,
+        );
+      });
+    }
+
+    it('offers it as the first row, and says so when chosen', async () => {
+      const onSelect = vi.fn();
+      await renderSelector({ selected: false, onSelect });
+      const trigger = container?.querySelector('button');
+      expect(trigger?.textContent).toBe('chat.modeAgent');
+      await act(() => trigger?.click());
+      const rows = [
+        ...document.body.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]',
+        ),
+      ];
+      expect(rows[0]?.textContent).toBe('spaceAssistant.name');
+      await act(() => rows[0]?.click());
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the Space Assistant instead of an Agent, with no Agent marked current', async () => {
+      await renderSelector({ selected: true, onSelect: vi.fn() });
+      const trigger = container?.querySelector('button');
+      expect(trigger?.textContent).toBe('spaceAssistant.name');
+      await act(() => trigger?.click());
+      const rows = [
+        ...document.body.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]',
+        ),
+      ];
+      expect(rows[0]?.querySelector('.lucide-check')).not.toBeNull();
+      expect(
+        rows.slice(1).some((row) => row.querySelector('.lucide-check')),
+      ).toBe(false);
+      // The Built-In Agent's settings do not apply to it.
+      expect(
+        container?.querySelector('[aria-label="settings.builtInPiConfigure"]'),
+      ).toBeNull();
+    });
+
+    it('offers nothing extra when the Space Assistant is off', async () => {
+      await renderSelector(undefined);
+      await act(() => container?.querySelector('button')?.click());
+      expect(document.body.textContent).not.toContain('spaceAssistant.name');
+    });
+  });
 });

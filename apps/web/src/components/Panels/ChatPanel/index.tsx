@@ -69,6 +69,7 @@ import {
   previewTargetKey,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
+import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
 import { tryRenameSpaceNode } from '@/store/spaceDocumentStore';
 import { snapshotAgentIcon } from '@/utils/agentIcon';
 import { resolveConnectedDevice } from '@/utils/agentletDevice';
@@ -86,6 +87,7 @@ import { ChangeReviewCard } from './ChangeReviewCard';
 import { PanelAlert } from './PanelAlert';
 import { parseSlashInvocations } from './parseSlashInvocations';
 import { saveChatAsQuestion } from './saveChatAsQuestion';
+import { sendDraftToSpaceAssistant } from './sendDraftToSpaceAssistant';
 import { ThreadChatInput } from './ThreadChatInput';
 import { WorkingDirectoryOverride } from './WorkingDirectoryOverride';
 import { holdAgentTurnQueue } from '../../../hooks/agentTurnController';
@@ -157,6 +159,11 @@ export const ChatPanel = ({
 }: ChatPanelProps) => {
   const { t } = useTranslation();
   const canvasId = useCanvasStore((state) => state.canvasId);
+  const spaceAssistantEnabled = useSpaceAssistantStore(
+    (state) => state.enabled,
+  );
+  // The Space Assistant is chosen like an Agent, for a conversation that has not started.
+  const [toSpace, setToSpace] = useState(false);
 
   // When the panel is replaying a question node's thread, the mode is a
   // property of that NODE (`data.agentMode`), not the thread's mutable
@@ -856,6 +863,11 @@ export const ChatPanel = ({
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
     [holdQueue, threadId, ownerCanvasId],
   );
+  // Another conversation, or one that has begun, is no longer a draft for the Space Assistant.
+  useEffect(() => setToSpace(false), [threadId]);
+  useEffect(() => {
+    void useSpaceAssistantStore.getState().load();
+  }, []);
   const handleSubmit = useCallback(
     async (
       e: React.FormEvent,
@@ -865,6 +877,11 @@ export const ChatPanel = ({
     ) => {
       e.preventDefault();
       if (!ownerScopeReady) return;
+      if (toSpace && spaceAssistantEnabled) {
+        onCommit?.();
+        await sendDraftToSpaceAssistant(session, draft.trim());
+        return;
+      }
       const options: AgentSubmitOptions = {
         notReady,
         settingsPending: builtinThreadSettings.saving,
@@ -916,6 +933,9 @@ export const ChatPanel = ({
       ownerScopeReady,
       notReady,
       builtinThreadSettings.saving,
+      toSpace,
+      spaceAssistantEnabled,
+      session,
     ],
   );
 
@@ -972,6 +992,7 @@ export const ChatPanel = ({
         savingWorkingDirectory
       )
         return;
+      setToSpace(false);
       setSavingAgentDraft(true);
       try {
         await saveConversationAgent(session, {
@@ -1246,6 +1267,14 @@ export const ChatPanel = ({
                     onRefreshProfiles={refreshAcpProfiles}
                     disabled={!isHistoryLoaded}
                     fallbackIcon={viewingQuestionAgentIcon}
+                    spaceAssistant={
+                      spaceAssistantEnabled && agentSelectorEditable && !remote
+                        ? {
+                            selected: toSpace,
+                            onSelect: () => setToSpace(true),
+                          }
+                        : undefined
+                    }
                   />
                   {showWorkingDirectoryOverride ? (
                     <WorkingDirectoryOverride

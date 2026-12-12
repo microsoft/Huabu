@@ -387,4 +387,39 @@ describe('sendToSpaceAssistant', () => {
       },
     );
   });
+
+  it('places a message that names no area below its first node', async () => {
+    mocks.canvas.nodes = [
+      {
+        id: 'src',
+        type: 'note',
+        position: { x: 400, y: 100 },
+        measured: { width: 300, height: 200 },
+      },
+    ] as never;
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'x' },
+      sourceNodeIds: ['src'],
+      agentBinding: { kind: 'internal' },
+    });
+    const card = cards()[0];
+    // Centred under the node, below its bottom edge.
+    expect(card?.y).toBeGreaterThan(300);
+    expect((card?.x ?? 0) + (card?.width ?? 0) / 2).toBeCloseTo(550, 0);
+  });
+
+  it('places a message that names neither area nor node near the centre of the view', async () => {
+    mocks.canvas.nodes = [];
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'x' },
+      sourceNodeIds: [],
+      agentBinding: { kind: 'internal' },
+    });
+    const card = cards()[0];
+    expect(card).toBeDefined();
+    // Free space around the centre, which is the origin when the view is not mounted.
+    expect(Math.abs((card?.x ?? 0) + (card?.width ?? 0) / 2)).toBeLessThan(400);
+  });
 });

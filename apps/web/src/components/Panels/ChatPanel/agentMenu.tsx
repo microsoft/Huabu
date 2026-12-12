@@ -63,7 +63,7 @@ export function bindingsEqual(a: AgentBinding, b: AgentBinding): boolean {
 }
 
 interface AgentMenuRowProps {
-  icon: ReactNode;
+  icon?: ReactNode;
   label: string;
   hint?: string;
   current?: boolean;
@@ -99,7 +99,7 @@ export function AgentMenuRow({
         current && 'bg-info-bg',
       )}
     >
-      <span className="shrink-0">{icon}</span>
+      {icon ? <span className="shrink-0">{icon}</span> : null}
       <span className={cn(MENU_LABEL_CLASS, 'truncate')}>{label}</span>
       {hint && <span className={MENU_HINT_CLASS}>{hint}</span>}
       {current && (
@@ -123,6 +123,8 @@ interface AgentMenuOptionsProps {
   /** Tooltip applied to whichever row matches the current binding. */
   currentRowTitle?: string;
   onSelect: (choice: AgentChoice) => void;
+  /** When provided, the first row sends to the Space Assistant instead of one Agent. */
+  spaceAssistant?: { selected: boolean; onSelect: () => void };
   /** When provided, renders the inline "Add agent" row that calls this. */
   onAddAgent?: () => void;
 }
@@ -141,6 +143,7 @@ export function AgentMenuOptions({
   busy,
   currentRowTitle,
   onSelect,
+  spaceAssistant,
   onAddAgent,
 }: AgentMenuOptionsProps) {
   const { t } = useTranslation();
@@ -166,6 +169,14 @@ export function AgentMenuOptions({
         >
           {heading}
         </div>
+      ) : null}
+      {spaceAssistant ? (
+        <AgentMenuRow
+          label={t('spaceAssistant.name')}
+          current={spaceAssistant.selected}
+          disabled={busy}
+          onClick={spaceAssistant.onSelect}
+        />
       ) : null}
       {modeItems
         .filter((m) => !builtInModes || builtInModes.includes(m.mode))

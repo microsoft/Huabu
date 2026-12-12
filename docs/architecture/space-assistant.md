@@ -63,7 +63,15 @@ One router per Space ([router-session.ts](../../apps/server/src/modules/agent/sp
 
 ## Page
 
-The lasso / ink "send" menu gets a **Space Assistant** destination when the feature is on, selected by default (the Agent a new worker uses stays the person's own default Agent). Sending shows a card (the upload placeholder, reused) where the node will appear, and [spaceAssistantDispatch.ts](../../apps/web/src/components/Panels/Canvas/spaceAssistantDispatch.ts) follows the dispatch: the card says what is happening (starting, tidying up, taking a while), is replaced by the node in the step the node arrives, and a hand-over or a fallback is told in one toast. The card lives only in the tab; closing the page loses it, not the dispatch.
+Three entries offer a **Space Assistant** destination, in the existing destination menus and without an icon of its own, when the feature is on:
+
+| Entry                                       | How it is chosen                                                                                                                                                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lasso / ink send menu                       | First item; selected by default (the Agent a new worker uses stays the person's own default Agent).                                                                                                            |
+| Comment form (message and preview passages) | First item of the destination menu; the comment goes with its passage. Needs a Space the person can write to.                                                                                                  |
+| New conversation panel                      | First row of the Agent menu of a conversation that has not started. Sending takes the draft (words, quoted comments, attachments, selection) and consumes it as a started turn would; no conversation is made. |
+
+Sending shows a card (the upload placeholder, reused) where the node will appear: below the selection or the passage's node, else at the nearest free place to the centre of the view. [spaceAssistantDispatch.ts](../../apps/web/src/components/Panels/Canvas/spaceAssistantDispatch.ts) follows the dispatch: the card says what is happening (starting, tidying up, taking a while), is replaced by the node in the step the node arrives, a message queued behind a running step lets the card go with one toast, and a hand-over or a fallback is told in one toast. The card lives only in the tab; closing the page loses it, not the dispatch. The words the router decides on are the typed text, else the comments written on passages, else the selected notes' text.
 
 ## Differences from the dsh prototype this follows
 
@@ -77,7 +85,7 @@ The lasso / ink "send" menu gets a **Space Assistant** destination when the feat
 
 ## Not included
 
-The gate modes, worker hand-back, agent cursors and any proactive behaviour are not part of this design. The ✨ chat panel and the comment form do not offer the Space Assistant yet. Page-side "hand it to my Agent now" and re-routing a mistaken decision are not offered; the Server's limits are the only fallback.
+The gate modes, worker hand-back, agent cursors and any proactive behaviour are not part of this design. Page-side "hand it to my Agent now" and re-routing a mistaken decision are not offered; the Server's limits are the only fallback.
 
 ## Code entry points
 

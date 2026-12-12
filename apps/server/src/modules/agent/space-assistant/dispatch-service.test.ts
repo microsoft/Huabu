@@ -813,6 +813,22 @@ describe('routerMessage', () => {
     expect(routerMessage({ content: '  add a column  ' })).toBe('add a column');
   });
 
+  it('is the comments written on passages when nothing was typed', () => {
+    expect(
+      routerMessage({
+        content: '',
+        quotedComments: [
+          {
+            quote: 'the pricing table',
+            contextBefore: '',
+            contextAfter: '',
+            comment: 'add a deposit column',
+          },
+        ],
+      }),
+    ).toBe('add a deposit column');
+  });
+
   it('is the text of the selected notes when nothing was typed', () => {
     const message = routerMessage({
       content: '',

@@ -114,13 +114,19 @@ const NON_TEXT_MESSAGE =
 const MAX_SELECTED_TEXT = 1_500;
 
 /**
- * The words the router decides on: what the person typed, else the text of the
- * notes they selected (a note that says "add a column to the chart" is the
- * request), else a statement that the message has no words.
+ * The words the router decides on: what the person typed, else the comments
+ * they wrote on passages, else the text of the notes they selected (a note that
+ * says "add a column to the chart" is the request), else a statement that the
+ * message has no words.
  */
 export function routerMessage(turn: SpaceDispatchBody['turn']): string {
   const typed = turn.content.trim();
   if (typed) return typed;
+  const comments = (turn.quotedComments ?? [])
+    .map((item) => item.comment.trim())
+    .filter(Boolean)
+    .join(' / ');
+  if (comments) return comments.slice(0, MAX_SELECTED_TEXT);
   const selected = (turn.canvasContext?.selectedNodes ?? [])
     .filter((node) => node.type === 'text' || node.type === 'note')
     .map((node) => node.content?.trim() ?? '')

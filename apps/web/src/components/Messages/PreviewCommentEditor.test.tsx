@@ -1,0 +1,203 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(),
+  target: {} as Record<string, unknown>,
+  addQuotedComment: vi.fn(),
+  popover: null as null | {
+    onAdd: (comment: string) => void;
+    onSend?: (comment: string) => void;
+    addDisabled?: boolean;
+  },
+}));
+
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock('@/components/Panels/Canvas/spaceAssistantDispatch', () => ({
+  sendToSpaceAssistant: mocks.send,
+}));
+vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
+vi.mock('@/store/acpProfilesStore', () => ({
+  getDefaultAgentBinding: () => ({ kind: 'internal' }),
+}));
+vi.mock('@/hooks/useCommentDestination', () => ({
+  commentDestinationTitle: (item: { title: string }) => item.title,
+  useCommentDestination: () => mocks.target,
+}));
+vi.mock('@/components/Common/DropdownMenu', () => ({
+  DropdownMenu: ({
+    trigger,
+    children,
+  }: {
+    trigger: React.ReactNode;
+    children: React.ReactNode;
+  }) => (
+    <div>
+      {trigger}
+      <div role="menu">{children}</div>
+    </div>
+  ),
+  DropdownMenuItem: ({
+    children,
+    onClick,
+    disabled,
+    ...rest
+  }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
+    <button role="menuitem" onClick={onClick} disabled={disabled} {...rest}>
+      {children}
+    </button>
+  ),
+}));
+vi.mock('./AIMessage/FragmentCommentPopover', () => ({
+  FragmentCommentPopover: (props: {
+    onAdd: (comment: string) => void;
+    onSend?: (comment: string) => void;
+    addDisabled?: boolean;
+    children: React.ReactNode;
+  }) => {
+    mocks.popover = props;
+    return <div>{props.children}</div>;
+  },
+}));
+vi.mock('./quotedCommentNotification', () => ({
+  revealQuotedCommentDraft: vi.fn(),
+  sendQuotedCommentDirect: vi.fn(),
+}));
+
+import { useChatStore } from '@/store/chatStore';
+import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+
+import { PreviewCommentEditor } from './PreviewCommentEditor';
+
+import type { PreviewCommentCapture } from './PreviewCommentEditor';
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const capture = {
+  selection: {
+    text: 'the pricing table',
+    contextBefore: 'before',
+    contextAfter: 'after',
+    position: { x: 0, y: 0 },
+    selectionRect: undefined,
+  },
+  source: {
+    kind: 'note',
+    canvasId: 'space-1',
+    nodeId: 'note-1',
+    snapshotRevision: 'r1',
+  },
+} as unknown as PreviewCommentCapture;
+
+let root: Root;
+let container: HTMLDivElement;
+const onDismiss = vi.fn();
+
+async function render(source = capture) {
+  await act(async () =>
+    root.render(
+      <PreviewCommentEditor capture={source} onDismiss={onDismiss} />,
+    ),
+  );
+}
+
+const items = () => [
+  ...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useSpaceAssistantStore.setState({ enabled: true, loaded: true });
+  mocks.target = {
+    candidates: [
+      { nodeId: 'q1', threadId: 't1', title: 'Chart', available: true },
+    ],
+    otherSpaceCandidates: [],
+    hasOtherSpaces: false,
+    otherSpacesExpanded: false,
+    otherSpacesLoading: false,
+    destination: null,
+    available: false,
+    loading: false,
+    scopeValid: true,
+    temporary: false,
+    error: null,
+    resolve: () => null,
+    choose: vi.fn(),
+    rememberStaged: vi.fn(),
+    toggleOtherSpaces: vi.fn(),
+    retry: vi.fn(),
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  vi.spyOn(useChatStore.getState(), 'addQuotedComment');
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  useSpaceAssistantStore.setState({ enabled: false, loaded: true });
+});
+
+describe('PreviewCommentEditor with the Space Assistant', () => {
+  it('offers it first when it is on, and not otherwise', async () => {
+    await render();
+    expect(items()[0]?.textContent).toBe('spaceAssistant.name');
+    useSpaceAssistantStore.setState({ enabled: false });
+    await render();
+    expect(items().some((i) => i.textContent === 'spaceAssistant.name')).toBe(
+      false,
+    );
+  });
+
+  it('sends the comment to it, naming the passage and the node it came from', async () => {
+    await render();
+    await act(async () => items()[0]?.click());
+    // Nothing else is needed: no conversation has to be available.
+    expect(mocks.popover?.addDisabled).toBe(false);
+    act(() => mocks.popover?.onAdd('add a deposit column'));
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
+      canvasId: 'space-1',
+      turn: {
+        inputKind: 'text',
+        content: '',
+        quotedComments: [
+          {
+            quote: 'the pricing table',
+            contextBefore: 'before',
+            contextAfter: 'after',
+            comment: 'add a deposit column',
+          },
+        ],
+      },
+      sourceNodeIds: ['note-1'],
+      agentBinding: { kind: 'internal' },
+    });
+    expect(onDismiss).toHaveBeenCalled();
+    expect(useChatStore.getState().addQuotedComment).not.toHaveBeenCalled();
+  });
+
+  it('is turned off again by choosing a conversation', async () => {
+    await render();
+    await act(async () => items()[0]?.click());
+    await act(async () => items()[1]?.click());
+    expect(mocks.popover?.addDisabled).toBe(true);
+  });
+
+  it('is not offered for a preview that has no Space', async () => {
+    await render({
+      ...capture,
+      source: { ...capture.source, canvasId: '' },
+    } as PreviewCommentCapture);
+    expect(items().some((i) => i.textContent === 'spaceAssistant.name')).toBe(
+      false,
+    );
+  });
+});
