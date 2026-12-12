@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   openSettings: vi.fn(),
   recheck: vi.fn(),
   remoteDesktop: false,
+  /** The Server's host when the page is served from another machine. */
+  remoteHost: null as string | null,
   /** This computer's own connection, in a desktop app on a remote Server. */
   localAgent: { status: 'disabled' } as { status: string; agentletId?: string },
   copy: vi.fn(async (_text: string) => {}),
@@ -27,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   state: {
     loaded: true,
     loading: false,
+    initStarted: false,
     error: null as Error | null,
     profiles: [] as Array<{ id: string; alias: string; visible?: boolean }>,
     selectableProfileIds: [] as string[],
@@ -57,8 +60,13 @@ vi.mock('../../utils/io/clipboard', () => ({
   copyToClipboard: (text: string) => mocks.copy(text),
 }));
 vi.mock('../../store/acpProfilesStore', () => ({
-  useAcpProfilesStore: (select: (state: typeof mocks.state) => unknown) =>
-    select(mocks.state),
+  useAcpProfilesStore: Object.assign(
+    (select: (state: typeof mocks.state) => unknown) => select(mocks.state),
+    { getState: () => mocks.state },
+  ),
+}));
+vi.mock('./remoteServer', () => ({
+  remoteServerHost: () => mocks.remoteHost,
 }));
 vi.mock('../../store/settingsUiStore', () => ({
   useSettingsUiStore: (
@@ -121,6 +129,8 @@ beforeEach(() => {
     folderPickerAgentletId: null,
   });
   mocks.localAgent = { status: 'disabled' };
+  mocks.remoteHost = null;
+  mocks.state.initStarted = false;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -139,7 +149,17 @@ it('says it is looking until the first answer arrives', async () => {
   // Nothing is claimed about any Agent yet.
   expect(container.querySelector('ul')).toBeNull();
   expect(container.textContent).not.toContain('onboarding.noAgentFound');
-  expect(button('onboarding.later')).toBeUndefined();
+
+  // A Server slow to answer about Agents does not hold anyone here.
+  await click(button('onboarding.later'));
+  expect(onFinish).toHaveBeenCalledExactlyOnceWith('skipped');
+});
+
+it('asks again on every visit, so a cached answer is not shown as current', async () => {
+  mocks.state.initStarted = true;
+  await render();
+  expect(mocks.state.init).not.toHaveBeenCalled();
+  expect(mocks.state.refresh).toHaveBeenCalledOnce();
 });
 
 it('lists the Agents that are ready, and only those', async () => {
@@ -245,6 +265,15 @@ it("asks only this computer what it could run, not another person's device", asy
   await render();
   expect(mocks.catalogueEnabled).toBe(false);
   expect(container.querySelector('ul')).toBeNull();
+
+  // A browser on someone else's Server has no device of its own at all.
+  mocks.remoteDesktop = false;
+  mocks.remoteHost = 'huabu.example.com';
+  await act(async () => root.unmount());
+  root = createRoot(container);
+  await render();
+  expect(mocks.catalogueEnabled).toBe(false);
+  mocks.remoteDesktop = true;
 
   // Once it is connected, its own catalogue is the one shown.
   mocks.localAgent = { status: 'connected', agentletId: 'laptop' };

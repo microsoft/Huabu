@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
+import { remoteServerHost } from './remoteServer';
 import { getElectronBridge } from '../../hooks/useElectron';
 import { useAcpProfilesStore } from '../../store/acpProfilesStore';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
@@ -29,8 +30,9 @@ interface AgentStepProps {
  * The device that is this computer, among the connected ones.
  *
  * A desktop app on someone else's Server knows it from its own connection to
- * that Server, and has none until this computer is connected. Otherwise the
- * Server runs on this computer and names its own device.
+ * that Server, and has none until this computer is connected. Where the
+ * Server runs on this computer, it names its own device. A browser on
+ * someone else's Server has no device of its own.
  */
 function useThisDeviceId(serverDeviceId: string | null): string | undefined {
   const bridge = getElectronBridge();
@@ -52,7 +54,10 @@ function useThisDeviceId(serverDeviceId: string | null): string | undefined {
       unsubscribe();
     };
   }, [localAgent]);
-  return localAgent ? ownDeviceId : (serverDeviceId ?? undefined);
+  if (localAgent) return ownDeviceId;
+  return remoteServerHost() === null
+    ? (serverDeviceId ?? undefined)
+    : undefined;
 }
 
 /** One line of the Agent list: its avatar, its name, and where it stands. */
@@ -115,9 +120,12 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
   const openSettings = useSettingsUiStore((s) => s.open);
   const thisDeviceId = useThisDeviceId(serverDeviceId);
 
+  // The step is a status screen: every visit asks again, so an Agent whose
+  // device has left since the last answer is not still shown as ready.
   useEffect(() => {
-    void init();
-  }, [init]);
+    if (useAcpProfilesStore.getState().initStarted) void refresh();
+    else void init();
+  }, [init, refresh]);
 
   // An automatic Profile is named "Agent (device)". With the device already
   // implied, the Agent's own name is enough here.
@@ -173,10 +181,21 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
       }
       actions={
         detecting ? (
-          <Button size="lg" className="min-w-40" disabled>
-            <Spinner size="sm" />
-            {t('onboarding.detecting')}
-          </Button>
+          // Looking must not hold anyone: a Server slow to answer about
+          // Agents has still opened the Workspace.
+          <>
+            <Button variant="outline" size="lg" className="min-w-40" disabled>
+              <Spinner size="sm" />
+              {t('onboarding.detecting')}
+            </Button>
+            <Button
+              size="lg"
+              className="min-w-40"
+              onClick={() => onFinish('skipped')}
+            >
+              {t('onboarding.later')}
+            </Button>
+          </>
         ) : ready.length > 0 ? (
           <Button
             size="lg"

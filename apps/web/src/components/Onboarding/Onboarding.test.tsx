@@ -52,6 +52,9 @@ vi.mock('../../hooks/useElectron', () => ({
   getElectronBridge: () =>
     mocks.remoteServer ? { isRemoteServer: true } : null,
 }));
+vi.mock('./remoteServer', () => ({
+  remoteServerHost: () => (mocks.remoteServer ? window.location.host : null),
+}));
 // The system folder picker, reduced to a button that picks one folder.
 vi.mock('../Common/FolderPickerButton', () => ({
   FolderPickerButton: ({
