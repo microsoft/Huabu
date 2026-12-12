@@ -98,6 +98,7 @@ const quote = {
 
 let root: Root;
 let container: HTMLDivElement;
+const onDismiss = vi.fn();
 
 async function render(canvasId = 'space-1') {
   await act(async () =>
@@ -106,7 +107,7 @@ async function render(canvasId = 'space-1') {
         canvasId={canvasId}
         quote={quote}
         position={{ x: 0, y: 0 }}
-        onDismiss={vi.fn()}
+        onDismiss={onDismiss}
       />,
     ),
   );
@@ -114,6 +115,7 @@ async function render(canvasId = 'space-1') {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.send.mockResolvedValue(true);
   mocks.canWrite = true;
   mocks.picker = null;
   mocks.popover = null;
@@ -189,5 +191,27 @@ describe('the comment form with the Space Assistant', () => {
     await act(async () => mocks.picker?.onContinueConversation('q1'));
     expect(mocks.picker?.spaceAssistant?.selected).toBe(false);
     expect(mocks.popover?.addDisabled).toBe(true);
+  });
+
+  it('keeps the form until the Server has the comment, and lets it be sent again if not', async () => {
+    let answer: (accepted: boolean) => void = () => undefined;
+    mocks.send.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await render();
+    await act(async () => mocks.picker?.spaceAssistant?.onSelect());
+    act(() => mocks.popover?.onSend?.('add a deposit column'));
+    // A second press while the first is out sends nothing more.
+    act(() => mocks.popover?.onSend?.('add a deposit column'));
+    expect(mocks.send).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+    await act(async () => answer(false));
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => mocks.popover?.onSend?.('add a deposit column'));
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+    await act(async () => undefined);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

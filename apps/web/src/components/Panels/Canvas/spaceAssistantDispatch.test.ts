@@ -422,4 +422,32 @@ describe('sendToSpaceAssistant', () => {
     // Free space around the centre, which is the origin when the view is not mounted.
     expect(Math.abs((card?.x ?? 0) + (card?.width ?? 0) / 2)).toBeLessThan(400);
   });
+
+  it('places a message about a node inside a Frame by where the node really is', async () => {
+    mocks.canvas.nodes = [
+      {
+        id: 'frame',
+        type: 'frame',
+        position: { x: 1000, y: 1000 },
+        width: 800,
+        height: 600,
+      },
+      {
+        id: 'inner',
+        type: 'note',
+        parentId: 'frame',
+        position: { x: 50, y: 40 },
+        measured: { width: 200, height: 100 },
+      },
+    ] as never;
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'x' },
+      sourceNodeIds: ['inner'],
+      agentBinding: { kind: 'internal' },
+    });
+    // Near the frame's offset, not near the origin.
+    expect(cards()[0]?.x).toBeGreaterThan(900);
+    expect(cards()[0]?.y).toBeGreaterThan(1000);
+  });
 });

@@ -104,7 +104,7 @@ export class AgentNodeCreationError extends Error {
 interface StoredNode {
   id: string;
   type?: string;
-  data?: { threadId?: unknown };
+  data?: { threadId?: unknown; agentBinding?: unknown };
 }
 
 interface AgentNodeServiceDependencies {
@@ -311,6 +311,31 @@ export class AgentNodeService {
         `Canvas ${input.canvasId} does not exist`,
       );
     }
+    // A node under a given id is made once: a repeat finds it as it is, before
+    // anything about its Agent is checked, so a device that is offline now does
+    // not turn a repeat of what was already done into a failure.
+    const existing = input.nodeId
+      ? nodes.find((node) => node.id === input.nodeId)
+      : undefined;
+    if (existing) {
+      const binding = existing.data?.agentBinding as
+        | { kind?: string; profileId?: string }
+        | undefined;
+      return {
+        canvasId: input.canvasId,
+        nodeId: existing.id as CanvasNodeId,
+        threadId:
+          typeof existing.data?.threadId === 'string'
+            ? existing.data.threadId
+            : (input.threadId ?? ''),
+        profileId:
+          binding?.kind === 'external' && binding.profileId
+            ? binding.profileId
+            : HUABU_AGENT_PROFILE_ID,
+        parentConnection: 'not_requested',
+        existed: true,
+      };
+    }
     const sourceNodeId = resolveAnchor(nodes, input.anchor);
 
     const profileId =
@@ -386,22 +411,6 @@ export class AgentNodeService {
 
     const nodeId = input.nodeId ?? (createId('node') as CanvasNodeId);
     const threadId = input.threadId ?? createId('thread');
-    const existing = input.nodeId
-      ? nodes.find((node) => node.id === input.nodeId)
-      : undefined;
-    if (existing) {
-      return {
-        canvasId: input.canvasId,
-        nodeId,
-        threadId:
-          typeof existing.data?.threadId === 'string'
-            ? existing.data.threadId
-            : threadId,
-        profileId,
-        parentConnection: 'not_requested',
-        existed: true,
-      };
-    }
     const output = await this.dependencies.execute({
       canvasId: input.canvasId,
       commands: [

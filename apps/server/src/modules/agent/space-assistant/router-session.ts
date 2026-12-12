@@ -16,6 +16,8 @@
  * a time; `stop()` closes the session.
  */
 
+import { createHash } from 'node:crypto';
+
 import { emptyAcpOverlay } from '@agenetes/acp-driver';
 import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
 
@@ -85,8 +87,19 @@ interface Turn {
 
 /** How long a cancelled turn has to end before the session is given up on. */
 const CANCEL_GRACE_MS = 3_000;
-/** One Space has one router thread; a replacement reuses its record instead of adding another. */
-const ROUTER_THREAD_ID = 'space-router';
+/**
+ * The thread a Space's router uses. A replacement with the same Profile,
+ * prompt and session options reuses its record instead of adding another; a
+ * stored thread restores the workload it was made with, so a changed Profile or
+ * prompt gets a thread of its own rather than silently running the old one.
+ */
+function routerThreadId(profileId: string): string {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([profileId, sessionMeta()]))
+    .digest('hex')
+    .slice(0, 12);
+  return `space-router-${digest}`;
+}
 
 /**
  * The harness's own session options for `session/new`: only the read-only
@@ -119,12 +132,14 @@ export class SpaceRouter {
   private lastActivity = Date.now();
 
   private readonly namespace: ReturnType<typeof canvasAcpNamespace>;
+  private readonly threadId: string;
 
   constructor(
     readonly spaceId: string,
     private readonly config: RouterConfig,
   ) {
     this.namespace = canvasAcpNamespace(spaceId);
+    this.threadId = routerThreadId(config.profileId);
   }
 
   /** Whether a request is queued or running; a busy router is not reclaimed. */
@@ -148,7 +163,7 @@ export class SpaceRouter {
     const stored = await getAgentProfileRegistry()?.getProfile(profileId);
     if (!stored) throw new Error(`Agent Profile ${profileId} is unavailable`);
     const profile = profileSnapshot(stored);
-    const threadId = ROUTER_THREAD_ID;
+    const threadId = this.threadId;
     // A handle left by a router that was not closed cleanly would answer for this thread.
     await agenetes.close(threadId, this.namespace).catch(() => undefined);
     const spec: AcpCreateSpec = {
@@ -195,7 +210,7 @@ export class SpaceRouter {
   /** Close the session the way every conversation is closed, so no live handle or subscription stays behind. */
   private async release(): Promise<void> {
     await agenetes
-      .close(ROUTER_THREAD_ID, this.namespace)
+      .close(this.threadId, this.namespace)
       .catch((error: unknown) =>
         log.warn(
           { error, spaceId: this.spaceId },

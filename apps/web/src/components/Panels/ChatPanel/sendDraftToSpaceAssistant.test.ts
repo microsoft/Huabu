@@ -86,4 +86,23 @@ describe('sendDraftToSpaceAssistant', () => {
     expect(await sendDraftToSpaceAssistant(session, '')).toBe(false);
     expect(mocks.send).not.toHaveBeenCalled();
   });
+
+  it('passes on the request id it was given', async () => {
+    await sendDraftToSpaceAssistant(session, 'make a chart', 'request-kept');
+    expect(mocks.send.mock.calls[0]?.[0].requestId).toBe('request-kept');
+  });
+
+  it('consumes only the attachments it sent, not ones added while it went out', async () => {
+    const sent = { kind: 'file', name: 'a.txt' } as never;
+    const later = { kind: 'file', name: 'b.txt' } as never;
+    useChatStore.getState().addPendingAttachment('thread-draft', sent);
+    mocks.send.mockImplementation(async () => {
+      useChatStore.getState().addPendingAttachment('thread-draft', later);
+      return true;
+    });
+    await sendDraftToSpaceAssistant(session, 'make a chart');
+    expect(
+      useChatStore.getState().threadsById['thread-draft']?.pendingAttachments,
+    ).toEqual([later]);
+  });
 });

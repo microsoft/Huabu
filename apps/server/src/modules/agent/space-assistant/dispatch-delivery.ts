@@ -248,9 +248,14 @@ export async function deliverToWorker(
       !record.body.turn.quotedComments?.length &&
       !record.body.turn.canvasContext?.selectedNodes.length;
     if (plain) {
-      // Noted first: a steered message cannot be looked up once it is sent.
-      await hooks.beforeSteer?.();
-      const result = await steerThread({ canvasId, threadId, text: message });
+      // Noted just before it is sent, and only then: a steered message cannot
+      // be looked up once it is sent, and a refused or impossible steer is not.
+      const result = await steerThread({
+        canvasId,
+        threadId,
+        text: message,
+        beforeSend: hooks.beforeSteer,
+      });
       if (result === 'injected') return outcome('steered');
       // The agent did not take it: nothing was sent.
       await hooks.steerRefused?.();

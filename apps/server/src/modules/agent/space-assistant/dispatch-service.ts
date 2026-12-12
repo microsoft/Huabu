@@ -373,7 +373,11 @@ export class SpaceDispatchService {
         continue;
       }
       // Messages for one worker reach it in the order they were sent.
-      if (blockedByEarlier(record, open.slice(0, index))) continue;
+      if (blockedByEarlier(record, open.slice(0, index))) {
+        // Look again soon: the earlier message may belong to someone else's pump.
+        next = Math.min(next, now + LATER_MS);
+        continue;
+      }
       if (this.running.size >= MAX_PARALLEL) {
         // Look again soon: a slot freed by another Workspace's work does not wake this one.
         next = Math.min(next, now + CAPACITY_RETRY_MS);
@@ -465,6 +469,7 @@ export class SpaceDispatchService {
   /** New workers earlier dispatches decided on and have not made yet: they are workers already. */
   private async pendingWorkers(record: DispatchRecord): Promise<SpaceWorker[]> {
     return (await this.deps.store.open()).flatMap((other) =>
+      other.workspaceId === record.workspaceId &&
       other.canvasId === record.canvasId &&
       other.requestId !== record.requestId &&
       other.stage === 'decided' &&
@@ -708,6 +713,7 @@ function blockedByEarlier(
     target !== null &&
     earlier.some(
       (other) =>
+        other.workspaceId === record.workspaceId &&
         other.canvasId === record.canvasId &&
         other.stage === 'decided' &&
         targetThread(other) === target,

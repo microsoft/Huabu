@@ -477,7 +477,8 @@ export function DocumentCommentEditor({
     }
     const quoted = normalizeQuoteForDestination(canvasId, staging);
     const source = quoted.source;
-    onDismiss();
+    // The form stays until the Server has the message, so a comment it did not
+    // take is still there to send again.
     void sendToSpaceAssistant({
       canvasId,
       turn: {
@@ -488,6 +489,9 @@ export function DocumentCommentEditor({
       sourceNodeIds:
         source && 'nodeId' in source && source.nodeId ? [source.nodeId] : [],
       agentBinding,
+    }).then((accepted) => {
+      if (accepted) onDismiss();
+      else staged.current = false;
     });
     return true;
   }

@@ -687,6 +687,84 @@ describe('SpaceDispatchService', () => {
     expect(seen[1]).toEqual(['Chart', 'Chart']);
   });
 
+  it('does not show one Workspace the workers another has, nor hold it behind them', async () => {
+    const { service, deps } = setup();
+    // A dispatch of another Workspace that holds the same Space and worker ids.
+    await dispatchStore.add(
+      { ...body('foreign'), canvasId: 'space-1' },
+      { workspaceId: 'w-other', owner: null, routerProfileId: 'claude' },
+    );
+    await dispatchStore.update('foreign', {
+      stage: 'decided',
+      decision: {
+        action: 'new_worker',
+        workerThreadId: null,
+        title: 'Secret job',
+        nodeId: 'node-f',
+        threadId: 'thread-w',
+      },
+    });
+    const seen: string[][] = [];
+    deps.decide.mockImplementation(
+      async (_r: unknown, workers: Array<{ title: string }>) => {
+        seen.push(workers.map((w) => w.title));
+        return {
+          spaceId: 'space-1',
+          action: 'to_worker',
+          worker: 'w1',
+          title: '',
+        };
+      },
+    );
+    await service.submit(body('mine'));
+    const view = await settled(service, 'mine');
+    expect(seen[0]).toEqual(['Chart']);
+    // Not held behind the other Workspace's message for the same thread id.
+    expect(view.phase).toBe('done');
+  });
+
+  it('looks again for a message held behind an earlier one that another sender owns', async () => {
+    const { service, deps, advance } = setup();
+    await dispatchStore.add(body('theirs'), {
+      workspaceId: 'w1',
+      owner: 'b'.repeat(32),
+      routerProfileId: 'claude',
+    });
+    await dispatchStore.update('theirs', {
+      stage: 'decided',
+      decision: {
+        action: 'to_worker',
+        workerThreadId: 'thread-w',
+        title: '',
+        nodeId: 'node-w',
+        threadId: null,
+      },
+    });
+    await dispatchStore.add(body('mine'), {
+      workspaceId: 'w1',
+      owner: null,
+      routerProfileId: 'claude',
+    });
+    await dispatchStore.update('mine', {
+      stage: 'decided',
+      decision: {
+        action: 'to_worker',
+        workerThreadId: 'thread-w',
+        title: '',
+        nodeId: 'node-w',
+        threadId: null,
+      },
+    });
+    service.kick();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(deps.deliverToWorker).not.toHaveBeenCalled();
+    // The other sender's message is gone: this one is delivered when looked at again.
+    await dispatchStore.update('theirs', { stage: 'done' });
+    advance(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect((await settled(service, 'mine')).phase).toBe('done');
+  });
+
   it('delivers messages for one worker in the order they were sent', async () => {
     const { service, deps, advance } = setup();
     deps.decide.mockResolvedValue({

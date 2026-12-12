@@ -155,6 +155,33 @@ describe('deliverToWorker', () => {
     expect(mocks.thread.invoke).not.toHaveBeenCalled();
   });
 
+  it('notes the steer only once it is authorized and about to go out', async () => {
+    mocks.thread.isActive.mockReturnValue(true);
+    const events: string[] = [];
+    mocks.steer.mockImplementation(
+      async (options: { beforeSend?: () => Promise<void> }) => {
+        events.push('authorized');
+        await options.beforeSend?.();
+        events.push('sent');
+        return 'injected';
+      },
+    );
+    await deliverToWorker(record(), {
+      beforeSteer: async () => void events.push('noted'),
+    });
+    expect(events).toEqual(['authorized', 'noted', 'sent']);
+  });
+
+  it('notes nothing for a steer that was refused before it could go out', async () => {
+    mocks.thread.isActive.mockReturnValue(true);
+    const noted = vi.fn();
+    mocks.steer.mockRejectedValue(new Error('not your device'));
+    await expect(
+      deliverToWorker(record(), { beforeSteer: noted }),
+    ).rejects.toThrow('not your device');
+    expect(noted).not.toHaveBeenCalled();
+  });
+
   it('waits for the turn to end when the agent cannot take it mid-turn', async () => {
     mocks.thread.isActive.mockReturnValue(true);
     mocks.steer.mockResolvedValue('unsupported');

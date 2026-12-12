@@ -26,6 +26,8 @@ import type { ChatSession } from '@/hooks/useChatSession';
 export async function sendDraftToSpaceAssistant(
   session: ChatSession,
   prompt: string,
+  /** Kept by a caller that may send the same draft again, so the Server sees one dispatch. */
+  requestId?: string,
 ): Promise<boolean> {
   const chat = useChatStore.getState();
   const quotedComments = selectThreadQuotedComments(chat, session.threadId);
@@ -69,12 +71,24 @@ export async function sendDraftToSpaceAssistant(
     },
     sourceNodeIds: sources.canvasContext.selectedNodes.map((node) => node.id),
     agentBinding: getDefaultAgentBinding(),
+    ...(requestId ? { requestId } : {}),
   });
   if (!accepted) return false;
   const current = useChatStore.getState();
   current.consumeDraft(session.threadId, draft, quotedComments);
-  current.setExcludeCanvasSelection(session.threadId, false);
-  current.clearPendingAttachments(session.threadId);
-  if (excerpt) current.setSelectionAttachment(null);
+  if (excludeCanvasSelection)
+    current.setExcludeCanvasSelection(session.threadId, false);
+  // Only what was sent: the composer stayed open meanwhile, and anything added
+  // since belongs to the next message.
+  const stillPending = selectThreadPendingAttachments(
+    current,
+    session.threadId,
+  );
+  for (let index = stillPending.length - 1; index >= 0; index--) {
+    if (pending.includes(stillPending[index] as (typeof pending)[number]))
+      current.removePendingAttachment(session.threadId, index);
+  }
+  if (excerpt && current.selectionAttachment === excerpt)
+    current.setSelectionAttachment(null);
   return true;
 }

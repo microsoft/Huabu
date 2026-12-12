@@ -410,6 +410,43 @@ describe('AgentNodeService', () => {
     expect(result).toMatchObject({
       nodeId: 'node-chosen',
       threadId: 'thread-chosen',
+      profileId: 'huabu',
+      existed: true,
+    });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('finds a node that already exists even when its Agent is not available now', async () => {
+    const { service, execute } = createHarness({
+      selectableIds: [],
+      nodes: [
+        {
+          id: 'node-chosen',
+          type: 'question',
+          data: {
+            threadId: 'thread-chosen',
+            agentBinding: {
+              kind: 'external',
+              profileId: 'profile-offline',
+              alias: 'Offline',
+            },
+          },
+        } as never,
+      ],
+    });
+
+    await expect(
+      service.create({
+        canvasId: 'canvas-a',
+        profileId: 'profile-offline',
+        position: { x: 1, y: 2 },
+        nodeId: 'node-chosen' as CanvasNodeId,
+        threadId: 'thread-other',
+      }),
+    ).resolves.toMatchObject({
+      nodeId: 'node-chosen',
+      threadId: 'thread-chosen',
+      profileId: 'profile-offline',
       existed: true,
     });
     expect(execute).not.toHaveBeenCalled();

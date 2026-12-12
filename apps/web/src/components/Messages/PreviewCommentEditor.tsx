@@ -111,7 +111,6 @@ export function PreviewCommentEditor({
     }
     const { source } = capture;
     staged.current = true;
-    onDismiss();
     void sendToSpaceAssistant({
       canvasId: source.canvasId,
       turn: {
@@ -129,6 +128,10 @@ export function PreviewCommentEditor({
       },
       sourceNodeIds: 'nodeId' in source && source.nodeId ? [source.nodeId] : [],
       agentBinding,
+    }).then((accepted) => {
+      // The form stays until the Server has the message.
+      if (accepted) onDismiss();
+      else staged.current = false;
     });
   };
   return (

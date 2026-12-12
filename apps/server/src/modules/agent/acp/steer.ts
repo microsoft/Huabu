@@ -36,6 +36,11 @@ export async function steerThread(options: {
   canvasId: string | undefined;
   threadId: string;
   text: string;
+  /**
+   * Called after the caller is authorized and a turn can be joined, just before
+   * the message is sent: the last point at which nothing has been sent.
+   */
+  beforeSend?: () => Promise<void>;
   onRecordedAfterClose?: () => void;
 }): Promise<AcpSteerResponse['outcome']> {
   const { canvasId, threadId, text } = options;
@@ -49,6 +54,7 @@ export async function steerThread(options: {
   const lease = beginTurnSteer(namespace, threadId);
   if (!lease) return 'not_running';
   try {
+    await options.beforeSend?.();
     const ack = await handle.control({
       type: 'steer',
       data: { blocks: [{ type: 'text', text }] },

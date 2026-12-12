@@ -164,6 +164,7 @@ export const ChatPanel = ({
   );
   // The Space Assistant is chosen like an Agent, for a conversation that has not started.
   const [toSpace, setToSpace] = useState(false);
+  const spaceSend = useRef({ busy: false, prompt: '', requestId: '' });
 
   // When the panel is replaying a question node's thread, the mode is a
   // property of that NODE (`data.agentMode`), not the thread's mutable
@@ -878,8 +879,27 @@ export const ChatPanel = ({
       e.preventDefault();
       if (!ownerScopeReady) return;
       if (toSpace && spaceAssistantEnabled) {
+        // One send at a time, and a draft that is sent again keeps its request
+        // id: an answer that was lost does not make a second dispatch.
+        if (spaceSend.current.busy) return;
+        const prompt = draft.trim();
+        const requestId =
+          spaceSend.current.prompt === prompt && spaceSend.current.requestId
+            ? spaceSend.current.requestId
+            : createId('request');
+        spaceSend.current = { busy: true, prompt, requestId };
         onCommit?.();
-        await sendDraftToSpaceAssistant(session, draft.trim());
+        try {
+          const accepted = await sendDraftToSpaceAssistant(
+            session,
+            prompt,
+            requestId,
+          );
+          if (accepted)
+            spaceSend.current = { busy: false, prompt: '', requestId: '' };
+        } finally {
+          spaceSend.current.busy = false;
+        }
         return;
       }
       const options: AgentSubmitOptions = {

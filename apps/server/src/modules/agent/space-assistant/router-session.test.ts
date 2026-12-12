@@ -124,6 +124,21 @@ describe('SpaceRouter', () => {
     });
   });
 
+  it('keeps one thread for one setup, and a thread of its own for another Profile', async () => {
+    await started();
+    await started();
+    script.turns.push({ events: [text(decision()), usage(500)] });
+    await new SpaceRouter('space-1', { ...config, profileId: 'other' }).start();
+    const ids = script.created.map(
+      (spec) => (spec as { threadId: string }).threadId,
+    );
+    expect(ids[0]).toMatch(/^space-router-[0-9a-f]{12}$/);
+    expect(ids[1]).toBe(ids[0]);
+    // A stored thread restores the workload it was made with, so a changed
+    // Profile must not land on it.
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it('answers with a decision', async () => {
     const router = await started();
     script.turns.push({ events: [text(`Here: ${decision()}`), usage(600)] });
@@ -318,7 +333,7 @@ describe('SpaceRouter', () => {
     const router = await started();
     await router.stop();
     // The way every conversation is closed, under the one thread a Space's router uses.
-    expect(script.closed.at(-1)).toBe('space-router');
+    expect(script.closed.at(-1)).toMatch(/^space-router-[0-9a-f]{12}$/);
     expect(router.healthy).toBe(false);
   });
 });

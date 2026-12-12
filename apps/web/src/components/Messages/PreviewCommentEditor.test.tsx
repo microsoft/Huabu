@@ -113,6 +113,7 @@ const items = () => [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.send.mockResolvedValue(true);
   useSpaceAssistantStore.setState({ enabled: true, loaded: true });
   mocks.target = {
     candidates: [
@@ -156,6 +157,17 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
     );
   });
 
+  it('keeps the form when the Server did not take the comment', async () => {
+    mocks.send.mockResolvedValue(false);
+    await render();
+    await act(async () => items()[0]?.click());
+    act(() => mocks.popover?.onAdd('add a deposit column'));
+    await act(async () => undefined);
+    expect(onDismiss).not.toHaveBeenCalled();
+    act(() => mocks.popover?.onAdd('add a deposit column'));
+    expect(mocks.send).toHaveBeenCalledTimes(2);
+  });
+
   it('sends the comment to it, naming the passage and the node it came from', async () => {
     await render();
     await act(async () => items()[0]?.click());
@@ -180,6 +192,7 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
       sourceNodeIds: ['note-1'],
       agentBinding: { kind: 'internal' },
     });
+    await act(async () => undefined);
     expect(onDismiss).toHaveBeenCalled();
     expect(useChatStore.getState().addQuotedComment).not.toHaveBeenCalled();
   });

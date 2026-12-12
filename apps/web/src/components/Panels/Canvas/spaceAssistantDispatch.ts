@@ -2,7 +2,10 @@
 // Licensed under the MIT license.
 
 import { createId, type SpaceDispatchView } from '@huabu/shared';
-import { getNodeDefaultSize } from '@huabu/shared/canvas-engine';
+import {
+  getAbsolutePosition,
+  getNodeDefaultSize,
+} from '@huabu/shared/canvas-engine';
 
 import { submitSpaceDispatch, watchSpaceDispatch } from '@/api/spaceAssistant';
 import { toast } from '@/components/Common/Toast';
@@ -39,9 +42,13 @@ function placementSource(canvasId: string, nodeIds: readonly string[]): Rect {
       : undefined;
   if (node) {
     const size = getNodeDefaultSize(node.type ?? 'question');
+    // A node inside a Frame is placed relative to the Frame; the new node is not.
+    const at =
+      getAbsolutePosition(canvas.nodes as NestableNode[], node.id) ??
+      node.position;
     return {
-      x: node.position.x,
-      y: node.position.y,
+      x: at.x,
+      y: at.y,
       width: node.measured?.width ?? node.width ?? size.width ?? 200,
       height: node.measured?.height ?? node.height ?? size.height ?? 100,
     };
