@@ -255,7 +255,10 @@ export async function ensureAgentForThread(
   workloadType: WorkloadType = 'Deployment',
   namespace?: Namespace,
   sessionPreferences?: HarnessSessionPreferences,
-  launchPolicy?: Pick<AcpLaunchPolicy, 'reserved' | 'sessionNewMeta'>,
+  /** Options that do not apply to every spawn; new ones go here, not in another positional parameter. */
+  options?: {
+    launchPolicy?: Pick<AcpLaunchPolicy, 'reserved' | 'sessionNewMeta'>;
+  },
 ): Promise<{
   agentletId: string;
   sessionId: string;
@@ -293,7 +296,7 @@ export async function ensureAgentForThread(
         workloadType,
         namespace,
         clonedPreferences,
-        launchPolicy,
+        options?.launchPolicy,
       );
     } finally {
       if (spawnOperations.get(key)?.token === token)

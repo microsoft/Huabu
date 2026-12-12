@@ -228,7 +228,12 @@ describe('spawn sessionPreferences negotiation and fallback', () => {
       'Deployment',
       { name: 'canvas-1' },
       undefined,
-      { reserved: true, sessionNewMeta: { systemPrompt: 'route' } },
+      {
+        launchPolicy: {
+          reserved: true,
+          sessionNewMeta: { systemPrompt: 'route' },
+        },
+      },
     );
 
     const params = spawnOnAgentlet.mock.calls[0]?.[1] as unknown as {

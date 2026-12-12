@@ -1232,7 +1232,7 @@ async function ensureAcpSessionInner(
       opts.workloadType ?? 'Deployment',
       namespace,
       spawnPreferences,
-      launchPolicy,
+      launchPolicy ? { launchPolicy } : undefined,
     );
   const conn = gateway.getSession(agentletId, agentSessionId);
   if (!conn || conn.status !== 'connected') {
