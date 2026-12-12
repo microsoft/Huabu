@@ -1,0 +1,231 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Event = { type: string; data: Record<string, unknown> };
+
+/** What the fake agent does for each prompt it is given, in order. */
+const script = vi.hoisted(() => ({
+  turns: [] as Array<{ events: Event[]; hang?: boolean }>,
+  prompts: [] as string[],
+  closed: 0,
+  created: [] as unknown[],
+}));
+
+vi.mock('@agenetes/acp-driver', () => ({ emptyAcpOverlay: () => ({}) }));
+vi.mock('@agenetes/agentlet-host', () => ({
+  getAgentProfileRegistry: () => ({ getProfile: async () => ({ id: 'p' }) }),
+}));
+vi.mock('../../workspace/paths.js', () => ({
+  canvasAcpNamespace: (id: string) => `ns:${id}`,
+}));
+vi.mock('../acp/profile-snapshot.js', () => ({
+  profileSnapshot: (p: unknown) => ({ ...(p as object), agentletId: 'a' }),
+  recipeFromProfileSnapshot: () => ({}),
+}));
+vi.mock('../selectable-agent-profile.js', () => ({
+  requireSelectableAgentProfile: async () => ({ id: 'p', alias: 'Claude' }),
+}));
+vi.mock('../agenetes/drivers.js', () => ({
+  EXTERNAL_DRIVER_KIND: 'external',
+  agenetes: {
+    create: async (spec: unknown) => {
+      script.created.push(spec);
+      return {
+        close: async () => {
+          script.closed += 1;
+        },
+        async *run(input: { content: string }, ctx: { signal: AbortSignal }) {
+          script.prompts.push(input.content);
+          const turn = script.turns.shift() ?? { events: [] };
+          for (const event of turn.events) {
+            if (ctx.signal.aborted) return;
+            yield event;
+          }
+          if (turn.hang) {
+            await new Promise<void>((resolve) =>
+              ctx.signal.addEventListener('abort', () => resolve()),
+            );
+            if (ctx.signal.aborted) throw ctx.signal.reason;
+          }
+        },
+      };
+    },
+  },
+}));
+
+import { RouterError, SpaceRouter } from './router-session.js';
+
+const decision = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    spaceId: 'space-1',
+    action: 'new_worker',
+    worker: null,
+    title: 'Chart',
+    ...extra,
+  });
+
+const text = (content: string): Event => ({
+  type: 'text_delta',
+  data: { content },
+});
+const usage = (used: number): Event => ({
+  type: 'session_usage_update',
+  data: { used },
+});
+
+const config = { profileId: 'p', turnTimeoutMs: 200, compactAtTokens: 1000 };
+const options = () => ({ signal: new AbortController().signal });
+
+async function started(overrides: Partial<typeof config> = {}) {
+  script.turns.push({ events: [text(decision()), usage(500)] }); // warm-up
+  const router = new SpaceRouter('space-1', { ...config, ...overrides });
+  await router.start();
+  return router;
+}
+
+beforeEach(() => {
+  script.turns = [];
+  script.prompts = [];
+  script.closed = 0;
+  script.created = [];
+});
+
+describe('SpaceRouter', () => {
+  it('starts a session with only read-only tools and no host context', async () => {
+    await started();
+    const spec = script.created[0] as {
+      spec: { launchPolicy: Record<string, unknown> };
+    };
+    expect(spec.spec.launchPolicy).toMatchObject({
+      idleTimeoutSecs: 0,
+      reserved: true,
+      sessionNewMeta: {
+        claudeCode: {
+          options: { tools: ['Read', 'Grep', 'Glob'], settingSources: [] },
+        },
+      },
+    });
+  });
+
+  it('answers with a decision', async () => {
+    const router = await started();
+    script.turns.push({ events: [text(`Here: ${decision()}`), usage(600)] });
+    await expect(
+      router.decide('make a chart', [], options()),
+    ).resolves.toMatchObject({
+      action: 'new_worker',
+      title: 'Chart',
+    });
+    expect(router.healthy).toBe(true);
+    expect(script.prompts.at(-1)).toContain('<message>make a chart</message>');
+  });
+
+  it.each([
+    [
+      'a tool call that is not a read',
+      { type: 'tool_call', data: { toolKind: 'execute' } },
+    ],
+    ['a tool call of no kind', { type: 'tool_call', data: {} }],
+    ['a permission request', { type: 'permission_request', data: {} }],
+  ])('stops at %s and cannot be trusted afterwards', async (_name, event) => {
+    const router = await started();
+    script.turns.push({ events: [event, text(decision())], hang: true });
+    const failure = await router.decide('x', [], options()).catch((e) => e);
+    expect(failure).toBeInstanceOf(RouterError);
+    expect(failure.reason).toBe('tool_used');
+    expect(router.healthy).toBe(false);
+  });
+
+  it('lets the router read', async () => {
+    const router = await started();
+    script.turns.push({
+      events: [
+        { type: 'tool_call', data: { toolKind: 'read' } },
+        text(decision()),
+      ],
+    });
+    await expect(router.decide('x', [], options())).resolves.toBeDefined();
+    expect(router.healthy).toBe(true);
+  });
+
+  it.each([
+    ['text that is not JSON', 'hello'],
+    ['an unknown action', decision({ action: 'answer_inline' })],
+    ['a decision about another Space', decision({ spaceId: 'space-2' })],
+    ['extra fields', decision({ brief: 'x' })],
+  ])('rejects %s', async (_name, answer) => {
+    const router = await started();
+    script.turns.push({ events: [text(answer)] });
+    const failure = await router.decide('x', [], options()).catch((e) => e);
+    expect(failure).toBeInstanceOf(RouterError);
+    expect(failure.reason).toBe('invalid_decision');
+  });
+
+  it('cuts a turn off when it takes too long', async () => {
+    const router = await started();
+    script.turns.push({ events: [], hang: true });
+    const failure = await router.decide('x', [], options()).catch((e) => e);
+    expect(failure.reason).toBe('timeout');
+    expect(router.healthy).toBe(false);
+  });
+
+  it('cuts a turn off when the caller gives up', async () => {
+    const router = await started({ turnTimeoutMs: 60_000 });
+    script.turns.push({ events: [], hang: true });
+    const controller = new AbortController();
+    const pending = router
+      .decide('x', [], { signal: controller.signal })
+      .catch((e) => e);
+    setTimeout(() => controller.abort(), 20);
+    expect(((await pending) as RouterError).reason).toBe('timeout');
+    expect(router.healthy).toBe(false);
+  });
+
+  it('refuses to answer once it is unhealthy', async () => {
+    const router = await started();
+    script.turns.push({ events: [], hang: true });
+    await router.decide('x', [], options()).catch(() => undefined);
+    const failure = await router.decide('y', [], options()).catch((e) => e);
+    expect(failure.reason).toBe('router_unavailable');
+  });
+
+  it('compacts between requests once the conversation is large', async () => {
+    const router = await started();
+    script.turns.push({ events: [text(decision()), usage(1500)] });
+    script.turns.push({ events: [usage(200)] }); // the compaction
+    script.turns.push({ events: [text(decision()), usage(300)] });
+    const phases: string[] = [];
+    await router.decide('one', [], options());
+    // The next request waits behind the compaction and says so.
+    await router.decide('two', [], {
+      ...options(),
+      onPhase: (phase) => phases.push(phase),
+    });
+    expect(script.prompts).toEqual([
+      expect.stringContaining('red apple'),
+      expect.stringContaining('one'),
+      '/compact',
+      expect.stringContaining('two'),
+    ]);
+    expect(phases[0]).toBe('compacting');
+    expect(router.healthy).toBe(true);
+  });
+
+  it('is replaced when compaction fails', async () => {
+    const router = await started();
+    script.turns.push({ events: [text(decision()), usage(1500)] });
+    script.turns.push({ events: [{ type: 'error', data: { error: 'nope' } }] });
+    await router.decide('one', [], options());
+    await router.decide('two', [], options()).catch(() => undefined);
+    expect(router.healthy).toBe(false);
+  });
+
+  it('closes its session when stopped', async () => {
+    const router = await started();
+    await router.stop();
+    expect(script.closed).toBe(1);
+    expect(router.healthy).toBe(false);
+  });
+});

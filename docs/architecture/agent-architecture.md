@@ -273,3 +273,5 @@ To add / change a skill:
 | [agent.service.ts](../../apps/server/src/modules/agent/agent.service.ts)                               | Internal lazy create, awaited binding confirmation, then controls/run                                             |
 | [external-agent-realization.ts](../../apps/server/src/modules/agent/acp/external-agent-realization.ts) | External first-interaction single-flight and record-before-Bound-before-session ordering                          |
 | [conversation-stores.ts](../../apps/server/src/modules/agent/agenetes/conversation-stores.ts)          | Portable existing Disk/SQLite conversation-store dispatch                                                         |
+
+The Space Assistant, which creates Agent Nodes and delivers messages to them on the Server, is described in [space-assistant.md](./space-assistant.md).

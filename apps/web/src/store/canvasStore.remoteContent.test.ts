@@ -28,7 +28,6 @@ import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 import { dismissToast, toast } from '@/components/Common/Toast';
 
 import { canvasHistoryManager } from './canvasHistoryManager';
-import { CanvasConflictError } from '../api/canvas';
 import { useCanvasPresenceStore } from './canvasPresence/canvasPresenceStore';
 import useCanvasStore, {
   adoptRemoteNodeContent,
@@ -36,6 +35,7 @@ import useCanvasStore, {
   hasUnsavedCanvasEdits,
   resetCanvasSyncForTests,
 } from './canvasStore';
+import { CanvasConflictError } from '../api/canvas';
 import { CANVAS_PAGE_ID } from './canvasStore/sync/pageId';
 import { contentRevisionsOf } from './canvasStore/sync/testing/contentRevisions';
 import {

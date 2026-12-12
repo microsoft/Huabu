@@ -1,0 +1,165 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { z } from 'zod';
+
+import {
+  SPACE_ASSISTANT_SSE_EVENTS,
+  spaceAssistantSettingsSchema,
+  spaceDispatchBodySchema,
+} from '@huabu/shared';
+
+import {
+  SpaceAssistantDisabledError,
+  spaceDispatchService,
+  SpaceNotFoundError,
+} from './dispatch-service.js';
+import { routerPool } from './router-pool.js';
+import {
+  getSpaceAssistantSettings,
+  resolveRouterProfileId,
+  setSpaceAssistantSettings,
+} from './settings.js';
+import { canChangeOwnSettings } from '../../security/owner.js';
+
+import type {
+  ApiResult,
+  SpaceAssistantSettings,
+  SpaceDispatchView,
+} from '@huabu/shared';
+import type { FastifyPluginAsync } from 'fastify';
+
+const dispatchParamsSchema = z.object({ requestId: z.string().min(1) });
+const canvasQuerySchema = z.object({ canvasId: z.string().min(1) });
+const preheatBodySchema = z.strictObject({ canvasId: z.string().min(1) });
+
+const TERMINAL = new Set(['done', 'failed']);
+
+const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
+  app.get<{ Reply: ApiResult<SpaceAssistantSettings> }>(
+    '/settings',
+    async () => {
+      // A page that loads the settings is a Workspace calling in: resume what a restart left open.
+      spaceDispatchService.kick();
+      return getSpaceAssistantSettings();
+    },
+  );
+
+  app.put<{ Reply: ApiResult<SpaceAssistantSettings> }>(
+    '/settings',
+    async (request, reply) => {
+      if (!canChangeOwnSettings(request)) {
+        return reply.status(403).send({
+          message: 'Forbidden: Space Assistant settings require authorization',
+        });
+      }
+      const parsed = spaceAssistantSettingsSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          message: parsed.error.issues[0]?.message ?? 'Invalid settings',
+          code: 'validation_failed',
+        });
+      }
+      // A field the page does not send keeps its saved value.
+      return setSpaceAssistantSettings({
+        ...(await getSpaceAssistantSettings()),
+        ...parsed.data,
+      });
+    },
+  );
+
+  // Accept a message. The answer is the dispatch's first view; its progress
+  // comes from the events route, and it finishes whether or not anyone listens.
+  app.post<{ Reply: ApiResult<SpaceDispatchView> }>(
+    '/dispatches',
+    async (request, reply) => {
+      const parsed = spaceDispatchBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.status(400).send({
+          message: parsed.error.issues[0]?.message ?? 'Invalid body',
+          code: 'validation_failed',
+        });
+      }
+      try {
+        return reply
+          .code(202)
+          .send(await spaceDispatchService.submit(parsed.data));
+      } catch (error) {
+        if (error instanceof SpaceAssistantDisabledError)
+          return reply
+            .code(409)
+            .send({ message: error.message, code: 'space_assistant_disabled' });
+        if (error instanceof SpaceNotFoundError)
+          return reply.code(404).send({ message: 'Canvas not found' });
+        throw error;
+      }
+    },
+  );
+
+  app.get<{ Reply: ApiResult<SpaceDispatchView> }>(
+    '/dispatches/:requestId',
+    async (request, reply) => {
+      const params = dispatchParamsSchema.safeParse(request.params);
+      const query = canvasQuerySchema.safeParse(request.query);
+      if (!params.success || !query.success)
+        return reply.code(400).send({ message: 'Invalid request' });
+      const view = await spaceDispatchService.get(params.data.requestId);
+      if (!view || view.canvasId !== query.data.canvasId)
+        return reply.code(404).send({ message: 'Dispatch not found' });
+      return view;
+    },
+  );
+
+  // Progress of one dispatch: its current view, then each change, until it settles.
+  app.get('/dispatches/:requestId/events', async (request, reply) => {
+    const params = dispatchParamsSchema.safeParse(request.params);
+    const query = canvasQuerySchema.safeParse(request.query);
+    if (!params.success || !query.success)
+      return reply.code(400).send({ message: 'Invalid request' });
+    const { requestId } = params.data;
+    const first = await spaceDispatchService.get(requestId);
+    if (!first || first.canvasId !== query.data.canvasId)
+      return reply.code(404).send({ message: 'Dispatch not found' });
+
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (view: SpaceDispatchView) => {
+      reply.raw.write(
+        `event: ${SPACE_ASSISTANT_SSE_EVENTS.View}\ndata: ${JSON.stringify(view)}\n\n`,
+      );
+      if (TERMINAL.has(view.phase)) finish();
+    };
+    const subscription = { stop: () => {} };
+    const finish = () => {
+      subscription.stop();
+      if (!reply.raw.writableEnded) reply.raw.end();
+    };
+    reply.raw.once('close', finish);
+    subscription.stop = spaceDispatchService.subscribe(requestId, send);
+    send(first);
+  });
+
+  // Start the Space's router ahead of its first message. Best effort: a
+  // router that cannot start only means the first message waits for one.
+  app.post('/preheat', async (request, reply) => {
+    const body = preheatBodySchema.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ message: 'Invalid body' });
+    const settings = await getSpaceAssistantSettings();
+    if (!settings.enabled) return reply.code(202).send({ started: false });
+    const profileId = await resolveRouterProfileId(settings);
+    if (!profileId) return reply.code(202).send({ started: false });
+    void routerPool
+      .ensure(body.data.canvasId, profileId)
+      .catch((error: unknown) =>
+        request.log.warn({ error }, 'Space router preheat failed'),
+      );
+    return reply.code(202).send({ started: true });
+  });
+};
+
+export default spaceAssistantRoutes;

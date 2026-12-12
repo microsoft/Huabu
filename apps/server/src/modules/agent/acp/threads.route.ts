@@ -29,7 +29,7 @@ import {
   rememberProfileConfigPreference,
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
-import { beginTurnSteer } from './turn-host-events.js';
+import { steerThread, SteerUnconfirmedError } from './steer.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
@@ -462,49 +462,28 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
       : undefined;
     const agentletId = resolveThreadAgentletId(record);
     if (agentletId) await requireOwnAgentlet(agentletId);
-    const handle = agenetes.get(threadId, namespace);
-    if (!handle) return { outcome: 'unsupported' as const };
-    const text = body.data.text;
-    // Bound to the turn running now: it waits for this acknowledgement before
-    // it closes, so an accepted message is recorded in it and in no other.
-    const lease = beginTurnSteer(namespace, threadId);
-    if (!lease) return { outcome: 'not_running' as const };
     try {
-      const ack = await handle.control({
-        type: 'steer',
-        data: { blocks: [{ type: 'text', text }] },
+      const outcome = await steerThread({
+        canvasId,
+        threadId,
+        text: body.data.text,
+        onRecordedAfterClose: () =>
+          request.log.warn(
+            { threadId },
+            '[acp/threads] steered message was accepted after its turn closed',
+          ),
       });
-      if (!ack.ok) {
-        if (ack.code === 'unsupported')
-          return { outcome: 'unsupported' as const };
-        // These mean the message was never handed to the agent. Any other
-        // failure (a transport error or timeout) may have come after the
-        // agent took it, so it is not reported as "nothing to join": the web
-        // would interrupt and send the message again.
-        if (
-          ack.code === 'not_running' ||
-          ack.code === 'not_found' ||
-          ack.code === 'session_suspended'
-        )
-          return { outcome: 'not_running' as const };
-        request.log.warn(
-          { threadId, err: ack.error },
-          '[acp/threads] steer outcome unknown',
-        );
-        return reply.status(502).send({
-          message: 'The agent did not confirm the steered message',
-          code: 'steer_unconfirmed',
-        });
-      }
-      // The turn's driver drains this into the stream ahead of its next event.
-      if (!lease.record({ type: 'user_steer', data: { content: text } }))
-        request.log.warn(
-          { threadId },
-          '[acp/threads] steered message was accepted after its turn closed',
-        );
-      return { outcome: 'injected' as const };
-    } finally {
-      lease.release();
+      return { outcome };
+    } catch (error) {
+      if (!(error instanceof SteerUnconfirmedError)) throw error;
+      request.log.warn(
+        { threadId, err: error.cause },
+        '[acp/threads] steer outcome unknown',
+      );
+      return reply.status(502).send({
+        message: 'The agent did not confirm the steered message',
+        code: 'steer_unconfirmed',
+      });
     }
   });
 

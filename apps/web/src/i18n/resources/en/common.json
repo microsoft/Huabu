@@ -2079,5 +2079,18 @@
     "keepEditing": "Keep editing",
     "discardChanges": "Discard changes",
     "emptyValue": "Empty JSON"
+  },
+  "spaceAssistant": {
+    "name": "Space Assistant",
+    "arranging": "Arranging…",
+    "starting": "Starting assistant…",
+    "compacting": "Tidying up…",
+    "slow": "Taking a while…",
+    "queued": "Queued until the running Agent finishes its step.",
+    "handedTo": "Sent to {{title}}",
+    "locate": "Show",
+    "degraded": "Assistant unavailable. Sent to {{agent}}.",
+    "failed": "Could not send: {{message}}",
+    "settingsHint": "Send a message to the whole Space and let it pick or start the right Agent."
   }
 }

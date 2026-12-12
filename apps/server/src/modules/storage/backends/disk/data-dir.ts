@@ -106,6 +106,8 @@ const SERVER_RECORD_FILES: Readonly<Record<ServerRecordName, string>> = {
   'agent-profiles': path.join('agent-profiles', 'registry.json'),
   'user-agent-profiles': path.join('user-agent-profiles', 'registry.json'),
   admission: 'people-admission.json',
+  'space-assistant': 'space-assistant.json',
+  'space-dispatches': 'space-dispatches.json',
 };
 
 /** The directory holding every person's server records. */

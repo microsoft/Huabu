@@ -478,6 +478,19 @@ export class AgentThreadService {
     );
   }
 
+  /**
+   * Whether a turn carrying `requestId` already began on this thread. A caller
+   * that may deliver the same request twice, such as the Space Assistant after
+   * a restart, asks before it sends again.
+   */
+  hasAcceptedRequest(
+    canvasId: string,
+    threadId: string,
+    requestId: string,
+  ): Promise<boolean> {
+    return this.dependencies.hasAcceptedRequest(threadId, canvasId, requestId);
+  }
+
   async resolveFixedTarget(
     canvasId: string | undefined,
     threadId: string,

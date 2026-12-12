@@ -47,35 +47,36 @@ docs/
 
 Connected-device browsing and the bundled ACP proxy are documented in [device-files.md](./architecture/device-files.md).
 
-| Doc                                                                             | What it covers                                                                                           |
-| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| [agent-architecture.md](./architecture/agent-architecture.md)                   | Server-side agent runtime, tools, skills, SSE protocol.                                                  |
-| [agent-context.md](./architecture/agent-context.md)                             | How canvas state gets shaped into `AgentChatContext` and reaches the model.                              |
-| [agent-reachback.md](./architecture/agent-reachback.md)                         | Huabu Reachback Tool (HRT) — how external agents read/write the Space out-of-band.                       |
-| [agent-profiles.md](./architecture/agent-profiles.md)                           | Generic persisted Profiles, agentlet-local harness discovery, Settings and retired Team data.            |
-| [space-kits.md](./architecture/space-kits.md)                                   | Source-distributed installation Skills, portable assets and existing-RFS Space initialization.           |
-| [api-design.md](./architecture/api-design.md)                                   | **Authoritative** rules for every HTTP / SSE endpoint, zod-first wire contracts.                         |
-| [canvas-command-architecture.md](./architecture/canvas-command-architecture.md) | `CanvasUiIntent` / `CanvasCommand` / `CanvasExecution` three-layer model.                                |
-| [canvas-input-interactions.md](./architecture/canvas-input-interactions.md)     | Mouse, touch, and pen preference resolution, gesture ownership, and multi-touch arbitration.             |
-| [canvas-zoom-rendering.md](./architecture/canvas-zoom-rendering.md)             | Node LOD, Frame/edge label readability, and interaction chrome across canvas zoom.                       |
-| [canvas-storage.md](./architecture/canvas-storage.md)                           | Disk layout plus Blob/structured ports, catalogue, compatibility, and `.memory/`.                        |
-| [service-packages.md](./architecture/service-packages.md)                       | Manifest-driven third-party Services, storage bindings, Agent declarations, RFS leases, and SDK.         |
-| [canary-deployment.md](./architecture/canary-deployment.md)                     | Personal Alpha Canary status, owner-triggered redeployment, and explicit reliability limits.             |
-| [canvas-action-log.md](./architecture/canvas-action-log.md)                     | Persistent `events.jsonl` user-action trail; consumed by the memory curator.                             |
-| [canvas-realtime-sync.md](./architecture/canvas-realtime-sync.md)               | Real-time sync: SSE broadcast, structure edits, node content between pages, presence, edit lock.         |
-| [credential-storage.md](./architecture/credential-storage.md)                   | Electron OS-protected credentials, utility-process bridge, migration, and standalone fallback.           |
-| [desktop-auto-update.md](./architecture/desktop-auto-update.md)                 | Desktop auto-update: electron-updater lifecycle, env-driven update feed, required release artifacts.     |
-| [desktop-startup.md](./architecture/desktop-startup.md)                         | Cold start: splash window, main-window reveal, and the first-screen bundle boundary.                     |
-| [desktop-tabs.md](./architecture/desktop-tabs.md)                               | Desktop Space Tabs: independent content views, navigation, saving, background status and recovery.       |
-| [deployment-security.md](./architecture/deployment-security.md)                 | Bind policy, single-owner authentication, readiness, and transport boundary.                             |
-| [agent-memory.md](./architecture/agent-memory.md)                               | Three-layer memory (workspace / canvas / skill); **Shipped**.                                            |
-| [question-node.md](./architecture/question-node.md)                             | Question node: a content node that anchors a chat thread, runs the agent with its spatial neighbourhood. |
-| [node-preprocessing.md](./architecture/node-preprocessing.md)                   | Unified 6-stage preprocessing pipeline; per-node profiles decide extract / enrich / persist.             |     | [node-auto-height.md](./architecture/node-auto-height.md) | Who owns a node's height, how content height is measured, and how a derived height reaches geometry. |     | [sketch-node.md](./architecture/sketch-node.md) | Sketch nodes: data model, lifecycle, stroke-level editing, and how AI reads them as content. |
-| [note-node.md](./architecture/note-node.md)                                     | Note node: Markdown data model, save path, and in-document input (Tab indentation, link activation).     |
-| [data-node.md](./architecture/data-node.md)                                     | Data node: canonical JSON body, optional `dataSchema`, protected preview, and HTML form bindings.        |
-| [preview-workspace.md](./architecture/preview-workspace.md)                     | Right-side node and Chat tabs, groups, session isolation, focus requests, persistence, and validation.   |
-| [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, Space ownership hierarchy, shared metadata summaries, and retained scene projection.    |
-| [web-architecture.md](./architecture/web-architecture.md)                       | Frontend (`apps/web/src/`) layout, dependency rules, and conventions.                                    |
+| Doc                                                                             | What it covers                                                                                            |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | --- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | --- | ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [agent-architecture.md](./architecture/agent-architecture.md)                   | Server-side agent runtime, tools, skills, SSE protocol.                                                   |
+| [agent-context.md](./architecture/agent-context.md)                             | How canvas state gets shaped into `AgentChatContext` and reaches the model.                               |
+| [space-assistant.md](./architecture/space-assistant.md)                         | Space Assistant: per-Space router, durable server-side dispatch, delivery to new or existing Agent Nodes. |
+| [agent-reachback.md](./architecture/agent-reachback.md)                         | Huabu Reachback Tool (HRT) — how external agents read/write the Space out-of-band.                        |
+| [agent-profiles.md](./architecture/agent-profiles.md)                           | Generic persisted Profiles, agentlet-local harness discovery, Settings and retired Team data.             |
+| [space-kits.md](./architecture/space-kits.md)                                   | Source-distributed installation Skills, portable assets and existing-RFS Space initialization.            |
+| [api-design.md](./architecture/api-design.md)                                   | **Authoritative** rules for every HTTP / SSE endpoint, zod-first wire contracts.                          |
+| [canvas-command-architecture.md](./architecture/canvas-command-architecture.md) | `CanvasUiIntent` / `CanvasCommand` / `CanvasExecution` three-layer model.                                 |
+| [canvas-input-interactions.md](./architecture/canvas-input-interactions.md)     | Mouse, touch, and pen preference resolution, gesture ownership, and multi-touch arbitration.              |
+| [canvas-zoom-rendering.md](./architecture/canvas-zoom-rendering.md)             | Node LOD, Frame/edge label readability, and interaction chrome across canvas zoom.                        |
+| [canvas-storage.md](./architecture/canvas-storage.md)                           | Disk layout plus Blob/structured ports, catalogue, compatibility, and `.memory/`.                         |
+| [service-packages.md](./architecture/service-packages.md)                       | Manifest-driven third-party Services, storage bindings, Agent declarations, RFS leases, and SDK.          |
+| [canary-deployment.md](./architecture/canary-deployment.md)                     | Personal Alpha Canary status, owner-triggered redeployment, and explicit reliability limits.              |
+| [canvas-action-log.md](./architecture/canvas-action-log.md)                     | Persistent `events.jsonl` user-action trail; consumed by the memory curator.                              |
+| [canvas-realtime-sync.md](./architecture/canvas-realtime-sync.md)               | Real-time sync: SSE broadcast, structure edits, node content between pages, presence, edit lock.          |
+| [credential-storage.md](./architecture/credential-storage.md)                   | Electron OS-protected credentials, utility-process bridge, migration, and standalone fallback.            |
+| [desktop-auto-update.md](./architecture/desktop-auto-update.md)                 | Desktop auto-update: electron-updater lifecycle, env-driven update feed, required release artifacts.      |
+| [desktop-startup.md](./architecture/desktop-startup.md)                         | Cold start: splash window, main-window reveal, and the first-screen bundle boundary.                      |
+| [desktop-tabs.md](./architecture/desktop-tabs.md)                               | Desktop Space Tabs: independent content views, navigation, saving, background status and recovery.        |
+| [deployment-security.md](./architecture/deployment-security.md)                 | Bind policy, single-owner authentication, readiness, and transport boundary.                              |
+| [agent-memory.md](./architecture/agent-memory.md)                               | Three-layer memory (workspace / canvas / skill); **Shipped**.                                             |
+| [question-node.md](./architecture/question-node.md)                             | Question node: a content node that anchors a chat thread, runs the agent with its spatial neighbourhood.  |
+| [node-preprocessing.md](./architecture/node-preprocessing.md)                   | Unified 6-stage preprocessing pipeline; per-node profiles decide extract / enrich / persist.              |     | [node-auto-height.md](./architecture/node-auto-height.md) | Who owns a node's height, how content height is measured, and how a derived height reaches geometry. |     | [sketch-node.md](./architecture/sketch-node.md) | Sketch nodes: data model, lifecycle, stroke-level editing, and how AI reads them as content. |
+| [note-node.md](./architecture/note-node.md)                                     | Note node: Markdown data model, save path, and in-document input (Tab indentation, link activation).      |
+| [data-node.md](./architecture/data-node.md)                                     | Data node: canonical JSON body, optional `dataSchema`, protected preview, and HTML form bindings.         |
+| [preview-workspace.md](./architecture/preview-workspace.md)                     | Right-side node and Chat tabs, groups, session isolation, focus requests, persistence, and validation.    |
+| [space-preview.md](./architecture/space-preview.md)                             | Space Shortcuts, Space ownership hierarchy, shared metadata summaries, and retained scene projection.     |
+| [web-architecture.md](./architecture/web-architecture.md)                       | Frontend (`apps/web/src/`) layout, dependency rules, and conventions.                                     |
 
 ---
 

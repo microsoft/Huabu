@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Sparkles,
   UserRound,
 } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -87,6 +88,8 @@ export interface InkAgentDestinationPickerProps {
   menuAlign?: 'bottom-left' | 'bottom-right';
   menuOffset?: { x: number; y: number };
   menuClassName?: string;
+  /** Offer the Space Assistant as a destination, above the conversations. */
+  spaceAssistant?: { selected: boolean; onSelect: () => void };
   onNewConversation: (choice: AgentChoice) => void;
   onContinueConversation: (nodeId: string) => void;
   onToggleOtherSpaces?: () => void;
@@ -123,6 +126,7 @@ export function InkAgentDestinationPicker({
   menuAlign = 'bottom-right',
   menuOffset = { x: 0, y: 15 },
   menuClassName = 'w-80 max-w-[calc(100vw-24px)]',
+  spaceAssistant,
   onNewConversation,
   onContinueConversation,
   onToggleOtherSpaces,
@@ -132,8 +136,10 @@ export function InkAgentDestinationPicker({
   const { t } = useTranslation();
   const id = useId();
   const [open, setOpen] = useState(false);
+  const assistantSelected = spaceAssistant?.selected === true;
   const continuing =
-    selectedNodeId !== undefined || selectedOtherSpaceKey !== undefined;
+    !assistantSelected &&
+    (selectedNodeId !== undefined || selectedOtherSpaceKey !== undefined);
   const canContinue = conversations.length > 0 || hasOtherSpaces;
   const showTabs = canContinue && !hideNewConversation;
   // Continuing is the common case, so the menu opens there. It opens on New
@@ -157,32 +163,36 @@ export function InkAgentDestinationPicker({
   );
   const selected = selectedLocal ?? selectedOther;
   const currentBinding = continuing ? (selected?.binding ?? binding) : binding;
-  const agent = currentBinding
-    ? resolveQuestionAgentPresentation({
-        binding: currentBinding,
-        profiles,
-        agentMode: selected?.mode ?? mode,
-        fallbackIcon: selected?.fallbackIcon,
-      })
-    : null;
+  const agent =
+    currentBinding && !assistantSelected
+      ? resolveQuestionAgentPresentation({
+          binding: currentBinding,
+          profiles,
+          agentMode: selected?.mode ?? mode,
+          fallbackIcon: selected?.fallbackIcon,
+        })
+      : null;
   const agentName = agent
     ? agent.kind === 'external'
       ? agent.alias
       : t(agent.mode === 'operate' ? 'chat.modeAgent' : 'chat.modeChat')
     : '';
-  const label = continuing
-    ? selectedOther
-      ? `${selectedOther.title} · ${selectedOther.spaceTitle}`
-      : (selected?.title ?? t('toolbar.inkAgentPicker.unavailableConversation'))
-    : unresolved
-      ? t(
-          loading
-            ? 'toolbar.inkAgentPicker.loadingConversation'
-            : 'toolbar.inkAgentPicker.chooseConversation',
-        )
-      : agentName
-        ? `${t('toolbar.inkAgentPicker.new')} · ${agentName}`
-        : t('toolbar.inkAgentPicker.chooseAgent');
+  const label = assistantSelected
+    ? t('spaceAssistant.name')
+    : continuing
+      ? selectedOther
+        ? `${selectedOther.title} · ${selectedOther.spaceTitle}`
+        : (selected?.title ??
+          t('toolbar.inkAgentPicker.unavailableConversation'))
+      : unresolved
+        ? t(
+            loading
+              ? 'toolbar.inkAgentPicker.loadingConversation'
+              : 'toolbar.inkAgentPicker.chooseConversation',
+          )
+        : agentName
+          ? `${t('toolbar.inkAgentPicker.new')} · ${agentName}`
+          : t('toolbar.inkAgentPicker.chooseAgent');
   const reason =
     unavailableReason ??
     selected?.disabledReason ??
@@ -192,16 +202,20 @@ export function InkAgentDestinationPicker({
           message: t('toolbar.inkAgentPicker.unavailableConversation'),
         }
       : undefined);
-  const accessibleLabel = unresolved
+  const accessibleLabel = assistantSelected
     ? label
-    : continuing
-      ? t('toolbar.inkAgentPicker.continueDestinationLabel', {
-          title: label,
-          agent: agentName,
-        })
-      : agent
-        ? t('toolbar.inkAgentPicker.newDestinationLabel', { agent: agentName })
-        : t('toolbar.inkAgentPicker.chooseAgent');
+    : unresolved
+      ? label
+      : continuing
+        ? t('toolbar.inkAgentPicker.continueDestinationLabel', {
+            title: label,
+            agent: agentName,
+          })
+        : agent
+          ? t('toolbar.inkAgentPicker.newDestinationLabel', {
+              agent: agentName,
+            })
+          : t('toolbar.inkAgentPicker.chooseAgent');
 
   function handleOpenChange(next: boolean) {
     if (next && disabled) return;
@@ -252,7 +266,9 @@ export function InkAgentDestinationPicker({
             onKeyDown={() => setQuiet(false)}
           >
             <span className="shrink-0" aria-hidden>
-              {agent ? (
+              {assistantSelected ? (
+                <Sparkles size={16} />
+              ) : agent ? (
                 <AgentAvatarMark agent={agent} size={16} detail="full" />
               ) : (
                 <UserRound size={16} />
@@ -282,6 +298,32 @@ export function InkAgentDestinationPicker({
             >
               {reason.message}
             </p>
+          )}
+          {spaceAssistant && (
+            <DropdownMenuItem
+              icon={<Sparkles size={16} aria-hidden />}
+              disabled={disabled}
+              aria-current={assistantSelected ? true : undefined}
+              className={cn(
+                AGENT_MENU_ROW_CLASS,
+                'mb-1',
+                assistantSelected && 'bg-info-bg',
+              )}
+              trailing={
+                assistantSelected ? (
+                  <span className={MENU_CHECK_CLASS}>
+                    <Check aria-hidden />
+                  </span>
+                ) : undefined
+              }
+              onClick={() => {
+                if (disabled) return;
+                spaceAssistant.onSelect();
+                handleOpenChange(false);
+              }}
+            >
+              <span className="block truncate">{t('spaceAssistant.name')}</span>
+            </DropdownMenuItem>
           )}
           {showTabs && (
             <div
