@@ -85,6 +85,8 @@ async function measureNow(
   request: OffscreenMeasureRequest,
 ): Promise<StableHeight> {
   const host = await ensureHost();
+  // Unmount old images before changing the Space their resolver reads.
+  if (activeCanvasId !== request.canvasId) host.instance.setMarkdown('');
   activeCanvasId = request.canvasId;
   const { noteImageSizes = getNoteImageSizes(activeCanvasId) } = request;
   host.instance.setNoteImageSizes(activeCanvasId, noteImageSizes ?? undefined);
