@@ -72,10 +72,7 @@ export function parseTabNavigation(raw: unknown): DesktopTabNavigation {
         (value.search !== '' && !value.search.startsWith('?')))) ||
     (value.hash !== undefined &&
       (typeof value.hash !== 'string' ||
-        (value.hash !== '' && !value.hash.startsWith('#')))) ||
-    (value.homePath !== undefined &&
-      value.homePath !== '/spaces' &&
-      value.homePath !== '/setup')
+        (value.hash !== '' && !value.hash.startsWith('#'))))
   ) {
     throw new Error('Invalid Tab navigation');
   }
@@ -90,7 +87,6 @@ export function parseTabNavigation(raw: unknown): DesktopTabNavigation {
     openIn: value.openIn as DesktopTabNavigation['openIn'],
     search: value.search as string | undefined,
     hash: value.hash as string | undefined,
-    homePath: value.homePath as '/spaces' | '/setup' | undefined,
     state: value.state,
   };
 }
@@ -100,7 +96,7 @@ export function tabUrl(origin: string, target: DesktopTabNavigation): string {
   const url = new URL(
     target.canvasId
       ? `/${spacePrefix}/${encodeURIComponent(target.canvasId)}`
-      : (target.homePath ?? '/spaces'),
+      : '/spaces',
     origin,
   );
   url.search = target.search ?? '';
@@ -123,9 +119,10 @@ export function tabNavigationFromUrl(input: string): DesktopTabNavigation {
     url.pathname === '/spaces' ||
     url.pathname === '/setup'
   ) {
+    // `/setup` was the folder chooser's own page; links and sessions saved
+    // before it was removed open Home instead.
     return {
       canvasId: null,
-      homePath: url.pathname === '/setup' ? '/setup' : '/spaces',
       search: url.search,
       hash: url.hash,
     };

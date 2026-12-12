@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { parseTabNavigation, parseTabSession, tabUrl } from './tab-session.js';
+import {
+  parseTabNavigation,
+  parseTabSession,
+  tabNavigationFromUrl,
+  tabUrl,
+} from './tab-session.js';
 
 describe('desktop Tab session contract', () => {
   it('deduplicates restored Spaces and repairs a stale active identity', () => {
@@ -63,7 +68,6 @@ describe('desktop Tab session contract', () => {
     { canvasId: 'https://evil.example' },
     { canvasId: '../outside' },
     { canvasId: 'a', search: 'https://evil.example' },
-    { canvasId: null, homePath: '/api/workspace' },
     { canvasId: 'a', openIn: 'window' },
     { canvasId: 'a', spaceView: 'world' },
     { canvasId: 'a', openIn: true },
@@ -80,12 +84,24 @@ describe('desktop Tab session contract', () => {
     },
   );
 
-  it('constructs Home and Setup on the selected origin only', () => {
+  it('constructs Home on the selected origin only', () => {
     expect(tabUrl('https://huabu.example', { canvasId: null })).toBe(
       'https://huabu.example/spaces',
     );
-    expect(
-      tabUrl('https://huabu.example', { canvasId: null, homePath: '/setup' }),
-    ).toBe('https://huabu.example/setup');
+  });
+
+  it('opens Home for the removed folder chooser page', () => {
+    // A link to it, and a navigation saved while it existed.
+    const fromLink = tabNavigationFromUrl('https://huabu.example/setup');
+    const fromSession = parseTabNavigation({
+      canvasId: null,
+      homePath: '/setup',
+    });
+    for (const target of [fromLink, fromSession]) {
+      expect(target).not.toHaveProperty('homePath');
+      expect(tabUrl('https://huabu.example', target)).toBe(
+        'https://huabu.example/spaces',
+      );
+    }
   });
 });

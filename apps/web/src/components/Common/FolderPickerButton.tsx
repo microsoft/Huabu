@@ -28,6 +28,11 @@ interface FolderPickerButtonProps {
   /** Defaults to the outlined field companion; toolbars pass `ghost`. */
   variant?: 'outline' | 'ghost';
   title?: string;
+  /**
+   * Show these words instead of the folder icon, for a field that names the
+   * action ("Change…") rather than marking it with an icon.
+   */
+  label?: string;
   className?: string;
   onPicked: (path: string) => void;
   onError?: (message: string) => void;
@@ -41,6 +46,7 @@ export function FolderPickerButton({
   size = 'sm',
   variant = 'outline',
   title,
+  label,
   className,
   onPicked,
   onError,
@@ -127,14 +133,18 @@ export function FolderPickerButton({
       variant={variant}
       tone="neutral"
       size={size}
-      iconOnly
-      title={title ?? t('settings.pickFolder')}
-      aria-label={title ?? t('settings.pickFolder')}
+      iconOnly={label === undefined}
+      title={label === undefined ? (title ?? t('settings.pickFolder')) : title}
+      aria-label={
+        label === undefined ? (title ?? t('settings.pickFolder')) : undefined
+      }
       disabled={disabled || picking}
       className={className}
       onClick={() => void handlePick()}
     >
-      {picking ? (
+      {label !== undefined ? (
+        label
+      ) : picking ? (
         <Loading layout="inline" size="sm" className="text-fg-subtle" />
       ) : (
         <Folder size={size === 'sm' ? 14 : 16} className="text-fg-subtle" />

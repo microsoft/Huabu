@@ -24,6 +24,7 @@ import {
   materializesWorkspaces,
   type WorkspaceHandle,
 } from './storage/index.js';
+import { workspacePreparationError } from './workspace-path-error.js';
 import { prepareWorkspaceOnDisk } from './workspace-prepare.js';
 import {
   beginWorkspaceActivation,
@@ -50,7 +51,9 @@ const MAX_STDERR_CHARS = 8_192;
 
 const log = getLogger('workspace-activation');
 
-type PreparationResult = { ok: true } | { ok: false; message: string };
+type PreparationResult =
+  | { ok: true }
+  | { ok: false; message: string; errno?: string };
 
 export class WorkspaceActivationTimeoutError extends Error {
   /** Configured timeout in whole seconds, surfaced to the UI copy. */
@@ -172,10 +175,13 @@ export function runWorkspacePreparation(
         settle();
       } else {
         settle(
-          new Error(
+          workspacePreparationError(
             result && typeof result.message === 'string'
               ? result.message
               : 'Workspace preparation failed',
+            result && typeof result.errno === 'string'
+              ? result.errno
+              : undefined,
           ),
         );
       }

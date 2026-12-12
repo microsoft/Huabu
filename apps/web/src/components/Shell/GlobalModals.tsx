@@ -7,12 +7,14 @@ import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
 import { DataDraftResolutionModal } from '../Nodes/data/DataDraftResolutionModal';
 import { KeyboardShortcutsModal } from '../Panels/Header/KeyboardShortcutsModal';
 import { SettingsModal } from '../Settings/SettingsModal';
-import { WorkspaceSwitcherDialog } from '../Workspace/WorkspaceSwitcherDialog';
+import { useForwardedHomeFolderSettings } from '../Workspace/useOpenHomeFolderSettings';
+import { useWorkspaceSwitchRoute } from '../Workspace/useWorkspaceSwitch';
 
 /**
- * Mounts the app-wide singleton modals (Settings, Keyboard Shortcuts and
- * Switch Workspace)
- * and registers the global `?` hotkey.
+ * Mounts the app-wide singleton modals (Settings and Keyboard Shortcuts)
+ * and registers the global `?` hotkey. Being on the never-unmounting router
+ * root, it also keeps the route every Workspace switch acts on, and opens
+ * Settings on the Home folder page when a desktop Space tab asks Home to.
  *
  * Rendered once from the never-unmounting router root (`RootLayout`) so
  * every surface — the title-bar gear, the floating canvas gear, the
@@ -29,12 +31,13 @@ export function GlobalModals() {
 
   useShortcutsHelpHotkey();
   useAppShortcuts();
+  useWorkspaceSwitchRoute();
+  useForwardedHomeFolderSettings();
 
   return (
     <>
       <SettingsModal isOpen={settingsOpen} onClose={closeSettings} />
       <KeyboardShortcutsModal isOpen={shortcutsOpen} onClose={closeShortcuts} />
-      <WorkspaceSwitcherDialog />
       <DataDraftResolutionModal />
     </>
   );

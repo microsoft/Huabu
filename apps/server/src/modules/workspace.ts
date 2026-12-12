@@ -47,6 +47,7 @@ import {
   materializesWorkspaces,
 } from './storage/index.js';
 import { currentWorkspaceScope } from './workspace/context.js';
+import { WorkspacePathError } from './workspace-path-error.js';
 import { prepareWorkspaceOnDisk } from './workspace-prepare.js';
 import { invalidateUserSkill } from '../prompt/index.js';
 
@@ -435,7 +436,10 @@ function validateAbsolutePath(p: string): void {
     throw new Error('Workspace path is required');
   }
   if (!path.isAbsolute(p)) {
-    throw new Error('Workspace path must be absolute');
+    throw new WorkspacePathError(
+      'WORKSPACE_PATH_NOT_ABSOLUTE',
+      'Workspace path must be absolute',
+    );
   }
   // On non-Windows hosts, reject Windows-style paths so we don't silently
   // create a directory literally named e.g. `C:\Users\...` under cwd.

@@ -26,7 +26,7 @@ import {
 } from '../hooks/useElectron';
 import { i18n } from '../i18n';
 
-import type { CanvasSummary } from '@huabu/shared';
+import type { CanvasSummary, WorkspacePathErrorCode } from '@huabu/shared';
 
 type SpaceSummary = Partial<
   Pick<
@@ -69,6 +69,11 @@ interface WorkspaceState {
   spaceSummaries: Record<string, SpaceSummary | undefined>;
   spaceTitlesStatus: 'idle' | 'loading' | 'ready' | 'error';
   spaceTitlesError: string | null;
+  /**
+   * The folder the first-run guide prefills as the Home folder, from the
+   * Server. `null` when it has none to offer or a Workspace is configured.
+   */
+  suggestedPath: string | null;
   /** Registered free-mode Workspaces (most recently used first). */
   recentWorkspaces: WorkspaceDescriptor[];
 
@@ -142,6 +147,7 @@ function fromInfo(info: WorkspaceInfo): Partial<WorkspaceState> {
     workspaceId: info.workspaceId,
     workspacePath: info.path,
     workspaceName: info.name,
+    suggestedPath: info.suggestedPath ?? null,
     ...resetSpaceTitles(),
     isReady: info.configured,
   };
@@ -161,6 +167,13 @@ function emitWorkspaceChanged(): void {
   window.dispatchEvent(new Event('workspace-changed'));
 }
 
+const WORKSPACE_PATH_ERRORS = {
+  WORKSPACE_PATH_NOT_WRITABLE: 'workspace.pathNotWritable',
+  WORKSPACE_PATH_NOT_A_FOLDER: 'workspace.pathNotAFolder',
+  WORKSPACE_PATH_UNAVAILABLE: 'workspace.pathUnavailable',
+  WORKSPACE_PATH_NOT_ABSOLUTE: 'workspace.pathNotAbsolute',
+} as const satisfies Record<WorkspacePathErrorCode, string>;
+
 function workspaceActivationError(error: unknown, path: string): string {
   if (error instanceof ApiError) {
     if (error.code === 'WORKSPACE_ACTIVATION_TIMEOUT') {
@@ -174,6 +187,14 @@ function workspaceActivationError(error: unknown, path: string): string {
     if (error.code === 'WORKSPACE_ACTIVATION_IN_PROGRESS') {
       return i18n.t('workspace.activationInProgress');
     }
+    // Why the folder could not be opened, in the app's words rather than
+    // the Server's system error.
+    const reason =
+      error.code !== undefined &&
+      Object.hasOwn(WORKSPACE_PATH_ERRORS, error.code)
+        ? WORKSPACE_PATH_ERRORS[error.code as WorkspacePathErrorCode]
+        : undefined;
+    if (reason) return i18n.t(reason);
   }
   return error instanceof Error
     ? error.message
@@ -302,6 +323,7 @@ export const useWorkspaceStore = create<WorkspaceState>()((set, get) => ({
   workspacePath: null,
   workspaceId: null,
   workspaceName: null,
+  suggestedPath: null,
   spaceTitles: {},
   spaceSummaries: {},
   spaceTitlesStatus: 'idle',

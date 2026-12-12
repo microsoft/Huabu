@@ -16,7 +16,7 @@ import type * as RouterModule from 'react-router-dom';
 test.use({ hasTouch: false });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/setup');
+  await page.goto('/spaces');
   await page.evaluate(async () => {
     // Read each dependency URL from the Vite-transformed source of a module
     // that imports it. The app shell is lazy, so the resource timeline does

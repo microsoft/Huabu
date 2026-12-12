@@ -240,7 +240,6 @@
     "backHome": "返回首页",
     "home": "首页",
     "appMenu": "应用菜单",
-    "switchWorkspace": "切换 Home 文件夹",
     "userHandbook": "用户手册",
     "openUserHandbook": "打开用户手册"
   },
@@ -684,14 +683,22 @@
         "name": "图片生成（Azure OpenAI）",
         "description": "使用 Azure OpenAI 生成图片。",
         "fields": {
-          "provider": { "label": "提供商" },
-          "baseUrl": { "label": "服务地址" },
-          "modelFamily": { "label": "模型" },
+          "provider": {
+            "label": "提供商"
+          },
+          "baseUrl": {
+            "label": "服务地址"
+          },
+          "modelFamily": {
+            "label": "模型"
+          },
           "model": {
             "label": "部署名称（可选）",
             "description": "留空则使用模型名称。"
           },
-          "apiVersion": { "label": "API 版本" },
+          "apiVersion": {
+            "label": "API 版本"
+          },
           "quality": {
             "label": "图片质量",
             "options": {
@@ -701,30 +708,49 @@
               "auto": "自动"
             }
           },
-          "apiKey": { "label": "API 密钥", "placeholder": "Azure 密钥" }
+          "apiKey": {
+            "label": "API 密钥",
+            "placeholder": "Azure 密钥"
+          }
         }
       },
       "web-search": {
         "name": "网页搜索（Tavily）",
         "description": "搜索网页，获取最新信息。",
-        "fields": { "apiKey": { "label": "API 密钥" } }
+        "fields": {
+          "apiKey": {
+            "label": "API 密钥"
+          }
+        }
       },
       "hackmd": {
         "name": "HackMD",
         "description": "读取、创建和更新 Markdown 笔记。",
-        "fields": { "apiKey": { "label": "API 令牌" } }
+        "fields": {
+          "apiKey": {
+            "label": "API 令牌"
+          }
+        }
       },
       "youtube-transcripts": {
         "name": "YouTube 字幕（RapidAPI）",
         "description": "获取 YouTube 视频的字幕文本。",
-        "fields": { "apiKey": { "label": "API 密钥" } }
+        "fields": {
+          "apiKey": {
+            "label": "API 密钥"
+          }
+        }
       },
       "ink-ocr": {
         "name": "手写识别（Azure AI Vision）",
         "description": "识别所选笔画中的文字。",
         "fields": {
-          "endpoint": { "label": "服务地址" },
-          "apiKey": { "label": "API 密钥" }
+          "endpoint": {
+            "label": "服务地址"
+          },
+          "apiKey": {
+            "label": "API 密钥"
+          }
         }
       }
     },
@@ -752,7 +778,9 @@
     "agentletEnvFileInstructions": "将连接文件保存为源码目录下的 connection.env，然后运行：",
     "agentletGeneratedTokenWarning": "当前使用临时密钥。Huabu 服务器重启后，请重新复制连接命令，在运行 Agent 的设备上执行。",
     "agentletLoopbackWarning": "当前地址仅适用于 Huabu 服务器本机。连接其他设备时，请使用可访问的服务器地址或配置端口转发。",
-    "agentletCommandCopiedGenerated": "连接信息已复制。服务器重启后，请重新复制并运行连接命令。"
+    "agentletCommandCopiedGenerated": "连接信息已复制。服务器重启后，请重新复制并运行连接命令。",
+    "homeFolder": "Home 文件夹",
+    "workspaces": "工作区"
   },
   "status": {
     "loading": "正在加载",
@@ -843,7 +871,7 @@
     "crossOriginUnsupported": "浏览器登录要求 Web 应用与服务器位于同一来源。此构建指向其他来源的服务器（VITE_API_BASE）；请从同一来源提供两者后再登录。",
     "noAccessTitle": "暂无访问权限",
     "noAccessIntro": "你已以 {{name}} 的身份登录，但该账户尚不能使用 {{appName}}。请联系管理员授予访问权限。",
-    "noAccessHowTo": "管理员可以为你开通：在 {{appName}} 中打开“设置\u00a0→\u00a0成员”，找到此账号并打开“服务访问权限”。你已登录过，所以已经出现在该列表中。开通后此页面会自动进入 {{appName}}。",
+    "noAccessHowTo": "管理员可以为你开通：在 {{appName}} 中打开“设置 → 成员”，找到此账号并打开“服务访问权限”。你已登录过，所以已经出现在该列表中。开通后此页面会自动进入 {{appName}}。",
     "signOut": "退出登录",
     "signOutAs": "退出登录（{{name}}）",
     "deniedIntro": "该账户无法使用 {{appName}}。请退出登录后使用其他账户。",
@@ -852,11 +880,7 @@
     "signOutUnsaved": "部分更改尚未保存，因此你仍处于登录状态。请等待保存完成或重试后再退出登录。"
   },
   "workspace": {
-    "switcher": "切换工作区",
-    "open": "打开工作区…",
     "switchFailed": "无法打开工作区，请重试。",
-    "welcome": "欢迎使用 {{appName}}",
-    "intro": "选择一个 Home 文件夹来保存你的 Space、笔记和产物。",
     "folder": "Home 文件夹",
     "pathPlaceholder": "输入绝对路径，然后按 Enter",
     "openFolder": "打开文件夹",
@@ -867,12 +891,11 @@
     "pathPrefix": "路径：",
     "workspace": "Home 文件夹：{{workspace}}",
     "workspacePrefix": "Home 文件夹：",
-    "clickToSwitch": "点击切换",
+    "clickToSwitch": "点击更换",
     "openPathFailed": "打开路径失败",
     "activationTimeout": "打开“{{path}}”已超过 {{seconds}} 秒。请检查云盘或网络磁盘是否可用，然后重试。",
     "activationInProgress": "另一个主目录仍在打开，请等待其完成。",
     "yourWorkspaces": "你的工作区",
-    "introNamed": "选择一个工作区来保存你的 Space、笔记和产物，或新建一个。",
     "newWorkspace": "新建工作区",
     "namePlaceholder": "输入名称，然后按 Enter",
     "create": "创建",
@@ -885,14 +908,8 @@
     "renameFailed": "无法重命名工作区，请重试。",
     "currentWorkspace": "当前工作区",
     "sharedSpacesOnly": "共享的 Space",
-    "switcherButton": "{{workspace}}，切换工作区",
-    "newWorkspaceEllipsis": "新建工作区…",
-    "allWorkspaces": "所有工作区…",
     "showOthers": "显示其他人的工作区",
     "adminAccessNote": "你作为此服务器的管理员可以管理它。它属于其他人，且没有与你共享。",
-    "explainer": "每个工作区都有自己的 Space 和成员。切换只改变你看到的内容，不会移动任何东西。",
-    "dialogIntro": "每个工作区都有自己的 Space 和成员。你当前在“{{workspace}}”。",
-    "dialogIntroNone": "每个工作区都有自己的 Space 和成员。",
     "createHint": "你将成为它的所有者。可在“设置 → 成员”中添加成员。",
     "switch": "切换",
     "switchTo": "切换到“{{workspace}}”",
@@ -901,7 +918,30 @@
     "switchedCount_other": "已切换到“{{workspace}}” · {{count}} 个 Space",
     "backTo": "返回“{{workspace}}”",
     "back": "返回",
-    "unsavedBeforeSwitch": "还有未保存的更改，因此仍停留在当前工作区。请稍后重试。"
+    "unsavedBeforeSwitch": "还有未保存的更改，因此仍停留在当前工作区。请稍后重试。",
+    "pathNotWritable": "没有权限在这里创建文件夹，换一个位置试试。",
+    "pathNotAFolder": "这个位置是文件而不是文件夹，换一个位置试试。",
+    "pathUnavailable": "找不到这个位置，请检查磁盘是否已连接。",
+    "pathNotAbsolute": "请输入从磁盘根目录开始的完整路径。",
+    "openOther": "打开其他文件夹",
+    "removeRecentNamed": "从最近列表中移除“{{workspace}}”",
+    "switchConfirmTitle": "切换到“{{workspace}}”？",
+    "switchConfirm": "会先保存未保存的修改，然后关闭当前打开的 Space。",
+    "switchConfirmTabs": "会先保存未保存的修改，并关闭所有打开的 Space 标签页。",
+    "saveAndSwitch": "保存并切换"
+  },
+  "onboarding": {
+    "homeFolderTitle": "你的内容保存在哪里？",
+    "nameTitle": "给你的工作区起个名字",
+    "nameLabel": "工作区名称",
+    "defaultWorkspaceName": "我的工作区",
+    "orOpenExisting": "或打开已有的工作区",
+    "change": "更改…",
+    "continue": "继续",
+    "opening": "正在打开…",
+    "retry": "重试",
+    "serverPathNote": "这是服务器 {{host}} 上的路径",
+    "unavailableTitle": "无法打开 Home 文件夹"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "请从 Home 或父 Space 中删除此 Space。",

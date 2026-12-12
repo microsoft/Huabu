@@ -38,6 +38,10 @@ vi.mock('./workspace-activation.js', async (importOriginal) => {
   };
 });
 
+vi.mock('./workspace-suggestion.js', () => ({
+  suggestWorkspacePath: vi.fn(() => '/home/someone/Huabu'),
+}));
+
 vi.mock('./storage/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof StorageModule>();
   return {
@@ -48,6 +52,7 @@ vi.mock('./storage/index.js', async (importOriginal) => {
 
 import { getStructuredStore } from './storage/index.js';
 import { activateWorkspacePath } from './workspace-activation.js';
+import { WorkspacePathError } from './workspace-path-error.js';
 import workspaceRoutes from './workspace.route.js';
 import { registerLocalTestIdentity } from '../test-support/local-identity.js';
 
@@ -155,6 +160,53 @@ describe('workspace route state and activation', () => {
       expect(response.json()).toEqual({
         message: 'Workspace activation failed',
       });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('names why a folder could not be opened', async () => {
+    vi.mocked(activateWorkspacePath).mockRejectedValueOnce(
+      new WorkspacePathError(
+        'WORKSPACE_PATH_NOT_WRITABLE',
+        "EACCES: permission denied, mkdir '/root/Huabu'",
+      ),
+    );
+    const app = await buildApp();
+    try {
+      const response = await app.inject({
+        method: 'PUT',
+        url: '/workspace',
+        payload: { path: '/root/Huabu' },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        message: "EACCES: permission denied, mkdir '/root/Huabu'",
+        code: 'WORKSPACE_PATH_NOT_WRITABLE',
+      });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('suggests a Home folder only while none is configured', async () => {
+    const app = await buildApp();
+    try {
+      const before = await app.inject({ method: 'GET', url: '/workspace' });
+      expect(before.json()).toMatchObject({
+        configured: false,
+        suggestedPath: '/home/someone/Huabu',
+      });
+
+      workspaceState.configured = true;
+      const after = await app.inject({ method: 'GET', url: '/workspace' });
+      expect(after.json()).not.toHaveProperty('suggestedPath');
+
+      workspaceState.configured = false;
+      workspaceState.managed = true;
+      const managed = await app.inject({ method: 'GET', url: '/workspace' });
+      expect(managed.json()).not.toHaveProperty('suggestedPath');
     } finally {
       await app.close();
     }

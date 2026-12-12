@@ -240,7 +240,6 @@
     "backHome": "Back to home",
     "home": "Home",
     "appMenu": "Application menu",
-    "switchWorkspace": "Switch Home folder",
     "userHandbook": "User Handbook",
     "openUserHandbook": "Open user handbook"
   },
@@ -684,14 +683,22 @@
         "name": "Image Generation (Azure OpenAI)",
         "description": "Generate images with Azure OpenAI.",
         "fields": {
-          "provider": { "label": "Provider" },
-          "baseUrl": { "label": "Endpoint" },
-          "modelFamily": { "label": "Model" },
+          "provider": {
+            "label": "Provider"
+          },
+          "baseUrl": {
+            "label": "Endpoint"
+          },
+          "modelFamily": {
+            "label": "Model"
+          },
           "model": {
             "label": "Deployment name (optional)",
             "description": "Leave empty to use the model name."
           },
-          "apiVersion": { "label": "API version" },
+          "apiVersion": {
+            "label": "API version"
+          },
           "quality": {
             "label": "Image quality",
             "options": {
@@ -701,30 +708,49 @@
               "auto": "Auto"
             }
           },
-          "apiKey": { "label": "API key", "placeholder": "Azure key" }
+          "apiKey": {
+            "label": "API key",
+            "placeholder": "Azure key"
+          }
         }
       },
       "web-search": {
         "name": "Web Search (Tavily)",
         "description": "Search the web for current information.",
-        "fields": { "apiKey": { "label": "API key" } }
+        "fields": {
+          "apiKey": {
+            "label": "API key"
+          }
+        }
       },
       "hackmd": {
         "name": "HackMD",
         "description": "Read, create, and update Markdown notes.",
-        "fields": { "apiKey": { "label": "API token" } }
+        "fields": {
+          "apiKey": {
+            "label": "API token"
+          }
+        }
       },
       "youtube-transcripts": {
         "name": "YouTube Transcripts (RapidAPI)",
         "description": "Get transcript text from YouTube videos.",
-        "fields": { "apiKey": { "label": "API key" } }
+        "fields": {
+          "apiKey": {
+            "label": "API key"
+          }
+        }
       },
       "ink-ocr": {
         "name": "Handwriting Recognition (Azure AI Vision)",
         "description": "Recognize text in selected strokes.",
         "fields": {
-          "endpoint": { "label": "Endpoint" },
-          "apiKey": { "label": "API key" }
+          "endpoint": {
+            "label": "Endpoint"
+          },
+          "apiKey": {
+            "label": "API key"
+          }
         }
       }
     },
@@ -752,7 +778,9 @@
     "agentletEnvFileInstructions": "Save the connection file as connection.env in the source folder, then run:",
     "agentletGeneratedTokenWarning": "This connection uses a temporary key. After the Huabu server restarts, copy a new connection command and run it on the device where your Agents run.",
     "agentletLoopbackWarning": "This address only works on the Huabu server's device. For another device, use a reachable server address or set up port forwarding.",
-    "agentletCommandCopiedGenerated": "Connection information copied. After the server restarts, copy and run a new connection command."
+    "agentletCommandCopiedGenerated": "Connection information copied. After the server restarts, copy and run a new connection command.",
+    "homeFolder": "Home folder",
+    "workspaces": "Workspaces"
   },
   "status": {
     "loading": "Loading",
@@ -843,7 +871,7 @@
     "crossOriginUnsupported": "Browser sign-in needs the web app and its Server on the same origin. This build points at a Server elsewhere (VITE_API_BASE); serve both from one origin to sign in.",
     "noAccessTitle": "No access yet",
     "noAccessIntro": "You are signed in as {{name}}, but this account cannot use {{appName}} yet. Ask an administrator to grant access.",
-    "noAccessHowTo": "An administrator can admit you: in {{appName}}, open Settings\u00a0→\u00a0People, find this account and turn on Service access. You already appear in that list because you have signed in. This page keeps checking and opens {{appName}} once access is on.",
+    "noAccessHowTo": "An administrator can admit you: in {{appName}}, open Settings → People, find this account and turn on Service access. You already appear in that list because you have signed in. This page keeps checking and opens {{appName}} once access is on.",
     "signOut": "Sign out",
     "signOutAs": "Sign out ({{name}})",
     "deniedIntro": "This account cannot use {{appName}}. Sign out to use another account.",
@@ -852,11 +880,7 @@
     "signOutUnsaved": "Some changes haven't been saved yet, so you are still signed in. Wait for them to save or retry, then sign out again."
   },
   "workspace": {
-    "switcher": "Switch Workspace",
-    "open": "Open Workspace…",
     "switchFailed": "Could not open the Workspace. Please try again.",
-    "welcome": "Welcome to {{appName}}",
-    "intro": "Choose a Home folder to store your Spaces, notes, and artifacts.",
     "folder": "Home folder",
     "pathPlaceholder": "Type an absolute path, then press Enter",
     "openFolder": "Open a folder",
@@ -867,12 +891,11 @@
     "pathPrefix": "Path: ",
     "workspace": "Home folder: {{workspace}}",
     "workspacePrefix": "Home folder: ",
-    "clickToSwitch": "Click to switch",
+    "clickToSwitch": "Click to change",
     "openPathFailed": "Failed to open path",
     "activationTimeout": "Opening Home folder “{{path}}” took longer than {{seconds}} seconds. Check that the cloud or network drive is available, then try again.",
     "activationInProgress": "Another Home folder is still opening. Please wait for it to finish.",
     "yourWorkspaces": "Your Workspaces",
-    "introNamed": "Choose a Workspace for your Spaces, notes, and artifacts, or create one.",
     "newWorkspace": "New Workspace",
     "namePlaceholder": "Name, then press Enter",
     "create": "Create",
@@ -885,14 +908,8 @@
     "renameFailed": "Could not rename the Workspace. Please try again.",
     "currentWorkspace": "Current Workspace",
     "sharedSpacesOnly": "Shared Spaces",
-    "switcherButton": "{{workspace}}, Switch Workspace",
-    "newWorkspaceEllipsis": "New Workspace…",
-    "allWorkspaces": "All Workspaces…",
     "showOthers": "Show other people’s Workspaces",
     "adminAccessNote": "You can manage it as this server’s administrator. It belongs to someone else and isn’t shared with you.",
-    "explainer": "A Workspace holds its own Spaces and people. Switching changes what you see; nothing moves.",
-    "dialogIntro": "Each Workspace has its own Spaces and its own people. You’re in {{workspace}}.",
-    "dialogIntroNone": "Each Workspace has its own Spaces and its own people.",
     "createHint": "You’ll be its Owner. Add people from Settings → People.",
     "switch": "Switch",
     "switchTo": "Switch to {{workspace}}",
@@ -901,7 +918,30 @@
     "switchedCount_other": "Now in {{workspace}} · {{count}} Spaces",
     "backTo": "Back to {{workspace}}",
     "back": "Go back",
-    "unsavedBeforeSwitch": "Some changes aren’t saved yet, so you’re still in this Workspace. Try again in a moment."
+    "unsavedBeforeSwitch": "Some changes aren’t saved yet, so you’re still in this Workspace. Try again in a moment.",
+    "pathNotWritable": "There is no permission to create a folder here. Try another location.",
+    "pathNotAFolder": "This location is a file, not a folder. Try another location.",
+    "pathUnavailable": "This location could not be found. Check that the drive is connected.",
+    "pathNotAbsolute": "Enter the full path, starting from the root of the drive.",
+    "openOther": "Open another folder",
+    "removeRecentNamed": "Remove “{{workspace}}” from recent",
+    "switchConfirmTitle": "Switch to “{{workspace}}”?",
+    "switchConfirm": "Unsaved changes are saved first, then the open Space is closed.",
+    "switchConfirmTabs": "Unsaved changes are saved first, then every open Space tab is closed.",
+    "saveAndSwitch": "Save and switch"
+  },
+  "onboarding": {
+    "homeFolderTitle": "Where should your work be kept?",
+    "nameTitle": "Name your Workspace",
+    "nameLabel": "Workspace name",
+    "defaultWorkspaceName": "My Workspace",
+    "orOpenExisting": "Or open one you already have",
+    "change": "Change…",
+    "continue": "Continue",
+    "opening": "Opening…",
+    "retry": "Try again",
+    "serverPathNote": "This is a path on the server {{host}}",
+    "unavailableTitle": "Could not open the Home folder"
   },
   "spaceHierarchy": {
     "deleteFromContainer": "Delete this Space from Home or its parent Space.",

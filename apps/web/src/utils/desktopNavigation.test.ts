@@ -30,7 +30,7 @@ describe('desktop navigation routing', () => {
     expect(desktopNavigation(undefined, location('/studio/a'))).toBeNull();
     expect(desktopNavigation(space, location('/canvas/a'))).toBeNull();
     expect(desktopNavigation(space, location('/studio/a'))).toBeNull();
-    expect(desktopNavigation(home, location('/setup'))).toBeNull();
+    expect(desktopNavigation(home, location('/spaces'))).toBeNull();
   });
 
   it('opens Space routes in separate content pages without losing router state', () => {
@@ -60,26 +60,23 @@ describe('desktop navigation routing', () => {
     );
   });
 
-  it('returns to the existing Home for list and Workspace setup routes', () => {
+  it('returns to the existing Home for any route outside a Space', () => {
     const plain = (pathname: string) => ({
       ...location(pathname),
       state: null,
     });
-    expect(desktopNavigation(space, plain('/'))).toEqual({
+    expect(desktopNavigation(space, plain('/'))).toEqual({ canvasId: null });
+    expect(desktopNavigation(space, plain('/spaces'))).toEqual({
       canvasId: null,
-      homePath: '/spaces',
     });
-    expect(desktopNavigation(space, plain('/setup'))).toEqual({
-      canvasId: null,
-      homePath: '/setup',
-    });
+    expect(desktopNavigationPath({ canvasId: null })).toBe('/spaces');
   });
 
   it('hands Home the request that came with the navigation', () => {
-    // E.g. a Space tab's "Switch Workspace", which only Home can carry out.
-    const state = { 'huabu.openWorkspaceSwitcher': 'choose' };
+    // E.g. a Space tab asking for the Home folder page, which only Home has.
+    const state = { 'huabu.openHomeFolderSettings': true };
     expect(desktopNavigation(space, { ...location('/spaces'), state })).toEqual(
-      { canvasId: null, homePath: '/spaces', state },
+      { canvasId: null, state },
     );
   });
 

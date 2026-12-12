@@ -2,14 +2,7 @@
 // Licensed under the MIT license.
 
 import { Check, Info, Pencil, X } from 'lucide-react';
-import {
-  forwardRef,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useWorkspaceStore } from '../../store/workspaceStore';
@@ -24,14 +17,13 @@ import type { TFunction } from 'i18next';
 
 /**
  * The one list of named Workspaces (`capabilities.namedWorkspaces`), shared by
- * the first-launch page, the header's quick-switch popover and the Switch
- * Workspace dialog. Each row shows the Workspace's name, the caller's role and
- * Space count when the server sends them, marks the current one, and offers
- * rename where the caller may manage it. What choosing a row does is the
- * host's: switch at once, or mark it for the host's own Switch button.
+ * the first-run guide and Settings' Home folder page. Each row shows the
+ * Workspace's name, the caller's role and Space count when the server sends
+ * them, marks the current one, and offers rename where the caller may manage
+ * it. What choosing a row does is the host's.
  *
- * Folder Workspaces (Disk "Home folder" mode) keep their own path list on the
- * first-launch page; they are known by path, not by name.
+ * Folder Workspaces (Disk "Home folder" mode) are listed by Settings' Home
+ * folder page itself; they are known by path, not by name.
  */
 
 /**
@@ -300,236 +292,69 @@ function RenamableWorkspaceRow({
   );
 }
 
-const ROW_CLASS =
-  'flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50';
-
 interface WorkspaceListProps {
   workspaces: WorkspaceDescriptor[];
-  /**
-   * `activate`: each row is a button and choosing it is final (the host
-   * switches at once). `select`: the rows are one radio group and choosing
-   * marks a row for the host's own Switch button.
-   */
-  mode: 'activate' | 'select';
-  /** Called with the chosen row's Workspace. */
+  /** Called with the chosen row's Workspace; what happens next is the host's. */
   onChoose: (workspace: WorkspaceDescriptor) => void;
-  /** With `select`: the marked row's id. */
-  selectedId?: string | null;
   /** While a switch or sync is in flight, no row can be chosen or renamed. */
   disabled?: boolean;
-  /** `compact` for menus and the first-launch list; `comfortable` for the dialog. */
+  /** `compact` for the first-run guide; `comfortable` for Settings. */
   density?: Density;
   /** Names the list, e.g. its section heading. */
   'aria-labelledby'?: string;
-  /**
-   * Whether a row's name field is open. A popover or dialog host keeps
-   * Escape for that field meanwhile, so Escape cancels the rename first.
-   */
-  onRenamingChange?: (renaming: boolean) => void;
 }
 
 /**
  * The shared list. Rows keep the server's order, which is most recently used
  * first.
  */
-export const WorkspaceList = forwardRef<HTMLDivElement, WorkspaceListProps>(
-  function WorkspaceList(
-    {
-      workspaces,
-      mode,
-      onChoose,
-      selectedId = null,
-      disabled = false,
-      density = 'compact',
-      'aria-labelledby': labelledBy,
-      onRenamingChange,
-    },
-    ref,
-  ) {
-    const group = useId();
-    const [renamingId, setRenamingId] = useState<string | null>(null);
-    const renaming = renamingId !== null;
-    const onRenamingChangeRef = useRef(onRenamingChange);
-    onRenamingChangeRef.current = onRenamingChange;
-    useEffect(() => {
-      onRenamingChangeRef.current?.(renaming);
-    }, [renaming]);
-    const height =
-      density === 'comfortable' ? 'min-h-14 py-2' : 'min-h-11 py-1.5';
-    return (
-      <div
-        ref={ref}
-        role={mode === 'select' ? 'radiogroup' : 'list'}
-        aria-labelledby={labelledBy}
-        className="flex flex-col gap-0.5"
-      >
-        {workspaces.map((workspace) => (
-          <div
-            key={workspace.workspaceId}
-            role={mode === 'select' ? undefined : 'listitem'}
-          >
-            <RenamableWorkspaceRow
-              workspace={workspace}
-              disabled={disabled}
-              density={density}
-              editing={renamingId === workspace.workspaceId}
-              onEditingChange={(editing) =>
-                setRenamingId((current) =>
-                  editing
-                    ? workspace.workspaceId
-                    : current === workspace.workspaceId
-                      ? null
-                      : current,
-                )
-              }
-            >
-              {mode === 'select' ? (
-                <label
-                  className={cn(
-                    ROW_CLASS,
-                    height,
-                    'has-[input:focus-visible]:ring-info border has-[input:focus-visible]:ring-2',
-                    workspace.workspaceId === selectedId
-                      ? 'border-info bg-info-bg'
-                      : 'hover:bg-hover border-transparent',
-                    disabled && 'cursor-not-allowed opacity-50',
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name={group}
-                    className="sr-only"
-                    value={workspace.workspaceId}
-                    checked={workspace.workspaceId === selectedId}
-                    disabled={disabled}
-                    onChange={() => onChoose(workspace)}
-                  />
-                  <WorkspaceRowFace workspace={workspace} density={density} />
-                </label>
-              ) : (
-                <button
-                  type="button"
-                  aria-current={workspace.active ? 'true' : undefined}
-                  disabled={disabled}
-                  onClick={() => onChoose(workspace)}
-                  className={cn(
-                    ROW_CLASS,
-                    height,
-                    'focus-visible:ring-info enabled:hover:bg-hover focus-visible:ring-2 focus-visible:outline-none',
-                    workspace.active && 'bg-hover',
-                  )}
-                >
-                  <WorkspaceRowFace workspace={workspace} density={density} />
-                </button>
-              )}
-            </RenamableWorkspaceRow>
-          </div>
-        ))}
-      </div>
-    );
-  },
-);
-
-/**
- * Create a named Workspace, and, where Workspaces are Disk folders
- * (`capabilities.folderWorkspaces`), open a folder on the Server as one. The
- * host decides what happens after (switching to it, closing a dialog).
- */
-export function CreateWorkspaceFields({
-  onCreate,
-  onOpenFolder,
-  disabled,
-  hint,
-  nameInputRef,
-}: {
-  onCreate: (name: string) => void;
-  onOpenFolder?: (path: string) => void;
-  disabled: boolean;
-  /** A line under the name field, e.g. who will own the new Workspace. */
-  hint?: string;
-  nameInputRef?: React.Ref<HTMLInputElement>;
-}) {
-  const { t } = useTranslation();
-  const nameId = useId();
-  const folderId = useId();
-  const [name, setName] = useState('');
-  const [folder, setFolder] = useState('');
-
-  const create = () => {
-    const trimmed = name.trim();
-    if (trimmed) onCreate(trimmed);
-  };
-  const open = () => {
-    const trimmed = folder.trim();
-    if (trimmed && onOpenFolder) onOpenFolder(trimmed);
-  };
-
+export function WorkspaceList({
+  workspaces,
+  onChoose,
+  disabled = false,
+  density = 'compact',
+  'aria-labelledby': labelledBy,
+}: WorkspaceListProps) {
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   return (
-    <>
-      <label
-        htmlFor={nameId}
-        className="text-fg-subtle mb-1.5 block text-xs font-medium"
-      >
-        {t('workspace.newWorkspace')}
-      </label>
-      <div className="flex gap-2">
-        <TextInput
-          ref={nameInputRef}
-          id={nameId}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.nativeEvent.isComposing ||
-              event.nativeEvent.keyCode === 229
-            )
-              return;
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              create();
+    <div
+      role="list"
+      aria-labelledby={labelledBy}
+      className="flex flex-col gap-0.5"
+    >
+      {workspaces.map((workspace) => (
+        <div key={workspace.workspaceId} role="listitem">
+          <RenamableWorkspaceRow
+            workspace={workspace}
+            disabled={disabled}
+            density={density}
+            editing={renamingId === workspace.workspaceId}
+            onEditingChange={(editing) =>
+              setRenamingId((current) =>
+                editing
+                  ? workspace.workspaceId
+                  : current === workspace.workspaceId
+                    ? null
+                    : current,
+              )
             }
-          }}
-          placeholder={t('workspace.namePlaceholder')}
-          disabled={disabled}
-          className="min-w-0 flex-1"
-        />
-        <Button onClick={create} disabled={disabled || !name.trim()}>
-          {t('workspace.create')}
-        </Button>
-      </div>
-      {hint && <p className="text-fg-subtle mt-1.5 text-xs">{hint}</p>}
-
-      {onOpenFolder && (
-        <>
-          <label
-            htmlFor={folderId}
-            className="text-fg-subtle mt-4 mb-1.5 block text-xs font-medium"
           >
-            {t('workspace.openFolder')}
-          </label>
-          <div className="flex gap-2">
-            <TextInput
-              id={folderId}
-              value={folder}
-              onChange={(event) => setFolder(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  open();
-                }
-              }}
-              placeholder={t('workspace.pathPlaceholder')}
+            <button
+              type="button"
+              aria-current={workspace.active ? 'true' : undefined}
               disabled={disabled}
-              spellCheck={false}
-              autoComplete="off"
-              className="min-w-0 flex-1"
-            />
-            <Button onClick={open} disabled={disabled || !folder.trim()}>
-              {t('workspace.openFolderButton')}
-            </Button>
-          </div>
-        </>
-      )}
-    </>
+              onClick={() => onChoose(workspace)}
+              className={cn(
+                'focus-visible:ring-info enabled:hover:bg-hover flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50',
+                density === 'comfortable' ? 'min-h-14 py-2' : 'min-h-11 py-1.5',
+                workspace.active && 'bg-hover',
+              )}
+            >
+              <WorkspaceRowFace workspace={workspace} density={density} />
+            </button>
+          </RenamableWorkspaceRow>
+        </div>
+      ))}
+    </div>
   );
 }

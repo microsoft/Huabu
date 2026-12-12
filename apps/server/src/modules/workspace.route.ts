@@ -27,6 +27,8 @@ import {
   WorkspaceActivationInProgressError,
   WorkspaceActivationTimeoutError,
 } from './workspace-activation.js';
+import { WorkspacePathError } from './workspace-path-error.js';
+import { suggestWorkspacePath } from './workspace-suggestion.js';
 import {
   getWorkspaceDirectory,
   getWorkspaceHandle,
@@ -190,6 +192,11 @@ async function buildWorkspaceState(
     path: workspace && !managed ? getWorkspaceDirectory() : null,
     // Persisted display label. Safe to send in either mode.
     name: workspace?.name ?? null,
+    // Only the first-run guide reads it, and only where the caller chooses
+    // a Workspace by its folder.
+    ...(!configured && !managed && !personal && materializesWorkspaces()
+      ? { suggestedPath: suggestWorkspacePath() }
+      : {}),
     capabilities: personal
       ? // Each person switches among, and creates, Workspaces of their own
         // by name, or opens any folder where Workspaces are Disk folders.
@@ -372,7 +379,12 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
           'WORKSPACE_ACTIVATION_IN_PROGRESS',
         );
       }
-      return sendError(reply, 400, (e as Error).message);
+      return sendError(
+        reply,
+        400,
+        (e as Error).message,
+        e instanceof WorkspacePathError ? e.code : undefined,
+      );
     }
   });
 };
