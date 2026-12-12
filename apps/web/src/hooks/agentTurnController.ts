@@ -1766,7 +1766,10 @@ export function stopAgentTurn(
       useChatStore.getState().setThreadStopping(tid, false);
       // The turn keeps running and the steer stays queued: it must not keep
       // exempting this turn's failure from pausing the queue.
-      if (options.steer) endSteering(threadId);
+      if (options.steer) {
+        endSteering(threadId);
+        useChatStore.getState().clearQueuedTurnSteers(threadId);
+      }
       toast(i18n.t('chat.stopFailed'), { tone: 'danger' });
       console.error(
         `Failed to confirm stop for Agent thread ${tid}; continuing to monitor the active stream.`,

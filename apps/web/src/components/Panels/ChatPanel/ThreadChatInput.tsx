@@ -131,7 +131,9 @@ export function ThreadChatInput({
           {/* One heading for the whole list, not one status per message. */}
           {!paused &&
           !stopping &&
-          queuedMessages.some((turn) => turn.status === 'pending') ? (
+          queuedMessages.some(
+            (turn) => turn.status === 'pending' && !turn.steer,
+          ) ? (
             <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
             </div>
@@ -139,7 +141,10 @@ export function ThreadChatInput({
           <ol className="-mx-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain px-2 pt-5">
             {queuedMessages.map((turn) => (
               <li key={turn.id} className="min-w-0">
-                {turn.status !== 'pending' ? (
+                {/* A steer being delivered reads as sending at once; it
+                    stays here until the agent confirms, and goes back to an
+                    ordinary queued row if it is not taken. */}
+                {turn.status !== 'pending' || turn.steer ? (
                   <div
                     className="text-fg-muted mb-1 flex min-h-6 items-center"
                     role="status"
@@ -155,6 +160,7 @@ export function ThreadChatInput({
                     {/* One capsule: send it now, or take it out of the queue. */}
                     <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
                       {turn.status === 'pending' &&
+                      !turn.steer &&
                       props.isStreaming &&
                       !stopping ? (
                         <Button
@@ -179,7 +185,7 @@ export function ThreadChatInput({
                         iconOnly
                         className="text-fg-muted enabled:hover:bg-hover focus-visible:ring-info size-5 min-h-0 min-w-0 rounded-md p-0 focus-visible:ring-1 [&_svg]:size-3"
                         title={t('chat.removeFromQueue')}
-                        disabled={turn.status !== 'pending'}
+                        disabled={turn.status !== 'pending' || !!turn.steer}
                         onClick={() => {
                           removeQueuedTurn(threadId, turn.id);
                           props.onCommit?.();

@@ -313,6 +313,8 @@ export interface ChatState {
   removeQueuedTurn: (threadId: string, id: string) => void;
   /** Move a pending queued turn to the head and mark it as a steer. */
   promoteQueuedTurnToSteer: (threadId: string, id: string) => void;
+  /** Queued turns marked as steers go back to ordinary queued messages. */
+  clearQueuedTurnSteers: (threadId: string) => void;
   /** A steer for this queued turn got no answer: it is an ordinary turn again. */
   markQueuedTurnSteerAmbiguous: (threadId: string, id: string) => void;
   setQueuedTurnStatus: (
@@ -963,6 +965,15 @@ export const useChatStore = create<ChatState>()(
             ],
           });
         }),
+
+      clearQueuedTurnSteers: (threadId) =>
+        set((state) =>
+          patchThread(state, threadId, {
+            queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
+              turn.steer ? { ...turn, steer: false } : turn,
+            ),
+          }),
+        ),
 
       markQueuedTurnSteerAmbiguous: (threadId, id) =>
         set((state) =>
