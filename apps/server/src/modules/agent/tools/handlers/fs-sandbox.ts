@@ -50,10 +50,13 @@ import {
  *   agent's read surface avoids it leaking back into prompts via
  *   tool calls (the preamble injection in PR-E is the only intended
  *   read path).
+ * - `.held` — artifacts nothing uses any more, set aside by the artifact
+ *   sweep before it deletes them.
  */
 export const ALWAYS_SKIP: ReadonlySet<string> = new Set([
   '.history',
   '.git',
+  '.held',
   '.memory',
   'node_modules',
 ]);
