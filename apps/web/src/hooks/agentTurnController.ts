@@ -1642,7 +1642,7 @@ export async function steerAgentTurn(
     }
     beginSteering(threadId);
     useChatStore.getState().setQueuePaused(threadId, false);
-    stopAgentTurn(session, { steer: true });
+    stopAgentTurn(session, { steerTurnId: turnId });
   } finally {
     endSteerAttempt(turnId);
     release();
@@ -1651,13 +1651,13 @@ export async function steerAgentTurn(
 
 export function stopAgentTurn(
   session: ChatSession,
-  options: { steer?: boolean } = {},
+  options: { steerTurnId?: string } = {},
 ): void {
   const { threadId, ownerCanvasId, conversationView } = session;
   // One Stop in flight per thread; the pending one decides the outcome.
   if (selectThreadTurnPhase(useChatStore.getState(), threadId) === 'stopping')
     return;
-  if (!options.steer) {
+  if (!options.steerTurnId) {
     noteExplicitStop(threadId);
     useChatStore.getState().setQueuePaused(threadId, true);
   }
@@ -1690,7 +1690,7 @@ export function stopAgentTurn(
       tid,
       scopedCanvasId,
       requestId,
-      ...(options.steer ? (['steer'] as const) : []),
+      ...(options.steerTurnId ? (['steer'] as const) : []),
     )
     .then((response) => {
       useChatStore.getState().setThreadStopping(tid, false);
@@ -1728,7 +1728,7 @@ export function stopAgentTurn(
       // A steer that fell back to interrupting is not an interruption the
       // user asked for; the server records it as 'steered' and history
       // shows no status row, so neither does the live view.
-      if (!options.steer) {
+      if (!options.steerTurnId) {
         addMessage(tid, {
           id: createId('status'),
           role: 'status',
@@ -1766,9 +1766,13 @@ export function stopAgentTurn(
       useChatStore.getState().setThreadStopping(tid, false);
       // The turn keeps running and the steer stays queued: it must not keep
       // exempting this turn's failure from pausing the queue.
-      if (options.steer) {
+      if (options.steerTurnId) {
         endSteering(threadId);
-        useChatStore.getState().clearQueuedTurnSteers(threadId);
+        // Only the message this Stop was for: another steer may still be
+        // awaiting its own answer.
+        useChatStore
+          .getState()
+          .clearQueuedTurnSteer(threadId, options.steerTurnId);
       }
       toast(i18n.t('chat.stopFailed'), { tone: 'danger' });
       console.error(

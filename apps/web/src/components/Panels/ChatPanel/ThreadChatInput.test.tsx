@@ -360,7 +360,11 @@ describe('ThreadChatInput', () => {
       )?.disabled,
     ).toBe(true);
     // Not taken after all: an ordinary queued message again.
-    act(() => useChatStore.getState().clearQueuedTurnSteers(session.threadId));
+    act(() =>
+      useChatStore
+        .getState()
+        .clearQueuedTurnSteer(session.threadId, 'queued-1'),
+    );
     expect(container.textContent).not.toContain('chat.queueSending');
     expect(container.textContent).toContain('chat.queuePending');
   });

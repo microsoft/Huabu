@@ -481,6 +481,49 @@ describe('steering a running turn', () => {
     running();
   });
 
+  it('leaves the other steer marked when the Stop for an interrupting one fails', async () => {
+    mocks.stop.mockRejectedValueOnce(new Error('offline'));
+    mocks.steerAcp.mockReturnValueOnce(new Promise(() => {}));
+    queueSteer('Plain');
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'steer-2',
+      prepared: { ...request(), attachments: [{ id: 'a' } as never] },
+      status: 'pending',
+      steer: true,
+    });
+    const running = holdAgentTurnQueue(session);
+    void steerAgentTurn(session, 'steer-1');
+    await steerAgentTurn(session, 'steer-2');
+    await vi.waitFor(() =>
+      expect(
+        useChatStore
+          .getState()
+          .threadsById[
+            session.threadId
+          ].queuedTurns.map((turn) => [turn.id, turn.steer]),
+      ).toEqual([
+        ['steer-1', true],
+        ['steer-2', false],
+      ]),
+    );
+    running();
+  });
+
+  it('puts an interrupting steer back to an ordinary queued message when its send is rejected', async () => {
+    mocks.save.mockRejectedValueOnce(new Error('Save failed'));
+    mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
+    queueSteer('With a file', false);
+    await steerAgentTurn(session, 'steer-1');
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuePaused,
+      ).toBe(true),
+    );
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toMatchObject([{ id: 'steer-1', status: 'pending', steer: false }]);
+  });
+
   it('keeps the message queued, not lost, when Stop is pressed while the steer is being decided', async () => {
     let fail!: (error: Error) => void;
     mocks.steerAcp.mockReturnValueOnce(
