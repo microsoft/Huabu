@@ -78,11 +78,15 @@ export async function awaitStableHeight(
   }
 }
 
-/** True once every `<img>` under `root` has finished decoding. */
-export function imagesDecoded(root: HTMLElement): boolean {
+/** A reserved image box is stable without waiting for image bytes. */
+export function imagesReadyForMeasurement(root: HTMLElement): boolean {
   const images = root.querySelectorAll('img');
   for (const image of images) {
-    if (!image.complete) return false;
+    if (
+      !image.complete &&
+      !(image.hasAttribute('width') && image.hasAttribute('height'))
+    )
+      return false;
   }
   return true;
 }

@@ -68,7 +68,24 @@ export const canvasAccessSchema = z.object({
 });
 export type CanvasAccess = z.infer<typeof canvasAccessSchema>;
 
+export const artifactImageSizeSchema = z.object({
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+});
+export type ArtifactImageSize = z.infer<typeof artifactImageSizeSchema>;
+
+/** Source Space -> decoded artifact key -> display dimensions. */
+export const noteImageSizesSchema = z.record(
+  z.string(),
+  z.record(z.string(), artifactImageSizeSchema),
+);
+export type NoteImageSizes = z.infer<typeof noteImageSizesSchema>;
+const noteImageSizeFieldsSchema = z.object({
+  noteImageSizes: noteImageSizesSchema.optional(),
+});
+
 export const getCanvasResponseSchema = z.object({
+  ...noteImageSizeFieldsSchema.shape,
   canvasId: z.string(),
   title: z.string().nullable(),
   version: z.number(),
@@ -237,9 +254,10 @@ export interface PutNodeContentResponse {
  * When `contentMissing` is true the markdown sidecar has not been written
  * yet (or was deleted out-of-band); sidecar-derived fields are unavailable.
  */
-export interface GetNodeContentResponse extends z.infer<
-  typeof videoCoverPatchSchema
-> {
+export interface GetNodeContentResponse
+  extends
+    z.infer<typeof videoCoverPatchSchema>,
+    z.infer<typeof noteImageSizeFieldsSchema> {
   nodeId: string;
   type: string;
   label: string | null;

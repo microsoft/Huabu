@@ -12,6 +12,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   widths: [] as string[],
+  renders: [] as string[],
   create: vi.fn(),
   destroy: vi.fn(),
 }));
@@ -25,14 +26,21 @@ vi.mock('@/components/Milkdown/createMilkdown', () => ({
       get: () => (parseFloat(root.style.width) < 400 ? 300 : 150),
     });
     root.append(prose);
+    let body = '';
     return {
-      setMarkdown: () => mocks.widths.push(root.style.width),
+      setMarkdown: (markdown: string) => {
+        body = markdown;
+        if (markdown) mocks.widths.push(root.style.width);
+      },
+      setNoteImageSizes: (canvasId: string | undefined) => {
+        mocks.renders.push(`${canvasId}:${body}`);
+      },
       destroy: mocks.destroy,
     };
   },
 }));
 vi.mock('../stability', () => ({
-  imagesDecoded: () => true,
+  imagesReadyForMeasurement: () => true,
   awaitStableHeight: async ({ sample }: { sample: () => number }) => ({
     height: sample(),
     provisional: false,
@@ -42,6 +50,7 @@ vi.mock('../stability', () => ({
 afterEach(async () => {
   await destroyOffscreenMeasurer();
   mocks.widths.length = 0;
+  mocks.renders.length = 0;
   vi.clearAllMocks();
 });
 
@@ -92,5 +101,20 @@ describe('offscreen actual-width measurement', () => {
     );
     expect(host?.style.paddingInline).toBe('16px');
     expect(host?.style.transform).toBe('');
+  });
+
+  it("does not refresh a previous Space's images with the next Space's resolver", async () => {
+    await measureNoteHeightOffscreen({
+      markdown: '![Old](old.png)',
+      contentWidth: 394,
+      canvasId: 'first',
+    });
+    await measureNoteHeightOffscreen({
+      markdown: '![New](new.png)',
+      contentWidth: 394,
+      canvasId: 'second',
+    });
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.renders).toEqual(['first:', 'second:']);
   });
 });

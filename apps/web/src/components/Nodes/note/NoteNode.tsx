@@ -31,6 +31,7 @@ import { useNodePresentation } from '@/hooks/useNodePresentation';
 import { useEditLockHolder } from '@/store/canvasPresence/editLock';
 import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
+import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import {
   canMoveHuabuPayload,
@@ -103,6 +104,7 @@ export const NoteNode = memo(
     // markdown — without it the inserted `<img>` would silently fail
     // to load.
     const canvasId = useCanvasStore((s) => s.canvasId);
+    const noteImageSizes = useNoteImageSizes(canvasId ?? undefined);
     // When the node is zoomed out far enough, `NodeWrapper` hides this
     // content and overlays a cheap `SemanticPlaceholder` instead. There is
     // no point building (or even staggering) a Milkdown editor that the
@@ -601,6 +603,7 @@ export const NoteNode = memo(
                 */}
                 {hydrated ? (
                   <MilkdownPreview
+                    noteImageSizes={noteImageSizes ?? null}
                     linkActivation="modifier"
                     onLinkClick={handleCardLinkClick}
                     markdown={markdown}

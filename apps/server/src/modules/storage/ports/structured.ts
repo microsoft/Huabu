@@ -292,8 +292,12 @@ export interface SpaceHandle {
    * @param namespace Isolation token, `<owner>.<name>` (see
    *   {@link assertValidNamespace}). Storage guarantees it is unique and
    *   unshared, and guarantees nothing about what is inside.
+   * @param existingOnly Resolve without creating the namespace or taking a write lock.
    */
-  extension(namespace: string): Promise<SpaceSubstrate | null>;
+  extension(
+    namespace: string,
+    existingOnly?: boolean,
+  ): Promise<SpaceSubstrate | null>;
 }
 
 /**

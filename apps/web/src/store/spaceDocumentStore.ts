@@ -93,6 +93,10 @@ import {
   useDataPreviewDraftStore,
 } from './dataPreviewDraftStore';
 import { useIdentityStore } from './identityStore';
+import {
+  clearNoteImageSizes,
+  receiveNoteImageSizes,
+} from './noteImageSizesStore';
 import { usePanelStore } from './panelStore';
 import { registerPooledSpaceSaveBridge } from './pooledSpaceSaveBridge';
 import { usePreviewWorkspaceStore } from './previewWorkspace/store';
@@ -1050,6 +1054,7 @@ export async function ensureSpaceLoaded(
           .filter((node) => isPooledNodeExistenceHeld(runtime, node.id))
           .map((node) => node.id),
       ]);
+      let retainsLocalNotes = false;
       if (unsavedIds.size > 0) {
         const previousById = new Map(
           (
@@ -1068,14 +1073,18 @@ export async function ensureSpaceLoaded(
             localEdges: [],
             isHeld: heldByNodeUnit(runtime.queue.holdsUnit),
           });
-          return applyDeltas(
+          const merged = applyDeltas(
             { nodes: [previous as NestableNode], edges: [] },
             merge.deltas,
           ).nodes[0] as Node;
+          if (merged.type === 'note' && merged.data.content !== n.data.content)
+            retainsLocalNotes = true;
+          return merged;
         });
         for (const id of unsavedIds) {
           const previous = previousById.get(id);
           if (previous && !loadedNodes.some((node) => node.id === id)) {
+            if (previous.type === 'note') retainsLocalNotes = true;
             loadedNodes.push(previous);
             if (isDataPreviewNodeDirty(canvasId, id)) {
               runtime.inFlight.withhold({
@@ -1092,6 +1101,11 @@ export async function ensureSpaceLoaded(
       const title = response.title || 'Untitled';
       useWorkspaceStore.getState().setSpaceTitle(canvasId, title);
 
+      receiveNoteImageSizes(
+        canvasId,
+        response.noteImageSizes,
+        !retainsLocalNotes,
+      );
       setPooledDocument(canvasId, {
         canvasId,
         title,
@@ -2167,6 +2181,7 @@ if (typeof useWorkspaceStore.subscribe === 'function') {
   useWorkspaceStore.subscribe((state) => {
     if (state.workspaceId === previousWorkspaceId) return;
     previousWorkspaceId = state.workspaceId;
+    clearNoteImageSizes();
     useSpaceDocumentStore.getState().resetAll();
   });
 }

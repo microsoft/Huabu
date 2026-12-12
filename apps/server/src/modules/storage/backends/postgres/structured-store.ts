@@ -62,9 +62,27 @@ export class PostgresStructuredStore implements StructuredStore {
       nodes: new PostgresSpaceNodes(context, workspaceId, canvasId),
       tasks: new PostgresSpaceTasks(context, workspaceId, canvasId),
       ...createPostgresSpaceLogs(context, workspaceId, canvasId),
-      extension: async (input: string) => {
+      extension: async (input: string, existingOnly?: boolean) => {
         const namespace = assertValidNamespace(input);
         guard();
+        if (existingOnly) {
+          const row = await context.database().get(
+            `SELECT e.extension_id FROM space_extensions e
+             JOIN spaces s ON s.canvas_id = e.canvas_id
+             WHERE s.workspace_id = ? AND e.canvas_id = ? AND e.namespace = ?`,
+            workspaceId,
+            canvasId,
+            namespace,
+          );
+          const extensionId = row?.['extension_id'];
+          return typeof extensionId === 'number'
+            ? {
+                kind: 'postgres' as const,
+                database: context.connection(),
+                extensionId,
+              }
+            : null;
+        }
         context.assertMutationAllowed(canvasId);
         return context.transaction(async (database) => {
           if (!(await spaceRowExists(database, workspaceId, canvasId)))

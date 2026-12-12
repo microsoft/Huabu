@@ -48,7 +48,12 @@ import { canJoin } from '@milkdown/prose/transform';
 import { Decoration, DecorationSet } from '@milkdown/prose/view';
 import { $markSchema, $prose, $remark, replaceAll } from '@milkdown/utils';
 
-import { isAccentToken, type AccentToken } from '@huabu/shared';
+import {
+  isAccentToken,
+  resolveNoteImageArtifact,
+  type AccentToken,
+  type NoteImageSizes,
+} from '@huabu/shared';
 import { fingerprintMarkdownKeys } from '@huabu/shared/canvas-engine';
 
 import { toast } from '@/components/Common/Toast';
@@ -210,6 +215,7 @@ export interface MilkdownFactoryOptions {
    * (used by test / preview surfaces that have no canvas context).
    */
   resolveImageSrc?: (src: string) => string;
+  noteImages?: { canvasId?: string; sizes?: NoteImageSizes };
   /** Render only this document: no image resources or navigable links. */
   singleFile?: boolean;
   /**
@@ -627,6 +633,7 @@ export interface MilkdownInstance {
    * undo history is preserved.
    */
   setMarkdown(markdown: string): void;
+  setNoteImageSizes(canvasId?: string, sizes?: NoteImageSizes): void;
   /** Toggle the editor between editable and read-only. */
   setReadonly(readonly: boolean): void;
   /** Update the ProseMirror textbox's accessible name. */
@@ -2259,6 +2266,9 @@ export async function createMilkdown(
     importImage,
   } = options;
   const resolveImageSrc = options.resolveImageSrc ?? ((src: string) => src);
+  let noteCanvasId = options.noteImages?.canvasId;
+  let noteImageSizes = options.noteImages?.sizes;
+  const refreshImages = new Set<() => void>();
   const useReactToolbar = !previewMode && toolbarMode === 'huabu';
   const linkActivation =
     options.linkActivation ?? (previewMode || !editable ? 'plain' : 'modifier');
@@ -2614,11 +2624,42 @@ export async function createMilkdown(
                   };
                 }
                 const dom = document.createElement('img');
+                let src = '';
+                const clearLoading = () =>
+                  dom.removeAttribute('data-note-image-loading');
+                if (options.noteImages) {
+                  dom.addEventListener('load', clearLoading);
+                  dom.addEventListener('error', clearLoading);
+                }
+                const applyImage = () => {
+                  const ref =
+                    noteCanvasId && noteImageSizes
+                      ? resolveNoteImageArtifact(src, noteCanvasId)
+                      : null;
+                  const size = ref && noteImageSizes?.[ref.canvasId]?.[ref.key];
+                  if (size) {
+                    dom.width = size.width;
+                    dom.height = size.height;
+                    dom.style.maxWidth = '100%';
+                    dom.style.height = 'auto';
+                  } else {
+                    dom.removeAttribute('width');
+                    dom.removeAttribute('height');
+                    dom.style.removeProperty('max-width');
+                    dom.style.removeProperty('height');
+                  }
+                  const url = resolveImageSrc(src);
+                  if (dom.getAttribute('src') !== url)
+                    dom.setAttribute('src', url);
+                  if (options.noteImages)
+                    dom.toggleAttribute(
+                      'data-note-image-loading',
+                      Boolean(size && url && !dom.complete),
+                    );
+                };
                 const applyAttrs = (n: ProseNode): void => {
-                  dom.setAttribute(
-                    'src',
-                    resolveImageSrc(String(n.attrs.src ?? '')),
-                  );
+                  src = String(n.attrs.src ?? '');
+                  applyImage();
                   const alt = String(n.attrs.alt ?? '');
                   if (alt) dom.setAttribute('alt', alt);
                   else dom.removeAttribute('alt');
@@ -2626,9 +2667,15 @@ export async function createMilkdown(
                   if (title) dom.setAttribute('title', title);
                   else dom.removeAttribute('title');
                 };
+                if (options.noteImages) refreshImages.add(applyImage);
                 applyAttrs(node);
                 return {
                   dom,
+                  destroy: () => {
+                    refreshImages.delete(applyImage);
+                    dom.removeEventListener('load', clearLoading);
+                    dom.removeEventListener('error', clearLoading);
+                  },
                   update: (updated: ProseNode) => {
                     if (updated.type.name !== 'image') return false;
                     applyAttrs(updated);
@@ -3001,6 +3048,12 @@ export async function createMilkdown(
       }),
     setMarkdown: (markdown: string) => {
       crepe.editor.action(replaceAll(normalizeMathDelimiters(markdown)));
+    },
+    setNoteImageSizes: (canvasId, sizes) => {
+      if (canvasId === noteCanvasId && sizes === noteImageSizes) return;
+      noteCanvasId = canvasId;
+      noteImageSizes = sizes;
+      for (const refresh of refreshImages) refresh();
     },
     setReadonly: (readonly: boolean) => {
       crepe.setReadonly(readonly);

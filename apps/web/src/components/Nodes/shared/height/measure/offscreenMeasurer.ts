@@ -34,11 +34,13 @@ import {
   NOTE_CONTENT_HOST_STYLE,
   readNoteIntrinsicHeight,
 } from '@/components/Nodes/note/noteContentHost';
+import { getNoteImageSizes } from '@/store/noteImageSizesStore';
 
-import { awaitStableHeight, imagesDecoded } from './stability';
+import { awaitStableHeight, imagesReadyForMeasurement } from './stability';
 
 import type { StableHeight } from './stability';
 import type { MilkdownInstance } from '@/components/Milkdown/createMilkdown';
+import type { NoteImageSizes } from '@huabu/shared';
 
 export interface OffscreenMeasureRequest {
   markdown: string;
@@ -46,6 +48,8 @@ export interface OffscreenMeasureRequest {
   contentWidth: number;
   /** Resolves artifact-key image `src`s. Absent outside a canvas. */
   canvasId?: string;
+  /** A pending load's own hints; null means that snapshot carries none. */
+  noteImageSizes?: NoteImageSizes | null;
 }
 
 interface Host {
@@ -81,12 +85,16 @@ async function measureNow(
   request: OffscreenMeasureRequest,
 ): Promise<StableHeight> {
   const host = await ensureHost();
+  // Unmount old images before changing the Space their resolver reads.
+  if (activeCanvasId !== request.canvasId) host.instance.setMarkdown('');
   activeCanvasId = request.canvasId;
+  const { noteImageSizes = getNoteImageSizes(activeCanvasId) } = request;
+  host.instance.setNoteImageSizes(activeCanvasId, noteImageSizes ?? undefined);
   host.content.style.width = `${request.contentWidth}px`;
   host.instance.setMarkdown(request.markdown);
   return awaitStableHeight({
     sample: () => readNoteIntrinsicHeight(host.content),
-    imagesSettled: () => imagesDecoded(host.content),
+    imagesSettled: () => imagesReadyForMeasurement(host.content),
   });
 }
 
@@ -140,6 +148,7 @@ async function buildHost(): Promise<Host> {
     editable: false,
     previewMode: false,
     toolbarMode: 'none',
+    noteImages: {},
     resolveImageSrc: (src) =>
       activeCanvasId ? resolveArtifactUrl(src, activeCanvasId) : src,
   });

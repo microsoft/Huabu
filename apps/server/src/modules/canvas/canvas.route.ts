@@ -68,6 +68,7 @@ import {
   isRevisionCheckedRequest,
   resolveNodeContentUpdate,
 } from './node-content-update.js';
+import { noteImageSizesFor } from './note-image-sizes.js';
 import {
   markSeenChanges,
   pruneSeenChanges,
@@ -1061,7 +1062,10 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     Params: { canvasId: string; nodeId: string };
     Reply: ApiResult<GetNodeContentResponse>;
   }>('/:canvasId/nodes/:nodeId/content', async function (request, reply) {
-    const { canvasId, nodeId } = request.params;
+    const params = deleteNodeParamsSchema.safeParse(request.params);
+    if (!params.success)
+      return reply.code(400).send({ message: 'Invalid canvas or node ID' });
+    const { canvasId, nodeId } = params.data;
 
     const handle = space(canvasId);
     const canvas = await handle.read();
@@ -1115,7 +1119,10 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
         type: nodeType,
         data: { ...(stateNode?.data ?? {}) },
       },
-      await singleArtifactProbe(canvasId, existing.src),
+      await singleArtifactProbe(
+        canvasId,
+        ARTIFACT_BACKED_NODE_TYPES.has(nodeType) ? existing.src : undefined,
+      ),
       existing,
       handle.diskTree?.duplicateSidecars(nodeId) ?? [],
     );
@@ -1134,6 +1141,11 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       // refresh re-seeds the client's CAS baseline atomically.
       rev: nodeRevisionOf(existing),
     };
+    if (nodeType === 'note') {
+      response.noteImageSizes = await noteImageSizesFor(request, handle, [
+        resolvedContent,
+      ]);
+    }
     response.properties = existing.properties;
     response.propertyDisplayKeys = existing.propertyDisplayKeys;
     if (existing.dataSchema !== undefined) {
@@ -1225,6 +1237,19 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     // receive fresh markdown bodies.
     const nodes = canvas.state.nodes as NodeLike[];
     const hydrated = await hydrateNodeContent(handle, nodes);
+    const [access, noteImageSizes] = await Promise.all([
+      getSpaceAccess(request, canvasId),
+      noteImageSizesFor(
+        request,
+        handle,
+        hydrated.nodes.flatMap((node) => {
+          const content = node.data?.['content'];
+          return node.type === 'note' && typeof content === 'string'
+            ? [content]
+            : [];
+        }),
+      ),
+    ]);
 
     return reply.send({
       canvasId: canvas.canvasId,
@@ -1232,7 +1257,8 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       version: canvas.version,
       contentPosition,
       ...(basis ? { basis } : {}),
-      access: await getSpaceAccess(request, canvasId),
+      access,
+      noteImageSizes,
       nodeContentRevisions: hydrated.nodeContentRevisions,
       state: {
         ...canvas.state,

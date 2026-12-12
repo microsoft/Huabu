@@ -25,6 +25,22 @@ On disk the node is one file, `nodes/<safe(label)>.md`: front-matter carries `id
 
 Inline text and background colors persist as HTML spans with `data-huabu-text-color` and `data-huabu-background-color`. The parser also accepts the pre-rename `data-sediment-*` attributes for existing notes and serializes them back to the canonical `data-huabu-*` form on the next edit.
 
+**Image geometry** — the Canvas load and single-node content responses carry optional `noteImageSizes`, grouped by source Space and artifact key. The server batches a deduplicated set of internal image references parsed from the same Note bodies it returns, including reference-style images; a foreign Space must pass the same read authorization as its artifact route. Each response considers at most 512 keys and 16 foreign Spaces. The client publishes hints only when it adopts the matching content (or when it already shows the same single-Note body), and offscreen warmup uses the pending snapshot's own hints without replacing those currently displayed. The Canvas card, expanded editor, and offscreen measurer share those display dimensions and apply intrinsic `width` and `height` before assigning `src`, constraining oversized images proportionally to their available width. Offscreen height can settle while images with reserved boxes are still in flight. Height layout version 19 invalidates previous measurements. The hint is not part of Markdown, image URLs, provenance, or the saved content revision. External images, missing metadata, and formats the index does not recognize retain the existing browser layout behavior. See [artifact image metadata](./canvas-storage.md#artifact-image-metadata) for how the index and legacy backfill work.
+
+A pooled Space reload that preserves an unsaved Note body keeps the already-known hints alongside the new response's hints, so the retained body does not lose its image reservations. When the shared offscreen editor switches Spaces, it removes the previous document before rebinding its artifact resolver.
+
+While a Note image with known dimensions is pending, the existing image element paints the shared skeleton surface color. The paint does not size or wrap the image and clears on load or error; a complete cached image skips it, and an image without dimensions uses the existing browser fallback.
+
+To reproduce the first-frame comparison, install Playwright Chromium with `pnpm --filter @huabu/web test:e2e:install`. Run the following in the feature checkout and, with the same spec copied into an unchanged baseline checkout and `E2E_NOTE_IMAGE_BASELINE=1` set, run it again serially on the same machine:
+
+```sh
+E2E_NOTE_IMAGE_ROUNDS=20 pnpm --filter @huabu/web test:e2e note-image-first-frame.spec.ts
+```
+
+On the feature checkout, set `E2E_NOTE_IMAGE_SCREENSHOTS=1` to attach real card and expanded-view PNGs before and after releasing the held responses.
+
+The spec prints the SHA-256 of ten deterministic PNG fixtures so the two runs can be checked for equality. It uses a new Chromium context per open (one untimed primary warm-up per variant) and withholds every image response while recording the card's image geometry and last text marker. Canvas body latency is the browser's request start to response end for the Space response containing Markdown. First visible frame is approximated by the frame following the first in-viewport measurement of the card's opening paragraph, from navigation start. The report includes raw timings, nearest-rank p50/p95, geometry changes, and uncompressed response bytes. It measures local Web dev servers and browser-cold opens, not a cold Server/OS cache, a production network, or native Electron paint timing.
+
 ## 3. Lifecycle
 
 In Pen input mode, finger reading is also available while Pen, Eraser, or Lasso is active. Switching among these tools and Select preserves the reading state and scroll offset; the active tool still owns pen-tip input. Sketch and Lasso retain forest paint order instead of elevating the selected reader above newly committed Ink. A pending handwritten resource binding takes priority over reading taps, allowing the active document to be bound without deselecting it. This is limited to the existing fixed-height, overflowing Note document reading cycle, not inline Text editing or other embedded readers.

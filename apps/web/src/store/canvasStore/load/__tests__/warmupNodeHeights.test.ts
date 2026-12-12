@@ -94,14 +94,21 @@ describe('warmupNodeHeights', () => {
       note(),
       note({ id: 'n2', style: { width: 800, height: 56 } }),
     ];
+    const noteImageSizes = {
+      c1: { 'figure.png': { width: 100, height: 200 } },
+    };
     const result = await warmupNodeHeights(nodes, {
       canvasId: 'c1',
+      noteImageSizes,
       edges: [],
       centre: ORIGIN,
     });
     expect(
       measureNoteHeight.mock.calls.map(([request]) => request.contentWidth),
     ).toEqual([398, 798]);
+    expect(
+      measureNoteHeight.mock.calls.map(([request]) => request.noteImageSizes),
+    ).toEqual([noteImageSizes, noteImageSizes]);
     expect(result.nodes.map((node) => node.style?.height)).toEqual([124, 124]);
     expect(
       result.nodes.map(
