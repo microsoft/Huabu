@@ -92,6 +92,10 @@ Rules that hold today:
 
 Verify after touching any of this by building and reading the emitted `dist/index.html`: the `modulepreload` set is the first-screen graph.
 
+### Static asset caching
+
+[`registerWebShell`](../../apps/server/src/modules/web-shell.ts) answers every file under `/assets/` (all content-hashed by Vite) with `Cache-Control: public, max-age=31536000, immutable`; `index.html` and the other unhashed files keep `max-age=0` plus an ETag, so a new deployment is seen at the next load. This matters most against a remote Server: with `max-age=0` a warm start still revalidated every file (19 of 25 first-screen requests were `304`s), one round trip each, so a warm start was only ~5% faster than a cold one (2563 vs 2695 ms at a 300 ms round trip). Measured with the real Server change on a loopback Server behind an injected 300 ms round trip (median of 10 runs), the warm time to a usable Home dropped from 2563 ms to 1677 ms, and the cold time from 2695 ms to 2074 ms; at 100 ms the warm time went from 1083 ms to 867 ms. Every web build ends with [`scripts/check-asset-hashes.mjs`](../../scripts/check-asset-hashes.mjs) (part of `@huabu/web`'s `build`, so Server, desktop and CI builds all run it), which fails if a file under `assets/` has no hash in its name, since such a file would never be refetched. The local Server shares this code. Each Space tab has its own persistent session partition and so its own HTTP cache; its first load still downloads everything.
+
 ## 4. Code entry points
 
 | File/dir                                                                                                                                                                                         | Responsibility                                                                                                                                                                   |
