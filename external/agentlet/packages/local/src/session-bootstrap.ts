@@ -91,6 +91,8 @@ export interface SessionProfile {
 export interface BootstrapOptions {
   /** Working directory to pass to session lifecycle calls */
   cwd: string;
+  /** `_meta` for every session lifecycle request, when the host supplied one. */
+  meta?: Record<string, unknown>;
   /** Timeout for each request in ms */
   timeout?: number;
   /**
@@ -229,6 +231,7 @@ async function bootstrapNew(
     {
       cwd: options.cwd,
       mcpServers: [],
+      ...(options.meta ? { _meta: options.meta } : {}),
     },
     timeout,
     SESSION_NEW_NOTIFICATION_GRACE_MS,
@@ -280,6 +283,7 @@ async function bootstrapResumeOrLoad(
     sessionId,
     cwd: options.cwd,
     mcpServers: [],
+    ...(options.meta ? { _meta: options.meta } : {}),
   };
 
   if (caps.supportsResume) {
