@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -28,6 +28,8 @@ describe('Web shell', () => {
       '<!doctype html><title>app</title>',
     );
     writeFileSync(join(root, 'app.js'), 'console.log(1);');
+    mkdirSync(join(root, 'assets'));
+    writeFileSync(join(root, 'assets', 'index-abc123.js'), 'console.log(2);');
     app = Fastify();
     // The host's own registration, which decorates `reply.sendFile`.
     await app.register(staticPlugin, { root: tmpdir(), serve: false });
@@ -62,5 +64,26 @@ describe('Web shell', () => {
       '<title>app</title>',
     );
     expect((await app.inject({ url: '/app.js' })).body).toBe('console.log(1);');
+  });
+
+  it('caches hashed assets for a year and keeps revalidating the shell', async () => {
+    const asset = await app.inject({ url: '/assets/index-abc123.js' });
+    expect(asset.statusCode, asset.body).toBe(200);
+    expect(asset.headers['cache-control']).toBe(
+      'public, max-age=31536000, immutable',
+    );
+    // A conditional request for it is still answered correctly.
+    const conditional = await app.inject({
+      url: '/assets/index-abc123.js',
+      headers: { 'if-none-match': String(asset.headers.etag) },
+    });
+    expect(conditional.statusCode).toBe(304);
+    // The entry document and unhashed files must see a new deployment.
+    for (const url of ['/', '/spaces', '/app.js']) {
+      const response = await app.inject({ url });
+      expect(response.headers['cache-control'], url).not.toMatch(
+        /immutable|max-age=[1-9]/,
+      );
+    }
   });
 });
