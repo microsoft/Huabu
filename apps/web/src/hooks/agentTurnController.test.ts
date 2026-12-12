@@ -674,6 +674,90 @@ describe('queued composer turns', () => {
     },
   );
 
+  it('resumes the queue when a Retry after a lost ACP connection finishes', async () => {
+    const failFirst = deferred();
+    const finishRetry = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await failFirst.promise;
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    let first!: Promise<void>;
+    await act(async () => {
+      first = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    failFirst.resolve();
+    await act(async () => {
+      await first;
+    });
+    const thread = () => useChatStore.getState().threadsById[session.threadId];
+    expect(thread().queuePaused).toBe(true);
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 20 });
+        await finishRetry.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let retrying!: Promise<void>;
+    await act(async () => {
+      retrying = hook.retryStream(message, 'operate');
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2));
+    expect(thread().queuePaused).toBe(false);
+    expect(thread().queuedTurns).toHaveLength(1);
+    finishRetry.resolve();
+    await act(async () => {
+      await retrying;
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(3));
+    expect(mocks.stream.mock.calls[2][0]).toBe('Second');
+  });
+
+  it('pauses the queue again when a Retry fails too', async () => {
+    const failFirst = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await failFirst.promise;
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    let first!: Promise<void>;
+    await act(async () => {
+      first = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    failFirst.resolve();
+    await act(async () => {
+      await first;
+    });
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 20 });
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    await act(async () => hook.retryStream(message, 'operate'));
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.queuePaused).toBe(true);
+    expect(thread.queuedTurns).toHaveLength(1);
+    expect(mocks.stream).toHaveBeenCalledTimes(2);
+  });
+
   it('stops exempting the running turn from a failure pause when the interrupting Stop fails', async () => {
     let release!: () => void;
     mocks.stream.mockImplementation(
