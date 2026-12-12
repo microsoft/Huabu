@@ -7,9 +7,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => {
   class SpaceAssistantDisabledError extends Error {}
   class SpaceNotFoundError extends Error {}
+  class DispatchConflictError extends Error {}
   return {
     SpaceAssistantDisabledError,
     SpaceNotFoundError,
+    DispatchConflictError,
     service: {
       submit: vi.fn(),
       get: vi.fn(),
@@ -25,6 +27,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('./dispatch-service.js', () => ({
   SpaceAssistantDisabledError: mocks.SpaceAssistantDisabledError,
   SpaceNotFoundError: mocks.SpaceNotFoundError,
+  DispatchConflictError: mocks.DispatchConflictError,
   spaceDispatchService: mocks.service,
 }));
 vi.mock('./router-pool.js', () => ({ routerPool: mocks.pool }));
@@ -162,9 +165,12 @@ describe('space assistant routes', () => {
     expect(missing.statusCode).toBe(404);
   });
 
-  it('answers a dispatch only to the Space it belongs to', async () => {
+  it('answers a dispatch only for the Space it was asked about', async () => {
     const server = await app();
-    mocks.service.get.mockResolvedValue(view('done'));
+    mocks.service.get.mockImplementation(
+      async (_id: string, canvasId: string) =>
+        canvasId === 'space-1' ? view('done') : undefined,
+    );
     const ok = await server.inject(
       '/api/space-assistant/dispatches/req-1?canvasId=space-1',
     );
@@ -173,17 +179,41 @@ describe('space assistant routes', () => {
       '/api/space-assistant/dispatches/req-1?canvasId=space-2',
     );
     expect(other.statusCode).toBe(404);
-    mocks.service.get.mockResolvedValue(undefined);
-    expect(
-      (
-        await server.inject(
-          '/api/space-assistant/dispatches/nope?canvasId=space-1',
-        )
-      ).statusCode,
-    ).toBe(404);
     expect(
       (await server.inject('/api/space-assistant/dispatches/req-1')).statusCode,
     ).toBe(400);
+  });
+
+  it('refuses a request id that belongs to another dispatch', async () => {
+    const server = await app();
+    mocks.service.submit.mockRejectedValue(new mocks.DispatchConflictError());
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/space-assistant/dispatches',
+      payload: validBody,
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('dispatch_conflict');
+  });
+
+  it('does not lose a dispatch that settles while the stream is being set up', async () => {
+    const server = await app();
+    mocks.service.subscribe.mockImplementation(
+      (_id: string, listener: (v: SpaceDispatchView) => void) => {
+        // It settles after the subscription, before the snapshot is read.
+        listener(view('done'));
+        return () => undefined;
+      },
+    );
+    mocks.service.get.mockResolvedValue(view('thinking'));
+    const response = await server.inject(
+      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1',
+    );
+    const phases = response.body
+      .split('\n\n')
+      .filter(Boolean)
+      .map((chunk) => JSON.parse(chunk.split('data: ')[1] ?? '{}').phase);
+    expect(phases.at(-1)).toBe('done');
   });
 
   it('streams the current view and ends once the dispatch settles', async () => {

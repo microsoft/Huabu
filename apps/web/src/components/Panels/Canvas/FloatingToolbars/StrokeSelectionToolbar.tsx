@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
+import { createId } from '@huabu/shared';
 import {
   getSelectionBounds,
   inkSigilLayout,
@@ -138,6 +139,8 @@ type InkSubmissionAttempt = InkSubmissionBase &
         space: {
           source: { x: number; y: number; width: number; height: number };
           nodeIds: string[];
+          /** The same for every try of this submission, so a lost answer does not make a second dispatch. */
+          requestId: string;
         };
       }
   );
@@ -716,6 +719,7 @@ export const StrokeSelectionToolbar = () => {
               sources: capturedSources,
               inkResources: selectedSigils.references,
               space: {
+                requestId: createId('request'),
                 source: sourceBounds,
                 nodeIds: [
                   ...new Set([
@@ -836,6 +840,7 @@ export const StrokeSelectionToolbar = () => {
           source: attempt.space.source,
           sourceNodeIds: attempt.space.nodeIds,
           agentBinding: getDefaultAgentBinding(),
+          requestId: attempt.space.requestId,
         });
         if (accepted && isCurrentAttempt()) {
           for (const pendingAttempt of attemptsRef.current.values()) {

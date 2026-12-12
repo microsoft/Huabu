@@ -26,6 +26,8 @@ interface DestinationDraft {
   canvasId: string;
   selectionSession: object | null;
   retry: number;
+  /** Whether the Space Assistant was on when the destination was chosen. */
+  spaceAssistant: boolean;
   destination: InkDestination;
   loading: boolean;
   refreshing: boolean;
@@ -128,11 +130,12 @@ export function useInkConversationDestination({
       previous?.canvasId === canvasId &&
       previous.selectionSession === selectionSession &&
       previous.retry === retry &&
+      previous.spaceAssistant === spaceAssistant &&
       !previous.refreshing
     )
       return;
     const controller = new AbortController();
-    const scope = { canvasId, selectionSession, retry };
+    const scope = { canvasId, selectionSession, retry, spaceAssistant };
     const prefetched =
       prefetchedRecentRef.current?.canvasId === canvasId
         ? prefetchedRecentRef.current
@@ -206,13 +209,14 @@ export function useInkConversationDestination({
         canvasId,
         selectionSession,
         retry,
+        spaceAssistant,
         destination,
         loading: false,
         refreshing: false,
         error: null,
       });
     },
-    [canvasId, selectionSession, retry, updateDraft],
+    [canvasId, selectionSession, retry, spaceAssistant, updateDraft],
   );
   const retryDefault = useCallback(() => setRetry((value) => value + 1), []);
   const active = hasSelection && !selecting;

@@ -86,7 +86,8 @@ export class RouterPool {
       await entry.ready;
       return entry.router;
     }
-    if (this.entries.size >= this.config.maxLive) {
+    // Reclaiming takes a moment; look again afterwards, since others may have taken the slot.
+    while (this.entries.size >= this.config.maxLive) {
       const victim = this.leastRecentlyUsedIdle();
       if (!victim)
         throw new RouterError(
@@ -94,6 +95,12 @@ export class RouterPool {
           'Every router is busy and the pool is full',
         );
       await this.evict(victim);
+    }
+    const taken = this.entries.get(spaceId);
+    if (taken) {
+      taken.lastUsed = Date.now();
+      await taken.ready;
+      return taken.router;
     }
     const { maxLive: _maxLive, idleMs: _idleMs, ...routerConfig } = this.config;
     const router = new SpaceRouter(spaceId, { ...routerConfig, profileId });

@@ -41,7 +41,11 @@ const body = (requestId: string): SpaceDispatchBody => ({
   agentBinding: { kind: 'internal' },
 });
 
-const context = { workspaceId: 'w1', routerProfileId: 'claude' };
+const context = {
+  workspaceId: 'w1',
+  owner: null,
+  routerProfileId: 'claude',
+};
 
 beforeEach(() => records.reset());
 

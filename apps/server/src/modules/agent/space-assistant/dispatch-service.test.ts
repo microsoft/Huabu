@@ -16,6 +16,7 @@ const records = vi.hoisted(() => {
     },
   };
 });
+const ws = vi.hoisted(() => ({ id: 'w1', owner: null as string | null }));
 const settings = vi.hoisted(() => ({
   enabled: true,
   profile: 'claude' as string | null,
@@ -23,7 +24,10 @@ const settings = vi.hoisted(() => ({
 
 vi.mock('../../storage/index.js', () => ({ getServerRecords: () => records }));
 vi.mock('../../workspace.js', () => ({
-  getWorkspaceHandle: () => ({ workspaceId: 'w1' }),
+  getWorkspaceHandle: () => ({ workspaceId: ws.id }),
+}));
+vi.mock('../../identity/personal-settings.js', () => ({
+  personalOwnerKey: () => ws.owner,
 }));
 vi.mock('./settings.js', () => ({
   getSpaceAssistantSettings: async () => ({ enabled: settings.enabled }),
@@ -54,6 +58,7 @@ vi.mock('./dispatch-delivery.js', () => {
 
 import { DeliveryLater, WorkerGoneError } from './dispatch-delivery.js';
 import {
+  DispatchConflictError,
   routerMessage,
   SpaceAssistantDisabledError,
   SpaceDispatchService,
@@ -132,7 +137,7 @@ async function settled(
     v.phase === 'done' || v.phase === 'failed',
 ): Promise<SpaceDispatchView> {
   for (let i = 0; i < 200; i++) {
-    const view = await service.get(requestId);
+    const view = await service.get(requestId, 'space-1');
     if (view && want(view)) return view;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -143,6 +148,8 @@ beforeEach(() => {
   records.reset();
   settings.enabled = true;
   settings.profile = 'claude';
+  ws.id = 'w1';
+  ws.owner = null;
 });
 
 describe('SpaceDispatchService', () => {
@@ -395,6 +402,71 @@ describe('SpaceDispatchService', () => {
     expect(phases).toContain('thinking');
     expect(phases).toContain('delivering');
     expect(phases.at(-1)).toBe('done');
+  });
+
+  it('does not answer an id that was used for another Space, Workspace or person', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    await service.submit(body('r1'));
+    await settled(service, 'r1');
+    expect(await service.get('r1', 'space-2')).toBeUndefined();
+    await expect(
+      service.submit({ ...body('r1'), canvasId: 'space-2' }),
+    ).rejects.toBeInstanceOf(DispatchConflictError);
+    ws.id = 'w2';
+    expect(await service.get('r1', 'space-1')).toBeUndefined();
+    ws.id = 'w1';
+    ws.owner = 'someone-else';
+    expect(await service.get('r1', 'space-1')).toBeUndefined();
+  });
+
+  it('runs a dispatch only as the person who sent it', async () => {
+    ws.owner = 'a'.repeat(32);
+    const first = setup({
+      deliverNewWorker: vi.fn(() => new Promise(() => undefined)),
+    });
+    first.deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    await first.service.submit(body('r1'));
+    await settled(first.service, 'r1', (v) => v.phase === 'delivering');
+    first.service.stop();
+
+    ws.owner = 'b'.repeat(32);
+    const other = setup();
+    other.service.kick();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(other.deps.deliverNewWorker).not.toHaveBeenCalled();
+
+    ws.owner = 'a'.repeat(32);
+    const again = setup();
+    again.service.kick();
+    ws.owner = 'a'.repeat(32);
+    expect((await settled(again.service, 'r1')).phase).toBe('done');
+  });
+
+  it('names the new node as soon as the decision is recorded', async () => {
+    const { service, deps } = setup({
+      deliverNewWorker: vi.fn(() => new Promise(() => undefined)),
+    });
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'Chart',
+    });
+    await service.submit(body('r1'));
+    const view = await settled(service, 'r1', (v) => v.phase === 'delivering');
+    expect(view.outcome).toMatchObject({ kind: 'new_worker', title: 'Chart' });
+    expect(view.outcome?.nodeId).toMatch(/^node-/);
   });
 });
 

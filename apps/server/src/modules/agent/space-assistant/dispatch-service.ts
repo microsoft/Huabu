@@ -38,6 +38,7 @@ import {
 } from './settings.js';
 import { readSpaceWorkers } from './worker-table.js';
 import { getLogger } from '../../../utils/logger.js';
+import { personalOwnerKey } from '../../identity/personal-settings.js';
 import { getWorkspaceHandle } from '../../workspace.js';
 
 import type { DispatchRecord } from './dispatch-store.js';
@@ -60,11 +61,20 @@ const MAX_ATTEMPTS = 5;
 const WAIT_FOR_WORKER_MS = 15 * 60_000;
 const LATER_MS = 2_000;
 const MAX_PARALLEL = 8;
+const CAPACITY_RETRY_MS = 1_000;
 
 export class SpaceAssistantDisabledError extends Error {
   constructor() {
     super('The Space Assistant is off');
     this.name = 'SpaceAssistantDisabledError';
+  }
+}
+
+/** The request id was used for a different Space or Workspace. */
+export class DispatchConflictError extends Error {
+  constructor() {
+    super('This request id belongs to another dispatch');
+    this.name = 'DispatchConflictError';
   }
 }
 
@@ -157,11 +167,23 @@ function viewOf(
             ? 'waiting'
             : 'delivering'
           : (live ?? 'queued');
+  // A new worker's node is known from the decision on, so the page can swap its card in the step the node arrives.
+  const decision = record.decision;
+  const outcome =
+    record.outcome ??
+    (decision?.action === 'new_worker' && decision.nodeId && decision.threadId
+      ? {
+          kind: 'new_worker' as const,
+          nodeId: decision.nodeId,
+          threadId: decision.threadId,
+          title: decision.title,
+        }
+      : undefined);
   return {
     requestId: record.requestId,
     canvasId: record.canvasId,
     phase,
-    ...(record.outcome ? { outcome: record.outcome } : {}),
+    ...(outcome ? { outcome } : {}),
     ...(record.degraded ? { degraded: record.degraded } : {}),
     ...(record.error ? { error: record.error } : {}),
   };
@@ -200,26 +222,38 @@ export class SpaceDispatchService {
   async submit(body: SpaceDispatchBody): Promise<SpaceDispatchView> {
     const settings = await getSpaceAssistantSettings();
     if (!settings.enabled) throw new SpaceAssistantDisabledError();
+    const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
     const existing = await this.deps.store.get(body.requestId);
     if (existing) {
+      // A retry answers with the dispatch it started; an id used elsewhere is not a retry.
+      if (!this.ownedHere(existing, body.canvasId))
+        throw new DispatchConflictError();
       this.kick();
       return this.view(existing);
     }
     if (!(await this.deps.readWorkers(body.canvasId)))
       throw new SpaceNotFoundError(body.canvasId);
     const { record } = await this.deps.store.add(body, {
-      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+      workspaceId,
+      owner: personalOwnerKey(),
       routerProfileId: await resolveRouterProfileId(settings),
     });
+    if (!this.ownedHere(record, body.canvasId))
+      throw new DispatchConflictError();
     this.kick();
     return this.view(record);
   }
 
-  /** The current view of a dispatch, or `undefined` when it is unknown. */
-  async get(requestId: string): Promise<SpaceDispatchView | undefined> {
+  /** The current view of a dispatch of this Space, or `undefined` when there is none. */
+  async get(
+    requestId: string,
+    canvasId: string,
+  ): Promise<SpaceDispatchView | undefined> {
     const record = await this.deps.store.get(requestId);
     this.kick();
-    return record ? this.view(record) : undefined;
+    return record && this.ownedHere(record, canvasId)
+      ? this.view(record)
+      : undefined;
   }
 
   /** Be told each time the dispatch's view changes. Returns how to stop. */
@@ -258,6 +292,15 @@ export class SpaceDispatchService {
     this.timers.clear();
   }
 
+  /** Whether the dispatch is of this Space, in the Workspace and for the person this call runs as. */
+  private ownedHere(record: DispatchRecord, canvasId: string): boolean {
+    return (
+      record.canvasId === canvasId &&
+      record.workspaceId === (getWorkspaceHandle()?.workspaceId ?? '') &&
+      record.owner === personalOwnerKey()
+    );
+  }
+
   private view(record: DispatchRecord): SpaceDispatchView {
     return viewOf(record, this.live.get(record.requestId));
   }
@@ -275,10 +318,13 @@ export class SpaceDispatchService {
 
   private async pump(workspaceId: string): Promise<void> {
     const now = this.deps.now();
+    const owner = personalOwnerKey();
     let next = Infinity;
     for (const record of await this.deps.store.open()) {
+      // Each runs as the person who sent it, in their Workspace.
       if (
         record.workspaceId !== workspaceId ||
+        record.owner !== owner ||
         this.running.has(record.requestId)
       )
         continue;
@@ -286,7 +332,11 @@ export class SpaceDispatchService {
         next = Math.min(next, record.notBefore);
         continue;
       }
-      if (this.running.size >= MAX_PARALLEL) break;
+      if (this.running.size >= MAX_PARALLEL) {
+        // Look again soon: a slot freed by another Workspace's work does not wake this one.
+        next = Math.min(next, now + CAPACITY_RETRY_MS);
+        break;
+      }
       this.running.add(record.requestId);
       void this.run(record.requestId).finally(() => {
         this.running.delete(record.requestId);

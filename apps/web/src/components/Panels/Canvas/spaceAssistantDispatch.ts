@@ -35,6 +35,8 @@ export interface SpaceAssistantSend {
   sourceNodeIds: string[];
   /** The Agent that starts a new worker. */
   agentBinding: AgentBinding;
+  /** Kept by a caller that may send the same message again, so the Server sees one dispatch. */
+  requestId?: string;
 }
 
 function phaseText(phase: SpaceDispatchView['phase']): string | undefined {
@@ -81,7 +83,7 @@ export async function sendToSpaceAssistant(
   send: SpaceAssistantSend,
 ): Promise<boolean> {
   const { canvasId } = send;
-  const requestId = createId('request');
+  const requestId = send.requestId ?? createId('request');
   const cardId = `${IMPORT_PLACEHOLDER_ID_PREFIX}space-${requestId}`;
   const size = getNodeDefaultSize('question');
   const placement = computeAdjacentNodePlacement({
@@ -157,10 +159,20 @@ async function follow(
 ): Promise<void> {
   let last: SpaceDispatchView | undefined;
   let queued = false;
+  let swapping = false;
   for (let attempt = 0; attempt <= WATCH_RETRIES; attempt++) {
     try {
       await watchSpaceDispatch(requestId, canvasId, (view) => {
         last = view;
+        if (
+          view.outcome?.kind === 'new_worker' &&
+          view.phase !== 'done' &&
+          !swapping
+        ) {
+          // The node is made before the worker's turn starts: swap the card in the step it arrives.
+          swapping = true;
+          void waitForNode(canvasId, view.outcome.nodeId).then(clear);
+        }
         if (view.phase === 'waiting' && !queued) {
           // Nothing more will appear here: the message waits for the worker's current step.
           queued = true;

@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => {
   class AgentThreadBusyError extends Error {}
+  class InkAgentModeError extends Error {}
   return {
     AgentThreadBusyError,
+    InkAgentModeError,
     thread: {
       hasAcceptedRequest: vi.fn(),
       resolveFixedTarget: vi.fn(),
@@ -30,6 +32,9 @@ vi.mock('../agent-node.service.js', () => ({
 vi.mock('../agent-thread.service.js', () => ({
   AgentThreadBusyError: mocks.AgentThreadBusyError,
   agentThreadService: mocks.thread,
+}));
+vi.mock('../ink-response.js', () => ({
+  InkAgentModeError: mocks.InkAgentModeError,
 }));
 vi.mock('../conversation/envelope.js', () => ({
   buildChatEnvelope: vi.fn(async () => ({ user: { text: '' } })),
@@ -57,6 +62,7 @@ const record = (over: Partial<DispatchRecord> = {}): DispatchRecord => ({
   requestId: 'req-1',
   canvasId: 'space-1',
   workspaceId: 'w',
+  owner: null,
   body: {
     requestId: 'req-1',
     canvasId: 'space-1',
@@ -111,6 +117,7 @@ beforeEach(() => {
 describe('deliverToWorker', () => {
   it('reports a worker that left the Space', async () => {
     mocks.thread.resolveFixedTarget.mockResolvedValue(null);
+    mocks.thread.resolveTarget.mockResolvedValue(null);
     await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
       WorkerGoneError,
     );
@@ -193,6 +200,52 @@ describe('deliverToWorker', () => {
     await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
       DeliveryLater,
     );
+  });
+
+  it('reaches a node the person made by hand, which is not fixed to an Agent', async () => {
+    mocks.thread.resolveFixedTarget.mockResolvedValue(null);
+    mocks.thread.resolveTarget.mockResolvedValue({
+      nodeId: 'node-w',
+      threadId: 'thread-w',
+      agentMode: 'ask',
+    });
+    const outcome = await deliverToWorker(record());
+    expect(outcome).toMatchObject({ kind: 'to_worker', delivery: 'new_turn' });
+    // Its Agent is not bound yet, so the turn carries the person's own.
+    expect(mocks.thread.invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestBinding: {
+          kind: 'external',
+          profileId: 'claude',
+          alias: 'Claude',
+        },
+      }),
+    );
+  });
+
+  it('never steers a message that quotes comments', async () => {
+    mocks.thread.isActive.mockReturnValue(true);
+    const quoting = record();
+    quoting.body.turn.quotedComments = [{ id: 'c' } as never];
+    await expect(deliverToWorker(quoting)).rejects.toBeInstanceOf(
+      DeliveryLater,
+    );
+    expect(mocks.steer).not.toHaveBeenCalled();
+  });
+
+  it('asks for another worker when this one cannot take drawn input', async () => {
+    mocks.thread.invoke.mockRejectedValue(new mocks.InkAgentModeError());
+    await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
+      WorkerGoneError,
+    );
+  });
+
+  it('does not call a message delivered when no turn accepted it', async () => {
+    mocks.thread.invoke.mockImplementation(async () => ({
+      acceptance: Promise.resolve(null),
+      events: (async function* () {})(),
+    }));
+    await expect(deliverToWorker(record())).rejects.toThrow(/accepted/);
   });
 });
 

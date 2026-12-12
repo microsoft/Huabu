@@ -18,7 +18,7 @@ page            POST /dispatches ──> dispatch store (durable, keyed by reque
 ```
 
 1. The page shows a placeholder card at once and posts the message (`turn` is what it would have sent as `POST /api/agent`, minus the conversation) with a `requestId`, the placement the card took, the nodes the message is about, and the Agent a new worker should use.
-2. The Server stores the dispatch (`queued`) and answers `202`. Posting the same `requestId` again returns the stored dispatch and starts nothing.
+2. The Server stores the dispatch (`queued`) and answers `202`. Posting the same `requestId` again returns the stored dispatch and starts nothing; the page keeps one id per submission, so a lost answer and a second click are one dispatch.
 3. The service builds the Space's worker table from the Space itself (Agent Nodes, their titles and statuses; never cached) and asks the Space's router. The words it decides on are what the person typed, else the text of the notes they selected (a selected note that says "add a column to the chart" is the request), else a statement that the message has no words (a drawn request). The router answers `new_worker` or `to_worker` (`routerDecisionSchema`); it never answers the message itself.
 4. The decision is recorded (`decided`) together with the ids a new worker will have. Only then is it delivered. A delivery that fails or is cut off by a restart runs again and finds what already happened.
 5. The dispatch settles `done` (with the outcome) or `failed`. `GET /dispatches/:requestId/events` streams each view change (`queued → starting | compacting → thinking → delivering | waiting → done`; `waiting` is a decided message queued behind a running step) and ends when the dispatch settles; `GET /dispatches/:requestId` gives the current view.
@@ -44,7 +44,7 @@ Idempotency per step: ids are reserved when the decision is recorded; node creat
 
 [dispatch-store.ts](../../apps/server/src/modules/agent/space-assistant/dispatch-store.ts) keeps every unsettled dispatch and the recent settled ones (200, 24 hours) in one server record, `space-dispatches`, changed only by atomic read-modify-write. A record that no longer fits its schema is dropped, not the queue. A settled dispatch drops its screenshots and files and keeps its words.
 
-Each dispatch records its Workspace and runs inside that Workspace's scope. A dispatch a restart left open is resumed at startup in local mode, and in a multi-user deployment when its Workspace next calls the Space Assistant routes (the settings read a page makes on load is enough).
+Each dispatch records its Workspace and its sender and runs inside that Workspace's scope, as that sender only (a steer into a thread checks that the sender owns the device it runs on, as the steer route does); an id used for another Space, Workspace or person is refused (`409 dispatch_conflict`) and never answered. In local mode the process-active Workspace is used when the work runs, so switching Workspaces while a dispatch is retrying is not guarded. A dispatch a restart left open is resumed at startup in local mode, and in a multi-user deployment when its Workspace next calls the Space Assistant routes (the settings read a page makes on load is enough).
 
 ## Routers
 

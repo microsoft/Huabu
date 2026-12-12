@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { requireThreadDeviceAccess } from './thread-device.js';
 import { beginTurnSteer } from './turn-host-events.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { agenetes } from '../agenetes/index.js';
@@ -38,6 +39,8 @@ export async function steerThread(options: {
   onRecordedAfterClose?: () => void;
 }): Promise<AcpSteerResponse['outcome']> {
   const { canvasId, threadId, text } = options;
+  // A device is private to its owner: so is a running turn on it.
+  await requireThreadDeviceAccess(canvasId, threadId);
   const namespace = canvasId ? canvasAcpNamespace(canvasId) : undefined;
   const handle = agenetes.get(threadId, namespace);
   if (!handle) return 'unsupported';

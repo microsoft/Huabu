@@ -2,10 +2,7 @@
 // Licensed under the MIT license.
 
 import { acpSessionRegistry } from '@agenetes/acp-driver';
-import {
-  getAgentProfileRegistry,
-  resolveConnectedAgentletId,
-} from '@agenetes/agentlet-host';
+import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
 
 import {
   acpPermissionDecisionQuerySchema,
@@ -30,6 +27,7 @@ import {
   rememberProfileSessionPreference,
 } from './profile-session-preferences.js';
 import { steerThread, SteerUnconfirmedError } from './steer.js';
+import { resolveThreadAgentletId } from './thread-device.js';
 import { requireOwnAgentlet } from '../../identity/agent-credentials.js';
 import { personalSettingsOwner } from '../../identity/personal-settings.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
@@ -122,21 +120,6 @@ async function dispatchSessionControl(
   } finally {
     release?.();
   }
-}
-
-function resolveThreadAgentletId(
-  record: Awaited<ReturnType<typeof agenetes.record>> | undefined,
-): string | undefined {
-  const driverSpec = record?.spec.spec;
-  if (
-    driverSpec &&
-    typeof driverSpec === 'object' &&
-    typeof (driverSpec as { agentletId?: unknown }).agentletId === 'string'
-  ) {
-    const agentletId = (driverSpec as { agentletId: string }).agentletId;
-    return resolveConnectedAgentletId(agentletId) ?? agentletId;
-  }
-  return undefined;
 }
 
 /**
@@ -456,12 +439,6 @@ const acpThreadsRoutes: FastifyPluginAsync = async (app) => {
       });
     }
     const { canvasId } = query.data;
-    const namespace = canvasId ? canvasAcpNamespace(canvasId) : undefined;
-    const record = namespace
-      ? await agenetes.record(namespace, threadId)
-      : undefined;
-    const agentletId = resolveThreadAgentletId(record);
-    if (agentletId) await requireOwnAgentlet(agentletId);
     try {
       const outcome = await steerThread({
         canvasId,

@@ -45,6 +45,8 @@ const dispatchRecordSchema = z.strictObject({
   canvasId: z.string(),
   /** The Workspace the dispatch runs in; background work re-enters it. */
   workspaceId: z.string(),
+  /** Who sent it (`personalOwnerKey`), `null` for the deployment's own; it runs only as them. */
+  owner: z.string().nullable(),
   body: spaceDispatchBodySchema,
   /** The Agent Profile the routers run on, read from the person's settings when accepted. */
   routerProfileId: z.string().nullable(),
@@ -138,7 +140,11 @@ export const dispatchStore = {
    */
   add(
     body: SpaceDispatchBody,
-    context: { workspaceId: string; routerProfileId: string | null },
+    context: {
+      workspaceId: string;
+      owner: string | null;
+      routerProfileId: string | null;
+    },
     now = Date.now(),
   ): Promise<{ record: DispatchRecord; created: boolean }> {
     return change((document) => {
@@ -148,6 +154,7 @@ export const dispatchStore = {
         requestId: body.requestId,
         canvasId: body.canvasId,
         workspaceId: context.workspaceId,
+        owner: context.owner,
         body,
         routerProfileId: context.routerProfileId,
         stage: 'queued',
@@ -165,7 +172,10 @@ export const dispatchStore = {
   update(
     requestId: string,
     patch: Partial<
-      Omit<DispatchRecord, 'requestId' | 'canvasId' | 'workspaceId' | 'body'>
+      Omit<
+        DispatchRecord,
+        'requestId' | 'canvasId' | 'workspaceId' | 'owner' | 'body'
+      >
     >,
     now = Date.now(),
   ): Promise<DispatchRecord | undefined> {

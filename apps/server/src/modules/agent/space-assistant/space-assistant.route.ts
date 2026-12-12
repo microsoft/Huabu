@@ -10,6 +10,7 @@ import {
 } from '@huabu/shared';
 
 import {
+  DispatchConflictError,
   SpaceAssistantDisabledError,
   spaceDispatchService,
   SpaceNotFoundError,
@@ -91,6 +92,10 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
           return reply
             .code(409)
             .send({ message: error.message, code: 'space_assistant_disabled' });
+        if (error instanceof DispatchConflictError)
+          return reply
+            .code(409)
+            .send({ message: error.message, code: 'dispatch_conflict' });
         if (error instanceof SpaceNotFoundError)
           return reply.code(404).send({ message: 'Canvas not found' });
         throw error;
@@ -105,9 +110,11 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
       const query = canvasQuerySchema.safeParse(request.query);
       if (!params.success || !query.success)
         return reply.code(400).send({ message: 'Invalid request' });
-      const view = await spaceDispatchService.get(params.data.requestId);
-      if (!view || view.canvasId !== query.data.canvasId)
-        return reply.code(404).send({ message: 'Dispatch not found' });
+      const view = await spaceDispatchService.get(
+        params.data.requestId,
+        query.data.canvasId,
+      );
+      if (!view) return reply.code(404).send({ message: 'Dispatch not found' });
       return view;
     },
   );
@@ -119,9 +126,20 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
     if (!params.success || !query.success)
       return reply.code(400).send({ message: 'Invalid request' });
     const { requestId } = params.data;
-    const first = await spaceDispatchService.get(requestId);
-    if (!first || first.canvasId !== query.data.canvasId)
+    // Listen before reading the current view, so a change in between is not lost.
+    const early: SpaceDispatchView[] = [];
+    const stream: { live?: (view: SpaceDispatchView) => void } = {};
+    const stop = spaceDispatchService.subscribe(requestId, (view) =>
+      stream.live ? stream.live(view) : early.push(view),
+    );
+    const first = await spaceDispatchService.get(
+      requestId,
+      query.data.canvasId,
+    );
+    if (!first) {
+      stop();
       return reply.code(404).send({ message: 'Dispatch not found' });
+    }
 
     reply.hijack();
     reply.raw.writeHead(200, {
@@ -130,20 +148,26 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
+    const finish = () => {
+      stop();
+      if (!reply.raw.writableEnded) reply.raw.end();
+    };
     const send = (view: SpaceDispatchView) => {
+      if (reply.raw.writableEnded) return;
       reply.raw.write(
         `event: ${SPACE_ASSISTANT_SSE_EVENTS.View}\ndata: ${JSON.stringify(view)}\n\n`,
       );
       if (TERMINAL.has(view.phase)) finish();
     };
-    const subscription = { stop: () => {} };
-    const finish = () => {
-      subscription.stop();
-      if (!reply.raw.writableEnded) reply.raw.end();
-    };
     reply.raw.once('close', finish);
-    subscription.stop = spaceDispatchService.subscribe(requestId, send);
-    send(first);
+    // What came in while reading, then the view read, unless a newer one settled it already.
+    const last = early.at(-1);
+    const views =
+      last && !(TERMINAL.has(first.phase) && !TERMINAL.has(last.phase))
+        ? early
+        : [...early, first];
+    for (const view of views) send(view);
+    stream.live = send;
   });
 
   // Start the Space's router ahead of its first message. Best effort: a

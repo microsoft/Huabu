@@ -31,6 +31,7 @@ import {
   agentThreadService,
 } from '../agent-thread.service.js';
 import { buildChatEnvelope } from '../conversation/envelope.js';
+import { InkAgentModeError } from '../ink-response.js';
 
 import type { DispatchRecord } from './dispatch-store.js';
 import type { AgentThreadInvocation } from '../agent-thread.service.js';
@@ -114,12 +115,16 @@ async function startTurn(
       }),
       agentTarget,
       fixedTarget,
+      // A node the person made by hand may not have its Agent bound yet.
+      ...(fixedTarget ? {} : { requestBinding: record.body.agentBinding }),
       signal: controller.signal,
       logger: log,
     });
   } catch (error) {
     if (error instanceof AgentThreadBusyError)
       throw new DeliveryLater('The worker is still running a turn');
+    // This worker cannot take this kind of input (a built-in Chat node and a drawn request): another one must.
+    if (error instanceof InkAgentModeError) throw new WorkerGoneError(threadId);
     throw error;
   }
   // The turn begins when its events are read, so reading starts first and the
@@ -127,7 +132,9 @@ async function startTurn(
   void drain(invocation).catch((error: unknown) => {
     log.error({ error, canvasId, threadId }, 'Dispatched turn failed');
   });
-  await invocation.acceptance;
+  // Without a durable turn start nothing carries the message: it is not delivered.
+  if (!(await invocation.acceptance))
+    throw new Error('The turn ended before it accepted the message');
   return 'started';
 }
 
@@ -204,11 +211,11 @@ export async function deliverToWorker(
   if (!threadId) throw new Error('A hand-over has no worker thread');
   const { canvasId, requestId } = record;
   // Read again now: the worker may have been removed since the decision.
-  const target = await agentThreadService.resolveFixedTarget(
-    canvasId,
-    threadId,
-  );
+  const target =
+    (await agentThreadService.resolveFixedTarget(canvasId, threadId)) ??
+    (await agentThreadService.resolveTarget(canvasId, threadId));
   if (!target) throw new WorkerGoneError(threadId);
+  const binding: AgentBinding = target.agentBinding ?? record.body.agentBinding;
   const outcome = (delivery: SpaceDispatchDelivery): SpaceDispatchOutcome => ({
     kind: 'to_worker',
     nodeId: target.nodeId,
@@ -229,6 +236,7 @@ export async function deliverToWorker(
       !record.body.turn.groundingVisual &&
       !record.body.turn.inkResources?.length &&
       !record.body.turn.attachments?.length &&
+      !record.body.turn.quotedComments?.length &&
       !record.body.turn.canvasContext?.selectedNodes.length;
     if (plain) {
       const result = await steerThread({ canvasId, threadId, text: message });
@@ -240,8 +248,8 @@ export async function deliverToWorker(
       );
   }
   const asleep =
-    target.agentBinding.kind === 'external' &&
+    binding.kind === 'external' &&
     !agenetes.get(threadId, canvasAcpNamespace(canvasId));
-  await startTurn(record, threadId, modeFor(target.agentBinding));
+  await startTurn(record, threadId, modeFor(binding));
   return outcome(asleep ? 'woken' : record.waited ? 'next_turn' : 'new_turn');
 }

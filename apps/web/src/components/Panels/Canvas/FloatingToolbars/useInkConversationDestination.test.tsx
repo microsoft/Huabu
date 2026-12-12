@@ -21,24 +21,25 @@ const conversations = [
   { nodeId: 'n2', threadId: 't2', available: true, inkCompatible: true },
 ];
 let root: Root | undefined;
-let container: HTMLDivElement | undefined;
+let latest: ReturnType<typeof useInkConversationDestination> | undefined;
 
-async function destinationFor(spaceAssistant: boolean) {
-  let latest: ReturnType<typeof useInkConversationDestination> | undefined;
-  function Probe() {
-    latest = useInkConversationDestination({
-      canvasId: 'space-1',
-      hasSelection: true,
-      selecting: false,
-      selectionSession,
-      spaceAssistant,
-      conversations,
-    });
-    return null;
-  }
-  container = document.createElement('div');
-  root = createRoot(container);
-  await act(async () => root?.render(<Probe />));
+function Probe({ spaceAssistant }: { spaceAssistant: boolean }) {
+  latest = useInkConversationDestination({
+    canvasId: 'space-1',
+    hasSelection: true,
+    selecting: false,
+    selectionSession,
+    spaceAssistant,
+    conversations,
+  });
+  return null;
+}
+
+async function render(spaceAssistant: boolean) {
+  if (!root) root = createRoot(document.createElement('div'));
+  await act(async () =>
+    root?.render(<Probe spaceAssistant={spaceAssistant} />),
+  );
   await act(async () => undefined);
   return latest as NonNullable<typeof latest>;
 }
@@ -54,7 +55,7 @@ describe('useInkConversationDestination', () => {
     getRecent.mockResolvedValue({
       conversation: { nodeId: 'n1', threadId: 't1' },
     });
-    const result = await destinationFor(true);
+    const result = await render(true);
     expect(result.destination).toEqual<InkDestination>({ kind: 'space' });
     expect(result.loading).toBe(false);
   });
@@ -63,11 +64,21 @@ describe('useInkConversationDestination', () => {
     getRecent.mockResolvedValue({
       conversation: { nodeId: 'n1', threadId: 't1' },
     });
-    const result = await destinationFor(false);
+    const result = await render(false);
     expect(result.destination).toEqual({
       kind: 'continue',
       nodeId: 'n1',
       threadId: 't1',
     });
+  });
+
+  it('follows the setting when it loads late or is turned off', async () => {
+    getRecent.mockResolvedValue({
+      conversation: { nodeId: 'n1', threadId: 't1' },
+    });
+    expect((await render(false)).destination.kind).toBe('continue');
+    expect((await render(true)).destination.kind).toBe('space');
+    // Turned off while the destination was the Space Assistant: it is not kept.
+    expect((await render(false)).destination.kind).toBe('continue');
   });
 });

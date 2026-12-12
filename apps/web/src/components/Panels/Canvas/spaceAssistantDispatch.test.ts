@@ -317,4 +317,46 @@ describe('sendToSpaceAssistant', () => {
     expect(mocks.toast).toHaveBeenCalledTimes(1);
     finish();
   });
+
+  it('swaps the card in the step the node arrives, before the dispatch settles', async () => {
+    let report: (v: SpaceDispatchView) => void = () => undefined;
+    let finish: () => void = () => undefined;
+    mocks.watch.mockImplementation(
+      (_i: string, _c: string, on: (v: SpaceDispatchView) => void) =>
+        new Promise<void>((resolve) => {
+          report = on;
+          finish = resolve;
+        }),
+    );
+    await send();
+    report(
+      view('delivering', {
+        outcome: {
+          kind: 'new_worker',
+          nodeId: 'node-new',
+          threadId: 't',
+          title: '',
+        },
+      }),
+    );
+    await settle();
+    expect(cards()).toHaveLength(1);
+    mocks.canvas.nodes = [{ id: 'node-new' }];
+    for (const listener of mocks.listeners) listener();
+    await settle();
+    expect(cards()).toHaveLength(0);
+    finish();
+  });
+
+  it('keeps the request id the caller gave, so a retry is the same dispatch', async () => {
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'x' },
+      source: { x: 0, y: 0, width: 10, height: 10 },
+      sourceNodeIds: [],
+      agentBinding: { kind: 'internal' },
+      requestId: 'request-fixed',
+    });
+    expect(mocks.submit.mock.calls[0]?.[0].requestId).toBe('request-fixed');
+  });
 });
