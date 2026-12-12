@@ -833,6 +833,10 @@
     0 2px 4px rgb(0 0 0 / 0.08);
 }
 
+.milkdown img[data-note-image-loading] {
+  background-color: var(--skeleton-2);
+}
+
 /* ── Image upload placeholder ───────────────────────────────────────
    Widget decoration shown at the insertion point while a pasted /
    dropped image is uploading to the canvas artifact store (see the

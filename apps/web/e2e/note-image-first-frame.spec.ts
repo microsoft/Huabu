@@ -37,6 +37,27 @@ function quantiles(samples: number[]) {
   );
 }
 
+function geometryDelta(
+  before: {
+    images: { width: number; height: number; y: number }[];
+    tail: number;
+  },
+  after: typeof before,
+) {
+  return {
+    maxImageDelta: Math.max(
+      ...after.images.map((image, i) =>
+        Math.max(
+          Math.abs(image.width - before.images[i].width),
+          Math.abs(image.height - before.images[i].height),
+          Math.abs(image.y - before.images[i].y),
+        ),
+      ),
+    ),
+    tailDelta: Math.abs(after.tail - before.tail),
+  };
+}
+
 test('reserves the ten image boxes before any image response', async ({
   browser,
   page,
@@ -45,6 +66,7 @@ test('reserves the ten image boxes before any image response', async ({
   const baseline = process.env.E2E_NOTE_IMAGE_BASELINE === '1';
   const rounds = Number(process.env.E2E_NOTE_IMAGE_ROUNDS ?? '0') || 1;
   const measure = process.env.E2E_NOTE_IMAGE_ROUNDS !== undefined;
+  const capture = process.env.E2E_NOTE_IMAGE_SCREENSHOTS === '1';
   test.setTimeout(180_000);
   await openNewCanvas(page);
   const url = page.url();
@@ -115,6 +137,7 @@ test('reserves the ten image boxes before any image response', async ({
     before: unknown;
     after: unknown;
   }> = [];
+  let expandedGeometry: ReturnType<typeof geometryDelta> | undefined;
   const fixtureSha256 = createHash('sha256')
     .update(encoded.join('\n'))
     .digest('hex');
@@ -213,6 +236,26 @@ test('reserves the ten image boxes before any image response', async ({
                 origin) - origin,
           };
         }, IMAGE);
+      const captureSurface = async (name: string, selector: string) => {
+        if (!capture) return;
+        const path = testInfo.outputPath(`${name}.png`);
+        await tab.locator(selector).screenshot({ path, scale: 'css' });
+        await testInfo.attach(name, { path, contentType: 'image/png' });
+      };
+      const expectLoading = (surface: string, count: number) =>
+        expect(
+          tab.locator(`${surface} ${IMAGE}[data-note-image-loading]`),
+        ).toHaveCount(count);
+      const firstImage = (surface: string) =>
+        tab.locator(`${surface} ${IMAGE}`).first();
+      const decode = (surface: string) =>
+        tab
+          .locator(`${surface} ${IMAGE}`)
+          .evaluateAll((images) =>
+            Promise.all(
+              images.map((image) => (image as HTMLImageElement).decode()),
+            ),
+          );
       let before = await readGeometry(CARD);
       expect(before.images).toHaveLength(10);
       expect(before.images.every((image) => !image.complete)).toBe(true);
@@ -220,7 +263,13 @@ test('reserves the ten image boxes before any image response', async ({
       expect(bodyRequests).toBe(1);
 
       const otherSurfaces = round === rounds - 1;
+      let expandedBefore: Awaited<ReturnType<typeof readGeometry>> | undefined;
       if (otherSurfaces && !baseline) {
+        await expectLoading(CARD, 10);
+        await expect(firstImage(CARD)).not.toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
         const measured = await tab.evaluate(
           async ({ node, input }) => {
             const previewPath = '/src/store/previewWorkspace/actions.ts';
@@ -249,26 +298,40 @@ test('reserves the ten image boxes before any image response', async ({
           }
           before = await readGeometry(CARD);
         }
+        await expectLoading(EXPANDED, 10);
+        await expect(firstImage(EXPANDED)).not.toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
+        expandedBefore = await readGeometry(EXPANDED);
+        await captureSurface('card-loading', `[data-id="${NODE}"]`);
+        await captureSurface('expanded-loading', '.milkdown-note-preview');
       }
       gate.resolve();
-      await tab
-        .locator(`${CARD} ${IMAGE}`)
-        .evaluateAll((images) =>
-          Promise.all(
-            images.map((image) => (image as HTMLImageElement).decode()),
-          ),
-        );
+      await decode(CARD);
       const after = await readGeometry(CARD);
-      const maxImageDelta = Math.max(
-        ...after.images.map((image, i) =>
-          Math.max(
-            Math.abs(image.width - before.images[i].width),
-            Math.abs(image.height - before.images[i].height),
-            Math.abs(image.y - before.images[i].y),
-          ),
-        ),
-      );
-      const tailDelta = Math.abs(after.tail - before.tail);
+      if (expandedBefore) {
+        await decode(EXPANDED);
+        await expectLoading(CARD, 0);
+        await expectLoading(EXPANDED, 0);
+        await expect(firstImage(CARD)).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
+        await expect(firstImage(EXPANDED)).toHaveCSS(
+          'background-color',
+          'rgba(0, 0, 0, 0)',
+        );
+        expandedGeometry = geometryDelta(
+          expandedBefore,
+          await readGeometry(EXPANDED),
+        );
+        expect(expandedGeometry.tailDelta).toBeLessThan(1);
+        expect(expandedGeometry.maxImageDelta).toBeLessThan(1);
+        await captureSurface('card-loaded', `[data-id="${NODE}"]`);
+        await captureSurface('expanded-loaded', '.milkdown-note-preview');
+      }
+      const { maxImageDelta, tailDelta } = geometryDelta(before, after);
       if (baseline) {
         expect(wireHintBytes).toBe(0);
         expect(tailDelta).toBeGreaterThan(10);
@@ -297,6 +360,7 @@ test('reserves the ten image boxes before any image response', async ({
     wireHintBytes,
     bodySamples: bodyMs,
     firstFrameSamples: firstFrameMs,
+    expandedGeometry,
     worstGeometry: {
       maxImageDelta: Math.max(
         ...geometry.map((sample) => sample.maxImageDelta),

@@ -2625,6 +2625,12 @@ export async function createMilkdown(
                 }
                 const dom = document.createElement('img');
                 let src = '';
+                const clearLoading = () =>
+                  dom.removeAttribute('data-note-image-loading');
+                if (options.noteImages) {
+                  dom.addEventListener('load', clearLoading);
+                  dom.addEventListener('error', clearLoading);
+                }
                 const applyImage = () => {
                   const ref =
                     noteCanvasId && noteImageSizes
@@ -2645,6 +2651,11 @@ export async function createMilkdown(
                   const url = resolveImageSrc(src);
                   if (dom.getAttribute('src') !== url)
                     dom.setAttribute('src', url);
+                  if (options.noteImages)
+                    dom.toggleAttribute(
+                      'data-note-image-loading',
+                      Boolean(size && url && !dom.complete),
+                    );
                 };
                 const applyAttrs = (n: ProseNode): void => {
                   src = String(n.attrs.src ?? '');
@@ -2662,6 +2673,8 @@ export async function createMilkdown(
                   dom,
                   destroy: () => {
                     refreshImages.delete(applyImage);
+                    dom.removeEventListener('load', clearLoading);
+                    dom.removeEventListener('error', clearLoading);
                   },
                   update: (updated: ProseNode) => {
                     if (updated.type.name !== 'image') return false;

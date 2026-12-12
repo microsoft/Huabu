@@ -29,11 +29,15 @@ Inline text and background colors persist as HTML spans with `data-huabu-text-co
 
 A pooled Space reload that preserves an unsaved Note body keeps the already-known hints alongside the new response's hints, so the retained body does not lose its image reservations. When the shared offscreen editor switches Spaces, it removes the previous document before rebinding its artifact resolver.
 
+While a Note image with known dimensions is pending, the existing image element paints the shared skeleton surface color. The paint does not size or wrap the image and clears on load or error; a complete cached image skips it, and an image without dimensions uses the existing browser fallback.
+
 To reproduce the first-frame comparison, install Playwright Chromium with `pnpm --filter @huabu/web test:e2e:install`. Run the following in the feature checkout and, with the same spec copied into an unchanged baseline checkout and `E2E_NOTE_IMAGE_BASELINE=1` set, run it again serially on the same machine:
 
 ```sh
 E2E_NOTE_IMAGE_ROUNDS=20 pnpm --filter @huabu/web test:e2e note-image-first-frame.spec.ts
 ```
+
+On the feature checkout, set `E2E_NOTE_IMAGE_SCREENSHOTS=1` to attach real card and expanded-view PNGs before and after releasing the held responses.
 
 The spec prints the SHA-256 of ten deterministic PNG fixtures so the two runs can be checked for equality. It uses a new Chromium context per open (one untimed primary warm-up per variant) and withholds every image response while recording the card's image geometry and last text marker. Canvas body latency is the browser's request start to response end for the Space response containing Markdown. First visible frame is approximated by the frame following the first in-viewport measurement of the card's opening paragraph, from navigation start. The report includes raw timings, nearest-rank p50/p95, geometry changes, and uncompressed response bytes. It measures local Web dev servers and browser-cold opens, not a cold Server/OS cache, a production network, or native Electron paint timing.
 

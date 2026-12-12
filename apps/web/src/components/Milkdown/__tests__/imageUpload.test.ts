@@ -22,6 +22,7 @@ async function mount(
     src: string;
     srcCanvasId?: string;
   }) => Promise<string>,
+  noteImages?: Parameters<typeof createMilkdown>[0]['noteImages'],
 ): Promise<{ instance: MilkdownInstance; root: HTMLElement }> {
   const root = document.createElement('div');
   document.body.appendChild(root);
@@ -32,6 +33,7 @@ async function mount(
     toolbarMode: 'none',
     resolveImageSrc,
     importImage,
+    noteImages,
   });
   instances.push(instance);
   return { instance, root };
@@ -59,6 +61,33 @@ afterEach(async () => {
   for (const root of roots) root.remove();
   instances = [];
   roots = [];
+  vi.restoreAllMocks();
+});
+
+it('paints only pending images with known dimensions and clears on failure', async () => {
+  vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockImplementation(
+    function (this: HTMLImageElement) {
+      return this.getAttribute('src') === 'https://cdn.test/cached.png';
+    },
+  );
+  const size = { width: 120, height: 80 };
+  const { root } = await mount(
+    '![pending](pending.png)\n\n![cached](cached.png)\n\n![unknown](unknown.png)',
+    (src) => `https://cdn.test/${src}`,
+    undefined,
+    {
+      canvasId: 'space',
+      sizes: { space: { 'pending.png': size, 'cached.png': size } },
+    },
+  );
+  const [pending, cached, unknown] = root.querySelectorAll('img[src]');
+  expect(pending.hasAttribute('data-note-image-loading')).toBe(true);
+  expect(cached.hasAttribute('data-note-image-loading')).toBe(false);
+  expect(unknown.hasAttribute('data-note-image-loading')).toBe(false);
+  expect(unknown.hasAttribute('width')).toBe(false);
+  pending.dispatchEvent(new Event('error'));
+  expect(pending.hasAttribute('data-note-image-loading')).toBe(false);
+  expect(pending.getAttribute('width')).toBe('120');
 });
 
 describe('extractImageFiles', () => {
