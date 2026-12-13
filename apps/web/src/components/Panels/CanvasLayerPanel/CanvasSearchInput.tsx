@@ -6,8 +6,9 @@
  * Mounting or manually expanding Layers never steals focus; explicit
  * Cmd/Ctrl+F requests focus after the panel becomes interactive.
  * Escape clears the search and returns focus to Canvas without hiding
- * the field. Collapse retains the session; Space changes and unmount
- * close the scope and cancel pending requests.
+ * the field. Scope transfers retain the query and restart search.
+ * Collapse retains the session; changing its owning Space/Workspace
+ * or unmounting closes the scope and cancels pending requests.
  */
 
 import { Loader2, Search, X } from 'lucide-react';
@@ -17,7 +18,8 @@ import { useTranslation } from 'react-i18next';
 import { formatShortcutById, getShortcutKeys } from '../../../config/shortcuts';
 import useCanvasStore from '../../../store/canvasStore';
 import { usePanelStore } from '../../../store/panelStore';
-import { useSearchStore } from '../../../store/searchStore';
+import { useSearchStore, type SearchScope } from '../../../store/searchStore';
+import { useWorkspaceStore } from '../../../store/workspaceStore';
 import { isMac, shortcutTokens } from '../../../utils/platform';
 import { Button } from '../../Common/Button';
 import { cn } from '../../Common/cn';
@@ -25,6 +27,7 @@ import { TextInput } from '../../Common/TextInput';
 
 interface CanvasSearchInputProps {
   inputRef?: React.RefObject<HTMLInputElement>;
+  isActive?: boolean;
   closeOnUnmount?: boolean;
   /** When set (Studio Workspace Topics), searches across all listed Workspace Spaces. */
   workspaceCanvasIds?: readonly string[];
@@ -35,36 +38,35 @@ if (!searchShortcutKeys)
   throw new Error('Missing search.open shortcut definition');
 const searchShortcutTokens = shortcutTokens(searchShortcutKeys);
 
-/**
- * Centralised "make sure the search store is scoped to the active
- * canvas" guard. Re-entering an active canvas scope is a no-op.
- */
+function ensureSearchScope(nextScope: SearchScope): void {
+  const s = useSearchStore.getState();
+  const same =
+    nextScope.kind === 'canvas'
+      ? s.scope?.kind === 'canvas' && s.scope.canvasId === nextScope.canvasId
+      : s.scope?.kind === 'workspace' &&
+        s.scope.canvasIds.length === nextScope.canvasIds.length &&
+        s.scope.canvasIds.every(
+          (id, index) => id === nextScope.canvasIds[index],
+        );
+  if (same) return;
+
+  const query = s.query;
+  s.open(nextScope);
+  if (query.length > 0) s.setQuery(query);
+}
+
 export function ensureCanvasSearchScope(canvasId: string | null): void {
   if (!canvasId) return;
-  const s = useSearchStore.getState();
-  if (s.scope?.kind === 'canvas' && s.scope.canvasId === canvasId) return;
-  s.open({ kind: 'canvas', canvasId });
+  ensureSearchScope({ kind: 'canvas', canvasId });
 }
 
 export function ensureWorkspaceSearchScope(canvasIds: readonly string[]): void {
-  const s = useSearchStore.getState();
-  if (s.scope?.kind === 'workspace') {
-    const prev = s.scope.canvasIds;
-    const same =
-      prev.length === canvasIds.length &&
-      prev.every((id, idx) => id === canvasIds[idx]);
-    if (!same) {
-      useSearchStore.setState({
-        scope: { kind: 'workspace', canvasIds },
-      });
-    }
-    return;
-  }
-  s.open({ kind: 'workspace', canvasIds });
+  ensureSearchScope({ kind: 'workspace', canvasIds });
 }
 
 export const CanvasSearchInput = ({
   inputRef: externalRef,
+  isActive = true,
   closeOnUnmount = true,
   workspaceCanvasIds,
 }: CanvasSearchInputProps): React.JSX.Element => {
@@ -73,6 +75,7 @@ export const CanvasSearchInput = ({
   const inputRef = externalRef ?? localRef;
 
   const canvasId = useCanvasStore((s) => s.canvasId);
+  const workspaceId = useWorkspaceStore((s) => s.workspaceId);
   const query = useSearchStore((s) => s.query);
   const isStreaming = useSearchStore((s) => s.isStreaming);
   const results = useSearchStore((s) => s.results);
@@ -83,22 +86,27 @@ export const CanvasSearchInput = ({
   const isLeftCollapsed = usePanelStore((s) => s.isLeftCollapsed);
   const focusRequest = usePanelStore((s) => s.focusCanvasSearchRequest);
 
-  // The store's scope is per-canvas unless `workspaceCanvasIds` opts into
-  // Workspace-wide Studio search.
+  // The permanent Layers field owns cleanup even while another tab is active.
   useEffect(() => {
-    if (workspaceCanvasIds !== undefined) {
-      if (scope?.kind === 'workspace') {
-        ensureWorkspaceSearchScope(workspaceCanvasIds);
-      }
-      return;
-    }
-    if (scope && (scope.kind !== 'canvas' || scope.canvasId !== canvasId)) {
+    const currentScope = useSearchStore.getState().scope;
+    if (currentScope?.kind === 'canvas' && currentScope.canvasId !== canvasId) {
       close();
     }
-  }, [scope, canvasId, close, workspaceCanvasIds]);
+  }, [canvasId, close]);
 
   useEffect(() => {
-    if (focusRequest === null || isLeftCollapsed) return;
+    // Earlier passive effects may have already closed or transferred the session.
+    if (!isActive || !useSearchStore.getState().scope) return;
+    if (workspaceCanvasIds !== undefined) {
+      ensureWorkspaceSearchScope(workspaceCanvasIds);
+      return;
+    }
+    if (canvasId) ensureCanvasSearchScope(canvasId);
+    else close();
+  }, [isActive, scope, canvasId, close, workspaceCanvasIds]);
+
+  useEffect(() => {
+    if (!isActive || focusRequest === null || isLeftCollapsed) return;
     const input = inputRef.current;
     if (!input || input.closest('.hidden')) return;
     if (workspaceCanvasIds !== undefined) {
@@ -109,14 +117,21 @@ export const CanvasSearchInput = ({
     input.focus({ preventScroll: true });
     input.select();
     usePanelStore.setState({ focusCanvasSearchRequest: null });
-  }, [focusRequest, isLeftCollapsed, inputRef, workspaceCanvasIds, canvasId]);
+  }, [
+    isActive,
+    focusRequest,
+    isLeftCollapsed,
+    inputRef,
+    workspaceCanvasIds,
+    canvasId,
+  ]);
 
   useEffect(() => {
     if (!closeOnUnmount) return;
     return () => {
       useSearchStore.getState().close();
     };
-  }, [closeOnUnmount]);
+  }, [closeOnUnmount, workspaceId]);
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
