@@ -44,6 +44,7 @@ import type { ExternalNoteItem } from '@huabu/shared';
 
 interface CanvasLayerPanelProps {
   isCollapsed?: boolean;
+  isActive?: boolean;
   isContentMounted?: boolean;
   onToggle?: () => void;
 }
@@ -102,6 +103,7 @@ const buildTreeItems = (nodes: DataSourceNodeLike[]): DataSourceTreeItem[] => {
 
 export const CanvasLayerPanel = ({
   isCollapsed,
+  isActive = true,
   isContentMounted = true,
   onToggle,
 }: CanvasLayerPanelProps) => {
@@ -377,7 +379,7 @@ export const CanvasLayerPanel = ({
     >
       <div className="flex h-full flex-col" data-search-scope="canvas">
         <div className={SIDEBAR_SEARCH_SLOT_CLASS}>
-          <CanvasSearchInput />
+          <CanvasSearchInput isActive={isActive} />
         </div>
         <LayerFilterBar
           availableKeys={availableKeys}
@@ -405,7 +407,7 @@ export const CanvasLayerPanel = ({
               listSession.scrollTop = event.currentTarget.scrollTop;
           }}
         >
-          {isSearchActive ? (
+          {!isActive ? null : isSearchActive ? (
             <CanvasSearchResults />
           ) : !isContentMounted ? null : (
             <CanvasLayerTree
