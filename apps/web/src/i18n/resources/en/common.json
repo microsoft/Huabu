@@ -1063,6 +1063,7 @@
   },
   "studio": {
     "title": "Studio",
+    "openStudio": "Open Studio",
     "switchToStudio": "Switch to Studio",
     "switchToCanvas": "Switch to Canvas",
     "emptyTitle": "Welcome to Studio",

@@ -32,9 +32,12 @@ import type { Edge, Node } from '@xyflow/react';
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  pathname: '/studio',
   remoteSpaces: [] as WorkspaceActiveAgentSpace[],
   getCanvas: vi.fn(),
   toast: vi.fn(),
+  disconnectSpaceSync: vi.fn(),
+  subscribeCanvasSync: vi.fn<(canvasId: string) => () => void>(),
 }));
 
 vi.mock('@/components/Common/Toast', async (importOriginal) => ({
@@ -49,12 +52,15 @@ vi.mock('@/api/canvas', async (importOriginal) => {
   };
 });
 vi.mock('@/store/canvasSyncSubscription', () => ({
-  subscribeCanvasSync: () => () => {},
+  subscribeCanvasSync: mocks.subscribeCanvasSync,
 }));
 vi.mock('@/components/Common/Loading', () => ({
   Loading: () => <div role="status" />,
 }));
-vi.mock('react-router-dom', () => ({ useNavigate: () => mocks.navigate }));
+vi.mock('react-router-dom', () => ({
+  useNavigate: () => mocks.navigate,
+  useLocation: () => ({ pathname: mocks.pathname }),
+}));
 vi.mock('./useWorkspaceActiveAgents', () => ({
   useWorkspaceActiveAgents: () => mocks.remoteSpaces,
 }));
@@ -80,6 +86,7 @@ describe('CanvasTopicsPanel', () => {
 
   beforeEach(() => {
     mocks.navigate.mockReset();
+    mocks.pathname = '/studio';
     mocks.toast.mockReset();
     mocks.getCanvas.mockReset();
     mocks.getCanvas.mockImplementation(async (id: string) => ({
@@ -100,6 +107,10 @@ describe('CanvasTopicsPanel', () => {
     window.localStorage.removeItem('huabu.hiddenSpaces.ws-1');
     window.localStorage.removeItem('huabu.studioWorkspace.ws-1');
     useSpaceDocumentStore.getState().resetAll();
+    mocks.disconnectSpaceSync.mockClear();
+    mocks.subscribeCanvasSync
+      .mockReset()
+      .mockReturnValue(mocks.disconnectSpaceSync);
     useHiddenSpacesStore.setState({
       workspaceScope: 'ws-1',
       hiddenCanvasIds: [],
@@ -1587,6 +1598,326 @@ describe('CanvasTopicsPanel', () => {
     act(() => betaRow?.click());
     expect(useSidebarSelectionStore.getState().selectedIds).toBeNull();
     expect(mocks.toast).not.toHaveBeenCalled();
+  });
+
+  describe('Studio route Space focus', () => {
+    const coldNodes: Node[] = [
+      ...[1, 2, 3].map((index) => ({
+        id: `cold-note-${index}`,
+        type: 'note',
+        position: { x: 0, y: index * 100 },
+        data: { label: `Cold Note ${index}` },
+      })),
+      {
+        id: 'cold-prompt',
+        type: 'frame',
+        position: { x: 400, y: 0 },
+        data: { label: 'prompt: instructions', labelSource: 'user' },
+      },
+      {
+        id: 'cold-prompt-note',
+        type: 'note',
+        parentId: 'cold-prompt',
+        position: { x: 10, y: 10 },
+        data: { label: 'Hidden instruction' },
+      },
+    ];
+
+    beforeEach(() => {
+      mocks.pathname = '/studio/space-route';
+      usePanelStore.setState({ isStudio: true });
+      useCanvasStore.setState({
+        canvasId: 'space-route',
+        canvasTitle: 'Route Space',
+        nodes: [
+          {
+            id: 'route-note',
+            type: 'note',
+            position: { x: 0, y: 0 },
+            data: { label: 'Route Note' },
+          },
+        ],
+        edges: [],
+      });
+      useWorkspaceStore.setState({
+        spaceTitles: {
+          'space-route': 'Route Space',
+          'space-busy': 'Busy Space',
+          'space-cold': 'Cold Space',
+        },
+        spaceSummaries: {
+          'space-route': { updatedAt: 100 },
+          'space-busy': { updatedAt: 200 },
+          'space-cold': { updatedAt: 300 },
+        },
+      });
+      usePreviewWorkspaceStore.getState().loadForStudio('ws-1', 'space-route');
+      usePreviewWorkspaceStore.getState().openPreviewTarget({
+        kind: 'node',
+        canvasId: 'space-cold',
+        nodeId: 'cold-note-1',
+      });
+      mocks.remoteSpaces = [
+        {
+          canvasId: 'space-busy',
+          title: 'Busy Space',
+          updatedAt: 200,
+          agents: [
+            {
+              nodeId: 'busy-agent',
+              threadId: 'busy-thread',
+              title: 'Needs Review',
+              status: 'approval',
+              lastActivityAt: 200,
+            },
+          ],
+        },
+      ];
+      mocks.getCanvas.mockImplementation(async (id: string) => ({
+        id,
+        title: id === 'space-cold' ? 'Cold Space' : 'Busy Space',
+        state: {
+          nodes:
+            id === 'space-cold'
+              ? coldNodes
+              : [
+                  {
+                    id: 'busy-agent',
+                    type: 'question',
+                    position: { x: 0, y: 0 },
+                    data: {
+                      label: 'Needs Review',
+                      threadId: 'busy-thread',
+                      status: 'running',
+                      awaitingApproval: true,
+                      lastActivityAt: 200,
+                    },
+                  },
+                ],
+          edges: [],
+        },
+        version: 1,
+        basis: null,
+        contentPosition: null,
+        access: { read: true, write: true, admin: true },
+      }));
+    });
+
+    const spaceRow = (id: string) =>
+      container?.querySelector<HTMLElement>(
+        `[data-testid="topic-space-${id}"]`,
+      );
+    const spaceOrder = () =>
+      Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-space-group-"]',
+        ) ?? [],
+        (row) => row.dataset.testid,
+      );
+    const renderPanel = () =>
+      act(async () => root?.render(<CanvasTopicsPanel />));
+
+    it.each([false, true])(
+      'uses route focus only when a route ID is present (%s)',
+      async (focused) => {
+        mocks.pathname = focused ? '/studio/space-route' : '/studio';
+        await renderPanel();
+        expect(spaceOrder()).toEqual(
+          (focused
+            ? ['space-route', 'space-busy', 'space-cold']
+            : ['space-busy', 'space-cold', 'space-route']
+          ).map((id) => `topic-space-group-${id}`),
+        );
+        expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+          'true',
+        );
+        for (const id of ['space-busy', 'space-cold']) {
+          expect(spaceRow(id)?.getAttribute('aria-expanded')).toBe(
+            String(!focused),
+          );
+          if (focused) expect(mocks.getCanvas).not.toHaveBeenCalledWith(id);
+          else expect(mocks.getCanvas).toHaveBeenCalledWith(id);
+        }
+        expect(
+          spaceRow('space-busy')?.querySelector(
+            '[aria-label="Needs approval"]',
+          ),
+        ).not.toBeNull();
+        expect(
+          Array.from(
+            container?.querySelectorAll('[data-active-agent-id]') ?? [],
+            (row) => row.getAttribute('data-active-agent-id'),
+          ),
+        ).toEqual(['space-busy:busy-agent']);
+      },
+    );
+
+    it('applies single-click and toolbar overrides, loads only expanded Spaces, and selects visible same-Space ranges', async () => {
+      await renderPanel();
+      act(() => spaceRow('space-route')?.click());
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      act(() => spaceRow('space-route')?.click());
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+
+      await act(async () => spaceRow('space-busy')?.click());
+      expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+      expect(mocks.getCanvas).toHaveBeenCalledWith('space-busy');
+      expect(mocks.subscribeCanvasSync).toHaveBeenCalledWith(
+        'space-busy',
+        expect.anything(),
+      );
+      act(() => spaceRow('space-busy')?.click());
+      expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      expect(mocks.disconnectSpaceSync).toHaveBeenCalled();
+      expect(mocks.getCanvas).not.toHaveBeenCalledWith('space-cold');
+
+      await act(async () => spaceRow('space-cold')?.click());
+      const nodeRow = (id: string) =>
+        container?.querySelector<HTMLElement>(
+          `[data-testid="topic-node-${id}"]`,
+        );
+      const visibleColdIds = Array.from(
+        container?.querySelectorAll<HTMLElement>(
+          '[data-testid^="topic-node-cold-note-"]',
+        ) ?? [],
+        (row) => row.dataset.testid?.replace('topic-node-', ''),
+      );
+      act(() => nodeRow('cold-note-1')?.click());
+      act(() =>
+        nodeRow('cold-note-3')?.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, shiftKey: true }),
+        ),
+      );
+      expect(useSidebarSelectionStore.getState().canvasId).toBe('space-cold');
+      expect(useSidebarSelectionStore.getState().selectedIds).toEqual(
+        visibleColdIds,
+      );
+      expect(visibleColdIds).toHaveLength(3);
+      expect(nodeRow('cold-prompt-note')).toBeNull();
+
+      const toggleAll = (label: string) =>
+        container?.querySelector<HTMLButtonElement>(
+          `button[aria-label="${label}"]`,
+        );
+      act(() => toggleAll('Collapse all topics')?.click());
+      for (const id of ['space-route', 'space-busy', 'space-cold']) {
+        expect(spaceRow(id)?.getAttribute('aria-expanded')).toBe('false');
+      }
+      await act(async () => toggleAll('Expand all topics')?.click());
+      for (const id of ['space-route', 'space-busy', 'space-cold']) {
+        expect(spaceRow(id)?.getAttribute('aria-expanded')).toBe('true');
+      }
+      expect(
+        container?.querySelector(
+          '[data-testid="active-agent-space-busy-busy-agent"]',
+        ),
+      ).not.toBeNull();
+    });
+
+    it('recomputes defaults on same-instance route changes while preserving explicit Space overrides', async () => {
+      await renderPanel();
+      act(() => spaceRow('space-route')?.click());
+      await act(async () => spaceRow('space-busy')?.click());
+      mocks.pathname = '/studio/space-busy';
+      await renderPanel();
+      expect(spaceOrder()[0]).toBe('topic-space-group-space-busy');
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+      expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+
+      mocks.pathname = '/studio/space-cold';
+      await renderPanel();
+      expect(spaceOrder()[0]).toBe('topic-space-group-space-cold');
+      expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+
+      mocks.pathname = '/studio/space-route';
+      await renderPanel();
+      expect(spaceOrder()[0]).toBe('topic-space-group-space-route');
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+      expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+
+      mocks.pathname = '/studio';
+      await renderPanel();
+      expect(useCanvasStore.getState().canvasId).toBe('space-route');
+      expect(spaceOrder()[0]).toBe('topic-space-group-space-busy');
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+      expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
+
+      mocks.pathname = '/studio/space-route';
+      await renderPanel();
+      expect(spaceOrder()[0]).toBe('topic-space-group-space-route');
+      expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+      expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+        'false',
+      );
+    });
+
+    it.each([false, true])(
+      'respects hidden filtering and prioritizes a revealed hidden route Space (%s)',
+      async (showHiddenSpaces) => {
+        useHiddenSpacesStore.setState({
+          hiddenCanvasIds: ['space-route', 'space-busy'],
+          showHiddenSpaces,
+        });
+        await renderPanel();
+        expect(spaceOrder()).toEqual(
+          (showHiddenSpaces
+            ? ['space-route', 'space-cold', 'space-busy']
+            : ['space-cold']
+          ).map((id) => `topic-space-group-${id}`),
+        );
+        expect(spaceRow('space-cold')?.getAttribute('aria-expanded')).toBe(
+          'false',
+        );
+        expect(mocks.getCanvas).not.toHaveBeenCalled();
+        if (showHiddenSpaces) {
+          expect(spaceRow('space-route')?.getAttribute('aria-expanded')).toBe(
+            'true',
+          );
+          expect(spaceRow('space-route')?.textContent).toContain('Hidden');
+          expect(spaceRow('space-busy')?.getAttribute('aria-expanded')).toBe(
+            'false',
+          );
+        }
+        expect(container?.querySelector('[data-active-agent-id]')).toBeNull();
+        expect(useHiddenSpacesStore.getState().hiddenCanvasIds).toEqual([
+          'space-route',
+          'space-busy',
+        ]);
+      },
+    );
   });
 
   it('keeps an active unread Studio Agent latched and gives it viewed-at MRU position after switching tabs', async () => {
