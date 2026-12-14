@@ -41,7 +41,8 @@ export interface EulaLanguage {
   set: (language: string) => void;
 }
 
-let pending: Promise<EulaOutcome> | undefined;
+/** The agreement being shown, or about to be, by the window it is for. */
+const pending = new WeakMap<BrowserWindow, Promise<EulaOutcome>>();
 /** The agreement's view while it shows, by the window it covers. */
 const shown = new WeakMap<BrowserWindow, WebContentsView>();
 
@@ -66,7 +67,7 @@ export function raiseEula(window: BrowserWindow): void {
  * laid over every other view of the window. Whatever the Server serves
  * underneath (another machine's, or an older version's) can neither draw
  * over it nor be reached through it, and the text is the one packaged with
- * this app. One agreement is shown at a time; a second request joins it.
+ * this app. A second request for the same window joins the first.
  */
 export function showEula(
   window: BrowserWindow,
@@ -74,10 +75,15 @@ export function showEula(
   language: EulaLanguage,
   answers?: EulaAnswers,
 ): Promise<EulaOutcome> {
-  pending ??= openEula(window, mode, language, answers).finally(() => {
-    pending = undefined;
+  // A window that replaces a closed one starts over; it does not join the
+  // request of a window that is gone.
+  const joined = pending.get(window);
+  if (joined) return joined;
+  const request = openEula(window, mode, language, answers).finally(() => {
+    pending.delete(window);
   });
-  return pending;
+  pending.set(window, request);
+  return request;
 }
 
 async function openEula(
@@ -135,6 +141,7 @@ async function openEula(
       ipcMain.removeHandler('eula:set-language');
       if (!window.isDestroyed()) {
         window.off('resize', cover);
+        window.off('focus', keepFocus);
         window.off('closed', onClosed);
         window.contentView.removeChildView(view);
       }
@@ -180,6 +187,9 @@ async function openEula(
       language.set(value);
     });
     window.on('resize', cover);
+    // Focus taken underneath while Huabu was in the background is taken back
+    // when the window is returned to.
+    window.on('focus', keepFocus);
     window.on('closed', onClosed);
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-navigate', (event) => event.preventDefault());
