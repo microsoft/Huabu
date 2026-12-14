@@ -8,6 +8,7 @@ import { createId } from '@huabu/shared';
 
 import {
   artifactSweepMode,
+  artifactSweepSettings,
   startArtifactSweep,
   sweepEveryWorkspace,
 } from './schedule.js';
@@ -25,6 +26,39 @@ const NOTHING_STALE = {
   remove: async () => false,
 };
 const DAY = 24 * 60 * MINUTE;
+
+describe('artifactSweepSettings', () => {
+  it('is cautious unless told otherwise', () => {
+    expect(artifactSweepSettings({})).toEqual({
+      unusedAgeMs: 30 * DAY,
+      holdMs: null,
+      removeConversations: false,
+    });
+  });
+
+  it('reads the days and the switch from the environment', () => {
+    expect(
+      artifactSweepSettings({
+        HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS: '45',
+        HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS: '30',
+        HUABU_ARTIFACT_SWEEP_CONVERSATIONS: 'ON',
+      }),
+    ).toEqual({
+      unusedAgeMs: 45 * DAY,
+      holdMs: 30 * DAY,
+      removeConversations: true,
+    });
+  });
+
+  it('ignores what is not a positive number of days', () => {
+    expect(
+      artifactSweepSettings({
+        HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS: '0',
+        HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS: 'soon',
+      }),
+    ).toMatchObject({ unusedAgeMs: 30 * DAY, holdMs: null });
+  });
+});
 
 describe('artifactSweepMode', () => {
   it('stays off when nothing is set', () => {
@@ -74,6 +108,7 @@ forEachProductProfile((profile, label) => {
           mode: 'report',
           unusedAgeMs: 0,
           holdMs: 0,
+          removeConversations: true,
           // A file's time can be a fraction of a millisecond ahead of the clock.
           now: () => Date.now() + 1000,
         },

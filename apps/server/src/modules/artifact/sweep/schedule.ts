@@ -30,20 +30,23 @@ const log = getLogger('artifact-sweep');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** An artifact nothing uses is set aside once it is this old. */
-const UNUSED_AGE_MS = 14 * DAY_MS;
-/** A set-aside artifact is deleted after waiting this long. */
-const HOLD_MS = 3 * DAY_MS;
+/** An artifact nothing uses is set aside once it is this old, by default. */
+const DEFAULT_MIN_AGE_DAYS = 30;
 /** Startup has its own work to do first. */
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 
 export type ArtifactSweepMode = 'off' | 'report' | 'on';
 
+export type ArtifactSweepSettings = Pick<
+  SweepOptions,
+  'unusedAgeMs' | 'holdMs' | 'removeConversations'
+>;
+
 /**
  * `HUABU_ARTIFACT_SWEEP`: `on` sweeps, `report` only logs what a pass would
  * do, and unset or `off` never runs.
  *
- * Off unless asked for: the sweep deletes files, and is switched on where
+ * Off unless asked for: the sweep moves files away, and is switched on where
  * someone has first read what `report` says it would do. Any other value is
  * `off` too — someone who wrote `true` or `dry-run` has not said which.
  */
@@ -58,6 +61,40 @@ export function artifactSweepMode(
       'HUABU_ARTIFACT_SWEEP is not on, report or off; the artifact sweep stays off',
     );
   return 'off';
+}
+
+/** A positive number of days from the environment, or `undefined`. */
+function days(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const raw = env[name]?.trim();
+  if (!raw) return undefined;
+  const value = Number(raw);
+  if (Number.isFinite(value) && value > 0) return value;
+  log.warn({ name, value: raw }, 'Not a positive number of days; ignored');
+  return undefined;
+}
+
+/**
+ * What a pass may do beyond setting files aside, from the environment:
+ *
+ * - `HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS`: how long a file must have gone
+ *   unwritten before it is set aside (default 30).
+ * - `HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS`: delete a set-aside file after
+ *   this many days. Unset, nothing is ever deleted: files only move to `held`.
+ * - `HUABU_ARTIFACT_SWEEP_CONVERSATIONS=on`: also remove conversations no
+ *   node owns that were unused for as long as the minimum age. Off otherwise.
+ */
+export function artifactSweepSettings(
+  env: NodeJS.ProcessEnv = process.env,
+): ArtifactSweepSettings {
+  const deleteAfter = days(env, 'HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS');
+  return {
+    unusedAgeMs:
+      (days(env, 'HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS') ?? DEFAULT_MIN_AGE_DAYS) *
+      DAY_MS,
+    holdMs: deleteAfter === undefined ? null : deleteAfter * DAY_MS,
+    removeConversations:
+      env['HUABU_ARTIFACT_SWEEP_CONVERSATIONS']?.trim().toLowerCase() === 'on',
+  };
 }
 
 /**
@@ -95,6 +132,7 @@ export function startArtifactSweep(
   app: FastifyInstance,
   conversations: SweepConversations,
   mode: ArtifactSweepMode = artifactSweepMode(),
+  settings: ArtifactSweepSettings = artifactSweepSettings(),
 ): void {
   if (mode === 'off') return;
   const stop = new AbortController();
@@ -104,8 +142,7 @@ export function startArtifactSweep(
     if (running || stop.signal.aborted) return;
     running = sweepEveryWorkspace(conversations, {
       mode,
-      unusedAgeMs: UNUSED_AGE_MS,
-      holdMs: HOLD_MS,
+      ...settings,
       signal: stop.signal,
     })
       .then(() => undefined)
