@@ -461,7 +461,7 @@ export class AcpAgentHandle<
   ): Promise<AcpSessionEntry> {
     const recoveryInput = this.createContext.recoveryInput;
     const forkInput = this.createContext.forkInput;
-    // A turn the agent never received is not part of what it should recover.
+    // A turn with no result is not part of what the agent should recover.
     const turns = (recoveryInput?.turns ?? forkInput?.turns ?? []).filter(
       (turn) => turn.meta?.stopReason !== NOT_STARTED_STOP_REASON,
     );
