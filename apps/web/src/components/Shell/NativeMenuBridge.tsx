@@ -17,22 +17,19 @@ import {
 import { useRunDiagnostic } from '../../hooks/useRunDiagnostic';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
-import { useWorkspaceStore } from '../../store/workspaceStore';
 import { isDesktopInputFrozen } from '../../utils/desktopInput';
-import { useOpenWorkspaceSwitcher } from '../Workspace/useOpenWorkspaceSwitcher';
 
 /**
  * Bridges the native macOS menu bar to the in-app action handlers.
  *
- * On macOS the workspace-level actions (New Canvas, Import, Switch
- * Workspace, Settings, User Handbook, Keyboard Shortcuts) live in the OS
+ * On macOS the workspace-level actions (New Canvas, Import, Settings,
+ * User Handbook, Keyboard Shortcuts) live in the OS
  * menu bar — the platform-conventional home for them — instead of the
  * logo dropdown crammed next to the traffic-lights. The menu itself is
  * built in the Electron main process; this component:
  *
- *   1. pushes the current i18n labels + `canChangeWorkspace` flag so the
- *      native menu matches the in-app language (re-pushed on language /
- *      capability change), and
+ *   1. pushes the current i18n labels so the native menu matches the
+ *      in-app language (re-pushed on language change), and
  *   2. maps menu-item activations back onto the exact same handlers the
  *      in-app `AppMenu` dropdown uses, so behaviour has a single source
  *      of truth.
@@ -49,23 +46,16 @@ export function NativeMenuBridge() {
   const enabled = isMac && !!menu;
 
   const { t, i18n } = useTranslation();
-  const canChangeWorkspace = useWorkspaceStore(
-    (s) => s.capabilities?.canChangeWorkspace ?? true,
-  );
-  const namedWorkspaces = useWorkspaceStore(
-    (s) => s.capabilities?.namedWorkspaces === true,
-  );
   const { create, openImportDialog, fileInputRef, onFileChange } =
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
   const openShortcuts = useShortcutsUiStore((s) => s.open);
-  const openWorkspaceSwitcher = useOpenWorkspaceSwitcher();
   const runDiagnostic = useRunDiagnostic();
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
   const updateCheckEnabled = canCheckForUpdates(updateStatus);
 
   // Push localized labels + capability flags to the native menu. Re-runs
-  // when the interface language or the workspace capability changes so
+  // when the interface language or the update state changes so
   // the menu bar stays in sync with the rest of the UI.
   useEffect(() => {
     if (!enabled) return;
@@ -96,9 +86,6 @@ export function NativeMenuBridge() {
         toggleFullScreen: t('menu.toggleFullScreen'),
         newCanvas: t('actions.newCanvas'),
         import: t('actions.importCanvas'),
-        switchWorkspace: t(
-          namedWorkspaces ? 'workspace.switcher' : 'navigation.switchWorkspace',
-        ),
         settings: t('settings.title'),
         checkForUpdates: t('update.check'),
         userHandbook: t('navigation.userHandbook'),
@@ -108,21 +95,11 @@ export function NativeMenuBridge() {
         openDeveloperTools: t('troubleshooting.openDeveloperTools'),
         copySystemInfo: t('troubleshooting.copySystemInfo'),
       },
-      canChangeWorkspace,
       canCheckForUpdates: updateCheckEnabled,
     });
     // `i18n.language` is an explicit dependency so a language switch
     // re-pushes labels even though `t` is a stable reference.
-  }, [
-    enabled,
-    menu,
-    t,
-    i18n.language,
-    canChangeWorkspace,
-    namedWorkspaces,
-    updateCheckEnabled,
-    bridge?.tabs,
-  ]);
+  }, [enabled, menu, t, i18n.language, updateCheckEnabled, bridge?.tabs]);
 
   // Dispatch native menu commands to the matching in-app handler.
   useEffect(() => {
@@ -135,9 +112,6 @@ export function NativeMenuBridge() {
           break;
         case 'import-canvas':
           openImportDialog();
-          break;
-        case 'switch-workspace':
-          openWorkspaceSwitcher();
           break;
         case 'open-settings':
           openSettings();
@@ -169,7 +143,6 @@ export function NativeMenuBridge() {
     menu,
     create,
     openImportDialog,
-    openWorkspaceSwitcher,
     openSettings,
     checkForUpdates,
     openShortcuts,

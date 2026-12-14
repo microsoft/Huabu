@@ -46,7 +46,6 @@ function setContext(context: DesktopTabContext) {
     close: vi.fn(),
     reload: vi.fn(),
     command: vi.fn(),
-    onHomeMenu: vi.fn(),
     ready: vi.fn(),
     report: vi.fn(),
     notify: vi.fn(),

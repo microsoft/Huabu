@@ -510,19 +510,30 @@ test('Bubble users open a Server folder as a Workspace where Workspaces are fold
     }
     return route.fulfill({ json: [workspace] });
   });
-  await page.goto('/setup');
-  const folder = page.getByLabel(en.workspace.openFolder, { exact: true });
+  await page.goto('/spaces');
+  // The Workspace's name in the header opens Settings on its page.
+  await page.getByRole('button', { name: workspace.name }).click();
+  const settings = page.getByRole('dialog');
+  await expect(
+    settings.getByRole('button', { name: en.settings.workspaces, exact: true }),
+  ).toHaveAttribute('aria-current', 'page');
+  const folder = settings.getByLabel(en.workspace.openFolder, { exact: true });
   await expect(folder).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('setup-folders.png') });
+  await page.screenshot({ path: testInfo.outputPath('workspaces.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({
-    path: testInfo.outputPath('setup-folders-mobile.png'),
+    path: testInfo.outputPath('workspaces-mobile.png'),
   });
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.screenshot({
-    path: testInfo.outputPath('setup-folders-mobile-dark.png'),
+    path: testInfo.outputPath('workspaces-mobile-dark.png'),
   });
   await folder.fill('/srv/notes');
   await folder.press('Enter');
+  // A change of Workspace is confirmed once before anything is sent.
+  expect(opened).toEqual([]);
+  await page
+    .getByRole('button', { name: en.workspace.saveAndSwitch, exact: true })
+    .click();
   await expect.poll(() => opened).toEqual([{ path: '/srv/notes' }]);
 });

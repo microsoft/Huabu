@@ -167,10 +167,11 @@ export const STEER_ABORT_REASON = 'steer';
 export const STEER_STOP_REASON = 'steered';
 
 /**
- * The `stopReason` of a turn that failed before the agent received it: the
- * run threw before emitting anything (for example its process could not be
- * started), so the submission never reached the agent and the turn carries
- * only the recorded error.
+ * The `stopReason` of a turn that failed with no result: the run threw
+ * before emitting anything, so the turn carries only the recorded error.
+ * Usually the submission never reached the agent (its process could not be
+ * started, the request was never sent); it also covers a connection that
+ * closed before the agent replied, where the agent may have read it.
  */
 export const NOT_STARTED_STOP_REASON = 'not_started';
 

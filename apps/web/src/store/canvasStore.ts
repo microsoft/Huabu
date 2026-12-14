@@ -22,6 +22,7 @@ import {
   ARTIFACT_DATA_FIELDS,
   collectMarkdownArtifactRefs,
   createId,
+  DEFAULT_SPACE_TITLE,
   markdownArtifactFields,
   parseArtifactRef,
   parseBasis,
@@ -4857,7 +4858,7 @@ const useCanvasStore = create<RFState>()(
           // A refresh leaves the view where the user has it.
           ...(inPlace ? {} : { viewport: loadedViewport }),
           loadGeneration: get().loadGeneration + 1,
-          canvasTitle: response.title || 'Untitled',
+          canvasTitle: response.title || DEFAULT_SPACE_TITLE,
           version: loadedVersion,
           contentPosition: response.contentPosition ?? null,
           isLoading: false,

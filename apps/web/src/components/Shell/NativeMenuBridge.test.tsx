@@ -85,27 +85,15 @@ it('ignores native mutation/navigation commands while saving, then resumes norma
   const dispatch = mocks.onCommand.mock.calls.at(-1)?.[0];
   if (!dispatch) throw new Error('Native menu listener was not registered');
   setDesktopInputFrozen(true);
-  for (const command of [
-    'new-canvas',
-    'import-canvas',
-    'switch-workspace',
-    'open-settings',
-  ])
+  for (const command of ['new-canvas', 'import-canvas', 'open-settings'])
     dispatch(command);
   expect(mocks.create).not.toHaveBeenCalled();
   expect(mocks.importCanvas).not.toHaveBeenCalled();
-  expect(mocks.navigate).not.toHaveBeenCalled();
   expect(mocks.settings).not.toHaveBeenCalled();
   setDesktopInputFrozen(false);
-  for (const command of [
-    'new-canvas',
-    'import-canvas',
-    'switch-workspace',
-    'open-settings',
-  ])
+  for (const command of ['new-canvas', 'import-canvas', 'open-settings'])
     dispatch(command);
   expect(mocks.create).toHaveBeenCalledOnce();
   expect(mocks.importCanvas).toHaveBeenCalledOnce();
-  expect(mocks.navigate).toHaveBeenCalledWith('/setup');
   expect(mocks.settings).toHaveBeenCalledOnce();
 });

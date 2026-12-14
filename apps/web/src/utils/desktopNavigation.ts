@@ -28,8 +28,7 @@ export function desktopNavigation(
   if (context.role === 'space') {
     return {
       canvasId: null,
-      homePath: location.pathname === '/setup' ? '/setup' : '/spaces',
-      // Home acts on it, e.g. by opening the Switch Workspace dialog.
+      // Home acts on it, e.g. by opening Settings on the Home folder page.
       ...(location.state !== undefined && location.state !== null
         ? { state: location.state }
         : {}),
@@ -40,5 +39,5 @@ export function desktopNavigation(
 
 export function desktopNavigationPath(target: DesktopTabNavigation): string {
   const spacePrefix = target.spaceView === 'studio' ? 'studio' : 'canvas';
-  return `${target.canvasId ? `/${spacePrefix}/${encodeURIComponent(target.canvasId)}` : (target.homePath ?? '/spaces')}${target.search ?? ''}${target.hash ?? ''}`;
+  return `${target.canvasId ? `/${spacePrefix}/${encodeURIComponent(target.canvasId)}` : '/spaces'}${target.search ?? ''}${target.hash ?? ''}`;
 }

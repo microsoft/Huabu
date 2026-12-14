@@ -1,8 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useLayoutEffect, useMemo } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { create } from 'zustand';
 
 import { i18n } from '@/i18n';
 
@@ -13,13 +14,21 @@ import {
   requestDataDraftResolution,
 } from '../../store/dataPreviewDraftStore';
 import { useWorkspaceStore } from '../../store/workspaceStore';
-import { useWorkspaceSwitcherUiStore } from '../../store/workspaceSwitcherUiStore';
 import { setDesktopInputFrozen } from '../../utils/desktopInput';
 import { isStudioPathname, parseSpaceRoute } from '../../utils/spaceRoute';
 import { dismissToast, toast } from '../Common/Toast';
 import { leaveSpace } from '../Space/spaceDeparture';
 
 import type { NavigateFunction } from 'react-router-dom';
+
+/**
+ * A Workspace switch is in flight, from saving the open Space's edits until
+ * the new Workspace is open or the switch fails. It is the one-at-a-time lock
+ * for every switch; choosers disable themselves while it is set.
+ */
+const useSwitchLock = create<{ switching: boolean }>(() => ({
+  switching: false,
+}));
 
 /** The toast that announced the last switch; a newer switch replaces it. */
 let switchedToastId: string | null = null;
@@ -30,8 +39,11 @@ let switchedToastId: string | null = null;
  */
 let failedToastId: string | null = null;
 
-/** Say a switch failed, in place of any earlier failure still showing. */
-function reportFailure(message: string): void {
+/**
+ * Say a switch failed, in place of any earlier failure still showing. For a
+ * switch whose chooser is no longer on screen to say it.
+ */
+function toastFailure(message: string): void {
   if (failedToastId) dismissToast(failedToastId);
   failedToastId = toast(message, { tone: 'danger' });
 }
@@ -46,8 +58,7 @@ let route: { pathname: string; navigate: NavigateFunction } | null = null;
 
 /**
  * Keep the route every Workspace switch acts on current. Mount exactly once,
- * at the never-unmounting router root (the Switch Workspace dialog's host in
- * `GlobalModals` does).
+ * at the never-unmounting router root (`GlobalModals` does).
  */
 export function useWorkspaceSwitchRoute(): void {
   const { pathname } = useLocation();
@@ -61,7 +72,7 @@ export function useWorkspaceSwitchRoute(): void {
  * Change the signed-in person's current Workspace from inside the app, and
  * say so.
  *
- * - One switch at a time: the switcher's `switching` flag is taken before
+ * - One switch at a time: the `switching` lock is taken before
  *   anything is awaited and held until the switch ends, so a second request
  *   made while a Space's edits are still saving is refused rather than racing
  *   the first. Choosers disable themselves while it is held.
@@ -79,16 +90,19 @@ export function useWorkspaceSwitchRoute(): void {
  * - The header shows the new name as soon as the switch lands, and a toast
  *   names it with a button back to the previous Workspace, which is itself a
  *   switch like any other.
- * - Failures leave the person where they were, with the store's error.
+ * - Failures leave the person where they were. `reportFailure` says why: a
+ *   chooser shows it beside its own controls, anything else as a toast.
  *
  * Returns whether the switch happened.
  */
-async function switchWorkspace(change: () => Promise<void>): Promise<boolean> {
+async function switchWorkspace(
+  change: () => Promise<void>,
+  reportFailure: (message: string) => void = toastFailure,
+): Promise<boolean> {
   const t = i18n.t.bind(i18n);
   const before = useWorkspaceStore.getState();
-  const switcher = useWorkspaceSwitcherUiStore.getState();
-  if (before.isSyncing || switcher.switching) return false;
-  switcher.setSwitching(true);
+  if (before.isSyncing || useSwitchLock.getState().switching) return false;
+  useSwitchLock.setState({ switching: true });
   try {
     const previous = before.workspaceId
       ? {
@@ -178,32 +192,47 @@ async function switchWorkspace(change: () => Promise<void>): Promise<boolean> {
     );
     return true;
   } finally {
-    useWorkspaceSwitcherUiStore.getState().setSwitching(false);
+    useSwitchLock.setState({ switching: false });
   }
 }
 
 /**
  * The Workspace switch actions for a chooser, and whether a switch is in
  * flight (`busy`). See {@link switchWorkspace} for what a switch does.
+ * `onFailure` receives why a switch did not happen, for the chooser to show
+ * beside its controls. A chooser that is gone by then (Settings was closed
+ * while its switch was still running) cannot show it, so it is a toast.
  */
-export function useWorkspaceSwitch() {
-  const busy = useWorkspaceSwitcherUiStore((s) => s.switching);
-  const actions = useMemo(
-    () => ({
+export function useWorkspaceSwitch(showFailure: (message: string) => void) {
+  const busy = useSwitchLock((s) => s.switching);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const actions = useMemo(() => {
+    const store = () => useWorkspaceStore.getState();
+    const onFailure = (message: string) =>
+      mounted.current ? showFailure(message) : toastFailure(message);
+    return {
+      /** Switch to a Workspace the person already has. */
       switchTo: (workspaceId: string) =>
-        switchWorkspace(() =>
-          useWorkspaceStore.getState().activateRecentWorkspace(workspaceId),
+        switchWorkspace(
+          () => store().activateRecentWorkspace(workspaceId),
+          onFailure,
         ),
+      /** Create a named Workspace and switch to it. */
       create: (name: string) =>
-        switchWorkspace(() =>
-          useWorkspaceStore.getState().createWorkspace(name),
-        ),
+        switchWorkspace(() => store().createWorkspace(name), onFailure),
+      /** Open a folder as the Home folder, where a Workspace is a folder. */
+      openPath: (path: string) =>
+        switchWorkspace(() => store().selectWorkspace(path), onFailure),
+      /** With named Workspaces: open a Server folder as one's own. */
       openFolder: (path: string) =>
-        switchWorkspace(() =>
-          useWorkspaceStore.getState().openFolderWorkspace(path),
-        ),
-    }),
-    [],
-  );
+        switchWorkspace(() => store().openFolderWorkspace(path), onFailure),
+    };
+  }, [showFailure]);
   return { busy, ...actions };
 }

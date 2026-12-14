@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import getPort from 'get-port';
@@ -364,15 +364,10 @@ try {
   const workspaceLabels = await home.evaluate(async () => {
     const { i18n } = await import('/src/i18n/index.ts');
     return {
-      switcher: i18n.t('workspace.switcher'),
       home: i18n.t('navigation.home'),
       newTab: i18n.t('desktopTabs.newTab'),
       searchSpaces: i18n.t('spaceHierarchy.search'),
     };
-  });
-  const workspaceTrigger = shell.getByRole('button', {
-    name: workspaceLabels.switcher,
-    exact: true,
   });
   async function assertTabIconSizes() {
     await shell.getByRole('tab').first().waitFor({ state: 'visible' });
@@ -590,70 +585,6 @@ try {
       clip: { x: 0, y: 0, width: 800, height: 36 },
     });
   }
-  await workspaceTrigger.hover();
-  await home.waitForTimeout(350);
-  assert.equal(
-    await home.getByRole('tooltip').count(),
-    0,
-    'Workspace hover must not show the old path/count tooltip',
-  );
-  await workspaceTrigger.press('ArrowDown');
-  const workspaceMenu = home.getByRole('menu', {
-    name: workspaceLabels.switcher,
-    exact: true,
-  });
-  await workspaceMenu.waitFor({ state: 'visible' });
-  assert.equal(await workspaceMenu.locator('[aria-current="true"]').count(), 1);
-  const menuPresentation = await workspaceMenu.evaluate((menu) => {
-    const bounds = menu.parentElement.getBoundingClientRect();
-    const path = menu.querySelector('[aria-current="true"] span.text-xs');
-    if (!path) throw new Error('Current Workspace path is missing');
-    return {
-      width: bounds.width,
-      left: bounds.left,
-      right: bounds.right,
-      viewportWidth: window.innerWidth,
-      pathClipped:
-        path.scrollWidth > path.clientWidth &&
-        getComputedStyle(path).textOverflow === 'ellipsis',
-      itemFocused: document.activeElement?.getAttribute('role') === 'menuitem',
-    };
-  });
-  assert.ok(
-    menuPresentation.width <= 321,
-    'Workspace menu must stay within its 320px width',
-  );
-  assert.ok(
-    menuPresentation.left >= 0 &&
-      menuPresentation.right <= menuPresentation.viewportWidth,
-    'Workspace menu must stay inside the viewport',
-  );
-  assert.ok(
-    menuPresentation.pathClipped,
-    'Long Workspace paths must truncate within the panel',
-  );
-  assert.ok(
-    menuPresentation.itemFocused,
-    'Opening by keyboard must focus a menu item',
-  );
-  if (process.env.HUABU_TABS_SCREENSHOT) {
-    await home.screenshot({
-      path: process.env.HUABU_TABS_SCREENSHOT.replace(
-        /\.png$/,
-        '-workspace-menu.png',
-      ),
-    });
-  }
-  await workspaceMenu.press('Escape');
-  await workspaceMenu.waitFor({ state: 'hidden' });
-  await waitFor(
-    () =>
-      shell.evaluate(
-        (label) => document.activeElement?.getAttribute('aria-label') === label,
-        workspaceLabels.switcher,
-      ),
-    'restoring Workspace trigger focus after Escape',
-  );
   const settingsLabels = await home.evaluate(async () => {
     const { i18n } = await import('/src/i18n/index.ts');
     return { open: i18n.t('settings.open'), title: i18n.t('settings.title') };
@@ -670,17 +601,13 @@ try {
       .count(),
     1,
   );
-  const workspacePosition = await workspaceTrigger.evaluate(
-    (button, settingsLabel) => {
+  const settingsPosition = await shell
+    .getByRole('button', { name: settingsLabels.open, exact: true })
+    .evaluate((button) => {
       const strip = button.parentElement;
-      const settings = button.previousElementSibling;
-      if (!strip || !settings)
-        throw new Error('Workspace action has no Settings neighbor');
+      if (!strip) throw new Error('Settings is outside the Tab strip');
       return {
-        afterSettings: settings.getAttribute('aria-label') === settingsLabel,
-        gap:
-          button.getBoundingClientRect().left -
-          settings.getBoundingClientRect().right,
+        last: strip.lastElementChild === button,
         right: button.getBoundingClientRect().right,
         expectedRight:
           strip.getBoundingClientRect().right -
@@ -688,27 +615,15 @@ try {
         captionGap:
           window.innerWidth - 138 - button.getBoundingClientRect().right,
       };
-    },
-    settingsLabels.open,
-  );
+    });
   assert.ok(
-    workspacePosition.afterSettings &&
-      workspacePosition.gap >= 0 &&
-      workspacePosition.gap <= 8,
-    'Workspace must appear immediately to the right of Settings',
-  );
-  assert.ok(
-    Math.abs(workspacePosition.right - workspacePosition.expectedRight) <= 1,
-    'Workspace must be the rightmost application action',
+    settingsPosition.last &&
+      Math.abs(settingsPosition.right - settingsPosition.expectedRight) <= 1,
+    'Settings must be the rightmost application action',
   );
   if (process.platform === 'win32') {
     assert.equal(
-      workspacePosition.gap,
-      4,
-      'Settings and Workspace must have a 4px gap',
-    );
-    assert.equal(
-      workspacePosition.captionGap,
+      settingsPosition.captionGap,
       8,
       'Application actions must stay 8px clear of native captions',
     );
@@ -1894,30 +1809,6 @@ try {
         .activeId === beforeBlank.activeId,
     'closing the blank Tab back to the previous Space',
   );
-  assert.equal(
-    await workspaceTrigger.count(),
-    1,
-    'Workspace action must remain available in a Space',
-  );
-  await shell
-    .getByRole('tab', { name: workspaceLabels.home, exact: true })
-    .click();
-  await workspaceTrigger.waitFor({ state: 'visible' });
-  assert.equal(
-    await workspaceMenu.count(),
-    0,
-    'Home navigation must not open a Workspace menu',
-  );
-  await shell.getByRole('tab', { name: 'Tabs smoke A', exact: true }).click();
-  await workspaceTrigger.click();
-  await workspaceMenu.waitFor({ state: 'visible' });
-  assert.equal(
-    (await shell.evaluate(() => window.electronBridge.tabs.getState()))
-      .activeId,
-    'home',
-  );
-  await shell.getByRole('tab', { name: 'Tabs smoke A', exact: true }).click();
-  await workspaceMenu.waitFor({ state: 'hidden' });
   a.on('console', (message) => {
     if (message.type() === 'error')
       logs = (logs + `\n[Space A] ${message.text()}`).slice(-20_000);
@@ -3265,37 +3156,43 @@ try {
         .find((page) => page.url().includes('/spaces')),
     'returning to Home',
   );
-  const restoredSwitcherLabel = await restoredHome.evaluate(async () => {
+  // The Workspace is changed from Settings' Home folder page, in Home.
+  const homeFolderLabels = await restoredHome.evaluate(async (name) => {
     const { i18n } = await import('/src/i18n/index.ts');
-    return i18n.t('workspace.switcher');
-  });
+    return {
+      settings: i18n.t('settings.open'),
+      page: i18n.t('settings.homeFolder'),
+      switchTo: i18n.t('workspace.switchTo', { workspace: name }),
+      confirm: i18n.t('workspace.saveAndSwitch'),
+    };
+  }, basename(nextWorkspace));
   await shell
-    .getByRole('button', { name: restoredSwitcherLabel, exact: true })
+    .getByRole('button', { name: homeFolderLabels.settings, exact: true })
     .click();
-  await restoredHome.locator('a[role="menuitem"][href="/setup"]').click();
-  await restoredHome.waitForURL('**/setup');
   await restoredHome
-    .locator('input[type="text"]')
-    .waitFor({ state: 'visible' });
+    .getByRole('button', { name: homeFolderLabels.page, exact: true })
+    .click();
+  const switchToNext = restoredHome.getByRole('button', {
+    name: homeFolderLabels.switchTo,
+    exact: true,
+  });
+  await switchToNext.waitFor({ state: 'visible' });
   const beforeSelection = await shell.evaluate(() =>
     window.electronBridge.tabs.getState(),
   );
   assert.equal(
     beforeSelection.workspaceId,
     restored.workspaceId,
-    'Opening the Home switch page must not activate another Workspace',
+    'Opening the Home folder page must not activate another Workspace',
   );
   assert.deepEqual(
     beforeSelection.tabs.map((tab) => tab.canvasId),
     restored.tabs.map((tab) => tab.canvasId),
-    'Opening the Home switch page must retain the existing Space Tabs',
+    'Opening the Home folder page must retain the existing Space Tabs',
   );
-  await shell
-    .getByRole('button', { name: restoredSwitcherLabel, exact: true })
-    .click();
+  await switchToNext.click();
   await restoredHome
-    .getByRole('menuitem')
-    .filter({ hasText: nextWorkspace })
+    .getByRole('button', { name: homeFolderLabels.confirm, exact: true })
     .click();
   const switched = await waitFor(async () => {
     const state = await shell.evaluate(() =>
@@ -3306,7 +3203,7 @@ try {
       !state.busy
       ? state
       : null;
-  }, 'switching Workspace through the dropdown');
+  }, 'switching Workspace from the Home folder page');
   assert.equal(
     switched.tabs.length,
     1,

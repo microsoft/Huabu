@@ -13,6 +13,7 @@
 
 import {
   getQuestionNodeStatus,
+  isDefaultSpaceTitle,
   questionNodeAwaitsApproval,
 } from '@huabu/shared';
 
@@ -74,6 +75,11 @@ const SENTENCE_LIMIT = 140;
 const NOTICE_NODE_LIMIT = 64;
 const NOTICE_KEY_LIMIT = 64;
 const NOTICE_TITLE_LIMIT = 200;
+/**
+ * How much of a name a title carries. A notification shows one line of
+ * title, so a long name is cut here, where it leaves what happened in view.
+ */
+const NOTICE_NAME_LIMIT = 40;
 const NOTICE_BODY_LIMIT = 300;
 
 function clip(text: string, limit: number): string {
@@ -270,10 +276,15 @@ export function createTurnWatcher(): TurnWatcher {
   };
 }
 
+/**
+ * The words of a notice. A title says who and what happened, so each kind
+ * takes the conversation's name; an empty name means it has none, and the
+ * wording then says what happened alone.
+ */
 export interface NoticeWording {
-  done: string;
-  error: string;
-  approval: string;
+  done: (name: string) => string;
+  error: (name: string) => string;
+  approval: (name: string) => string;
   /** Several conversations at once; receives how many. */
   several: (count: number) => string;
 }
@@ -285,9 +296,18 @@ export interface NoticePreferences {
   needsYou: boolean;
 }
 
+/** Between the parts of a title, and the names a grouped notice lists. */
+const SEPARATOR = ' · ';
+
 /**
  * One notice for the events that arrived together, the latest per
  * conversation, or null when the preferences silence them all.
+ *
+ * The title says who and what happened, then where: the Space, when the
+ * person named it. The body is what there is to read: the reply's opening
+ * or the error, and for several conversations their names. Nothing stands
+ * in for what is missing: a part without a name is left out with its
+ * separator, and a body may be empty.
  */
 export function composeNotice(
   events: readonly TurnEvent[],
@@ -313,30 +333,29 @@ export function composeNotice(
           : [],
     )
     .slice(0, NOTICE_NODE_LIMIT);
+  const title = (what: string) =>
+    clip(
+      isDefaultSpaceTitle(spaceTitle)
+        ? what
+        : `${what}${SEPARATOR}${clip(spaceTitle.trim(), NOTICE_NAME_LIMIT)}`,
+      NOTICE_TITLE_LIMIT,
+    );
   if (told.length === 1)
     return {
       keys: [only.key],
-      title: clip(
-        only.label ? `${only.label} · ${spaceTitle}` : spaceTitle,
-        NOTICE_TITLE_LIMIT,
+      title: title(
+        wording[only.kind](clip(only.label.trim(), NOTICE_NAME_LIMIT)),
       ),
-      body: clip(
-        only.kind === 'approval'
-          ? wording.approval
-          : only.kind === 'error'
-            ? only.text
-              ? `${wording.error}: ${only.text}`
-              : wording.error
-            : only.text || wording.done,
-        NOTICE_BODY_LIMIT,
-      ),
+      // An approval has nothing more to say than its title.
+      body: clip(only.kind === 'approval' ? '' : only.text, NOTICE_BODY_LIMIT),
       nodeIds,
     };
+  const names = new Set(told.flatMap((event) => event.label.trim() || []));
   return {
     // The count says how many there were; the keys name as many as fit.
     keys: told.slice(0, NOTICE_KEY_LIMIT).map((event) => event.key),
-    title: clip(spaceTitle, NOTICE_TITLE_LIMIT),
-    body: wording.several(told.length),
+    title: title(wording.several(told.length)),
+    body: clip([...names].join(SEPARATOR), NOTICE_BODY_LIMIT),
     nodeIds,
   };
 }

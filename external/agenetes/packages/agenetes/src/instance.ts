@@ -690,9 +690,10 @@ export function createAgenetesInstance(
         try {
           step = await source.next();
         } catch (error) {
-          // A run that throws before emitting anything left no turn behind:
-          // the submission is on record with nothing to show for it. Keep the
-          // failure on that record so history can say the agent never got it.
+          // A run that throws before emitting anything is a turn with no
+          // result (see `AgentHandle.run`): the submission is on record with
+          // nothing to show for it. Keep the failure on that record so
+          // history can say so.
           if (signal?.aborted) throw error;
           const event: AgentStreamEvent = {
             type: AGENT_STREAM_EVENTS.Error,
