@@ -35,6 +35,7 @@ import { formatShortcutById, matchesShortcut } from '@/config/shortcuts.ts';
 import {
   canStartEditing,
   showEditLockedHint,
+  editLockedMessage,
   useEditLockHolder,
 } from '@/store/canvasPresence/editLock';
 import {
@@ -269,11 +270,6 @@ export const ExpandedNodePanel = ({
     isPrimaryCanvas ? expandedNodeId : null,
   );
   const editLockHolder = isPrimaryCanvas ? primaryEditLockHolder : null;
-  const editLockLabel = editLockHolder
-    ? editLockHolder.displayName?.trim() ||
-      editLockHolder.label.trim() ||
-      t('canvasPresence.anotherDevice')
-    : null;
   // An explicit choice for one node; other nodes follow the default below.
   const [propertiesChoice, setPropertiesChoice] = useState<{
     nodeId: string;
@@ -835,7 +831,7 @@ export const ExpandedNodePanel = ({
           data-edit-locked-notice
           className="bg-info-bg text-fg-default border-edge-default shrink-0 border-b px-3 py-1.5 text-xs"
         >
-          {t('canvasPresence.editLocked', { label: editLockLabel })}
+          {editLockedMessage(editLockHolder)}
         </div>
       )}
       <PreviewSearchBody

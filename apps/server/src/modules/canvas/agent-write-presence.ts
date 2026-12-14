@@ -82,7 +82,13 @@ export function isHeadingOnlyBody(content: unknown): boolean {
   if (typeof content !== 'string') return false;
   const lines = content.split('\n').filter((line) => line.trim() !== '');
   if (lines.length === 0) return true;
-  return lines.length === 1 && /^ {0,3}#{1,6}[ \t]+\S/.test(lines[0] ?? '');
+  if (lines.length !== 1) return false;
+  // The marker is matched alone and what follows it is looked at as a
+  // string: a pattern that also ran over the spaces after the marker could
+  // be made to take long by a line of nothing but spaces.
+  const line = lines[0] ?? '';
+  const marker = /^ {0,3}#{1,6}[ \t]/.exec(line);
+  return marker !== null && line.slice(marker[0].length).trim() !== '';
 }
 
 /**

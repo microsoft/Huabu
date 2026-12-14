@@ -10,6 +10,7 @@ import {
   canStartEditing,
   editLockHolder,
   selectEditLockHolder,
+  editLockedMessage,
 } from './editLock';
 
 import type { CanvasPresencePage } from '@huabu/shared';
@@ -155,6 +156,10 @@ describe('edit lock', () => {
     expect(toast).toHaveBeenCalledExactlyOnceWith(
       'canvasPresence.agentWritingLocked(Claude)',
       { tone: 'info' },
+    );
+    // The panel that shows the node says the same as the hint.
+    expect(editLockedMessage(editLockHolder('n1')!)).toBe(
+      'canvasPresence.agentWritingLocked(Claude)',
     );
 
     // The body arrived: the Note is the person's to edit again.

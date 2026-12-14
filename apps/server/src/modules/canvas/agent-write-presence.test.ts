@@ -70,6 +70,14 @@ describe('isHeadingOnlyBody', () => {
     expect(isHeadingOnlyBody('## A\n## B')).toBe(false);
     expect(isHeadingOnlyBody(42)).toBe(false);
   });
+
+  it('reads a heading marker followed by a great many spaces at once', () => {
+    const spaces = ' '.repeat(200_000);
+    const started = performance.now();
+    expect(isHeadingOnlyBody(`##${spaces}`)).toBe(false);
+    expect(isHeadingOnlyBody(`##${spaces}Plan`)).toBe(true);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe('shortAgentName', () => {
