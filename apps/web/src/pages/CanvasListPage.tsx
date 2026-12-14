@@ -31,6 +31,7 @@ import { TabGroup } from '../components/Common/TabGroup';
 import { TextInput } from '../components/Common/TextInput';
 import { toast } from '../components/Common/Toast';
 import { Tooltip } from '../components/Common/Tooltip';
+import { AppMenu } from '../components/Panels/Header/AppMenu';
 import { Header } from '../components/Panels/Header/Header';
 import { SpaceDeletionDialog } from '../components/Space/SpaceDeletionDialog';
 import { SpaceOrganizationPopover } from '../components/Space/SpaceOrganizationPopover';
@@ -123,6 +124,8 @@ export default function CanvasListPage() {
   }, [workspaceId]);
   const isElectronApp = isElectron() && !getElectronBridge()?.tabs;
   const isDesktopHome = getElectronBridge()?.tabs?.context.role === 'home';
+  const showsAppMenu =
+    isDesktopHome && getElectronBridge()?.platform !== 'darwin';
 
   const fetchCanvases = useCallback(
     async (showLoading = true, failureMessage?: string) => {
@@ -459,7 +462,10 @@ export default function CanvasListPage() {
       <div className="flex-1 overflow-y-auto">
         <main className="mx-auto w-full max-w-7xl px-6 py-8 sm:px-8">
           <div className="mb-8 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div>
+            <div className="flex items-center gap-2">
+              {/* Off macOS the desktop has no menu bar, and Home has no
+                  other header to hold the application menu. */}
+              {showsAppMenu && <AppMenu spaceActions={false} />}
               {isDesktopHome ? (
                 <h1 className="text-fg-default text-3xl font-semibold tracking-tight">
                   {t('canvasList.title')}

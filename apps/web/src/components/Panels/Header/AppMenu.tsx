@@ -59,6 +59,11 @@ interface AppMenuProps {
   logoClassName?: string;
   /** Allows the host header to align the trigger with its other controls. */
   triggerClassName?: string;
+  /**
+   * Whether the menu offers New Space and Import Space. A page that already
+   * shows both as buttons leaves them out.
+   */
+  spaceActions?: boolean;
 }
 
 /**
@@ -75,6 +80,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   compact = false,
   logoClassName,
   triggerClassName,
+  spaceActions = true,
 }) => {
   const { t } = useTranslation();
   const location = useLocation();
@@ -85,6 +91,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
     (s) => s.capabilities?.canChangeWorkspace ?? true,
   );
   const canCreateSpaces = useCanCreateSpaces();
+  const offersSpaceActions = spaceActions && canCreateSpaces;
   const namedWorkspaces = useWorkspaceStore(
     (s) => s.capabilities?.namedWorkspaces === true,
   );
@@ -198,7 +205,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </>
         )}
 
-        {canCreateSpaces && (
+        {offersSpaceActions && (
           <>
             <DropdownMenuItem
               shortcut={newCanvasHint}
@@ -224,7 +231,9 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </DropdownMenuItem>
         )}
 
-        <div role="separator" className={MENU_SEPARATOR_CLASS} />
+        {(offersSpaceActions || canChangeWorkspace) && (
+          <div role="separator" className={MENU_SEPARATOR_CLASS} />
+        )}
         <DropdownMenuItem
           shortcut={settingsHint}
           onClick={runAndClose(openSettings)}

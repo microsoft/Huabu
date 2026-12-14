@@ -177,6 +177,29 @@ describe('AppMenu', () => {
     },
   );
 
+  it('leaves out the Space actions, and the divider after them, when the page already shows them', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <MemoryRouter initialEntries={['/spaces']}>
+          <AppMenu spaceActions={false} />
+        </MemoryRouter>,
+      ),
+    );
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('actions.newCanvas');
+    expect(text).not.toContain('actions.importCanvas');
+    expect(text).toContain('settings.title');
+    expect(text).toContain('navigation.userHandbook');
+    // The menu opens on an item, not on a divider with nothing above it.
+    const first = container.querySelector(
+      'button[aria-label="navigation.appMenu"]',
+    )?.nextElementSibling;
+    expect(first?.getAttribute('role')).toBe('menuitem');
+  });
+
   it('renders Back to Space list as a native router link', () => {
     container = document.createElement('div');
     document.body.appendChild(container);
