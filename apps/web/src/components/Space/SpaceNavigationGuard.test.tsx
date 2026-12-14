@@ -252,19 +252,15 @@ it('opens cross-Space desktop navigation without draining or replacing the retai
   expect(discardPendingSaves).not.toHaveBeenCalled();
 });
 
-it.each(['/spaces', '/setup'])(
-  'activates desktop Home for %s without discarding',
-  async (path) => {
-    await enableDesktop();
-    await navigate(path);
-    expect(desktop.tabs.open).toHaveBeenCalledExactlyOnceWith({
-      canvasId: null,
-      homePath: path,
-    });
-    expect(router.state.location.pathname).toBe('/canvas/A');
-    expect(drainPendingSaves).not.toHaveBeenCalled();
-  },
-);
+it('activates desktop Home for /spaces without discarding', async () => {
+  await enableDesktop();
+  await navigate('/spaces');
+  expect(desktop.tabs.open).toHaveBeenCalledExactlyOnceWith({
+    canvasId: null,
+  });
+  expect(router.state.location.pathname).toBe('/canvas/A');
+  expect(drainPendingSaves).not.toHaveBeenCalled();
+});
 
 it('surfaces rejected desktop navigation and permits another attempt', async () => {
   await enableDesktop();

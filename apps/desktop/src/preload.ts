@@ -53,7 +53,7 @@ const TITLE_BAR_HEIGHT = 36;
  * import the shared constant, so the number is written again here; its type
  * is the shared constant's, so a different number does not compile.
  */
-const DESKTOP_BRIDGE_PROTOCOL: typeof SharedBridgeProtocol = 1;
+const DESKTOP_BRIDGE_PROTOCOL: typeof SharedBridgeProtocol = 2;
 const isRemoteServer = process.argv.includes('--huabu-remote-server');
 const readArgument = (name: string): string =>
   decodeURIComponent(
@@ -109,7 +109,6 @@ const tabs: DesktopTabsApi | undefined =
             'tabs:command',
             command,
           ) as Promise<DesktopTabResult>,
-        onHomeMenu: (callback) => subscribe('tabs:home-menu', callback),
         ready: () => ipcRenderer.send('tabs:ready'),
         report: (report: DesktopTabReport) =>
           ipcRenderer.send('tabs:report', report),

@@ -21,7 +21,7 @@ import {
 import { Button } from '../Common/Button';
 import { Tooltip } from '../Common/Tooltip';
 import { AppMenu } from '../Panels/Header/AppMenu';
-import { WorkspaceSwitcherButton } from '../Workspace/WorkspaceSwitcherPopover';
+import { useOpenHomeFolderSettings } from '../Workspace/useOpenHomeFolderSettings';
 
 /**
  * Width (in px) reserved on the right edge of the title bar for the
@@ -76,6 +76,8 @@ export function WindowChrome() {
     (s) => s.capabilities?.namedWorkspaces === true,
   );
   const canvasCount = useWorkspaceStore((s) => s.canvasCount);
+  const workspaceReady = useWorkspaceStore((s) => s.isReady);
+  const openHomeFolderSettings = useOpenHomeFolderSettings();
 
   const [isFullScreen, setIsFullScreen] = useState(false);
   const onCanvasRoute = spaceRoute !== null;
@@ -142,19 +144,19 @@ export function WindowChrome() {
   //     bar. This replaces the secondary "Huabu | Path: ..." strip that
   //     CanvasListPage used to render below.
   //   - Inside a canvas ("/canvas/:id"): show the live canvas title.
-  //   - Anywhere else (setup, playgrounds, docs): fall back to APP_NAME
+  //   - Anywhere else (playgrounds, docs): fall back to APP_NAME
   //     so the bar never looks empty.
   const onCanvasListRoute = location.pathname === '/spaces';
-  const onWorkspaceSetupRoute = location.pathname === '/setup';
-  const showAppMenu = onCanvasListRoute || onWorkspaceSetupRoute;
+  // The first-run guide stands in for every route until a Workspace is open.
+  const showAppMenu = onCanvasListRoute || !workspaceReady;
   if (isFullScreen && onCanvasRoute) return null;
 
-  const showWorkspaceSwitcher = onCanvasListRoute && !!workspaceLabel;
+  const showWorkspaceName = onCanvasListRoute && !!workspaceLabel;
   const currentCanvasTitle =
     routeCanvasId === storeCanvasId && !isCanvasLoading && !canvasNotFound
       ? canvasTitle || routeCanvasTitle
       : routeCanvasTitle;
-  const centerLabel = showWorkspaceSwitcher
+  const centerLabel = showWorkspaceName
     ? workspaceLabel
     : onCanvasRoute && currentCanvasTitle
       ? currentCanvasTitle
@@ -250,16 +252,7 @@ export function WindowChrome() {
           right). `max-w-[50%]` keeps long canvas / folder names from
           sliding under the side controls; they truncate with ellipsis. */}
       <div className="pointer-events-none absolute left-1/2 flex max-w-[50%] min-w-0 -translate-x-1/2 items-center justify-center">
-        {showWorkspaceSwitcher && namedWorkspaces && canChangeWorkspace ? (
-          // Named Workspaces switch in place, from the quick-switch popover.
-          <WorkspaceSwitcherButton
-            label={workspaceLabel}
-            style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            className="text-fg-muted hover:text-fg-default hover:bg-hover focus-visible:ring-info pointer-events-auto max-w-full cursor-pointer truncate rounded-md px-2 py-0.5 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
-          >
-            {workspaceLabel}
-          </WorkspaceSwitcherButton>
-        ) : showWorkspaceSwitcher ? (
+        {showWorkspaceName ? (
           <Tooltip
             placement="bottom"
             content={
@@ -267,7 +260,9 @@ export function WindowChrome() {
                 <div>
                   {workspacePath
                     ? t('workspace.path', { path: workspacePath })
-                    : t('workspace.workspace', { workspace: workspaceLabel })}
+                    : namedWorkspaces
+                      ? t('workspace.named', { workspace: workspaceLabel })
+                      : t('workspace.workspace', { workspace: workspaceLabel })}
                 </div>
                 {canvasCount !== null && (
                   <div>
@@ -283,17 +278,18 @@ export function WindowChrome() {
             }
           >
             {canChangeWorkspace ? (
-              <Link
-                to="/setup"
+              <Button
+                variant="ghost"
+                size="sm"
                 // Opt out of the title bar's drag region so this click
-                // navigates instead of starting a window drag. Re-enable
-                // pointer events disabled on the wrapper so the link stays
-                // clickable.
+                // opens Settings instead of starting a window drag, and
+                // re-enable the pointer events the wrapper turns off.
                 style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                className="text-fg-muted hover:text-fg-default hover:bg-hover pointer-events-auto max-w-full truncate rounded-md px-2 py-0.5 text-sm font-medium transition-colors"
+                className="hover:text-fg-default pointer-events-auto max-w-full px-2 py-0.5 text-sm font-medium"
+                onClick={openHomeFolderSettings}
               >
-                {workspaceLabel}
-              </Link>
+                <span className="truncate">{workspaceLabel}</span>
+              </Button>
             ) : (
               <span
                 className="text-fg-muted truncate text-sm font-medium"

@@ -66,10 +66,7 @@ vi.mock('../../../store/shortcutsUiStore', () => ({
   useShortcutsUiStore: (select: (state: { open: () => void }) => unknown) =>
     select({ open: vi.fn() }),
 }));
-const creation = vi.hoisted(() => ({
-  allowed: true,
-  canChangeWorkspace: true,
-}));
+const creation = vi.hoisted(() => ({ allowed: true }));
 vi.mock('../../../store/workspaceStore', () => ({
   useCanCreateSpaces: () => creation.allowed,
   useWorkspaceStore: (
@@ -78,7 +75,7 @@ vi.mock('../../../store/workspaceStore', () => ({
     }) => unknown,
   ) =>
     select({
-      capabilities: { canChangeWorkspace: creation.canChangeWorkspace },
+      capabilities: { canChangeWorkspace: true },
     }),
 }));
 vi.mock('../../Common/DropdownMenu', async (importOriginal) => {
@@ -111,7 +108,6 @@ let container: HTMLDivElement | undefined;
 afterEach(() => {
   vi.mocked(isElectron).mockReturnValue(false);
   creation.allowed = true;
-  creation.canChangeWorkspace = true;
   act(() => root?.unmount());
   container?.remove();
   root = undefined;
@@ -182,8 +178,6 @@ describe('AppMenu', () => {
   );
 
   it('leaves out the Space actions, and the divider after them, when the page already shows them', () => {
-    // With nothing left above it, the divider would open the menu.
-    creation.canChangeWorkspace = false;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);

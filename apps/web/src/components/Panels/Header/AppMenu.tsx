@@ -28,10 +28,7 @@ import {
 import { useIdentityStore } from '../../../store/identityStore';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../../store/shortcutsUiStore';
-import {
-  useCanCreateSpaces,
-  useWorkspaceStore,
-} from '../../../store/workspaceStore';
+import { useCanCreateSpaces } from '../../../store/workspaceStore';
 import { setDesktopInputFrozen } from '../../../utils/desktopInput';
 import { formatShortcut } from '../../../utils/platform';
 import { Button } from '../../Common/Button';
@@ -44,7 +41,6 @@ import {
 } from '../../Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
 import { toast } from '../../Common/Toast.tsx';
-import { useOpenWorkspaceSwitcher } from '../../Workspace/useOpenWorkspaceSwitcher';
 
 interface AppMenuProps {
   /**
@@ -87,20 +83,13 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const showCanvasListLink = location.pathname !== '/spaces';
 
-  const canChangeWorkspace = useWorkspaceStore(
-    (s) => s.capabilities?.canChangeWorkspace ?? true,
-  );
   const canCreateSpaces = useCanCreateSpaces();
   const offersSpaceActions = spaceActions && canCreateSpaces;
-  const namedWorkspaces = useWorkspaceStore(
-    (s) => s.capabilities?.namedWorkspaces === true,
-  );
   const identity = useIdentityStore((s) => s.identity);
   const { create, openImportDialog, fileInputRef, onFileChange } =
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
   const openShortcuts = useShortcutsUiStore((s) => s.open);
-  const openWorkspaceSwitcher = useOpenWorkspaceSwitcher();
   const diagnosticsAvailable = desktopDiagnosticsAvailable();
   const runDiagnostic = useRunDiagnostic();
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
@@ -219,19 +208,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </>
         )}
 
-        {canChangeWorkspace && (
-          <DropdownMenuItem
-            onClick={runAndClose(() => openWorkspaceSwitcher())}
-          >
-            {t(
-              namedWorkspaces
-                ? 'workspace.switcher'
-                : 'navigation.switchWorkspace',
-            )}
-          </DropdownMenuItem>
-        )}
-
-        {(offersSpaceActions || canChangeWorkspace) && (
+        {offersSpaceActions && (
           <div role="separator" className={MENU_SEPARATOR_CLASS} />
         )}
         <DropdownMenuItem

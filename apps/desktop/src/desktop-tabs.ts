@@ -26,7 +26,6 @@ import {
 import { TITLE_BAR_HEIGHT } from './title-bar.js';
 
 import type {
-  DesktopHomeMenuPosition,
   DesktopTab,
   DesktopTabNavigation,
   DesktopTabNotice,
@@ -102,10 +101,8 @@ class DesktopSaveTimeoutError extends Error {
 export class DesktopTabs {
   private tabs: ContentTab[] = [];
   private activeId = HOME_ID;
-  private canChangeWorkspace = false;
   private workspaceId: string | null = null;
   private busy = false;
-  private homeMenuPosition: DesktopHomeMenuPosition | null = null;
   private drains = new Map<string, DrainRequest>();
   private closeInFlight = new Map<string, Promise<void>>();
   private sessions: Record<string, unknown> = {};
@@ -188,7 +185,6 @@ export class DesktopTabs {
       activeId: this.activeId,
       workspaceId: this.workspaceId,
       busy: this.busy,
-      canChangeWorkspace: this.canChangeWorkspace,
     };
   }
 
@@ -507,7 +503,6 @@ export class DesktopTabs {
     this.ensureView(tab);
     this.persist(this.tabs, id);
     this.activeId = id;
-    this.setHomeMenu(null);
     this.clearNotices(id);
     this.showActiveTab(focus);
     this.publish();
@@ -518,10 +513,7 @@ export class DesktopTabs {
     if (focus === 'shell') this.win.webContents.focus();
     else this.activeContents?.focus();
     if (this.activeId === NEW_DESKTOP_TAB_ID)
-      this.activeContents?.send('tabs:navigate', {
-        canvasId: null,
-        homePath: '/spaces',
-      });
+      this.activeContents?.send('tabs:navigate', { canvasId: null });
   }
 
   private openNewTab(): void {
@@ -591,7 +583,6 @@ export class DesktopTabs {
       target.search !== undefined ||
       target.hash !== undefined ||
       target.state !== undefined ||
-      target.homePath !== undefined ||
       target.canvasId === null;
     if (!tab.view || hasIntent) tab.navigation = target;
     try {
@@ -616,7 +607,6 @@ export class DesktopTabs {
     const replacement = this.newTab(target.canvasId);
     replacement.state.id = source.state.id;
     replacement.navigation = target;
-    this.setHomeMenu(null);
     this.busy = true;
     this.publish();
     try {
@@ -921,7 +911,6 @@ export class DesktopTabs {
 
   async prepareCloseAll(allowDiscardOnShutdown = false): Promise<void> {
     if (this.busy) throw new Error('Another Tab operation is in progress');
-    this.setHomeMenu(null);
     this.busy = true;
     this.publish();
     try {
@@ -1018,7 +1007,6 @@ export class DesktopTabs {
     const tab = this.tabs.find((entry) => entry.state.id === id);
     if (!tab) throw new Error('Tab no longer exists');
     const content = id === NEW_DESKTOP_TAB_ID ? this.tabs[0] : tab;
-    this.setHomeMenu(null);
     this.busy = true;
     this.publish();
     try {
@@ -1177,7 +1165,6 @@ export class DesktopTabs {
       (entry) => entry.state.id === (id === NEW_DESKTOP_TAB_ID ? HOME_ID : id),
     );
     if (!tab?.view) throw new Error('Tab has not loaded');
-    this.setHomeMenu(null);
     this.busy = true;
     this.publish();
     try {
@@ -1200,15 +1187,6 @@ export class DesktopTabs {
     }
   }
 
-  private setHomeMenu(position: DesktopHomeMenuPosition | null): void {
-    if (!position && !this.homeMenuPosition) return;
-    this.homeMenuPosition = position;
-    this.win.webContents.send('tabs:home-menu', position);
-    this.tabs
-      .find((tab) => tab.state.id === HOME_ID)
-      ?.view?.webContents.send('tabs:home-menu', position);
-  }
-
   private async beginSpaceDeletion(
     owner: ContentTab,
     canvasIds: string[],
@@ -1217,7 +1195,6 @@ export class DesktopTabs {
     if (owner.state.canvasId && canvasIds.includes(owner.state.canvasId))
       throw new Error('Delete this Space from Home or its parent Space');
     this.busy = true;
-    this.setHomeMenu(null);
     this.publish();
     try {
       const results = await Promise.allSettled(
@@ -1244,24 +1221,6 @@ export class DesktopTabs {
   }
 
   command(raw: unknown, sender?: WebContents): void | Promise<void> {
-    if (
-      raw &&
-      typeof raw === 'object' &&
-      'type' in raw &&
-      raw.type === 'sync-workspace-capabilities'
-    ) {
-      if (!sender || this.contentTab(sender).state.id !== HOME_ID)
-        throw new Error('Only Home can synchronize Workspace capabilities');
-      if (
-        !('canChangeWorkspace' in raw) ||
-        typeof raw.canChangeWorkspace !== 'boolean'
-      )
-        throw new Error('Invalid Workspace capabilities');
-      this.canChangeWorkspace = raw.canChangeWorkspace;
-      if (!this.canChangeWorkspace) this.setHomeMenu(null);
-      this.publish();
-      return;
-    }
     if (
       raw &&
       typeof raw === 'object' &&
@@ -1398,52 +1357,10 @@ export class DesktopTabs {
         throw new Error('Invalid Space deletion identities');
       return this.beginSpaceDeletion(owner, canvasIds);
     }
-    if (raw === 'close-home-menu' || raw === 'dismiss-home-menu') {
-      if (
-        !sender ||
-        (!this.isShell(sender) && this.contentTab(sender).state.id !== HOME_ID)
-      )
-        throw new Error('Only Home or the desktop shell can dismiss its menu');
-      this.setHomeMenu(null);
-      if (raw === 'close-home-menu' && this.activeId === HOME_ID)
-        this.win.webContents.focus();
-      return;
-    }
-    if (
-      raw &&
-      typeof raw === 'object' &&
-      'type' in raw &&
-      raw.type === 'open-home-menu'
-    ) {
-      if (!sender || !this.isShell(sender))
-        throw new Error('Only the desktop shell can open the Home menu');
-      if (!this.canChangeWorkspace)
-        throw new Error('Workspace switching is unavailable');
-      if (
-        !('x' in raw) ||
-        typeof raw.x !== 'number' ||
-        !Number.isFinite(raw.x) ||
-        raw.x < 0 ||
-        raw.x > this.win.getContentSize()[0]
-      )
-        throw new Error('Invalid Home menu position');
-      if (this.busy) throw new Error('Tabs are saving');
-      if (this.homeMenuPosition) {
-        this.setHomeMenu(null);
-        this.win.webContents.focus();
-        return;
-      }
-      const home = this.tabs.find((tab) => tab.state.id === HOME_ID);
-      if (!home?.ready) throw new Error('Home is not ready');
-      this.activate(HOME_ID);
-      this.setHomeMenu({ x: raw.x });
-      return;
-    }
     if (raw !== 'open-settings') throw new Error('Unsupported desktop command');
     if (this.busy) throw new Error('Tabs are saving');
     const contents = this.activeContents;
     if (!contents) throw new Error('No active content page is available');
-    this.setHomeMenu(null);
     contents.focus();
     contents.send('menu:command', raw);
   }
