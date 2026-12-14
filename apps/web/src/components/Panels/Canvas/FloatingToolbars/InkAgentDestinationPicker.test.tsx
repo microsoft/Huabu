@@ -665,6 +665,12 @@ describe('InkAgentDestinationPicker', () => {
         ),
       ];
       expect(items[0]?.textContent).toContain(en.spaceAssistant.name);
+      // It reads as an option, not a heading: a hint, no fill, a rule under it.
+      expect(items[0]?.textContent).toContain(en.spaceAssistant.hint);
+      expect(items[0]?.getAttribute('aria-current')).toBeNull();
+      expect(items[0]?.nextElementSibling?.getAttribute('role')).toBe(
+        'separator',
+      );
       await act(async () => items[0]?.click());
       expect(onSelect).toHaveBeenCalledTimes(1);
       expect(menu()).toBeNull();
@@ -680,6 +686,30 @@ describe('InkAgentDestinationPicker', () => {
       await openMenu();
       expect(row(en.spaceAssistant.name).getAttribute('aria-current')).toBe(
         'true',
+      );
+      // Chosen, it shows the check instead of the hint.
+      expect(row(en.spaceAssistant.name).textContent).not.toContain(
+        en.spaceAssistant.hint,
+      );
+    });
+
+    it('calls the other Spaces row by what it holds, so it is not read as the rest of the Spaces', async () => {
+      await render({
+        spaceAssistant: { selected: false, onSelect: vi.fn() },
+        hasOtherSpaces: true,
+        onToggleOtherSpaces: vi.fn(),
+      });
+      await openMenu();
+      const continueTab = [
+        ...required(menu()).querySelectorAll<HTMLElement>(
+          '[role="menuitemradio"]',
+        ),
+      ].find(
+        (tab) => tab.textContent === en.toolbar.inkAgentPicker.continueTab,
+      );
+      await act(async () => continueTab?.click());
+      expect(menu()?.textContent).toContain(
+        en.toolbar.inkAgentPicker.otherSpaceConversations,
       );
     });
 

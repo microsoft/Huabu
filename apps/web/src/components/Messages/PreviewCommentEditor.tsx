@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
+import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
 import { toast } from '@/components/Common/Toast';
 import {
   retainedRequestId,
@@ -222,16 +223,14 @@ export function PreviewCommentEditor({
         }
       >
         {spaceAssistantOffered ? (
-          <DropdownMenuItem
-            aria-current={spaceChosen ? 'true' : undefined}
-            onClick={() => {
+          <SpaceAssistantMenuItem
+            selected={spaceChosen}
+            onSelect={() => {
               setToSpace(true);
               setStagingError(false);
               setOpen(false);
             }}
-          >
-            {t('spaceAssistant.name')}
-          </DropdownMenuItem>
+          />
         ) : null}
         {target.candidates.map((item) => (
           <DropdownMenuItem
@@ -282,7 +281,7 @@ export function PreviewCommentEditor({
                 <ChevronRight className="size-3.5 shrink-0" />
               )}
               <span className="min-w-0 flex-1 truncate text-left">
-                {t('topics.otherSpaces', 'Other Spaces')}
+                {t('toolbar.inkAgentPicker.otherSpaceConversations')}
                 {target.otherSpaceCandidates.length > 0
                   ? ` (${target.otherSpaceCandidates.length})`
                   : ''}

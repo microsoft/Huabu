@@ -24,6 +24,7 @@ import {
   MENU_GROUP_CLASS,
   MENU_SEPARATOR_CLASS,
 } from '@/components/Common/menuStyles';
+import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
 import {
   AGENT_MENU_ROW_CLASS,
   AGENT_MENU_SURFACE_CLASS,
@@ -299,29 +300,14 @@ export function InkAgentDestinationPicker({
             </p>
           )}
           {spaceAssistant && (
-            <DropdownMenuItem
+            <SpaceAssistantMenuItem
+              selected={assistantSelected}
               disabled={disabled}
-              aria-current={assistantSelected ? true : undefined}
-              className={cn(
-                AGENT_MENU_ROW_CLASS,
-                'mb-1',
-                assistantSelected && 'bg-info-bg',
-              )}
-              trailing={
-                assistantSelected ? (
-                  <span className={MENU_CHECK_CLASS}>
-                    <Check aria-hidden />
-                  </span>
-                ) : undefined
-              }
-              onClick={() => {
-                if (disabled) return;
+              onSelect={() => {
                 spaceAssistant.onSelect();
                 handleOpenChange(false);
               }}
-            >
-              <span className="block truncate">{t('spaceAssistant.name')}</span>
-            </DropdownMenuItem>
+            />
           )}
           {showTabs && (
             <div
@@ -442,7 +428,7 @@ export function InkAgentDestinationPicker({
                       <ChevronRight size={14} aria-hidden />
                     )}
                     <span className="min-w-0 flex-1 truncate text-left">
-                      {t('topics.otherSpaces', 'Other Spaces')}
+                      {t('toolbar.inkAgentPicker.otherSpaceConversations')}
                       {otherSpaceConversations.length > 0
                         ? ` (${otherSpaceConversations.length})`
                         : ''}

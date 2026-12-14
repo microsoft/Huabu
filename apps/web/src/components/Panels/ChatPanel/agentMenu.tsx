@@ -171,12 +171,18 @@ export function AgentMenuOptions({
         </div>
       ) : null}
       {spaceAssistant ? (
-        <AgentMenuRow
-          label={t('spaceAssistant.name')}
-          current={spaceAssistant.selected}
-          disabled={busy}
-          onClick={spaceAssistant.onSelect}
-        />
+        <>
+          <AgentMenuRow
+            label={t('spaceAssistant.name')}
+            hint={
+              spaceAssistant.selected ? undefined : t('spaceAssistant.hint')
+            }
+            current={spaceAssistant.selected}
+            disabled={busy}
+            onClick={spaceAssistant.onSelect}
+          />
+          <div role="separator" className={cn(MENU_SEPARATOR_CLASS, 'my-1')} />
+        </>
       ) : null}
       {modeItems
         .filter((m) => !builtInModes || builtInModes.includes(m.mode))

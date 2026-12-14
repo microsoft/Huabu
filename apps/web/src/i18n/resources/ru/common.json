@@ -1909,6 +1909,7 @@
   },
   "toolbar": {
     "inkAgentPicker": {
+      "otherSpaceConversations": "Беседы в других Пространствах",
       "chooseSession": "Выбрать сеанс агента",
       "chooseConversation": "Выбрать беседу",
       "loadingConversation": "Загрузка беседы…",
@@ -2204,6 +2205,7 @@
     "emptyValue": "Пустой JSON"
   },
   "spaceAssistant": {
+    "hint": "Авто",
     "name": "Помощник Space",
     "arranging": "Распределяю…",
     "starting": "Запускаю помощника…",

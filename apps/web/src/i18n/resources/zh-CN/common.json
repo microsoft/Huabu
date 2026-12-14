@@ -1788,6 +1788,7 @@
   },
   "toolbar": {
     "inkAgentPicker": {
+      "otherSpaceConversations": "其他 Space 的会话",
       "chooseSession": "选择会话",
       "chooseConversation": "选择会话",
       "loadingConversation": "正在加载会话…",
@@ -2081,6 +2082,7 @@
     "emptyValue": "空 JSON"
   },
   "spaceAssistant": {
+    "hint": "自动分派",
     "name": "Space 助手",
     "arranging": "正在安排…",
     "starting": "正在唤起助手…",

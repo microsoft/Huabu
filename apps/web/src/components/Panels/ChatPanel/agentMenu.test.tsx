@@ -299,7 +299,13 @@ describe('AgentSelector', () => {
           '[role="menuitem"]',
         ),
       ];
-      expect(rows[0]?.textContent).toBe('spaceAssistant.name');
+      // An option like the others: a short hint while it is not chosen, and a rule under it.
+      expect(rows[0]?.textContent).toBe(
+        'spaceAssistant.namespaceAssistant.hint',
+      );
+      expect(rows[0]?.nextElementSibling?.getAttribute('role')).toBe(
+        'separator',
+      );
       await act(() => rows[0]?.click());
       expect(onSelect).toHaveBeenCalledTimes(1);
     });

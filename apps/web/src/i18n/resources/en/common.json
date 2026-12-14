@@ -1788,6 +1788,7 @@
   },
   "toolbar": {
     "inkAgentPicker": {
+      "otherSpaceConversations": "Conversations in other Spaces",
       "chooseSession": "Choose Agent session",
       "chooseConversation": "Choose conversation",
       "loadingConversation": "Loading conversation…",
@@ -2081,6 +2082,7 @@
     "emptyValue": "Empty JSON"
   },
   "spaceAssistant": {
+    "hint": "Auto-assign",
     "name": "Space Assistant",
     "arranging": "Arranging…",
     "starting": "Starting assistant…",
