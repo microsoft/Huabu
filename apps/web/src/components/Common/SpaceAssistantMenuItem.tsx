@@ -11,6 +11,7 @@ import {
   MENU_HINT_CLASS,
   MENU_SEPARATOR_CLASS,
 } from '@/components/Common/menuStyles';
+import { SpaceAssistantIcon } from '@/components/Common/SpaceAssistantIcon';
 
 /**
  * The Space Assistant's row of a destination menu: an option like the ones
@@ -31,9 +32,13 @@ export function SpaceAssistantMenuItem({
   return (
     <>
       <DropdownMenuItem
+        icon={<SpaceAssistantIcon />}
         disabled={disabled}
         aria-current={selected ? true : undefined}
-        className={cn('rounded-lg', selected && 'bg-info-bg')}
+        className={cn(
+          'rounded-lg',
+          selected && 'bg-info-bg focus-visible:bg-info-bg',
+        )}
         trailing={
           selected ? (
             <span className={MENU_CHECK_CLASS}>

@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
+import { SpaceAssistantIcon } from '@/components/Common/SpaceAssistantIcon';
 import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
 import { toast } from '@/components/Common/Toast';
 import {
@@ -217,6 +218,7 @@ export function PreviewCommentEditor({
             title={label}
             data-popover-dismiss-ignore=""
           >
+            {spaceChosen ? <SpaceAssistantIcon /> : null}
             <span className="truncate">{label}</span>
             <ChevronDown className="size-3 shrink-0" />
           </Button>

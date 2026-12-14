@@ -45,13 +45,6 @@ import type {
 
 export type { AgentChoice };
 
-// A binding no row matches, for a menu whose current choice is not an Agent.
-const NO_BINDING: AgentBinding = {
-  kind: 'external',
-  profileId: '',
-  alias: '',
-};
-
 interface AgentSelectorProps {
   /** Binding of the current thread. */
   currentBinding: AgentBinding;
@@ -77,8 +70,6 @@ interface AgentSelectorProps {
    * icon, mirroring the canvas node.
    */
   fallbackIcon?: AgentIconData;
-  /** Offer the Space Assistant as the destination; chosen, it replaces the Agent shown. */
-  spaceAssistant?: { selected: boolean; onSelect: () => void };
 }
 
 /** Icon + label describing the currently-bound agent. */
@@ -129,7 +120,6 @@ export const AgentSelector = ({
   onRefreshProfiles,
   disabled = false,
   fallbackIcon,
-  spaceAssistant,
 }: AgentSelectorProps) => {
   const { t } = useTranslation();
   const openSettings = useSettingsUiStore((state) => state.open);
@@ -172,8 +162,7 @@ export const AgentSelector = ({
     return { x: rect.left, y: rect.top };
   }, []);
 
-  const assistantSelected = spaceAssistant?.selected === true;
-  const described = describeBinding(
+  const current = describeBinding(
     currentBinding,
     currentMode,
     {
@@ -183,9 +172,6 @@ export const AgentSelector = ({
     profiles,
     fallbackIcon,
   );
-  const current = assistantSelected
-    ? { icon: null, label: t('spaceAssistant.name') }
-    : described;
 
   return (
     <>
@@ -209,14 +195,12 @@ export const AgentSelector = ({
           isOpen && 'bg-bg-default text-fg-default',
         )}
       >
-        {current.icon ? (
-          <span className="flex shrink-0 items-center">{current.icon}</span>
-        ) : null}
+        <span className="flex shrink-0 items-center">{current.icon}</span>
         <span className="max-w-40 min-w-0 flex-1 truncate text-left">
           {current.label}
         </span>
       </button>
-      {currentBinding.kind === 'internal' && !assistantSelected && (
+      {currentBinding.kind === 'internal' && (
         <Button
           variant="ghost"
           size="sm"
@@ -238,18 +222,9 @@ export const AgentSelector = ({
         >
           <AgentMenuOptions
             heading={t('chat.agentHeading')}
-            currentBinding={assistantSelected ? NO_BINDING : currentBinding}
+            currentBinding={currentBinding}
             currentMode={currentMode}
             profiles={profiles}
-            spaceAssistant={
-              spaceAssistant && {
-                selected: assistantSelected,
-                onSelect: () => {
-                  spaceAssistant.onSelect();
-                  setIsOpen(false);
-                },
-              }
-            }
             currentRowTitle={t('chat.currentAgentThread')}
             onSelect={handleSelect}
             onAddAgent={

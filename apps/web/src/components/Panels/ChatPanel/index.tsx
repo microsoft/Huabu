@@ -69,7 +69,6 @@ import {
   previewTargetKey,
 } from '@/store/previewWorkspace/scrollMemory';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
-import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
 import { tryRenameSpaceNode } from '@/store/spaceDocumentStore';
 import { snapshotAgentIcon } from '@/utils/agentIcon';
 import { resolveConnectedDevice } from '@/utils/agentletDevice';
@@ -87,7 +86,6 @@ import { ChangeReviewCard } from './ChangeReviewCard';
 import { PanelAlert } from './PanelAlert';
 import { parseSlashInvocations } from './parseSlashInvocations';
 import { saveChatAsQuestion } from './saveChatAsQuestion';
-import { sendDraftToSpaceAssistant } from './sendDraftToSpaceAssistant';
 import { ThreadChatInput } from './ThreadChatInput';
 import { WorkingDirectoryOverride } from './WorkingDirectoryOverride';
 import { holdAgentTurnQueue } from '../../../hooks/agentTurnController';
@@ -159,12 +157,6 @@ export const ChatPanel = ({
 }: ChatPanelProps) => {
   const { t } = useTranslation();
   const canvasId = useCanvasStore((state) => state.canvasId);
-  const spaceAssistantEnabled = useSpaceAssistantStore(
-    (state) => state.enabled,
-  );
-  // The Space Assistant is chosen like an Agent, for a conversation that has not started.
-  const [toSpace, setToSpace] = useState(false);
-  const spaceSending = useRef(false);
 
   // When the panel is replaying a question node's thread, the mode is a
   // property of that NODE (`data.agentMode`), not the thread's mutable
@@ -864,11 +856,6 @@ export const ChatPanel = ({
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
     [holdQueue, threadId, ownerCanvasId],
   );
-  // Another conversation, or one that has begun, is no longer a draft for the Space Assistant.
-  useEffect(() => setToSpace(false), [threadId]);
-  useEffect(() => {
-    void useSpaceAssistantStore.getState().load();
-  }, []);
   const handleSubmit = useCallback(
     async (
       e: React.FormEvent,
@@ -878,19 +865,6 @@ export const ChatPanel = ({
     ) => {
       e.preventDefault();
       if (!ownerScopeReady) return;
-      if (toSpace && spaceAssistantEnabled) {
-        // One send at a time; a draft sent again after a lost answer keeps its
-        // request id inside the send, as long as nothing in it changed.
-        if (spaceSending.current) return;
-        spaceSending.current = true;
-        onCommit?.();
-        try {
-          await sendDraftToSpaceAssistant(session, draft.trim());
-        } finally {
-          spaceSending.current = false;
-        }
-        return;
-      }
       const options: AgentSubmitOptions = {
         notReady,
         settingsPending: builtinThreadSettings.saving,
@@ -942,9 +916,6 @@ export const ChatPanel = ({
       ownerScopeReady,
       notReady,
       builtinThreadSettings.saving,
-      toSpace,
-      spaceAssistantEnabled,
-      session,
     ],
   );
 
@@ -1001,7 +972,6 @@ export const ChatPanel = ({
         savingWorkingDirectory
       )
         return;
-      setToSpace(false);
       setSavingAgentDraft(true);
       try {
         await saveConversationAgent(session, {
@@ -1276,16 +1246,8 @@ export const ChatPanel = ({
                     onRefreshProfiles={refreshAcpProfiles}
                     disabled={!isHistoryLoaded}
                     fallbackIcon={viewingQuestionAgentIcon}
-                    spaceAssistant={
-                      spaceAssistantEnabled && agentSelectorEditable && !remote
-                        ? {
-                            selected: toSpace,
-                            onSelect: () => setToSpace(true),
-                          }
-                        : undefined
-                    }
                   />
-                  {showWorkingDirectoryOverride && !toSpace ? (
+                  {showWorkingDirectoryOverride ? (
                     <WorkingDirectoryOverride
                       agentletId={selectedExternalDevice?.agentletId}
                       deviceName={selectedExternalDevice?.displayName}
@@ -1310,7 +1272,7 @@ export const ChatPanel = ({
               }
               acpSelectorsSlot={
                 <div className="contents" inert={ownerUnavailable}>
-                  {agentBinding.kind === 'external' && !toSpace ? (
+                  {agentBinding.kind === 'external' ? (
                     <AcpSessionSelectors
                       meta={acpSessionMeta}
                       source={acpSessionMetaSource}

@@ -17,7 +17,6 @@ import {
   agentBindingSchema,
   agentChatContextSchema,
   agentInputKindSchema,
-  chatAttachmentSchema,
   quotedCommentSchema,
   visibleCanvasGroundingSchema,
 } from './agent.js';
@@ -68,7 +67,6 @@ export const spaceAssistantTurnSchema = z.strictObject({
   inputKind: agentInputKindSchema.optional(),
   content: z.string().max(20_000),
   canvasContext: agentChatContextSchema.optional(),
-  attachments: z.array(chatAttachmentSchema).optional(),
   groundingVisual: visibleCanvasGroundingSchema.optional(),
   inkResources: inkResourceReferencesSchema.optional(),
   quotedComments: z.array(quotedCommentSchema).optional(),

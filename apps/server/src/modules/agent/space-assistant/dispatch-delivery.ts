@@ -101,7 +101,6 @@ async function startTurn(
         ...(await buildChatEnvelope({
           inputKind: turn.inputKind,
           content: turn.content,
-          attachments: turn.attachments,
           groundingVisual: turn.groundingVisual,
           inkResources: turn.inkResources,
           selectedNodes: turn.canvasContext?.selectedNodes,
@@ -239,12 +238,11 @@ export async function deliverToWorker(
 
   const message = record.body.turn.content.trim();
   if (agentThreadService.isActive(threadId, canvasId)) {
-    // A steered message carries text only; a turn with ink or attachments waits.
+    // A steered message carries text only; a turn with ink or a selection waits.
     const plain =
       message &&
       !record.body.turn.groundingVisual &&
       !record.body.turn.inkResources?.length &&
-      !record.body.turn.attachments?.length &&
       !record.body.turn.quotedComments?.length &&
       !record.body.turn.canvasContext?.selectedNodes.length;
     if (plain) {

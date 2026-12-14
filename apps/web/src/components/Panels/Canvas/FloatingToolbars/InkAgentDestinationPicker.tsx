@@ -24,6 +24,7 @@ import {
   MENU_GROUP_CLASS,
   MENU_SEPARATOR_CLASS,
 } from '@/components/Common/menuStyles';
+import { SpaceAssistantIcon } from '@/components/Common/SpaceAssistantIcon';
 import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
 import {
   AGENT_MENU_ROW_CLASS,
@@ -265,7 +266,11 @@ export function InkAgentDestinationPicker({
             }}
             onKeyDown={() => setQuiet(false)}
           >
-            {!assistantSelected && (
+            {assistantSelected ? (
+              <span className="shrink-0" aria-hidden>
+                <SpaceAssistantIcon />
+              </span>
+            ) : (
               <span className="shrink-0" aria-hidden>
                 {agent ? (
                   <AgentAvatarMark agent={agent} size={16} detail="full" />
@@ -285,7 +290,7 @@ export function InkAgentDestinationPicker({
         <div
           role="presentation"
           data-quiet={quiet ? '' : undefined}
-          className="[&[data-quiet]_*:focus-visible]:ring-0 [&[data-quiet]_[role=menuitem]:focus-visible]:bg-transparent"
+          className="[&[data-quiet]_*:focus-visible]:ring-0 [&[data-quiet]_[role=menuitem]:not([aria-current]):focus-visible]:bg-transparent"
           onKeyDown={() => setQuiet(false)}
         >
           {reason && (

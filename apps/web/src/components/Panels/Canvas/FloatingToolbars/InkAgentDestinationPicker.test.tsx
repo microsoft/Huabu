@@ -668,6 +668,8 @@ describe('InkAgentDestinationPicker', () => {
       // It reads as an option, not a heading: a hint, no fill, a rule under it.
       expect(items[0]?.textContent).toContain(en.spaceAssistant.hint);
       expect(items[0]?.getAttribute('aria-current')).toBeNull();
+      // Like the rows below it, it carries an icon.
+      expect(items[0]?.querySelector('svg')).not.toBeNull();
       expect(items[0]?.nextElementSibling?.getAttribute('role')).toBe(
         'separator',
       );
@@ -683,6 +685,8 @@ describe('InkAgentDestinationPicker', () => {
         conversations: [],
       });
       expect(trigger().textContent).toContain(en.spaceAssistant.name);
+      // The button that names it shows the same icon.
+      expect(trigger().querySelector('svg.lucide-route')).not.toBeNull();
       await openMenu();
       expect(row(en.spaceAssistant.name).getAttribute('aria-current')).toBe(
         'true',
