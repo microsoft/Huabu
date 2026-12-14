@@ -42,6 +42,8 @@ interface FragmentCommentPopoverProps {
    * once): Enter and the button send it, and nothing offers to add it.
    */
   sendOnly?: boolean;
+  /** The comment is being sent: it cannot be edited or sent again until that ends. */
+  busy?: boolean;
 }
 
 export function FragmentCommentPopover({
@@ -52,6 +54,7 @@ export function FragmentCommentPopover({
   children,
   addDisabled = false,
   sendOnly = false,
+  busy = false,
 }: FragmentCommentPopoverProps) {
   const { t } = useTranslation();
   const [comment, setComment] = useState('');
@@ -84,7 +87,7 @@ export function FragmentCommentPopover({
         className="flex flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          if (comment.trim() && !addDisabled) submit(comment);
+          if (comment.trim() && !addDisabled && !busy) submit(comment);
         }}
       >
         {/* The passage is already marked where it was selected, so the form
@@ -105,6 +108,7 @@ export function FragmentCommentPopover({
             aria-label={t('messages.fragmentComment')}
             placeholder={t('messages.fragmentCommentPlaceholder')}
             value={comment}
+            readOnly={busy}
             onChange={(event) => setComment(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
@@ -122,7 +126,7 @@ export function FragmentCommentPopover({
                 !event.shiftKey
               ) {
                 event.preventDefault();
-                if (comment.trim() && !addDisabled) {
+                if (comment.trim() && !addDisabled && !busy) {
                   (onSend ?? onAdd)(comment);
                 }
                 return;
@@ -150,7 +154,7 @@ export function FragmentCommentPopover({
               aria-label={addLabel}
               title={submitTitle}
               className="size-7 shrink-0 p-1"
-              disabled={!comment.trim() || addDisabled}
+              disabled={!comment.trim() || addDisabled || busy}
               onClick={(event) => {
                 if (
                   onSend &&
@@ -160,7 +164,7 @@ export function FragmentCommentPopover({
                   !event.shiftKey
                 ) {
                   event.preventDefault();
-                  if (comment.trim() && !addDisabled) {
+                  if (comment.trim() && !addDisabled && !busy) {
                     onSend(comment);
                   }
                 }

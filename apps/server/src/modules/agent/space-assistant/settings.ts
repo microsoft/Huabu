@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
+
 import {
   DEFAULT_SPACE_ASSISTANT_SETTINGS,
   HUABU_AGENT_PROFILE_ID,
@@ -12,7 +14,7 @@ import { settingsRecordKey } from '../../identity/personal-settings.js';
 import { getServerRecords } from '../../storage/index.js';
 import { listAvailableAgentProfiles } from '../selectable-agent-profile.js';
 
-import type { SpaceAssistantSettings } from '@huabu/shared';
+import type { AgentProfileView, SpaceAssistantSettings } from '@huabu/shared';
 
 const log = getLogger('space-assistant-settings');
 
@@ -52,10 +54,19 @@ export async function resolveRouterProfileId(
   settings: SpaceAssistantSettings,
 ): Promise<string | null> {
   if (settings.routerProfileId) return settings.routerProfileId;
-  const profiles = await listAvailableAgentProfiles();
-  const claude = profiles.find(
-    (profile) =>
-      profile.id !== HUABU_AGENT_PROFILE_ID && /claude/i.test(profile.alias),
-  );
-  return claude?.id ?? null;
+  const registry = getAgentProfileRegistry();
+  for (const available of await listAvailableAgentProfiles()) {
+    if (available.id === HUABU_AGENT_PROFILE_ID) continue;
+    // By how the Profile is launched, not by its name, which anyone may edit.
+    const profile = await registry?.getProfile(available.id).catch(() => null);
+    if (profile && isClaudeProfile(profile)) return available.id;
+  }
+  return null;
+}
+
+/** Whether a Profile launches Claude (its harness, or the CLI its command names). */
+function isClaudeProfile(profile: AgentProfileView): boolean {
+  return 'harnessId' in profile.launch
+    ? profile.launch.harnessId === 'claude'
+    : profile.metadata?.cliId === 'claude';
 }

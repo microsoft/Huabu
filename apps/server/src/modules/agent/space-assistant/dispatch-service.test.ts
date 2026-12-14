@@ -80,6 +80,7 @@ import {
 } from './dispatch-service.js';
 import { dispatchStore } from './dispatch-store.js';
 import { RouterError } from './router-session.js';
+import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 import { SteerUnconfirmedError } from '../acp/steer.js';
 
 import type { SpaceWorker } from './worker-table.js';
@@ -919,6 +920,23 @@ describe('SpaceDispatchService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('queues a message only while the Space is not held by the artifact sweep', async () => {
+    const { service, deps } = setup();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sweeping = withCanvasMutexes(['space-1'], () => held);
+    const submitting = service.submit(body('r1'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The sweep is between its last read of the queue and removing files.
+    expect(await dispatchStore.get('r1')).toBeUndefined();
+    release();
+    await sweeping;
+    await submitting;
+    expect(await dispatchStore.get('r1')).toBeDefined();
   });
 
   it('delivers messages for one worker in the order they were sent', async () => {

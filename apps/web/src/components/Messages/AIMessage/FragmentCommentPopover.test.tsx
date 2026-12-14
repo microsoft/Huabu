@@ -29,7 +29,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-async function render(props: { sendOnly?: boolean }) {
+async function render(props: { sendOnly?: boolean; busy?: boolean }) {
   const onAdd = vi.fn();
   const onSend = vi.fn();
   const host = document.createElement('div');
@@ -87,5 +87,17 @@ describe('FragmentCommentPopover', () => {
     expect(onSend).toHaveBeenCalledWith('a comment');
     expect(onAdd).not.toHaveBeenCalled();
     expect(button.getAttribute('aria-label')).toBe('chat.send');
+  });
+
+  it('cannot be edited or sent again while the comment is on its way', async () => {
+    const { onSend, field, button } = await render({
+      sendOnly: true,
+      busy: true,
+    });
+    expect(field.readOnly).toBe(true);
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await type(field, 'more words');
+    await act(async () => button.click());
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

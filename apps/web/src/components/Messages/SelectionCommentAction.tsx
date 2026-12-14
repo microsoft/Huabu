@@ -237,6 +237,8 @@ export function DocumentCommentEditor({
   const spaceAssistantOffered =
     useSpaceAssistantStore((state) => state.enabled) && !!canvasId && canWrite;
   const [toSpace, setToSpace] = useState(false);
+  // A comment is on its way to the Space Assistant: the form is not edited meanwhile.
+  const [sending, setSending] = useState(false);
   // Kept for a comment sent again after an answer was lost.
   const spaceRequest = useRef<{ key: string; id: string } | null>(null);
   const spaceChosen = toSpace && spaceAssistantOffered;
@@ -488,6 +490,7 @@ export function DocumentCommentEditor({
       spaceRequest.current,
       JSON.stringify([canvasId, quoted, comment]),
     );
+    setSending(true);
     void sendToSpaceAssistant({
       canvasId,
       requestId: spaceRequest.current.id,
@@ -501,7 +504,10 @@ export function DocumentCommentEditor({
       agentBinding,
     }).then((accepted) => {
       if (accepted) onDismiss();
-      else staged.current = false;
+      else {
+        staged.current = false;
+        setSending(false);
+      }
     });
     return true;
   }
@@ -577,6 +583,7 @@ export function DocumentCommentEditor({
       onAdd={stage}
       onSend={send}
       sendOnly={spaceChosen}
+      busy={sending}
       addDisabled={
         !spaceChosen &&
         (target.loading || unavailable || (!target.destination && !newChoice))

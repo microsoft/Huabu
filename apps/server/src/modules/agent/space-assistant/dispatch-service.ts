@@ -38,6 +38,7 @@ import {
 } from './settings.js';
 import { readSpaceWorkers } from './worker-table.js';
 import { getLogger } from '../../../utils/logger.js';
+import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 import {
   callerAccess,
   personalOwnerKey,
@@ -286,11 +287,17 @@ export class SpaceDispatchService {
     }
     if (!(await this.deps.readWorkers(body.canvasId)))
       throw new SpaceNotFoundError(body.canvasId);
-    const { record } = await this.deps.store.add(body, {
-      workspaceId,
-      owner: personalOwnerKey(),
-      routerProfileId: await resolveRouterProfileId(settings),
-    });
+    const routerProfileId = await resolveRouterProfileId(settings);
+    // Taken with the Space's Canvas mutex, which the artifact sweep holds from
+    // its last read of the queue to the removal of a file: the message is in
+    // the queue before that read or after the removal, never between.
+    const { record } = await withCanvasMutexes([body.canvasId], () =>
+      this.deps.store.add(body, {
+        workspaceId,
+        owner: personalOwnerKey(),
+        routerProfileId,
+      }),
+    );
     if (!this.ownedHere(record, body.canvasId))
       throw new DispatchConflictError();
     this.kick();

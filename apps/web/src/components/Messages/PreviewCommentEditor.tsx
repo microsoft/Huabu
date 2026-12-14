@@ -59,6 +59,8 @@ export function PreviewCommentEditor({
     !!capture.source.canvasId &&
     canWrite;
   const [toSpace, setToSpace] = useState(false);
+  // A comment is on its way to the Space Assistant: the form is not edited meanwhile.
+  const [sending, setSending] = useState(false);
   // Kept for a comment sent again after an answer was lost.
   const spaceRequest = useRef<{ key: string; id: string } | null>(null);
   const spaceChosen = toSpace && spaceAssistantOffered;
@@ -121,6 +123,7 @@ export function PreviewCommentEditor({
     }
     const { source } = capture;
     staged.current = true;
+    setSending(true);
     spaceRequest.current = retainedRequestId(
       spaceRequest.current,
       JSON.stringify([capture.selection.text, source, comment]),
@@ -146,7 +149,10 @@ export function PreviewCommentEditor({
     }).then((accepted) => {
       // The form stays until the Server has the message.
       if (accepted) onDismiss();
-      else staged.current = false;
+      else {
+        staged.current = false;
+        setSending(false);
+      }
     });
   };
   return (
@@ -155,6 +161,7 @@ export function PreviewCommentEditor({
       onDismiss={onDismiss}
       addDisabled={!spaceChosen && (!target.available || target.loading)}
       sendOnly={spaceChosen}
+      busy={sending}
       onAdd={(comment) => {
         if (!comment.trim() || staged.current) return;
         if (spaceChosen) return sendSpace(comment);

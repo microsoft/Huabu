@@ -104,6 +104,25 @@ describe('sendToSpaceAssistant', () => {
     expect(await sending).toBe(true);
   });
 
+  it('gives a second message about the same node a place of its own while the first card waits', async () => {
+    const first = send();
+    const second = sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'and a table' },
+      source: { x: 0, y: 0, width: 100, height: 100 },
+      sourceNodeIds: ['n1'],
+      agentBinding: { kind: 'internal' },
+    });
+    const [a, b] = cards();
+    expect(a && b).toBeTruthy();
+    const apart =
+      Math.abs((a?.x ?? 0) - (b?.x ?? 0)) >= (a?.width ?? 1) ||
+      Math.abs((a?.y ?? 0) - (b?.y ?? 0)) >= (a?.height ?? 1);
+    expect(apart).toBe(true);
+    void first;
+    void second;
+  });
+
   it('sends one request that carries the placement, sources and Agent', async () => {
     await send();
     const body = mocks.submit.mock.calls[0]?.[0];

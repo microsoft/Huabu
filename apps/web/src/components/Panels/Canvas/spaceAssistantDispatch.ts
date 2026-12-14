@@ -173,8 +173,25 @@ export async function sendToSpaceAssistant(
   const requestId = send.requestId ?? createId('request');
   const cardId = `${IMPORT_PLACEHOLDER_ID_PREFIX}space-${requestId}`;
   const size = getNodeDefaultSize('question');
+  // The cards of messages still on their way take room too: two sent in a row
+  // about the same node would otherwise be given the same place.
+  const pendingCards = useImportPlaceholderStore
+    .getState()
+    .placeholders.filter(
+      (card) => card.canvasId === canvasId && card.id !== cardId,
+    )
+    .map((card) => ({
+      id: card.id,
+      type: card.nodeType,
+      position: { x: card.x, y: card.y },
+      width: card.width,
+      height: card.height,
+    }));
   const placement = computeAdjacentNodePlacement({
-    nodes: useCanvasStore.getState().nodes as NestableNode[],
+    nodes: [
+      ...useCanvasStore.getState().nodes,
+      ...pendingCards,
+    ] as unknown as NestableNode[],
     source: send.source ?? placementSource(canvasId, send.sourceNodeIds),
     nodeType: 'question',
     side: 'bottom',
