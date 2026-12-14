@@ -25,7 +25,7 @@
 
 import { rm } from 'node:fs/promises';
 
-import { stripLegacyPortalTopology } from '@huabu/shared';
+import { DEFAULT_SPACE_TITLE, stripLegacyPortalTopology } from '@huabu/shared';
 import { seedNodeOrder } from '@huabu/shared/canvas-engine';
 
 import {
@@ -567,7 +567,7 @@ export function workspaceDirectory(workspaceId: string): string | null {
 function defaultSpaceTitle(
   existing: readonly { readonly title: string | null }[],
 ): string {
-  const base = 'Untitled';
+  const base = DEFAULT_SPACE_TITLE;
   const titles = new Set(existing.map((space) => space.title));
   if (!titles.has(base)) return base;
 
