@@ -56,6 +56,9 @@ function fakeScope(blobs: Record<string, Buffer>): BlobScope {
     async delete() {
       return false;
     },
+    async deleteIfUnchanged() {
+      return false;
+    },
     async deleteAll() {},
   };
 }

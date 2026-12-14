@@ -134,6 +134,29 @@ export function describeBlobStoreContract(
       expect(await blobs.delete('never-there.bin')).toBe(false);
     });
 
+    it('deletes a blob only while it is unchanged since it was looked at', async () => {
+      const blobs = await scope();
+      const looked = await blobs.put('moved.bin', Buffer.from('one'));
+      // Some backends keep time to the second.
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await blobs.put('moved.bin', Buffer.from('two'));
+
+      expect(await blobs.deleteIfUnchanged('moved.bin', looked.updatedAt)).toBe(
+        false,
+      );
+      expect(await blobs.read('moved.bin')).toEqual(Buffer.from('two'));
+
+      const current = await blobs.head('moved.bin');
+      expect(
+        await blobs.deleteIfUnchanged('moved.bin', current?.updatedAt ?? -1),
+      ).toBe(true);
+      expect(await blobs.head('moved.bin')).toBeNull();
+      // Absent is an answer too.
+      expect(await blobs.deleteIfUnchanged('moved.bin', looked.updatedAt)).toBe(
+        false,
+      );
+    });
+
     it('refuses to delete a name a bounded scope does not own', async () => {
       const h = await createHarness();
       harness = h;

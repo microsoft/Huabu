@@ -188,6 +188,18 @@ export interface BlobScope {
    */
   delete(name: string): Promise<boolean>;
 
+  /**
+   * Remove one blob only if it was last written at `updatedAt`, the time
+   * {@link list} or {@link head} reported. Resolves to whether it was removed:
+   * `false` when it is absent or has been written since.
+   *
+   * The comparison and the removal are one step with respect to writes this
+   * Server makes to the same name, so bytes written between a caller's look
+   * and its removal are never removed unseen. Another process writing the
+   * same name is not covered on Disk.
+   */
+  deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean>;
+
   /** Remove every blob in this scope. Deleting a Space sweeps every area. */
   deleteAll(): Promise<void>;
 }

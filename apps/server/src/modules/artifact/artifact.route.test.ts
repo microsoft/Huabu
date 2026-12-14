@@ -100,6 +100,8 @@ function installDeleteBlock(canvasId: string): {
         list: () => delegate.list(),
         materialize: (name) => delegate.materialize(name),
         delete: (name) => delegate.delete(name),
+        deleteIfUnchanged: (name, updatedAt) =>
+          delegate.deleteIfUnchanged(name, updatedAt),
         async deleteAll() {
           if (id === canvasId) {
             started.resolve();

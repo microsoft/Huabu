@@ -43,6 +43,7 @@ import {
   renameOverWithRetry,
   resolveDirectChildPath,
 } from '../../../../utils/fs.js';
+import { createKeyedMutex } from '../../../../utils/keyed-mutex.js';
 import { getWorkspaceKey } from '../../../workspace.js';
 import {
   BlobNameError,
@@ -71,6 +72,13 @@ import type { Readable } from 'node:stream';
  * recognizably not-a-blob behind.
  */
 const TEMP_PREFIX = '.blobtmp-';
+
+/**
+ * Serializes, per file, the step that publishes a write and the step that
+ * removes a blob only if it is unchanged, so one cannot land between the
+ * other's look and its removal.
+ */
+const serializePublish = createKeyedMutex<string>();
 
 /** Scope directory entries that are in-flight writes, not blobs. */
 function isTempEntry(entry: string): boolean {
@@ -251,7 +259,7 @@ class DiskBlobScope implements BlobScope {
       // describes the bytes we wrote rather than whatever a concurrent
       // writer may have put at `full` by the time we look.
       const stats = await stat(temp);
-      await renameOverWithRetry(temp, full);
+      await serializePublish(full, () => renameOverWithRetry(temp, full));
       return {
         name: safe,
         size: stats.size,
@@ -332,6 +340,23 @@ class DiskBlobScope implements BlobScope {
       if (isMissing(err)) return false;
       throw err;
     }
+  }
+
+  async deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean> {
+    const placement = this.#placement();
+    const safe = this.#assertMember(placement, name);
+    const full = blobPath(placement.directory, safe);
+    return serializePublish(full, async () => {
+      const current = await this.#headAt(placement.directory, safe);
+      if (!current || current.updatedAt !== updatedAt) return false;
+      try {
+        await unlink(full);
+        return true;
+      } catch (err) {
+        if (isMissing(err)) return false;
+        throw err;
+      }
+    });
   }
 
   async deleteAll(): Promise<void> {

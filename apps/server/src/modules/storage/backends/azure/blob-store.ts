@@ -379,6 +379,41 @@ class AzureBlobScope implements BlobScope {
       .deleteIfExists({ deleteSnapshots: 'include' });
     return response.succeeded;
   }
+  async deleteIfUnchanged(input: string, updatedAt: number): Promise<boolean> {
+    const name = this.name(input);
+    const containerUrl = new URL(this.container.url);
+    containerUrl.search = '';
+    // The mutex keeps this Server's own upload from committing between the
+    // look and the delete; the ETag condition holds against any other writer.
+    return serializeUpload(
+      `${containerUrl.href}/${this.key(name)}`,
+      async () => {
+        this.guard();
+        const client = this.container.getBlobClient(this.key(name));
+        let properties;
+        try {
+          properties = await client.getProperties();
+        } catch (error) {
+          if (missing(error)) return false;
+          throw error;
+        }
+        if ((properties.lastModified?.getTime() ?? 0) !== updatedAt)
+          return false;
+        try {
+          const response = await client.deleteIfExists({
+            deleteSnapshots: 'include',
+            conditions: { ifMatch: properties.etag },
+          });
+          return response.succeeded;
+        } catch (error) {
+          // 412: written since the look.
+          if ((error as { statusCode?: number }).statusCode === 412)
+            return false;
+          throw error;
+        }
+      },
+    );
+  }
   async deleteAll(): Promise<void> {
     this.guard();
     // Prefix includes Workspace, Space and area plus a trailing separator.

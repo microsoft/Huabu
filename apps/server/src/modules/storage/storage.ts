@@ -958,6 +958,9 @@ function guardedBlobScope(
     delete(name: string): Promise<boolean> {
       return delegate.delete(name);
     },
+    deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean> {
+      return delegate.deleteIfUnchanged(name, updatedAt);
+    },
     deleteAll(): Promise<void> {
       return delegate.deleteAll();
     },

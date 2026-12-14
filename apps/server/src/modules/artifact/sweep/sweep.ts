@@ -660,15 +660,15 @@ async function decide(
         }
         continue;
       }
-      if (unused) {
-        // Written again since it was listed: the new bytes are not old.
-        const current = await blobs.artifacts.head(blob.name);
-        if (current?.updatedAt === blob.updatedAt) {
-          await blobs.artifacts.delete(blob.name);
-          add(report.setAside, blob);
-          record.aside.push(blob.name);
-          continue;
-        }
+      // Written again since it was listed: the new bytes are not old, and
+      // are not removed.
+      if (
+        unused &&
+        (await blobs.artifacts.deleteIfUnchanged(blob.name, blob.updatedAt))
+      ) {
+        add(report.setAside, blob);
+        record.aside.push(blob.name);
+        continue;
       }
       await blobs.held.delete(blob.name);
     }
