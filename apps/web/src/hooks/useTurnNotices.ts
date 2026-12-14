@@ -14,6 +14,7 @@ import {
   composeNotice,
   createTurnWatcher,
   readConversations,
+  type NoticeWording,
   type TurnEvent,
 } from '@/utils/turnNotices';
 import { markTouches } from '@/utils/unseenChanges';
@@ -26,6 +27,21 @@ import type { DesktopTabNotice } from '@huabu/shared/desktop-tabs';
 
 /** Events this close together are told as one notice. */
 const GATHER_MS = 1_000;
+
+/** The title of one kind of notice, with the conversation's name or without. */
+const titled =
+  (kind: 'done' | 'error' | 'approval') =>
+  (name: string): string =>
+    name
+      ? i18n.t(`turnNotices.${kind}Named`, { name })
+      : i18n.t(`turnNotices.${kind}`);
+
+const WORDING: NoticeWording = {
+  done: titled('done'),
+  error: titled('error'),
+  approval: titled('approval'),
+  several: (count) => i18n.t('turnNotices.several', { count }),
+};
 
 /**
  * Tell a person who is elsewhere that an Agent in this Space finished,
@@ -98,13 +114,8 @@ export function useTurnNotices(canvasId: string | undefined): void {
       gathered = [];
       const notice = composeNotice(
         events,
-        useCanvasStore.getState().canvasTitle || i18n.t('canvasList.untitled'),
-        {
-          done: i18n.t('turnNotices.done'),
-          error: i18n.t('turnNotices.error'),
-          approval: i18n.t('turnNotices.approval'),
-          several: (count) => i18n.t('turnNotices.several', { count }),
-        },
+        useCanvasStore.getState().canvasTitle,
+        WORDING,
         readNoticePreferences(),
       );
       if (!notice) return;

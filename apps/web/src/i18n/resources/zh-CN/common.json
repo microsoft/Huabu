@@ -107,8 +107,11 @@
   },
   "turnNotices": {
     "done": "做完了",
+    "doneNamed": "{{name}} 做完了",
     "error": "出错了",
-    "approval": "等你批准后才能继续",
+    "errorNamed": "{{name}} 出错了",
+    "approval": "等你批准",
+    "approvalNamed": "{{name}} 等你批准",
     "several": "{{count}} 个对话有新进展"
   },
   "sigil": {

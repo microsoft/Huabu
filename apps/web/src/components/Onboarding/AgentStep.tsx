@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { Check, Copy, RefreshCw } from 'lucide-react';
+import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -228,7 +228,7 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
               disabled={loading}
               onClick={lookAgain}
             >
-              {loading ? <Spinner size="sm" /> : <RefreshCw aria-hidden />}
+              {loading && <Spinner size="sm" />}
               {t('onboarding.detectAgain')}
             </Button>
             <Button

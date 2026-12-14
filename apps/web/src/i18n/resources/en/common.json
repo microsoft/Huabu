@@ -107,8 +107,11 @@
   },
   "turnNotices": {
     "done": "Finished",
+    "doneNamed": "{{name}} finished",
     "error": "Failed",
-    "approval": "Waiting for your approval",
+    "errorNamed": "{{name}} failed",
+    "approval": "Needs your approval",
+    "approvalNamed": "{{name}} needs your approval",
     "several": "{{count}} conversations have news"
   },
   "sigil": {

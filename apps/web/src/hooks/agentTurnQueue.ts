@@ -210,6 +210,9 @@ async function drainAgentTurnQueue(
       const reject = () => {
         const current = useChatStore.getState();
         current.setQueuedTurnStatus(threadId, next.id, 'pending');
+        // A steer that failed to go out is an ordinary queued row again, so
+        // it can be removed or resumed instead of reading "Sending…".
+        current.clearQueuedTurnSteer(threadId, next.id);
         current.setQueuePaused(threadId, true);
       };
       try {

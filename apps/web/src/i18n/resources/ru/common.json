@@ -109,8 +109,11 @@
   },
   "turnNotices": {
     "done": "Завершено",
+    "doneNamed": "{{name}}: завершено",
     "error": "Ошибка",
+    "errorNamed": "{{name}}: ошибка",
     "approval": "Ожидает вашего подтверждения",
+    "approvalNamed": "{{name}}: ожидает вашего подтверждения",
     "several": "Новое в беседах: {{count}}"
   },
   "sigil": {
