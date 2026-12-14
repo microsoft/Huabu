@@ -449,11 +449,12 @@ describe('composeNotice', () => {
           text: 'E'.repeat(5000),
         }),
       ],
-      'Untitled',
+      'S'.repeat(900),
       wording,
       on,
     );
-    expect(long?.title.length).toBeLessThanOrEqual(200);
+    // A long name is cut, not what happened or where.
+    expect(long?.title).toBe(`${'L'.repeat(39)}… failed · ${'S'.repeat(39)}…`);
     expect(long?.body.length).toBeLessThanOrEqual(300);
     const many = composeNotice(
       Array.from({ length: 80 }, (_, index) =>

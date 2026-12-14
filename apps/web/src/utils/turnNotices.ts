@@ -75,6 +75,11 @@ const SENTENCE_LIMIT = 140;
 const NOTICE_NODE_LIMIT = 64;
 const NOTICE_KEY_LIMIT = 64;
 const NOTICE_TITLE_LIMIT = 200;
+/**
+ * How much of a name a title carries. A notification shows one line of
+ * title, so a long name is cut here, where it leaves what happened in view.
+ */
+const NOTICE_NAME_LIMIT = 40;
 const NOTICE_BODY_LIMIT = 300;
 
 function clip(text: string, limit: number): string {
@@ -332,13 +337,15 @@ export function composeNotice(
     clip(
       isDefaultSpaceTitle(spaceTitle)
         ? what
-        : `${what}${SEPARATOR}${spaceTitle.trim()}`,
+        : `${what}${SEPARATOR}${clip(spaceTitle.trim(), NOTICE_NAME_LIMIT)}`,
       NOTICE_TITLE_LIMIT,
     );
   if (told.length === 1)
     return {
       keys: [only.key],
-      title: title(wording[only.kind](only.label.trim())),
+      title: title(
+        wording[only.kind](clip(only.label.trim(), NOTICE_NAME_LIMIT)),
+      ),
       // An approval has nothing more to say than its title.
       body: clip(only.kind === 'approval' ? '' : only.text, NOTICE_BODY_LIMIT),
       nodeIds,
