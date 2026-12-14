@@ -84,9 +84,9 @@ interface ElectronMenuLabels {
   toggleFullScreen: string;
   newCanvas: string;
   import: string;
-  switchWorkspace: string;
   settings: string;
   checkForUpdates: string;
+  setupGuide: string;
   userHandbook: string;
   keyboardShortcuts: string;
   troubleshooting: string;
@@ -106,17 +106,16 @@ interface ElectronMenuApi {
   /**
    * Push localized labels + capability flags to the main process so it
    * can (re)build the menu bar. Call on mount and whenever the language
-   * or `canChangeWorkspace` capability changes.
+   * or the update state changes.
    */
   configure: (config: {
     labels: ElectronMenuLabels;
-    canChangeWorkspace: boolean;
     canCheckForUpdates: boolean;
   }) => void;
   /**
    * Subscribe to native menu-item activations; returns an unsubscribe
    * function. Command ids: 'new-canvas' | 'import-canvas' |
-   * 'switch-workspace' | 'open-settings' | 'open-handbook' |
+   * 'open-settings' | 'open-onboarding' | 'open-handbook' |
    * 'open-shortcuts'.
    */
   onCommand: (cb: (command: string) => void) => () => void;

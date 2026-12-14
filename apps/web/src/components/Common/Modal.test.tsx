@@ -39,6 +39,47 @@ describe('Modal overlay', () => {
     expect(overlay?.style.zIndex).toBe('9999');
   });
 
+  it('closes on Escape, but not on the Escape that ends an IME composition', () => {
+    const onClose = vi.fn();
+    act(() => {
+      root.render(<Modal isOpen title="Confirm" onClose={onClose} />);
+    });
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', ...init }),
+        );
+      });
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    expect(onClose).not.toHaveBeenCalled();
+    press({});
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('gives Escape to the dialog holding focus when two are open', () => {
+    const closeUnder = vi.fn();
+    const closeOver = vi.fn();
+    act(() => {
+      root.render(
+        <>
+          <Modal isOpen title="Under" onClose={closeUnder} />
+          <Modal isOpen title="Over" onClose={closeOver}>
+            <button data-testid="inside">inside</button>
+          </Modal>
+        </>,
+      );
+    });
+    act(() =>
+      document.querySelector<HTMLElement>('[data-testid="inside"]')?.focus(),
+    );
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    });
+    expect(closeOver).toHaveBeenCalledOnce();
+    expect(closeUnder).not.toHaveBeenCalled();
+  });
+
   it('honors initial focus and restores the trigger on close', async () => {
     const trigger = document.createElement('button');
     document.body.append(trigger);

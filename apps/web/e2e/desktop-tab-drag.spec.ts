@@ -13,7 +13,6 @@ test.beforeEach(async ({ page }) => {
       activeId: 'a',
       workspaceId: 'workspace',
       busy: false,
-      canChangeWorkspace: false,
       tabs: ['home', 'a', 'b', 'c'].map((id) => ({
         id,
         canvasId: id === 'home' ? null : id,
@@ -66,7 +65,6 @@ test.beforeEach(async ({ page }) => {
         storageSnapshot: () => ({ ok: true, values: {} }),
         setPreference: () => ({ ok: true }),
         onPreference: () => () => {},
-        onHomeMenu: () => () => {},
         onNavigate: () => () => {},
         onPrepareClose: () => () => {},
         onSpacesDeleted: () => () => {},

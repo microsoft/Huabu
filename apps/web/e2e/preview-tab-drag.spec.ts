@@ -25,7 +25,7 @@ async function workspace(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/setup');
+  await page.goto('/spaces');
   await page.waitForFunction(() =>
     performance
       .getEntriesByType('resource')
