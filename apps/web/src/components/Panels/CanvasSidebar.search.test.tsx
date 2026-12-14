@@ -22,16 +22,21 @@ import { isMac } from '@/utils/platform';
 
 import { CanvasSidebar } from './CanvasSidebar';
 
+import type { WorkspaceActiveAgentSpace } from '@huabu/shared';
+
+const mocks = vi.hoisted(() => ({
+  remoteSpaces: [] as WorkspaceActiveAgentSpace[],
+}));
+
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock('@/api/canvasSearch', () => ({ streamCanvasSearch: vi.fn() }));
 vi.mock('@/components/Common/Loading', () => ({ Loading: () => null }));
-vi.mock('./CanvasTopicsPanel/useWorkspaceActiveAgents', () => {
-  const spaces: never[] = [];
-  return { useWorkspaceActiveAgents: () => spaces };
-});
+vi.mock('./CanvasTopicsPanel/useWorkspaceActiveAgents', () => ({
+  useWorkspaceActiveAgents: () => mocks.remoteSpaces,
+}));
 vi.mock('./CanvasLayerPanel/CanvasLayerTree', () => ({
   CanvasLayerTree: () => null,
 }));
@@ -120,6 +125,7 @@ async function finishDebounce() {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  mocks.remoteSpaces = [];
   vi.mocked(streamCanvasSearch).mockReset();
   vi.mocked(streamCanvasSearch).mockImplementation(async (_id, { onEvent }) => {
     onEvent({
@@ -317,6 +323,140 @@ describe('sidebar search ownership', () => {
       canvasIds: ['canvas-1', 'canvas-2'],
     });
   });
+
+  it.each(['attention', 'activity'] as const)(
+    'preserves an active Workspace search when live %s reorders the same Spaces',
+    async (update) => {
+      vi.mocked(streamCanvasSearch).mockImplementation(
+        () => new Promise<void>(() => {}),
+      );
+      useWorkspaceStore.setState({
+        spaceTitles: { 'canvas-1': 'Space 1', 'canvas-2': 'Space 2' },
+        spaceSummaries: {
+          'canvas-1': { updatedAt: 100 },
+          'canvas-2': { updatedAt: 200 },
+        },
+      });
+      useHiddenSpacesStore.setState({ showHiddenSpaces: true });
+      act(() => root.render(<SidebarHarness />));
+      typeQuery();
+      await finishDebounce();
+      const requests = vi.mocked(streamCanvasSearch).mock.calls;
+      expect(requests.map(([id]) => id)).toEqual(['canvas-2', 'canvas-1']);
+      act(() => {
+        for (const [, request] of requests) {
+          request.onEvent({
+            type: 'match',
+            tier: 'meta',
+            match: {
+              nodeId: 'node-a',
+              nodeType: 'note',
+              label: 'example',
+              field: 'label',
+              snippet: 'example',
+              matchStart: 0,
+              matchLength: 7,
+              occurrenceIndex: 0,
+            },
+          });
+        }
+      });
+      press(input(), 'ArrowDown');
+      press(input(), 'ArrowDown');
+      press(input(), 'Enter');
+      expect(useSearchStore.getState().collapsedNodeIds).toEqual(
+        new Set(['canvas-1:node-a']),
+      );
+      const { scope, results, collapsedNodeIds } = useSearchStore.getState();
+
+      act(() => {
+        if (update === 'attention') {
+          mocks.remoteSpaces = [
+            {
+              canvasId: 'canvas-1',
+              title: 'Space 1',
+              updatedAt: 100,
+              agents: [
+                {
+                  nodeId: 'agent-1',
+                  threadId: 'thread-1',
+                  title: 'Running Agent',
+                  status: 'running',
+                  lastActivityAt: 100,
+                },
+              ],
+            },
+          ];
+        } else {
+          useWorkspaceStore.setState({
+            spaceSummaries: {
+              'canvas-1': { updatedAt: 300 },
+              'canvas-2': { updatedAt: 200 },
+            },
+          });
+        }
+        root.render(<SidebarHarness />);
+      });
+      expect(useSearchStore.getState().scope).toBe(scope);
+      expect(useSearchStore.getState().results).toBe(results);
+      expect(useSearchStore.getState().collapsedNodeIds).toBe(collapsedNodeIds);
+      expect(useSearchStore.getState().isStreaming).toBe(true);
+      expect(requests.every(([, request]) => !request.signal?.aborted)).toBe(
+        true,
+      );
+      expect(input().value).toBe('example');
+
+      act(() =>
+        useWorkspaceStore.setState({
+          spaceTitles: { ...useWorkspaceStore.getState().spaceTitles },
+        }),
+      );
+      await finishDebounce();
+      expect(streamCanvasSearch).toHaveBeenCalledTimes(2);
+      expect(useSearchStore.getState().scope).toBe(scope);
+      press(input(), 'Enter');
+      expect(useSearchStore.getState().collapsedNodeIds.size).toBe(0);
+    },
+  );
+
+  it.each([false, true])(
+    'restarts an active search when hidden Space visibility changes from %s',
+    async (showHiddenSpaces) => {
+      vi.mocked(streamCanvasSearch).mockImplementation(
+        () => new Promise<void>(() => {}),
+      );
+      useWorkspaceStore.setState({
+        spaceTitles: { 'canvas-1': 'Space 1', 'canvas-2': 'Space 2' },
+      });
+      useHiddenSpacesStore.setState({
+        hiddenCanvasIds: ['canvas-2'],
+        showHiddenSpaces,
+      });
+      act(() => root.render(<SidebarHarness />));
+      typeQuery();
+      await finishDebounce();
+      const requests = [...vi.mocked(streamCanvasSearch).mock.calls];
+      expect(requests.map(([id]) => id)).toEqual(
+        showHiddenSpaces ? ['canvas-1', 'canvas-2'] : ['canvas-1'],
+      );
+
+      act(() =>
+        useHiddenSpacesStore.getState().setShowHiddenSpaces(!showHiddenSpaces),
+      );
+
+      expect(requests.every(([, request]) => request.signal?.aborted)).toBe(
+        true,
+      );
+      expect(input().value).toBe('example');
+      expect(useSearchStore.getState().results).toEqual([]);
+      expect(useSearchStore.getState().scope).toEqual({
+        kind: 'workspace',
+        canvasIds: showHiddenSpaces ? ['canvas-1'] : ['canvas-1', 'canvas-2'],
+      });
+      await finishDebounce();
+      expect(streamCanvasSearch).toHaveBeenCalledTimes(3);
+    },
+  );
 
   it.each(['Space', 'Workspace', 'unmount'])(
     'closes the session and cancels streaming on %s changes',

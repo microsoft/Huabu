@@ -40,15 +40,19 @@ const searchShortcutTokens = shortcutTokens(searchShortcutKeys);
 
 function ensureSearchScope(nextScope: SearchScope): void {
   const s = useSearchStore.getState();
-  const same =
-    nextScope.kind === 'canvas'
-      ? s.scope?.kind === 'canvas' && s.scope.canvasId === nextScope.canvasId
-      : s.scope?.kind === 'workspace' &&
-        s.scope.canvasIds.length === nextScope.canvasIds.length &&
-        s.scope.canvasIds.every(
-          (id, index) => id === nextScope.canvasIds[index],
-        );
-  if (same) return;
+  if (nextScope.kind === 'canvas') {
+    if (s.scope?.kind === 'canvas' && s.scope.canvasId === nextScope.canvasId) {
+      return;
+    }
+  } else if (s.scope?.kind === 'workspace') {
+    const nextIds = new Set(nextScope.canvasIds);
+    if (
+      s.scope.canvasIds.length === nextScope.canvasIds.length &&
+      s.scope.canvasIds.every((id) => nextIds.has(id))
+    ) {
+      return;
+    }
+  }
 
   const query = s.query;
   s.open(nextScope);
