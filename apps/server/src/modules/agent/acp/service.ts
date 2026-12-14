@@ -40,6 +40,7 @@ import {
 } from './profile-snapshot.js';
 import { registerTurnHostEvents } from './turn-host-events.js';
 import { renderExternalAgentSystemPreamble } from '../../../prompt/external-agent/system-preamble.js';
+import { agentWritePresence } from '../../canvas/agent-write-presence.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
   agenetes,
@@ -388,6 +389,11 @@ export async function* runAcpAgent(
         },
       )
     : () => {};
+  // While this turn runs, the Space shows what the Agent is writing; see
+  // agent-write-presence.ts. Ends with the turn, however it ends.
+  const finishWritePresence = canvasId
+    ? agentWritePresence.beginTurn(canvasId, opts.threadId, binding.alias)
+    : () => {};
   signal?.addEventListener('abort', finishInk, { once: true });
   try {
     signal?.throwIfAborted();
@@ -412,5 +418,6 @@ export async function* runAcpAgent(
     signal?.removeEventListener('abort', finishInk);
     finishInk();
     hostEvents.stop();
+    finishWritePresence();
   }
 }

@@ -78,6 +78,9 @@ import {
 } from '../agent/agent-thread.service.js';
 import { conversationTitleService } from '../agent/conversation-title.service.js';
 import * as selectableProfiles from '../agent/selectable-agent-profile.js';
+import { agentWritePresence } from '../canvas/agent-write-presence.js';
+import { canvasPresence } from '../canvas/canvas-presence.js';
+import { presenceSpaceKey } from '../canvas/presence-space-key.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { ServiceProvisionError } from '../services/index.js';
 import { createCanvas } from '../storage/compatibility/canvas.js';
@@ -1802,6 +1805,158 @@ describe('POST /api/rfs/:canvasId/execute', () => {
         0,
       );
     } finally {
+      await app.close();
+    }
+  });
+
+  it('shows the Agent of a running turn as writing the Notes it creates with a heading', async () => {
+    seedNote('c1', 'node-1', 'Alpha', 'existing body');
+    // Attribution needs the thread to be a conversation of this Space.
+    {
+      const store = getCanvasStore('c1');
+      const record = store.read();
+      if (!record) throw new Error('Test Space is missing');
+      store.write({
+        ...record,
+        state: {
+          ...record.state,
+          nodes: [
+            ...record.state.nodes,
+            {
+              id: 'node-agent',
+              type: 'question',
+              position: { x: 400, y: 0 },
+              data: { threadId: 'thread-abc' },
+            },
+          ],
+        },
+      });
+      store.writeNode('node-agent', {
+        nodeId: 'node-agent',
+        type: 'question',
+        label: null,
+        content: '',
+      });
+    }
+    const shown = () =>
+      canvasPresence
+        .snapshot(presenceSpaceKey('c1'))
+        .find((page) => page.kind === 'agent');
+    const execute = (
+      app: Awaited<ReturnType<typeof buildApp>>,
+      commands: unknown[],
+    ) =>
+      app.inject({
+        method: 'POST',
+        url: '/rfs/c1/execute',
+        headers: {
+          'content-type': 'application/json',
+          'x-huabu-host-thread-id': 'thread-abc',
+        },
+        payload: { commands },
+      });
+    const app = await buildApp();
+    const finishTurn = agentWritePresence.beginTurn(
+      'c1',
+      'thread-abc',
+      'Claude',
+    );
+    try {
+      const created = await execute(app, [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'note',
+              data: { label: 'Plan', content: '## Plan' },
+              position: { x: 120, y: 80 },
+            },
+            {
+              nodeType: 'note',
+              data: { label: 'Done', content: 'Already written.' },
+              position: { x: 520, y: 80 },
+            },
+          ],
+        },
+      ]);
+      expect(created.statusCode).toBe(200);
+      const body = created.json<{
+        results: Array<{ nodes: Array<{ nodeId: string }> }>;
+        revisions: Array<{ nodeId: string; rev: string }>;
+      }>();
+      const [planId, doneId] = body.results[0]!.nodes.map(
+        (node) => node.nodeId,
+      );
+      expect(shown()).toMatchObject({
+        label: 'Claude',
+        editingNodeIds: [planId],
+        revisingNodeIds: [doneId],
+      });
+
+      // The body is written with the revision the create response gave.
+      const filled = await execute(app, [
+        {
+          type: 'MERGE_NODE_DATA',
+          patches: [
+            {
+              nodeId: planId,
+              expectRev: body.revisions.find((entry) => entry.nodeId === planId)
+                ?.rev,
+              patch: { content: '## Plan\n\nFirst step.' },
+            },
+          ],
+        },
+      ]);
+      expect(
+        filled.json<{ results: Array<{ applied: boolean }> }>().results,
+      ).toEqual([expect.objectContaining({ applied: true })]);
+      expect(shown()).toMatchObject({
+        editingNodeIds: [],
+        revisingNodeIds: [doneId, planId],
+      });
+
+      // An Image without a source is a placeholder too. With a width only
+      // it gets the default proportions instead of no height.
+      const image = await execute(app, [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'image',
+              data: { label: 'A fox at dawn' },
+              position: { x: 120, y: 480 },
+              size: { width: 320 },
+            },
+          ],
+        },
+      ]);
+      const imageNode = image.json<{
+        results: Array<{
+          nodes: Array<{ nodeId: string; width: number; height: number }>;
+        }>;
+      }>().results[0]!.nodes[0]!;
+      expect(imageNode).toMatchObject({ width: 320, height: 240 });
+      expect(shown()?.editingNodeIds).toEqual([imageNode.nodeId]);
+
+      finishTurn();
+      expect(shown()).toBeUndefined();
+
+      // After the turn the same thread's writes are no longer shown.
+      await execute(app, [
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              nodeType: 'note',
+              data: { label: 'Late', content: '## Late' },
+              position: { x: 920, y: 80 },
+            },
+          ],
+        },
+      ]);
+      expect(shown()).toBeUndefined();
+    } finally {
+      finishTurn();
       await app.close();
     }
   });

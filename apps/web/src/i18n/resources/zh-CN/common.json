@@ -2000,7 +2000,9 @@
     "anotherDevice": "其他设备",
     "editing": "{{label}} · 正在编辑",
     "moving": "{{label}} · 正在移动",
-    "editLocked": "{{label}}正在编辑此内容，对方完成后你才能编辑。"
+    "editLocked": "{{label}}正在编辑此内容，对方完成后你才能编辑。",
+    "agent": "Agent",
+    "agentWritingLocked": "{{label}}正在写这条内容，正文写好后你才能编辑。"
   },
   "errors": {
     "configureModel": "配置模型",

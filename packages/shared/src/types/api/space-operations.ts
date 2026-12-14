@@ -258,7 +258,9 @@ export const createNodesCommandSchema = z
     nodes: z.array(agentNodeCreateInputSchema).min(1),
   })
   .strict()
-  .describe('Create one or more nodes with server-assigned IDs.');
+  .describe(
+    "Create one or more nodes with server-assigned IDs. When a node's content will take you a while to produce (a long Note, a generated or drawn image), create it first as a placeholder, before you produce the content, and bring the content later with MERGE_NODE_DATA: a note with only a heading as content (`## <what it will say>`), an image with no src and a size with the width and height you are about to produce. People in the Space then see what is coming while you work.",
+  );
 
 export const deleteNodesCommandSchema = z
   .object({

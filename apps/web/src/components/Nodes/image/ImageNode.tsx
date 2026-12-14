@@ -9,6 +9,7 @@ import { resolveArtifactUrl } from '@/api/artifact';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { ImageAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
+import { useEditLockHolder } from '@/store/canvasPresence/editLock';
 import useCanvasStore from '@/store/canvasStore.ts';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import {
@@ -23,6 +24,34 @@ import type { CanvasImageNodeData } from '../types';
 import type { Node, NodeProps } from '@xyflow/react';
 
 export type ImageNodeType = Node<CanvasImageNodeData, 'image'>;
+
+/**
+ * "An image is on its way": a centered, gently pulsing image icon shown
+ * while the bytes of a known source are in flight.
+ */
+function ImageLoading() {
+  return (
+    <div
+      className="bg-surface pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit]"
+      // `container-type: size` exposes the node's dimensions to CSS `cqmin`
+      // units below so the icon scales with the smaller of width/height
+      // instead of staying a fixed size regardless of node size.
+      style={{ containerType: 'size' }}
+      aria-hidden
+    >
+      <ImageIcon
+        className="text-fg-subtle animate-pulse"
+        // 70% of the node's shorter side, clamped between 48px (tiny
+        // thumbnails) and 200px (huge nodes).
+        style={{
+          width: 'clamp(48px, 70cqmin, 200px)',
+          height: 'clamp(48px, 70cqmin, 200px)',
+        }}
+        strokeWidth={1.5}
+      />
+    </div>
+  );
+}
 
 export const ImageNode = memo(
   ({ id, data, selected }: NodeProps<ImageNodeType>) => {
@@ -45,6 +74,10 @@ export const ImageNode = memo(
       // placeholder re-appears for the new image.
       setImgLoaded(false);
     }, [src]);
+
+    // An Agent holds a node it created as a placeholder until it sets the
+    // source (see agent-write-presence on the server).
+    const beingGenerated = useEditLockHolder(id)?.kind === 'agent';
 
     const ImageActions = (
       <FloatingToolbar.ActionButton
@@ -107,28 +140,7 @@ export const ImageNode = memo(
                     onError={() => setImgLoaded(true)}
                     style={imgLoaded ? undefined : { visibility: 'hidden' }}
                   />
-                  {!imgLoaded && (
-                    <div
-                      className="bg-surface pointer-events-none absolute inset-0 flex items-center justify-center rounded-[inherit]"
-                      // `container-type: size` exposes the node's dimensions
-                      // to CSS `cqmin` units below so the icon scales with
-                      // the smaller of width/height instead of staying a
-                      // fixed size regardless of node size.
-                      style={{ containerType: 'size' }}
-                      aria-hidden
-                    >
-                      <ImageIcon
-                        className="text-fg-subtle animate-pulse"
-                        // 70% of the node's shorter side, clamped between
-                        // 48px (tiny thumbnails) and 200px (huge nodes).
-                        style={{
-                          width: 'clamp(48px, 70cqmin, 200px)',
-                          height: 'clamp(48px, 70cqmin, 200px)',
-                        }}
-                        strokeWidth={1.5}
-                      />
-                    </div>
-                  )}
+                  {!imgLoaded && <ImageLoading />}
                   <ImageAnnotationMarks
                     canvasId={canvasId}
                     nodeId={id}
@@ -136,6 +148,16 @@ export const ImageNode = memo(
                     src={src}
                   />
                 </>
+              ) : beingGenerated ? (
+                // An Agent created this node ahead of its image and has
+                // not brought it yet. No icon and no words: the drifting
+                // colour (`.image-generating` in index.css) says an image
+                // is being made here, not fetched.
+                <div
+                  data-image-generating
+                  className="image-generating pointer-events-none absolute inset-0 rounded-[inherit]"
+                  aria-hidden
+                />
               ) : (
                 <div className="text-fg-subtle flex h-full w-full items-center justify-center text-sm">
                   {t('node.noImageSource')}

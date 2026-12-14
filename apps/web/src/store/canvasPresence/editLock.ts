@@ -63,13 +63,20 @@ export function showEditLockedHint(holder: RemotePresencePage): void {
   const now = Date.now();
   if (hintToastId && now - hintShownAt < 1_500) return;
   hintShownAt = now;
+  const isAgent = holder.kind === 'agent';
   const label =
     holder.displayName?.trim() ||
     holder.label.trim() ||
-    i18n.t('canvasPresence.anotherDevice');
-  hintToastId = toast(i18n.t('canvasPresence.editLocked', { label }), {
-    tone: 'info',
-  });
+    i18n.t(isAgent ? 'canvasPresence.agent' : 'canvasPresence.anotherDevice');
+  hintToastId = toast(
+    i18n.t(
+      isAgent
+        ? 'canvasPresence.agentWritingLocked'
+        : 'canvasPresence.editLocked',
+      { label },
+    ),
+    { tone: 'info' },
+  );
 }
 
 /**
