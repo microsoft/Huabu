@@ -43,12 +43,12 @@ import {
   HistoryLoadDeniedError,
   projectTextHistoryTurn,
 } from '@agenetes/runtime';
+import { RequestError } from '@agentclientprotocol/sdk';
 
 import {
   acpBindingRecipeSchema,
   type AcpBindingRecipe,
 } from './binding-recipe.js';
-import { AcpPromptNotSentError } from './client.js';
 import { AcpServiceError } from './errors.js';
 import { applyToolExt } from './overlay.js';
 import { acpSessionRegistry, captureAcpNamespace } from './session-registry.js';
@@ -801,19 +801,28 @@ export class AcpAgentHandle<
 
     await ctx.settleHostEvents?.();
     const trailingHostEvents = ctx.drainHostEvents?.() ?? [];
-    // The request never left for the agent and the turn has nothing to show:
-    // fail the same way a session that could not be opened does, by throwing
-    // before the first event, so the turn is recorded as one the agent never
-    // received. A stopped turn keeps its ordinary ending.
+    // The prompt failed without an answer from the agent and the turn has
+    // nothing to show: the request never left, or the connection closed
+    // before any reply or update came back. Fail the same way a session that
+    // could not be opened does, by throwing before the first event, so the
+    // turn is recorded as one the agent never received. An error the agent
+    // answered with, and a stopped turn, keep their ordinary ending.
     if (
-      promptError instanceof AcpPromptNotSentError &&
+      promptError &&
+      !(promptError instanceof RequestError) &&
       !emitted &&
       trailingHostEvents.length === 0 &&
       !signal?.aborted
     ) {
       logger.warn(
-        { sessionId: entry.sessionId, err: promptError.message },
-        '[acp] session/prompt was not sent',
+        {
+          sessionId: entry.sessionId,
+          err:
+            promptError instanceof Error
+              ? promptError.message
+              : String(promptError),
+        },
+        '[acp] session/prompt failed with nothing from the agent',
       );
       throw promptError;
     }
