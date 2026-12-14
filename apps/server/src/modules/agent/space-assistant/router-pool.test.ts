@@ -193,6 +193,41 @@ describe('RouterPool', () => {
     expect(fake.instances[0]?.stopped).toBe(true);
   });
 
+  it('reuses a router that is still starting for the same Profile', async () => {
+    const pool = newPool();
+    let open: () => void = () => undefined;
+    fake.startGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const preheat = pool.ensure('a', 'claude');
+    await vi.waitFor(() => expect(fake.instances).toHaveLength(1));
+    const joined = pool.ensure('a', 'claude');
+    open();
+    await preheat;
+    expect(await joined).toBe(fake.instances[0]);
+    expect(fake.instances).toHaveLength(1);
+    expect(fake.instances[0]?.stopped).toBe(false);
+  });
+
+  it('builds no router for another Workspace when it was switched while one was being closed', async () => {
+    const pool = newPool();
+    await pool.ensure('a', 'claude');
+    const first = fake.instances[0];
+    if (first) first.healthy = false;
+    let open: () => void = () => undefined;
+    fake.stopGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const replacement = pool.ensure('a', 'claude');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    ws.id = 'w2';
+    open();
+    await expect(replacement).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    expect(fake.instances).toHaveLength(1);
+  });
+
   it('starts a replacement only after the one it replaces has closed', async () => {
     const pool = newPool();
     await pool.ensure('a', 'claude');

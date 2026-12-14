@@ -93,19 +93,33 @@ export class RouterPool {
       );
     // The old router's close must not land after the new one has started.
     await this.stopping.get(key);
+    // Everything below is for the Workspace this call began in.
+    const sameWorkspace = () => {
+      if (routerKey(spaceId) !== key)
+        throw new RouterError(
+          'router_unavailable',
+          'The Workspace changed while the router was being prepared',
+        );
+    };
+    sameWorkspace();
     let entry = this.entries.get(key);
-    if (entry && (entry.profileId !== profileId || !entry.router.healthy)) {
-      // One that is still starting finishes first, so the Profile asked for is
-      // checked against the router that is really there.
+    const differs = entry !== undefined && entry.profileId !== profileId;
+    // One that is still starting is judged once it has started, not before.
+    if (entry && (differs || (!entry.ready && !entry.router.healthy))) {
       if (entry.ready) {
         await entry.ready.catch(() => undefined);
+        sameWorkspace();
         if (this.entries.get(key) !== entry)
           return this.ensure(spaceId, profileId, onStarting);
       }
       // A router that is deciding is not closed under its message for another
       // person's Profile: it is used as it is, and replaced when it is idle.
-      if (!entry.router.healthy || !entry.router.busy) {
+      if (
+        !entry.router.healthy ||
+        (entry.profileId !== profileId && !entry.router.busy)
+      ) {
         await this.evict(key);
+        sameWorkspace();
         entry = undefined;
       }
     }
@@ -125,6 +139,7 @@ export class RouterPool {
         );
       await this.evict(victim);
     }
+    sameWorkspace();
     const taken = this.entries.get(key);
     if (taken) {
       taken.lastUsed = Date.now();
@@ -177,10 +192,10 @@ export class RouterPool {
       onPhase?: (phase: RouterPhase | 'starting') => void;
     },
   ): Promise<RouterDecision> {
+    const key = routerKey(spaceId);
     const router = await this.ensure(spaceId, profileId, () =>
       options.onPhase?.('starting'),
     );
-    const key = routerKey(spaceId);
     const entry = this.entries.get(key);
     try {
       return await router.decide(message, workers, options);
