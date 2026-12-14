@@ -66,9 +66,11 @@ let root: Root;
 let container: HTMLDivElement;
 
 const render = () => act(async () => root.render(<Onboarding />));
-const field = () => container.querySelector<HTMLInputElement>('input')!;
+/** The guide is a dialog, rendered outside the tree it was mounted in. */
+const guide = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
+const field = () => guide().querySelector<HTMLInputElement>('input')!;
 const button = (text: string) =>
-  [...container.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+  [...guide().querySelectorAll<HTMLButtonElement>('button')].find((item) =>
     item.textContent?.includes(text),
   );
 const click = async (element: Element | undefined) => {
@@ -83,7 +85,7 @@ const type = (value: string) =>
     )!.set!.call(field(), value);
     field().dispatchEvent(new Event('input', { bubbles: true }));
   });
-const alert = () => container.querySelector('[role="alert"]')?.textContent;
+const alert = () => guide().querySelector('[role="alert"]')?.textContent;
 /** An action that fails the way the store's do: it keeps the reason. */
 const failWith = (reason: string) => async () => {
   mocks.state.error = reason;
@@ -115,11 +117,22 @@ afterEach(async () => {
 
 it('opens the suggested folder as it stands', async () => {
   await render();
-  expect(container.querySelector('h1')?.textContent).toBe(
+  expect(guide().querySelector('h2')?.textContent).toBe(
     'onboarding.homeFolderTitle',
   );
   expect(field().value).toBe('/Users/me/Huabu');
+  // The dialog moves focus to the field once it has opened.
+  await act(async () => new Promise((done) => setTimeout(done, 50)));
   expect(document.activeElement).toBe(field());
+  // It floats over the app and cannot be dismissed: nothing works without it.
+  expect(guide().getAttribute('aria-modal')).toBe('true');
+  expect(guide().getAttribute('aria-labelledby')).toBe(
+    guide().querySelector('h2')?.id,
+  );
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  });
+  expect(guide()).toBeTruthy();
 
   await click(button('onboarding.continue'));
   expect(mocks.state.selectWorkspace).toHaveBeenCalledExactlyOnceWith(
@@ -211,7 +224,7 @@ it('shows that the folder is being opened and takes no second request', async ()
 it("says whose folders the path names when the Server is another machine's", async () => {
   mocks.remoteServer = true;
   await render();
-  expect(container.textContent).toContain(
+  expect(guide().textContent).toContain(
     `onboarding.serverPathNote {"host":"${window.location.host}"}`,
   );
 });
@@ -219,13 +232,11 @@ it("says whose folders the path names when the Server is another machine's", asy
 it('creates a named Workspace from the suggested name', async () => {
   mocks.state.capabilities = { namedWorkspaces: true };
   await render();
-  expect(container.querySelector('h1')?.textContent).toBe(
-    'onboarding.nameTitle',
-  );
+  expect(guide().querySelector('h2')?.textContent).toBe('onboarding.nameTitle');
   expect(field().value).toBe('onboarding.defaultWorkspaceName');
   // A name is typed, never picked.
   expect(button('onboarding.change')).toBeUndefined();
-  expect(container.querySelector('[role="list"]')).toBeNull();
+  expect(guide().querySelector('[role="list"]')).toBeNull();
 
   await type('Research');
   await click(button('onboarding.continue'));
@@ -249,15 +260,13 @@ it('opens a Workspace the person can already enter', async () => {
     },
   ];
   await render();
-  const row = container.querySelector<HTMLButtonElement>(
+  const row = guide().querySelector<HTMLButtonElement>(
     '[role="listitem"] button',
   );
   expect(row?.textContent).toContain('Team');
   // Nothing here is the current Workspace yet, and none can be renamed.
   expect(row?.getAttribute('aria-current')).toBeNull();
-  expect(
-    container.querySelector('[aria-label^="workspace.rename"]'),
-  ).toBeNull();
+  expect(guide().querySelector('[aria-label^="workspace.rename"]')).toBeNull();
 
   await click(row ?? undefined);
   expect(mocks.state.activateRecentWorkspace).toHaveBeenCalledExactlyOnceWith(
@@ -271,7 +280,7 @@ it.each(['managed', null] as const)(
     mocks.state.mode = mode;
     mocks.state.error = 'Server unreachable';
     await render();
-    expect(container.querySelector('input')).toBeNull();
+    expect(guide().querySelector('input')).toBeNull();
     expect(alert()).toBe('Server unreachable');
 
     await click(button('onboarding.retry'));

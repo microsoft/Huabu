@@ -28,6 +28,7 @@ import { GlobalModals } from './components/Shell/GlobalModals';
 import { NativeMenuBridge } from './components/Shell/NativeMenuBridge';
 import { WindowChrome } from './components/Shell/WindowChrome';
 import { SpaceNavigationGuard } from './components/Space/SpaceNavigationGuard';
+import { SpacesPageFrame } from './components/Space/SpacesPageFrame';
 import { WorkspaceLanding } from './components/Workspace/WorkspaceLanding';
 import { useDesktopContent } from './hooks/useDesktopContent';
 import { useDisableBrowserZoom } from './hooks/useDisableBrowserZoom';
@@ -191,8 +192,9 @@ function RootLayout() {
 }
 
 /**
- * Layout-route guard: renders the first-run guide while no Workspace is
- * open, otherwise the matched child route via `<Outlet/>`. Initialisation is
+ * Layout-route guard: renders the first-run guide, a dialog over the empty
+ * frame of the Spaces page, while no Workspace is open; otherwise the matched
+ * child route via `<Outlet/>`. Initialisation is
  * driven by the top-level `App` effect.
  *
  * The guide stays mounted from the moment it is needed until a Workspace is
@@ -211,7 +213,15 @@ function WorkspaceGuardLayout() {
     setGuiding(needsWorkspace);
 
   if (initialising) return <WorkspaceLoadingScreen />;
-  if (guiding || (needsWorkspace && !isSyncing)) return <Onboarding />;
+  // The guide floats over the Spaces page's empty frame: there is nothing to
+  // list yet, and nothing behind the dialog asks the Server for anything.
+  if (guiding || (needsWorkspace && !isSyncing))
+    return (
+      <>
+        <SpacesPageFrame inert />
+        <Onboarding />
+      </>
+    );
   if (!isReady) return <WorkspaceLoadingScreen />;
   return <Outlet />;
 }

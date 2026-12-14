@@ -11,7 +11,7 @@ import { Button } from '../Common/Button';
 import { Spinner } from '../Common/Spinner';
 
 /**
- * The first-run guide, shown in place of the app while no Workspace is open.
+ * The first-run guide: a dialog over the app while no Workspace is open.
  *
  * Its one step chooses the Home folder. A Server that fixes the Workspace
  * itself (managed mode), or one that could not be reached, leaves nothing to
@@ -32,8 +32,8 @@ function WorkspaceUnavailable() {
       title={t('onboarding.unavailableTitle')}
       actions={
         <Button
-          size="lg"
-          className="min-w-40"
+          size="md"
+          className="min-w-24"
           disabled={syncing}
           onClick={() => void init()}
         >
@@ -45,9 +45,9 @@ function WorkspaceUnavailable() {
       {error && (
         <p
           role="alert"
-          className="text-danger-fg flex items-center justify-center gap-2 text-sm"
+          className="text-danger-fg flex items-center gap-1.5 text-[13px]"
         >
-          <CircleAlert aria-hidden size={16} className="shrink-0" />
+          <CircleAlert aria-hidden size={14} className="shrink-0" />
           {error}
         </p>
       )}

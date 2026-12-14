@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { ArrowRight, CircleAlert, RotateCw } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
@@ -11,15 +11,16 @@ import { useWorkspaceStore } from '../../store/workspaceStore';
 import { Button } from '../Common/Button';
 import { cn } from '../Common/cn';
 import { FolderPickerButton } from '../Common/FolderPickerButton';
-import { Input } from '../Common/Input';
 import { Spinner } from '../Common/Spinner';
+import { TextInput } from '../Common/TextInput';
 import { WorkspaceList } from '../Workspace/WorkspaceList';
 
 /**
- * The guide's one large field: what is typed sits in a bordered row, with
- * room at its end for the action that fills it in another way.
+ * The guide's one field, with room beside it for the action that fills it in
+ * another way.
  */
 function GuideField({
+  inputRef,
   value,
   onChange,
   onSubmit,
@@ -30,6 +31,8 @@ function GuideField({
   describedBy,
   children,
 }: {
+  /** The guide asks one question; its answer is where typing starts. */
+  inputRef: RefObject<HTMLInputElement | null>;
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -42,18 +45,11 @@ function GuideField({
   children?: ReactNode;
 }) {
   return (
-    <div
-      className={cn(
-        'bg-surface shadow-bottom flex h-14 items-center gap-3 rounded-xl border pr-2 pl-4',
-        invalid
-          ? 'border-danger'
-          : 'border-edge-default focus-within:border-info focus-within:ring-info-bg focus-within:ring-2',
-      )}
-    >
-      <Input
-        // The guide asks one question; its answer is where typing starts.
-
-        autoFocus
+    <div className="flex gap-2">
+      <TextInput
+        ref={inputRef}
+        size="md"
+        mono={mono}
         aria-label={label}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
@@ -75,8 +71,8 @@ function GuideField({
         spellCheck={false}
         autoComplete="off"
         className={cn(
-          'text-fg-default h-full min-w-0 flex-1 bg-transparent text-base outline-none disabled:opacity-50',
-          mono && 'font-mono',
+          'text-fg-default h-9 min-w-0 flex-1',
+          invalid && 'border-danger',
         )}
       />
       {children}
@@ -100,6 +96,7 @@ function GuideField({
 export function HomeFolderStep() {
   const { t } = useTranslation();
   const noteId = useId();
+  const fieldRef = useRef<HTMLInputElement>(null);
   const listId = useId();
   const named = useWorkspaceStore(
     (s) => s.capabilities?.namedWorkspaces === true,
@@ -153,27 +150,28 @@ export function HomeFolderStep() {
 
   return (
     <OnboardingLayout
+      initialFocusRef={fieldRef}
       title={t(named ? 'onboarding.nameTitle' : 'onboarding.homeFolderTitle')}
       note={
         message ? (
           <p
             id={noteId}
             role="alert"
-            className="text-danger-fg flex items-center gap-2 text-sm"
+            className="text-danger-fg flex items-center gap-1.5 text-[13px]"
           >
-            <CircleAlert aria-hidden size={16} className="shrink-0" />
+            <CircleAlert aria-hidden size={14} className="shrink-0" />
             {message}
           </p>
         ) : !named && serverHost ? (
-          <p id={noteId} className="text-fg-muted text-sm">
+          <p id={noteId} className="text-fg-muted text-[13px]">
             {t('onboarding.serverPathNote', { host: serverHost })}
           </p>
         ) : null
       }
       actions={
         <Button
-          size="lg"
-          className="min-w-40"
+          size="md"
+          className="min-w-24"
           disabled={!trimmed || syncing}
           onClick={submit}
         >
@@ -197,6 +195,7 @@ export function HomeFolderStep() {
       }
     >
       <GuideField
+        inputRef={fieldRef}
         value={value}
         onChange={(next) => {
           setValue(next);
@@ -212,6 +211,7 @@ export function HomeFolderStep() {
         {!named && (
           <FolderPickerButton
             size="md"
+            className="h-9"
             label={t('onboarding.change')}
             disabled={syncing}
             onPicked={(path) => {
@@ -223,8 +223,8 @@ export function HomeFolderStep() {
         )}
       </GuideField>
       {named && workspaces.length > 0 && (
-        <div className="mt-6">
-          <div id={listId} className="text-fg-muted mb-2 px-2.5 text-sm">
+        <div className="mt-4">
+          <div id={listId} className="text-fg-muted mb-1 text-[13px]">
             {t('onboarding.orOpenExisting')}
           </div>
           <WorkspaceList

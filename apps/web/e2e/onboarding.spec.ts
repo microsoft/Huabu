@@ -84,6 +84,13 @@ test('the first launch asks only where to keep the work, with a folder filled in
   await expect(
     page.getByRole('heading', { name: en.onboarding.homeFolderTitle }),
   ).toBeVisible();
+  // The guide is a dialog over the app, and what lies behind it is out of reach.
+  await expect(
+    page.getByRole('dialog', { name: en.onboarding.homeFolderTitle }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: en.canvasList.title, exact: true }),
+  ).toHaveCount(0);
   const folder = page.getByRole('textbox', { name: en.workspace.folder });
   await expect(folder).toHaveValue(SUGGESTED);
   await expect(folder).toBeFocused();
