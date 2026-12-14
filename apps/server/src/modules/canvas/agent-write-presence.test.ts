@@ -252,6 +252,80 @@ describe('agent write presence', () => {
     expect(shown(hub)).toBeUndefined();
   });
 
+  it('keeps a placeholder being written when a later patch for it in the same command leaves its body out', () => {
+    const { hub, presence } = setup();
+    presence.beginTurn('c1', 't1', 'Claude');
+    presence.recordWrites('c1', 't1', [
+      applied(createNotes({ id: 'node-1', content: '## Plan' })),
+      // Only the last patch for a node is applied; the body is not written.
+      applied({
+        type: 'MERGE_NODE_DATA',
+        patches: [
+          { nodeId: 'node-1', patch: { content: '## Plan\n\nFirst step' } },
+          { nodeId: 'node-1', patch: { label: 'Plan' } },
+        ],
+      }),
+    ]);
+    expect(shown(hub)?.editingNodeIds).toEqual(['node-1']);
+  });
+
+  it('shows nodes the turn aligned, spread apart or moved into a Frame as "may still change"', () => {
+    const { hub, presence } = setup();
+    presence.beginTurn('c1', 't1', 'Claude');
+    presence.recordWrites('c1', 't1', [
+      applied({
+        type: 'ALIGN_NODES',
+        nodeIds: ['node-1', 'node-2'],
+        direction: 'left',
+      }),
+      applied({
+        type: 'DISTRIBUTE_NODES',
+        nodeIds: ['node-3', 'node-4', 'node-5'],
+      }),
+      applied({ type: 'SET_NODE_PARENT', nodeIds: ['node-6'], parentId: null }),
+    ]);
+    expect(shown(hub)?.revisingNodeIds).toEqual([
+      'node-1',
+      'node-2',
+      'node-3',
+      'node-4',
+      'node-5',
+      'node-6',
+    ]);
+  });
+
+  it('keeps the turns of two Workspaces apart when their Space and thread share ids', () => {
+    const hub = createCanvasPresenceHub({ createPublicId: () => 'agent-1' });
+    let workspace = 'w1';
+    const presence = createAgentWritePresence(
+      hub,
+      (canvasId) => `${workspace}:${canvasId}`,
+    );
+    const agentIn = (spaceKey: string) =>
+      hub.snapshot(spaceKey).find((page) => page.kind === 'agent');
+    const endFirst = presence.beginTurn('c1', 't1', 'Claude');
+    presence.recordWrites('c1', 't1', [
+      applied(createNotes({ id: 'node-1', content: '## Plan' })),
+    ]);
+    workspace = 'w2';
+    presence.beginTurn('c1', 't1', 'Codex');
+    presence.recordWrites('c1', 't1', [
+      applied(createNotes({ id: 'node-2', content: '## Other' })),
+    ]);
+    expect(agentIn('w1:c1')).toMatchObject({
+      label: 'Claude',
+      editingNodeIds: ['node-1'],
+    });
+    expect(agentIn('w2:c1')).toMatchObject({
+      label: 'Codex',
+      editingNodeIds: ['node-2'],
+    });
+    workspace = 'w1';
+    endFirst();
+    expect(agentIn('w1:c1')).toBeUndefined();
+    expect(agentIn('w2:c1')).toBeDefined();
+  });
+
   it('keeps the entry until the last overlapping turn of a thread ends', () => {
     const { hub, presence } = setup();
     const first = presence.beginTurn('c1', 't1', 'Claude');

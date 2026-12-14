@@ -76,7 +76,7 @@ const nodeSizeSchema = z
   })
   .strict()
   .describe(
-    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, and `text` / `question` are always content-driven, so leave `height` unset for those. `audio` is always 80 high: a different height is replaced, not rejected.',
+    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, so leave `height` unset for an image that has a `src`; an image created without one, as a placeholder, takes the height you give it until its `src` arrives. `text` / `question` are always content-driven, so leave `height` unset for those. `audio` is always 80 high: a different height is replaced, not rejected.',
   );
 
 const accentTokenSchema = z

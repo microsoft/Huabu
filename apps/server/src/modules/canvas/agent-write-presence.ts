@@ -107,14 +107,15 @@ function isPending(field: ContentField, value: unknown): boolean {
     : typeof value !== 'string' || value === '';
 }
 
-const turnKey = (canvasId: string, threadId: string): string =>
-  `${canvasId}\u0000${threadId}`;
-
 export function createAgentWritePresence(
   hub: Pick<CanvasPresenceHub, 'setAgent' | 'removeAgent'>,
   spaceKeyOf: (canvasId: string) => string = presenceSpaceKey,
 ): AgentWritePresence {
   const turns = new Map<string, Turn>();
+  // By the Space's presence key, not its id alone: two Workspaces can hold a
+  // Space under the same id, and their turns are not one turn.
+  const turnKey = (canvasId: string, threadId: string): string =>
+    `${spaceKeyOf(canvasId)}\u0000${threadId}`;
 
   const publish = (threadId: string, turn: Turn): void => {
     if (!turn.shown && turn.writing.size === 0 && turn.revising.size === 0)
@@ -140,7 +141,11 @@ export function createAgentWritePresence(
         }
         break;
       case 'MERGE_NODE_DATA':
-        for (const { nodeId, patch } of command.patches) {
+        // The engine applies one patch per node, the last named: an earlier
+        // one for the same node wrote nothing.
+        for (const [nodeId, patch] of new Map(
+          command.patches.map(({ nodeId, patch }) => [nodeId, patch]),
+        )) {
           const field = turn.writing.get(nodeId);
           if (!field) {
             turn.revising.add(nodeId);
@@ -155,6 +160,13 @@ export function createAgentWritePresence(
         break;
       case 'SET_NODE_GEOMETRY':
         for (const { nodeId } of command.items)
+          if (!turn.writing.has(nodeId)) turn.revising.add(nodeId);
+        break;
+      // Moved or put elsewhere: changed by the turn, like a new geometry.
+      case 'SET_NODE_PARENT':
+      case 'ALIGN_NODES':
+      case 'DISTRIBUTE_NODES':
+        for (const nodeId of command.nodeIds)
           if (!turn.writing.has(nodeId)) turn.revising.add(nodeId);
         break;
       case 'DELETE_NODES':

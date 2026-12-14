@@ -395,6 +395,9 @@ export async function* runAcpAgent(
     ? agentWritePresence.beginTurn(canvasId, opts.threadId, binding.alias)
     : () => {};
   signal?.addEventListener('abort', finishInk, { once: true });
+  // On Stop as well: an Agent that stalls or ignores the cancellation keeps
+  // this turn open, and its placeholders must not stay locked meanwhile.
+  signal?.addEventListener('abort', finishWritePresence, { once: true });
   try {
     signal?.throwIfAborted();
     const iterator = handle.run(submission, {
@@ -416,6 +419,7 @@ export async function* runAcpAgent(
     yield* iterator;
   } finally {
     signal?.removeEventListener('abort', finishInk);
+    signal?.removeEventListener('abort', finishWritePresence);
     finishInk();
     hostEvents.stop();
     finishWritePresence();
