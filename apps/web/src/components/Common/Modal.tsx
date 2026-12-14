@@ -95,8 +95,10 @@ export function Modal({
     if (!isOpen || !closeOnEscape) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Escape that ends an IME composition belongs to the field.
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
       // With another dialog open above or below, only the one in use closes.
-      if (e.key === 'Escape' && ownsEscape(refs.floating.current)) onClose();
+      if (ownsEscape(refs.floating.current)) onClose();
     };
 
     window.addEventListener('keydown', onKeyDown);
