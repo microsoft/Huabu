@@ -4,12 +4,11 @@
 /**
  * What the Workspace's own `setting/` folder says that keeps an artifact in
  * use: the user memory (`user.md`) and the skills a person or the memory
- * agent wrote (`skills/<id>/SKILL.md`).
+ * agent wrote (`skills/<id>/…`, every text file).
  *
  * Only a Workspace that is a folder has one (`hasWorkspaceSettingDirectory`).
  * A missing file is no file; one that exists and cannot be read ends the
- * pass, since what it holds is then unknown. Other files a skill carries are
- * not read: a skill cites its images from `SKILL.md`.
+ * pass, since what it holds is then unknown. Links are not followed.
  */
 
 import { readdir, readFile } from 'node:fs/promises';
@@ -38,6 +37,7 @@ async function readIfPresent(file: string): Promise<string | null> {
  */
 export async function feedWorkspaceSettings(
   scanner: MentionScanner,
+  isText: (name: string) => boolean,
   signal?: AbortSignal,
 ): Promise<void> {
   if (!hasWorkspaceSettingDirectory()) return;
@@ -45,19 +45,24 @@ export async function feedWorkspaceSettings(
   const memory = await readIfPresent(resolveDirectChildPath(root, 'user.md'));
   if (memory !== null) scanner.feedText(memory);
 
-  const skills = resolveDirectChildPath(root, 'skills');
-  let ids: string[];
-  try {
-    ids = await readdir(skills);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
-    throw error;
-  }
-  for (const id of ids) {
-    signal?.throwIfAborted();
-    const body = await readIfPresent(
-      resolveDirectChildPath(resolveDirectChildPath(skills, id), 'SKILL.md'),
-    );
-    if (body !== null) scanner.feedText(body);
-  }
+  // A skill carries companion documents beside SKILL.md (references/…).
+  const walk = async (directory: string): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdir(directory, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const entry of entries) {
+      signal?.throwIfAborted();
+      const child = resolveDirectChildPath(directory, entry.name);
+      if (entry.isDirectory()) await walk(child);
+      else if (entry.isFile() && isText(entry.name)) {
+        const body = await readIfPresent(child);
+        if (body !== null) scanner.feedText(body);
+      }
+    }
+  };
+  await walk(resolveDirectChildPath(root, 'skills'));
 }

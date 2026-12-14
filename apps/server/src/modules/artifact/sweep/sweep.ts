@@ -632,8 +632,37 @@ async function feedWorkspaceAgain(
     new Set(),
     signal,
   );
-  await feedWorkspaceSettings(scanner, signal);
+  await feedWorkspaceSettings(scanner, isTextName, signal);
   return true;
+}
+
+/** What every Space holds, and every name in it. */
+interface Inventory {
+  readonly found: SpaceBlobsFound[];
+  /** Names in `artifacts` and in `held`: one that is named again is put back. */
+  readonly names: Set<string>;
+  readonly longestName: number;
+}
+
+async function listBlobs(
+  canvasIds: readonly string[],
+  signal: AbortSignal | undefined,
+): Promise<Inventory> {
+  const found: SpaceBlobsFound[] = [];
+  const names = new Set<string>();
+  let longestName = 0;
+  for (const canvasId of canvasIds) {
+    signal?.throwIfAborted();
+    const blobs = space(canvasId);
+    const artifacts = await blobs.artifacts.list();
+    const held = await blobs.held.list();
+    found.push({ canvasId, artifacts, held });
+    for (const blob of [...artifacts, ...held]) {
+      names.add(blob.name);
+      longestName = Math.max(longestName, blob.name.length);
+    }
+  }
+  return { found, names, longestName };
 }
 
 /** What the second look at the Workspace needs of the pass that precedes it. */
@@ -642,10 +671,6 @@ interface SecondLook {
   readonly conversations: SweepConversations;
   /** What the pass saw of each conversation when it finished reading. */
   readonly seen: Seen;
-  /** Every artifact name of the Workspace, in `artifacts` and in `held`. */
-  readonly names: ReadonlySet<string>;
-  readonly found: readonly SpaceBlobsFound[];
-  readonly longestName: number;
 }
 
 /**
@@ -665,9 +690,11 @@ async function decide(
 ): Promise<void> {
   await withCanvasMutexes(look.canvasIds, async () => {
     sameWorkspace();
-    // Every name, not only the batch's: a page that a node took up since the
-    // pass read keeps its images, whichever batch they are in.
-    const final = createMentionScanner(look.names);
+    // Every name, not only the batch's, and listed afresh: a page that a node
+    // took up or an upload that arrived since the pass read keeps its
+    // images, whichever batch they are in.
+    const inventory = await listBlobs(look.canvasIds, signal);
+    const final = createMentionScanner(inventory.names);
     // The stamps are this batch's own; another batch reads what it needs.
     const seen: Seen = new Map(
       [...look.seen].map(([canvasId, stamps]) => [canvasId, new Map(stamps)]),
@@ -680,7 +707,12 @@ async function decide(
       signal,
     );
     if (steady)
-      await createTextFollower(look.found, final, look.longestName, signal)();
+      await createTextFollower(
+        inventory.found,
+        final,
+        inventory.longestName,
+        signal,
+      )();
 
     for (const { canvasId, blob, kind } of batch) {
       signal?.throwIfAborted();
@@ -736,22 +768,9 @@ export async function sweepWorkspace(
   };
 
   const canvasIds = await getStructuredStore().spaces().listIds();
-  const found: SpaceBlobsFound[] = [];
-  const names = new Set<string>();
-  let longestName = 0;
-  for (const canvasId of canvasIds) {
-    signal?.throwIfAborted();
-    const blobs = space(canvasId);
-    const artifacts = await blobs.artifacts.list();
-    const held = await blobs.held.list();
-    found.push({ canvasId, artifacts, held });
-    // Held names too: one that is named again is put back.
-    for (const blob of [...artifacts, ...held]) {
-      names.add(blob.name);
-      longestName = Math.max(longestName, blob.name.length);
-    }
+  const { found, names, longestName } = await listBlobs(canvasIds, signal);
+  for (const { artifacts } of found)
     for (const blob of artifacts) add(report.artifacts, blob);
-  }
   report.spaces = found.length;
 
   const scanner = createMentionScanner(names);
@@ -782,7 +801,7 @@ export async function sweepWorkspace(
     }
     if (read.stale.size > 0) stale.set(canvasId, read.stale);
   }
-  await feedWorkspaceSettings(scanner, signal);
+  await feedWorkspaceSettings(scanner, isTextName, signal);
   const followText = createTextFollower(found, scanner, longestName, signal);
   // Every read that can fail is done before anything is removed.
   await followText();
@@ -910,9 +929,6 @@ export async function sweepWorkspace(
     canvasIds,
     conversations,
     seen,
-    names,
-    found,
-    longestName,
   };
   for (let start = 0; start < copied.length; start += BATCH_SIZE)
     await decide(

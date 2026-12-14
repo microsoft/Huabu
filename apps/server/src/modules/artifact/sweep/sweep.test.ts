@@ -731,6 +731,40 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'held')).not.toContain(image);
     });
 
+    it('keeps the images of a page uploaded after the Spaces were listed', async () => {
+      const page = 'artifact-newpage0-0000-4000-8000-000000000000.html';
+      await sweepWith(
+        meanwhile(async () => {
+          await space(canvasId).artifacts.put(
+            page,
+            Buffer.from(`<img src="${FILE.orphan}">`),
+          );
+          await writeNodes(canvasId, [
+            { id: 'node-new-page', type: 'web', record: { src: page } },
+          ]);
+        }),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('keeps a file a skill reference document names', async () => {
+      if (!hasWorkspaceSettingDirectory()) return;
+      const references = path.join(
+        mounted.workspacePath,
+        'setting',
+        'skills',
+        's1',
+        'references',
+      );
+      mkdirSync(references, { recursive: true });
+      writeFileSync(path.join(references, 'example.md'), `![](${FILE.orphan})`);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
     it('does not delete the images of a set-aside page that is named again', async () => {
       const page = 'artifact-heldpage-0000-4000-8000-000000000000.html';
       const image = png('heldimg0');
