@@ -57,12 +57,14 @@ function sameIds(a: readonly string[], b: readonly string[]): boolean {
 
 function samePage(a: RemotePresencePage, b: RemotePresencePage): boolean {
   return (
+    a.kind === b.kind &&
     a.colorIndex === b.colorIndex &&
     a.label === b.label &&
     a.displayName === b.displayName &&
     sameIds(a.selectedNodeIds, b.selectedNodeIds) &&
     sameIds(a.draggingNodeIds, b.draggingNodeIds) &&
-    sameIds(a.editingNodeIds, b.editingNodeIds)
+    sameIds(a.editingNodeIds, b.editingNodeIds) &&
+    sameIds(a.revisingNodeIds ?? [], b.revisingNodeIds ?? [])
   );
 }
 

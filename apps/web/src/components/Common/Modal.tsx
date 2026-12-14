@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from './cn';
+import { ownsEscape } from './dialogEscape';
 
 export type ModalProps = {
   isOpen: boolean;
@@ -33,6 +34,12 @@ export type ModalProps = {
   /** Whether pressing Escape closes the modal. Defaults to `true`. */
   closeOnEscape?: boolean;
 
+  /**
+   * Id of the element that names the dialog, for a caller that lays out its
+   * own heading instead of passing `title`.
+   */
+  labelledBy?: string;
+
   /** Extra className(s) merged onto the dialog panel. */
   className?: string;
 
@@ -53,6 +60,7 @@ export function Modal({
   initialFocusRef,
   closeOnBackdropClick = true,
   closeOnEscape = true,
+  labelledBy: ownLabel,
   className,
   container,
   zIndex = 9999,
@@ -63,8 +71,8 @@ export function Modal({
   const { refs, context } = useFloating({ open: isOpen });
 
   const labelledBy = useMemo(
-    () => (title ? titleId : undefined),
-    [title, titleId],
+    () => (title ? titleId : ownLabel),
+    [title, titleId, ownLabel],
   );
   const describedBy = useMemo(
     () => (description ? descriptionId : undefined),
@@ -87,12 +95,15 @@ export function Modal({
     if (!isOpen || !closeOnEscape) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // Escape that ends an IME composition belongs to the field.
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+      // With another dialog open above or below, only the one in use closes.
+      if (ownsEscape(refs.floating.current)) onClose();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, closeOnEscape, onClose]);
+  }, [isOpen, closeOnEscape, onClose, refs.floating]);
 
   if (!isOpen) return null;
 

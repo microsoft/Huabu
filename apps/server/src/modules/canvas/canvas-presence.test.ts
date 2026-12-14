@@ -421,4 +421,82 @@ describe('presence entries belong to the principal that reported them', () => {
     // The page id Alice's page uses is never sent to another principal.
     expect(JSON.stringify(other)).not.toContain('page-a');
   });
+  it('shows an Agent to every page, apart from the pages and without expiry', () => {
+    // In the order they are minted: the page's, then each Agent's.
+    const publicIds = ['page-public', 'agent-public', 'agent-2'];
+    const { hub, clock } = hubAt({
+      maxPagesPerSpace: 1,
+      createPublicId: () => publicIds.shift() ?? 'unexpected',
+    });
+    active = hub;
+    const a = listen(hub, 'space', 'page-a');
+    expect(hub.report('space', { pageId: 'page-a' })).toBe('accepted');
+
+    hub.setAgent('space', 'thread-1', {
+      label: 'Claude',
+      editingNodeIds: ['n1'],
+      revisingNodeIds: [],
+    });
+    const agent = {
+      pageId: 'agent-public',
+      kind: 'agent',
+      colorIndex: 1,
+      label: 'Claude',
+      pointer: null,
+      selectedNodeIds: [],
+      draggingNodeIds: [],
+      editingNodeIds: ['n1'],
+      revisingNodeIds: [],
+    };
+    // The page's own stream is told too: an Agent is nobody's own page.
+    expect(a.events).toEqual([{ op: 'update', page: agent }]);
+    expect(hub.snapshot('space', 'page-a')).toEqual([agent]);
+
+    // The same state again is not relayed; a change is, under the same id
+    // and colour.
+    hub.setAgent('space', 'thread-1', {
+      label: 'Claude',
+      editingNodeIds: ['n1'],
+      revisingNodeIds: [],
+    });
+    expect(a.events).toHaveLength(1);
+    hub.setAgent('space', 'thread-1', {
+      label: 'Claude',
+      editingNodeIds: [],
+      revisingNodeIds: ['n1'],
+    });
+    expect(a.events.at(-1)).toEqual({
+      op: 'update',
+      page: { ...agent, editingNodeIds: [], revisingNodeIds: ['n1'] },
+    });
+
+    // Agents take none of the page places and have no limit of their own.
+    hub.setAgent('space', 'thread-2', {
+      label: 'Other',
+      editingNodeIds: [],
+      revisingNodeIds: [],
+    });
+    expect(
+      hub
+        .snapshot('space', 'page-a')
+        .map((page) => page.label)
+        .sort(),
+    ).toEqual(['Claude', 'Other']);
+    hub.removeAgent('space', 'thread-2');
+
+    // Pages expire, the Agent does not.
+    clock.now += CANVAS_PRESENCE_LIMITS.expiryMs + 1;
+    hub.sweep();
+    expect(hub.snapshot('space')).toEqual([
+      { ...agent, editingNodeIds: [], revisingNodeIds: ['n1'] },
+    ]);
+
+    hub.removeAgent('space', 'thread-1');
+    hub.removeAgent('space', 'thread-1');
+    expect(hub.snapshot('space')).toEqual([]);
+    expect(a.events.filter((event) => event.op === 'leave')).toEqual([
+      { op: 'leave', pageId: 'agent-2' },
+      { op: 'leave', pageId: 'agent-public' },
+    ]);
+  });
 });

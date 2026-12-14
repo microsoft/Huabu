@@ -31,6 +31,12 @@ interface SettingSectionProps {
   /** Keep content mounted after its first expansion so collapsing preserves drafts. */
   keepMounted?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
+  /**
+   * Render the children under the heading without the card. For a section
+   * that is one field and its button: a frame around controls that already
+   * have their own borders only nests boxes.
+   */
+  bare?: boolean;
 }
 
 /**
@@ -50,6 +56,7 @@ export const SettingSection: React.FC<SettingSectionProps> = ({
   defaultCollapsed = false,
   keepMounted = false,
   onCollapsedChange,
+  bare = false,
 }) => {
   const contentId = useId();
   const contentRef = useRef<HTMLDivElement>(null);
@@ -112,7 +119,11 @@ export const SettingSection: React.FC<SettingSectionProps> = ({
           ref={contentRef}
           id={contentId}
           hidden={isCollapsed}
-          className="bg-surface divide-edge-default border-edge-default divide-y overflow-hidden rounded-lg border"
+          className={
+            bare
+              ? undefined
+              : 'bg-surface divide-edge-default border-edge-default divide-y overflow-hidden rounded-lg border'
+          }
         >
           {children}
         </div>

@@ -10,18 +10,22 @@ import type { RemotePresencePage } from '@/store/canvasPresence/canvasPresenceSt
 /**
  * Text shown beside another page's marker: the person's name once pages
  * carry one, otherwise the page's device label, otherwise a generic name.
+ * An Agent's marker carries its name only: that it is writing a node is
+ * shown by the typing dots beside the label, not by words.
  */
 export function usePresenceLabel(): (
-  page: Pick<RemotePresencePage, 'label' | 'displayName'>,
+  page: Pick<RemotePresencePage, 'label' | 'displayName' | 'kind'>,
   activity?: PresenceActivity,
 ) => string {
   const { t } = useTranslation();
   return useCallback(
     (page, activity) => {
+      const isAgent = page.kind === 'agent';
       const label =
         page.displayName?.trim() ||
         page.label.trim() ||
-        t('canvasPresence.anotherDevice');
+        t(isAgent ? 'canvasPresence.agent' : 'canvasPresence.anotherDevice');
+      if (isAgent) return label;
       if (activity === 'editing') return t('canvasPresence.editing', { label });
       if (activity === 'dragging') return t('canvasPresence.moving', { label });
       return label;

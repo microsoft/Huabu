@@ -1659,11 +1659,11 @@ app.whenReady().then(async () => {
     cancelInstall: cancelDesktopQuit,
   });
 
-  // macOS Dock icon. In a packaged .app this comes from the bundle's
-  // .icns automatically, but in dev (`electron .`) the Dock would show
-  // the generic Electron logo unless we override it explicitly.
-  if (process.platform === 'darwin' && app.dock) {
-    const dockIcon = resolveIconPath('icon.png');
+  // macOS Dock icon. A packaged .app gets it from the bundle's .icns; in dev
+  // (`electron .`) the Dock would show the generic Electron logo unless we
+  // override it explicitly.
+  if (IS_DEV && process.platform === 'darwin' && app.dock) {
+    const dockIcon = resolveIconPath('icon-mac.png');
     if (dockIcon) {
       app.dock.setIcon(dockIcon);
     }

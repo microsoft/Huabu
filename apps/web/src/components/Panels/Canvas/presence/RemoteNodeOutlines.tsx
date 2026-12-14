@@ -22,9 +22,33 @@ import type { CanvasNode } from '@/components/Nodes/types';
 const OUTLINE_GAP = 3;
 const LABEL_HEIGHT = 16;
 
+/** Stagger between the three dots of {@link TypingDots}, in seconds. */
+const TYPING_DOT_DELAYS = [0, 0.2, 0.4] as const;
+
+/**
+ * Three dots that rise in turn, the usual "someone is typing" sign, shown
+ * after the label of a Note an Agent is writing. They stay still when the
+ * person asked for reduced motion.
+ */
+function TypingDots() {
+  return (
+    <span data-presence-typing className="ml-0.5 flex shrink-0 gap-0.5">
+      {TYPING_DOT_DELAYS.map((delay) => (
+        <span
+          key={delay}
+          className="motion-safe:animate-presence-typing size-[3px] rounded-full bg-current"
+          style={{ animationDelay: `${delay}s` }}
+        />
+      ))}
+    </span>
+  );
+}
+
 interface RemoteOutlineProps {
   outline: RemoteNodeOutline;
   label: string | null;
+  /** The outline is an Agent's, not a person's page. */
+  agent: boolean;
   domNode: HTMLDivElement;
   zoom: number;
   viewportX: number;
@@ -34,6 +58,7 @@ interface RemoteOutlineProps {
 const RemoteOutline = memo(function RemoteOutline({
   outline,
   label,
+  agent,
   domNode,
   zoom,
   viewportX,
@@ -94,15 +119,22 @@ const RemoteOutline = memo(function RemoteOutline({
           aria-hidden
           data-canvas-grounding-exclude
           data-presence-outline-label={outline.nodeId}
-          className="text-fg-inverse pointer-events-none absolute z-998 rounded-sm px-1 text-[10px] leading-4 font-medium whitespace-nowrap"
+          data-presence-kind={agent ? 'agent' : 'page'}
+          className="text-fg-inverse pointer-events-none absolute z-998 inline-flex items-center gap-0.5 rounded-sm px-1 text-[10px] leading-4 font-medium whitespace-nowrap"
           style={{
             left: rect.x - offset,
             top: rect.y - offset - LABEL_HEIGHT - 2,
             height: LABEL_HEIGHT,
+            // No wider than the outline, so the labels of neighbouring
+            // nodes never cover each other.
+            maxWidth: rect.width + offset * 2,
             backgroundColor: color,
           }}
         >
-          {label}
+          {/* Only the name gives way when the node is narrow; the typing
+              dots after it keep their size. */}
+          <span className="min-w-0 truncate">{label}</span>
+          {agent && outline.activity === 'editing' && <TypingDots />}
         </span>
       )}
     </>
@@ -134,6 +166,7 @@ export function RemoteNodeOutlines({ domNode }: { domNode: HTMLDivElement }) {
             label={
               page && outline.labelled ? labelOf(page, outline.activity) : null
             }
+            agent={page?.kind === 'agent'}
             domNode={domNode}
             zoom={zoom}
             viewportX={viewportX}

@@ -25,7 +25,9 @@ export type SettingsTabId =
   | 'agentSettings'
   | 'services'
   | 'builtIn'
-  | 'people';
+  | 'people'
+  /** The Home folder page, where the Workspace is changed. */
+  | 'workspace';
 
 interface SettingsUiState {
   isOpen: boolean;

@@ -44,7 +44,7 @@ import {
 } from '../../Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
 import { toast } from '../../Common/Toast.tsx';
-import { useOpenWorkspaceSwitcher } from '../../Workspace/useOpenWorkspaceSwitcher';
+import { useReopenOnboarding } from '../../Onboarding/useReopenOnboarding';
 
 interface AppMenuProps {
   /**
@@ -59,6 +59,11 @@ interface AppMenuProps {
   logoClassName?: string;
   /** Allows the host header to align the trigger with its other controls. */
   triggerClassName?: string;
+  /**
+   * Whether the menu offers New Space and Import Space. A page that already
+   * shows both as buttons leaves them out.
+   */
+  spaceActions?: boolean;
 }
 
 /**
@@ -75,25 +80,23 @@ export const AppMenu: React.FC<AppMenuProps> = ({
   compact = false,
   logoClassName,
   triggerClassName,
+  spaceActions = true,
 }) => {
   const { t } = useTranslation();
   const location = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const showCanvasListLink = location.pathname !== '/spaces';
 
-  const canChangeWorkspace = useWorkspaceStore(
-    (s) => s.capabilities?.canChangeWorkspace ?? true,
-  );
   const canCreateSpaces = useCanCreateSpaces();
-  const namedWorkspaces = useWorkspaceStore(
-    (s) => s.capabilities?.namedWorkspaces === true,
-  );
+  const offersSpaceActions = spaceActions && canCreateSpaces;
   const identity = useIdentityStore((s) => s.identity);
   const { create, openImportDialog, fileInputRef, onFileChange } =
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
   const openShortcuts = useShortcutsUiStore((s) => s.open);
-  const openWorkspaceSwitcher = useOpenWorkspaceSwitcher();
+  const reopenOnboarding = useReopenOnboarding();
+  // The guide is already showing while there is no Workspace.
+  const workspaceReady = useWorkspaceStore((s) => s.isReady);
   const diagnosticsAvailable = desktopDiagnosticsAvailable();
   const runDiagnostic = useRunDiagnostic();
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
@@ -198,7 +201,7 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </>
         )}
 
-        {canCreateSpaces && (
+        {offersSpaceActions && (
           <>
             <DropdownMenuItem
               shortcut={newCanvasHint}
@@ -212,25 +215,20 @@ export const AppMenu: React.FC<AppMenuProps> = ({
           </>
         )}
 
-        {canChangeWorkspace && (
-          <DropdownMenuItem
-            onClick={runAndClose(() => openWorkspaceSwitcher())}
-          >
-            {t(
-              namedWorkspaces
-                ? 'workspace.switcher'
-                : 'navigation.switchWorkspace',
-            )}
-          </DropdownMenuItem>
+        {offersSpaceActions && (
+          <div role="separator" className={MENU_SEPARATOR_CLASS} />
         )}
-
-        <div role="separator" className={MENU_SEPARATOR_CLASS} />
         <DropdownMenuItem
           shortcut={settingsHint}
           onClick={runAndClose(openSettings)}
         >
           {t('settings.title')}
         </DropdownMenuItem>
+        {workspaceReady && (
+          <DropdownMenuItem onClick={runAndClose(reopenOnboarding)}>
+            {t('onboarding.reopen')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           shortcut={shortcutsHint}
           onClick={runAndClose(openShortcuts)}

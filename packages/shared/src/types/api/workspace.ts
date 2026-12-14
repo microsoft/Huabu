@@ -56,6 +56,15 @@ export const workspaceInfoSchema = z.object({
   path: z.string().nullable(),
   /** Persisted display label (defaults to the active path basename), or null. */
   name: z.string().nullable(),
+  /**
+   * A folder on the Server the first-run guide may offer as the Home folder:
+   * `Huabu` in the Server user's home directory, or `Huabu 2`, `Huabu 3`, …
+   * when that name is taken by something that is not a Home folder. Sent only
+   * while no Workspace is configured and the caller chooses one by path;
+   * `null` when the Server has no writable home directory to suggest. Absent
+   * from older servers.
+   */
+  suggestedPath: z.string().nullable().optional(),
   capabilities: workspaceCapabilitiesSchema,
 });
 export type WorkspaceInfo = z.infer<typeof workspaceInfoSchema>;
@@ -148,6 +157,24 @@ export type WorkspaceRenameRequest = z.infer<typeof workspaceRenameSchema>;
 export type PickFolderResult =
   | { ok: true; path: string }
   | { ok: false; reason: 'cancelled' | 'no-picker' };
+
+/**
+ * `ApiErrorBody.code` values of a failed `PUT /api/workspace` that say why
+ * the folder could not be opened, so the client can explain it in its own
+ * words. Failures without one of these carry only the Server's message.
+ */
+export const WORKSPACE_PATH_ERROR_CODES = [
+  /** The Server may not create, read or write the folder. */
+  'WORKSPACE_PATH_NOT_WRITABLE',
+  /** The path, or one of its parents, is a file rather than a folder. */
+  'WORKSPACE_PATH_NOT_A_FOLDER',
+  /** A parent of the path does not exist, such as a drive that is not attached. */
+  'WORKSPACE_PATH_UNAVAILABLE',
+  /** The path is not an absolute path on the Server. */
+  'WORKSPACE_PATH_NOT_ABSOLUTE',
+] as const;
+export type WorkspacePathErrorCode =
+  (typeof WORKSPACE_PATH_ERROR_CODES)[number];
 
 /** Body for `PUT /api/workspace`. */
 export const workspacePathSchema = z.object({

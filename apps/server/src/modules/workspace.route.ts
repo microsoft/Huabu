@@ -27,6 +27,8 @@ import {
   WorkspaceActivationInProgressError,
   WorkspaceActivationTimeoutError,
 } from './workspace-activation.js';
+import { WorkspacePathError } from './workspace-path-error.js';
+import { suggestWorkspacePath } from './workspace-suggestion.js';
 import {
   getWorkspaceDirectory,
   getWorkspaceHandle,
@@ -45,24 +47,31 @@ import type {
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 
 /**
- * Run a command and return its stdout, or null on failure.
- * Used to detect optional helpers like `osascript` / `zenity` / `kdialog`.
+ * Run a command and return its stdout (null when it printed nothing or
+ * failed), and whether it could be started at all. A helper that is not
+ * installed (`zenity`, `kdialog`) never starts.
  */
-async function runAndTrim(cmd: string, args: string[]): Promise<string | null> {
+async function runCommand(
+  cmd: string,
+  args: string[],
+): Promise<{ started: boolean; output: string | null }> {
   try {
     const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'ignore'] });
     let stdout = '';
+    let started = true;
     child.stdout?.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
     });
     const code: number = await new Promise((resolve) => {
       child.on('close', (c) => resolve(c ?? 1));
-      child.on('error', () => resolve(1));
+      child.on('error', () => {
+        started = false;
+        resolve(1);
+      });
     });
-    if (code !== 0) return null;
-    return stdout.trim() || null;
+    return { started, output: code === 0 ? stdout.trim() || null : null };
   } catch {
-    return null;
+    return { started: false, output: null };
   }
 }
 
@@ -79,13 +88,22 @@ function canShowNativePicker(): boolean {
 }
 
 /**
- * Open a native OS folder-picker dialog and return the selected path.
+ * Open a native OS folder-picker dialog. Answers the chosen path, that the
+ * person dismissed it, or that no picker could be started on this machine
+ * (a Linux desktop with neither `zenity` nor `kdialog`).
  */
-async function pickFolderNative(): Promise<string | null> {
+async function pickFolderNative(): Promise<PickFolderResult> {
+  const answer = (run: { started: boolean; output: string | null }) =>
+    run.output
+      ? ({ ok: true, path: run.output } as const)
+      : ({
+          ok: false,
+          reason: run.started ? 'cancelled' : 'no-picker',
+        } as const);
   if (process.platform === 'darwin') {
     const script =
       'POSIX path of (choose folder with prompt "Select Huabu Home folder")';
-    return runAndTrim('osascript', ['-e', script]);
+    return answer(await runCommand('osascript', ['-e', script]));
   }
   if (process.platform === 'win32') {
     // PowerShell FolderBrowserDialog. FolderBrowserDialog has no TopMost
@@ -107,22 +125,25 @@ async function pickFolderNative(): Promise<string | null> {
       '$owner.Dispose();',
       'if ($result -eq "OK") { Write-Output $f.SelectedPath }',
     ].join(' ');
-    return runAndTrim('powershell', ['-NoProfile', '-STA', '-Command', ps]);
+    return answer(
+      await runCommand('powershell', ['-NoProfile', '-STA', '-Command', ps]),
+    );
   }
   // Linux: try zenity then kdialog
-  const zenity = await runAndTrim('zenity', [
+  const zenity = await runCommand('zenity', [
     '--file-selection',
     '--directory',
     '--title=Select Huabu Home folder',
   ]);
-  if (zenity) return zenity;
-  const kdialog = await runAndTrim('kdialog', [
+  // Dismissing zenity is an answer; only a missing zenity falls through.
+  if (zenity.started) return answer(zenity);
+  const kdialog = await runCommand('kdialog', [
     '--getexistingdirectory',
     process.env.HOME ?? tmpdir(),
     '--title',
     'Select Huabu Home folder',
   ]);
-  return kdialog;
+  return answer(kdialog);
 }
 
 /**
@@ -190,6 +211,11 @@ async function buildWorkspaceState(
     path: workspace && !managed ? getWorkspaceDirectory() : null,
     // Persisted display label. Safe to send in either mode.
     name: workspace?.name ?? null,
+    // Only the first-run guide reads it, and only where the caller chooses
+    // a Workspace by its folder.
+    ...(!configured && !managed && !personal && materializesWorkspaces()
+      ? { suggestedPath: await suggestWorkspacePath() }
+      : {}),
     capabilities: personal
       ? // Each person switches among, and creates, Workspaces of their own
         // by name, or opens any folder where Workspaces are Disk folders.
@@ -265,11 +291,7 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
         // Not a true error — the client falls back to a manual path input.
         return reply.send({ ok: false, reason: 'no-picker' as const });
       }
-      const selected = await pickFolderNative();
-      if (!selected) {
-        return reply.send({ ok: false, reason: 'cancelled' as const });
-      }
-      return reply.send({ ok: true, path: selected });
+      return reply.send(await pickFolderNative());
     },
   );
 
@@ -372,7 +394,12 @@ const workspaceRoutes: FastifyPluginAsync = async (app) => {
           'WORKSPACE_ACTIVATION_IN_PROGRESS',
         );
       }
-      return sendError(reply, 400, (e as Error).message);
+      return sendError(
+        reply,
+        400,
+        (e as Error).message,
+        e instanceof WorkspacePathError ? e.code : undefined,
+      );
     }
   });
 };

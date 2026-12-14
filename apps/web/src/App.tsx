@@ -22,20 +22,20 @@ import {
 
 import { RATE_LIMITED_EVENT, type RateLimitedEventDetail } from './api/_client';
 import { dismissToast, toast, ToastContainer } from './components/Common/Toast';
+import { Onboarding } from './components/Onboarding/Onboarding';
 import { DesktopCloseOverlay } from './components/Shell/DesktopCloseOverlay';
-import { DesktopHomeMenu } from './components/Shell/DesktopHomeMenu';
 import { GlobalModals } from './components/Shell/GlobalModals';
 import { NativeMenuBridge } from './components/Shell/NativeMenuBridge';
 import { WindowChrome } from './components/Shell/WindowChrome';
 import { SpaceNavigationGuard } from './components/Space/SpaceNavigationGuard';
+import { SpacesPageFrame } from './components/Space/SpacesPageFrame';
 import { WorkspaceLanding } from './components/Workspace/WorkspaceLanding';
 import { useDesktopContent } from './hooks/useDesktopContent';
 import { useDisableBrowserZoom } from './hooks/useDisableBrowserZoom';
-import { getElectronBridge } from './hooks/useElectron';
 import { useInputModeListener } from './hooks/useInputMode';
 import CanvasListPage from './pages/CanvasListPage';
 import { WorkspaceLoadingScreen } from './pages/WorkspaceLoadingScreen';
-import WorkspaceSetupPage from './pages/WorkspaceSetupPage';
+import { useOnboardingStore } from './store/onboardingStore';
 import { useWorkspaceStore } from './store/workspaceStore';
 import { registerAppNavigate } from './utils/appNavigation';
 
@@ -165,7 +165,6 @@ const InitialisingContext = createContext(true);
  */
 function RootLayout() {
   const { saving: desktopSaving, preparingClose } = useDesktopContent();
-  const tabs = getElectronBridge()?.tabs;
   return (
     // `h-full` (not `h-screen`/`100vh`) so the app tracks the *visible*
     // viewport. On mobile Safari `100vh` resolves to the large viewport,
@@ -175,8 +174,6 @@ function RootLayout() {
     <div className="flex h-full flex-col">
       <div inert={preparingClose} className="flex min-h-0 flex-1 flex-col">
         <WindowChrome />
-        {tabs?.context.role === 'home' &&
-          typeof tabs.onHomeMenu === 'function' && <DesktopHomeMenu />}
         {/* Bridges the native macOS menu bar to the in-app action
           handlers. Renders nothing off macOS. */}
         <NativeMenuBridge />
@@ -196,36 +193,44 @@ function RootLayout() {
 }
 
 /**
- * Layout-route guard: renders the workspace setup page or the matched
- * child route via `<Outlet/>`. Initialisation is driven by the top-level
- * `App` effect so that `/setup` (which lives outside this layout) also
- * sees a populated store — otherwise managed-mode users who land on
- * `/setup` directly would be stuck on the free-mode UI because the
- * managed-mode redirect depends on `mode` being known.
+ * Layout-route guard: renders the first-run guide, a dialog, while the guide
+ * is running or no Workspace is open. Behind it is the matched child route
+ * when a Workspace is open, and the empty frame of the Spaces page when none
+ * is; without the guide it is the route via `<Outlet/>` alone. Initialisation
+ * is driven by the top-level `App` effect, which also decides whether the
+ * guide starts (`onboardingStore`).
+ *
+ * Without a Workspace, the guide's first step stays mounted from the moment
+ * it is needed until one is open, including while the folder it was given is
+ * being opened: a failure then lands on the same step, with what was typed
+ * still there. A switch begun from inside the app never starts it; that
+ * waits on the loading screen.
  */
 function WorkspaceGuardLayout() {
   const initialising = useContext(InitialisingContext);
   const isReady = useWorkspaceStore((s) => s.isReady);
   const isSyncing = useWorkspaceStore((s) => s.isSyncing);
+  const guide = useOnboardingStore((s) => s.phase);
+  const [choosing, setChoosing] = useState(false);
+  const needsWorkspace = !initialising && !isReady;
+  if (choosing !== needsWorkspace && (needsWorkspace ? !isSyncing : true))
+    setChoosing(needsWorkspace);
 
-  if (initialising) return <WorkspaceLoadingScreen />;
-  // A switch from inside the app (the Workspace popover or dialog) waits
-  // here rather than on the first-launch page, which is only for choosing
-  // a Workspace when there is none to be in.
-  if (!isReady && isSyncing) return <WorkspaceLoadingScreen />;
-  if (!isReady) return <Navigate to="/setup" replace />;
+  if (initialising || guide === 'pending') return <WorkspaceLoadingScreen />;
+  const withoutWorkspace = choosing || (needsWorkspace && !isSyncing);
+  if (guide === 'guide' || withoutWorkspace)
+    // The dialog keeps its place in the tree whatever lies behind it, so a
+    // step keeps what was typed while a folder is opened. With no Workspace
+    // there is nothing to list, and nothing behind it asks the Server for
+    // anything.
+    return (
+      <>
+        {isReady ? <Outlet /> : <SpacesPageFrame inert />}
+        <Onboarding />
+      </>
+    );
+  if (!isReady) return <WorkspaceLoadingScreen />;
   return <Outlet />;
-}
-
-/**
- * Setup route element: shows the spinner while bootstrapping, then
- * hands off to the real setup page. Mirrors the previous inline
- * conditional in the route config so the route element itself stays
- * a plain `<SetupRoute />` and the router config can be frozen.
- */
-function SetupRoute() {
-  const initialising = useContext(InitialisingContext);
-  return initialising ? <WorkspaceLoadingScreen /> : <WorkspaceSetupPage />;
 }
 
 export default function App() {
@@ -239,7 +244,17 @@ export default function App() {
   const lastRateLimitToastAtRef = useRef(0);
 
   useEffect(() => {
-    void init().finally(() => setInitialising(false));
+    void init().then(
+      (ready) => {
+        // Whether this is a first launch is known only now.
+        useOnboardingStore.getState().begin(ready);
+        setInitialising(false);
+      },
+      () => {
+        useOnboardingStore.getState().begin(false);
+        setInitialising(false);
+      },
+    );
   }, [init]);
 
   useEffect(() => {
@@ -284,10 +299,6 @@ export default function App() {
         {
           element: <RootLayout />,
           children: [
-            // Setup route lives outside the guard so the user can still
-            // reach it to switch workspaces in free mode. The page itself
-            // redirects to "/" in managed mode.
-            { path: '/setup', element: <SetupRoute /> },
             ...playgroundRoutes,
             ...chatPerformanceRoutes,
             {

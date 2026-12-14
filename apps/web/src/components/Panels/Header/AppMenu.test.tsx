@@ -66,16 +66,18 @@ vi.mock('../../../store/shortcutsUiStore', () => ({
   useShortcutsUiStore: (select: (state: { open: () => void }) => unknown) =>
     select({ open: vi.fn() }),
 }));
-const creation = vi.hoisted(() => ({ allowed: true }));
+const creation = vi.hoisted(() => ({ allowed: true, workspaceReady: true }));
 vi.mock('../../../store/workspaceStore', () => ({
   useCanCreateSpaces: () => creation.allowed,
   useWorkspaceStore: (
     select: (state: {
       capabilities: { canChangeWorkspace: boolean };
+      isReady: boolean;
     }) => unknown,
   ) =>
     select({
       capabilities: { canChangeWorkspace: true },
+      isReady: creation.workspaceReady,
     }),
 }));
 vi.mock('../../Common/DropdownMenu', async (importOriginal) => {
@@ -174,6 +176,51 @@ describe('AppMenu', () => {
       const text = container.textContent ?? '';
       expect(text.includes('actions.newCanvas')).toBe(allowed);
       expect(text.includes('actions.importCanvas')).toBe(allowed);
+    },
+  );
+
+  it('leaves out the Space actions, and the divider after them, when the page already shows them', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <MemoryRouter initialEntries={['/spaces']}>
+          <AppMenu spaceActions={false} />
+        </MemoryRouter>,
+      ),
+    );
+    const text = container.textContent ?? '';
+    expect(text).not.toContain('actions.newCanvas');
+    expect(text).not.toContain('actions.importCanvas');
+    expect(text).toContain('settings.title');
+    expect(text).toContain('navigation.userHandbook');
+    const first = container.querySelector(
+      'button[aria-label="navigation.appMenu"]',
+    )?.nextElementSibling;
+    expect(first?.getAttribute('role')).toBe('menuitem');
+    expect(first?.textContent).toContain('settings.title');
+  });
+
+  it.each([true, false])(
+    'offers the setup guide again only once a Workspace is open (%s)',
+    (workspaceReady) => {
+      creation.allowed = true;
+      creation.workspaceReady = workspaceReady;
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      act(() =>
+        root?.render(
+          <MemoryRouter initialEntries={['/canvas/c1']}>
+            <AppMenu />
+          </MemoryRouter>,
+        ),
+      );
+      expect((container.textContent ?? '').includes('onboarding.reopen')).toBe(
+        workspaceReady,
+      );
+      creation.workspaceReady = true;
     },
   );
 

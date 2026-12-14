@@ -19,7 +19,6 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   open: vi.fn(),
   command: vi.fn(),
-  onHomeMenu: vi.fn(),
   protocol: vi.fn<() => number | undefined>(),
 }));
 
@@ -54,7 +53,6 @@ describe('DesktopTabShell minimal Tab presentation', () => {
       workspaceId: 'workspace',
       activeId: 'space-a',
       busy: false,
-      canChangeWorkspace: true,
       tabs: [
         {
           id: 'home',
@@ -84,7 +82,6 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     mocks.close.mockResolvedValue({ ok: true });
     mocks.open.mockResolvedValue({ ok: true });
     mocks.command.mockResolvedValue({ ok: true });
-    mocks.onHomeMenu.mockReturnValue(vi.fn());
     mocks.protocol.mockReturnValue(DESKTOP_BRIDGE_PROTOCOL);
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -250,46 +247,16 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     }
   });
 
-  it('keeps Workspace immediately right of Settings in both Home and Space', async () => {
+  it('ends the strip with Settings, with no Workspace control beside it', async () => {
     await render();
-    const workspace = button('workspace.switcher');
-    expect(workspace.previousElementSibling).toBe(button('settings.open'));
+    const settings = button('settings.open');
+    expect(settings.parentElement?.lastElementChild).toBe(settings);
+    expect(container.querySelector('[aria-haspopup="menu"]')).toBeNull();
     await act(async () =>
       mocks.onState.mock.calls[0][0]({ ...snapshot, activeId: 'home' }),
     );
-    expect(button('workspace.switcher')).toBe(workspace);
-    expect(workspace.textContent).toBe('');
-    expect(workspace.querySelector('svg')).not.toBeNull();
-    expect(workspace.previousElementSibling).toBe(button('settings.open'));
-    expect(workspace.parentElement?.lastElementChild).toBe(workspace);
-    expect(workspace.getAttribute('aria-haspopup')).toBe('menu');
-    expect(workspace.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => workspace.click());
-    expect(mocks.command).toHaveBeenCalledWith({
-      type: 'open-home-menu',
-      x: 0,
-    });
-    await act(async () => mocks.onHomeMenu.mock.calls[0][0]({ x: 0 }));
-    expect(workspace.getAttribute('aria-expanded')).toBe('true');
-    await act(async () => mocks.onHomeMenu.mock.calls[0][0](null));
-    expect(workspace.getAttribute('aria-expanded')).toBe('false');
-    await act(async () =>
-      workspace.dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
-      ),
-    );
-    expect(mocks.command).toHaveBeenCalledTimes(2);
-    await act(async () =>
-      mocks.onState.mock.calls[0][0]({
-        ...snapshot,
-        activeId: 'home',
-        busy: true,
-      }),
-    );
-    expect(workspace.disabled).toBe(true);
-    await act(async () => mocks.onState.mock.calls[0][0](snapshot));
-    expect(button('workspace.switcher')).toBe(workspace);
-    expect(workspace.disabled).toBe(false);
+    expect(button('settings.open')).toBe(settings);
+    expect(settings.parentElement?.lastElementChild).toBe(settings);
   });
 
   it('opens a new Tab instead of navigating Home', async () => {
@@ -300,19 +267,6 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     expect(
       button('desktopTabs.newTab').parentElement?.classList.contains('ml-1'),
     ).toBe(true);
-  });
-
-  it('hides the Workspace button until switching is supported', async () => {
-    snapshot.canChangeWorkspace = false;
-    await render();
-    expect(
-      container.querySelector('[aria-label="workspace.switcher"]'),
-    ).toBeNull();
-    expect(button('settings.open')).toBeTruthy();
-    await act(async () =>
-      mocks.onState.mock.calls[0][0]({ ...snapshot, canChangeWorkspace: true }),
-    );
-    expect(button('workspace.switcher')).toBeTruthy();
   });
 
   it('insets only the new-Tab hover background without shrinking the shared icon button', async () => {
@@ -626,12 +580,11 @@ describe('DesktopTabShell minimal Tab presentation', () => {
     await act(async () => close?.click());
     expect(mocks.close).toHaveBeenCalledWith('new-tab');
   });
-  it('places Settings before Workspace and opens it in the active content page', async () => {
+  it('opens Settings in the active content page', async () => {
     await render();
     const settings = button('settings.open');
     expect(settings.textContent).toBe('');
     expect(settings.querySelector('svg')).not.toBeNull();
-    expect(settings.nextElementSibling).toBe(button('workspace.switcher'));
     expect(
       container.querySelectorAll('[aria-label="settings.open"]'),
     ).toHaveLength(1);
@@ -646,7 +599,6 @@ describe('DesktopTabShell minimal Tab presentation', () => {
       'desktopTabs.closeTab',
       'desktopTabs.newTab',
       'settings.open',
-      'workspace.switcher',
     ]) {
       expect(button(label).className).toContain('[&_svg]:h-4');
       expect(button(label).className).toContain('[&_svg]:w-4');

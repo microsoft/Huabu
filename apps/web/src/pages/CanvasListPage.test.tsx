@@ -16,8 +16,8 @@ import {
 } from '../api/spaceHierarchy';
 import { Button } from '../components/Common/Button';
 import { toast } from '../components/Common/Toast';
-import { DesktopHomeMenu } from '../components/Shell/DesktopHomeMenu';
 import { APP_NAME } from '../config/app';
+import { useSettingsUiStore } from '../store/settingsUiStore';
 
 import type {
   DesktopTabCommand,
@@ -40,6 +40,7 @@ vi.mock('../store/canvasStore', () => ({
 const environment = vi.hoisted(() => ({
   electron: false,
   desktopHome: false,
+  platform: 'darwin' as NodeJS.Platform,
   canChangeWorkspace: false,
   canCreateSpaces: true,
   pickerSupported: false,
@@ -50,13 +51,6 @@ const environment = vi.hoisted(() => ({
     string | null
   >,
   workspaceId: 'workspace-1',
-  error: null as string | null,
-  otherPath: '/tmp/other-workspace',
-  activate: vi.fn(),
-  select: vi.fn(),
-  pickFolder: vi.fn(),
-  onHomeMenu:
-    vi.fn<(listener: (position: { x: number } | null) => void) => () => void>(),
   command: vi.fn(),
   refreshTitles: vi.fn(async () => undefined),
   translate: (key: string) => key,
@@ -141,6 +135,12 @@ vi.mock('../components/Panels/Header/Header', () => ({
   ),
 }));
 
+vi.mock('../components/Panels/Header/AppMenu', () => ({
+  AppMenu: ({ spaceActions }: { spaceActions?: boolean }) => (
+    <div data-testid="app-menu" data-space-actions={String(spaceActions)} />
+  ),
+}));
+
 vi.mock('../hooks/useCanvasActions', () => ({
   useCanvasActions: () => ({
     create: vi.fn(),
@@ -154,9 +154,11 @@ vi.mock('../hooks/useCanvasActions', () => ({
 
 vi.mock('../hooks/useElectron', () => {
   const bridge = {
+    get platform() {
+      return environment.platform;
+    },
     tabs: {
       context: { role: 'home' },
-      onHomeMenu: environment.onHomeMenu,
       command: (command: DesktopTabCommand) =>
         typeof command === 'object' && command.type === 'sync-space-titles'
           ? environment.syncTitles(command)
@@ -179,8 +181,6 @@ vi.mock('../store/previewWorkspace/persistence', () => ({
   deleteWorkspace: vi.fn(),
 }));
 
-vi.mock('../api/workspace', () => ({ pickFolder: environment.pickFolder }));
-
 vi.mock('../store/workspaceStore', () => {
   const getState = () => ({
     capabilities: { canChangeWorkspace: environment.canChangeWorkspace },
@@ -194,23 +194,6 @@ vi.mock('../store/workspaceStore', () => {
     spaceTitlesStatus: environment.metadataStatus,
     spaceTitles: environment.titles,
     spaceSummaries: { 'space-1': {}, parent: {} },
-    error: environment.error,
-    recentWorkspaces: [
-      {
-        workspaceId: 'workspace-1',
-        name: 'Test workspace',
-        path: '/tmp/test-workspace',
-        active: true,
-      },
-      {
-        workspaceId: 'workspace-2',
-        name: 'Other workspace',
-        path: environment.otherPath,
-        active: false,
-      },
-    ],
-    activateRecentWorkspace: environment.activate,
-    selectWorkspace: environment.select,
   });
   return {
     useCanCreateSpaces: () => environment.canCreateSpaces,
@@ -235,6 +218,7 @@ beforeEach(() => {
   localStorage.clear();
   environment.electron = false;
   environment.desktopHome = false;
+  environment.platform = 'darwin';
   environment.canChangeWorkspace = false;
   environment.canCreateSpaces = true;
   environment.pickerSupported = false;
@@ -242,12 +226,6 @@ beforeEach(() => {
   environment.metadataStatus = 'ready';
   environment.titles = { 'space-1': 'Space One', parent: 'Parent' };
   environment.workspaceId = 'workspace-1';
-  environment.error = null;
-  environment.otherPath = '/tmp/other-workspace';
-  environment.activate.mockResolvedValue(undefined);
-  environment.select.mockResolvedValue(undefined);
-  environment.pickFolder.mockResolvedValue({ ok: false, reason: 'cancelled' });
-  environment.onHomeMenu.mockReturnValue(vi.fn());
   environment.command.mockResolvedValue({ ok: true });
   environment.syncTitles.mockResolvedValue({ ok: true });
   vi.mocked(getSpaceDeletionPreview).mockResolvedValue({
@@ -264,7 +242,6 @@ beforeEach(() => {
     activeId: 'home',
     workspaceId: 'workspace-1',
     busy: false,
-    canChangeWorkspace: true,
   });
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -282,14 +259,8 @@ async function renderPage() {
     [
       {
         path: '/spaces',
-        element: (
-          <>
-            <CanvasListPage />
-            {environment.desktopHome && <DesktopHomeMenu />}
-          </>
-        ),
+        element: <CanvasListPage />,
       },
-      { path: '/setup', element: <div data-testid="workspace-setup" /> },
       { path: '/studio', element: <div data-testid="global-studio-route" /> },
       {
         path: '/canvas/:canvasId',
@@ -308,15 +279,6 @@ async function renderPage() {
   );
   if (!link) throw new Error('Space card link was not rendered');
   return { link, router };
-}
-
-async function openWorkspaceMenu() {
-  await act(async () =>
-    environment.onHomeMenu.mock.calls.at(-1)?.[0]({ x: 76 }),
-  );
-  const menu = document.querySelector<HTMLElement>('[role="menu"]');
-  if (!menu) throw new Error('Workspace menu was not rendered');
-  return menu;
 }
 
 async function openSpaceMenu() {
@@ -349,19 +311,25 @@ function mainMarkup() {
 }
 
 describe('CanvasListPage navigation', () => {
-  it('opens the global Studio without binding a Space or requiring creation access', async () => {
-    environment.canCreateSpaces = false;
-    const { router } = await renderPage();
-    const button = [...container.querySelectorAll('button')].find(
-      (item) => item.textContent === 'studio.openStudio',
-    );
-    expect(button).toBeDefined();
-    await act(async () => button?.click());
-    expect(router.state.location.pathname).toBe('/studio');
-    expect(
-      container.querySelector('[data-testid="global-studio-route"]'),
-    ).not.toBeNull();
-  });
+  it.each([false, true])(
+    'opens the global Studio without binding a Space or requiring creation access (desktop Home: %s)',
+    async (desktopHome) => {
+      environment.canCreateSpaces = false;
+      environment.desktopHome = desktopHome;
+      environment.electron = desktopHome;
+      environment.platform = 'win32';
+      const { router } = await renderPage();
+      const button = [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'studio.openStudio',
+      );
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      expect(router.state.location.pathname).toBe('/studio');
+      expect(
+        container.querySelector('[data-testid="global-studio-route"]'),
+      ).not.toBeNull();
+    },
+  );
 
   it.each(['idle', 'loading', 'error', 'missing-title'] as const)(
     'disables both movement actions with %s metadata even when the Home card is named',
@@ -508,7 +476,6 @@ describe('CanvasListPage navigation', () => {
         activeId,
         workspaceId: 'workspace-1',
         busy: false,
-        canChangeWorkspace: true,
       });
       vi.mocked(listCanvases).mockResolvedValueOnce({
         canvases: [
@@ -569,7 +536,6 @@ describe('CanvasListPage navigation', () => {
         activeId,
         workspaceId: 'workspace-1',
         busy: false,
-        canChangeWorkspace: true,
       });
       vi.mocked(listCanvases).mockResolvedValueOnce({
         canvases: [
@@ -603,6 +569,29 @@ describe('CanvasListPage navigation', () => {
       expect(localStorage.getItem('huabu.spaces.showAll')).toBe('true');
     },
   );
+  it.each([
+    { platform: 'win32', desktopHome: true, shown: true },
+    { platform: 'linux', desktopHome: true, shown: true },
+    { platform: 'darwin', desktopHome: true, shown: false },
+    { platform: 'win32', desktopHome: false, shown: false },
+  ] as const)(
+    'shows the application menu beside the heading on desktop Home off macOS ($platform, Home: $desktopHome)',
+    async ({ platform, desktopHome, shown }) => {
+      environment.platform = platform;
+      environment.desktopHome = desktopHome;
+      environment.getState.mockResolvedValue({
+        tabs: [],
+        activeId: 'home',
+        workspaceId: null,
+        busy: false,
+      });
+      await renderPage();
+      const menu = container.querySelector('[data-testid="app-menu"]');
+      expect(menu !== null).toBe(shown);
+      // New Space and Import Space are already buttons on this page.
+      if (shown) expect(menu?.getAttribute('data-space-actions')).toBe('false');
+    },
+  );
   it('synchronizes catalogue titles only after main confirms the matching Workspace', async () => {
     environment.desktopHome = true;
     environment.getState.mockResolvedValue({
@@ -610,7 +599,6 @@ describe('CanvasListPage navigation', () => {
       activeId: 'home',
       workspaceId: null,
       busy: false,
-      canChangeWorkspace: true,
     });
     await renderPage();
     expect(environment.syncTitles).not.toHaveBeenCalled();
@@ -620,7 +608,6 @@ describe('CanvasListPage navigation', () => {
         activeId: 'space-1',
         workspaceId: 'workspace-1',
         busy: false,
-        canChangeWorkspace: true,
       }),
     );
     expect(environment.syncTitles).toHaveBeenCalledExactlyOnceWith({
@@ -634,7 +621,6 @@ describe('CanvasListPage navigation', () => {
         activeId: 'space-1',
         workspaceId: 'another-workspace',
         busy: false,
-        canChangeWorkspace: true,
       }),
     );
     expect(environment.syncTitles).toHaveBeenCalledTimes(1);
@@ -647,7 +633,6 @@ describe('CanvasListPage navigation', () => {
       activeId: 'new-tab',
       workspaceId: 'workspace-1',
       busy: false,
-      canChangeWorkspace: true,
     };
     environment.getState.mockResolvedValue(snapshot);
     const { link, router } = await renderPage();
@@ -728,7 +713,6 @@ describe('CanvasListPage navigation', () => {
       activeId: 'home',
       workspaceId: 'workspace-1',
       busy: false,
-      canChangeWorkspace: true,
       tabs: [
         {
           id: 'space-tab',
@@ -772,7 +756,6 @@ describe('CanvasListPage navigation', () => {
       activeId: 'home',
       workspaceId: 'workspace-1',
       busy: false,
-      canChangeWorkspace: true,
     });
     await requestDeletion();
     await confirmDeletion();
@@ -821,7 +804,6 @@ describe('CanvasListPage navigation', () => {
       activeId: 'home',
       workspaceId: 'workspace-1',
       busy: false,
-      canChangeWorkspace: true,
       tabs: [
         {
           id: 'child-tab',
@@ -958,7 +940,6 @@ describe('CanvasListPage navigation', () => {
               activeId: 'home',
               workspaceId: 'workspace-1',
               busy: command.type === 'begin-space-deletion',
-              canChangeWorkspace: true,
               tabs: [],
             });
           }
@@ -1026,7 +1007,6 @@ describe('CanvasListPage navigation', () => {
         activeId: 'parent',
         workspaceId: 'workspace-1',
         busy: true,
-        canChangeWorkspace: true,
         tabs: [],
       }),
     );
@@ -1059,7 +1039,6 @@ describe('CanvasListPage navigation', () => {
         activeId: 'home',
         workspaceId: 'workspace-1',
         busy: false,
-        canChangeWorkspace: true,
         tabs: [],
       }),
     );
@@ -1148,7 +1127,6 @@ describe('CanvasListPage navigation', () => {
       activeId,
       workspaceId: 'workspace-1',
       busy: false,
-      canChangeWorkspace: true,
       tabs: [],
     });
     await act(async () => update(snapshot('space-1')));
@@ -1237,157 +1215,46 @@ describe('CanvasListPage navigation', () => {
     expect(container.querySelector('main h1')).toBeNull();
   });
 
-  it('keeps Workspace and Settings controls out of the Spaces content heading', async () => {
+  it('opens Settings on the Home folder page from the folder name', async () => {
+    environment.canChangeWorkspace = true;
+    await renderPage();
+    const name = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('header button'),
+    ).find((button) => button.textContent?.includes('Test workspace'));
+    if (!name) throw new Error('The folder name was not a button');
+    await act(async () => name.click());
+    expect(useSettingsUiStore.getState()).toMatchObject({
+      isOpen: true,
+      requestedTab: 'workspace',
+    });
+    expect(container.querySelector('a[href="/setup"]')).toBeNull();
+  });
+
+  it('shows the folder name as plain text when it cannot be changed', async () => {
+    await renderPage();
+    const header = container.querySelector('header');
+    expect(header?.textContent).toContain('Test workspace');
+    expect(
+      Array.from(header?.querySelectorAll('button') ?? []).some((button) =>
+        button.textContent?.includes('Test workspace'),
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps Workspace and Settings controls out of the desktop Spaces heading', async () => {
     environment.electron = true;
     environment.desktopHome = true;
     environment.canChangeWorkspace = true;
-    const { router } = await renderPage();
+    await renderPage();
     expect(container.querySelector('header')).toBeNull();
     expect(container.querySelector('main h1')?.textContent).toBe(
       'canvasList.title',
     );
-    expect(
-      container.querySelector('button[aria-label="workspace.switcher"]'),
-    ).toBeNull();
     expect(container.textContent).not.toContain('Test workspace');
     expect(container.querySelector('main h2')).toBeNull();
-    const settings = container.querySelectorAll<HTMLButtonElement>(
-      'button[aria-label="settings.open"]',
-    );
-    expect(settings).toHaveLength(0);
-    const menu = await openWorkspaceMenu();
-    expect(menu.querySelector('[aria-current="true"]')?.textContent).toContain(
-      'Test workspace',
-    );
-    expect(router.state.location.pathname).toBe('/spaces');
-  });
-
-  it('does not offer Workspace switching when the desktop connection forbids it', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    await renderPage();
-    expect(container.querySelector('main h1')?.textContent).toBe(
-      'canvasList.title',
-    );
-    const menu = await openWorkspaceMenu();
-    expect(menu.textContent).toContain('Test workspace');
-    expect(menu.querySelector('button:not(:disabled)')).toBeNull();
     expect(
-      container.querySelector('[aria-label="workspace.switcher"]'),
-    ).toBeNull();
-    expect(container.querySelector('a[href="/setup"]')).toBeNull();
-  });
-
-  it('activates a recent Workspace directly without navigating to setup', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    environment.canChangeWorkspace = true;
-    const { router } = await renderPage();
-    const menu = await openWorkspaceMenu();
-    const items = menu.querySelectorAll<HTMLElement>('[role="menuitem"]');
-    await act(async () => items[1].click());
-    expect(environment.activate).toHaveBeenCalledExactlyOnceWith('workspace-2');
-    expect(router.state.location.pathname).toBe('/spaces');
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(environment.command).toHaveBeenCalledWith('close-home-menu');
-  });
-
-  it('does not save or reactivate the already-selected Workspace', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    environment.canChangeWorkspace = true;
-    await renderPage();
-    const menu = await openWorkspaceMenu();
-    const current = menu.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!current) throw new Error('Current Workspace was not marked');
-    await act(async () => current.click());
-    expect(environment.activate).not.toHaveBeenCalled();
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-  });
-
-  it('supports arrow navigation and Escape with focus restoration', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    environment.canChangeWorkspace = true;
-    await renderPage();
-    const menu = await openWorkspaceMenu();
-    const items = menu.querySelectorAll<HTMLElement>('[role="menuitem"]');
-    expect(document.activeElement).toBe(items[0]);
-    await act(async () =>
-      items[0].dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
-      ),
-    );
-    expect(document.activeElement).toBe(items[1]);
-    await act(async () =>
-      items[1].dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
-      ),
-    );
-    expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(environment.command).toHaveBeenCalledWith('close-home-menu');
-  });
-
-  it('keeps long paths truncated inside the menu rather than adding a trigger tooltip', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    environment.canChangeWorkspace = true;
-    environment.otherPath = `/tmp/${'long-folder/'.repeat(100)}workspace`;
-    await renderPage();
-    expect(container.querySelector('[title]')).toBeNull();
-    const menu = await openWorkspaceMenu();
-    const path = Array.from(menu.querySelectorAll('span')).find(
-      (span) => span.textContent === environment.otherPath,
-    );
-    expect(path?.classList.contains('truncate')).toBe(true);
-  });
-
-  it.each([true, false])(
-    'always opens the Home switch page with native picker support=%s',
-    async (pickerSupported) => {
-      environment.electron = true;
-      environment.desktopHome = true;
-      environment.canChangeWorkspace = true;
-      environment.pickerSupported = pickerSupported;
-      const { router } = await renderPage();
-      const menu = await openWorkspaceMenu();
-      const link = menu.querySelector<HTMLAnchorElement>('a[href="/setup"]');
-      if (!link) throw new Error('Workspace setup link was not rendered');
-      await act(async () => link.click());
-      expect(router.state.location.pathname).toBe('/setup');
-      expect(environment.pickFolder).not.toHaveBeenCalled();
-      expect(environment.select).not.toHaveBeenCalled();
-      expect(environment.activate).not.toHaveBeenCalled();
-      expect(document.querySelector('[role="menu"]')).toBeNull();
-    },
-  );
-
-  it('surfaces the localized activation failure without leaving the Spaces page', async () => {
-    environment.electron = true;
-    environment.desktopHome = true;
-    environment.canChangeWorkspace = true;
-    environment.error = 'Localized activation error';
-    const error = new Error('Server detail');
-    environment.activate.mockRejectedValue(error);
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    try {
-      const { router } = await renderPage();
-      const menu = await openWorkspaceMenu();
-      await act(async () =>
-        menu.querySelectorAll<HTMLElement>('[role="menuitem"]')[1].click(),
-      );
-      expect(log).toHaveBeenCalledWith(
-        '[workspace-switcher] Could not open Workspace:',
-        error,
-      );
-      expect(toast).toHaveBeenCalledWith('Localized activation error', {
-        tone: 'danger',
-      });
-      expect(router.state.location.pathname).toBe('/spaces');
-      expect(document.querySelector('[role="menu"]')).toBeNull();
-    } finally {
-      log.mockRestore();
-    }
+      container.querySelectorAll('button[aria-label="settings.open"]'),
+    ).toHaveLength(0);
   });
 
   it('uses Workspace loading rather than a saving message during activation', async () => {

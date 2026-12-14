@@ -83,9 +83,9 @@ interface MenuLabels {
   // Custom (IPC-dispatched) workspace actions.
   newCanvas: string;
   import: string;
-  switchWorkspace: string;
   settings: string;
   checkForUpdates: string;
+  setupGuide: string;
   userHandbook: string;
   keyboardShortcuts: string;
   troubleshooting: string;
@@ -96,7 +96,6 @@ interface MenuLabels {
 
 interface MenuConfig {
   labels: MenuLabels;
-  canChangeWorkspace: boolean;
   canCheckForUpdates: boolean;
 }
 
@@ -132,9 +131,9 @@ const DEFAULT_MENU_CONFIG: MenuConfig = {
     toggleFullScreen: 'Toggle Full Screen',
     newCanvas: 'New Space',
     import: 'Import',
-    switchWorkspace: 'Switch Home',
     settings: 'Settings',
     checkForUpdates: 'Check for Updates',
+    setupGuide: 'Setup Guide',
     userHandbook: 'User Handbook',
     keyboardShortcuts: 'Keyboard Shortcuts',
     troubleshooting: 'Troubleshooting',
@@ -142,7 +141,6 @@ const DEFAULT_MENU_CONFIG: MenuConfig = {
     openDeveloperTools: 'Open Developer Tools',
     copySystemInfo: 'Copy System Information',
   },
-  canChangeWorkspace: true,
   canCheckForUpdates: true,
 };
 
@@ -204,9 +202,9 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
       toggleFullScreen: pick('toggleFullScreen'),
       newCanvas: pick('newCanvas'),
       import: pick('import'),
-      switchWorkspace: pick('switchWorkspace'),
       settings: pick('settings'),
       checkForUpdates: pick('checkForUpdates'),
+      setupGuide: pick('setupGuide'),
       userHandbook: pick('userHandbook'),
       keyboardShortcuts: pick('keyboardShortcuts'),
       troubleshooting: pick('troubleshooting'),
@@ -214,10 +212,6 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
       openDeveloperTools: pick('openDeveloperTools'),
       copySystemInfo: pick('copySystemInfo'),
     },
-    canChangeWorkspace:
-      typeof obj.canChangeWorkspace === 'boolean'
-        ? obj.canChangeWorkspace
-        : true,
     canCheckForUpdates:
       typeof obj.canCheckForUpdates === 'boolean'
         ? obj.canCheckForUpdates
@@ -236,7 +230,7 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
  * would toggle the modal open then closed on a single press.
  */
 function buildMacMenu(config: MenuConfig): Menu {
-  const { labels, canChangeWorkspace, canCheckForUpdates } = config;
+  const { labels, canCheckForUpdates } = config;
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       // The first submenu is always treated as the app menu by macOS
@@ -277,15 +271,6 @@ function buildMacMenu(config: MenuConfig): Menu {
           label: labels.import,
           click: () => sendMenuCommand('import-canvas'),
         },
-        ...(canChangeWorkspace
-          ? [
-              { type: 'separator' as const },
-              {
-                label: labels.switchWorkspace,
-                click: () => sendMenuCommand('switch-workspace'),
-              },
-            ]
-          : []),
         { type: 'separator' },
         {
           label: labels.close,
@@ -328,6 +313,10 @@ function buildMacMenu(config: MenuConfig): Menu {
     {
       label: labels.help,
       submenu: [
+        {
+          label: labels.setupGuide,
+          click: () => sendMenuCommand('open-onboarding'),
+        },
         {
           label: labels.userHandbook,
           click: () => sendMenuCommand('open-handbook'),
