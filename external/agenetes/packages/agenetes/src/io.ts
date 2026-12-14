@@ -113,11 +113,13 @@ export function appendJsonLine(filePath: string, data: unknown): void {
  * @throws Error naming the file (and line) that could not be read.
  */
 export function readJsonLinesStrict<T>(filePath: string): T[] {
-  if (!existsSync(filePath)) return [];
   let raw: string;
   try {
     raw = readFileSync(filePath, 'utf-8');
   } catch (error) {
+    // Only a file that is not there is an empty log; `existsSync` would say
+    // the same of a directory that cannot be searched.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new Error(`Cannot read '${filePath}'`, { cause: error });
   }
   const lines = raw.split('\n');

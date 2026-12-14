@@ -8,7 +8,13 @@
 // and the EventLog live pub/sub (append fans out to subscribers; read is
 // the caller's backfill).
 
-import { appendFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -217,6 +223,23 @@ describe('FileEventLogStore — on-disk specifics', () => {
     expect(() => fresh.readRecordsStrict(n, 'thread-2')).toThrow(/Unknown/);
     // The tolerant read still answers with what it can.
     expect(fresh.read(n, 'thread-1').map((e) => e.seq)).toEqual([1]);
+  });
+
+  it('readRecordsStrict throws, rather than answer [], when the file cannot be searched for', () => {
+    const n = ns('canvas-1');
+    const store = new FileEventLogStore();
+    store.append(n, 'thread-1', text('a'));
+    const dir = path.dirname(eventFilePath(n, 'thread-1'));
+    chmodSync(dir, 0o000);
+    try {
+      // Running as root can still search: there is nothing to prove then.
+      if (process.getuid?.() === 0) return;
+      expect(() =>
+        new FileEventLogStore().readRecordsStrict(n, 'thread-1'),
+      ).toThrow(/Cannot read/);
+    } finally {
+      chmodSync(dir, 0o755);
+    }
   });
 
   it('readRecordsStrict answers [] for a thread with no file', () => {
