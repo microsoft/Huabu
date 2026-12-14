@@ -3,6 +3,7 @@
 
 import { ipcMain, session, shell, WebContentsView } from 'electron';
 
+import { raiseEula } from './eula-overlay.js';
 import { isSameOrigin } from './server-target.js';
 
 import type {
@@ -196,6 +197,7 @@ export class PagePreviews {
     };
     this.previews.set(this.key(owner, rawId), preview);
     this.win.contentView.addChildView(view);
+    raiseEula(this.win);
 
     const contents = view.webContents;
     const report = (state: Omit<PagePreviewState, 'id'>) => {

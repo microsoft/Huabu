@@ -1400,9 +1400,11 @@ const eulaLanguage = {
  *
  * The app is already open underneath, and stays out of reach until there is
  * an answer: the dialog's view covers the whole window, and the menu bar,
- * which it cannot cover, is locked. Agreeing records it and releases what
- * startup held back; declining quits, which stops the Server like any quit.
- * Closing the window answers nothing, so the next window asks again.
+ * which it cannot cover, is locked. Agreeing records it, and only then does
+ * the dialog go and what startup held back run; a record that cannot be
+ * written is said in the dialog. Declining quits, which stops the Server like
+ * any quit, with the dialog still up. Closing the window answers nothing, so
+ * the next window asks again.
  */
 function requestEulaAcceptance(window: BrowserWindow): void {
   setMenuLocked(true);
@@ -1410,26 +1412,28 @@ function requestEulaAcceptance(window: BrowserWindow): void {
     window,
     eulaAcceptance === 'missing' ? 'accept' : 'updated',
     eulaLanguage,
+    {
+      agree: () => recordEulaAcceptance(app.getPath('userData')),
+      // The dialog stays up while the app quits, so a quit that is cancelled
+      // or fails leaves nothing within reach.
+      decline: () => app.quit(),
+    },
   )
-    .then(async (outcome) => {
-      if (outcome === 'window-closed') return;
-      if (outcome !== 'agree') {
-        app.quit();
-        return;
-      }
-      await recordEulaAcceptance(app.getPath('userData'));
+    .then((outcome) => {
+      if (outcome !== 'agree') return;
       eulaAcceptance = 'accepted';
       setMenuLocked(false);
       desktopTabs?.activeContents?.focus();
       runAfterEulaAccepted();
     })
     .catch((error: unknown) => {
+      // The dialog could not be shown at all: nothing else guards the app.
       console.error('[desktop] EULA acceptance failed:', error);
       dialog.showErrorBox(
         'Huabu could not verify license acceptance',
         error instanceof Error ? error.message : String(error),
       );
-      app.quit();
+      app.exit(1);
     });
 }
 

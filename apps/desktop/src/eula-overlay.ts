@@ -15,8 +15,25 @@ import type {
   DesktopEulaMode,
 } from '@huabu/shared/desktop-eula' with { 'resolution-mode': 'import' };
 
-/** How the agreement was left. Closing the window answers nothing. */
-export type EulaOutcome = 'agree' | 'decline' | 'close' | 'window-closed';
+/**
+ * How the agreement was left. Closing the window answers nothing, and
+ * declining does not leave it at all: it stays until the app has quit.
+ */
+export type EulaOutcome = 'agree' | 'close' | 'window-closed';
+
+/** What the main process does with an answer, while the dialog still shows. */
+export interface EulaAnswers {
+  /**
+   * Record the acceptance. The dialog closes only once this has succeeded; a
+   * failure is shown in it, and it can be answered again.
+   */
+  agree: () => Promise<void>;
+  /**
+   * Quit. The dialog stays where it is, so a quit that is cancelled or fails
+   * leaves the app as out of reach as before.
+   */
+  decline: () => void;
+}
 
 /** The app's interface language, which the agreement reads and may change. */
 export interface EulaLanguage {
@@ -25,6 +42,21 @@ export interface EulaLanguage {
 }
 
 let pending: Promise<EulaOutcome> | undefined;
+/** The agreement's view while it shows, by the window it covers. */
+const shown = new WeakMap<BrowserWindow, WebContentsView>();
+
+/**
+ * Put the agreement back above every other view of the window. A view added
+ * later goes above earlier ones, so whoever adds one to a main window calls
+ * this straight after; it does nothing when no agreement is showing.
+ */
+export function raiseEula(window: BrowserWindow): void {
+  const view = shown.get(window);
+  if (!view || window.isDestroyed()) return;
+  const { children } = window.contentView;
+  if (children[children.length - 1] !== view)
+    window.contentView.addChildView(view);
+}
 
 /**
  * Show the agreement as a dialog over the whole main window and answer how
@@ -40,8 +72,9 @@ export function showEula(
   window: BrowserWindow,
   mode: DesktopEulaMode,
   language: EulaLanguage,
+  answers?: EulaAnswers,
 ): Promise<EulaOutcome> {
-  pending ??= openEula(window, mode, language).finally(() => {
+  pending ??= openEula(window, mode, language, answers).finally(() => {
     pending = undefined;
   });
   return pending;
@@ -51,6 +84,7 @@ async function openEula(
   window: BrowserWindow,
   mode: DesktopEulaMode,
   language: EulaLanguage,
+  answers?: EulaAnswers,
 ): Promise<EulaOutcome> {
   const text = await readFile(
     app.isPackaged
@@ -84,21 +118,18 @@ async function openEula(
       const { width, height } = window.getContentBounds();
       view.setBounds({ x: 0, y: 0, width, height });
     };
-    // Views added later (a Tab opening as the app starts) go above earlier
-    // ones; adding this one again puts it back on top. It is left alone
-    // while it already is.
-    const raise = (): void => {
-      if (window.isDestroyed()) return;
-      const { children } = window.contentView;
-      if (children[children.length - 1] !== view)
-        window.contentView.addChildView(view);
+    // Whatever takes keyboard focus underneath (a Tab restored as the app
+    // starts) gives it straight back: keys go to the agreement only.
+    const keepFocus = (): void => {
+      if (!settled && !window.isDestroyed() && window.isFocused())
+        contents.focus();
     };
-    const raiseTimer = setInterval(raise, 250);
     let settled = false;
     const finish = (outcome: EulaOutcome, error?: Error): void => {
       if (settled) return;
       settled = true;
-      clearInterval(raiseTimer);
+      shown.delete(window);
+      contents.off('blur', keepFocus);
       ipcMain.removeHandler('eula:read');
       ipcMain.removeHandler('eula:respond');
       ipcMain.removeHandler('eula:set-language');
@@ -131,11 +162,15 @@ async function openEula(
         topInset: TITLE_BAR_HEIGHT,
       };
     });
-    ipcMain.handle('eula:respond', (event, decision: unknown) => {
+    ipcMain.handle('eula:respond', async (event, decision: unknown) => {
       assertSender(event);
       if (mode === 'view' && decision === 'close') finish('close');
-      else if (mode !== 'view' && decision === 'agree') finish('agree');
-      else if (mode !== 'view' && decision === 'decline') finish('decline');
+      else if (mode !== 'view' && answers && decision === 'agree') {
+        // Recorded first: the dialog does not go before the acceptance is kept.
+        await answers.agree();
+        finish('agree');
+      } else if (mode !== 'view' && answers && decision === 'decline')
+        answers.decline();
       else throw new Error('Invalid EULA decision.');
     });
     ipcMain.handle('eula:set-language', (event, value: unknown) => {
@@ -152,8 +187,9 @@ async function openEula(
       finish('close', new Error(`The EULA page stopped: ${details.reason}`)),
     );
     cover();
-    raise();
-    // Keys go to the agreement, not to the page underneath.
+    shown.set(window, view);
+    window.contentView.addChildView(view);
+    contents.on('blur', keepFocus);
     contents.once('did-finish-load', () => contents.focus());
     void contents
       .loadFile(htmlPath)

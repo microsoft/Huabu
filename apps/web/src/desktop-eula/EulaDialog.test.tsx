@@ -108,10 +108,26 @@ describe('EULA dialog', () => {
     expect(api.respond).toHaveBeenCalledExactlyOnceWith('agree');
   });
 
-  it('quits on decline', async () => {
+  it('quits on decline, and can be answered again if the quit does not happen', async () => {
     const api = renderAgreement();
     await act(async () => button('eula.decline')!.click());
     expect(api.respond).toHaveBeenCalledExactlyOnceWith('decline');
+    expect(button('eula.agreeAndContinue')!.disabled).toBe(false);
+  });
+
+  it('says so when the language could not be kept', async () => {
+    const api = renderAgreement();
+    vi.mocked(api.setLanguage).mockRejectedValueOnce(new Error('Disk is full'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () =>
+      dialog()
+        .querySelector<HTMLButtonElement>('[data-testid="language"]')!
+        .click(),
+    );
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
+      'Disk is full',
+    );
+    expect(language.change).not.toHaveBeenCalled();
   });
 
   it('lets a new install choose the language, which the main process keeps', async () => {

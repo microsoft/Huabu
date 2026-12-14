@@ -13,6 +13,7 @@ import {
   WebContentsView,
 } from 'electron';
 
+import { raiseEula } from './eula-overlay.js';
 import { classifyLink } from './link-targets.js';
 import { PagePreviews } from './page-previews.js';
 import { isSameOrigin } from './server-target.js';
@@ -278,6 +279,7 @@ export class DesktopTabs {
     if (canvasId) this.configureSession?.(view.webContents.session);
     tab.view = view;
     this.win.contentView.addChildView(view);
+    raiseEula(this.win);
     const contents = view.webContents;
     this.guard(contents);
     contents.on(

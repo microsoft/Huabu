@@ -23,22 +23,22 @@ const userData = join(temporary, 'user-data');
 const harness = join(temporary, 'main.cjs');
 const consentModule = join(desktop, 'dist', 'eula-consent.js');
 const overlayModule = join(desktop, 'dist', 'eula-overlay.js');
-// A window standing in for the app: one button underneath the agreement,
-// counting the clicks that reach it.
+// A window standing in for the app underneath the agreement.
 const underneath = `data:text/html,${encodeURIComponent(
-  '<title>app</title><body style="margin:0"><button id="under" style="position:fixed;inset:36px 0 0 0;width:100%" onclick="window.clicks=(window.clicks||0)+1">app</button>',
+  '<title>app</title><body style="margin:0"><button id="under">app</button>',
 )}`;
 await writeFile(
   harness,
   `
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, WebContentsView } = require('electron');
 const { readEulaAcceptance, recordEulaAcceptance } = require(${JSON.stringify(consentModule)});
-const { showEula } = require(${JSON.stringify(overlayModule)});
+const { showEula, raiseEula } = require(${JSON.stringify(overlayModule)});
 app.setPath('userData', ${JSON.stringify(userData)});
 app.setAppPath(${JSON.stringify(desktop)});
 app.on('window-all-closed', () => {});
 let window;
 let outcome;
+let declined = 0;
 let language = null;
 globalThis.eulaTest = {
   async open() {
@@ -50,11 +50,39 @@ globalThis.eulaTest = {
   // What the app does at startup: ask when the record calls for it, and
   // record an agreement itself.
   ask(mode) {
-    outcome = showEula(window, mode, { get: () => language, set: (value) => { language = value; } })
-      .then(async (result) => {
-        if (result === 'agree') await recordEulaAcceptance(app.getPath('userData'));
-        return result;
-      });
+    declined = 0;
+    outcome = showEula(
+      window,
+      mode,
+      { get: () => language, set: (value) => { language = value; } },
+      {
+        agree: () => recordEulaAcceptance(app.getPath('userData')),
+        decline: () => { declined += 1; },
+      },
+    );
+  },
+  declined: () => declined,
+  // Where the agreement's view sits: last among the window's views means
+  // above them all, and its bounds are the whole content area.
+  stacking() {
+    const { children } = window.contentView;
+    const top = children[children.length - 1];
+    const { width, height } = window.getContentBounds();
+    const bounds = top?.getBounds();
+    return {
+      top: Boolean(top?.webContents?.getURL().endsWith('/eula.html')),
+      covers: Boolean(bounds) && bounds.x === 0 && bounds.y === 0 && bounds.width === width && bounds.height === height,
+      views: children.length,
+      focused: Boolean(top?.webContents?.isFocused()),
+    };
+  },
+  // What a Tab or preview opening underneath does: add a view, then put the
+  // agreement back, as the app's own view management does.
+  addViewUnderneath() {
+    const view = new WebContentsView();
+    window.contentView.addChildView(view);
+    raiseEula(window);
+    view.webContents.focus();
   },
   outcome: () => outcome,
   language: () => language,
@@ -89,21 +117,12 @@ try {
     await page.getByRole('dialog').waitFor();
     return page;
   };
-  const clicks = (app) => app.evaluate(() => window.clicks ?? 0);
-  // A real pointer press on the window, wherever it lands.
-  const press = async (app, x, y) => {
-    await app.mouse.click(x, y);
-    await app.waitForTimeout(100);
-  };
-
   const recordPath = join(userData, 'eula-acceptance.json');
   assert.equal(
     await electron.evaluate(() => globalThis.eulaTest.acceptance()),
     'missing',
   );
-  let app = await openApp();
-  await press(app, 100, 700);
-  assert.equal(await clicks(app), 1, 'The stand-in app must take clicks.');
+  await openApp();
 
   // A new install: the agreement, as a dialog over the app.
   let page = await ask('accept');
@@ -143,14 +162,20 @@ try {
     })),
     { node: 'undefined', generalBridge: 'undefined' },
   );
-  // Nothing underneath can be reached, beside the dialog or on the strip.
-  await press(app, 100, 700);
-  await press(app, 640, 18);
-  assert.equal(
-    await clicks(app),
-    1,
-    'The app must be out of reach while the agreement waits.',
+  // It is above every other view and covers the whole window, title strip
+  // included, and stays so when a view is added underneath. (Whether native
+  // clicks are stopped follows from that; this script cannot press natively,
+  // since Playwright's pointer goes straight to a page.)
+  const stacking = () =>
+    electron.evaluate(() => globalThis.eulaTest.stacking());
+  assert.deepEqual(
+    { top: (await stacking()).top, covers: (await stacking()).covers },
+    { top: true, covers: true },
   );
+  await electron.evaluate(() => globalThis.eulaTest.addViewUnderneath());
+  const after = await stacking();
+  assert.equal(after.views, 2);
+  assert.equal(after.top, true, 'A view added later must not end up above.');
   // Escape does not dismiss it.
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 1);
@@ -162,20 +187,23 @@ try {
     await electron.evaluate(() => globalThis.eulaTest.language()),
     'zh-CN',
   );
+  // Declining asks the app to quit and leaves the dialog where it is, so a
+  // quit that does not happen leaves nothing within reach.
   await page.getByRole('button', { name: '不同意并退出', exact: true }).click();
-  assert.equal(await outcome(), 'decline');
+  assert.equal(
+    await electron.evaluate(() => globalThis.eulaTest.declined()),
+    1,
+  );
+  assert.equal((await stacking()).top, true);
   await assert.rejects(readFile(recordPath));
-  await press(app, 100, 700);
-  assert.equal(await clicks(app), 2, 'The app is back once it is gone.');
 
   // Closing the window answers nothing.
-  page = await ask('accept');
   await electron.evaluate(() => globalThis.eulaTest.close());
   assert.equal(await outcome(), 'window-closed');
   await assert.rejects(readFile(recordPath));
 
   // Agreeing is recorded, and found on the next start.
-  app = await openApp();
+  await openApp();
   page = await ask('accept');
   await page.getByRole('button', { name: '同意并继续', exact: true }).click();
   assert.equal(await outcome(), 'agree');
@@ -222,7 +250,7 @@ try {
   assert.equal(await outcome(), 'close');
   assert.equal(await readFile(recordPath, 'utf8'), renewed);
   console.log(
-    'EULA Electron smoke passed: dialog over the app, full text, isolation, app out of reach, language, decline, window close, agree, restart, version change, read-only viewer.',
+    'EULA Electron smoke passed: dialog over the app, full text, isolation, stacking, language, decline, window close, agree, restart, version change, read-only viewer.',
   );
 } finally {
   if (electron) await electron.close();

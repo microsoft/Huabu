@@ -50,16 +50,26 @@ export function EulaDialog({
     setError('');
     try {
       await api.respond(decision);
+      // Declining quits Huabu with this dialog still up. A quit that is
+      // cancelled leaves it here, to be answered again.
+      if (decision === 'decline') setBusy(false);
     } catch (failure) {
       console.error('[eula] Could not submit decision:', failure);
       setError(failure instanceof Error ? failure.message : String(failure));
       setBusy(false);
     }
   };
-  // The app's language is the main process's to keep; this page follows.
+  // The app's language is the main process's to keep; this page follows. A
+  // choice that could not be kept is said here: this page has no toasts.
   const chooseLanguage = async (language: SupportedLanguage) => {
-    await api.setLanguage(language);
-    await i18n.changeLanguage(language);
+    setError('');
+    try {
+      await api.setLanguage(language);
+      await i18n.changeLanguage(language);
+    } catch (failure) {
+      console.error('[eula] Could not change language:', failure);
+      setError(failure instanceof Error ? failure.message : String(failure));
+    }
   };
 
   return (
