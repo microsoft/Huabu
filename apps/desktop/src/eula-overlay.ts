@@ -86,20 +86,28 @@ export function showEula(
   return request;
 }
 
-async function openEula(
+function openEula(
   window: BrowserWindow,
   mode: DesktopEulaMode,
   language: EulaLanguage,
   answers?: EulaAnswers,
 ): Promise<EulaOutcome> {
-  const text = await readFile(
+  if (window.isDestroyed()) return Promise.resolve('window-closed');
+  // The view goes over the window before anything is awaited, so the app is
+  // never within reach while the text is still being read. The page waits for
+  // the text; a text that cannot be read leaves the page saying so, in place.
+  const text = readFile(
     app.isPackaged
       ? join(process.resourcesPath, 'EULA.txt')
       : join(app.getAppPath(), 'packaging', 'EULA.txt'),
     'utf8',
-  );
-  if (!text.trim()) throw new Error('The packaged EULA is empty.');
-  if (window.isDestroyed()) return 'window-closed';
+  ).then((value) => {
+    if (!value.trim()) throw new Error('The packaged EULA is empty.');
+    return value;
+  });
+  text.catch((error: unknown) => {
+    console.error('[desktop] Could not read the EULA:', error);
+  });
   const htmlPath = join(__dirname, 'eula', 'eula.html');
   const expectedUrl = pathToFileURL(htmlPath).href;
   return new Promise<EulaOutcome>((resolve, reject) => {
@@ -159,10 +167,10 @@ async function openEula(
         throw new Error('EULA IPC is restricted to the local license page.');
       }
     };
-    ipcMain.handle('eula:read', (event): DesktopEulaDocument => {
+    ipcMain.handle('eula:read', async (event): Promise<DesktopEulaDocument> => {
       assertSender(event);
       return {
-        text,
+        text: await text,
         version: EULA_VERSION,
         mode,
         language: language.get(),
