@@ -5,15 +5,20 @@
  * Regenerate desktop icon binaries from `build-resources/logo.svg`.
  *
  * Outputs (all overwritten in place):
- *   apps/desktop/build-resources/icon.png   512x512 PNG
- *       - BrowserWindow / dock icon at runtime (resolveIconPath in main.ts)
- *       - electron-builder picks this up as the Linux installer icon
- *   apps/desktop/build-resources/icon.icns  multi-res ICNS
+ *   apps/desktop/build-resources/icon.icns     multi-res ICNS, macOS shape
  *       - macOS .app bundle icon (electron-builder)
- *   apps/desktop/build-resources/icon.ico   multi-res ICO
+ *   apps/desktop/build-resources/icon-mac.png  512x512 PNG, macOS shape
+ *       - Dock icon in dev on macOS (main.ts); not packaged
+ *   apps/desktop/build-resources/icon.png      512x512 PNG
+ *       - BrowserWindow icon at runtime on Linux (resolveIconPath in main.ts)
+ *       - electron-builder picks this up as the Linux installer icon
+ *   apps/desktop/build-resources/icon.ico      multi-res ICO
  *       - Windows installer icon + BrowserWindow icon on Win32
- *   apps/web/public/favicon.png             256x256 PNG
+ *   apps/web/public/favicon.png                256x256 PNG
  *       - Browser favicon fallback when SVG isn't supported
+ *
+ * Only the macOS outputs carry the macOS icon shape (see `renderMacPng`).
+ * The others keep the logo's own rounded square.
  *
  * The SVG-encoded `favicon.svg` is the same artwork as `logo.svg` and is
  * already kept in sync by hand; this script does NOT touch it (writing it
@@ -49,10 +54,6 @@ const SOURCE_SVG = join(RESOURCES, 'logo.svg');
  *
  * `pad` is the transparent margin on EACH side, expressed as a fraction of
  * `size` (so `0.10` = 10% margin per side, artwork fills the central 80%).
- * Apple's macOS app-icon template expects ~10% margin around the artwork
- * so the Dock / Launchpad cell renders the icon at the same visual size as
- * native apps. Without this, our edge-to-edge
- * rounded square fills the entire cell and looks oversized.
  */
 async function renderPng(size, pad = 0) {
   const svg = await readFile(SOURCE_SVG);
@@ -69,8 +70,8 @@ async function renderPng(size, pad = 0) {
   if (pad === 0) return innerPng;
 
   // Composite the artwork onto a transparent square so the margin
-  // becomes the visual padding macOS expects. `extract_area` /
-  // `extend` would also work; `composite` keeps the alpha cleanest.
+  // becomes the padding. `extract_area` / `extend` would also work;
+  // `composite` keeps the alpha cleanest.
   const margin = Math.round((size - inner) / 2);
   return sharp({
     create: {
@@ -85,24 +86,77 @@ async function renderPng(size, pad = 0) {
     .toBuffer();
 }
 
+/**
+ * The macOS icon body on a 1024 canvas: an 824x824 rounded square inset 100px
+ * on every side, with the continuous ("squircle") corner macOS uses, radius
+ * 185.4. The path is what SwiftUI returns for
+ * `RoundedRectangle(cornerRadius: 185.4, style: .continuous)` in that rect,
+ * and it matches the bundled system app icons on macOS 15 pixel for pixel.
+ */
+const MAC_CANVAS = 1024;
+const MAC_BODY = { inset: 100, size: 824 };
+const MAC_BODY_PATH =
+  'M924 512V640.586C924 722.194 924 762.997 910.111 806.921C892.656 854.878 854.878 892.656 806.921 910.111C762.997 924 722.194 924 640.586 924H383.414C301.806 924 261.003 924 217.079 910.111C169.122 892.656 131.344 854.878 113.889 806.921C100 762.997 100 722.194 100 640.586V383.414C100 301.806 100 261.003 113.889 217.079C131.344 169.122 169.122 131.344 217.079 113.889C261.003 100 301.806 100 383.414 100H640.586C722.194 100 762.997 100 806.921 113.889C854.878 131.344 892.656 169.122 910.111 217.079C924 261.003 924 301.806 924 383.414Z';
+/** Drop shadow under the body, measured from the same system icons. */
+const MAC_SHADOW = { blur: 10, offsetY: 10, opacity: 0.3 };
+
+/**
+ * Rasterise the logo in the macOS app-icon shape.
+ *
+ * macOS up to 15 draws an app icon exactly as supplied: it adds no mask, no
+ * margin and no shadow, so the icon itself has to carry the standard body
+ * and shadow to sit level with other apps in the Dock. The logo is drawn
+ * edge to edge inside the body and clipped to it, which swaps the logo's own
+ * tighter corners for the system ones and leaves the artwork untouched.
+ */
+async function renderMacPng(size) {
+  const { inset, size: body } = MAC_BODY;
+
+  // Nest the logo as-is, only re-placing its root: the root's other
+  // attributes (viewBox, default fill) still apply to the artwork.
+  const logo = (await readFile(SOURCE_SVG, 'utf8')).replace(
+    /<svg\b([^>]*)>/,
+    (_, attrs) =>
+      `<svg x="${inset}" y="${inset}" width="${body}" height="${body}"${attrs.replace(/\s(?:width|height)="[^"]*"/g, '')}>`,
+  );
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${MAC_CANVAS} ${MAC_CANVAS}">
+  <defs>
+    <clipPath id="body"><path d="${MAC_BODY_PATH}"/></clipPath>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="${MAC_SHADOW.blur}"/>
+    </filter>
+  </defs>
+  <path d="${MAC_BODY_PATH}" transform="translate(0 ${MAC_SHADOW.offsetY})" fill="#000" fill-opacity="${MAC_SHADOW.opacity}" filter="url(#shadow)"/>
+  <g clip-path="url(#body)">${logo}</g>
+</svg>`;
+
+  return sharp(Buffer.from(svg), { density: Math.max(384, size) })
+    .resize(size, size)
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+}
+
 async function main() {
-  // Apple's macOS app icon template expects ~10% transparent margin on
-  // every side so the Dock / Launchpad / Mission Control cells render
-  // us at the same visual size as native apps. Windows + Linux
-  // installers tolerate the margin fine, so we apply it uniformly to
-  // every desktop binary. The browser favicon stays edge-to-edge
+  // Windows and Linux icons keep a 10% transparent margin around the
+  // logo's own rounded square. The browser favicon stays edge-to-edge
   // because a browser tab's favicon slot is small enough that any
   // margin just shrinks the artwork.
   const ICON_PAD = 0.1;
 
-  // 1024px master used as input for ICNS / ICO so the embedded
+  // 1024px masters used as input for ICNS / ICO so the embedded
   // 512px and 256px representations are still down-sampled from a
-  // hi-res source rather than the 512px file we ship as icon.png.
+  // hi-res source rather than the 512px files we ship as PNG.
   const png1024 = await renderPng(1024, ICON_PAD);
+  const macPng1024 = await renderMacPng(1024);
 
   const png512 = await renderPng(512, ICON_PAD);
   await writeFile(join(RESOURCES, 'icon.png'), png512);
   console.log(`✓ build-resources/icon.png        (${png512.length} bytes)`);
+
+  const macPng512 = await renderMacPng(512);
+  await writeFile(join(RESOURCES, 'icon-mac.png'), macPng512);
+  console.log(`✓ build-resources/icon-mac.png    (${macPng512.length} bytes)`);
 
   const png256 = await renderPng(256);
   await writeFile(join(WEB_PUBLIC, 'favicon.png'), png256);
@@ -112,7 +166,7 @@ async function main() {
   // the third arg (0) disables PNG re-compression (input is already
   // sharp's max compression). `false` for ICO = include all standard
   // Windows sizes (16/24/32/48/64/128/256), no Vista PNG-only mode.
-  const icns = png2icons.createICNS(png1024, png2icons.BILINEAR, 0);
+  const icns = png2icons.createICNS(macPng1024, png2icons.BILINEAR, 0);
   if (!icns) throw new Error('png2icons.createICNS returned null');
   await writeFile(join(RESOURCES, 'icon.icns'), icns);
   console.log(`✓ build-resources/icon.icns       (${icns.length} bytes)`);
