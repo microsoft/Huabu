@@ -315,42 +315,86 @@ describe('composeNotice', () => {
     ).toMatchObject({ title: 'Plan needs your approval', body: '' });
   });
 
-  it('says what happened alone for a conversation with no name', () => {
-    expect(
-      composeNotice([event({ label: '' })], 'Untitled', wording, on),
-    ).toMatchObject({
-      title: 'Finished',
-      body: 'The plan is ready.',
-    });
-    expect(
-      composeNotice(
-        [event({ kind: 'error', label: '  ', text: '' })],
-        'Untitled',
-        wording,
-        on,
-      ),
-    ).toMatchObject({ title: 'Failed', body: '' });
-    expect(
-      composeNotice(
-        [event({ kind: 'approval', label: '' })],
-        'Untitled',
-        wording,
-        on,
-      ),
-    ).toMatchObject({ title: 'Needs your approval', body: '' });
-  });
+  // Every kind of notice, with and without a conversation name, in a Space
+  // the person named and in each form of one they did not.
+  const kinds: [string, (label: string) => TurnEvent[], string, string][] = [
+    ['done', (label) => [event({ label })], 'finished', 'The plan is ready.'],
+    [
+      'error',
+      (label) => [event({ kind: 'error', label, text: 'No quota' })],
+      'failed',
+      'No quota',
+    ],
+    [
+      'approval',
+      (label) => [event({ kind: 'approval', label })],
+      'needs your approval',
+      '',
+    ],
+  ];
+  const spaces: [string, string][] = [
+    ['Weekly', ' · Weekly'],
+    ['Untitled', ''],
+    ['Untitled (2)', ''],
+    ['', ''],
+  ];
+  const capital = (text: string) => text[0]?.toUpperCase() + text.slice(1);
 
-  it('ends the title with the Space only when the person named it', () => {
-    const titleIn = (space: string, events = [event()]) =>
-      composeNotice(events, space, wording, on)?.title;
-    expect(titleIn(' Weekly ')).toBe('Plan finished · Weekly');
-    expect(titleIn('Weekly', [event({ label: '' })])).toBe('Finished · Weekly');
-    expect(titleIn('Weekly', [event(), event({ key: 't2' })])).toBe(
-      '2 conversations have news · Weekly',
-    );
-    for (const unnamed of ['', 'Untitled', 'Untitled (2)'])
-      expect(titleIn(unnamed)).toBe('Plan finished');
-  });
+  it.each(
+    kinds.flatMap(([kind, events, what, body]) =>
+      spaces.flatMap(([space, ending]) => [
+        {
+          kind,
+          label: 'Plan',
+          space,
+          events: events('Plan'),
+          title: `Plan ${what}${ending}`,
+          body,
+        },
+        {
+          kind,
+          label: '',
+          space,
+          events: events(''),
+          title: `${capital(what)}${ending}`,
+          body,
+        },
+      ]),
+    ),
+  )(
+    'words $kind of conversation "$label" in Space "$space" as "$title"',
+    ({ space, events, title, body }) => {
+      expect(composeNotice(events, space, wording, on)).toMatchObject({
+        title,
+        body,
+      });
+    },
+  );
+
+  it.each(
+    spaces.flatMap(([space, ending]) => [
+      [
+        space,
+        'Plan',
+        'Draft',
+        `2 conversations have news${ending}`,
+        'Plan · Draft',
+      ],
+      [space, '', '', `2 conversations have news${ending}`, ''],
+    ]),
+  )(
+    'words several conversations in Space %j named %j and %j',
+    (space, first, second, title, body) => {
+      expect(
+        composeNotice(
+          [event({ label: first }), event({ key: 't2', label: second })],
+          space,
+          wording,
+          on,
+        ),
+      ).toMatchObject({ title, body });
+    },
+  );
 
   it('opens a finished turn on what it left unseen, anything else on the conversation', () => {
     expect(
