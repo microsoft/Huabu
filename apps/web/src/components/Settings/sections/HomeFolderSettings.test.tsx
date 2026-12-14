@@ -59,6 +59,10 @@ const server = vi.hoisted(() => ({
   named: true,
   /** The `ApiErrorBody.code` the next folder activation fails with. */
   failPath: null as string | null,
+  /** Whether the system folder picker can browse the Server's folders. */
+  nativePicker: false,
+  /** What the system folder picker answers next. */
+  picked: null as string | null,
 }));
 const mocks = vi.hoisted(() => ({
   canvasId: 'open-space',
@@ -125,7 +129,7 @@ vi.mock('../../../api/workspace', () => {
       name: current?.name ?? null,
       capabilities: {
         canChangeWorkspace: true,
-        nativePicker: false,
+        nativePicker: server.nativePicker,
         namedWorkspaces: server.named,
         folderWorkspaces: false,
       },
@@ -137,6 +141,11 @@ vi.mock('../../../api/workspace', () => {
       return describe();
     }),
     getWorkspaceInfo: vi.fn(async () => info()),
+    pickFolder: vi.fn(async () =>
+      server.picked === null
+        ? { ok: false, reason: 'cancelled' }
+        : { ok: true, path: server.picked },
+    ),
     activateWorkspace: vi.fn(async (workspaceId: string) => {
       server.calls.push(`activate ${workspaceId}`);
       server.pathsAtActivation.push(server.path);
@@ -265,7 +274,7 @@ async function mount(
     mode: 'free',
     capabilities: {
       canChangeWorkspace: true,
-      nativePicker: false,
+      nativePicker: server.nativePicker,
       namedWorkspaces: named,
       folderWorkspaces: false,
     },
@@ -368,6 +377,8 @@ beforeEach(() => {
   server.failList = false;
   server.named = true;
   server.failPath = null;
+  server.nativePicker = false;
+  server.picked = null;
   mocks.canvasId = 'open-space';
   mocks.bridge = null;
   vi.clearAllMocks();
@@ -802,6 +813,44 @@ describe('folder Workspaces', () => {
     expect(path).toBe('/spaces');
     expect(settings()).toBeNull();
     expect(label()).toBe('Opened');
+  });
+
+  it('offers Change beside the current folder, and no path field, where the system picker can browse', async () => {
+    server.nativePicker = true;
+    server.picked = '/Volumes/Drive/Huabu';
+    await mount('/canvas/space-in-home');
+    await open();
+    expect(pathField()).toBeNull();
+    expect(buttonNamed('workspace.openFolderButton')).toBeUndefined();
+    await click(buttonNamed('onboarding.change'));
+    // A picked folder is asked about like any other switch, not opened at once.
+    expect(server.calls).toEqual([]);
+    expect(dialog()?.textContent).toContain(
+      'workspace.switchConfirmTitle {"workspace":"/Volumes/Drive/Huabu"}',
+    );
+    await confirm();
+    expect(server.calls).toEqual(['open /Volumes/Drive/Huabu']);
+    expect(settings()).toBeNull();
+    expect(label()).toBe('Opened');
+  });
+
+  it('changes nothing when the picker is dismissed', async () => {
+    server.nativePicker = true;
+    await mount();
+    await open();
+    await click(buttonNamed('onboarding.change'));
+    expect(buttonNamed('workspace.saveAndSwitch')).toBeUndefined();
+    expect(server.calls).toEqual([]);
+    expect(label()).toBe('Huabu');
+  });
+
+  it('takes a typed path, and offers no Change, where the picker cannot browse the Server', async () => {
+    await mount();
+    await open();
+    expect(buttonNamed('onboarding.change')).toBeUndefined();
+    expect(pathField()).toBeTruthy();
+    // The field and its button stand alone: no card around them.
+    expect(pathField().closest('.border.rounded-lg')).toBeNull();
   });
 
   it('says in its own words why a folder could not be opened, and stays put', async () => {
