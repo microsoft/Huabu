@@ -1121,6 +1121,7 @@
   },
   "studio": {
     "title": "Studio",
+    "openStudio": "打开 Studio",
     "switchToStudio": "切换到 Studio",
     "switchToCanvas": "切换到画布",
     "emptyTitle": "欢迎使用 Studio",

@@ -44,6 +44,7 @@ export function CanvasSidebar({
       <div className={mode === 'layers' ? 'min-h-0 flex-1' : 'hidden'}>
         <CanvasLayerPanel
           isCollapsed={isCollapsed}
+          isActive={mode === 'layers'}
           isContentMounted={isContentMounted && mode === 'layers'}
           onToggle={onToggle}
         />

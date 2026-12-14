@@ -261,6 +261,7 @@ async function renderPage() {
         path: '/spaces',
         element: <CanvasListPage />,
       },
+      { path: '/studio', element: <div data-testid="global-studio-route" /> },
       {
         path: '/canvas/:canvasId',
         element: <div data-testid="canvas-route" />,
@@ -310,6 +311,26 @@ function mainMarkup() {
 }
 
 describe('CanvasListPage navigation', () => {
+  it.each([false, true])(
+    'opens the global Studio without binding a Space or requiring creation access (desktop Home: %s)',
+    async (desktopHome) => {
+      environment.canCreateSpaces = false;
+      environment.desktopHome = desktopHome;
+      environment.electron = desktopHome;
+      environment.platform = 'win32';
+      const { router } = await renderPage();
+      const button = [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'studio.openStudio',
+      );
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      expect(router.state.location.pathname).toBe('/studio');
+      expect(
+        container.querySelector('[data-testid="global-studio-route"]'),
+      ).not.toBeNull();
+    },
+  );
+
   it.each(['idle', 'loading', 'error', 'missing-title'] as const)(
     'disables both movement actions with %s metadata even when the Home card is named',
     async (status) => {

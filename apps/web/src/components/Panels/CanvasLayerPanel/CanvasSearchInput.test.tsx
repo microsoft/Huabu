@@ -293,4 +293,36 @@ describe('permanent Canvas search', () => {
     });
     usePanelStore.setState({ isStudio: false });
   });
+
+  it.each([
+    ['addition', ['space-a', 'space-b', 'space-c']],
+    ['removal', ['space-a']],
+    ['replacement', ['space-a', 'space-c']],
+    ['empty scope', []],
+  ] as const)(
+    'restarts Workspace search on target %s',
+    (_change, canvasIds) => {
+      act(() =>
+        root.render(
+          <SearchHarness workspaceCanvasIds={['space-a', 'space-b']} />,
+        ),
+      );
+      act(() => {
+        useSearchStore
+          .getState()
+          .open({ kind: 'workspace', canvasIds: ['space-a', 'space-b'] });
+        useSearchStore.getState().setQuery('example');
+      });
+      const scope = useSearchStore.getState().scope;
+
+      act(() => root.render(<SearchHarness workspaceCanvasIds={canvasIds} />));
+
+      expect(useSearchStore.getState().scope).not.toBe(scope);
+      expect(useSearchStore.getState().scope).toEqual({
+        kind: 'workspace',
+        canvasIds,
+      });
+      expect(input().value).toBe('example');
+    },
+  );
 });

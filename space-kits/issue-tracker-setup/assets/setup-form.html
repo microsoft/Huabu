@@ -401,19 +401,63 @@
           </div>
         </div>
 
-        <details id="advanced-section">
-          <summary>高级可选覆盖 · Optional Overrides</summary>
-
+        <div class="section-title">Role Models · Optional</div>
+        <p class="hint">
+          Each role inherits its own Profile defaults when left blank. Changes
+          apply only to newly created Agents, not existing conversations.
+        </p>
+        <button type="button" class="small" id="discover-models-btn">
+          Load model options (may start a probe)
+        </button>
+        <div class="field">
+          <label for="coordinatorProfileId">
+            Coordinator Profile<span class="opt"
+              >Blank reuses Fixing Agent Profile</span
+            >
+          </label>
+          <select id="coordinatorProfileId" name="coordinatorProfileId">
+            <option value="">默认复用 Fixing Agent Profile</option>
+          </select>
+        </div>
+        <div class="row">
           <div class="field">
-            <label for="coordinatorProfileId">
-              Coordinator 专属 Profile<span class="opt"
-                >留空则复用 fixingProfileId</span
-              >
-            </label>
-            <select id="coordinatorProfileId" name="coordinatorProfileId">
-              <option value="">默认复用 Fixing Agent Profile</option>
+            <label for="fixingModel">Fixing Agent model</label>
+            <select id="fixingModel" name="fixingModel">
+              <option value="">Use Profile default</option>
             </select>
           </div>
+          <div class="field">
+            <label for="fixingThoughtLevel">Fixing Agent thought level</label>
+            <select id="fixingThoughtLevel" name="fixingThoughtLevel">
+              <option value="">Use Profile default</option>
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="coordinatorModel">Coordinator model</label>
+            <select id="coordinatorModel" name="coordinatorModel">
+              <option value="">Use Profile default</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="coordinatorThoughtLevel"
+              >Coordinator thought level</label
+            >
+            <select id="coordinatorThoughtLevel" name="coordinatorThoughtLevel">
+              <option value="">Use Profile default</option>
+            </select>
+          </div>
+        </div>
+        <p
+          class="hint"
+          id="model-options-hint"
+          role="status"
+          aria-live="polite"
+        ></p>
+
+        <details id="advanced-section">
+          <summary>高级可选覆盖 · Optional Overrides</summary>
 
           <div class="row">
             <div class="field">
@@ -459,6 +503,7 @@
     <script>
       const PATH_RE = /^(?:\/|[A-Za-z]:[\\/]|\\\\).+/;
       const PROFILE_RE = /^\S+$/;
+      const PREFERENCE_RE = /^[A-Za-z0-9@%_./:=+-]+$/;
       const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
       const DEV_REF_RE =
         /^(?![-/])(?!.*(?:\.\.|[\s~^:?*\[\\]|@\{|\/\/))(?!.*[/.]$)[^/]+\/.+$/;
@@ -469,6 +514,10 @@
         'codebasePath',
         'fixingProfileId',
         'coordinatorProfileId',
+        'fixingModel',
+        'fixingThoughtLevel',
+        'coordinatorModel',
+        'coordinatorThoughtLevel',
         'repository',
         'worktreeRoot',
         'developmentBaseRef',
@@ -504,6 +553,7 @@
       const worktreeInput = document.getElementById('worktreeRoot');
       const fixingSelect = document.getElementById('fixingProfileId');
       const coordinatorSelect = document.getElementById('coordinatorProfileId');
+      const discoverModelsBtn = document.getElementById('discover-models-btn');
 
       function showNotice(text, kind = 'info') {
         if (!text) {
@@ -520,6 +570,10 @@
         reloadBtn.disabled = nextBusy || !hostPort;
         saveOnlyBtn.disabled = nextBusy || !hostPort;
         completeBtn.disabled = nextBusy || !hostPort;
+        discoverModelsBtn.disabled = nextBusy || !hostPort;
+        for (const key of FIELD_NAMES) {
+          document.getElementById(key).disabled = nextBusy;
+        }
       }
 
       function updateWorktreePlaceholder() {
@@ -584,6 +638,56 @@
         return values;
       }
 
+      function roleProfile(role, values = readFormValues()) {
+        const profileId =
+          role === 'coordinator'
+            ? values.coordinatorProfileId || values.fixingProfileId
+            : values.fixingProfileId;
+        return profiles.find((profile) => profile.id === profileId);
+      }
+
+      function renderModelOptions(values = readFormValues()) {
+        const missing = [];
+        for (const role of ['fixing', 'coordinator']) {
+          const profile = roleProfile(role, values);
+          for (const [suffix, catalogueKey, defaultKey] of [
+            ['Model', 'models', 'defaultModel'],
+            ['ThoughtLevel', 'thoughtLevels', 'defaultThoughtLevel'],
+          ]) {
+            const key = `${role}${suffix}`;
+            const select = document.getElementById(key);
+            const current = values[key] || '';
+            const options = profile?.[catalogueKey] || [];
+            select.innerHTML = '';
+            const inherited = document.createElement('option');
+            inherited.value = '';
+            inherited.textContent = profile?.[defaultKey]
+              ? `Use Profile default (${profile[defaultKey]})`
+              : 'Use Profile default';
+            select.appendChild(inherited);
+            for (const option of options) {
+              const el = document.createElement('option');
+              el.value = option.id;
+              el.textContent = option.label || option.id;
+              select.appendChild(el);
+            }
+            if (current && !options.some(({ id }) => id === current)) {
+              const saved = document.createElement('option');
+              saved.value = current;
+              saved.textContent = `${current} (not in current catalogue)`;
+              select.appendChild(saved);
+            }
+            select.value = current;
+            if (profile && options.length === 0)
+              missing.push(`${role} ${suffix}`);
+          }
+        }
+        document.getElementById('model-options-hint').textContent =
+          missing.length > 0
+            ? `No advertised options for: ${missing.join(', ')}. Load model options to discover capabilities; some harnesses do not expose these selectors.`
+            : '';
+      }
+
       function applyConfigSnapshot(snapshot, force = false) {
         if (!snapshot || typeof snapshot !== 'object') return;
         if (typeof snapshot.revision === 'string' && snapshot.revision) {
@@ -636,6 +740,7 @@
               ? values.coordinatorProfileId
               : '',
           );
+          renderModelOptions(values);
           if (
             values.coordinatorProfileId ||
             values.repository ||
@@ -698,6 +803,27 @@
         ) {
           return `coordinatorProfileId "${values.coordinatorProfileId}" 当前不可选。`;
         }
+        for (const role of ['fixing', 'coordinator']) {
+          const profile = roleProfile(role, values);
+          for (const [suffix, catalogueKey, maxLength] of [
+            ['Model', 'models', 256],
+            ['ThoughtLevel', 'thoughtLevels', 64],
+          ]) {
+            const key = `${role}${suffix}`;
+            const value = values[key];
+            if (!value) continue;
+            if (value.length > maxLength || !PREFERENCE_RE.test(value)) {
+              return `${key} must be a valid preference token (maximum ${maxLength} characters).`;
+            }
+            const catalogue = profile?.[catalogueKey];
+            if (
+              catalogue?.length &&
+              !catalogue.some(({ id }) => id === value)
+            ) {
+              return `${key} is not offered by the selected Profile. Choose an available option or use the Profile default.`;
+            }
+          }
+        }
         if (values.repository && !REPO_RE.test(values.repository)) {
           return 'repository 格式需为 owner/repo（如 octo/example）。';
         }
@@ -746,6 +872,13 @@
         ) {
           profiles = profRes.value.profiles;
           renderProfileOptions(fixingSelect.value, coordinatorSelect.value);
+          renderModelOptions();
+        } else {
+          throw new Error(
+            profRes.status === 'rejected'
+              ? profRes.reason.message
+              : 'Invalid Profile catalogue response.',
+          );
         }
         if (
           coordRes.status === 'fulfilled' &&
@@ -824,6 +957,45 @@
         isDirty = true;
       });
 
+      fixingSelect.addEventListener('change', () => {
+        const values = readFormValues();
+        values.fixingModel = '';
+        values.fixingThoughtLevel = '';
+        if (!values.coordinatorProfileId) {
+          values.coordinatorModel = '';
+          values.coordinatorThoughtLevel = '';
+        }
+        renderModelOptions(values);
+      });
+      coordinatorSelect.addEventListener('change', () => {
+        const values = readFormValues();
+        values.coordinatorModel = '';
+        values.coordinatorThoughtLevel = '';
+        renderModelOptions(values);
+      });
+
+      discoverModelsBtn.addEventListener('click', async () => {
+        setBusy(true);
+        showNotice('');
+        try {
+          const result = await invoke('list-profiles', { discover: true });
+          if (!Array.isArray(result?.profiles)) {
+            throw new Error('Invalid Profile catalogue response.');
+          }
+          profiles = result.profiles;
+          renderProfileOptions(fixingSelect.value, coordinatorSelect.value);
+          renderModelOptions();
+          showNotice(
+            'Model options refreshed. Discovery may start a temporary capability probe.',
+            'info',
+          );
+        } catch (err) {
+          showNotice(err.message || 'Could not load model options.', 'error');
+        } finally {
+          setBusy(false);
+        }
+      });
+
       reloadBtn.addEventListener('click', async () => {
         setBusy(true);
         showNotice('');
@@ -874,6 +1046,12 @@
           const created = await invoke('create-coordinator', {
             profileId: targetProfileId,
             workingDirPath: values.codebasePath,
+            ...(values.coordinatorModel
+              ? { model: values.coordinatorModel }
+              : {}),
+            ...(values.coordinatorThoughtLevel
+              ? { thoughtLevel: values.coordinatorThoughtLevel }
+              : {}),
             position,
           });
 
@@ -935,7 +1113,12 @@
             nodeId = data.nodeId || nodeId;
             setBusy(false);
             applyConfigSnapshot(data.data?.config, true);
-            void refreshSpaceContext();
+            void refreshSpaceContext().catch((err) => {
+              showNotice(
+                err.message || 'Could not load Space context.',
+                'error',
+              );
+            });
           } else if (data.type === 'huabu.view.data') {
             if (data.data?.config) {
               if (isDirty) {

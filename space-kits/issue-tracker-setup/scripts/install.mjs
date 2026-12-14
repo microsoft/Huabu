@@ -89,6 +89,10 @@ export function resolveConfigurationValues(rawValues = {}) {
     codebasePath,
     fixingProfileId,
     coordinatorProfileId,
+    fixingModel: clean(rawValues.fixingModel),
+    fixingThoughtLevel: clean(rawValues.fixingThoughtLevel),
+    coordinatorModel: clean(rawValues.coordinatorModel),
+    coordinatorThoughtLevel: clean(rawValues.coordinatorThoughtLevel),
     repository,
     worktreeRoot,
     developmentBaseRef,
@@ -143,6 +147,27 @@ export function validateConfiguration(content, schema, profiles) {
       )
     ) {
       errors.push(`INVALID ${profileKey}: external Profile is not selectable`);
+    }
+  }
+  for (const role of ['fixing', 'coordinator']) {
+    const profile = profiles.find(
+      ({ id }) => id === resolved[`${role}ProfileId`],
+    );
+    for (const [suffix, catalogueKey] of [
+      ['Model', 'models'],
+      ['ThoughtLevel', 'thoughtLevels'],
+    ]) {
+      const key = `${role}${suffix}`;
+      const value = resolved[key];
+      const catalogue = profile?.[catalogueKey];
+      if (
+        value &&
+        Array.isArray(catalogue) &&
+        catalogue.length > 0 &&
+        !catalogue.some(({ id }) => id === value)
+      ) {
+        errors.push(`INVALID ${key}: not offered by the selected Profile`);
+      }
     }
   }
   if (!config.confirmedByUser) errors.push('UNVERIFIED user confirmation');
@@ -749,7 +774,7 @@ export async function install({
     useCli
       ? JSON.parse(await runCli(['agent', 'profiles']))
       : json('agent/profiles');
-  const createCoordinator = async (profileId, position, workingDirPath) =>
+  const createCoordinator = async (profileId, position, launchOverrides) =>
     useCli
       ? JSON.parse(
           await runCli(
@@ -758,14 +783,14 @@ export async function install({
               'create',
               '--no-start',
               '--json',
-              JSON.stringify({ profileId, position, workingDirPath }),
+              JSON.stringify({ profileId, position, ...launchOverrides }),
             ],
             { correlate: false },
           ),
         )
       : json(
           'agent',
-          { profileId, position, workingDirPath },
+          { profileId, position, ...launchOverrides },
           { 'X-Huabu-Agent-Start': 'false' },
         );
 
@@ -1006,16 +1031,23 @@ export async function install({
     const promptNode = current.nodes.find(
       ({ id }) => id === setup.nodeMap.coordinatorPrompt,
     );
-    const { codebasePath } = resolveConfigurationValues(
-      parseConfiguration(latestConfig.content).values,
-    );
+    const { codebasePath, coordinatorModel, coordinatorThoughtLevel } =
+      resolveConfigurationValues(
+        parseConfiguration(latestConfig.content).values,
+      );
     const created = await createCoordinator(
       targetProfile,
       {
         x: promptNode.absolutePosition.x,
         y: promptNode.absolutePosition.y + promptNode.size.height + 64,
       },
-      codebasePath,
+      {
+        workingDirPath: codebasePath,
+        ...(coordinatorModel ? { model: coordinatorModel } : {}),
+        ...(coordinatorThoughtLevel
+          ? { thoughtLevel: coordinatorThoughtLevel }
+          : {}),
+      },
     );
     if (
       !created.nodeId ||

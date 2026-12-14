@@ -1141,6 +1141,7 @@
   },
   "studio": {
     "title": "Студия",
+    "openStudio": "Открыть Студию",
     "switchToStudio": "Перейти в Студию",
     "switchToCanvas": "Перейти к холсту",
     "emptyTitle": "Добро пожаловать в Студию",
