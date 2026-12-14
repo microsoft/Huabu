@@ -99,7 +99,13 @@ export function EulaDialog({
         }
         note={
           error ? (
-            <p role="alert" className="text-danger-fg text-[13px]">
+            // It follows the whole agreement in the scrolling content, so it
+            // is brought into view when it appears.
+            <p
+              ref={(element) => element?.scrollIntoView({ block: 'nearest' })}
+              role="alert"
+              className="text-danger-fg pb-1 text-[13px]"
+            >
               {error}
             </p>
           ) : undefined
@@ -138,13 +144,14 @@ export function EulaDialog({
         }
       >
         {/* The agreement keeps its own language and wording, whole and in
-            order; only its headings are marked up. It takes focus so the
-            keyboard scrolls it. */}
+            order; only its headings are marked up. It takes focus, and Tab
+            comes back to it, so the keyboard can scroll all of it. */}
+        {/* eslint-disable jsx-a11y/no-noninteractive-tabindex -- The complete agreement must support keyboard scrolling. */}
         <article
           ref={textRef}
-          tabIndex={-1}
+          tabIndex={0}
           aria-label={t('eula.fullText')}
-          className="text-fg-muted text-[13px] leading-5 break-words outline-none"
+          className="text-fg-muted focus-visible:outline-info rounded-sm text-[13px] leading-5 break-words outline-none focus-visible:outline-2 focus-visible:outline-offset-2"
         >
           {paragraphs.map((paragraph, index) =>
             index === 0 ? (
@@ -172,6 +179,7 @@ export function EulaDialog({
             ),
           )}
         </article>
+        {/* eslint-enable jsx-a11y/no-noninteractive-tabindex */}
       </OnboardingLayout>
     </OnboardingDialog>
   );

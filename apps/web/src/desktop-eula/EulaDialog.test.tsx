@@ -51,8 +51,10 @@ const agreement: DesktopEulaDocument = {
 let container: HTMLDivElement;
 let root: Root;
 
+const scrolled = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
+  Element.prototype.scrollIntoView = scrolled;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -94,8 +96,8 @@ describe('EULA dialog', () => {
       document.getElementById(dialog().getAttribute('aria-labelledby')!)
         ?.textContent,
     ).toBe('eula.title');
-    // The agreement, not a button, is what the keyboard scrolls.
-    expect(article.getAttribute('tabindex')).toBe('-1');
+    // Tab reaches the agreement, so the keyboard can scroll all of it.
+    expect(article.getAttribute('tabindex')).toBe('0');
   });
 
   it('asks a new install to agree or to quit, with no checkbox and no way to dismiss it', async () => {
@@ -170,6 +172,8 @@ describe('EULA dialog', () => {
     expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(
       'Disk is full',
     );
+    // The reason follows the whole agreement; it is scrolled into view.
+    expect(scrolled).toHaveBeenCalled();
     expect(button('eula.agreeAndContinue')!.disabled).toBe(false);
   });
 });

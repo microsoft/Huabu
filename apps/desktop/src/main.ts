@@ -1413,27 +1413,36 @@ function requestEulaAcceptance(window: BrowserWindow): void {
     eulaAcceptance === 'missing' ? 'accept' : 'updated',
     eulaLanguage,
     {
-      agree: () => recordEulaAcceptance(app.getPath('userData')),
+      // Everything acceptance sets off happens here, with the record: a
+      // window closed while it is being written must not undo any of it.
+      agree: async () => {
+        await recordEulaAcceptance(app.getPath('userData'));
+        eulaAcceptance = 'accepted';
+        setMenuLocked(false);
+        runAfterEulaAccepted();
+      },
       // The dialog stays up while the app quits, so a quit that is cancelled
       // or fails leaves nothing within reach.
       decline: () => app.quit(),
     },
   )
     .then((outcome) => {
-      if (outcome !== 'agree') return;
-      eulaAcceptance = 'accepted';
-      setMenuLocked(false);
-      desktopTabs?.activeContents?.focus();
-      runAfterEulaAccepted();
+      // Keys went to the agreement while it was shown.
+      if (outcome === 'agree') desktopTabs?.activeContents?.focus();
     })
     .catch((error: unknown) => {
-      // The dialog could not be shown at all: nothing else guards the app.
+      // The dialog could not be shown, or its page stopped: nothing else
+      // guards the app, so the window goes at once and the app shuts down
+      // the way a quit does, without the chance to cancel one.
       console.error('[desktop] EULA acceptance failed:', error);
+      quitInFlight = true;
+      quitPrepared = true;
+      mainWindow?.destroy();
       dialog.showErrorBox(
         'Huabu could not verify license acceptance',
         error instanceof Error ? error.message : String(error),
       );
-      app.exit(1);
+      shutdownServerAndExit(1);
     });
 }
 
@@ -2011,12 +2020,17 @@ app.on('before-quit', (event) => {
     });
 });
 
-function shutdownServerAndExit(): void {
+/**
+ * Stop what the app started (the local Agent connection, the Server) the
+ * cooperative way, then exit with `exitCode`: 0 for a quit, non-zero when
+ * startup could not go on.
+ */
+function shutdownServerAndExit(exitCode = 0): void {
   if (localAgentManager) {
     const manager = localAgentManager;
     localAgentManager = null;
     void manager.shutdown().then(
-      () => app.exit(0),
+      () => app.exit(exitCode),
       (error: unknown) => {
         console.error('[desktop] local Agent shutdown failed:', error);
         app.exit(1);
@@ -2026,14 +2040,14 @@ function shutdownServerAndExit(): void {
   }
   const proc = serverProcess;
   if (!proc) {
-    app.exit(0);
+    app.exit(exitCode);
     return;
   }
   serverProcess = null;
   let exited = false;
   proc.once('exit', () => {
     exited = true;
-    app.exit(0);
+    app.exit(exitCode);
   });
   // Prefer a cooperative shutdown so the server's `onClose` hooks run.
   try {
@@ -2065,7 +2079,7 @@ function shutdownServerAndExit(): void {
       console.warn(
         '[desktop] server did not exit within 3s of shutdown request; forcing app.exit',
       );
-      app.exit(0);
+      app.exit(exitCode);
     }
   }, 3000);
 }
