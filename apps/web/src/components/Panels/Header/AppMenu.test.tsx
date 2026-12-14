@@ -66,7 +66,10 @@ vi.mock('../../../store/shortcutsUiStore', () => ({
   useShortcutsUiStore: (select: (state: { open: () => void }) => unknown) =>
     select({ open: vi.fn() }),
 }));
-const creation = vi.hoisted(() => ({ allowed: true }));
+const creation = vi.hoisted(() => ({
+  allowed: true,
+  canChangeWorkspace: true,
+}));
 vi.mock('../../../store/workspaceStore', () => ({
   useCanCreateSpaces: () => creation.allowed,
   useWorkspaceStore: (
@@ -75,7 +78,7 @@ vi.mock('../../../store/workspaceStore', () => ({
     }) => unknown,
   ) =>
     select({
-      capabilities: { canChangeWorkspace: true },
+      capabilities: { canChangeWorkspace: creation.canChangeWorkspace },
     }),
 }));
 vi.mock('../../Common/DropdownMenu', async (importOriginal) => {
@@ -108,6 +111,7 @@ let container: HTMLDivElement | undefined;
 afterEach(() => {
   vi.mocked(isElectron).mockReturnValue(false);
   creation.allowed = true;
+  creation.canChangeWorkspace = true;
   act(() => root?.unmount());
   container?.remove();
   root = undefined;
@@ -178,6 +182,8 @@ describe('AppMenu', () => {
   );
 
   it('leaves out the Space actions, and the divider after them, when the page already shows them', () => {
+    // With nothing left above it, the divider would open the menu.
+    creation.canChangeWorkspace = false;
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -193,11 +199,11 @@ describe('AppMenu', () => {
     expect(text).not.toContain('actions.importCanvas');
     expect(text).toContain('settings.title');
     expect(text).toContain('navigation.userHandbook');
-    // The menu opens on an item, not on a divider with nothing above it.
     const first = container.querySelector(
       'button[aria-label="navigation.appMenu"]',
     )?.nextElementSibling;
     expect(first?.getAttribute('role')).toBe('menuitem');
+    expect(first?.textContent).toContain('settings.title');
   });
 
   it('renders Back to Space list as a native router link', () => {
