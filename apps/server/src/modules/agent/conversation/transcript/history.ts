@@ -510,8 +510,8 @@ export function buildHistoryFromTurns(
       // Interrupted so a steered message could go next: the message that
       // follows says why, so no notice is shown for it.
     } else if (stopReason === NOT_STARTED_STOP_REASON && turnUserItem) {
-      // The Agent never received the message: say so on the message itself
-      // rather than as an answer the Agent gave.
+      // The turn has nothing from the Agent: put the failure on the message
+      // itself rather than show it as an answer the Agent gave.
       turnUserItem.notDelivered = { reason: errorDetail ?? '' };
     } else if (errorDetail) {
       messages.push({ role: 'status', status: 'error', detail: errorDetail });

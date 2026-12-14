@@ -78,8 +78,8 @@ export function keepUnsentMessages(
 
 /**
  * Ids of the undelivered attempts history names that a later message has
- * replaced. The Agent never received them, so once a message is sent after
- * them they stop being shown. They stay in the cache and its pages, which keeps
+ * replaced. Those turns hold nothing from the Agent, so once a message is sent
+ * after them they stop being shown. They stay in the cache and its pages, which keeps
  * both in step with the turns the Server holds.
  */
 export function supersededFailedStarts(
