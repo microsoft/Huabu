@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -746,6 +747,34 @@ forEachProductProfile((profile, label) => {
       );
 
       expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('keeps the images of a page the Server did not name', async () => {
+      const page = 'chart.html';
+      await space(canvasId).artifacts.put(
+        page,
+        Buffer.from(`<img src="${FILE.orphan}">`),
+      );
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        expect.arrayContaining([page, FILE.orphan]),
+      );
+    });
+
+    it('stops when a skill holds a link', async () => {
+      if (!hasWorkspaceSettingDirectory()) return;
+      const skill = path.join(mounted.workspacePath, 'setting', 'skills', 's3');
+      mkdirSync(skill, { recursive: true });
+      symlinkSync(
+        path.join(mounted.workspacePath, 'setting'),
+        path.join(skill, 'linked'),
+      );
+
+      await expect(sweep(15)).rejects.toThrow(/holds a link/);
+
+      expect(await names(canvasId, 'held')).toEqual([]);
     });
 
     it('keeps a file a skill resource of any kind names', async () => {

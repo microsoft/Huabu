@@ -8,7 +8,7 @@
  *
  * Only a Workspace that is a folder has one (`hasWorkspaceSettingDirectory`).
  * A missing file is no file; one that exists and cannot be read ends the
- * pass, since what it holds is then unknown. Links are not followed.
+ * pass, since what it holds is then unknown. A link ends the pass: what it points at is read by the skill but cannot be judged here.
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises';
@@ -58,6 +58,10 @@ export async function feedWorkspaceSettings(
     }
     for (const entry of entries) {
       signal?.throwIfAborted();
+      // A skill may link to a companion document that is read through the
+      // link; where it points cannot be judged here, so the pass stops.
+      if (entry.isSymbolicLink())
+        throw new Error(`Skill folder holds a link: ${entry.name}`);
       const child = resolveDirectChildPath(directory, entry.name);
       if (entry.isDirectory()) await walk(child);
       else if (entry.isFile()) {

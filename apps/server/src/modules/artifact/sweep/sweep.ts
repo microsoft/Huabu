@@ -507,7 +507,8 @@ async function feedBase64Parts(
 /**
  * Follow artifacts that cite artifacts: a page in use keeps its images.
  *
- * Returns a function that feeds `scanner` every text artifact it mentions,
+ * Returns a function that feeds `scanner` every text artifact it mentions
+ * (and every one the Server did not name, which is always kept),
  * in `artifacts` and in `held` alike (the live one when a name is in both),
  * and repeats until a round finds no new one, so a page citing a page citing
  * an image is followed to the end. It remembers what it read, so calling it
@@ -537,7 +538,11 @@ function createTextFollower(
           if (
             read.has(key) ||
             !isTextName(blob.name) ||
-            !scanner.mentioned.has(blob.name)
+            // A file the Server did not name is never set aside, so a page
+            // among them is in use whether or not anything names it.
+            !(GENERATED_NAME.test(blob.name)
+              ? scanner.mentioned.has(blob.name)
+              : true)
           )
             continue;
           read.add(key);
