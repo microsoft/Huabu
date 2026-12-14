@@ -17,13 +17,15 @@ import {
 import { useRunDiagnostic } from '../../hooks/useRunDiagnostic';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
+import { useWorkspaceStore } from '../../store/workspaceStore';
 import { isDesktopInputFrozen } from '../../utils/desktopInput';
+import { useReopenOnboarding } from '../Onboarding/useReopenOnboarding';
 
 /**
  * Bridges the native macOS menu bar to the in-app action handlers.
  *
  * On macOS the workspace-level actions (New Canvas, Import, Settings,
- * User Handbook, Keyboard Shortcuts) live in the OS
+ * Setup guide, User Handbook, Keyboard Shortcuts) live in the OS
  * menu bar — the platform-conventional home for them — instead of the
  * logo dropdown crammed next to the traffic-lights. The menu itself is
  * built in the Electron main process; this component:
@@ -50,6 +52,7 @@ export function NativeMenuBridge() {
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
   const openShortcuts = useShortcutsUiStore((s) => s.open);
+  const reopenOnboarding = useReopenOnboarding();
   const runDiagnostic = useRunDiagnostic();
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
   const updateCheckEnabled = canCheckForUpdates(updateStatus);
@@ -88,6 +91,7 @@ export function NativeMenuBridge() {
         import: t('actions.importCanvas'),
         settings: t('settings.title'),
         checkForUpdates: t('update.check'),
+        setupGuide: t('onboarding.reopen'),
         userHandbook: t('navigation.userHandbook'),
         keyboardShortcuts: t('shortcuts.title'),
         troubleshooting: t('troubleshooting.title'),
@@ -119,6 +123,10 @@ export function NativeMenuBridge() {
         case 'check-for-updates':
           checkForUpdates();
           break;
+        case 'open-onboarding':
+          // The guide is already showing while there is no Workspace.
+          if (useWorkspaceStore.getState().isReady) reopenOnboarding();
+          break;
         case 'open-handbook':
           openUserHandbook();
           break;
@@ -144,6 +152,7 @@ export function NativeMenuBridge() {
     create,
     openImportDialog,
     openSettings,
+    reopenOnboarding,
     checkForUpdates,
     openShortcuts,
     runDiagnostic,

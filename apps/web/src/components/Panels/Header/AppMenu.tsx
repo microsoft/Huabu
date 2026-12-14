@@ -28,7 +28,10 @@ import {
 import { useIdentityStore } from '../../../store/identityStore';
 import { useSettingsUiStore } from '../../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../../store/shortcutsUiStore';
-import { useCanCreateSpaces } from '../../../store/workspaceStore';
+import {
+  useCanCreateSpaces,
+  useWorkspaceStore,
+} from '../../../store/workspaceStore';
 import { setDesktopInputFrozen } from '../../../utils/desktopInput';
 import { formatShortcut } from '../../../utils/platform';
 import { Button } from '../../Common/Button';
@@ -41,6 +44,7 @@ import {
 } from '../../Common/DropdownMenu';
 import { MENU_SEPARATOR_CLASS } from '../../Common/menuStyles';
 import { toast } from '../../Common/Toast.tsx';
+import { useReopenOnboarding } from '../../Onboarding/useReopenOnboarding';
 
 interface AppMenuProps {
   /**
@@ -83,6 +87,9 @@ export const AppMenu: React.FC<AppMenuProps> = ({
     useCanvasActions();
   const openSettings = useSettingsUiStore((s) => s.open);
   const openShortcuts = useShortcutsUiStore((s) => s.open);
+  const reopenOnboarding = useReopenOnboarding();
+  // The guide is already showing while there is no Workspace.
+  const workspaceReady = useWorkspaceStore((s) => s.isReady);
   const diagnosticsAvailable = desktopDiagnosticsAvailable();
   const runDiagnostic = useRunDiagnostic();
   const { status: updateStatus, check: checkForUpdates } = useAppUpdate();
@@ -208,6 +215,11 @@ export const AppMenu: React.FC<AppMenuProps> = ({
         >
           {t('settings.title')}
         </DropdownMenuItem>
+        {workspaceReady && (
+          <DropdownMenuItem onClick={runAndClose(reopenOnboarding)}>
+            {t('onboarding.reopen')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           shortcut={shortcutsHint}
           onClick={runAndClose(openShortcuts)}

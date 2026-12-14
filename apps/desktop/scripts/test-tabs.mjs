@@ -468,8 +468,10 @@ try {
         if (tab.nextActive) assert.equal(tab.separator, 'none');
       }
     }
+    // Home, New Tab and Settings are always there; the update action only
+    // appears when an update is available.
     assert.ok(
-      chrome.controls.length >= 4,
+      chrome.controls.length >= 3,
       'The persistent chrome icons must be present',
     );
     assert.ok(
