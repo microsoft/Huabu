@@ -572,13 +572,58 @@ function logDone(
 }
 
 /**
+ * Read the Workspace once more for what a batch's names are mentioned by:
+ * every Space's own state and the changes of its conversations, the
+ * conversations that moved on since the pass read them, and the Workspace's
+ * `setting/` folder. Resolves to `false`, with the scanner not to be trusted,
+ * when the Spaces are no longer the ones the pass started from or a Space's
+ * records no longer line up.
+ */
+async function feedWorkspaceAgain(
+  scanner: MentionScanner,
+  canvasIds: readonly string[],
+  conversations: SweepConversations,
+  seen: Seen,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  const listed = new Set(await getStructuredStore().spaces().listIds());
+  if (
+    listed.size !== canvasIds.length ||
+    !canvasIds.every((canvasId) => listed.has(canvasId))
+  )
+    return false;
+  for (const canvasId of canvasIds) {
+    signal?.throwIfAborted();
+    const read = await feedSpaceState(canvasId, scanner);
+    if (!read?.consistent) return false;
+    const now = await feedConversationsChangedSince(
+      canvasId,
+      scanner,
+      conversations,
+      seen,
+      new Set(),
+      signal,
+    );
+    await feedChanges(canvasId, scanner, [...read.threadIds, ...now.keys()]);
+  }
+  await feedConversationsChangedSince(
+    '',
+    scanner,
+    conversations,
+    seen,
+    new Set(),
+    signal,
+  );
+  await feedWorkspaceSettings(scanner, isTextName, signal);
+  return true;
+}
+
+/**
  * Decide a batch with the writes of every Space held back: read the
  * Workspace once more for the batch's names, and remove only what is still
  * unmentioned. Anything mentioned, or written again, stays where it is and
- * a copy made for it is dropped.
- *
- * Gives up on the whole batch, keeping everything, when the Spaces are no
- * longer the ones the pass read or their records no longer line up.
+ * a copy made for it is dropped. Keeps the whole batch when the second look
+ * cannot be trusted ({@link feedWorkspaceAgain}).
  */
 async function decide(
   batch: readonly Pending[],
@@ -593,38 +638,13 @@ async function decide(
   await withCanvasMutexes(canvasIds, async () => {
     sameWorkspace();
     const final = createMentionScanner(batch.map(({ blob }) => blob.name));
-    const listed = new Set(await getStructuredStore().spaces().listIds());
-    let steady =
-      listed.size === canvasIds.length &&
-      canvasIds.every((canvasId) => listed.has(canvasId));
-    for (const canvasId of steady ? canvasIds : []) {
-      signal?.throwIfAborted();
-      const read = await feedSpaceState(canvasId, final);
-      if (!read?.consistent) {
-        steady = false;
-        break;
-      }
-      const now = await feedConversationsChangedSince(
-        canvasId,
-        final,
-        conversations,
-        seen,
-        new Set(),
-        signal,
-      );
-      await feedChanges(canvasId, final, [...read.threadIds, ...now.keys()]);
-    }
-    if (steady) {
-      await feedConversationsChangedSince(
-        '',
-        final,
-        conversations,
-        seen,
-        new Set(),
-        signal,
-      );
-      await feedWorkspaceSettings(final, isTextName, signal);
-    }
+    const steady = await feedWorkspaceAgain(
+      final,
+      canvasIds,
+      conversations,
+      seen,
+      signal,
+    );
 
     for (const { canvasId, blob, kind } of batch) {
       signal?.throwIfAborted();
@@ -845,24 +865,17 @@ export async function sweepWorkspace(
     const blobs = space(item.canvasId);
     if (await copy(blobs.artifacts, blobs.held, item.blob)) copied.push(item);
   }
-  try {
-    for (let start = 0; start < copied.length; start += BATCH_SIZE)
-      await decide(
-        copied.slice(start, start + BATCH_SIZE),
-        canvasIds,
-        conversations,
-        seen,
-        report,
-        done,
-        sameWorkspace,
-        signal,
-      );
-  } catch (error) {
-    // What was handled stays handled; a copy left in `held` beside its
-    // original is dropped by a later pass.
-    log.warn({ err: error }, 'Artifact sweep stopped while deciding');
-    throw error;
-  }
+  for (let start = 0; start < copied.length; start += BATCH_SIZE)
+    await decide(
+      copied.slice(start, start + BATCH_SIZE),
+      canvasIds,
+      conversations,
+      seen,
+      report,
+      done,
+      sameWorkspace,
+      signal,
+    );
   logDone(done, 'did');
 
   log.info({ mode, ...report }, 'Artifact sweep finished');
