@@ -759,6 +759,50 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
     });
 
+    it('keeps a file a snapshot page names with an encoded hyphen', async () => {
+      const snapshot = 'artifact-qpsnap00-0000-4000-8000-000000000000.mhtml';
+      await space(canvasId).artifacts.put(
+        snapshot,
+        Buffer.from(
+          `Content-Transfer-Encoding: quoted-printable\r\n\r\n<img src=3D"${FILE.orphan.replaceAll('-', '=2D')}">`,
+        ),
+      );
+      await writeNodes(canvasId, [
+        { id: 'node-qp', type: 'web', record: { mhtmlArtifact: snapshot } },
+      ]);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('follows a page edited during the pass that only an unchanged conversation names', async () => {
+      const page = 'artifact-editpage-0000-4000-8000-000000000000.html';
+      await space(canvasId).artifacts.put(page, Buffer.from('<p>none</p>'));
+      await conversationEventLogStore.appendTurnStart(
+        canvasAcpNamespace(canvasId),
+        threadId,
+        createChatSubmission({
+          user: {
+            content: 'see the page',
+            attachments: [{ url: page, source: 'upload' }],
+          },
+        } as never) as never,
+      );
+
+      await sweepWith(
+        meanwhile(
+          () =>
+            space(canvasId)
+              .artifacts.put(page, Buffer.from(`<img src="${FILE.orphan}">`))
+              .then(() => undefined),
+          4,
+        ),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
     it('keeps a file named only in a base64 part of a snapshot page', async () => {
       const snapshot = 'artifact-b64snap0-0000-4000-8000-000000000000.mhtml';
       const html = `<img src="${FILE.orphan}">`;

@@ -439,6 +439,7 @@ async function feedTextArtifact(
 ): Promise<void> {
   const opened = await scope.open(name);
   if (!opened) return;
+  const quotedPrintable = /\.mhtml?$/i.test(name);
   let decoder: TextDecoder | null = null;
   let carry = '';
   for await (const chunk of opened.body) {
@@ -457,6 +458,13 @@ async function feedTextArtifact(
       '',
     );
     scanner.feedText(text);
+    // `=2D` for a hyphen and the like: a snapshot's own encoding of a name.
+    if (quotedPrintable)
+      scanner.feedText(
+        text.replace(/=([0-9A-F]{2})/gi, (_, hex: string) =>
+          String.fromCharCode(parseInt(hex, 16)),
+        ),
+      );
     // Long enough to hold a name and a soft break cut in two.
     carry = text.slice(-(longestName + 2));
   }
@@ -707,6 +715,8 @@ interface SecondLook {
   readonly seen: Seen;
   /** Every artifact name the pass listed, in `artifacts` and in `held`. */
   readonly names: ReadonlySet<string>;
+  /** What the pass found in use from the places it will not read again. */
+  readonly used: ReadonlySet<string>;
 }
 
 /**
@@ -731,6 +741,9 @@ async function decide(
     // images, whichever batch they are in.
     const inventory = await listBlobs(look.canvasIds, signal);
     const final = createMentionScanner(inventory.names);
+    // What an unchanged conversation named is not read again, but a page it
+    // named may have been edited since: its names are roots all the same.
+    final.feedText([...look.used].join('\n'));
     // An artifact that arrived since the pass listed them may be named by a
     // conversation the pass will not read again: keep the batch, and judge
     // it in the next pass.
@@ -979,6 +992,7 @@ export async function sweepWorkspace(
     conversations,
     seen,
     names,
+    used,
   };
   for (let start = 0; start < copied.length; start += BATCH_SIZE)
     await decide(
