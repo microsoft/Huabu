@@ -97,7 +97,15 @@ export function isHeadingOnlyBody(content: unknown): boolean {
  * only, and the device says nothing about who is writing.
  */
 export function shortAgentName(alias: string): string {
-  return alias.replace(/\s*\([^()]*\)\s*$/, '').trim() || alias.trim();
+  // Read as a string, not with a pattern: one that ran over spaces before
+  // the bracket could be made to take long by a name of nothing but spaces.
+  const name = alias.trim();
+  const open = name.lastIndexOf('(');
+  const ends =
+    name.endsWith(')') &&
+    open >= 0 &&
+    name.indexOf(')', open) === name.length - 1;
+  return (ends ? name.slice(0, open).trim() : name) || name;
 }
 
 /** Whether `value` of `field` is still a placeholder's, not the content. */

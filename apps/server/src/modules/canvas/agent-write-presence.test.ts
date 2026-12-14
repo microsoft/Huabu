@@ -88,6 +88,11 @@ describe('shortAgentName', () => {
     expect(shortAgentName('Claude')).toBe('Claude');
     expect(shortAgentName('My (favourite) agent')).toBe('My (favourite) agent');
     expect(shortAgentName('(only a device)')).toBe('(only a device)');
+    expect(shortAgentName('  Codex  (mac)  ')).toBe('Codex');
+    expect(shortAgentName('A (b (c))')).toBe('A (b (c))');
+    const started = performance.now();
+    expect(shortAgentName(`Claude${' '.repeat(200_000)}x`)).toMatch(/^Claude/);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
