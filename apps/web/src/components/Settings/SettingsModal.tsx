@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
+import { ownsEscape } from '@/components/Common/dialogEscape';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
 import { SettingSection } from '@/components/Settings/Common/SettingSection';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
@@ -26,13 +27,17 @@ import { DeploymentReadinessNotice } from './DeploymentReadinessNotice';
 import { AgentBehaviorSettings } from './sections/AgentBehaviorSettings';
 import { ExternalAgentRuntimeSettings } from './sections/ExternalAgentRuntimeSettings';
 import { GeneralSettings } from './sections/GeneralSettings';
+import { HomeFolderSettings } from './sections/HomeFolderSettings';
 import { LLMSettings } from './sections/LLMSettings';
 import { PeopleSettings } from './sections/PeopleSettings';
 import { ServicesSettings } from './sections/ServicesSettings';
+import { getElectronBridge } from '../../hooks/useElectron';
 import {
   useIdentityStore,
   useManagesDeployment,
 } from '../../store/identityStore';
+import { useWorkspaceStore } from '../../store/workspaceStore';
+import { useOpenHomeFolderSettings } from '../Workspace/useOpenHomeFolderSettings';
 
 /** Identifiers for the settings tabs (left-nav order). */
 type SettingsTab = SettingsTabId;
@@ -45,7 +50,9 @@ interface TabDef {
     | 'settings.devicesAndAgents'
     | 'settings.agentSettings'
     | 'settings.services'
-    | 'settings.people';
+    | 'settings.people'
+    | 'settings.homeFolder'
+    | 'settings.workspaces';
 }
 
 const TABS: TabDef[] = [
@@ -55,6 +62,15 @@ const TABS: TabDef[] = [
   { id: 'general', labelKey: 'settings.general' },
 ];
 const PEOPLE_TAB: TabDef = { id: 'people', labelKey: 'settings.people' };
+/** Where a Workspace is a folder, and where each person has named ones. */
+const HOME_FOLDER_TAB: TabDef = {
+  id: 'workspace',
+  labelKey: 'settings.homeFolder',
+};
+const WORKSPACES_TAB: TabDef = {
+  id: 'workspace',
+  labelKey: 'settings.workspaces',
+};
 
 /**
  * The build version split where it may wrap: after `-` / `+` and before the
@@ -80,6 +96,8 @@ interface SettingsModalProps {
  *  - **Agent settings** — Utility Agent, Built-In Pi, and behavior
  *  - **Services** — manifest-driven image, search, transcript, and OCR providers
  *  - **General** — application, canvas, input, and update preferences
+ *  - **Home folder** — the current Workspace and changing it, where the
+ *    Server lets the caller change it
  *
  * The app version stays in navigation, independent of the active page.
  */
@@ -91,8 +109,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const identity = useIdentityStore((s) => s.identity);
   const admin = identity?.owner === true;
   const showsReadiness = useManagesDeployment();
-  const tabs =
-    identity?.provider === 'bubble' && admin ? [...TABS, PEOPLE_TAB] : TABS;
+  const canChangeWorkspace = useWorkspaceStore(
+    (s) => s.capabilities?.canChangeWorkspace === true,
+  );
+  const namedWorkspaces = useWorkspaceStore(
+    (s) => s.capabilities?.namedWorkspaces === true,
+  );
+  const openHomeFolderSettings = useOpenHomeFolderSettings();
+  // A desktop Space tab cannot change Workspace; its Home view does.
+  const forwardsWorkspaceTab =
+    getElectronBridge()?.tabs?.context.role === 'space';
+  const tabs = [
+    ...TABS,
+    ...(canChangeWorkspace
+      ? [namedWorkspaces ? WORKSPACES_TAB : HOME_FOLDER_TAB]
+      : []),
+    ...(identity?.provider === 'bubble' && admin ? [PEOPLE_TAB] : []),
+  ];
   const llmInit = useLLMStore((s) => s.init);
   const acpInit = useAcpProfilesStore((s) => s.init);
   const loadDeploymentReadiness = useDeploymentReadinessStore((s) => s.load);
@@ -101,7 +134,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [selectedTab, setSelectedTab] = useState<SettingsTab>(TABS[0].id);
   const targetTab = (isOpen && requestedTab) || selectedTab;
   const activeTab =
-    !admin && targetTab === 'people' ? 'agentSettings' : targetTab;
+    (!admin && targetTab === 'people') ||
+    (targetTab === 'workspace' && (!canChangeWorkspace || forwardsWorkspaceTab))
+      ? 'agentSettings'
+      : targetTab;
   const isAgentTab = activeTab === 'agentSettings' || activeTab === 'builtIn';
   const [externalAgentsNavigation, setExternalAgentsNavigation] =
     useState<ExternalAgentsNavigation | null>(null);
@@ -150,17 +186,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const openDialogs = document.querySelectorAll(
-        '[role="dialog"][aria-modal="true"]',
-      );
-      if (openDialogs.length === 1) onClose();
+      // Escape that ends an IME composition belongs to the field.
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+      // A dialog opened from Settings takes it; one Settings was opened over
+      // (the first-run guide) does not.
+      if (ownsEscape(refs.floating.current)) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, refs.floating]);
 
   useEffect(() => {
     // Initial focus belongs to the manager so it can remember the opener.
@@ -238,7 +274,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   variant="ghost"
                   tone="neutral"
                   size="md"
-                  onClick={() => setSelectedTab(id)}
+                  onClick={() =>
+                    id === 'workspace' && forwardsWorkspaceTab
+                      ? openHomeFolderSettings()
+                      : setSelectedTab(id)
+                  }
                   aria-current={active ? 'page' : undefined}
                   className={`focus-visible:outline-info min-h-8 w-full justify-center gap-2 rounded-md px-2 py-0 text-center text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2 sm:justify-start sm:text-left ${
                     active
@@ -323,6 +363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onNavigationChange={handleExternalAgentsNavigationChange}
                 />
               )}
+              {activeTab === 'workspace' && <HomeFolderSettings />}
               {activeTab === 'people' && identity?.owner && <PeopleSettings />}
               {isAgentTab &&
                 (activeTab === 'builtIn' ? (

@@ -13,7 +13,7 @@
  * side's older build would reject or misread. A desktop app that exposes no
  * number predates this constant and counts as 0.
  */
-export const DESKTOP_BRIDGE_PROTOCOL = 1;
+export const DESKTOP_BRIDGE_PROTOCOL = 2;
 
 export interface DesktopTabContext {
   role: 'shell' | 'home' | 'space';
@@ -28,7 +28,6 @@ export interface DesktopTabNavigation {
   search?: string;
   hash?: string;
   state?: unknown;
-  homePath?: '/spaces' | '/setup';
 }
 
 export interface DesktopTabActivation {
@@ -60,35 +59,26 @@ export interface DesktopTabsSnapshot {
   activeId: string;
   workspaceId: string | null;
   busy: boolean;
-  canChangeWorkspace: boolean;
 }
 
 export type DesktopTabResult =
   | { ok: true }
   | { ok: false; error: string; cancelled?: true };
 
-export interface DesktopHomeMenuPosition {
-  x: number;
-}
-
 export type DesktopTabCommand =
   | 'new-tab'
   | 'open-settings'
-  | 'close-home-menu'
-  | 'dismiss-home-menu'
   | {
       type: 'end-space-deletion';
       deletedCanvasIds: string[];
     }
   | { type: 'move-tab'; id: string; index: number }
-  | { type: 'sync-workspace-capabilities'; canChangeWorkspace: boolean }
   | {
       type: 'sync-space-titles';
       workspaceId: string;
       titles: Record<string, string>;
     }
-  | { type: 'begin-space-deletion'; canvasId: string; canvasIds?: string[] }
-  | ({ type: 'open-home-menu' } & DesktopHomeMenuPosition);
+  | { type: 'begin-space-deletion'; canvasId: string; canvasIds?: string[] };
 
 export interface DesktopTabReport {
   title: string;
@@ -160,9 +150,6 @@ export interface DesktopTabsApi {
   close: (id: string) => Promise<DesktopTabResult>;
   reload: (id: string) => Promise<DesktopTabResult>;
   command: (command: DesktopTabCommand) => Promise<DesktopTabResult>;
-  onHomeMenu: (
-    callback: (position: DesktopHomeMenuPosition | null) => void,
-  ) => () => void;
   ready: () => void;
   report: (report: DesktopTabReport) => void;
   notify: (notice: DesktopTabNotice) => void;
