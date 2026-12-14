@@ -1,7 +1,14 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,7 +22,10 @@ import {
   conversationTurnStore,
 } from '../../agent/agenetes/conversation-stores.js';
 import { createChatSubmission } from '../../agent/agenetes/handle.js';
-import { feedConversationMentions } from '../../agent/conversation/artifact-mentions.js';
+import {
+  conversationStamps,
+  feedConversationMentions,
+} from '../../agent/conversation/artifact-mentions.js';
 import {
   findStaleConversations,
   removeStaleConversation,
@@ -31,7 +41,11 @@ import {
   mountTestWorkspace,
   type MountedTestStorage,
 } from '../../storage/testing.js';
-import { canvasAcpNamespace } from '../../workspace/paths.js';
+import {
+  canvasAcpNamespace,
+  hasWorkspaceSettingDirectory,
+  settingDir,
+} from '../../workspace/paths.js';
 
 import type { ThreadRecord } from '@agenetes/agenetes';
 import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
@@ -39,6 +53,7 @@ import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
 const DAY = 24 * 60 * 60 * 1000;
 const CONVERSATIONS = {
   mentions: feedConversationMentions,
+  stamps: conversationStamps,
   stale: findStaleConversations,
   remove: removeStaleConversation,
 };
@@ -372,7 +387,7 @@ forEachProductProfile((profile, label) => {
       );
     });
 
-    it('leaves a set-aside file where it is, for a person to move back', async () => {
+    it('puts a set-aside file back once something names it again', async () => {
       await sweep(15);
       await writeNodes(canvasId, [
         { id: 'node-again', type: 'image', record: { src: FILE.orphan } },
@@ -381,11 +396,46 @@ forEachProductProfile((profile, label) => {
       // A day after the files were set aside.
       const report = await sweep(1);
 
-      expect(report.waiting.count).toBe(UNUSED.length);
-      expect(await names(canvasId, 'held')).toEqual([...UNUSED].sort());
-      expect(await names(canvasId, 'artifacts')).toEqual(
-        [...USED, FOREIGN].sort(),
+      expect(report.restored.count).toBe(1);
+      expect(report.waiting.count).toBe(UNUSED.length - 1);
+      expect(await names(canvasId, 'held')).toEqual(
+        UNUSED.filter((name) => name !== FILE.orphan).sort(),
       );
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        [...USED, FOREIGN, FILE.orphan].sort(),
+      );
+      expect(await space(canvasId).artifacts.read(FILE.orphan)).toEqual(
+        Buffer.from(FILE.orphan),
+      );
+    });
+
+    it('drops the copy in held when the file is back in artifacts', async () => {
+      await sweep(15);
+      // What a pass that stopped half way leaves: the file in both areas.
+      await space(canvasId).artifacts.put(FILE.orphan, Buffer.from('newer'));
+      await writeNodes(canvasId, [
+        { id: 'node-again', type: 'image', record: { src: FILE.orphan } },
+      ]);
+
+      await sweep(1);
+
+      expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+      expect(await space(canvasId).artifacts.read(FILE.orphan)).toEqual(
+        Buffer.from('newer'),
+      );
+    });
+
+    it('does not delete an expired file that is named again', async () => {
+      await sweep(15);
+      await writeNodes(canvasId, [
+        { id: 'node-again', type: 'image', record: { src: FILE.orphan } },
+      ]);
+
+      // Past the hold: named again, so put back rather than deleted.
+      const report = await sweep(4);
+
+      expect(report.deleted.count).toBe(UNUSED.length - 1);
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
     });
 
     it('deletes a file that waited out the hold', async () => {
@@ -480,6 +530,177 @@ forEachProductProfile((profile, label) => {
           },
         ),
       ).rejects.toThrow('conversation store unavailable');
+
+      expect(await names(canvasId, 'held')).toEqual([]);
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        [...USED, ...UNUSED, FOREIGN].sort(),
+      );
+    });
+
+    /** Conversations that run `action` once, as the pass starts judging. */
+    const meanwhile = (action: () => Promise<void>, onCall = 1) => {
+      let calls = 0;
+      return {
+        ...CONVERSATIONS,
+        stamps: async (id: string, options?: { signal?: AbortSignal }) => {
+          calls += 1;
+          if (calls === onCall) await action();
+          return conversationStamps(id, options);
+        },
+      };
+    };
+    const sweepWith = (conversations: typeof CONVERSATIONS, days = 15) =>
+      sweepWorkspace(conversations, {
+        mode: 'on',
+        unusedAgeMs: UNUSED_AGE_MS,
+        holdMs: HOLD_MS,
+        now: () => Date.now() + days * DAY,
+      });
+
+    it('keeps a file a node started using after the Spaces were read', async () => {
+      const report = await sweepWith(
+        meanwhile(() =>
+          writeNodes(otherCanvasId, [
+            {
+              id: 'node-late',
+              type: 'image',
+              record: {
+                src: `/api/canvas/${canvasId}/artifact/${FILE.orphan}`,
+              },
+            },
+          ]),
+        ),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      expect(await names(canvasId, 'held')).toEqual(
+        UNUSED.filter((name) => name !== FILE.orphan).sort(),
+      );
+      expect(report.setAside.count).toBe(UNUSED.length - 1);
+    });
+
+    it('keeps the new bytes of a file written again while it was being set aside', async () => {
+      // Once for the world of no Space, once per Space, then the first
+      // look that decides: the copies are made by then.
+      const deciding = 4;
+      const report = await sweepWith(
+        meanwhile(
+          () =>
+            space(canvasId)
+              .artifacts.put(FILE.orphan, Buffer.from('replaced'))
+              .then(() => undefined),
+          deciding,
+        ),
+      );
+
+      expect(await space(canvasId).artifacts.read(FILE.orphan)).toEqual(
+        Buffer.from('replaced'),
+      );
+      expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+      expect(report.setAside.count).toBe(UNUSED.length - 1);
+    });
+
+    it('keeps a file a conversation named after it was read', async () => {
+      const report = await sweepWith(
+        meanwhile(async () => {
+          await conversationEventLogStore.appendTurnStart(
+            canvasAcpNamespace(canvasId),
+            threadId,
+            createChatSubmission({
+              user: {
+                content: 'use the old one',
+                attachments: [{ url: FILE.orphan, source: 'upload' }],
+              },
+            } as never) as never,
+          );
+        }),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      expect(report.setAside.count).toBe(UNUSED.length - 1);
+    });
+
+    it('keeps a file named by a change that appeared after the Spaces were read', async () => {
+      await sweepWith(
+        meanwhile(async () => {
+          await space(canvasId).changes.append(threadId, [
+            {
+              id: 'change-late',
+              kind: 'delete',
+              label: 'Deleted: an image',
+              nodeId: 'node-late',
+              revertDeltas: [
+                {
+                  type: 'INSERT_NODE',
+                  node: {
+                    id: 'node-late',
+                    type: 'image',
+                    position: { x: 0, y: 0 },
+                    data: { label: 'Late', src: FILE.orphan },
+                  },
+                },
+              ],
+            } as unknown as CanvasChangeRecord,
+          ]);
+        }),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('sets nothing aside when a Space appeared after the Spaces were listed', async () => {
+      const report = await sweepWith(
+        meanwhile(async () => {
+          const created = await createSpace(createId('canvas'), 'Late');
+          if (!created.ok) throw new Error('Space creation failed');
+        }),
+      );
+
+      expect(report.setAside.count).toBe(0);
+      expect(await names(canvasId, 'held')).toEqual([]);
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        [...USED, ...UNUSED, FOREIGN].sort(),
+      );
+    });
+
+    it('keeps a file a task names', async () => {
+      await space(canvasId).tasks.create({
+        taskId: 'task-1',
+        canvasId,
+        goal: `Redraw ${FILE.orphan} every week`,
+        defaultRootProfileId: 'profile',
+        anchorNodeId: 'node-agent',
+        createdAt: Date.now(),
+      });
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('keeps a file the Workspace memory names', async () => {
+      if (!hasWorkspaceSettingDirectory()) return;
+      mkdirSync(settingDir(), { recursive: true });
+      writeFileSync(
+        path.join(settingDir(), 'user.md'),
+        `My logo is /api/canvas/${canvasId}/artifact/${FILE.orphan}`,
+      );
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('changes nothing when an event log has a damaged line', async () => {
+      const root = canvasAcpNamespace(canvasId).storage?.root;
+      // Only a conversation kept as files can have a damaged one.
+      if (!root) return;
+      appendFileSync(
+        path.join(root, 'chat_v2', `${threadId}.events.jsonl`),
+        'not json\n',
+      );
+
+      await expect(sweep(15)).rejects.toThrow(/Cannot parse line/);
 
       expect(await names(canvasId, 'held')).toEqual([]);
       expect(await names(canvasId, 'artifacts')).toEqual(
@@ -583,6 +804,7 @@ forEachProductProfile((profile, label) => {
               // The event just written is dated now, 15 days before `now`.
               return removeStaleConversation(id, thread, {
                 before: Date.now() - DAY,
+                stillUnowned: async () => true,
               });
             },
           },
@@ -596,6 +818,38 @@ forEachProductProfile((profile, label) => {
 
         expect(report.conversationsRemoved).toBe(0);
         expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+        // It was left out of the first reading; alive, it is read after all.
+        expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+        expect(await names(canvasId, 'held')).toEqual([...UNUSED].sort());
+      });
+
+      it('stays, with its file, when a node took it up after it was found', async () => {
+        const report = await sweepWorkspace(
+          {
+            ...CONVERSATIONS,
+            remove: async (id, thread, options) => {
+              await writeNodes(canvasId, [
+                {
+                  id: 'node-adopts',
+                  type: 'question',
+                  data: { threadId: thread },
+                  record: {},
+                },
+              ]);
+              return removeStaleConversation(id, thread, options);
+            },
+          },
+          {
+            mode: 'on',
+            unusedAgeMs: UNUSED_AGE_MS,
+            holdMs: HOLD_MS,
+            now: () => Date.now() + 15 * DAY,
+          },
+        );
+
+        expect(report.conversationsRemoved).toBe(0);
+        expect(await threadIds()).toEqual([lostThreadId, threadId].sort());
+        expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
       });
 
       it('stays while a turn is running in it', async () => {

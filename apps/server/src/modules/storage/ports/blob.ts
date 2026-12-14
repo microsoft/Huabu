@@ -62,8 +62,8 @@ export interface SpaceBlobs {
   /**
    * Artifacts nothing uses any more, set aside before they are deleted.
    *
-   * A blob keeps its artifact name here, so a person can move one back.
-   * Nothing is served from this area.
+   * A blob keeps its artifact name here, so the sweep (or a person) can move
+   * one back. Nothing is served from this area.
    */
   readonly held: BlobScope;
 }

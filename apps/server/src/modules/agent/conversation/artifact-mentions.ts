@@ -20,12 +20,13 @@ import {
   conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
+  readEventRecordsStrict,
 } from '../agenetes/conversation-stores.js';
 import { chatEnvelopeFromSubmission } from '../agenetes/handle.js';
 
 import type { MentionScanner } from '../../artifact/sweep/mentions.js';
 import type { EventLogRecord } from '@agenetes/agenetes';
-import type { AgentTurn } from '@agenetes/protocol';
+import type { AgentTurn, Namespace } from '@agenetes/protocol';
 
 /** Turn groups read per page: bounds how long one read holds the event loop. */
 const PAGE_GROUPS = 25;
@@ -111,35 +112,69 @@ function feedTail(
 }
 
 /**
- * Feed `scanner` every conversation of one Space, the still-running turn
- * included. Resolves to the ids of the threads read.
+ * Where a conversation stands, as a string that differs once anything was
+ * added to it: the artifact sweep compares two of them to learn that a
+ * conversation it read has moved on, without reading it again.
+ */
+export async function conversationStamp(
+  namespace: Namespace,
+  threadId: string,
+): Promise<string> {
+  // The turn count too: folding turns can shorten the event log.
+  const events = await conversationEventLogStore.maxSeq(namespace, threadId);
+  const turns = await conversationTurnStore.count(namespace, threadId);
+  return `${events}:${turns}`;
+}
+
+/** Every conversation of one Space and its {@link conversationStamp}. */
+export async function conversationStamps(
+  canvasId: string,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<Map<string, string>> {
+  const namespace = canvasAcpNamespace(canvasId);
+  const stamps = new Map<string, string>();
+  for (const record of await conversationThreadStore.list(namespace)) {
+    options.signal?.throwIfAborted();
+    const threadId = record.spec.threadId;
+    stamps.set(threadId, await conversationStamp(namespace, threadId));
+  }
+  return stamps;
+}
+
+/**
+ * Feed `scanner` the conversations of one Space, the still-running turn
+ * included. Resolves to the threads read, each with the stamp it had before
+ * it was read: a conversation that moves on while it is read then differs
+ * from its stamp, and is read again.
  *
  * `canvasId` may be empty for the conversations that belong to no Space.
  * A thread in `skip` is neither read nor listed: it is about to be removed.
+ * With `only`, no other thread is read.
+ *
+ * Rejects when any part of a conversation cannot be read, so that a caller
+ * never takes what it could not read for something nobody cited.
  */
 export async function feedConversationMentions(
   canvasId: string,
   scanner: MentionScanner,
   options: {
     readonly skip?: ReadonlySet<string>;
+    readonly only?: ReadonlySet<string>;
     readonly signal?: AbortSignal;
   } = {},
-): Promise<string[]> {
-  const { skip, signal } = options;
+): Promise<Map<string, string>> {
+  const { skip, only, signal } = options;
   const namespace = canvasAcpNamespace(canvasId);
-  const threadIds: string[] = [];
+  const read = new Map<string, string>();
   for (const record of await conversationThreadStore.list(namespace)) {
     const threadId = record.spec.threadId;
-    if (skip?.has(threadId)) continue;
-    threadIds.push(threadId);
+    if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
+    read.set(threadId, await conversationStamp(namespace, threadId));
     if (scanner.complete) continue;
     // The tail first: a turn folded while the pages are read is then seen
     // twice rather than not at all.
     const fence = await conversationTurnStore.fence(namespace, threadId);
-    feedTail(
-      await conversationEventLogStore.readRecords(namespace, threadId, fence),
-      scanner,
-    );
+    feedTail(await readEventRecordsStrict(namespace, threadId, fence), scanner);
     let before: string | undefined;
     do {
       signal?.throwIfAborted();
@@ -154,5 +189,5 @@ export async function feedConversationMentions(
       await new Promise<void>((resolve) => setImmediate(resolve));
     } while (before !== undefined && !scanner.complete);
   }
-  return threadIds;
+  return read;
 }

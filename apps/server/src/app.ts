@@ -36,7 +36,10 @@ import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
-import { feedConversationMentions } from './modules/agent/conversation/artifact-mentions.js';
+import {
+  conversationStamps,
+  feedConversationMentions,
+} from './modules/agent/conversation/artifact-mentions.js';
 import {
   findStaleConversations,
   removeStaleConversation,
@@ -325,6 +328,7 @@ app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 // then daily. The agent domain says what conversations still mention.
 startArtifactSweep(app, {
   mentions: feedConversationMentions,
+  stamps: conversationStamps,
   stale: findStaleConversations,
   remove: removeStaleConversation,
 });

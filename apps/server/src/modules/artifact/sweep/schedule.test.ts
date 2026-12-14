@@ -20,7 +20,8 @@ import {
 
 const MINUTE = 60 * 1000;
 const NOTHING_STALE = {
-  stale: async () => ({ threadIds: [], undated: 0 }),
+  stamps: async () => new Map<string, string>(),
+  stale: async () => ({ threads: new Map<string, string>(), undated: 0 }),
   remove: async () => false,
 };
 const DAY = 24 * 60 * MINUTE;
@@ -68,7 +69,7 @@ forEachProductProfile((profile, label) => {
 
     it('sweeps the Workspace the Server holds', async () => {
       const reports = await sweepEveryWorkspace(
-        { mentions: async () => [], ...NOTHING_STALE },
+        { mentions: async () => new Map<string, string>(), ...NOTHING_STALE },
         {
           mode: 'report',
           unusedAgeMs: 0,
@@ -94,7 +95,7 @@ forEachProductProfile((profile, label) => {
           mentions: async (id) => {
             // Asked once per pass for the conversations of no Space.
             if (id === '') passes += 1;
-            return [];
+            return new Map<string, string>();
           },
           ...NOTHING_STALE,
         },
@@ -125,7 +126,7 @@ forEachProductProfile((profile, label) => {
         {
           mentions: async () => {
             asked += 1;
-            return [];
+            return new Map<string, string>();
           },
           ...NOTHING_STALE,
         },

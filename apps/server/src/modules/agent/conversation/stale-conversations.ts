@@ -15,19 +15,24 @@
  * has to read before anything is removed.
  */
 
+import { conversationStamp } from './artifact-mentions.js';
 import { space } from '../../storage/index.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
   conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
+  readEventRecordsStrict,
 } from '../agenetes/conversation-stores.js';
 import { agenetes } from '../agenetes/drivers.js';
 import { acquireAgentTurn } from '../turn-lease.js';
 
 export interface StaleConversations {
-  /** Conversations no node owns that have seen no activity since `before`. */
-  readonly threadIds: readonly string[];
+  /**
+   * Conversations no node owns that have seen no activity since `before`,
+   * each with its {@link conversationStamp} when it was found.
+   */
+  readonly threads: ReadonlyMap<string, string>;
   /**
    * Conversations without a node whose last activity cannot be told: they
    * hold no event to date them by, and are left alone.
@@ -46,14 +51,9 @@ async function lastActivity(
   namespace: ReturnType<typeof canvasAcpNamespace>,
   threadId: string,
 ): Promise<number | undefined> {
-  const last = await conversationEventLogStore.maxSeq(namespace, threadId);
-  if (last <= 0) return undefined;
-  const tail = await conversationEventLogStore.readRecords(
-    namespace,
-    threadId,
-    last - 1,
-  );
-  return tail[tail.length - 1]?.ts;
+  // Read strictly: a damaged log must not make a conversation look older.
+  const records = await readEventRecordsStrict(namespace, threadId);
+  return records[records.length - 1]?.ts;
 }
 
 /**
@@ -69,12 +69,14 @@ export async function findStaleConversations(
   options: { readonly before: number; readonly signal?: AbortSignal },
 ): Promise<StaleConversations> {
   const namespace = canvasAcpNamespace(canvasId);
-  const threadIds: string[] = [];
+  const threads = new Map<string, string>();
   let undated = 0;
   for (const record of await conversationThreadStore.list(namespace)) {
     options.signal?.throwIfAborted();
     const threadId = record.spec.threadId;
     if (ownedThreadIds.has(threadId)) continue;
+    // Before the date: whatever happens after is then seen as a change.
+    const stamp = await conversationStamp(namespace, threadId);
     const used = await lastActivity(namespace, threadId);
     if (used === undefined) {
       undated += 1;
@@ -85,14 +87,15 @@ export async function findStaleConversations(
     const release = acquireAgentTurn(threadId, namespace);
     if (!release) continue;
     release();
-    threadIds.push(threadId);
+    threads.set(threadId, stamp);
   }
-  return { threadIds, undated };
+  return { threads, undated };
 }
 
 /**
- * Remove one conversation found stale, unless it has been used since.
- * Resolves to whether it was removed.
+ * Remove one conversation found stale, unless it has been used or taken up
+ * by a node since. Both are looked at again once the conversation is held
+ * against a new turn. Resolves to whether it was removed.
  *
  * A conversation with a turn in progress is left alone. Changes it made that
  * still wait for review go with it: nobody can open the conversation to
@@ -101,16 +104,22 @@ export async function findStaleConversations(
 export async function removeStaleConversation(
   canvasId: string,
   threadId: string,
-  options: { readonly before: number },
+  options: {
+    readonly before: number;
+    /** Whether no node owns the conversation now. */
+    readonly stillUnowned: () => Promise<boolean>;
+  },
 ): Promise<boolean> {
   const namespace = canvasAcpNamespace(canvasId);
   // Held for as long as the removal takes, so no turn starts meanwhile.
   const release = acquireAgentTurn(threadId, namespace);
   if (!release) return false;
   try {
-    // A turn may have run between the finding and the lease.
+    // A turn may have run, or a node may have taken the conversation up,
+    // between the finding and the lease.
     const used = await lastActivity(namespace, threadId);
     if (used === undefined || used >= options.before) return false;
+    if (!(await options.stillUnowned())) return false;
     await agenetes.close(threadId, namespace);
     const changes = space(canvasId).changes;
     for (const change of await changes.read(threadId))
