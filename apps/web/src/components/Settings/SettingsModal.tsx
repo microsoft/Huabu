@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
+import { ownsEscape } from '@/components/Common/dialogEscape';
 import { SettingRow } from '@/components/Settings/Common/SettingRow';
 import { SettingSection } from '@/components/Settings/Common/SettingSection';
 import { useAcpProfilesStore } from '@/store/acpProfilesStore';
@@ -193,16 +194,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const onKey = (e: KeyboardEvent) => {
       // Escape that ends an IME composition belongs to the field.
       if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
-      const openDialogs = document.querySelectorAll(
-        '[role="dialog"][aria-modal="true"]',
-      );
-      if (openDialogs.length === 1) onClose();
+      // A dialog opened from Settings takes it; one Settings was opened over
+      // (the first-run guide) does not.
+      if (ownsEscape(refs.floating.current)) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, refs.floating]);
 
   useEffect(() => {
     // Initial focus belongs to the manager so it can remember the opener.
