@@ -78,6 +78,7 @@ function wrapAreas(
     guide: wrap(blobs.guide),
     memory: wrap(blobs.memory),
     uploads: wrap(blobs.uploads),
+    held: wrap(blobs.held),
   };
 }
 
@@ -146,6 +147,9 @@ class OrderRecordingBlobStore implements BlobStore {
         scope.hasMany(names),
       list: (): Promise<BlobInfo[]> => scope.list(),
       materialize: (name: string) => scope.materialize(name),
+      delete: (name: string): Promise<boolean> => scope.delete(name),
+      deleteIfUnchanged: (name: string, updatedAt: number) =>
+        scope.deleteIfUnchanged(name, updatedAt),
       deleteAll: async (): Promise<void> => {
         seen.push(existsSync(canvasJsonPath(canvasId)));
         await scope.deleteAll();
@@ -212,6 +216,9 @@ class ControllableBlobStore implements BlobStore {
         scope.hasMany(names),
       list: (): Promise<BlobInfo[]> => scope.list(),
       materialize: (name: string) => scope.materialize(name),
+      delete: (name: string): Promise<boolean> => scope.delete(name),
+      deleteIfUnchanged: (name: string, updatedAt: number) =>
+        scope.deleteIfUnchanged(name, updatedAt),
       deleteAll: async (): Promise<void> => {
         this.deleteCalls += 1;
         this.deleteStarted.resolve();

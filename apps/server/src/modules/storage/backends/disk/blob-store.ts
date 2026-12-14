@@ -27,6 +27,7 @@ import {
   readFile,
   rm,
   stat,
+  unlink,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -34,6 +35,7 @@ import { pipeline } from 'node:stream/promises';
 
 import {
   ARTIFACTS_DIR_NAME,
+  HELD_DIR_NAME,
   MEMORY_DIR_NAME,
   UPLOAD_DIR_NAME,
 } from './layout.js';
@@ -41,6 +43,7 @@ import {
   renameOverWithRetry,
   resolveDirectChildPath,
 } from '../../../../utils/fs.js';
+import { createKeyedMutex } from '../../../../utils/keyed-mutex.js';
 import { getWorkspaceKey } from '../../../workspace.js';
 import {
   BlobNameError,
@@ -69,6 +72,13 @@ import type { Readable } from 'node:stream';
  * recognizably not-a-blob behind.
  */
 const TEMP_PREFIX = '.blobtmp-';
+
+/**
+ * Serializes, per file, the step that publishes a write and the step that
+ * removes a blob only if it is unchanged, so one cannot land between the
+ * other's look and its removal.
+ */
+const serializePublish = createKeyedMutex<string>();
 
 /** Scope directory entries that are in-flight writes, not blobs. */
 function isTempEntry(entry: string): boolean {
@@ -112,6 +122,8 @@ function scopePlacement(area: SpaceBlobArea, root: string): ScopePlacement {
       return { directory: path.join(root, MEMORY_DIR_NAME), members: null };
     case 'uploads':
       return { directory: path.join(root, UPLOAD_DIR_NAME), members: null };
+    case 'held':
+      return { directory: path.join(root, HELD_DIR_NAME), members: null };
     case 'guide':
       // The Space root itself, which on Disk also holds `space.json` and every
       // node directory — so this area is the guide names, not the folder.
@@ -247,7 +259,7 @@ class DiskBlobScope implements BlobScope {
       // describes the bytes we wrote rather than whatever a concurrent
       // writer may have put at `full` by the time we look.
       const stats = await stat(temp);
-      await renameOverWithRetry(temp, full);
+      await serializePublish(full, () => renameOverWithRetry(temp, full));
       return {
         name: safe,
         size: stats.size,
@@ -318,6 +330,35 @@ class DiskBlobScope implements BlobScope {
     return materializeBlobCopy(await this.open(name));
   }
 
+  async delete(name: string): Promise<boolean> {
+    const placement = this.#placement();
+    const safe = this.#assertMember(placement, name);
+    try {
+      await unlink(blobPath(placement.directory, safe));
+      return true;
+    } catch (err) {
+      if (isMissing(err)) return false;
+      throw err;
+    }
+  }
+
+  async deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean> {
+    const placement = this.#placement();
+    const safe = this.#assertMember(placement, name);
+    const full = blobPath(placement.directory, safe);
+    return serializePublish(full, async () => {
+      const current = await this.#headAt(placement.directory, safe);
+      if (!current || current.updatedAt !== updatedAt) return false;
+      try {
+        await unlink(full);
+        return true;
+      } catch (err) {
+        if (isMissing(err)) return false;
+        throw err;
+      }
+    });
+  }
+
   async deleteAll(): Promise<void> {
     this.#assertActiveWorkspace();
     let root: string;
@@ -380,6 +421,7 @@ export class DiskBlobStore implements BlobStore {
       guide: scope('guide'),
       memory: scope('memory'),
       uploads: scope('uploads'),
+      held: scope('held'),
     };
   }
 }
