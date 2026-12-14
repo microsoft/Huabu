@@ -1,7 +1,11 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { createId, type SpaceDispatchView } from '@huabu/shared';
+import {
+  createId,
+  SPACE_DISPATCH_MAX_SOURCE_NODES,
+  type SpaceDispatchView,
+} from '@huabu/shared';
 import {
   getAbsolutePosition,
   getNodeDefaultSize,
@@ -68,6 +72,42 @@ export function retainedRequestId(
   key: string,
 ): { key: string; id: string } {
   return held?.key === key ? held : { key, id: createId('request') };
+}
+
+/** Cap on the words of the selected Notes handed to the router. */
+const SELECTION_TEXT_LIMIT = 1_500;
+
+/**
+ * The turn with the words of its selected Notes added for the router: the
+ * selection context names a Note but does not carry its text, and a message
+ * that is only a selection would otherwise reach the router as "not text".
+ */
+function withSelectionText(
+  canvasId: string,
+  turn: SpaceAssistantTurn,
+): SpaceAssistantTurn {
+  const canvas = useCanvasStore.getState();
+  if (turn.selectionText || canvas.canvasId !== canvasId) return turn;
+  const ids = new Set(
+    (turn.canvasContext?.selectedNodes ?? [])
+      .filter((node) => node.type === 'note')
+      .map((node) => node.id),
+  );
+  if (!ids.size) return turn;
+  const text = canvas.nodes
+    .filter((node) => ids.has(node.id))
+    .flatMap((node) => {
+      const data = node.data as
+        | { content?: unknown; contentMissing?: unknown }
+        | undefined;
+      return typeof data?.content === 'string' && !data.contentMissing
+        ? [data.content.trim()]
+        : [];
+    })
+    .filter(Boolean)
+    .join(' / ')
+    .slice(0, SELECTION_TEXT_LIMIT);
+  return text ? { ...turn, selectionText: text } : turn;
 }
 
 export interface SpaceAssistantSend {
@@ -166,9 +206,10 @@ export async function sendToSpaceAssistant(
   const body: SpaceDispatchBody = {
     requestId,
     canvasId,
-    turn: send.turn,
+    turn: withSelectionText(canvasId, send.turn),
     placement,
-    sourceNodeIds: send.sourceNodeIds,
+    // A larger selection is still sent; the new node is connected to the first ones.
+    sourceNodeIds: send.sourceNodeIds.slice(0, SPACE_DISPATCH_MAX_SOURCE_NODES),
     agentBinding: send.agentBinding,
   };
   try {

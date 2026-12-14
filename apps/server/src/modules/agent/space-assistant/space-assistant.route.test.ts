@@ -216,6 +216,18 @@ describe('space assistant routes', () => {
     expect(phases.at(-1)).toBe('done');
   });
 
+  it('stops listening when the dispatch cannot be looked up', async () => {
+    const server = await app();
+    const unsubscribe = vi.fn();
+    mocks.service.subscribe.mockReturnValue(unsubscribe);
+    mocks.service.get.mockRejectedValue(new Error('storage down'));
+    const response = await server.inject(
+      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1',
+    );
+    expect(response.statusCode).toBe(500);
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
   it('streams the current view and ends once the dispatch settles', async () => {
     const server = await app();
     mocks.service.get.mockResolvedValue(view('thinking'));

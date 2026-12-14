@@ -16,6 +16,8 @@ const fake = vi.hoisted(() => ({
   nextStartFails: false,
   /** Held by a router's `stop` until it resolves. */
   stopGate: null as Promise<void> | null,
+  /** Held by a router's `start` until it resolves. */
+  startGate: null as Promise<void> | null,
   events: [] as string[],
 }));
 
@@ -44,6 +46,7 @@ vi.mock('./router-session.js', () => {
     profileId: string;
     async start() {
       fake.events.push('start');
+      await fake.startGate;
       if (this.startFails) {
         this.stopped = true;
         throw new Error('cannot start');
@@ -99,6 +102,7 @@ afterEach(async () => {
   fake.instances.length = 0;
   fake.nextStartFails = false;
   fake.stopGate = null;
+  fake.startGate = null;
   fake.events.length = 0;
 });
 
@@ -155,6 +159,38 @@ describe('RouterPool', () => {
     await pool.ensure('a', 'claude');
     expect(fake.instances).toHaveLength(2);
     expect(first?.stopped).toBe(true);
+  });
+
+  it('does not close a router that is deciding for another Profile', async () => {
+    const pool = newPool();
+    const working = pool.decide('a', 'claude', 'x', [], options);
+    await vi.waitFor(() => expect(fake.instances[0]?.busy).toBe(true));
+    const other = await pool.ensure('a', 'other');
+    // It is used as it is; replacing it would cut the message it is deciding.
+    expect(other).toBe(fake.instances[0]);
+    expect(fake.instances).toHaveLength(1);
+    expect(fake.instances[0]?.stopped).toBe(false);
+    fake.instances[0]?.release?.();
+    await working;
+    await pool.ensure('a', 'other');
+    expect(fake.instances).toHaveLength(2);
+    expect(fake.instances[1]?.profileId).toBe('other');
+  });
+
+  it('gives the Profile asked for even when another is still starting', async () => {
+    const pool = newPool();
+    let open: () => void = () => undefined;
+    fake.startGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const preheat = pool.ensure('a', 'claude');
+    await vi.waitFor(() => expect(fake.instances).toHaveLength(1));
+    const wanted = pool.ensure('a', 'other');
+    open();
+    await preheat;
+    const router = (await wanted) as unknown as { profileId: string };
+    expect(router.profileId).toBe('other');
+    expect(fake.instances[0]?.stopped).toBe(true);
   });
 
   it('starts a replacement only after the one it replaces has closed', async () => {

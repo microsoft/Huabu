@@ -133,10 +133,15 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
     const stop = spaceDispatchService.subscribe(requestId, (view) =>
       stream.live ? stream.live(view) : early.push(view),
     );
-    const first = await spaceDispatchService.get(
-      requestId,
-      query.data.canvasId,
-    );
+    // A client that leaves while the dispatch is looked up must not leave the listener behind.
+    request.raw.once('close', stop);
+    let first: SpaceDispatchView | undefined;
+    try {
+      first = await spaceDispatchService.get(requestId, query.data.canvasId);
+    } catch (error) {
+      stop();
+      throw error;
+    }
     if (!first) {
       stop();
       return reply.code(404).send({ message: 'Dispatch not found' });

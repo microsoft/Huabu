@@ -24,6 +24,9 @@ import { inkResourceReferencesSchema } from './ink-sigil.js';
 
 const idSchema = z.string().min(1).max(128);
 
+/** How many source nodes a dispatch connects its new Agent Node to; a larger selection is cut to this many. */
+export const SPACE_DISPATCH_MAX_SOURCE_NODES = 50;
+
 /** Settings of the Space Assistant; the feature is off until `enabled`. */
 export const spaceAssistantSettingsSchema = z.strictObject({
   enabled: z.boolean(),
@@ -70,6 +73,8 @@ export const spaceAssistantTurnSchema = z.strictObject({
   groundingVisual: visibleCanvasGroundingSchema.optional(),
   inkResources: inkResourceReferencesSchema.optional(),
   quotedComments: z.array(quotedCommentSchema).optional(),
+  /** The words of the selected Notes, for the router only: the page's selection context does not carry a Note's text. */
+  selectionText: z.string().max(1_500).optional(),
 });
 export type SpaceAssistantTurn = z.infer<typeof spaceAssistantTurnSchema>;
 
@@ -85,7 +90,10 @@ export const spaceDispatchBodySchema = z.strictObject({
     y: z.number().finite(),
   }),
   /** Nodes the message was about; a new Agent Node is connected to each. */
-  sourceNodeIds: z.array(idSchema).max(50).default([]),
+  sourceNodeIds: z
+    .array(idSchema)
+    .max(SPACE_DISPATCH_MAX_SOURCE_NODES)
+    .default([]),
   /** The Agent that starts a new worker: the one the person has selected. */
   agentBinding: agentBindingSchema,
 });

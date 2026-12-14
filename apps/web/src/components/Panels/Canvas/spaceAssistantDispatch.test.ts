@@ -118,6 +118,53 @@ describe('sendToSpaceAssistant', () => {
     expect(body.placement).toEqual({ x: cards()[0]?.x, y: cards()[0]?.y });
   });
 
+  it('sends the words of the selected notes for the router, which the selection context lacks', async () => {
+    mocks.canvas.nodes = [
+      {
+        id: 'n1',
+        type: 'note',
+        position: { x: 0, y: 0 },
+        data: { content: ' add a column to the chart ' },
+      },
+      {
+        id: 'n2',
+        type: 'note',
+        position: { x: 0, y: 0 },
+        data: { content: 'gone', contentMissing: true },
+      },
+    ] as never;
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: {
+        content: '',
+        canvasContext: {
+          selectedNodes: [
+            { id: 'n1', type: 'note' },
+            { id: 'n2', type: 'note' },
+          ],
+        },
+      },
+      sourceNodeIds: ['n1', 'n2'],
+      agentBinding: { kind: 'internal' },
+    });
+    expect(mocks.submit.mock.calls[0]?.[0].turn.selectionText).toBe(
+      'add a column to the chart',
+    );
+  });
+
+  it('sends a selection of more notes than a dispatch connects, cut to what the contract allows', async () => {
+    const ids = Array.from({ length: 51 }, (_, index) => `n${index}`);
+    await sendToSpaceAssistant({
+      canvasId: 'space-1',
+      turn: { content: 'group these' },
+      sourceNodeIds: ids,
+      agentBinding: { kind: 'internal' },
+    });
+    expect(mocks.submit.mock.calls[0]?.[0].sourceNodeIds).toEqual(
+      ids.slice(0, 50),
+    );
+  });
+
   it('removes the card and says why when the server refuses', async () => {
     mocks.submit.mockRejectedValue(new Error('offline'));
     expect(await send()).toBe(false);

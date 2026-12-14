@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  canWrite: true,
   send: vi.fn(),
   target: {} as Record<string, unknown>,
   addQuotedComment: vi.fn(),
@@ -29,6 +30,9 @@ vi.mock('@/components/Panels/Canvas/spaceAssistantDispatch', () => ({
   ) => (held?.key === key ? held : { key, id: `request-${Math.random()}` }),
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: vi.fn() }));
+vi.mock('@/store/spaceDocumentStore', () => ({
+  useSpaceCanWrite: () => mocks.canWrite,
+}));
 vi.mock('@/store/acpProfilesStore', () => ({
   getDefaultAgentBinding: () => ({ kind: 'internal' }),
 }));
@@ -151,6 +155,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   useSpaceAssistantStore.setState({ enabled: false, loaded: true });
+  mocks.canWrite = true;
 });
 
 describe('PreviewCommentEditor with the Space Assistant', () => {
@@ -158,6 +163,14 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
     await render();
     expect(items()[0]?.textContent).toBe('spaceAssistant.name');
     useSpaceAssistantStore.setState({ enabled: false });
+    await render();
+    expect(items().some((i) => i.textContent === 'spaceAssistant.name')).toBe(
+      false,
+    );
+  });
+
+  it('offers it only for a Space the person can write to', async () => {
+    mocks.canWrite = false;
     await render();
     expect(items().some((i) => i.textContent === 'spaceAssistant.name')).toBe(
       false,

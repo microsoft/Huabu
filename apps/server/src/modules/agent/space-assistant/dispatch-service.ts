@@ -137,6 +137,12 @@ export function routerMessage(turn: SpaceDispatchBody['turn']): string {
     .filter(Boolean)
     .join(' / ');
   if (comments) return comments.slice(0, MAX_SELECTED_TEXT);
+  const selectionText = turn.selectionText?.trim();
+  if (selectionText)
+    return `(the text of the selected notes: ${selectionText})`.slice(
+      0,
+      MAX_SELECTED_TEXT,
+    );
   const selected = (turn.canvasContext?.selectedNodes ?? [])
     .filter((node) => node.type === 'text' || node.type === 'note')
     .map((node) => node.content?.trim() ?? '')

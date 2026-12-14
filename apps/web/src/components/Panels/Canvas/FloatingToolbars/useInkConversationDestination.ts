@@ -152,6 +152,18 @@ export function useInkConversationDestination({
           spaceAssistant,
         )
       : localDestination;
+    if (destination.kind === 'space') {
+      // The assistant needs no conversation: a slow or failing lookup of the
+      // recent one must not hold the send back or replace this destination.
+      updateDraft({
+        ...scope,
+        destination,
+        loading: false,
+        refreshing: false,
+        error: null,
+      });
+      return;
+    }
     updateDraft({
       ...scope,
       destination,

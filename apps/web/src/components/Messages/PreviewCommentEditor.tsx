@@ -26,6 +26,7 @@ import {
 import { getDefaultAgentBinding } from '@/store/acpProfilesStore';
 import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
 import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useSpaceCanWrite } from '@/store/spaceDocumentStore';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
 import {
@@ -51,10 +52,13 @@ export function PreviewCommentEditor({
   const { t } = useTranslation();
   const target = useCommentDestination(capture.source.canvasId);
   const [stagingError, setStagingError] = useState(false);
-  // The Space Assistant is a destination for a Space; a preview with none has no Space to send to.
+  const canWrite = useSpaceCanWrite(capture.source.canvasId || null);
+  // The Space Assistant is a destination for a Space the person can write to;
+  // a preview with none has no Space to send to.
   const spaceAssistantOffered =
     useSpaceAssistantStore((state) => state.enabled) &&
-    !!capture.source.canvasId;
+    !!capture.source.canvasId &&
+    canWrite;
   const [toSpace, setToSpace] = useState(false);
   // Kept for a comment sent again after an answer was lost.
   const spaceRequest = useRef<{ key: string; id: string } | null>(null);

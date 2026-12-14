@@ -60,6 +60,14 @@ describe('useInkConversationDestination', () => {
     expect(result.loading).toBe(false);
   });
 
+  it('does not wait for the recent conversation, and is not undone when that lookup fails', async () => {
+    getRecent.mockRejectedValue(new Error('recency endpoint down'));
+    const result = await render(true);
+    expect(result.destination).toEqual<InkDestination>({ kind: 'space' });
+    expect(result.confirming).toBe(false);
+    expect(result.error).toBeNull();
+  });
+
   it('keeps the recent conversation as the default when it is off', async () => {
     getRecent.mockResolvedValue({
       conversation: { nodeId: 'n1', threadId: 't1' },

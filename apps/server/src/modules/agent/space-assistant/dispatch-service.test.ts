@@ -1122,6 +1122,16 @@ describe('routerMessage', () => {
     ).toBe('add a deposit column');
   });
 
+  it('is the words the page took from the selected notes, which the selection context does not carry', () => {
+    expect(
+      routerMessage({
+        content: '',
+        canvasContext: { selectedNodes: [{ id: 'a', type: 'note' }] },
+        selectionText: 'add a column to the chart',
+      }),
+    ).toBe('(the text of the selected notes: add a column to the chart)');
+  });
+
   it('is the text of the selected notes when nothing was typed', () => {
     const message = routerMessage({
       content: '',

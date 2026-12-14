@@ -95,7 +95,16 @@ export class RouterPool {
     await this.stopping.get(key);
     let entry = this.entries.get(key);
     if (entry && (entry.profileId !== profileId || !entry.router.healthy)) {
-      if (!entry.ready) {
+      // One that is still starting finishes first, so the Profile asked for is
+      // checked against the router that is really there.
+      if (entry.ready) {
+        await entry.ready.catch(() => undefined);
+        if (this.entries.get(key) !== entry)
+          return this.ensure(spaceId, profileId, onStarting);
+      }
+      // A router that is deciding is not closed under its message for another
+      // person's Profile: it is used as it is, and replaced when it is idle.
+      if (!entry.router.healthy || !entry.router.busy) {
         await this.evict(key);
         entry = undefined;
       }
