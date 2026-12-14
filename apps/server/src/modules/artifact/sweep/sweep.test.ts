@@ -759,6 +759,26 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
     });
 
+    it('keeps a file a long snapshot name encoded across two chunks names', async () => {
+      const snapshot = 'artifact-qpchunk0-0000-4000-8000-000000000000.mhtml';
+      const encoded = FILE.orphan.replaceAll('-', '=2D');
+      // The encoded name straddles the 64 KiB boundary between two chunks.
+      const head = 'x'.repeat(64 * 1024 - 20);
+      await space(canvasId).artifacts.put(
+        snapshot,
+        Buffer.from(
+          `Content-Transfer-Encoding: quoted-printable\r\n\r\n${head}<img src=3D"${encoded}">`,
+        ),
+      );
+      await writeNodes(canvasId, [
+        { id: 'node-qp2', type: 'web', record: { mhtmlArtifact: snapshot } },
+      ]);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
     it('keeps a file a snapshot page names with an encoded hyphen', async () => {
       const snapshot = 'artifact-qpsnap00-0000-4000-8000-000000000000.mhtml';
       await space(canvasId).artifacts.put(

@@ -50,10 +50,18 @@ export function createMentionScanner(names: Iterable<string>): MentionScanner {
       lengths.add(lower.length);
     } else {
       const forms = new Set<string>();
-      for (const form of [lower.normalize('NFC'), lower.normalize('NFD')]) {
-        forms.add(form);
-        forms.add(encodeURIComponent(form).toLowerCase());
-        forms.add(encodeURI(form).toLowerCase());
+      // The text is lower-cased before it is searched, and a URL carries the
+      // name as written: `É` is `%C3%89`, not the `%C3%A9` of `é`. So the
+      // encoded forms come from the name in its own case, both cases of it.
+      for (const written of [name, lower]) {
+        for (const form of [
+          written.normalize('NFC'),
+          written.normalize('NFD'),
+        ]) {
+          forms.add(form.toLowerCase());
+          forms.add(encodeURIComponent(form).toLowerCase());
+          forms.add(encodeURI(form).toLowerCase());
+        }
       }
       literal.push({ name, forms: [...forms] });
     }

@@ -17,6 +17,11 @@ const found = (names: string[], ...texts: string[]): string[] => {
 };
 
 describe('createMentionScanner', () => {
+  it('finds a name written in capitals in a URL', () => {
+    expect(found(['É.html'], '/artifact/%C3%89.html')).toEqual(['É.html']);
+    expect(found(['é.html'], '/artifact/%C3%A9.html')).toEqual(['é.html']);
+  });
+
   it('finds a name in a field, a Markdown image, a URL and a sentence', () => {
     expect(
       found(

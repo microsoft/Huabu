@@ -466,7 +466,10 @@ async function feedTextArtifact(
         ),
       );
     // Long enough to hold a name and a soft break cut in two.
-    carry = text.slice(-(longestName + 2));
+    carry = text.slice(
+      // A quoted-printable name is up to three times as long as it reads.
+      -((quotedPrintable ? 3 * longestName : longestName) + 4),
+    );
   }
   if (/\.mhtml?$/i.test(name)) await feedBase64Parts(scope, name, scanner);
 }
