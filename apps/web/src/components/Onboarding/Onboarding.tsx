@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { CircleAlert, RotateCw } from 'lucide-react';
+import { CircleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { HomeFolderStep } from './HomeFolderStep';
@@ -41,7 +41,7 @@ function WorkspaceUnavailable() {
           disabled={syncing}
           onClick={() => void init()}
         >
-          {syncing ? <Spinner size="sm" /> : <RotateCw aria-hidden />}
+          {syncing && <Spinner size="sm" />}
           {t('onboarding.retry')}
         </Button>
       }
