@@ -923,7 +923,7 @@ describe('SpaceDispatchService', () => {
   });
 
   it('queues a message only while the Space is not held by the artifact sweep', async () => {
-    const { service, deps } = setup();
+    const { service } = setup();
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
