@@ -125,11 +125,14 @@ export function OnboardingLayout({
       >
         {title}
       </h2>
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto px-6">
+      {/* A scrolling box clips what is drawn outside its content, and a
+          focus ring is: the box keeps room for one on every side, taken
+          back from the space around it so nothing moves. */}
+      <div className="-mx-1 mt-3 min-h-0 flex-1 overflow-y-auto px-7 py-1">
         {children}
         {note && <div className="mt-2">{note}</div>}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-2 px-6 py-5">
+      <div className="flex shrink-0 items-center justify-end gap-2 px-6 pt-4 pb-5">
         {actions}
       </div>
     </>

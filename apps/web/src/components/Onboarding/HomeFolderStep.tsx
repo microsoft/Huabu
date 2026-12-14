@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowRight, CircleAlert, RotateCw } from 'lucide-react';
+import { ArrowRight, CircleAlert } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -17,7 +17,6 @@ import { OnboardingLayout } from './OnboardingLayout';
 import { remoteServerHost } from './remoteServer';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { Button } from '../Common/Button';
-import { cn } from '../Common/cn';
 import { FolderPickerButton } from '../Common/FolderPickerButton';
 import { Spinner } from '../Common/Spinner';
 import { TextInput } from '../Common/TextInput';
@@ -79,10 +78,7 @@ function GuideField({
         disabled={disabled}
         spellCheck={false}
         autoComplete="off"
-        className={cn(
-          'text-fg-default h-9 min-w-0 flex-1',
-          invalid && 'border-danger',
-        )}
+        className="h-9 min-w-0 flex-1"
       />
       {children}
     </div>
@@ -273,10 +269,7 @@ export function HomeFolderStep({
               {t('onboarding.opening')}
             </>
           ) : retrying ? (
-            <>
-              <RotateCw aria-hidden />
-              {t('onboarding.retry')}
-            </>
+            t('onboarding.retry')
           ) : (
             <>
               {t('onboarding.continue')}
