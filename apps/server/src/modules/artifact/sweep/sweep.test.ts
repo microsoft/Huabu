@@ -45,7 +45,6 @@ import {
 import {
   canvasAcpNamespace,
   hasWorkspaceSettingDirectory,
-  settingDir,
 } from '../../workspace/paths.js';
 
 import type { ThreadRecord } from '@agenetes/agenetes';
@@ -684,9 +683,10 @@ forEachProductProfile((profile, label) => {
 
     it('keeps a file the Workspace memory names', async () => {
       if (!hasWorkspaceSettingDirectory()) return;
-      mkdirSync(settingDir(), { recursive: true });
+      const setting = path.join(mounted.workspacePath, 'setting');
+      mkdirSync(setting, { recursive: true });
       writeFileSync(
-        safeJoin(settingDir(), 'user.md'),
+        path.join(setting, 'user.md'),
         `My logo is /api/canvas/${canvasId}/artifact/${FILE.orphan}`,
       );
 
