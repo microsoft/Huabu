@@ -246,7 +246,8 @@ try {
     }
   });
   assert.equal(rejected, true);
-  await page.keyboard.press('Escape');
+  // The page goes with the key press, which Playwright reports as an error.
+  await page.keyboard.press('Escape').catch(() => {});
   assert.equal(await outcome(), 'close');
   assert.equal(await readFile(recordPath, 'utf8'), renewed);
   console.log(
