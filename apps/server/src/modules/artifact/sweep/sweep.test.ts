@@ -16,7 +16,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createId } from '@huabu/shared';
 
 import { sweepWorkspace, type SweepOptions } from './sweep.js';
-import { safeJoin } from '../../../utils/fs.js';
 import {
   conversationEventLogStore,
   conversationThreadStore,
