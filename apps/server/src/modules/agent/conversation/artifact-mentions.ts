@@ -171,10 +171,11 @@ export async function feedConversationMentions(
     if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
     read.set(threadId, await conversationStamp(namespace, threadId));
     if (scanner.complete) continue;
-    // The tail first: a turn folded while the pages are read is then seen
-    // twice rather than not at all.
-    const fence = await conversationTurnStore.fence(namespace, threadId);
-    feedTail(await readEventRecordsStrict(namespace, threadId, fence), scanner);
+    // Every event record, not only those after the last folded turn: a turn
+    // interrupted before a later one folded over it is kept in the events
+    // alone. What was folded is read twice, as turns and as events, and a
+    // turn folded while the pages are read is seen at least once.
+    feedTail(await readEventRecordsStrict(namespace, threadId), scanner);
     let before: string | undefined;
     do {
       signal?.throwIfAborted();

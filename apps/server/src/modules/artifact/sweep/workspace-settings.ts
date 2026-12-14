@@ -4,14 +4,14 @@
 /**
  * What the Workspace's own `setting/` folder says that keeps an artifact in
  * use: the user memory (`user.md`) and the skills a person or the memory
- * agent wrote (`skills/<id>/…`, every text file).
+ * agent wrote (`skills/<id>/…`, every file).
  *
  * Only a Workspace that is a folder has one (`hasWorkspaceSettingDirectory`).
  * A missing file is no file; one that exists and cannot be read ends the
  * pass, since what it holds is then unknown. Links are not followed.
  */
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 import { resolveDirectChildPath } from '../../../utils/fs.js';
@@ -21,6 +21,9 @@ import {
 } from '../../workspace/paths.js';
 
 import type { MentionScanner } from './mentions.js';
+
+/** Past this a skill's file is not something to read whole. */
+const MAX_FILE_BYTES = 32 * 1024 * 1024;
 
 /** Read a file as text; `null` when it is not there. */
 async function readIfPresent(file: string): Promise<string | null> {
@@ -37,7 +40,6 @@ async function readIfPresent(file: string): Promise<string | null> {
  */
 export async function feedWorkspaceSettings(
   scanner: MentionScanner,
-  isText: (name: string) => boolean,
   signal?: AbortSignal,
 ): Promise<void> {
   if (!hasWorkspaceSettingDirectory()) return;
@@ -58,7 +60,9 @@ export async function feedWorkspaceSettings(
       signal?.throwIfAborted();
       const child = resolveDirectChildPath(directory, entry.name);
       if (entry.isDirectory()) await walk(child);
-      else if (entry.isFile() && isText(entry.name)) {
+      else if (entry.isFile()) {
+        if ((await stat(child)).size > MAX_FILE_BYTES)
+          throw new Error(`Skill file is too large to read: ${entry.name}`);
         const body = await readIfPresent(child);
         if (body !== null) scanner.feedText(body);
       }

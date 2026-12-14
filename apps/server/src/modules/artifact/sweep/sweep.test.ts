@@ -748,6 +748,102 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
     });
 
+    it('keeps a file a skill resource of any kind names', async () => {
+      if (!hasWorkspaceSettingDirectory()) return;
+      const skill = path.join(mounted.workspacePath, 'setting', 'skills', 's2');
+      mkdirSync(skill, { recursive: true });
+      writeFileSync(path.join(skill, 'run.py'), `IMAGE = "${FILE.orphan}"`);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('keeps a file named only in a base64 part of a snapshot page', async () => {
+      const snapshot = 'artifact-b64snap0-0000-4000-8000-000000000000.mhtml';
+      const html = `<img src="${FILE.orphan}">`;
+      await space(canvasId).artifacts.put(
+        snapshot,
+        Buffer.from(
+          [
+            'MIME-Version: 1.0',
+            'Content-Type: multipart/related; boundary="b"',
+            '',
+            '--b',
+            'Content-Type: text/html; charset=utf-8',
+            'Content-Transfer-Encoding: base64',
+            '',
+            Buffer.from(html).toString('base64'),
+            '--b--',
+            '',
+          ].join('\r\n'),
+        ),
+      );
+      await writeNodes(canvasId, [
+        { id: 'node-b64', type: 'web', record: { mhtmlArtifact: snapshot } },
+      ]);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
+    it('keeps a file named only by an interrupted turn a later turn folded over', async () => {
+      const lost = 'thread-sweep-interrupted';
+      const namespace = canvasAcpNamespace(canvasId);
+      await conversationThreadStore.upsert(
+        namespace,
+        lost,
+        threadRecord(canvasId, lost),
+      );
+      // The interrupted turn: events only, never folded.
+      await conversationEventLogStore.appendTurnStart(
+        namespace,
+        lost,
+        createChatSubmission({
+          user: {
+            content: 'this one was interrupted',
+            attachments: [{ url: FILE.orphan, source: 'upload' }],
+          },
+        } as never) as never,
+      );
+      await conversationEventLogStore.append(namespace, lost, {
+        type: 'end',
+        data: {},
+      });
+      // A later turn, folded: its events end at seq 4.
+      await conversationEventLogStore.appendTurnStart(
+        namespace,
+        lost,
+        createChatSubmission({ user: { content: 'next' } } as never) as never,
+      );
+      await conversationEventLogStore.append(namespace, lost, {
+        type: 'end',
+        data: {},
+      });
+      await conversationTurnStore.append(namespace, lost, {
+        turn: {
+          request: createChatSubmission({ user: { content: 'next' } } as never),
+          transcript: [],
+        },
+        seqStart: 3,
+        seqEnd: 4,
+      } as never);
+
+      await writeNodes(canvasId, [
+        {
+          id: 'node-interrupted',
+          type: 'question',
+          data: { threadId: lost },
+          record: {},
+        },
+      ]);
+
+      await sweep(15);
+
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+    });
+
     it('keeps a file a skill reference document names', async () => {
       if (!hasWorkspaceSettingDirectory()) return;
       const references = path.join(

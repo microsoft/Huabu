@@ -390,6 +390,7 @@ async function removeStale(
   stale: ConversationStamps,
   conversations: SweepConversations,
   before: number,
+  sameWorkspace: () => void,
   signal: AbortSignal | undefined,
 ): Promise<string[]> {
   const owns = async (threadId: string): Promise<boolean> => {
@@ -404,6 +405,8 @@ async function removeStale(
   const removed: string[] = [];
   for (const threadId of stale.keys()) {
     signal?.throwIfAborted();
+    // Checked right before the removal takes its own hold on the Workspace.
+    sameWorkspace();
     if (
       await conversations.remove(canvasId, threadId, {
         before,
@@ -456,6 +459,37 @@ async function feedTextArtifact(
     scanner.feedText(text);
     // Long enough to hold a name and a soft break cut in two.
     carry = text.slice(-(longestName + 2));
+  }
+  if (/\.mhtml?$/i.test(name)) await feedBase64Parts(scope, name, scanner);
+}
+
+/**
+ * Feed a scanner the text parts of an `.mhtml` file that are base64 encoded,
+ * decoded: the renderer shows them, and their raw form hides any name.
+ */
+async function feedBase64Parts(
+  scope: BlobScope,
+  name: string,
+  scanner: MentionScanner,
+): Promise<void> {
+  const bytes = await scope.read(name);
+  if (!bytes) return;
+  for (const part of bytes.toString('latin1').split(/\r?\n--/)) {
+    const split = /\r?\n\r?\n/.exec(part);
+    if (!split) continue;
+    const headers = part.slice(0, split.index);
+    if (
+      !/content-transfer-encoding:\s*base64/i.test(headers) ||
+      !/content-type:\s*text\//i.test(headers)
+    )
+      continue;
+    const body = Buffer.from(
+      part.slice(split.index + split[0].length).replace(/\s+/g, ''),
+      'base64',
+    );
+    scanner.feedText(body.toString('utf8'));
+    // A name in another character set is found from the raw bytes too.
+    scanner.feedText(body.toString('utf16le'));
   }
 }
 
@@ -632,7 +666,7 @@ async function feedWorkspaceAgain(
     new Set(),
     signal,
   );
-  await feedWorkspaceSettings(scanner, isTextName, signal);
+  await feedWorkspaceSettings(scanner, signal);
   return true;
 }
 
@@ -671,6 +705,8 @@ interface SecondLook {
   readonly conversations: SweepConversations;
   /** What the pass saw of each conversation when it finished reading. */
   readonly seen: Seen;
+  /** Every artifact name the pass listed, in `artifacts` and in `held`. */
+  readonly names: ReadonlySet<string>;
 }
 
 /**
@@ -695,17 +731,23 @@ async function decide(
     // images, whichever batch they are in.
     const inventory = await listBlobs(look.canvasIds, signal);
     const final = createMentionScanner(inventory.names);
+    // An artifact that arrived since the pass listed them may be named by a
+    // conversation the pass will not read again: keep the batch, and judge
+    // it in the next pass.
+    const arrived = [...inventory.names].some((name) => !look.names.has(name));
     // The stamps are this batch's own; another batch reads what it needs.
     const seen: Seen = new Map(
       [...look.seen].map(([canvasId, stamps]) => [canvasId, new Map(stamps)]),
     );
-    const steady = await feedWorkspaceAgain(
-      final,
-      look.canvasIds,
-      look.conversations,
-      seen,
-      signal,
-    );
+    const steady =
+      !arrived &&
+      (await feedWorkspaceAgain(
+        final,
+        look.canvasIds,
+        look.conversations,
+        seen,
+        signal,
+      ));
     if (steady)
       await createTextFollower(
         inventory.found,
@@ -801,7 +843,7 @@ export async function sweepWorkspace(
     }
     if (read.stale.size > 0) stale.set(canvasId, read.stale);
   }
-  await feedWorkspaceSettings(scanner, isTextName, signal);
+  await feedWorkspaceSettings(scanner, signal);
   const followText = createTextFollower(found, scanner, longestName, signal);
   // Every read that can fail is done before anything is removed.
   await followText();
@@ -814,7 +856,14 @@ export async function sweepWorkspace(
     sameWorkspace();
     const removed =
       mode === 'on'
-        ? await removeStale(canvasId, threads, conversations, before, signal)
+        ? await removeStale(
+            canvasId,
+            threads,
+            conversations,
+            before,
+            sameWorkspace,
+            signal,
+          )
         : [...threads.keys()];
     report.conversationsRemoved += removed.length;
     // Left standing in `on` (used, owned or running since): not nobody's.
@@ -929,6 +978,7 @@ export async function sweepWorkspace(
     canvasIds,
     conversations,
     seen,
+    names,
   };
   for (let start = 0; start < copied.length; start += BATCH_SIZE)
     await decide(

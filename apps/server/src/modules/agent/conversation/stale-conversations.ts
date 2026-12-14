@@ -18,6 +18,7 @@
 import { conversationStamp } from './artifact-mentions.js';
 import { space } from '../../storage/index.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
+import { acquireWorkspaceOperationLease } from '../../workspace.js';
 import {
   conversationEventLogStore,
   conversationThreadStore,
@@ -110,10 +111,16 @@ export async function removeStaleConversation(
     readonly stillUnowned: () => Promise<boolean>;
   },
 ): Promise<boolean> {
+  // The Workspace stays the one the sweep read until the removal is done: a
+  // copy of it elsewhere keeps these ids and must not lose anything here.
+  const lease = acquireWorkspaceOperationLease();
   const namespace = canvasAcpNamespace(canvasId);
   // Held for as long as the removal takes, so no turn starts meanwhile.
   const release = acquireAgentTurn(threadId, namespace);
-  if (!release) return false;
+  if (!release) {
+    lease.release();
+    return false;
+  }
   try {
     // A turn may have run, or a node may have taken the conversation up,
     // between the finding and the lease.
@@ -131,5 +138,6 @@ export async function removeStaleConversation(
     return true;
   } finally {
     release();
+    lease.release();
   }
 }
