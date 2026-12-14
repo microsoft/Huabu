@@ -11,7 +11,7 @@ export const CANVAS_PRESENCE_LIMITS = {
   labelMaxLength: 40,
   displayNameMaxLength: 80,
   nodeIdMaxLength: 128,
-  /** Per list (selected, dragging, editing). */
+  /** Per list (selected, dragging, editing, revising). */
   maxNodeIds: 200,
   /** Flow coordinates beyond this magnitude are rejected. */
   maxCoordinate: 10_000_000,

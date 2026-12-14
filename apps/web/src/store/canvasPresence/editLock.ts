@@ -63,13 +63,23 @@ export function showEditLockedHint(holder: RemotePresencePage): void {
   const now = Date.now();
   if (hintToastId && now - hintShownAt < 1_500) return;
   hintShownAt = now;
+  hintToastId = toast(editLockedMessage(holder), { tone: 'info' });
+}
+
+/**
+ * Why `holder` keeps this page from editing a node, in words: who holds it,
+ * and whether they are editing it or, being an Agent, still writing it.
+ */
+export function editLockedMessage(holder: RemotePresencePage): string {
+  const isAgent = holder.kind === 'agent';
   const label =
     holder.displayName?.trim() ||
     holder.label.trim() ||
-    i18n.t('canvasPresence.anotherDevice');
-  hintToastId = toast(i18n.t('canvasPresence.editLocked', { label }), {
-    tone: 'info',
-  });
+    i18n.t(isAgent ? 'canvasPresence.agent' : 'canvasPresence.anotherDevice');
+  return i18n.t(
+    isAgent ? 'canvasPresence.agentWritingLocked' : 'canvasPresence.editLocked',
+    { label },
+  );
 }
 
 /**

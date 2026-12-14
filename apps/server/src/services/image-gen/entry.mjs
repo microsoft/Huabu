@@ -14,6 +14,7 @@ function parseCliArgs(argv) {
       prompt: { type: 'string', short: 'p' },
       'prompt-file': { type: 'string' },
       quality: { type: 'string' },
+      size: { type: 'string' },
       output: { type: 'string', short: 'o' },
     },
     strict: true,
@@ -24,6 +25,7 @@ function parseCliArgs(argv) {
     prompt: values.prompt,
     promptFile: values['prompt-file'],
     quality: values.quality,
+    size: values.size,
     output: values.output,
   };
 }
@@ -40,6 +42,9 @@ function validateOptions(options, qualityChoices) {
   }
   if (options.quality && !qualityChoices.includes(options.quality)) {
     throw new Error(`--quality must be one of: ${qualityChoices.join(', ')}`);
+  }
+  if (options.size && !/^(auto|[1-9]\d*x[1-9]\d*)$/.test(options.size)) {
+    throw new Error('--size must be <width>x<height>, such as 1536x1024');
   }
 }
 
@@ -70,6 +75,12 @@ Options:
       --quality <value>     Override configured image quality
                             Choices: ${quality.choices.join(', ')}
                             Default: ${quality.configured ?? 'configured Service value'} (config.quality)
+      --size <WxH>          Image size in pixels, such as 1024x1024,
+                            1536x1024 or 1024x1536; which sizes exist
+                            depends on the model. Decide it before you
+                            generate, so a placeholder Image node can
+                            have the same proportions.
+                            Default: the provider chooses
   -o, --output <path>       Output image path
   -h, --help                Show this help
 `);
@@ -151,6 +162,7 @@ export async function main(argv = process.argv.slice(2)) {
       input: {
         prompt: await promptFrom(options),
         ...(options.quality ? { quality: options.quality } : {}),
+        ...(options.size ? { size: options.size } : {}),
       },
     });
     await writeFile(options.output, await imageBytes(result));

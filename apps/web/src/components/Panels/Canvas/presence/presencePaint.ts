@@ -3,8 +3,11 @@
 
 import type { RemotePresencePage } from '@/store/canvasPresence/canvasPresenceStore';
 
-/** What another page is doing with a node, strongest first. */
-export type PresenceActivity = 'editing' | 'dragging' | 'selected';
+/**
+ * What another page is doing with a node, strongest first. `revising` is an
+ * Agent's only: a node it wrote in its current turn and may still change.
+ */
+export type PresenceActivity = 'editing' | 'dragging' | 'revising' | 'selected';
 
 export interface RemoteNodeOutline {
   pageId: string;
@@ -47,8 +50,8 @@ export function presenceColor(colorIndex: number): string {
 
 /**
  * One outline per (page, node), with the strongest activity when a node is in
- * several of the page's lists. Every node being edited or dragged is
- * labelled; of the merely selected ones only the first, so a large remote
+ * several of the page's lists. Every node being edited, dragged or revised
+ * is labelled; of the merely selected ones only the first, so a large remote
  * selection is not a wall of labels.
  */
 export function remoteNodeOutlines(
@@ -63,6 +66,7 @@ export function remoteNodeOutlines(
     const lists: Array<[PresenceActivity, readonly string[]]> = [
       ['editing', page.editingNodeIds],
       ['dragging', page.draggingNodeIds],
+      ['revising', page.revisingNodeIds ?? []],
       ['selected', page.selectedNodeIds],
     ];
     for (const [activity, ids] of lists) {

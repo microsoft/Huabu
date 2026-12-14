@@ -12,6 +12,7 @@ import {
 } from '@huabu/shared';
 
 import { prepareAgentCanvasCommands } from '../canvas/agent-command-preparation.js';
+import { agentWritePresence } from '../canvas/agent-write-presence.js';
 import {
   executeOnServer,
   type ExecuteOnServerOutput,
@@ -163,6 +164,10 @@ export async function executeRfsCommands(
         : {}),
       issueBasis: true,
     });
+    // Show the Agent's turn on the Space as writing what it just wrote. A
+    // request answered from a stored result wrote nothing now.
+    if (hostThreadId && !output.replayed)
+      agentWritePresence.recordWrites(canvasId, hostThreadId, output.results);
     return withPlacement(
       projectRfsExecuteResponse(output, runId),
       // Read from the Space as it is now, so a repeated request is told where

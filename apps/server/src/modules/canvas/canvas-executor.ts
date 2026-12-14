@@ -69,6 +69,7 @@ import {
   mergeNodeFields,
   nodeRevision,
   nodeRevisionOf,
+  getNodeDefaultSize,
   settlePaintOrder,
   type NestableNode,
   preserveAgentNodeOwnedData,
@@ -1145,7 +1146,8 @@ async function readImageDimensions(
 
 /**
  * CREATE_NODES: for image nodes given a `width` but no `height`, fill in the
- * height from the source image's real aspect ratio.
+ * height from the source image's real aspect ratio, or from the default
+ * proportions when the node has no source yet.
  */
 async function normalizeImageNodeSizes(
   canvasId: string,
@@ -1167,7 +1169,22 @@ async function normalizeImageNodeSizes(
           return node;
         }
         const src = imageDataSrc(node.data);
-        if (!src) return node;
+        // A placeholder: the image comes later. Give it the default
+        // proportions rather than no height at all; the `src` merge that
+        // brings the image re-fits the height to it.
+        if (!src) {
+          const nominal = getNodeDefaultSize('image');
+          if (!nominal.height) return node;
+          return {
+            ...node,
+            size: {
+              width: node.size.width,
+              height: Math.round(
+                (node.size.width * nominal.height) / nominal.width,
+              ),
+            },
+          };
+        }
         const height = await aspectHeightForWidth(
           canvasId,
           src,
