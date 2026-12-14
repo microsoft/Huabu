@@ -38,9 +38,10 @@ const readAll = (
 ) => readConversations(nodes, threads, new Set(Object.keys(threads)));
 
 const wording = {
-  done: 'Finished',
-  error: 'Failed',
-  approval: 'Waiting for your approval',
+  done: (name: string) => (name ? `${name} finished` : 'Finished'),
+  error: (name: string) => (name ? `${name} failed` : 'Failed'),
+  approval: (name: string) =>
+    name ? `${name} needs your approval` : 'Needs your approval',
   several: (count: number) => `${count} conversations have news`,
 };
 
@@ -294,31 +295,68 @@ describe('composeNotice', () => {
   });
   const on = { done: true, needsYou: true };
 
-  it('words a single event by its kind', () => {
-    expect(composeNotice([event()], 'Space', wording, on)).toEqual({
+  it('titles a single event with who and what happened', () => {
+    expect(composeNotice([event()], 'Weekly', wording, on)).toEqual({
       keys: ['t1'],
-      title: 'Plan · Space',
+      title: 'Plan finished · Weekly',
       body: 'The plan is ready.',
       nodeIds: ['n1'],
     });
     expect(
       composeNotice(
-        [event({ kind: 'error', text: 'No quota', label: '' })],
-        'Space',
+        [event({ kind: 'error', text: 'No quota' })],
+        'Untitled',
         wording,
         on,
       ),
-    ).toMatchObject({ title: 'Space', body: 'Failed: No quota' });
+    ).toMatchObject({ title: 'Plan failed', body: 'No quota' });
     expect(
-      composeNotice([event({ kind: 'approval' })], 'Space', wording, on),
-    ).toMatchObject({ body: 'Waiting for your approval' });
+      composeNotice([event({ kind: 'approval' })], 'Untitled', wording, on),
+    ).toMatchObject({ title: 'Plan needs your approval', body: '' });
+  });
+
+  it('says what happened alone for a conversation with no name', () => {
+    expect(
+      composeNotice([event({ label: '' })], 'Untitled', wording, on),
+    ).toMatchObject({
+      title: 'Finished',
+      body: 'The plan is ready.',
+    });
+    expect(
+      composeNotice(
+        [event({ kind: 'error', label: '  ', text: '' })],
+        'Untitled',
+        wording,
+        on,
+      ),
+    ).toMatchObject({ title: 'Failed', body: '' });
+    expect(
+      composeNotice(
+        [event({ kind: 'approval', label: '' })],
+        'Untitled',
+        wording,
+        on,
+      ),
+    ).toMatchObject({ title: 'Needs your approval', body: '' });
+  });
+
+  it('ends the title with the Space only when the person named it', () => {
+    const titleIn = (space: string, events = [event()]) =>
+      composeNotice(events, space, wording, on)?.title;
+    expect(titleIn(' Weekly ')).toBe('Plan finished · Weekly');
+    expect(titleIn('Weekly', [event({ label: '' })])).toBe('Finished · Weekly');
+    expect(titleIn('Weekly', [event(), event({ key: 't2' })])).toBe(
+      '2 conversations have news · Weekly',
+    );
+    for (const unnamed of ['', 'Untitled', 'Untitled (2)'])
+      expect(titleIn(unnamed)).toBe('Plan finished');
   });
 
   it('opens a finished turn on what it left unseen, anything else on the conversation', () => {
     expect(
       composeNotice(
         [event({ outputIds: ['out-1', 'out-2'] })],
-        'Space',
+        'Untitled',
         wording,
         on,
       )?.nodeIds,
@@ -326,13 +364,14 @@ describe('composeNotice', () => {
     expect(
       composeNotice(
         [event({ kind: 'approval', outputIds: ['out-1'] })],
-        'Space',
+        'Untitled',
         wording,
         on,
       )?.nodeIds,
     ).toEqual(['n1']);
     expect(
-      composeNotice([event({ outputIds: [] })], 'Space', wording, on)?.nodeIds,
+      composeNotice([event({ outputIds: [] })], 'Untitled', wording, on)
+        ?.nodeIds,
     ).toEqual(['n1']);
   });
 
@@ -342,17 +381,18 @@ describe('composeNotice', () => {
         [
           event({ kind: 'approval' }),
           event(),
-          event({ key: 't2', nodeId: 'n2' }),
+          event({ key: 't2', nodeId: 'n2', label: 'Draft' }),
+          event({ key: 't3', nodeId: 'n3', label: '' }),
         ],
-        'Space',
+        'Untitled',
         wording,
         on,
       ),
     ).toEqual({
-      keys: ['t1', 't2'],
-      title: 'Space',
-      body: '2 conversations have news',
-      nodeIds: ['n1', 'n2'],
+      keys: ['t1', 't2', 't3'],
+      title: '3 conversations have news',
+      body: 'Plan · Draft',
+      nodeIds: ['n1', 'n2', 'n3'],
     });
   });
 
@@ -365,7 +405,7 @@ describe('composeNotice', () => {
           text: 'E'.repeat(5000),
         }),
       ],
-      'Space',
+      'Untitled',
       wording,
       on,
     );
@@ -375,26 +415,30 @@ describe('composeNotice', () => {
       Array.from({ length: 80 }, (_, index) =>
         event({ key: `t${index}`, nodeId: `n${index}` }),
       ),
-      'Space',
+      'Untitled',
       wording,
       on,
     );
     expect(many?.keys).toHaveLength(64);
     expect(many?.nodeIds).toHaveLength(64);
-    expect(many?.body).toBe('80 conversations have news');
+    expect(many?.title).toBe('80 conversations have news');
+    expect(many?.body).toBe('Plan');
   });
 
   it('leaves out what the preferences silence', () => {
     const events = [event(), event({ key: 't2', kind: 'error', nodeId: 'n2' })];
     expect(
-      composeNotice(events, 'Space', wording, { done: false, needsYou: true }),
+      composeNotice(events, 'Untitled', wording, {
+        done: false,
+        needsYou: true,
+      }),
     ).toMatchObject({ keys: ['t2'], nodeIds: ['n2'] });
     expect(
-      composeNotice([event()], 'Space', wording, {
+      composeNotice([event()], 'Untitled', wording, {
         done: false,
         needsYou: true,
       }),
     ).toBeNull();
-    expect(composeNotice([], 'Space', wording, on)).toBeNull();
+    expect(composeNotice([], 'Untitled', wording, on)).toBeNull();
   });
 });
