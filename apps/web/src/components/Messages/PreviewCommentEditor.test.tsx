@@ -177,6 +177,19 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
     );
   });
 
+  it('marks one current destination: the last conversation used is not also checked while the assistant is chosen', async () => {
+    mocks.target.destination = { nodeId: 'q1', threadId: 't1' };
+    await render();
+    const checked = () =>
+      items().filter((item) => item.getAttribute('aria-current') === 'true');
+    // Before it is chosen the remembered conversation is the current one.
+    expect(checked().map((i) => i.textContent)).toEqual(['Chart']);
+    await act(async () => items()[0]?.click());
+    expect(checked().map((i) => i.textContent)).toEqual([
+      'spaceAssistant.name',
+    ]);
+  });
+
   it('offers no way to keep the comment for later while it is chosen', async () => {
     await render();
     expect(mocks.popover?.sendOnly).toBe(false);

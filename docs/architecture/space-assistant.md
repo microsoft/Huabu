@@ -63,7 +63,7 @@ One router per Space ([router-session.ts](../../apps/server/src/modules/agent/sp
 
 ## Page
 
-Two entries offer a **Space Assistant** destination, in the existing destination menus, when the feature is on. It is a row like the others at the top of the menu, with the assistant's icon and a short grey hint ("Auto-assign") while it is not chosen, the fill and check of a chosen row when it is, and a rule under it before the conversations; both menus share one component (`SpaceAssistantMenuItem`), and a chosen assistant shows the same icon on the menu's button. The "Other Spaces" row of the pickers is called "Conversations in other Spaces", so it is not read as the Spaces other than the assistant's:
+Two entries offer a **Space Assistant** destination, in the existing destination menus, when the feature is on. It is a row like the others at the top of the menu, with the assistant's icon and a short grey hint ("Auto-assign") while it is not chosen, the fill and check of a chosen row when it is, and one rule under it before the conversations (the other groups are set apart by space and their own headings; only one row is ever checked, whatever destination was last used); both menus share one component (`SpaceAssistantMenuItem`), and a chosen assistant shows the same icon on the menu's button. The "Other Spaces" row of the pickers is called "Conversations in other Spaces", so it is not read as the Spaces other than the assistant's:
 
 | Entry                                       | How it is chosen                                                                                              |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |

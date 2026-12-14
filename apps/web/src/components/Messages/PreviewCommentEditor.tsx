@@ -11,7 +11,6 @@ import {
   DropdownMenu,
   DropdownMenuItem,
 } from '@/components/Common/DropdownMenu';
-import { MENU_SEPARATOR_CLASS } from '@/components/Common/menuStyles';
 import { SpaceAssistantIcon } from '@/components/Common/SpaceAssistantIcon';
 import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
 import { toast } from '@/components/Common/Toast';
@@ -244,6 +243,7 @@ export function PreviewCommentEditor({
             title={titleFor(item)}
             disabled={!item.available}
             aria-current={
+              !spaceChosen &&
               !isCrossSpaceSelected &&
               target.destination?.nodeId === item.nodeId &&
               target.destination.threadId === item.threadId
@@ -267,18 +267,15 @@ export function PreviewCommentEditor({
         ) : null}
         {target.hasOtherSpaces ? (
           <>
-            {target.candidates.length > 0 ? (
-              <div
-                role="separator"
-                className={cn(MENU_SEPARATOR_CLASS, 'my-1')}
-              />
-            ) : null}
             <Button
               variant="ghost"
               size="sm"
               data-testid="preview-comment-other-spaces-toggle"
               aria-expanded={target.otherSpacesExpanded}
-              className="text-fg-muted flex w-full items-center justify-start gap-1.5 px-3 py-1.5 text-xs"
+              className={cn(
+                'text-fg-muted flex w-full items-center justify-start gap-1.5 px-3 py-1.5 text-xs',
+                target.candidates.length > 0 && 'mt-2',
+              )}
               onClick={() => target.toggleOtherSpaces()}
             >
               {target.otherSpacesExpanded ? (
@@ -314,6 +311,7 @@ export function PreviewCommentEditor({
                       title={itemTitle}
                       disabled={!item.available}
                       aria-current={
+                        !spaceChosen &&
                         isCrossSpaceSelected &&
                         target.destination?.canvasId === item.canvasId &&
                         target.destination.nodeId === item.nodeId &&

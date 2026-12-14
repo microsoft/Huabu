@@ -22,7 +22,6 @@ import { FLOATING_CHROME_PROPS } from '@/components/Common/floatingChrome';
 import {
   MENU_CHECK_CLASS,
   MENU_GROUP_CLASS,
-  MENU_SEPARATOR_CLASS,
 } from '@/components/Common/menuStyles';
 import { SpaceAssistantIcon } from '@/components/Common/SpaceAssistantIcon';
 import { SpaceAssistantMenuItem } from '@/components/Common/SpaceAssistantMenuItem';
@@ -106,13 +105,13 @@ const NO_CURRENT_BINDING: AgentBinding = {
 };
 
 export function InkAgentDestinationPicker({
-  binding,
+  binding: bindingProp,
   mode,
   profiles,
   conversations,
-  selectedNodeId,
+  selectedNodeId: selectedNodeIdProp,
   otherSpaceConversations = [],
-  selectedOtherSpaceKey,
+  selectedOtherSpaceKey: selectedOtherSpaceKeyProp,
   hasOtherSpaces = false,
   otherSpacesExpanded = false,
   otherSpacesLoading = false,
@@ -138,6 +137,13 @@ export function InkAgentDestinationPicker({
   const id = useId();
   const [open, setOpen] = useState(false);
   const assistantSelected = spaceAssistant?.selected === true;
+  // One current destination: with the assistant chosen, no conversation or
+  // Agent is, whatever the caller still holds as the last one used.
+  const selectedNodeId = assistantSelected ? undefined : selectedNodeIdProp;
+  const selectedOtherSpaceKey = assistantSelected
+    ? undefined
+    : selectedOtherSpaceKeyProp;
+  const binding = assistantSelected ? null : bindingProp;
   const continuing =
     !assistantSelected &&
     (selectedNodeId !== undefined || selectedOtherSpaceKey !== undefined);
@@ -407,16 +413,14 @@ export function InkAgentDestinationPicker({
             hasOtherSpaces &&
             onToggleOtherSpaces && (
               <>
-                {conversations.length > 0 && (
-                  <div
-                    role="separator"
-                    className={cn(MENU_SEPARATOR_CLASS, 'my-2')}
-                  />
-                )}
                 <div
                   role="group"
                   aria-labelledby={`${id}-other-spaces`}
-                  className={MENU_GROUP_CLASS}
+                  // Set apart by space, not by a rule: the toggle's own look marks the group.
+                  className={cn(
+                    MENU_GROUP_CLASS,
+                    conversations.length > 0 && 'mt-2',
+                  )}
                 >
                   <Button
                     id={`${id}-other-spaces`}

@@ -686,7 +686,7 @@ describe('InkAgentDestinationPicker', () => {
       });
       expect(trigger().textContent).toContain(en.spaceAssistant.name);
       // The button that names it shows the same icon.
-      expect(trigger().querySelector('svg.lucide-route')).not.toBeNull();
+      expect(trigger().querySelector('svg.lucide-sparkles')).not.toBeNull();
       await openMenu();
       expect(row(en.spaceAssistant.name).getAttribute('aria-current')).toBe(
         'true',
@@ -695,6 +695,32 @@ describe('InkAgentDestinationPicker', () => {
       expect(row(en.spaceAssistant.name).textContent).not.toContain(
         en.spaceAssistant.hint,
       );
+    });
+
+    it('marks one current destination: with the assistant chosen, the last conversation used is not also checked', async () => {
+      await render({
+        selectedNodeId: 'first',
+        spaceAssistant: { selected: true, onSelect: vi.fn() },
+      });
+      await openMenu();
+      const checked = [
+        ...required(menu()).querySelectorAll('[aria-current="true"]'),
+      ];
+      expect(checked).toHaveLength(1);
+      expect(checked[0]?.textContent).toContain(en.spaceAssistant.name);
+    });
+
+    it('marks only the conversation chosen when the assistant is not', async () => {
+      await render({
+        selectedNodeId: 'first',
+        spaceAssistant: { selected: false, onSelect: vi.fn() },
+      });
+      await openMenu();
+      const checked = [
+        ...required(menu()).querySelectorAll('[aria-current="true"]'),
+      ];
+      expect(checked).toHaveLength(1);
+      expect(checked[0]?.textContent).not.toContain(en.spaceAssistant.name);
     });
 
     it('calls the other Spaces row by what it holds, so it is not read as the rest of the Spaces', async () => {
