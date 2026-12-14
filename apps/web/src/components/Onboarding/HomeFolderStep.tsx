@@ -6,7 +6,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
-import { getElectronBridge } from '../../hooks/useElectron';
+import { remoteServerHost } from './remoteServer';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { Button } from '../Common/Button';
 import { cn } from '../Common/cn';
@@ -14,19 +14,6 @@ import { FolderPickerButton } from '../Common/FolderPickerButton';
 import { Input } from '../Common/Input';
 import { Spinner } from '../Common/Spinner';
 import { WorkspaceList } from '../Workspace/WorkspaceList';
-
-/**
- * The host of a Server on another machine, whose folders the person cannot
- * browse from here; `null` when the Server runs on this one.
- */
-function remoteServerHost(): string | null {
-  const { hostname, host } = window.location;
-  const local =
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '[::1]';
-  return getElectronBridge()?.isRemoteServer || !local ? host : null;
-}
 
 /**
  * The guide's one large field: what is typed sits in a bordered row, with

@@ -63,6 +63,8 @@ const server = vi.hoisted(() => ({
   nativePicker: false,
   /** What the system folder picker answers next. */
   picked: null as string | null,
+  /** The Server advertises a picker it then cannot open. */
+  noPicker: false,
 }));
 const mocks = vi.hoisted(() => ({
   canvasId: 'open-space',
@@ -142,9 +144,11 @@ vi.mock('../../../api/workspace', () => {
     }),
     getWorkspaceInfo: vi.fn(async () => info()),
     pickFolder: vi.fn(async () =>
-      server.picked === null
-        ? { ok: false, reason: 'cancelled' }
-        : { ok: true, path: server.picked },
+      server.noPicker
+        ? { ok: false, reason: 'no-picker' }
+        : server.picked === null
+          ? { ok: false, reason: 'cancelled' }
+          : { ok: true, path: server.picked },
     ),
     activateWorkspace: vi.fn(async (workspaceId: string) => {
       server.calls.push(`activate ${workspaceId}`);
@@ -379,6 +383,7 @@ beforeEach(() => {
   server.failPath = null;
   server.nativePicker = false;
   server.picked = null;
+  server.noPicker = false;
   mocks.canvasId = 'open-space';
   mocks.bridge = null;
   vi.clearAllMocks();
@@ -842,6 +847,23 @@ describe('folder Workspaces', () => {
     expect(buttonNamed('workspace.saveAndSwitch')).toBeUndefined();
     expect(server.calls).toEqual([]);
     expect(label()).toBe('Huabu');
+  });
+
+  it('falls back to a typed path when the picker it was promised cannot open', async () => {
+    server.nativePicker = true;
+    server.noPicker = true;
+    await mount();
+    await open();
+    expect(pathField()).toBeNull();
+    await click(buttonNamed('onboarding.change'));
+    expect(settings()!.querySelector('[role="alert"]')?.textContent).toBe(
+      'settings.folderPickerUnavailable',
+    );
+    expect(buttonNamed('onboarding.change')).toBeUndefined();
+    await type(pathField(), '/Volumes/Drive/Huabu');
+    await click(buttonNamed('workspace.openFolderButton'));
+    await confirm();
+    expect(server.calls).toEqual(['open /Volumes/Drive/Huabu']);
   });
 
   it('takes a typed path, and offers no Change, where the picker cannot browse the Server', async () => {
