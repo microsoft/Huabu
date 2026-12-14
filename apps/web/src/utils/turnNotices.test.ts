@@ -3,6 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { isDefaultSpaceTitle } from '@huabu/shared';
+
+import en from '@/i18n/resources/en/common.json';
+import ru from '@/i18n/resources/ru/common.json';
+import zhCN from '@/i18n/resources/zh-CN/common.json';
+
 import {
   composeNotice,
   createTurnWatcher,
@@ -282,6 +288,16 @@ describe('unseenIn', () => {
       unseen: 0,
     });
   });
+});
+
+describe('isDefaultSpaceTitle', () => {
+  // A child Space is created with this title, in the language of the page.
+  it.each([en, zhCN, ru].map((locale) => locale.canvasList.untitled))(
+    'knows the title %j an unnamed Space is created with',
+    (title) => {
+      expect(isDefaultSpaceTitle(title)).toBe(true);
+    },
+  );
 });
 
 describe('composeNotice', () => {

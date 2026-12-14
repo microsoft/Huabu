@@ -14,6 +14,9 @@ describe('isDefaultSpaceTitle', () => {
     'Untitled',
     'Untitled (1)',
     ' Untitled (12) ',
+    '未命名',
+    '未命名 (2)',
+    'Без названия',
   ])('takes %j for no chosen name', (title) => {
     expect(isDefaultSpaceTitle(title)).toBe(true);
   });
