@@ -1,8 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { ArrowRight, Check, Copy, RefreshCw } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Check, Copy, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { OnboardingLayout } from './OnboardingLayout';
@@ -41,14 +41,24 @@ function useThisDeviceId(serverDeviceId: string | null): string | undefined {
   useEffect(() => {
     if (!localAgent) return;
     let live = true;
+    // An event is newer than the answer to a question asked before it.
+    let heard = false;
     const apply = (state: { agentletId?: string; status: string }) => {
       if (live)
         setOwnDeviceId(
           state.status === 'connected' ? state.agentletId : undefined,
         );
     };
-    void localAgent.getState().then(apply, () => {});
-    const unsubscribe = localAgent.onState(apply);
+    const unsubscribe = localAgent.onState((state) => {
+      heard = true;
+      apply(state);
+    });
+    void localAgent.getState().then(
+      (state) => {
+        if (!heard) apply(state);
+      },
+      () => {},
+    );
     return () => {
       live = false;
       unsubscribe();
@@ -73,15 +83,15 @@ function AgentRow({
   children: ReactNode;
 }) {
   return (
-    <li className="flex min-h-14 items-center gap-3 px-4">
+    <li className="flex min-h-9 items-center gap-3">
       <AgentIcon
         {...icon}
-        size={28}
+        size={24}
         className={cn('shrink-0', !ready && 'opacity-50 grayscale')}
       />
       <span
         className={cn(
-          'min-w-0 flex-1 truncate text-base',
+          'min-w-0 flex-1 truncate text-sm',
           ready ? 'text-fg-default font-medium' : 'text-fg-muted',
         )}
       >
@@ -100,7 +110,7 @@ function AgentRow({
  * would only be noise beside them. Which Agent a conversation uses is decided
  * as it always is, not here.
  *
- * With no Agent ready the step explains itself in one line and lists the
+ * With no Agent ready the step says so in one line above the list of the
  * Agents this computer could run: one that is not installed has its install
  * command to copy, one that is installed but not yet added leads to Settings,
  * where Agents are added. It offers to look again or to set one up later; the
@@ -119,6 +129,7 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
   const serverDeviceId = useAcpProfilesStore((s) => s.folderPickerAgentletId);
   const openSettings = useSettingsUiStore((s) => s.open);
   const thisDeviceId = useThisDeviceId(serverDeviceId);
+  const primaryRef = useRef<HTMLButtonElement>(null);
 
   // The step is a status screen: every visit asks again, so an Agent whose
   // device has left since the last answer is not still shown as ready.
@@ -135,9 +146,14 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
     );
     return device ? alias.slice(0, -` (${device.displayName})`.length) : alias;
   };
-  const ready = profiles.filter(
-    (profile) => profile.visible !== false && selectable.includes(profile.id),
-  );
+  // After a failed look the store keeps what it knew before, which may no
+  // longer hold; nothing is called ready on the strength of that.
+  const ready = failed
+    ? []
+    : profiles.filter(
+        (profile) =>
+          profile.visible !== false && selectable.includes(profile.id),
+      );
   // What could be installed is asked only when nothing is ready, and only of
   // this computer: another device's install commands are for another system.
   const deviceId = devices.find(
@@ -154,8 +170,9 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
     void refresh();
     catalogue.recheck();
   };
-  const copyInstall = (command: string) => {
-    copyToClipboard(command).then(
+  // A hint is a command for some Agents and a sentence or a link for others.
+  const copyInstall = (hint: string) => {
+    copyToClipboard(hint).then(
       () => toast(t('settings.installHintCopied'), { tone: 'success' }),
       (error: unknown) =>
         toast(error instanceof Error ? error.message : String(error), {
@@ -171,26 +188,23 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
 
   return (
     <OnboardingLayout
+      focusRef={primaryRef}
       stepper={stepper}
       corner={corner}
       title={t('onboarding.agentTitle')}
-      description={
-        !detecting && ready.length === 0
-          ? t('onboarding.noAgentFound')
-          : undefined
-      }
       actions={
         detecting ? (
           // Looking must not hold anyone: a Server slow to answer about
           // Agents has still opened the Workspace.
           <>
-            <Button variant="outline" size="lg" className="min-w-40" disabled>
+            <Button variant="outline" size="md" className="min-w-24" disabled>
               <Spinner size="sm" />
               {t('onboarding.detecting')}
             </Button>
             <Button
-              size="lg"
-              className="min-w-40"
+              ref={primaryRef}
+              size="md"
+              className="min-w-24"
               onClick={() => onFinish('skipped')}
             >
               {t('onboarding.later')}
@@ -198,19 +212,19 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
           </>
         ) : ready.length > 0 ? (
           <Button
-            size="lg"
-            className="min-w-40"
+            ref={primaryRef}
+            size="md"
+            className="min-w-24"
             onClick={() => onFinish('completed')}
           >
             {t('onboarding.start')}
-            <ArrowRight aria-hidden />
           </Button>
         ) : (
           <>
             <Button
               variant="outline"
-              size="lg"
-              className="min-w-40"
+              size="md"
+              className="min-w-24"
               disabled={loading}
               onClick={lookAgain}
             >
@@ -218,8 +232,9 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
               {t('onboarding.detectAgain')}
             </Button>
             <Button
-              size="lg"
-              className="min-w-40"
+              ref={primaryRef}
+              size="md"
+              className="min-w-24"
               onClick={() => onFinish('skipped')}
             >
               {t('onboarding.later')}
@@ -239,12 +254,15 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
         ) : undefined
       }
     >
+      {!detecting && ready.length === 0 && (
+        <p className="text-fg-muted pb-2 text-[13px] leading-5">
+          {t('onboarding.noAgentFound')}
+        </p>
+      )}
       {(ready.length > 0 || available.length > 0) && (
-        <ul
-          aria-label={t('onboarding.agentTitle')}
-          // A long catalogue scrolls inside the panel; the buttons stay put.
-          className="bg-surface border-edge-default shadow-bottom max-h-72 overflow-y-auto rounded-xl border py-1"
-        >
+        // Straight in the dialog, without a panel of its own; a long
+        // catalogue scrolls with the content and the buttons stay put.
+        <ul aria-label={t('onboarding.agentTitle')} className="-mt-1">
           {ready.map((profile) => (
             <AgentRow
               key={profile.id}
@@ -252,8 +270,8 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
               name={agentName(profile.alias)}
               ready
             >
-              <span className="text-success-fg flex shrink-0 items-center gap-1.5 text-sm">
-                <Check aria-hidden size={16} />
+              <span className="text-success-fg flex shrink-0 items-center gap-1.5 text-[13px]">
+                <Check aria-hidden size={14} />
                 {t('onboarding.agentReady')}
               </span>
             </AgentRow>
@@ -280,15 +298,15 @@ export function AgentStep({ stepper, corner, onFinish }: AgentStepProps) {
                   variant="ghost"
                   tone="info"
                   size="sm"
-                  className="shrink-0"
+                  className="-mr-2 shrink-0"
                   title={agent.installHint}
                   onClick={() => copyInstall(agent.installHint)}
                 >
                   <Copy aria-hidden />
-                  {t('onboarding.copyInstall')}
+                  {t('settings.copyInstallHint')}
                 </Button>
               ) : (
-                <span className="text-fg-subtle shrink-0 text-sm">
+                <span className="text-fg-subtle shrink-0 text-[13px]">
                   {t('onboarding.agentNotInstalled')}
                 </span>
               )}

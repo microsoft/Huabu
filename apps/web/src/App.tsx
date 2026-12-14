@@ -28,6 +28,7 @@ import { GlobalModals } from './components/Shell/GlobalModals';
 import { NativeMenuBridge } from './components/Shell/NativeMenuBridge';
 import { WindowChrome } from './components/Shell/WindowChrome';
 import { SpaceNavigationGuard } from './components/Space/SpaceNavigationGuard';
+import { SpacesPageFrame } from './components/Space/SpacesPageFrame';
 import { WorkspaceLanding } from './components/Workspace/WorkspaceLanding';
 import { useDesktopContent } from './hooks/useDesktopContent';
 import { useDisableBrowserZoom } from './hooks/useDisableBrowserZoom';
@@ -192,10 +193,12 @@ function RootLayout() {
 }
 
 /**
- * Layout-route guard: renders the first-run guide in place of the matched
- * child route while the guide is running or no Workspace is open, otherwise
- * the route via `<Outlet/>`. Initialisation is driven by the top-level `App`
- * effect, which also decides whether the guide starts (`onboardingStore`).
+ * Layout-route guard: renders the first-run guide, a dialog, while the guide
+ * is running or no Workspace is open. Behind it is the matched child route
+ * when a Workspace is open, and the empty frame of the Spaces page when none
+ * is; without the guide it is the route via `<Outlet/>` alone. Initialisation
+ * is driven by the top-level `App` effect, which also decides whether the
+ * guide starts (`onboardingStore`).
  *
  * Without a Workspace, the guide's first step stays mounted from the moment
  * it is needed until one is open, including while the folder it was given is
@@ -214,8 +217,18 @@ function WorkspaceGuardLayout() {
     setChoosing(needsWorkspace);
 
   if (initialising || guide === 'pending') return <WorkspaceLoadingScreen />;
-  if (guide === 'guide' || choosing || (needsWorkspace && !isSyncing))
-    return <Onboarding />;
+  const withoutWorkspace = choosing || (needsWorkspace && !isSyncing);
+  if (guide === 'guide' || withoutWorkspace)
+    // The dialog keeps its place in the tree whatever lies behind it, so a
+    // step keeps what was typed while a folder is opened. With no Workspace
+    // there is nothing to list, and nothing behind it asks the Server for
+    // anything.
+    return (
+      <>
+        {isReady ? <Outlet /> : <SpacesPageFrame inert />}
+        <Onboarding />
+      </>
+    );
   if (!isReady) return <WorkspaceLoadingScreen />;
   return <Outlet />;
 }

@@ -33,6 +33,12 @@ export type ModalProps = {
   /** Whether pressing Escape closes the modal. Defaults to `true`. */
   closeOnEscape?: boolean;
 
+  /**
+   * Id of the element that names the dialog, for a caller that lays out its
+   * own heading instead of passing `title`.
+   */
+  labelledBy?: string;
+
   /** Extra className(s) merged onto the dialog panel. */
   className?: string;
 
@@ -53,6 +59,7 @@ export function Modal({
   initialFocusRef,
   closeOnBackdropClick = true,
   closeOnEscape = true,
+  labelledBy: ownLabel,
   className,
   container,
   zIndex = 9999,
@@ -63,8 +70,8 @@ export function Modal({
   const { refs, context } = useFloating({ open: isOpen });
 
   const labelledBy = useMemo(
-    () => (title ? titleId : undefined),
-    [title, titleId],
+    () => (title ? titleId : ownLabel),
+    [title, titleId, ownLabel],
   );
   const describedBy = useMemo(
     () => (description ? descriptionId : undefined),

@@ -18,8 +18,8 @@ interface OnboardingStepperProps {
 }
 
 /**
- * The guide's step strip: a numbered dot and a name per step, joined by a
- * line. A finished step shows a tick and is a button back to it, which is how
+ * The guide's step strip, small enough to sit above the heading without
+ * competing with it: a numbered dot and a name per step, joined by a line. A finished step shows a tick and is a button back to it, which is how
  * the guide goes back; it has no Back button.
  */
 export function OnboardingStepper({
@@ -29,7 +29,7 @@ export function OnboardingStepper({
 }: OnboardingStepperProps) {
   const { t } = useTranslation();
   return (
-    <ol aria-label={t('onboarding.steps')} className="flex items-center gap-3">
+    <ol aria-label={t('onboarding.steps')} className="flex items-center gap-2">
       {steps.map((name, index) => {
         const done = index < current;
         const face = (
@@ -37,7 +37,7 @@ export function OnboardingStepper({
             <span
               aria-hidden
               className={cn(
-                'flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
+                'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
                 done
                   ? 'bg-success-fg text-fg-inverse'
                   : index === current
@@ -45,16 +45,14 @@ export function OnboardingStepper({
                     : 'border-edge-default bg-surface text-fg-subtle border',
               )}
             >
-              {done ? <Check size={14} strokeWidth={2.5} /> : index + 1}
+              {done ? <Check size={12} strokeWidth={2.5} /> : index + 1}
             </span>
             <span
               className={cn(
-                'text-sm',
+                'text-xs',
                 index === current
                   ? 'text-fg-default font-medium'
-                  : done
-                    ? 'text-fg-muted'
-                    : 'text-fg-subtle',
+                  : 'text-fg-muted',
               )}
             >
               {name}
@@ -67,7 +65,7 @@ export function OnboardingStepper({
               <li
                 aria-hidden
                 className={cn(
-                  'h-px w-12',
+                  'h-px w-5',
                   index <= current ? 'bg-fg-subtle' : 'bg-edge-default',
                 )}
               />
@@ -77,14 +75,14 @@ export function OnboardingStepper({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="-mx-2 gap-2 px-2 py-1"
+                  className="-mx-1.5 gap-1.5 px-1.5 py-1"
                   aria-label={t('onboarding.backToStep', { step: name })}
                   onClick={() => onSelect(index)}
                 >
                   {face}
                 </Button>
               ) : (
-                <span className="flex items-center gap-2">{face}</span>
+                <span className="flex items-center gap-1.5">{face}</span>
               )}
             </li>
           </Fragment>

@@ -17,6 +17,7 @@ import { FolderPickerButton } from '../../Common/FolderPickerButton';
 import { Modal } from '../../Common/Modal';
 import { TextInput } from '../../Common/TextInput';
 import { Toggle } from '../../Common/Toggle';
+import { remoteServerHost } from '../../Onboarding/remoteServer';
 import { useWorkspaceSwitch } from '../../Workspace/useWorkspaceSwitch';
 import { isOwnWorkspace, WorkspaceList } from '../../Workspace/WorkspaceList';
 import { SettingRow } from '../Common/SettingRow';
@@ -36,8 +37,8 @@ interface PendingSwitch {
  *
  * - Where a Workspace is a folder: the current folder, with Change beside it
  *   where the system folder picker can browse the Server's folders, and the
- *   folders used before. Where it cannot (a remote Server), a field takes
- *   the path of any other folder instead.
+ *   folders used before. Where it cannot (a remote Server, or a picker that
+ *   fails to open), a field takes the path of any other folder instead.
  * - Where each person has named Workspaces of their own: their Workspaces
  *   (with rename), and a field to create one. An administrator can also show
  *   other people's Workspaces.
@@ -134,8 +135,13 @@ function FolderWorkspaces({
   const recent = useWorkspaceStore((s) => s.recentWorkspaces);
   const removeRecent = useWorkspaceStore((s) => s.removeRecentWorkspace);
   // Whether the system folder picker can browse where the Server keeps its
-  // folders. It then is the one way to another folder; typing a path is.
-  const canPick = useAgentletFolderPicker();
+  // folders: it is the one way to another folder then, and typing a path is
+  // otherwise. A Server on another machine may have a picker of its own, but
+  // not one this person can see.
+  const [serverHost] = useState(remoteServerHost);
+  const canPick = useAgentletFolderPicker() && serverHost === null;
+  // A picker that turned out not to work here leaves typing as the way.
+  const [pickerFailed, setPickerFailed] = useState(false);
   const disabled = syncing || switcher.busy;
   const others = recent.filter((workspace) => !workspace.active);
   const open = (folder: string) => ask(folder, () => switcher.openPath(folder));
@@ -154,9 +160,13 @@ function FolderWorkspaces({
               <FolderPickerButton
                 size="field"
                 label={t('onboarding.change')}
+                enabled={canPick && !pickerFailed}
                 disabled={disabled}
                 onPicked={open}
-                onError={showFailure}
+                onError={(message) => {
+                  setPickerFailed(true);
+                  showFailure(message);
+                }}
               />
             </div>
           </SettingRow>
@@ -205,7 +215,7 @@ function FolderWorkspaces({
         </SettingSection>
       )}
       {/* Without a current folder to change there is no row to hold Change. */}
-      {(!canPick || !label) && (
+      {(!canPick || pickerFailed || !label) && (
         <SubmitField
           title={t('workspace.openOther')}
           placeholder={t('workspace.pathPlaceholder')}

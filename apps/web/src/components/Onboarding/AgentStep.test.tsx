@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { AgentStep } from './AgentStep';
+import { OnboardingDialog } from './OnboardingLayout';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -94,9 +95,17 @@ let container: HTMLDivElement;
 const onFinish = vi.fn();
 
 const render = () =>
-  act(async () => root.render(<AgentStep onFinish={onFinish} />));
+  act(async () =>
+    root.render(
+      <OnboardingDialog>
+        <AgentStep onFinish={onFinish} />
+      </OnboardingDialog>,
+    ),
+  );
+/** The step is laid out in the guide's dialog, outside the mounted tree. */
+const guide = () => document.querySelector<HTMLElement>('[role="dialog"]')!;
 const button = (text: string) =>
-  [...container.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+  [...guide().querySelectorAll<HTMLButtonElement>('button')].find((item) =>
     item.textContent?.includes(text),
   );
 const click = async (element: Element | undefined) => {
@@ -104,7 +113,7 @@ const click = async (element: Element | undefined) => {
   await act(async () => (element as HTMLElement).click());
 };
 const rows = () =>
-  [...container.querySelectorAll('li')].map((row) => row.textContent);
+  [...guide().querySelectorAll('li')].map((row) => row.textContent);
 
 const CLAUDE = { id: 'claude-1', alias: 'Claude Agent' };
 const CODEX = { id: 'codex-1', alias: 'Codex' };
@@ -147,8 +156,8 @@ it('says it is looking until the first answer arrives', async () => {
   expect(mocks.state.init).toHaveBeenCalledOnce();
   expect(button('onboarding.detecting')?.disabled).toBe(true);
   // Nothing is claimed about any Agent yet.
-  expect(container.querySelector('ul')).toBeNull();
-  expect(container.textContent).not.toContain('onboarding.noAgentFound');
+  expect(guide().querySelector('ul')).toBeNull();
+  expect(guide().textContent).not.toContain('onboarding.noAgentFound');
 
   // A Server slow to answer about Agents does not hold anyone here.
   await click(button('onboarding.later'));
@@ -187,7 +196,7 @@ it('lists the Agents that are ready, and only those', async () => {
     'Codexonboarding.agentReady',
   ]);
   // With an Agent ready the step needs no explaining.
-  expect(container.textContent).not.toContain('onboarding.noAgentFound');
+  expect(guide().textContent).not.toContain('onboarding.noAgentFound');
   expect(button('onboarding.later')).toBeUndefined();
 
   await click(button('onboarding.start'));
@@ -214,12 +223,12 @@ it('with no Agent ready, lists what this machine could run and copies its instal
   // installed but has no Profile is added in Settings.
   expect(mocks.catalogueTarget).toEqual({ agentletId: 'this' });
   expect(rows()).toEqual([
-    'GitHub Copilotonboarding.copyInstall',
+    'GitHub Copilotsettings.copyInstallHint',
     'Claude Agentonboarding.addAgent',
   ]);
   await click(button('onboarding.addAgent'));
   expect(mocks.openSettings).toHaveBeenCalledExactlyOnceWith('agent');
-  await click(button('onboarding.copyInstall'));
+  await click(button('settings.copyInstallHint'));
   expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(
     'npm install -g @github/copilot',
   );
@@ -230,10 +239,10 @@ it('with no Agent ready, lists what this machine could run and copies its instal
 
 it('with no Agent, explains itself in one line and lets the person go on', async () => {
   await render();
-  expect(container.textContent).toContain('onboarding.noAgentFound');
+  expect(guide().textContent).toContain('onboarding.noAgentFound');
   // No device is connected, so there is no catalogue to ask for.
   expect(mocks.catalogueEnabled).toBe(false);
-  expect(container.querySelector('ul')).toBeNull();
+  expect(guide().querySelector('ul')).toBeNull();
   expect(button('onboarding.connectThisDevice')).toBeUndefined();
 
   await click(button('onboarding.detectAgain'));
@@ -252,6 +261,17 @@ it('does not hold anyone when the Agents could not be read', async () => {
   expect(button('onboarding.later')).toBeDefined();
 });
 
+it('calls nothing ready on what it knew before a look that failed', async () => {
+  mocks.state.profiles = [CLAUDE];
+  mocks.state.selectableProfileIds = ['claude-1'];
+  mocks.state.error = new Error('Service unavailable');
+  await render();
+  expect(guide().textContent).not.toContain('onboarding.agentReady');
+  expect(button('onboarding.start')).toBeUndefined();
+  expect(button('onboarding.detectAgain')).toBeDefined();
+  expect(button('onboarding.later')).toBeDefined();
+});
+
 it("asks only this computer what it could run, not another person's device", async () => {
   mocks.state.connectedDevices = [
     { agentletId: 'server', displayName: 'server' },
@@ -264,7 +284,7 @@ it("asks only this computer what it could run, not another person's device", asy
   mocks.remoteDesktop = true;
   await render();
   expect(mocks.catalogueEnabled).toBe(false);
-  expect(container.querySelector('ul')).toBeNull();
+  expect(guide().querySelector('ul')).toBeNull();
 
   // A browser on someone else's Server has no device of its own at all.
   mocks.remoteDesktop = false;

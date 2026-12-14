@@ -1,8 +1,16 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { EventEmitter } from 'node:events';
+
 import fastify from 'fastify';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** How each picker helper behaves when started: its stdout and exit code, or absent. */
+const pickers = vi.hoisted(() => ({
+  commands: {} as Record<string, { stdout: string; code: number } | undefined>,
+  started: [] as string[],
+}));
 
 const workspaceState = vi.hoisted(() => ({
   configured: false,
@@ -27,6 +35,31 @@ vi.mock('./workspace.js', async (importOriginal) => {
     getWorkspacePath: () => workspaceState.path,
     isManagedMode: () => workspaceState.managed,
     isWorkspaceConfigured: () => workspaceState.configured,
+  };
+});
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcessModule>();
+  return {
+    ...actual,
+    spawn: (command: string) => {
+      const child = new EventEmitter() as EventEmitter & {
+        stdout: EventEmitter;
+      };
+      child.stdout = new EventEmitter();
+      const behaviour = pickers.commands[command];
+      pickers.started.push(command);
+      queueMicrotask(() => {
+        if (!behaviour) {
+          // What Node reports for a helper that is not installed.
+          child.emit('error', new Error(`spawn ${command} ENOENT`));
+          return;
+        }
+        child.stdout.emit('data', Buffer.from(behaviour.stdout));
+        child.emit('close', behaviour.code);
+      });
+      return child;
+    },
   };
 });
 
@@ -59,6 +92,7 @@ import { registerLocalTestIdentity } from '../test-support/local-identity.js';
 import type * as StorageModule from './storage/index.js';
 import type * as WorkspaceActivationModule from './workspace-activation.js';
 import type * as WorkspaceModule from './workspace.js';
+import type * as ChildProcessModule from 'node:child_process';
 
 async function buildApp() {
   const app = fastify();
@@ -230,5 +264,57 @@ describe('workspace route state and activation', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('workspace folder picker', () => {
+  const platform = process.platform;
+  const display = process.env.DISPLAY;
+  const pick = async () => {
+    const app = await buildApp();
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/workspace/pick-folder',
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json();
+    } finally {
+      await app.close();
+    }
+  };
+
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    process.env.DISPLAY = ':0';
+    pickers.commands = {};
+    pickers.started = [];
+  });
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    if (display === undefined) delete process.env.DISPLAY;
+    else process.env.DISPLAY = display;
+  });
+
+  it('answers the folder the picker chose', async () => {
+    pickers.commands.zenity = { stdout: '/home/someone/Notes\n', code: 0 };
+    expect(await pick()).toEqual({ ok: true, path: '/home/someone/Notes' });
+  });
+
+  it('says the picker was dismissed, without opening a second one', async () => {
+    pickers.commands.zenity = { stdout: '', code: 1 };
+    pickers.commands.kdialog = { stdout: '/home/someone/Other\n', code: 0 };
+    expect(await pick()).toEqual({ ok: false, reason: 'cancelled' });
+    expect(pickers.started).toEqual(['zenity']);
+  });
+
+  it('falls back to the second helper when the first is not installed', async () => {
+    pickers.commands.kdialog = { stdout: '/home/someone/Other\n', code: 0 };
+    expect(await pick()).toEqual({ ok: true, path: '/home/someone/Other' });
+  });
+
+  it('says there is no picker when no helper is installed, rather than that it was dismissed', async () => {
+    expect(await pick()).toEqual({ ok: false, reason: 'no-picker' });
+    expect(pickers.started).toEqual(['zenity', 'kdialog']);
   });
 });

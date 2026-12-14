@@ -104,6 +104,13 @@ test('the first launch asks where to keep the work, then shows the Agents', asyn
   await expect(
     page.getByRole('heading', { name: en.onboarding.homeFolderTitle }),
   ).toBeVisible();
+  // The guide is a dialog over the app, and what lies behind it is out of reach.
+  await expect(
+    page.getByRole('dialog', { name: en.onboarding.homeFolderTitle }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: en.canvasList.title, exact: true }),
+  ).toHaveCount(0);
   const folder = page.getByRole('textbox', { name: en.workspace.folder });
   await expect(folder).toHaveValue(SUGGESTED);
   await expect(folder).toBeFocused();
@@ -199,11 +206,11 @@ test('the language can be changed on the first screen', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: en.settings.language }).click();
   await page.getByRole('menuitemradio', { name: '简体中文' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+  await expect(page.getByRole('dialog').getByRole('heading')).not.toHaveText(
     en.onboarding.homeFolderTitle,
   );
   await page.reload();
-  await expect(page.getByRole('heading', { level: 1 })).not.toHaveText(
+  await expect(page.getByRole('dialog').getByRole('heading')).not.toHaveText(
     en.onboarding.homeFolderTitle,
   );
 });
