@@ -648,8 +648,9 @@ export class AcpAgentHandle<
     let promptError: unknown = null;
     let stopReason: string | undefined;
     let done = false;
-    // Whether this run has put anything on its stream yet.
-    let emitted = false;
+    // Whether the agent has sent anything for this turn, including updates
+    // the translator drops. Nothing reaches the stream before this is set.
+    let agentActive = false;
 
     // The turn's assistant transcript is folded from the yielded event
     // stream by L2 (the generic Tier-1 → Tier-2 fold, README I9.8), so this
@@ -681,6 +682,7 @@ export class AcpAgentHandle<
         entry.sessionId,
         prepared.blocks,
         (update) => {
+          agentActive = true;
           const evt = acpUpdateToStreamEvent(update, logger);
           if (!evt) {
             logger.info(
@@ -720,6 +722,7 @@ export class AcpAgentHandle<
         // push the request onto the drain queue. Not persisted to the
         // sidecar — permission prompts are live-only interactions.
         (req) => {
+          agentActive = true;
           queue.push({ type: 'permission_request', data: req });
           wake();
         },
@@ -765,7 +768,6 @@ export class AcpAgentHandle<
           // union, but `meta`/`end` are transport-synthesized by the route,
           // never emitted here — narrow to the in-stream union we advertise.
           if (evt && evt.type !== 'meta' && evt.type !== 'end') {
-            emitted = true;
             yield* ctx.drainHostEvents?.() ?? [];
             yield evt;
           }
@@ -805,12 +807,12 @@ export class AcpAgentHandle<
     // nothing to show: the request never left, or the connection closed
     // before any reply or update came back. Fail the same way a session that
     // could not be opened does, by throwing before the first event, so the
-    // turn is recorded as one the agent never received. An error the agent
-    // answered with, and a stopped turn, keep their ordinary ending.
+    // turn is recorded as one with no result. An error the agent answered
+    // with, and a stopped turn, keep their ordinary ending.
     if (
       promptError &&
       !(promptError instanceof RequestError) &&
-      !emitted &&
+      !agentActive &&
       trailingHostEvents.length === 0 &&
       !signal?.aborted
     ) {

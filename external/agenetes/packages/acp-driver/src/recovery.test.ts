@@ -252,6 +252,20 @@ describe('ACP durable history recovery', () => {
       'text_delta',
       'error',
     ]);
+
+    // The agent sent only an update the translator drops, then the
+    // connection closed: it was still at work on the message.
+    prompt.mockImplementationOnce(async (...args: unknown[]) => {
+      const onUpdate = args[2] as (update: unknown) => void;
+      onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      });
+      throw new Error('ACP connection closed');
+    });
+    expect(await run()).toEqual([
+      { type: 'error', data: { error: 'ACP connection closed' } },
+    ]);
   });
 
   it('lets host events still in flight land before the terminal event', async () => {
