@@ -9,11 +9,12 @@
  *       - macOS .app bundle icon (electron-builder)
  *   apps/desktop/build-resources/icon-mac.png  512x512 PNG, macOS shape
  *       - Dock icon in dev on macOS (main.ts); not packaged
- *   apps/desktop/build-resources/icon.png      512x512 PNG
+ *   apps/desktop/build-resources/icon.png      512x512 PNG, 10% margin
  *       - BrowserWindow icon at runtime on Linux (resolveIconPath in main.ts)
  *       - electron-builder picks this up as the Linux installer icon
- *   apps/desktop/build-resources/icon.ico      multi-res ICO
- *       - Windows installer icon + BrowserWindow icon on Win32
+ *   apps/desktop/build-resources/icon.ico      multi-res ICO, edge to edge
+ *       - Windows exe, NSIS installer and uninstaller icon + BrowserWindow
+ *         icon on Win32
  *   apps/web/public/favicon.png                256x256 PNG
  *       - Browser favicon fallback when SVG isn't supported
  *
@@ -138,16 +139,17 @@ async function renderMacPng(size) {
 }
 
 async function main() {
-  // Windows and Linux icons keep a 10% transparent margin around the
-  // logo's own rounded square. The browser favicon stays edge-to-edge
-  // because a browser tab's favicon slot is small enough that any
-  // margin just shrinks the artwork.
+  // The Linux icon keeps a 10% transparent margin around the logo's own
+  // rounded square. The Windows ICO and the browser favicon stay
+  // edge-to-edge: Windows draws an icon filling its canvas, and a margin
+  // only shrinks the artwork in the small taskbar, Explorer and installer
+  // slots.
   const ICON_PAD = 0.1;
 
   // 1024px masters used as input for ICNS / ICO so the embedded
   // 512px and 256px representations are still down-sampled from a
   // hi-res source rather than the 512px files we ship as PNG.
-  const png1024 = await renderPng(1024, ICON_PAD);
+  const icoPng1024 = await renderPng(1024);
   const macPng1024 = await renderMacPng(1024);
 
   const png512 = await renderPng(512, ICON_PAD);
@@ -171,7 +173,7 @@ async function main() {
   await writeFile(join(RESOURCES, 'icon.icns'), icns);
   console.log(`✓ build-resources/icon.icns       (${icns.length} bytes)`);
 
-  const ico = png2icons.createICO(png1024, png2icons.BILINEAR, 0, false);
+  const ico = png2icons.createICO(icoPng1024, png2icons.BILINEAR, 0, false);
   if (!ico) throw new Error('png2icons.createICO returned null');
   await writeFile(join(RESOURCES, 'icon.ico'), ico);
   console.log(`✓ build-resources/icon.ico        (${ico.length} bytes)`);
