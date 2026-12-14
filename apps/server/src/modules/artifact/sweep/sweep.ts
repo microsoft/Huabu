@@ -462,36 +462,54 @@ async function feedTextArtifact(
 /**
  * Follow artifacts that cite artifacts: a page in use keeps its images.
  *
- * Repeats until a round finds no new text artifact in use, so a page citing a
- * page citing an image is followed to the end.
+ * Returns a function that feeds `scanner` every text artifact it mentions,
+ * in `artifacts` and in `held` alike (the live one when a name is in both),
+ * and repeats until a round finds no new one, so a page citing a page citing
+ * an image is followed to the end. It remembers what it read, so calling it
+ * again after the scanner learned more only reads what is new.
  */
-async function feedTextArtifacts(
+function createTextFollower(
   found: readonly SpaceBlobsFound[],
   scanner: MentionScanner,
   longestName: number,
   signal: AbortSignal | undefined,
-): Promise<void> {
+): () => Promise<void> {
   const read = new Set<string>();
-  for (;;) {
-    let progressed = false;
-    for (const { canvasId, artifacts } of found) {
-      const scope = space(canvasId).artifacts;
-      for (const blob of artifacts) {
-        const key = `${canvasId}\0${blob.name}`;
-        if (
-          read.has(key) ||
-          !isTextName(blob.name) ||
-          !scanner.mentioned.has(blob.name)
-        )
-          continue;
-        read.add(key);
-        const before = scanner.mentioned.size;
-        await feedTextArtifact(scope, blob.name, scanner, longestName, signal);
-        progressed ||= scanner.mentioned.size > before;
+  return async () => {
+    for (;;) {
+      let progressed = false;
+      for (const { canvasId, artifacts, held } of found) {
+        const blobs = space(canvasId);
+        const live = new Set(artifacts.map((blob) => blob.name));
+        const candidates = [
+          ...artifacts.map((blob) => ({ blob, scope: blobs.artifacts })),
+          ...held
+            .filter((blob) => !live.has(blob.name))
+            .map((blob) => ({ blob, scope: blobs.held })),
+        ];
+        for (const { blob, scope } of candidates) {
+          const key = `${canvasId}\0${blob.name}`;
+          if (
+            read.has(key) ||
+            !isTextName(blob.name) ||
+            !scanner.mentioned.has(blob.name)
+          )
+            continue;
+          read.add(key);
+          const before = scanner.mentioned.size;
+          await feedTextArtifact(
+            scope,
+            blob.name,
+            scanner,
+            longestName,
+            signal,
+          );
+          progressed ||= scanner.mentioned.size > before;
+        }
       }
+      if (!progressed || scanner.complete) return;
     }
-    if (!progressed || scanner.complete) return;
-  }
+  };
 }
 
 /**
@@ -618,6 +636,18 @@ async function feedWorkspaceAgain(
   return true;
 }
 
+/** What the second look at the Workspace needs of the pass that precedes it. */
+interface SecondLook {
+  readonly canvasIds: readonly string[];
+  readonly conversations: SweepConversations;
+  /** What the pass saw of each conversation when it finished reading. */
+  readonly seen: Seen;
+  /** Every artifact name of the Workspace, in `artifacts` and in `held`. */
+  readonly names: ReadonlySet<string>;
+  readonly found: readonly SpaceBlobsFound[];
+  readonly longestName: number;
+}
+
 /**
  * Decide a batch with the writes of every Space held back: read the
  * Workspace once more for the batch's names, and remove only what is still
@@ -627,27 +657,35 @@ async function feedWorkspaceAgain(
  */
 async function decide(
   batch: readonly Pending[],
-  canvasIds: readonly string[],
-  conversations: SweepConversations,
-  seen: Seen,
+  look: SecondLook,
   report: SweepReport,
   done: Map<string, Done>,
   sameWorkspace: () => void,
   signal: AbortSignal | undefined,
 ): Promise<void> {
-  await withCanvasMutexes(canvasIds, async () => {
+  await withCanvasMutexes(look.canvasIds, async () => {
     sameWorkspace();
-    const final = createMentionScanner(batch.map(({ blob }) => blob.name));
+    // Every name, not only the batch's: a page that a node took up since the
+    // pass read keeps its images, whichever batch they are in.
+    const final = createMentionScanner(look.names);
+    // The stamps are this batch's own; another batch reads what it needs.
+    const seen: Seen = new Map(
+      [...look.seen].map(([canvasId, stamps]) => [canvasId, new Map(stamps)]),
+    );
     const steady = await feedWorkspaceAgain(
       final,
-      canvasIds,
-      conversations,
+      look.canvasIds,
+      look.conversations,
       seen,
       signal,
     );
+    if (steady)
+      await createTextFollower(look.found, final, look.longestName, signal)();
 
     for (const { canvasId, blob, kind } of batch) {
       signal?.throwIfAborted();
+      // Each removal acts on the Workspace the pass started in.
+      sameWorkspace();
       const blobs = space(canvasId);
       const record = doneOf(done, canvasId);
       const unused = steady && !final.mentioned.has(blob.name);
@@ -745,6 +783,9 @@ export async function sweepWorkspace(
     if (read.stale.size > 0) stale.set(canvasId, read.stale);
   }
   await feedWorkspaceSettings(scanner, signal);
+  const followText = createTextFollower(found, scanner, longestName, signal);
+  // Every read that can fail is done before anything is removed.
+  await followText();
 
   // Everything has been read. Conversations nobody can reach go now, before
   // any file is judged, so that one found to be alive can still be read.
@@ -784,7 +825,7 @@ export async function sweepWorkspace(
       signal,
     );
   }
-  await feedTextArtifacts(found, scanner, longestName, signal);
+  await followText();
   const used = scanner.mentioned;
   // Use is decided across the Workspace, so one Space that cannot say what
   // it cites leaves every Space's files where they are.
@@ -865,12 +906,18 @@ export async function sweepWorkspace(
     const blobs = space(item.canvasId);
     if (await copy(blobs.artifacts, blobs.held, item.blob)) copied.push(item);
   }
+  const look: SecondLook = {
+    canvasIds,
+    conversations,
+    seen,
+    names,
+    found,
+    longestName,
+  };
   for (let start = 0; start < copied.length; start += BATCH_SIZE)
     await decide(
       copied.slice(start, start + BATCH_SIZE),
-      canvasIds,
-      conversations,
-      seen,
+      look,
       report,
       done,
       sameWorkspace,

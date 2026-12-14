@@ -708,6 +708,54 @@ forEachProductProfile((profile, label) => {
       );
     });
 
+    it('keeps the images of a page a node took up after the Spaces were read', async () => {
+      const page = 'artifact-latepage-0000-4000-8000-000000000000.html';
+      const image = png('lateimg0');
+      await space(canvasId).artifacts.put(
+        page,
+        Buffer.from(`<img src="${image}">`),
+      );
+      await space(canvasId).artifacts.put(image, Buffer.from(image));
+
+      await sweepWith(
+        meanwhile(() =>
+          writeNodes(canvasId, [
+            { id: 'node-late-page', type: 'web', record: { src: page } },
+          ]),
+        ),
+      );
+
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        expect.arrayContaining([page, image]),
+      );
+      expect(await names(canvasId, 'held')).not.toContain(image);
+    });
+
+    it('does not delete the images of a set-aside page that is named again', async () => {
+      const page = 'artifact-heldpage-0000-4000-8000-000000000000.html';
+      const image = png('heldimg0');
+      await space(canvasId).artifacts.put(
+        page,
+        Buffer.from(`<img src="${image}">`),
+      );
+      await space(canvasId).artifacts.put(image, Buffer.from(image));
+      await sweep(15);
+      expect(await names(canvasId, 'held')).toEqual(
+        expect.arrayContaining([page, image]),
+      );
+      await writeNodes(canvasId, [
+        { id: 'node-page-again', type: 'web', record: { src: page } },
+      ]);
+
+      // Past the hold: the page is put back, and its image with it.
+      await sweep(4);
+
+      expect(await names(canvasId, 'artifacts')).toEqual(
+        expect.arrayContaining([page, image]),
+      );
+      expect(await names(canvasId, 'held')).not.toContain(image);
+    });
+
     describe('a conversation no node owns', () => {
       const lostThreadId = 'thread-sweep-lost';
       const lostFile = png('lostchat');
