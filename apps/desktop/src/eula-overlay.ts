@@ -85,9 +85,13 @@ async function openEula(
       view.setBounds({ x: 0, y: 0, width, height });
     };
     // Views added later (a Tab opening as the app starts) go above earlier
-    // ones; adding this one again puts it back on top.
+    // ones; adding this one again puts it back on top. It is left alone
+    // while it already is.
     const raise = (): void => {
-      if (!window.isDestroyed()) window.contentView.addChildView(view);
+      if (window.isDestroyed()) return;
+      const { children } = window.contentView;
+      if (children[children.length - 1] !== view)
+        window.contentView.addChildView(view);
     };
     const raiseTimer = setInterval(raise, 250);
     let settled = false;
@@ -129,14 +133,10 @@ async function openEula(
     });
     ipcMain.handle('eula:respond', (event, decision: unknown) => {
       assertSender(event);
-      if (
-        mode === 'view'
-          ? decision !== 'close'
-          : decision !== 'agree' && decision !== 'decline'
-      ) {
-        throw new Error('Invalid EULA decision.');
-      }
-      finish(decision);
+      if (mode === 'view' && decision === 'close') finish('close');
+      else if (mode !== 'view' && decision === 'agree') finish('agree');
+      else if (mode !== 'view' && decision === 'decline') finish('decline');
+      else throw new Error('Invalid EULA decision.');
     });
     ipcMain.handle('eula:set-language', (event, value: unknown) => {
       assertSender(event);

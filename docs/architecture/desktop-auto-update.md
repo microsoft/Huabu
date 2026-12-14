@@ -64,7 +64,7 @@ The root MIT `LICENSE` is unchanged and continues to govern repository source co
 
 Every packaged application contains `EULA.txt` in its resources directory (`Huabu.app/Contents/Resources` on macOS); Windows additionally includes it at the installation root. The `afterPack` hook verifies the text before any signing, and the final updater ZIP inherits it from the signed app. Never insert or edit license files after signing or notarization. ADO remains ZIP-only on macOS; local/manual fallback DMGs include the generated English license. Both release publishers attach a standalone `EULA.txt` and link to it from release notes, with one publication owner to avoid parallel upload races.
 
-The packaged-only, versioned in-app acceptance gate described in [Desktop Cold Start](./desktop-startup.md#packaged-application-license) also covers direct ZIP installs and auto-updates. Installer acceptance does not bypass the application gate. When changing the agreement, update the canonical text, regenerate the RTF and bump `EULA_VERSION` as appropriate.
+The packaged-only, versioned acceptance dialog described in [Desktop Cold Start](./desktop-startup.md#packaged-application-license) also covers direct ZIP installs and auto-updates, and background update checks do not begin until it is accepted. Installer acceptance does not bypass the application gate. When changing the agreement, update the canonical text, regenerate the RTF and bump `EULA_VERSION` as appropriate.
 
 ## TypeScript build toolchain
 

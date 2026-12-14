@@ -931,6 +931,14 @@
     "switchConfirmTabs": "会先保存未保存的修改，并关闭所有打开的 Space 标签页。",
     "saveAndSwitch": "保存并切换"
   },
+  "eula": {
+    "title": "用户协议",
+    "updatedTitle": "用户协议已更新",
+    "decline": "不同意并退出",
+    "agreeAndContinue": "同意并继续",
+    "agree": "同意",
+    "fullText": "协议全文"
+  },
   "onboarding": {
     "homeFolderTitle": "你的内容保存在哪里？",
     "nameTitle": "给你的工作区起个名字",

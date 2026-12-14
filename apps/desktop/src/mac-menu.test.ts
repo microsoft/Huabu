@@ -4,7 +4,7 @@
 import { BrowserWindow, Menu } from 'electron';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { applyApplicationMenu } from './mac-menu.js';
+import { applyApplicationMenu, setMenuLocked } from './mac-menu.js';
 
 vi.mock('electron', () => ({
   app: { getName: () => 'Huabu' },
@@ -105,4 +105,57 @@ it('focuses active content before dispatching native Settings', () => {
   expect(contents.focus.mock.invocationCallOrder[0]).toBeLessThan(
     contents.send.mock.invocationCallOrder[0],
   );
+});
+
+it('switches off what acts on the app while the agreement waits, and back on after', () => {
+  const main = new BrowserWindow();
+  const closeTab = vi.fn();
+  const send = vi.fn();
+  const contents = { isDestroyed: () => false, focus: vi.fn(), send };
+  applyApplicationMenu(
+    () => main,
+    () => contents as unknown as Electron.WebContents,
+    closeTab,
+  );
+  const items = () => {
+    const template = vi.mocked(Menu.buildFromTemplate).mock.calls.at(-1)?.[0];
+    return (template ?? []).flatMap((menu) =>
+      Array.isArray(menu.submenu)
+        ? menu.submenu.flatMap((item) =>
+            Array.isArray(item.submenu) ? item.submenu : [item],
+          )
+        : [],
+    );
+  };
+  const acting = () => items().filter((item) => item.click && !item.role);
+
+  setMenuLocked(true);
+  // Every command but closing the window is off; roles are left alone.
+  expect(
+    acting()
+      .filter((item) => item.accelerator !== 'CmdOrCtrl+W')
+      .map((item) => item.enabled),
+  ).toSatisfy((enabled: unknown[]) =>
+    enabled.every((value) => value === false),
+  );
+  expect(items().find((item) => item.role === 'quit')?.enabled).toBeUndefined();
+  // Even an item that could still be reached sends nothing.
+  for (const item of acting())
+    if (item.accelerator !== 'CmdOrCtrl+W')
+      item.click?.({} as Electron.MenuItem, main, {} as Electron.KeyboardEvent);
+  expect(send).not.toHaveBeenCalled();
+  // Closing the window leaves the agreement unanswered; no Tab is closed.
+  closeMenuItem()({} as Electron.MenuItem, main, {} as Electron.KeyboardEvent);
+  expect(closeTab).not.toHaveBeenCalled();
+  expect(main.close).toHaveBeenCalledOnce();
+
+  setMenuLocked(false);
+  const settings = items().find((item) => item.accelerator === 'CmdOrCtrl+,');
+  expect(settings?.enabled).toBe(true);
+  settings?.click?.(
+    {} as Electron.MenuItem,
+    main,
+    {} as Electron.KeyboardEvent,
+  );
+  expect(send).toHaveBeenCalledWith('menu:command', 'open-settings');
 });

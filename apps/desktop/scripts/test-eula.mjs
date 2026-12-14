@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-/* global window, getComputedStyle */
+/* global window, document, getComputedStyle */
 
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -22,26 +22,42 @@ const temporary = await mkdtemp(join(tmpdir(), 'huabu-eula-smoke-'));
 const userData = join(temporary, 'user-data');
 const harness = join(temporary, 'main.cjs');
 const consentModule = join(desktop, 'dist', 'eula-consent.js');
-const windowModule = join(desktop, 'dist', 'eula-window.js');
+const overlayModule = join(desktop, 'dist', 'eula-overlay.js');
+// A window standing in for the app: one button underneath the agreement,
+// counting the clicks that reach it.
+const underneath = `data:text/html,${encodeURIComponent(
+  '<title>app</title><body style="margin:0"><button id="under" style="position:fixed;inset:36px 0 0 0;width:100%" onclick="window.clicks=(window.clicks||0)+1">app</button>',
+)}`;
 await writeFile(
   harness,
   `
-const { app } = require('electron');
-const { requireEulaAcceptance } = require(${JSON.stringify(consentModule)});
-const { showEula } = require(${JSON.stringify(windowModule)});
+const { app, BrowserWindow } = require('electron');
+const { readEulaAcceptance, recordEulaAcceptance } = require(${JSON.stringify(consentModule)});
+const { showEula } = require(${JSON.stringify(overlayModule)});
 app.setPath('userData', ${JSON.stringify(userData)});
 app.setAppPath(${JSON.stringify(desktop)});
 app.on('window-all-closed', () => {});
-let result;
+let window;
+let outcome;
+let language = null;
 globalThis.eulaTest = {
-  request() {
-    result = requireEulaAcceptance({
-      isPackaged: true, userData: app.getPath('userData'),
-      requestAcceptance: () => showEula(true)
-    });
+  async open() {
+    window = new BrowserWindow({ width: 1280, height: 800, show: process.env.HUABU_EULA_SHOW === '1' });
+    await window.loadURL(${JSON.stringify(underneath)});
   },
-  view() { result = showEula(false); },
-  result() { return result; }
+  close() { window.close(); },
+  acceptance: () => readEulaAcceptance({ isPackaged: true, userData: app.getPath('userData') }),
+  // What the app does at startup: ask when the record calls for it, and
+  // record an agreement itself.
+  ask(mode) {
+    outcome = showEula(window, mode, { get: () => language, set: (value) => { language = value; } })
+      .then(async (result) => {
+        if (result === 'agree') await recordEulaAcceptance(app.getPath('userData'));
+        return result;
+      });
+  },
+  outcome: () => outcome,
+  language: () => language,
 };
 `,
 );
@@ -55,126 +71,121 @@ try {
     env: environment,
   });
   electron.context().setDefaultTimeout(15_000);
-  const prompt = async (viewer = false) => {
+  const outcome = () => electron.evaluate(() => globalThis.eulaTest.outcome());
+  const openApp = async () => {
     const opened = electron.waitForEvent('window');
-    await electron.evaluate((_electron, viewer) => {
-      if (viewer) globalThis.eulaTest.view();
-      else globalThis.eulaTest.request();
-    }, viewer);
+    await electron.evaluate(() => globalThis.eulaTest.open());
     const page = await opened;
-    await page
-      .getByRole('heading', { name: 'Huabu End-User License Agreement' })
-      .waitFor();
+    await page.locator('#under').waitFor();
     return page;
   };
-  let page = await prompt();
+  const ask = async (mode) => {
+    const opened = electron.waitForEvent('window');
+    await electron.evaluate(
+      (_electron, mode) => globalThis.eulaTest.ask(mode),
+      mode,
+    );
+    const page = await opened;
+    await page.getByRole('dialog').waitFor();
+    return page;
+  };
+  const clicks = (app) => app.evaluate(() => window.clicks ?? 0);
+  // A real pointer press on the window, wherever it lands.
+  const press = async (app, x, y) => {
+    await app.mouse.click(x, y);
+    await app.waitForTimeout(100);
+  };
+
+  const recordPath = join(userData, 'eula-acceptance.json');
+  assert.equal(
+    await electron.evaluate(() => globalThis.eulaTest.acceptance()),
+    'missing',
+  );
+  let app = await openApp();
+  await press(app, 100, 700);
+  assert.equal(await clicks(app), 1, 'The stand-in app must take clicks.');
+
+  // A new install: the agreement, as a dialog over the app.
+  let page = await ask('accept');
   const dialog = await page.getByRole('dialog').boundingBox();
   const viewport = await page.evaluate(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
   }));
-  assert.ok(Math.abs(dialog.x) < 1, 'The agreement must reach the left edge.');
+  assert.equal(dialog.width, 520);
+  assert.equal(dialog.height, 400);
   assert.ok(
-    Math.abs(dialog.x + dialog.width - viewport.width) < 1,
-    'The agreement must reach the right edge.',
+    Math.abs(dialog.x + dialog.width / 2 - viewport.width / 2) < 1,
+    'The dialog must be centred in the window.',
   );
   assert.ok(
-    Math.abs(dialog.y + dialog.height - viewport.height) < 1,
-    'The agreement must reach the bottom edge.',
+    Math.abs(dialog.y + dialog.height / 2 - (36 + (viewport.height - 36) / 2)) <
+      1,
+    'The dialog must be centred below the title strip.',
   );
-  if (process.platform === 'win32') {
-    const chrome = await page.locator('header').boundingBox();
-    const overlayHeight = await page.evaluate(
-      () => window.navigator.windowControlsOverlay.getTitlebarAreaRect().height,
-    );
-    assert.ok(chrome.height > 0);
-    assert.equal(chrome.height, overlayHeight);
-    assert.ok(Math.abs(dialog.y - chrome.y - chrome.height) < 1);
-    const rail = await page.locator('aside').boundingBox();
-    const railCaption = await page.locator('header > div').boundingBox();
-    assert.equal(railCaption.x, rail.x);
-    assert.equal(railCaption.width, rail.width);
-    assert.equal(railCaption.y + railCaption.height, rail.y);
-    assert.deepEqual(
-      await page.locator('header > div, aside').evaluateAll((elements) =>
-        elements.map((element) => {
-          const style = getComputedStyle(element);
-          return {
-            background: style.backgroundColor,
-            border: style.borderRightColor,
-            borderWidth: style.borderRightWidth,
-          };
-        }),
-      ),
-      Array(2).fill(
-        await page.locator('aside').evaluate((element) => {
-          const style = getComputedStyle(element);
-          return {
-            background: style.backgroundColor,
-            border: style.borderRightColor,
-            borderWidth: style.borderRightWidth,
-          };
-        }),
-      ),
-    );
-    assert.equal(
-      await page
-        .locator('header')
-        .evaluate((element) => getComputedStyle(element).webkitAppRegion),
-      'drag',
-    );
-  } else {
-    assert.ok(Math.abs(dialog.y) < 1, 'The agreement must reach the top edge.');
-  }
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.body).backgroundColor),
+    'rgba(0, 0, 0, 0)',
+    'The app must show through around the dialog.',
+  );
   const canonical = await readFile(
     join(desktop, 'packaging', 'EULA.txt'),
     'utf8',
   );
-  const displayedParagraphs = await page
-    .getByRole('region', { name: 'Full license agreement' })
-    .locator('article > *')
-    .allTextContents();
   assert.deepEqual(
-    displayedParagraphs,
+    await page.locator('article > *').allTextContents(),
     canonical.trim().split(/\r?\n\s*\r?\n/),
   );
-  const isolated = await page.evaluate(() => ({
-    node: typeof window.require,
-    generalBridge: typeof window.electronBridge,
-  }));
-  assert.deepEqual(isolated, { node: 'undefined', generalBridge: 'undefined' });
-  await page.getByRole('button', { name: 'Decline', exact: true }).click();
-  assert.equal(
-    await electron.evaluate(() => globalThis.eulaTest.result()),
-    false,
+  assert.deepEqual(
+    await page.evaluate(() => ({
+      node: typeof window.require,
+      generalBridge: typeof window.electronBridge,
+    })),
+    { node: 'undefined', generalBridge: 'undefined' },
   );
-  await assert.rejects(readFile(join(userData, 'eula-acceptance.json')));
+  // Nothing underneath can be reached, beside the dialog or on the strip.
+  await press(app, 100, 700);
+  await press(app, 640, 18);
+  assert.equal(
+    await clicks(app),
+    1,
+    'The app must be out of reach while the agreement waits.',
+  );
+  // Escape does not dismiss it.
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 1);
+  // The language chosen here is the app's.
+  await page.locator('button[aria-haspopup="menu"]').click();
+  await page.getByRole('menuitemradio', { name: '简体中文' }).click();
+  await page.getByRole('heading', { name: '用户协议', exact: true }).waitFor();
+  assert.equal(
+    await electron.evaluate(() => globalThis.eulaTest.language()),
+    'zh-CN',
+  );
+  await page.getByRole('button', { name: '不同意并退出', exact: true }).click();
+  assert.equal(await outcome(), 'decline');
+  await assert.rejects(readFile(recordPath));
+  await press(app, 100, 700);
+  assert.equal(await clicks(app), 2, 'The app is back once it is gone.');
 
-  page = await prompt();
-  await page.close();
-  assert.equal(
-    await electron.evaluate(() => globalThis.eulaTest.result()),
-    false,
-  );
+  // Closing the window answers nothing.
+  page = await ask('accept');
+  await electron.evaluate(() => globalThis.eulaTest.close());
+  assert.equal(await outcome(), 'window-closed');
+  await assert.rejects(readFile(recordPath));
 
-  page = await prompt();
-  await page.getByRole('button', { name: 'Agree', exact: true }).click();
-  assert.equal(
-    await electron.evaluate(() => globalThis.eulaTest.result()),
-    true,
-  );
-  const recordPath = join(userData, 'eula-acceptance.json');
+  // Agreeing is recorded, and found on the next start.
+  app = await openApp();
+  page = await ask('accept');
+  await page.getByRole('button', { name: '同意并继续', exact: true }).click();
+  assert.equal(await outcome(), 'agree');
   const accepted = await readFile(recordPath, 'utf8');
-  await electron.evaluate(() => globalThis.eulaTest.request());
   assert.equal(
-    await electron.evaluate(() => globalThis.eulaTest.result()),
-    true,
-  );
-  assert.equal(
-    electron.windows().filter((window) => !window.isClosed()).length,
-    0,
+    await electron.evaluate(() => globalThis.eulaTest.acceptance()),
+    'accepted',
   );
 
+  // A changed agreement asks again, saying so, without the language choice.
   await writeFile(
     recordPath,
     JSON.stringify({
@@ -182,36 +193,22 @@ try {
       acceptedAt: new Date().toISOString(),
     }),
   );
-  page = await prompt();
-  await page.getByRole('button', { name: 'Agree', exact: true }).click();
   assert.equal(
-    await electron.evaluate(() => globalThis.eulaTest.result()),
-    true,
+    await electron.evaluate(() => globalThis.eulaTest.acceptance()),
+    'outdated',
   );
+  page = await ask('updated');
+  await page
+    .getByRole('heading', { name: '用户协议已更新', exact: true })
+    .waitFor();
+  assert.equal(await page.locator('button[aria-haspopup="menu"]').count(), 0);
+  await page.getByRole('button', { name: '同意', exact: true }).click();
+  assert.equal(await outcome(), 'agree');
   const renewed = await readFile(recordPath, 'utf8');
   assert.notEqual(renewed, accepted);
 
-  page = await prompt(true);
-  const closeGaps = await page
-    .getByRole('button', { name: 'Close', exact: true })
-    .evaluate((button) => {
-      const footer = button.closest('footer');
-      const style = getComputedStyle(footer);
-      const outer = footer.getBoundingClientRect();
-      const inner = button.getBoundingClientRect();
-      return {
-        right: outer.right - parseFloat(style.paddingRight) - inner.right,
-        bottom: outer.bottom - parseFloat(style.paddingBottom) - inner.bottom,
-      };
-    });
-  assert.ok(
-    Math.abs(closeGaps.right) < 1,
-    'Close must align to the right inset.',
-  );
-  assert.ok(
-    Math.abs(closeGaps.bottom) < 1,
-    'Close must align to the bottom inset.',
-  );
+  // Opened to be read: it only closes, and cannot be answered.
+  page = await ask('view');
   const rejected = await page.evaluate(async () => {
     try {
       await window.huabuEula.respond('agree');
@@ -221,11 +218,11 @@ try {
     }
   });
   assert.equal(rejected, true);
-  await page.getByRole('button', { name: 'Close', exact: true }).click();
-  await electron.evaluate(() => globalThis.eulaTest.result());
+  await page.keyboard.press('Escape');
+  assert.equal(await outcome(), 'close');
   assert.equal(await readFile(recordPath, 'utf8'), renewed);
   console.log(
-    'EULA Electron smoke passed: full text, isolation, decline, close, agree, restart, version change, read-only viewer.',
+    'EULA Electron smoke passed: dialog over the app, full text, isolation, app out of reach, language, decline, window close, agree, restart, version change, read-only viewer.',
   );
 } finally {
   if (electron) await electron.close();

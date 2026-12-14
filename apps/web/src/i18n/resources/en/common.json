@@ -931,6 +931,14 @@
     "switchConfirmTabs": "Unsaved changes are saved first, then every open Space tab is closed.",
     "saveAndSwitch": "Save and switch"
   },
+  "eula": {
+    "title": "User Agreement",
+    "updatedTitle": "The User Agreement has changed",
+    "decline": "Decline and quit",
+    "agreeAndContinue": "Agree and continue",
+    "agree": "Agree",
+    "fullText": "Full agreement"
+  },
   "onboarding": {
     "homeFolderTitle": "Where should your work be kept?",
     "nameTitle": "Name your Workspace",

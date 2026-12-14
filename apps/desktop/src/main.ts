@@ -65,10 +65,18 @@ import {
 } from './desktop-tabs.js';
 import { serveDeviceCredential } from './device-credential-port.js';
 import { manageDownloads, type DownloadHost } from './downloads.js';
-import { requireEulaAcceptance } from './eula-consent.js';
-import { showEula } from './eula-window.js';
+import {
+  readEulaAcceptance,
+  recordEulaAcceptance,
+  type EulaAcceptance,
+} from './eula-consent.js';
+import { showEula } from './eula-overlay.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
-import { applyApplicationMenu, registerMenuIpc } from './mac-menu.js';
+import {
+  applyApplicationMenu,
+  registerMenuIpc,
+  setMenuLocked,
+} from './mac-menu.js';
 import { registerPagePreviewIpc } from './page-previews.js';
 import {
   promptForRemoteBasicAuth,
@@ -1363,6 +1371,68 @@ const downloadHost: DownloadHost = {
   finished: (filePath) => app.dock?.downloadFinished(filePath),
 };
 
+/** Where consent stands; `accepted` on a source run, which has no gate. */
+let eulaAcceptance: EulaAcceptance = 'accepted';
+/** What startup holds back until the agreement is accepted; run once. */
+let afterEulaAccepted: (() => void) | undefined;
+
+function runAfterEulaAccepted(): void {
+  const run = afterEulaAccepted;
+  afterEulaAccepted = undefined;
+  run?.();
+}
+
+/**
+ * The app's interface language as the agreement dialog reads and changes it:
+ * the same application preference Settings writes, so every open page
+ * follows.
+ */
+const eulaLanguage = {
+  get: (): string | null =>
+    desktopTabs?.getPreference('huabu.language') ?? null,
+  set: (language: string): void => {
+    desktopTabs?.setApplicationPreference('huabu.language', language);
+  },
+};
+
+/**
+ * Ask for the agreement to be accepted, as a dialog over the main window.
+ *
+ * The app is already open underneath, and stays out of reach until there is
+ * an answer: the dialog's view covers the whole window, and the menu bar,
+ * which it cannot cover, is locked. Agreeing records it and releases what
+ * startup held back; declining quits, which stops the Server like any quit.
+ * Closing the window answers nothing, so the next window asks again.
+ */
+function requestEulaAcceptance(window: BrowserWindow): void {
+  setMenuLocked(true);
+  void showEula(
+    window,
+    eulaAcceptance === 'missing' ? 'accept' : 'updated',
+    eulaLanguage,
+  )
+    .then(async (outcome) => {
+      if (outcome === 'window-closed') return;
+      if (outcome !== 'agree') {
+        app.quit();
+        return;
+      }
+      await recordEulaAcceptance(app.getPath('userData'));
+      eulaAcceptance = 'accepted';
+      setMenuLocked(false);
+      desktopTabs?.activeContents?.focus();
+      runAfterEulaAccepted();
+    })
+    .catch((error: unknown) => {
+      console.error('[desktop] EULA acceptance failed:', error);
+      dialog.showErrorBox(
+        'Huabu could not verify license acceptance',
+        error instanceof Error ? error.message : String(error),
+      );
+      app.quit();
+    });
+}
+
 /**
  * What every session holding the application's own pages gets: the
  * permission and download policy, and the launch token on its requests.
@@ -1490,6 +1560,9 @@ function createWindow(url: string): void {
     (webSession) => configureWebSession(new URL(url).origin, webSession),
   );
   desktopTabs.guard(win.webContents);
+  // Every main window opened before the agreement is accepted carries it,
+  // including one reopened from the Dock after the first was closed.
+  if (eulaAcceptance !== 'accepted') requestEulaAcceptance(win);
   void win.loadURL(new URL('/_desktop', url).href).catch((error: unknown) => {
     console.error('[desktop] Could not load Tab shell:', error);
     dialog.showErrorBox('Could not load Huabu', String(error));
@@ -1569,13 +1642,15 @@ app.whenReady().then(async () => {
     return;
   }
 
+  // Whether the agreement still has to be accepted is known before anything
+  // starts; it is asked for once the main window exists, as a dialog over it
+  // (see `requestEulaAcceptance`). An unreadable record stops startup.
   try {
-    const accepted = await requireEulaAcceptance({
+    eulaAcceptance = await readEulaAcceptance({
       isPackaged: app.isPackaged,
       userData: app.getPath('userData'),
-      requestAcceptance: () => showEula(true),
     });
-    if (!accepted || quitInFlight) {
+    if (quitInFlight) {
       app.quit();
       return;
     }
@@ -1634,7 +1709,11 @@ app.whenReady().then(async () => {
   registerDiagnosticsIpc();
   ipcMain.handle('eula:open', (event) => {
     assertApplicationSender(event);
-    return showEula(false, mainWindow ?? undefined).then(() => undefined);
+    if (!mainWindow) return undefined;
+    return showEula(mainWindow, 'view', eulaLanguage).then(() => {
+      // Keys went to the agreement while it was shown.
+      desktopTabs?.activeContents?.focus();
+    });
   });
   if (!requestedRemoteOrigin) {
     registerDialogIpc();
@@ -1816,14 +1895,18 @@ app.whenReady().then(async () => {
         remoteCredentials,
       );
     }
+    // What waits for the agreement: connecting this computer to someone
+    // else's Server, and looking for updates. Neither is needed to show the
+    // app, and both act for the person beyond showing it.
+    afterEulaAccepted = () => {
+      if (requestedRemoteOrigin) registerLocalAgent(requestedRemoteOrigin);
+      // Begin background update checks now that a window exists to receive
+      // status events. No-op unless the app is packaged.
+      startAutoUpdateChecks();
+    };
     createWindow(applicationUrl);
     startupPending = false;
-    if (requestedRemoteOrigin) {
-      registerLocalAgent(requestedRemoteOrigin);
-    }
-    // Begin background update checks now that a window exists to receive
-    // status events. No-op unless the app is packaged.
-    startAutoUpdateChecks();
+    if (eulaAcceptance === 'accepted') runAfterEulaAccepted();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // Take the splash down first: it is frameless and would otherwise sit
