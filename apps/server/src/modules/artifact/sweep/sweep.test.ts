@@ -1238,6 +1238,15 @@ forEachProductProfile((profile, label) => {
         expect(await names(canvasId, 'held')).toContain(queuedFile);
       });
 
+      it('keeps a file a message that failed to be delivered still names', async () => {
+        await dispatch();
+        await dispatchStore.update(requestId, { stage: 'failed' });
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'artifacts')).toContain(queuedFile);
+      });
+
       it('does not keep a file for a message of another Workspace', async () => {
         await dispatch('another-workspace');
 

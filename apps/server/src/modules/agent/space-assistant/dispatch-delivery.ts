@@ -222,7 +222,21 @@ export async function deliverToWorker(
   const target =
     (await agentThreadService.resolveFixedTarget(canvasId, threadId)) ??
     (await agentThreadService.resolveTarget(canvasId, threadId));
-  if (!target) throw new WorkerGoneError(threadId);
+  if (!target) {
+    // The worker may have taken this very message before its node was
+    // deleted and the Server stopped: it is then delivered, not undelivered.
+    if (
+      await agentThreadService.hasAcceptedRequest(canvasId, threadId, requestId)
+    )
+      return {
+        kind: 'to_worker',
+        nodeId: record.decision?.nodeId ?? '',
+        threadId,
+        title: record.decision?.title || 'Agent',
+        delivery: 'new_turn',
+      };
+    throw new WorkerGoneError(threadId);
+  }
   const binding: AgentBinding = target.agentBinding ?? record.body.agentBinding;
   const outcome = (delivery: SpaceDispatchDelivery): SpaceDispatchOutcome => ({
     kind: 'to_worker',

@@ -11,9 +11,10 @@
  * (`modules/artifact/sweep`) asks for it on every pass and again before it
  * removes anything.
  *
- * A settled dispatch is fed too. It has been accepted by a conversation, which
- * counts for itself, and its stored body is cut down to its words, so reading
- * it costs nothing and cannot keep more than a few words.
+ * A settled dispatch is fed too. A delivered one has been accepted by a
+ * conversation, which counts for itself, and its stored body is cut down to
+ * its words. One that failed keeps its whole message until the queue prunes it
+ * (a day), the only copy of what the person sent, and its files with it.
  */
 
 import { DISPATCH_RECORD_KEY } from './dispatch-store.js';

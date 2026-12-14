@@ -173,8 +173,10 @@ export const dispatchStore = {
       const record = document.dispatches[requestId];
       if (!record) return undefined;
       Object.assign(record, patch, { updatedAt: now });
-      // A settled dispatch keeps its words, not the screenshots and files it carried.
-      if (record.stage === 'done' || record.stage === 'failed')
+      // A delivered dispatch keeps its words, not the screenshots and files it
+      // carried. One that failed keeps all of it until it is pruned: it is
+      // the only copy of a message the person has already sent.
+      if (record.stage === 'done')
         record.body = {
           ...record.body,
           turn: { content: record.body.turn.content },

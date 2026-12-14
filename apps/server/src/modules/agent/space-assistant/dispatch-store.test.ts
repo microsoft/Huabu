@@ -77,6 +77,12 @@ describe('dispatchStore', () => {
     expect(done?.body.turn).toEqual({ content: 'hello' });
   });
 
+  it('keeps what a failed dispatch carried, the only copy of a message already sent', async () => {
+    await dispatchStore.add(body('r1'), context);
+    const failed = await dispatchStore.update('r1', { stage: 'failed' });
+    expect(failed?.body.turn.canvasContext).toBeDefined();
+  });
+
   it('keeps what an open dispatch carries', async () => {
     await dispatchStore.add(body('r1'), context);
     const open = await dispatchStore.update('r1', { stage: 'decided' });

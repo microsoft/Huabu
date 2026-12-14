@@ -123,6 +123,17 @@ describe('deliverToWorker', () => {
     );
   });
 
+  it('counts a message the worker took before its node was deleted as delivered, not as a worker gone', async () => {
+    mocks.thread.resolveFixedTarget.mockResolvedValue(null);
+    mocks.thread.resolveTarget.mockResolvedValue(null);
+    mocks.thread.hasAcceptedRequest.mockResolvedValue(true);
+    expect(await deliverToWorker(record())).toMatchObject({
+      kind: 'to_worker',
+      delivery: 'new_turn',
+    });
+    expect(mocks.thread.invoke).not.toHaveBeenCalled();
+  });
+
   it('starts a turn on an idle worker, once per request id', async () => {
     const outcome = await deliverToWorker(record());
     expect(outcome).toMatchObject({ kind: 'to_worker', delivery: 'new_turn' });

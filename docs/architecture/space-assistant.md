@@ -42,7 +42,7 @@ Idempotency per step: ids are reserved when the decision is recorded; node creat
 
 ## Durable queue
 
-[dispatch-store.ts](../../apps/server/src/modules/agent/space-assistant/dispatch-store.ts) keeps every unsettled dispatch and the recent settled ones (200, 24 hours) in one server record, `space-dispatches`, changed only by atomic read-modify-write. A record that no longer fits its schema is dropped, not the queue. A settled dispatch drops its screenshots and files and keeps its words.
+[dispatch-store.ts](../../apps/server/src/modules/agent/space-assistant/dispatch-store.ts) keeps every unsettled dispatch and the recent settled ones (200, 24 hours) in one server record, `space-dispatches`, changed only by atomic read-modify-write. A record that no longer fits its schema is dropped, not the queue. A delivered dispatch drops its screenshots and files and keeps its words; one that failed keeps everything until it is pruned, as the only copy of a message already sent.
 
 Each dispatch records its Workspace and its sender and runs inside that Workspace's scope, as that sender only (a steer into a thread checks that the sender owns the device it runs on, as the steer route does); an id used for another Space, Workspace or person is refused (`409 dispatch_conflict`) and never answered. In local mode the process-active Workspace is used when the work runs, so switching Workspaces while a dispatch is retrying is not guarded. A dispatch a restart left open is resumed at startup in local mode, and in a multi-user deployment when its Workspace next calls the Space Assistant routes (the settings read a page makes on load is enough).
 
@@ -59,7 +59,7 @@ One router per Space ([router-session.ts](../../apps/server/src/modules/agent/sp
 
 ### Artifact sweep
 
-The artifact sweep ([canvas-storage.md §3.4](./canvas-storage.md#34-artifact-sweep)) knows two things about the assistant. It reads the dispatch queue (`dispatch-mentions.ts`) on every read and again before it removes anything, so a file a waiting message names (selection image, ink, chosen context) is not set aside before a conversation has the message; settled dispatches are read too and keep nothing, as their stored body is cut down to its words. And it leaves a router's conversation alone (`router-thread-id.ts`): the pool decides when that session exists, so the sweep neither removes it as a conversation no node owns nor counts what it names.
+The artifact sweep ([canvas-storage.md §3.4](./canvas-storage.md#34-artifact-sweep)) knows two things about the assistant. It reads the dispatch queue (`dispatch-mentions.ts`) on every read and again before it removes anything, so a file a waiting message names (selection image, ink, chosen context) is not set aside before a conversation has the message; delivered dispatches are read too and keep nothing (their stored body is cut down to its words), while a failed one keeps its message, and its files, until the queue prunes it. And it leaves a router's conversation alone (`router-thread-id.ts`): the pool decides when that session exists, so the sweep neither removes it as a conversation no node owns nor counts what it names.
 
 ## Settings and wire contracts
 
