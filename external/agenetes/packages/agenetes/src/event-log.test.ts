@@ -192,6 +192,39 @@ describe('FileEventLogStore — on-disk specifics', () => {
     expect(entries.map((e) => e.seq)).toEqual([1]);
   });
 
+  it('readRecordsStrict forgives only a cut-short trailing write', () => {
+    const n = ns('canvas-1');
+    const store = new FileEventLogStore();
+    store.append(n, 'thread-1', text('a'));
+    appendFileSync(eventFilePath(n, 'thread-1'), '{ "seq": 2, "event": ');
+
+    const fresh = new FileEventLogStore();
+    expect(fresh.readRecordsStrict(n, 'thread-1').map((e) => e.seq)).toEqual([
+      1,
+    ]);
+  });
+
+  it('readRecordsStrict refuses a damaged line and a record of no known shape', () => {
+    const n = ns('canvas-1');
+    const store = new FileEventLogStore();
+    store.append(n, 'thread-1', text('a'));
+    appendFileSync(eventFilePath(n, 'thread-1'), 'not json\n');
+    store.append(ns('canvas-1'), 'thread-2', text('b'));
+    appendFileSync(eventFilePath(n, 'thread-2'), '{"seq":2}\n');
+
+    const fresh = new FileEventLogStore();
+    expect(() => fresh.readRecordsStrict(n, 'thread-1')).toThrow(/line 2/);
+    expect(() => fresh.readRecordsStrict(n, 'thread-2')).toThrow(/Unknown/);
+    // The tolerant read still answers with what it can.
+    expect(fresh.read(n, 'thread-1').map((e) => e.seq)).toEqual([1]);
+  });
+
+  it('readRecordsStrict answers [] for a thread with no file', () => {
+    expect(
+      new FileEventLogStore().readRecordsStrict(ns('canvas-1'), 'nobody'),
+    ).toEqual([]);
+  });
+
   it('replace() writes the target file and a fresh store instance reads it back', () => {
     const source = ns('canvas-1');
     const target = ns('canvas-2');
