@@ -111,7 +111,26 @@ export function endSteerAttempt(turnId: string): void {
   steerAttempts.delete(turnId);
 }
 
+/**
+ * Steers that asked for an interrupting Stop while another Stop was already in
+ * flight, by thread. They wait on that Stop's outcome: if it fails they go back
+ * to ordinary queued messages like the one the Stop was issued for.
+ */
+const steersAwaitingStop = new Map<string, Set<string>>();
+export function awaitStopForSteer(threadId: string, turnId: string): void {
+  const turns = steersAwaitingStop.get(threadId) ?? new Set<string>();
+  turns.add(turnId);
+  steersAwaitingStop.set(threadId, turns);
+}
+/** The in-flight Stop settled: the steers that joined it, no longer waiting. */
+export function takeSteersAwaitingStop(threadId: string): string[] {
+  const turns = [...(steersAwaitingStop.get(threadId) ?? [])];
+  steersAwaitingStop.delete(threadId);
+  return turns;
+}
+
 export function resetSteerStateForTests(): void {
+  steersAwaitingStop.clear();
   steerAttempts.clear();
   steeringThreads.clear();
   shownByResponse.clear();

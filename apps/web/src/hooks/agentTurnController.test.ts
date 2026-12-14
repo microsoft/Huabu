@@ -463,6 +463,138 @@ describe('steering a running turn', () => {
     ).toHaveLength(1);
   });
 
+  it('puts an interrupting steer back to an ordinary queued message when the Stop fails', async () => {
+    mocks.stop.mockRejectedValueOnce(new Error('offline'));
+    queueSteer('With a file', false);
+    // The turn keeps running, so the message cannot go out.
+    const running = holdAgentTurnQueue(session);
+    await steerAgentTurn(session, 'steer-1');
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+          ?.steer,
+      ).toBe(false),
+    );
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toHaveLength(1);
+    running();
+  });
+
+  it('leaves the other steer marked when the Stop for an interrupting one fails', async () => {
+    mocks.stop.mockRejectedValueOnce(new Error('offline'));
+    mocks.steerAcp.mockReturnValueOnce(new Promise(() => {}));
+    queueSteer('Plain');
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'steer-2',
+      prepared: { ...request(), attachments: [{ id: 'a' } as never] },
+      status: 'pending',
+      steer: true,
+    });
+    const running = holdAgentTurnQueue(session);
+    void steerAgentTurn(session, 'steer-1');
+    await steerAgentTurn(session, 'steer-2');
+    await vi.waitFor(() =>
+      expect(
+        useChatStore
+          .getState()
+          .threadsById[
+            session.threadId
+          ].queuedTurns.map((turn) => [turn.id, turn.steer]),
+      ).toEqual([
+        ['steer-1', true],
+        ['steer-2', false],
+      ]),
+    );
+    running();
+  });
+
+  it('puts a steer that joined an in-flight Stop back to a queued message when that Stop fails', async () => {
+    let failStop!: (error: Error) => void;
+    mocks.stop.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        failStop = reject;
+      }),
+    );
+    mocks.steerAcp.mockResolvedValueOnce({ outcome: 'unsupported' });
+    queueSteer('Plain');
+    const running = holdAgentTurnQueue(session);
+    stopAgentTurn(session);
+    await steerAgentTurn(session, 'steer-1');
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    failStop(new Error('offline'));
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+          ?.steer,
+      ).toBe(false),
+    );
+    running();
+  });
+
+  it('puts an interrupting steer back to an ordinary queued message when its send is rejected', async () => {
+    mocks.save.mockRejectedValueOnce(new Error('Save failed'));
+    mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
+    queueSteer('With a file', false);
+    await steerAgentTurn(session, 'steer-1');
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuePaused,
+      ).toBe(true),
+    );
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toMatchObject([{ id: 'steer-1', status: 'pending', steer: false }]);
+  });
+
+  it('keeps the message queued, not lost, when Stop is pressed while the steer is being decided', async () => {
+    let fail!: (error: Error) => void;
+    mocks.steerAcp.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    mocks.stop.mockReturnValue(new Promise(() => {}));
+    queueSteer();
+    const steering = steerAgentTurn(session, 'steer-1');
+    stopAgentTurn(session);
+    fail(new Error('connection lost'));
+    await steering;
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toMatchObject([{ id: 'steer-1', steer: false, steerAmbiguous: true }]);
+  });
+
+  it('settles a steer in its own thread when the user has moved to another conversation', async () => {
+    let finishSteer!: () => void;
+    mocks.steerAcp.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSteer = () => resolve({ outcome: 'injected' });
+      }),
+    );
+    queueSteer();
+    const steering = steerAgentTurn(session, 'steer-1');
+    const other = {
+      ...session,
+      threadId: 'thread-other',
+    };
+    useChatStore.getState().enqueueTurn(other.threadId, {
+      id: 'other-queued',
+      prepared: { ...request(), session: other },
+      status: 'pending',
+    });
+    finishSteer();
+    await steering;
+    const state = useChatStore.getState();
+    expect(state.threadsById[session.threadId].queuedTurns).toEqual([]);
+    expect(state.threadsById[session.threadId].messages.at(-1)).toMatchObject({
+      role: 'user',
+      content: 'Change course',
+    });
+    expect(state.threadsById[other.threadId].queuedTurns).toHaveLength(1);
+    expect(state.threadsById[other.threadId].messages).toEqual([]);
+  });
+
   it('interrupts instead of dropping what the message carries', async () => {
     mocks.stop.mockResolvedValueOnce({ stopped: false, acceptance: null });
     queueSteer('With a file', false);
@@ -673,6 +805,159 @@ describe('queued composer turns', () => {
       expect(mocks.stream).toHaveBeenCalledTimes(1);
     },
   );
+
+  it('resumes the queue when a Retry after a lost ACP connection finishes', async () => {
+    const failFirst = deferred();
+    const finishRetry = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await failFirst.promise;
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    let first!: Promise<void>;
+    await act(async () => {
+      first = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    failFirst.resolve();
+    await act(async () => {
+      await first;
+    });
+    const thread = () => useChatStore.getState().threadsById[session.threadId];
+    expect(thread().queuePaused).toBe(true);
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 20 });
+        await finishRetry.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let retrying!: Promise<void>;
+    await act(async () => {
+      retrying = hook.retryStream(message, 'operate');
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2));
+    expect(thread().queuePaused).toBe(false);
+    expect(thread().queuedTurns).toHaveLength(1);
+    finishRetry.resolve();
+    await act(async () => {
+      await retrying;
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(3));
+    expect(mocks.stream.mock.calls[2][0]).toBe('Second');
+  });
+
+  it('keeps the queue paused when a Retry is refused as busy', async () => {
+    const gate = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await gate.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    act(() => useChatStore.getState().setQueuePaused(session.threadId, true));
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    await act(async () => hook.retryStream(message, 'operate'));
+    expect(mocks.stream).toHaveBeenCalledTimes(1);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(true);
+    gate.resolve();
+    await act(async () => {
+      await running;
+    });
+  });
+
+  it('pauses the queue again when a Retry fails too', async () => {
+    const failFirst = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await failFirst.promise;
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    let first!: Promise<void>;
+    await act(async () => {
+      first = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    failFirst.resolve();
+    await act(async () => {
+      await first;
+    });
+    const message = selectThreadMessages(
+      useChatStore.getState(),
+      session.threadId,
+    ).find((item) => item.role === 'user');
+    if (message?.role !== 'user') throw new Error('Missing user message');
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 20 });
+        callbacks.onError(new AgentTurnFailedError('ACP connection closed'));
+      },
+    );
+    await act(async () => hook.retryStream(message, 'operate'));
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.queuePaused).toBe(true);
+    expect(thread.queuedTurns).toHaveLength(1);
+    expect(mocks.stream).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a pause lifted while a turn runs and sends the queue when that turn ends', async () => {
+    const gate = deferred();
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+        callbacks.onAccepted?.({ threadId, turnStartSeq: 10 });
+        await gate.promise;
+        finish(callbacks, threadId);
+      },
+    );
+    let running!: Promise<void>;
+    await act(async () => {
+      running = hook.startStream('First', 'operate');
+    });
+    await enqueue('Second');
+    // A Stop that could not be confirmed leaves the turn running and the queue
+    // paused.
+    mocks.stop.mockRejectedValueOnce(new Error('Network down'));
+    await act(async () => stopAgentTurn(session));
+    const thread = () => useChatStore.getState().threadsById[session.threadId];
+    await vi.waitFor(() =>
+      expect(
+        selectThreadTurnPhase(useChatStore.getState(), session.threadId),
+      ).toBe('running'),
+    );
+    expect(thread().queuePaused).toBe(true);
+    await act(async () => resumeAgentTurnQueue(session));
+    expect(thread().queuePaused).toBe(false);
+    // The running turn is not interrupted and nothing is sent beside it.
+    expect(thread().queuedTurns).toHaveLength(1);
+    expect(mocks.stream).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await act(async () => {
+      await running;
+    });
+    await vi.waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(2));
+    expect(mocks.stream.mock.calls[1][0]).toBe('Second');
+  });
 
   it('stops exempting the running turn from a failure pause when the interrupting Stop fails', async () => {
     let release!: () => void;

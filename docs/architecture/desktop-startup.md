@@ -1,7 +1,7 @@
 # Desktop Cold Start
 
 > What the user sees between double-clicking Huabu and the canvas list appearing, and which parts of the system own each phase.
-> Last updated: 2026-10-15
+> Last updated: 2026-12-12
 
 ---
 
@@ -16,7 +16,7 @@ app.whenReady()
   ├─ main window created (show: false), load Shell + Home content view
   ├─ renderers parse their entry graphs  ← nothing paints during this
   ├─ 'ready-to-show'  → main window shown, splash closed
-  └─ Home: init() → GET /api/workspace → activate remembered Workspace
+  └─ Home: reads started in <head> (see §3b) → init() → GET /api/workspace → activate remembered Workspace
            └─ restore Tab identities; load only the active Space
 ```
 
@@ -95,6 +95,23 @@ Verify after touching any of this by building and reading the emitted `dist/inde
 ### Static asset caching
 
 [`registerWebShell`](../../apps/server/src/modules/web-shell.ts) answers every file under `/assets/` (all content-hashed by Vite) with `Cache-Control: public, max-age=31536000, immutable`; `index.html` and the other unhashed files keep `max-age=0` plus an ETag, so a new deployment is seen at the next load. This matters most against a remote Server: with `max-age=0` a warm start still revalidated every file (19 of 25 first-screen requests were `304`s), one round trip each, so a warm start was only ~5% faster than a cold one (2563 vs 2695 ms at a 300 ms round trip). Measured with the real Server change on a loopback Server behind an injected 300 ms round trip (median of 10 runs), the warm time to a usable Home dropped from 2563 ms to 1677 ms, and the cold time from 2695 ms to 2074 ms; at 100 ms the warm time went from 1083 ms to 867 ms. Every web build ends with [`scripts/check-asset-hashes.mjs`](../../scripts/check-asset-hashes.mjs) (part of `@huabu/web`'s `build`, so Server, desktop and CI builds all run it), which fails if a file under `assets/` has no hash in its name, since such a file would never be refetched. The local Server shares this code. Each Space tab has its own persistent session partition and so its own HTTP cache; its first load still downloads everything.
+
+## 3b. The page's first reads
+
+Home and Space pages (never the desktop Shell page) do not wait for their script graph before reading. [`startup-prefetch.inline.js`](../../apps/web/startup-prefetch.inline.js), inlined into the `<head>` of `index.html` by `startupPrefetchPlugin` in [`vite.config.ts`](../../apps/web/vite.config.ts), starts `GET /api/identity`, `/api/workspace`, `/api/workspaces` and `/api/canvas` at once, so the four overlap the script download and each other instead of costing one round trip apiece after it. Over a 300 ms link this took a warm start from 1.67 s to 1.0 s and a cold start from 2.2 s to 1.7 s. The script is omitted when `VITE_API_BASE` names another origin. The SPA shell carries no Content-Security-Policy today; a deployment that adds one needs `'unsafe-inline'` or a hash for this one script, or must give up the prefetch.
+
+[`api/startupPrefetch.ts`](../../apps/web/src/api/startupPrefetch.ts) owns what may be believed:
+
+- Each response is handed out once; later reads, refreshes included, go to the network.
+- Only the identity is taken first (`getIdentity`). Workspace, Workspace list and Space list are used only after the batch's own identity answered 200 as a member; any other identity outcome drops the whole batch.
+- A session write in this tab (`startSession`, `endSession`), a peer tab's session broadcast (the inline script listens for it too, since the app is not yet there to), any other write through `apiFetch` (a Workspace switch above all), a later identity read naming another principal or no membership, or an identity read from the network before the batch's own has vouched for anyone, drops it. So does a batch older than 15 s, judged again when a slow response finally arrives.
+- A prefetched response that is not a success is discarded and the read is repeated the normal way, so a refusal, its `AUTH_REQUIRED_EVENT` and error handling happen only for a request the app made. This is also what keeps a free-mode Server that has not activated a Workspace yet correct: its early Space-list read fails, and is simply asked again after activation.
+- Only plain `GET`s with no request options (signal, headers, cache mode…) take from the batch.
+- Every page that mounts the app takes the same four reads, and each is consumed there: Home (`/`, `/spaces`, `/setup`) shows the Space list, a Space or Studio page refreshes the Space list on mount, and `workspaceStore.init` reads the Workspace and the Workspace list. Measured with a Space page opened cold from Home: no slower, and 11–24% faster, than without the prefetch, at 300 ms with and without a 5 Mbps cap. The Workspace list matters only to a free-mode Server; elsewhere it is one small extra request per page load. A page with no session (sign-in screen, or the return from the identity provider) makes the four reads and gets four 401s, the identity read is then repeated normally, and nothing else follows: no `AUTH_REQUIRED_EVENT`, no UI effect, and the server counts them like any other requests against its per-client limit. Playground routes exist only in development builds.
+
+The page's code is also requested before the sign-in gate decides. [`preloadComponent`](../../apps/web/src/utils/preloadedComponent.tsx) replaces `React.lazy` inside `<Suspense fallback={null}>` for the app: Suspense commits its fallback and then holds the real content back until 300 ms after that commit, even when the code is cached, so the app used to appear a fixed 300 ms late on every start, at any network speed. The component renders nothing until its code is there, without suspending. The Shell page never requests the app. The Shell's own entry still uses `React.lazy`: requesting its code at once as well made a cold Home start 230 ms slower over 300 ms, because the two pages' first chunk requests compete for the same connections.
+
+Where the Server reads are still in sequence: `workspaceStore.init` asks for `/api/workspace` and `/api/workspaces` together, but a free-mode Server with no active Workspace still has to activate one and read both again, then list its Spaces.
 
 ## 4. Code entry points
 

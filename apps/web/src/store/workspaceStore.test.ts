@@ -696,6 +696,63 @@ describe('workspaceStore registry persistence', () => {
     expect(apiMocks.activateWorkspace).toHaveBeenCalledTimes(1);
   });
 
+  it('asks for the registry while the Workspace answer is still on its way', async () => {
+    let answer!: (info: WorkspaceInfo) => void;
+    apiMocks.getWorkspaceInfo.mockImplementationOnce(
+      () => new Promise<WorkspaceInfo>((resolve) => (answer = resolve)),
+    );
+
+    const done = useWorkspaceStore.getState().init();
+
+    // Both reads are out before either has been answered.
+    expect(apiMocks.getWorkspaceInfo).toHaveBeenCalledTimes(1);
+    expect(apiMocks.listWorkspaces).toHaveBeenCalledTimes(1);
+    answer(apiState.info as WorkspaceInfo);
+    await expect(done).resolves.toBe(true);
+  });
+
+  it('is not troubled by a registry failure on a Server that locks the Workspace', async () => {
+    apiState.info = {
+      mode: 'managed',
+      configured: true,
+      workspaceId: FIRST_ID,
+      path: null,
+      name: 'First',
+      capabilities: { canChangeWorkspace: false, nativePicker: false },
+    } as WorkspaceInfo;
+    apiMocks.listWorkspaces.mockRejectedValueOnce(
+      new ApiError(403, {}, 'Forbidden'),
+    );
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      await expect(useWorkspaceStore.getState().init()).resolves.toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+
+    expect(unhandled).not.toHaveBeenCalled();
+    expect(apiMocks.activateWorkspace).not.toHaveBeenCalled();
+    expect(useWorkspaceStore.getState()).toMatchObject({
+      isReady: true,
+      error: null,
+    });
+  });
+
+  it('still fails when the Server has no active Workspace and the registry cannot be read', async () => {
+    apiMocks.listWorkspaces.mockRejectedValueOnce(new Error('registry broken'));
+
+    await expect(useWorkspaceStore.getState().init()).resolves.toBe(false);
+
+    expect(apiMocks.activateWorkspace).not.toHaveBeenCalled();
+    expect(useWorkspaceStore.getState()).toMatchObject({
+      isReady: false,
+      isSyncing: false,
+      error: 'registry broken',
+    });
+  });
+
   it('unregisters a recent Workspace through the plural API', async () => {
     useWorkspaceStore.setState({ recentWorkspaces: descriptors() });
 
