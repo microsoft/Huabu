@@ -28,35 +28,29 @@ const NOTHING_STALE = {
 const DAY = 24 * 60 * MINUTE;
 
 describe('artifactSweepSettings', () => {
-  it('is cautious unless told otherwise', () => {
+  it('defaults to 14 days unused and a 3-day hold', () => {
     expect(artifactSweepSettings({})).toEqual({
-      unusedAgeMs: 30 * DAY,
-      holdMs: null,
-      removeConversations: false,
+      unusedAgeMs: 14 * DAY,
+      holdMs: 3 * DAY,
     });
   });
 
-  it('reads the days and the switch from the environment', () => {
+  it('reads both from the environment, fractions included', () => {
     expect(
       artifactSweepSettings({
-        HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS: '45',
-        HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS: '30',
-        HUABU_ARTIFACT_SWEEP_CONVERSATIONS: 'ON',
+        HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS: '7',
+        HUABU_ARTIFACT_SWEEP_HOLD_DAYS: '0.5',
       }),
-    ).toEqual({
-      unusedAgeMs: 45 * DAY,
-      holdMs: 30 * DAY,
-      removeConversations: true,
-    });
+    ).toEqual({ unusedAgeMs: 7 * DAY, holdMs: DAY / 2 });
   });
 
   it('ignores what is not a positive number of days', () => {
     expect(
       artifactSweepSettings({
         HUABU_ARTIFACT_SWEEP_MIN_AGE_DAYS: '0',
-        HUABU_ARTIFACT_SWEEP_DELETE_AFTER_DAYS: 'soon',
+        HUABU_ARTIFACT_SWEEP_HOLD_DAYS: 'soon',
       }),
-    ).toMatchObject({ unusedAgeMs: 30 * DAY, holdMs: null });
+    ).toEqual({ unusedAgeMs: 14 * DAY, holdMs: 3 * DAY });
   });
 });
 
@@ -108,7 +102,6 @@ forEachProductProfile((profile, label) => {
           mode: 'report',
           unusedAgeMs: 0,
           holdMs: 0,
-          removeConversations: true,
           // A file's time can be a fraction of a millisecond ahead of the clock.
           now: () => Date.now() + 1000,
         },

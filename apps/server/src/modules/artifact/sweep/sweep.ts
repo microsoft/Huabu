@@ -10,7 +10,6 @@
  *
  * 1. **Put back** an artifact that was set aside and is in use again.
  * 2. **Delete** an artifact that has been set aside for {@link SweepOptions.holdMs}
- *    (never, when that is `null`)
  *    and is still unused.
  * 3. **Set aside** an artifact that nothing uses and that was last written
  *    more than {@link SweepOptions.unusedAgeMs} ago, by moving it to the
@@ -148,16 +147,8 @@ export interface SweepOptions {
    * and a conversation no node owns unused before it is removed.
    */
   readonly unusedAgeMs: number;
-  /**
-   * How long a set-aside artifact waits before it is deleted; `null` never
-   * deletes, and a file stays in `held` until someone moves or removes it.
-   */
-  readonly holdMs: number | null;
-  /**
-   * Whether conversations nobody can reach are removed (see below). Off, the
-   * pass does not look for them and every conversation that exists counts.
-   */
-  readonly removeConversations: boolean;
+  /** How long a set-aside artifact waits before it is deleted. */
+  readonly holdMs: number;
   readonly signal?: AbortSignal;
   readonly now?: () => number;
 }
@@ -371,18 +362,15 @@ async function feedSpace(
   conversations: SweepConversations,
   report: SweepReport,
   seen: Seen,
-  before: number | null,
+  before: number,
   signal: AbortSignal | undefined,
 ): Promise<SpaceRead | null> {
   const read = await feedSpaceState(canvasId, scanner);
   if (!read) return null;
-  const found =
-    before === null
-      ? { threads: new Map<string, string>(), undated: 0 }
-      : await conversations.stale(canvasId, new Set(read.threadIds), {
-          before,
-          signal,
-        });
+  const found = await conversations.stale(canvasId, new Set(read.threadIds), {
+    before,
+    signal,
+  });
   report.conversationsUndated += found.undated;
   const stamps = await conversations.mentions(canvasId, scanner, {
     skip: new Set(found.threads.keys()),
@@ -698,7 +686,7 @@ export async function sweepWorkspace(
   conversations: SweepConversations,
   options: SweepOptions,
 ): Promise<SweepReport> {
-  const { signal, mode, unusedAgeMs, holdMs, removeConversations } = options;
+  const { signal, mode, unusedAgeMs, holdMs } = options;
   const now = (options.now ?? Date.now)();
   const report = emptyReport();
   // Every step below resolves the Workspace afresh. Should the open
@@ -729,7 +717,7 @@ export async function sweepWorkspace(
   report.spaces = found.length;
 
   const scanner = createMentionScanner(names);
-  const before = removeConversations ? now - unusedAgeMs : null;
+  const before = now - unusedAgeMs;
   const seen: Seen = new Map();
   const stale = new Map<string, ConversationStamps>();
   // The conversations of no Space first, then every Space.
@@ -762,8 +750,6 @@ export async function sweepWorkspace(
   // any file is judged, so that one found to be alive can still be read.
   const alive = new Map<string, Set<string>>();
   for (const [canvasId, threads] of stale) {
-    // Nothing is found stale unless conversations are to be removed.
-    if (before === null) break;
     signal?.throwIfAborted();
     sameWorkspace();
     const removed =
@@ -812,7 +798,6 @@ export async function sweepWorkspace(
         putBack.push({ canvasId, blob });
       } else if (
         judging &&
-        holdMs !== null &&
         blob.updatedAt > 0 &&
         now - blob.updatedAt >= holdMs
       ) {

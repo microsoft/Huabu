@@ -155,7 +155,6 @@ forEachProductProfile((profile, label) => {
         mode,
         unusedAgeMs: UNUSED_AGE_MS,
         holdMs: HOLD_MS,
-        removeConversations: true,
         now: () => Date.now() + days * DAY,
       });
 
@@ -526,7 +525,6 @@ forEachProductProfile((profile, label) => {
             mode: 'on',
             unusedAgeMs: UNUSED_AGE_MS,
             holdMs: HOLD_MS,
-            removeConversations: true,
             now: () => Date.now() + 15 * DAY,
           },
         ),
@@ -555,7 +553,6 @@ forEachProductProfile((profile, label) => {
         mode: 'on',
         unusedAgeMs: UNUSED_AGE_MS,
         holdMs: HOLD_MS,
-        removeConversations: true,
         now: () => Date.now() + days * DAY,
       });
 
@@ -711,64 +708,6 @@ forEachProductProfile((profile, label) => {
       );
     });
 
-    it('never deletes from held when no hold is given', async () => {
-      await sweep(15);
-
-      const report = await sweepWorkspace(CONVERSATIONS, {
-        mode: 'on',
-        unusedAgeMs: UNUSED_AGE_MS,
-        holdMs: null,
-        removeConversations: true,
-        now: () => Date.now() + 400 * DAY,
-      });
-
-      expect(report.deleted.count).toBe(0);
-      expect(report.waiting.count).toBe(UNUSED.length);
-      expect(await names(canvasId, 'held')).toEqual([...UNUSED].sort());
-    });
-
-    it('does not look for conversations nobody can reach unless asked', async () => {
-      const lost = 'thread-sweep-unowned';
-      const lostFile = png('unowned0');
-      const namespace = canvasAcpNamespace(canvasId);
-      await space(canvasId).artifacts.put(lostFile, Buffer.from(lostFile));
-      await conversationThreadStore.upsert(
-        namespace,
-        lost,
-        threadRecord(canvasId, lost),
-      );
-      await conversationEventLogStore.appendTurnStart(
-        namespace,
-        lost,
-        createChatSubmission({
-          user: {
-            content: 'keep',
-            attachments: [{ url: lostFile, source: 'upload' }],
-          },
-        } as never) as never,
-      );
-      await conversationEventLogStore.append(namespace, lost, {
-        type: 'end',
-        data: {},
-      });
-
-      const report = await sweepWorkspace(CONVERSATIONS, {
-        mode: 'on',
-        unusedAgeMs: UNUSED_AGE_MS,
-        holdMs: HOLD_MS,
-        removeConversations: false,
-        now: () => Date.now() + 100 * DAY,
-      });
-
-      expect(report.conversationsRemoved).toBe(0);
-      expect(
-        (await conversationThreadStore.list(namespace)).map(
-          (record) => record.spec.threadId,
-        ),
-      ).toContain(lost);
-      expect(await names(canvasId, 'artifacts')).toContain(lostFile);
-    });
-
     describe('a conversation no node owns', () => {
       const lostThreadId = 'thread-sweep-lost';
       const lostFile = png('lostchat');
@@ -844,7 +783,6 @@ forEachProductProfile((profile, label) => {
               mode: 'on',
               unusedAgeMs: UNUSED_AGE_MS,
               holdMs: HOLD_MS,
-              removeConversations: true,
               now: () => Date.now() + 15 * DAY,
             },
           ),
@@ -874,7 +812,6 @@ forEachProductProfile((profile, label) => {
             mode: 'on',
             unusedAgeMs: UNUSED_AGE_MS,
             holdMs: HOLD_MS,
-            removeConversations: true,
             now: () => Date.now() + 15 * DAY,
           },
         );
@@ -906,7 +843,6 @@ forEachProductProfile((profile, label) => {
             mode: 'on',
             unusedAgeMs: UNUSED_AGE_MS,
             holdMs: HOLD_MS,
-            removeConversations: true,
             now: () => Date.now() + 15 * DAY,
           },
         );
