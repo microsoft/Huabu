@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createId } from '@huabu/shared';
 
 import { sweepWorkspace, type SweepOptions } from './sweep.js';
+import { safeJoin } from '../../../utils/fs.js';
 import {
   conversationEventLogStore,
   conversationThreadStore,
@@ -682,7 +683,7 @@ forEachProductProfile((profile, label) => {
       if (!hasWorkspaceSettingDirectory()) return;
       mkdirSync(settingDir(), { recursive: true });
       writeFileSync(
-        path.join(settingDir(), 'user.md'),
+        safeJoin(settingDir(), 'user.md'),
         `My logo is /api/canvas/${canvasId}/artifact/${FILE.orphan}`,
       );
 

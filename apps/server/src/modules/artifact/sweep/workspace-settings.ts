@@ -12,8 +12,8 @@
  */
 
 import { readdir, readFile, stat } from 'node:fs/promises';
-import path from 'node:path';
 
+import { safeJoin } from '../../../utils/fs.js';
 import {
   hasWorkspaceSettingDirectory,
   settingDir,
@@ -36,7 +36,10 @@ export async function feedWorkspaceSettings(
   signal?: AbortSignal,
 ): Promise<void> {
   if (!hasWorkspaceSettingDirectory()) return;
-  const walk = async (directory: string): Promise<void> => {
+  const root = settingDir();
+  // Every path is resolved under the root before it is used.
+  const walk = async (relative: string): Promise<void> => {
+    const directory = safeJoin(root, relative);
     let entries;
     try {
       entries = await readdir(directory, { withFileTypes: true });
@@ -46,14 +49,14 @@ export async function feedWorkspaceSettings(
     }
     for (const entry of entries) {
       signal?.throwIfAborted();
-      const full = path.join(directory, entry.name);
-      if (entry.isDirectory()) await walk(full);
+      const child = safeJoin(directory, entry.name);
+      if (entry.isDirectory()) await walk(path.relative(root, child));
       else if (entry.isFile() && isText(entry.name)) {
-        if ((await stat(full)).size > MAX_TEXT_BYTES)
+        if ((await stat(child)).size > MAX_TEXT_BYTES)
           throw new Error(`Setting file is too large to read: ${entry.name}`);
-        scanner.feedText(await readFile(full, 'utf8'));
+        scanner.feedText(await readFile(child, 'utf8'));
       }
     }
   };
-  await walk(settingDir());
+  await walk('');
 }
