@@ -45,6 +45,16 @@ export interface EulaLanguage {
 const pending = new WeakMap<BrowserWindow, Promise<EulaOutcome>>();
 /** The agreement's view while it shows, by the window it covers. */
 const shown = new WeakMap<BrowserWindow, WebContentsView>();
+/** How to close an agreement that is only being read, by its window. */
+const dismissals = new WeakMap<BrowserWindow, () => void>();
+
+/**
+ * Close the agreement over this window if it is one opened to be read, as
+ * its own Close button does. One that has to be answered stays.
+ */
+export function dismissEula(window: BrowserWindow): void {
+  dismissals.get(window)?.();
+}
 
 /**
  * Put the agreement back above every other view of the window. A view added
@@ -143,6 +153,7 @@ function openEula(
       if (settled) return;
       settled = true;
       shown.delete(window);
+      dismissals.delete(window);
       contents.off('blur', keepFocus);
       ipcMain.removeHandler('eula:read');
       ipcMain.removeHandler('eula:respond');
@@ -206,6 +217,7 @@ function openEula(
     );
     cover();
     shown.set(window, view);
+    if (mode === 'view') dismissals.set(window, () => finish('close'));
     window.contentView.addChildView(view);
     contents.on('blur', keepFocus);
     contents.once('did-finish-load', () => contents.focus());

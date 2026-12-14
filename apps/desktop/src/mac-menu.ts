@@ -223,8 +223,10 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
   };
 }
 
-/** Whether the agreement is still waiting for an answer. */
+/** Whether the agreement dialog is covering the window. */
 let locked = false;
+/** What Close does while it is, when that is not closing the window. */
+let closeLocked: (() => void) | undefined;
 
 /**
  * Build the macOS menu-bar template. Standard editing / window items use
@@ -238,7 +240,7 @@ let locked = false;
  */
 function buildMacMenu(config: MenuConfig): Menu {
   const { labels, canCheckForUpdates } = config;
-  // Until the agreement is accepted, what acts on the app is switched off;
+  // While the agreement covers the window, what acts on the app is switched off;
   // quitting, hiding, editing text and the window's own items stay.
   const open = !locked;
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -290,9 +292,13 @@ function buildMacMenu(config: MenuConfig): Menu {
           accelerator: 'CmdOrCtrl+W',
           click: (_item, focusedWindow) => {
             if (!focusedWindow) return;
-            // Closing the window is how the agreement is left unanswered.
-            if (focusedWindow === getMainWindow() && closeActiveTab && open)
-              closeActiveTab();
+            if (focusedWindow !== getMainWindow()) focusedWindow.close();
+            // Close goes to what is in front: the agreement while it covers
+            // the window, never the Tab underneath it. An agreement that is
+            // only being read is closed; one that has to be answered is left
+            // unanswered by closing the window.
+            else if (locked) (closeLocked ?? (() => focusedWindow.close()))();
+            else if (closeActiveTab) closeActiveTab();
             else focusedWindow.close();
           },
         },
@@ -417,10 +423,13 @@ export function registerMenuIpc(
 /**
  * Switch off, or back on, every menu item that acts on the app. The
  * agreement dialog covers the window but not the menu bar or its
- * accelerators, so the menu is locked while it waits for an answer. No-op off
+ * accelerators, so the menu is locked whenever the agreement is up: while it
+ * waits for an answer, and while it is only being read. `close` is what Close
+ * (Cmd+W) does meanwhile; without it Close closes the window. No-op off
  * macOS, which has no native menu.
  */
-export function setMenuLocked(next: boolean): void {
+export function setMenuLocked(next: boolean, close?: () => void): void {
+  closeLocked = next ? close : undefined;
   if (locked === next) return;
   locked = next;
   if (process.platform === 'darwin')

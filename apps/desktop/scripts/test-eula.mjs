@@ -32,7 +32,7 @@ await writeFile(
   `
 const { app, BrowserWindow, WebContentsView } = require('electron');
 const { readEulaAcceptance, recordEulaAcceptance } = require(${JSON.stringify(consentModule)});
-const { showEula, raiseEula } = require(${JSON.stringify(overlayModule)});
+const { showEula, raiseEula, dismissEula } = require(${JSON.stringify(overlayModule)});
 app.setPath('userData', ${JSON.stringify(userData)});
 app.setAppPath(${JSON.stringify(desktop)});
 app.on('window-all-closed', () => {});
@@ -62,6 +62,8 @@ globalThis.eulaTest = {
     );
   },
   declined: () => declined,
+  // What Close (Cmd+W) does while an agreement is only being read.
+  dismiss() { dismissEula(window); },
   // Where the agreement's view sits: last among the window's views means
   // above them all, and its bounds are the whole content area.
   stacking() {
@@ -234,6 +236,19 @@ try {
   assert.equal(await outcome(), 'agree');
   const renewed = await readFile(recordPath, 'utf8');
   assert.notEqual(renewed, accepted);
+
+  // Close (Cmd+W) leaves an agreement that has to be answered where it is,
+  // and closes one that is only being read.
+  page = await ask('updated');
+  await electron.evaluate(() => globalThis.eulaTest.dismiss());
+  assert.equal((await stacking()).top, true);
+  await electron.evaluate(() => globalThis.eulaTest.close());
+  assert.equal(await outcome(), 'window-closed');
+  await openApp();
+  await ask('view');
+  await electron.evaluate(() => globalThis.eulaTest.dismiss());
+  assert.equal(await outcome(), 'close');
+  assert.equal(await readFile(recordPath, 'utf8'), renewed);
 
   // Opened to be read: it only closes, and cannot be answered.
   page = await ask('view');

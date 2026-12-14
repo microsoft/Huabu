@@ -70,7 +70,7 @@ import {
   recordEulaAcceptance,
   type EulaAcceptance,
 } from './eula-consent.js';
-import { showEula } from './eula-overlay.js';
+import { dismissEula, showEula } from './eula-overlay.js';
 import { LocalAgentManager, type LocalAgentCredential } from './local-agent.js';
 import {
   applyApplicationMenu,
@@ -1722,11 +1722,19 @@ app.whenReady().then(async () => {
   registerDiagnosticsIpc();
   ipcMain.handle('eula:open', (event) => {
     assertApplicationSender(event);
-    if (!mainWindow) return undefined;
-    return showEula(mainWindow, 'view', eulaLanguage).then(() => {
-      // Keys went to the agreement while it was shown.
-      desktopTabs?.activeContents?.focus();
-    });
+    const window = mainWindow;
+    if (!window) return undefined;
+    // Read, not answered, but it covers the app all the same: the menu acts
+    // on nothing underneath, and Close closes the agreement.
+    setMenuLocked(true, () => dismissEula(window));
+    return showEula(window, 'view', eulaLanguage)
+      .finally(() => {
+        // Still locked if an agreement that has to be answered is up instead.
+        if (eulaAcceptance === 'accepted') setMenuLocked(false);
+        // Keys went to the agreement while it was shown.
+        desktopTabs?.activeContents?.focus();
+      })
+      .then(() => undefined);
   });
   if (!requestedRemoteOrigin) {
     registerDialogIpc();
