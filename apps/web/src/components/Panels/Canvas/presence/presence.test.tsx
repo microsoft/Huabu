@@ -215,6 +215,65 @@ describe('remote node outlines', () => {
     expect(label('n3')).toBe('canvasPresence.editing(Chrome · Mac)');
   });
 
+  it('outlines what an Agent is writing and what it may still change, named for the Agent', () => {
+    flow.viewport = { x: 0, y: 0, zoom: 1 };
+    flow.nodes.set('n1', internalNode('n1', 100, 50));
+    flow.nodes.set('n2', internalNode('n2', 500, 50));
+    render();
+    apply({
+      op: 'update',
+      page: page('agent-1', {
+        kind: 'agent',
+        colorIndex: 1,
+        label: 'Claude',
+        editingNodeIds: ['n1'],
+        revisingNodeIds: ['n2'],
+      }),
+    });
+
+    expect(outline('n1', 'agent-1')?.dataset.presenceActivity).toBe('editing');
+    expect(outline('n2', 'agent-1')?.dataset.presenceActivity).toBe('revising');
+    const label = (nodeId: string) =>
+      container.querySelector(`[data-presence-outline-label="${nodeId}"]`)
+        ?.textContent;
+    // The name only: writing is shown by the typing dots, not by words.
+    expect(label('n1')).toBe('Claude');
+    expect(label('n2')).toBe('Claude');
+    // No wider than the outline it sits on, so
+    // the labels of neighbouring nodes do not cover each other.
+    const labelElement = container.querySelector<HTMLElement>(
+      '[data-presence-outline-label="n1"]',
+    );
+    expect(labelElement?.dataset.presenceKind).toBe('agent');
+    // Typing dots while it writes, none on a node it may merely still change.
+    const typing = (nodeId: string) =>
+      container.querySelector(
+        `[data-presence-outline-label="${nodeId}"] [data-presence-typing]`,
+      );
+    expect(typing('n1')?.children).toHaveLength(3);
+    expect(typing('n2')).toBeNull();
+    const outlineWidth = Number.parseFloat(
+      outline('n1', 'agent-1')?.style.width ?? '',
+    );
+    expect(labelElement?.style.maxWidth).toBe(`${outlineWidth + 6}px`);
+
+    // The body arrives: the node moves from one list to the other.
+    apply({
+      op: 'update',
+      page: page('agent-1', {
+        kind: 'agent',
+        colorIndex: 1,
+        label: 'Claude',
+        revisingNodeIds: ['n2', 'n1'],
+      }),
+    });
+    expect(outline('n1', 'agent-1')?.dataset.presenceActivity).toBe('revising');
+
+    apply({ op: 'leave', pageId: 'agent-1' });
+    expect(outline('n1', 'agent-1')).toBeNull();
+    expect(outline('n2', 'agent-1')).toBeNull();
+  });
+
   it('stacks two pages’ outlines on one node and removes each page’s with that page', () => {
     flow.nodes.set('n1', internalNode('n1', 0, 0));
     render();

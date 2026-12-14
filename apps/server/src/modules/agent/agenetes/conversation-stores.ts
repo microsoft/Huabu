@@ -263,6 +263,24 @@ export const conversationEventLogStore: EventLogStore = {
     }),
 };
 
+/**
+ * A thread's event records for a reader that decides from all of them, such as
+ * the artifact sweep: where the log is a file, a damaged line or an unreadable
+ * file throws rather than reading as a shorter log. The other backings answer
+ * from a database, whose failures already throw.
+ */
+export function readEventRecordsStrict(
+  namespace: Namespace,
+  threadId: string,
+  sinceSeq?: number,
+): Promise<EventLogRecord[]> {
+  return inNamespace(namespace, (current, backing) =>
+    backing.events instanceof FileEventLogStore
+      ? backing.events.readRecordsStrict(current, threadId, sinceSeq)
+      : backing.events.readRecords(current, threadId, sinceSeq),
+  );
+}
+
 export const conversationTurnStore = {
   get: (namespace, threadId, reference) =>
     inNamespace(namespace, (current, backing) =>

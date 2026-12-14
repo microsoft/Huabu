@@ -28,8 +28,8 @@ import {
 
 import { callerPrincipalId } from './caller-principal.js';
 import { canvasPresence } from './canvas-presence.js';
+import { presenceSpaceKey } from './presence-space-key.js';
 import { getRequestIdentity } from '../identity/request.js';
-import { getWorkspaceHandle } from '../workspace.js';
 
 import type {
   CanvasPresenceLeaveBody,
@@ -37,10 +37,7 @@ import type {
 } from '@huabu/shared';
 import type { FastifyPluginAsync } from 'fastify';
 
-/** Presence of one Space never reaches a same-named Space of another Workspace. */
-export function presenceSpaceKey(canvasId: string): string {
-  return `${getWorkspaceHandle()?.workspaceId ?? ''}\u0000${canvasId}`;
-}
+export { presenceSpaceKey };
 
 /**
  * Pointer reports are frequent, so these routes count against their own

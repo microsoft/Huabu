@@ -10,6 +10,7 @@ import {
   canStartEditing,
   editLockHolder,
   selectEditLockHolder,
+  editLockedMessage,
 } from './editLock';
 
 import type { CanvasPresencePage } from '@huabu/shared';
@@ -137,5 +138,38 @@ describe('edit lock', () => {
       'canvasPresence.editLocked(canvasPresence.anotherDevice)',
       { tone: 'info' },
     );
+  });
+  it('is held by an Agent for a Note it is writing, not for one it may still change', () => {
+    // Past the hint of the attempt in the test before this one.
+    vi.advanceTimersByTime(10_000);
+    update(
+      page('agent-1', {
+        kind: 'agent',
+        label: 'Claude',
+        editingNodeIds: ['n1'],
+        revisingNodeIds: ['n2'],
+      }),
+    );
+    expect(editLockHolder('n2')).toBeNull();
+    expect(canStartEditing('n2')).toBe(true);
+    expect(canStartEditing('n1')).toBe(false);
+    expect(toast).toHaveBeenCalledExactlyOnceWith(
+      'canvasPresence.agentWritingLocked(Claude)',
+      { tone: 'info' },
+    );
+    // The panel that shows the node says the same as the hint.
+    expect(editLockedMessage(editLockHolder('n1')!)).toBe(
+      'canvasPresence.agentWritingLocked(Claude)',
+    );
+
+    // The body arrived: the Note is the person's to edit again.
+    update(
+      page('agent-1', {
+        kind: 'agent',
+        label: 'Claude',
+        revisingNodeIds: ['n2', 'n1'],
+      }),
+    );
+    expect(canStartEditing('n1')).toBe(true);
   });
 });

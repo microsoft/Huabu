@@ -35,7 +35,10 @@ vi.mock('react-i18next', () => ({
     i18n: { language: 'en', changeLanguage: mocks.changeLanguage },
   }),
 }));
-vi.mock('@/i18n', () => ({ supportedLngs: ['en', 'zh-CN'] }));
+vi.mock('@/i18n', () => ({
+  supportedLngs: ['en', 'zh-CN'],
+  i18n: { language: 'en', changeLanguage: mocks.changeLanguage },
+}));
 vi.mock('@/utils/desktopStorage', () => ({
   writeApplicationPreference: mocks.write,
   readApplicationPreference: mocks.read,

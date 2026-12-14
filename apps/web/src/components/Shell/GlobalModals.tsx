@@ -5,6 +5,7 @@ import { useAppShortcuts, useShortcutsHelpHotkey } from '../../hooks/shortcuts';
 import { useSettingsUiStore } from '../../store/settingsUiStore';
 import { useShortcutsUiStore } from '../../store/shortcutsUiStore';
 import { DataDraftResolutionModal } from '../Nodes/data/DataDraftResolutionModal';
+import { useReopenedOnboarding } from '../Onboarding/useReopenOnboarding';
 import { KeyboardShortcutsModal } from '../Panels/Header/KeyboardShortcutsModal';
 import { SettingsModal } from '../Settings/SettingsModal';
 import { useForwardedHomeFolderSettings } from '../Workspace/useOpenHomeFolderSettings';
@@ -14,7 +15,8 @@ import { useWorkspaceSwitchRoute } from '../Workspace/useWorkspaceSwitch';
  * Mounts the app-wide singleton modals (Settings and Keyboard Shortcuts)
  * and registers the global `?` hotkey. Being on the never-unmounting router
  * root, it also keeps the route every Workspace switch acts on, and opens
- * Settings on the Home folder page when a desktop Space tab asks Home to.
+ * Settings on the Home folder page, or the first-run guide again, when a
+ * request for either arrives as a navigation.
  *
  * Rendered once from the never-unmounting router root (`RootLayout`) so
  * every surface — the title-bar gear, the floating canvas gear, the
@@ -33,6 +35,7 @@ export function GlobalModals() {
   useAppShortcuts();
   useWorkspaceSwitchRoute();
   useForwardedHomeFolderSettings();
+  useReopenedOnboarding();
 
   return (
     <>

@@ -29,6 +29,7 @@ import { threadIdentityKey } from '@agenetes/runtime';
 import {
   appendJsonLine,
   readJsonLines,
+  readJsonLinesStrict,
   removeFileIfExists,
   sanitizeId,
   writeJsonLines,
@@ -346,6 +347,29 @@ export class FileEventLogStore implements EventLogStore {
     const records = readJsonLines<unknown>(
       this.#path(namespace, threadId),
     ).filter(isRecord);
+    return sinceSeq > 0
+      ? records.filter((entry) => entry.seq > sinceSeq)
+      : records;
+  }
+
+  /**
+   * {@link readRecords} for a caller that must not act on a part of the log:
+   * an unreadable file, a line that is not JSON and a record of no known
+   * shape throw instead of being left out. See {@link readJsonLinesStrict}
+   * for the one write it forgives.
+   *
+   * @throws Error when any part of the log cannot be read.
+   */
+  readRecordsStrict(
+    namespace: Namespace,
+    threadId: string,
+    sinceSeq = 0,
+  ): EventLogRecord[] {
+    const filePath = this.#path(namespace, threadId);
+    const records = readJsonLinesStrict<unknown>(filePath).map((entry) => {
+      if (!isRecord(entry)) throw new Error(`Unknown record in '${filePath}'`);
+      return entry;
+    });
     return sinceSeq > 0
       ? records.filter((entry) => entry.seq > sinceSeq)
       : records;

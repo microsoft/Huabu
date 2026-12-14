@@ -36,13 +36,23 @@ import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
+import {
+  conversationStamps,
+  feedConversationMentions,
+} from './modules/agent/conversation/artifact-mentions.js';
+import {
+  findStaleConversations,
+  removeStaleConversation,
+} from './modules/agent/conversation/stale-conversations.js';
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
+import { feedDispatchMentions } from './modules/agent/space-assistant/dispatch-mentions.js';
 import { spaceDispatchService } from './modules/agent/space-assistant/dispatch-service.js';
 import { routerPool } from './modules/agent/space-assistant/router-pool.js';
 import spaceAssistantRoutes from './modules/agent/space-assistant/space-assistant.route.js';
 import artifactRoute from './modules/artifact/artifact.route.js';
+import { startArtifactSweep } from './modules/artifact/sweep/schedule.js';
 import canvasRoutes from './modules/canvas/canvas.route.js';
 import { setCommitReactions } from './modules/canvas/commit-follow-up.js';
 import { resetExternalNoteSessions } from './modules/canvas/external-watcher.js';
@@ -323,6 +333,15 @@ app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 app.addHook('onClose', async () => {
   spaceDispatchService.stop();
   await routerPool.stopAll();
+});
+// Files nothing uses any more go away on their own: once shortly after start,
+// then daily. The agent domain says what conversations still mention.
+startArtifactSweep(app, {
+  mentions: feedConversationMentions,
+  stamps: conversationStamps,
+  stale: findStaleConversations,
+  remove: removeStaleConversation,
+  queued: feedDispatchMentions,
 });
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a

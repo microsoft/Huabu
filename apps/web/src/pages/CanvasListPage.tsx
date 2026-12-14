@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import {
+  AppWindow,
   Download,
   FolderInput,
   FolderUp,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { WorkspaceLoadingScreen } from './WorkspaceLoadingScreen';
 import { ApiError } from '../api/_client';
@@ -57,6 +58,7 @@ import type { DesktopTabsSnapshot } from '@huabu/shared/desktop-tabs';
  */
 export default function CanvasListPage() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const preferredSpacePath = usePreferredSpacePath();
   const { move, busy: moving, canMove } = useSpaceParentMove();
   const [canvases, setCanvases] = useState<CanvasSummary[]>([]);
@@ -446,6 +448,14 @@ export default function CanvasListPage() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </div>
+          <Button
+            variant="outline"
+            className="h-9 shrink-0"
+            onClick={() => navigate('/studio')}
+          >
+            <AppWindow />
+            {t('studio.openStudio')}
+          </Button>
           {canCreateSpaces && (
             <>
               <Button

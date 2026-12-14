@@ -40,6 +40,7 @@ vi.mock('../store/canvasStore', () => ({
 const environment = vi.hoisted(() => ({
   electron: false,
   desktopHome: false,
+  platform: 'darwin' as NodeJS.Platform,
   canChangeWorkspace: false,
   canCreateSpaces: true,
   pickerSupported: false,
@@ -134,6 +135,12 @@ vi.mock('../components/Panels/Header/Header', () => ({
   ),
 }));
 
+vi.mock('../components/Panels/Header/AppMenu', () => ({
+  AppMenu: ({ spaceActions }: { spaceActions?: boolean }) => (
+    <div data-testid="app-menu" data-space-actions={String(spaceActions)} />
+  ),
+}));
+
 vi.mock('../hooks/useCanvasActions', () => ({
   useCanvasActions: () => ({
     create: vi.fn(),
@@ -147,6 +154,9 @@ vi.mock('../hooks/useCanvasActions', () => ({
 
 vi.mock('../hooks/useElectron', () => {
   const bridge = {
+    get platform() {
+      return environment.platform;
+    },
     tabs: {
       context: { role: 'home' },
       command: (command: DesktopTabCommand) =>
@@ -208,6 +218,7 @@ beforeEach(() => {
   localStorage.clear();
   environment.electron = false;
   environment.desktopHome = false;
+  environment.platform = 'darwin';
   environment.canChangeWorkspace = false;
   environment.canCreateSpaces = true;
   environment.pickerSupported = false;
@@ -250,6 +261,7 @@ async function renderPage() {
         path: '/spaces',
         element: <CanvasListPage />,
       },
+      { path: '/studio', element: <div data-testid="global-studio-route" /> },
       {
         path: '/canvas/:canvasId',
         element: <div data-testid="canvas-route" />,
@@ -299,6 +311,26 @@ function mainMarkup() {
 }
 
 describe('CanvasListPage navigation', () => {
+  it.each([false, true])(
+    'opens the global Studio without binding a Space or requiring creation access (desktop Home: %s)',
+    async (desktopHome) => {
+      environment.canCreateSpaces = false;
+      environment.desktopHome = desktopHome;
+      environment.electron = desktopHome;
+      environment.platform = 'win32';
+      const { router } = await renderPage();
+      const button = [...container.querySelectorAll('button')].find(
+        (item) => item.textContent === 'studio.openStudio',
+      );
+      expect(button).toBeDefined();
+      await act(async () => button?.click());
+      expect(router.state.location.pathname).toBe('/studio');
+      expect(
+        container.querySelector('[data-testid="global-studio-route"]'),
+      ).not.toBeNull();
+    },
+  );
+
   it.each(['idle', 'loading', 'error', 'missing-title'] as const)(
     'disables both movement actions with %s metadata even when the Home card is named',
     async (status) => {
@@ -535,6 +567,29 @@ describe('CanvasListPage navigation', () => {
         container.querySelector('a[href="/canvas/child"]')?.textContent,
       ).toContain('Space One /');
       expect(localStorage.getItem('huabu.spaces.showAll')).toBe('true');
+    },
+  );
+  it.each([
+    { platform: 'win32', desktopHome: true, shown: true },
+    { platform: 'linux', desktopHome: true, shown: true },
+    { platform: 'darwin', desktopHome: true, shown: false },
+    { platform: 'win32', desktopHome: false, shown: false },
+  ] as const)(
+    'shows the application menu beside the heading on desktop Home off macOS ($platform, Home: $desktopHome)',
+    async ({ platform, desktopHome, shown }) => {
+      environment.platform = platform;
+      environment.desktopHome = desktopHome;
+      environment.getState.mockResolvedValue({
+        tabs: [],
+        activeId: 'home',
+        workspaceId: null,
+        busy: false,
+      });
+      await renderPage();
+      const menu = container.querySelector('[data-testid="app-menu"]');
+      expect(menu !== null).toBe(shown);
+      // New Space and Import Space are already buttons on this page.
+      if (shown) expect(menu?.getAttribute('data-space-actions')).toBe('false');
     },
   );
   it('synchronizes catalogue titles only after main confirms the matching Workspace', async () => {
