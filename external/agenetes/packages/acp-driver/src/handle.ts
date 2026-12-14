@@ -43,12 +43,12 @@ import {
   HistoryLoadDeniedError,
   projectTextHistoryTurn,
 } from '@agenetes/runtime';
+import { RequestError } from '@agentclientprotocol/sdk';
 
 import {
   acpBindingRecipeSchema,
   type AcpBindingRecipe,
 } from './binding-recipe.js';
-import { AcpPromptNotSentError } from './client.js';
 import { AcpServiceError } from './errors.js';
 import { applyToolExt } from './overlay.js';
 import { acpSessionRegistry, captureAcpNamespace } from './session-registry.js';
@@ -461,7 +461,7 @@ export class AcpAgentHandle<
   ): Promise<AcpSessionEntry> {
     const recoveryInput = this.createContext.recoveryInput;
     const forkInput = this.createContext.forkInput;
-    // A turn the agent never received is not part of what it should recover.
+    // A turn with no result is not part of what the agent should recover.
     const turns = (recoveryInput?.turns ?? forkInput?.turns ?? []).filter(
       (turn) => turn.meta?.stopReason !== NOT_STARTED_STOP_REASON,
     );
@@ -648,8 +648,9 @@ export class AcpAgentHandle<
     let promptError: unknown = null;
     let stopReason: string | undefined;
     let done = false;
-    // Whether this run has put anything on its stream yet.
-    let emitted = false;
+    // Whether the agent has sent anything for this turn, including updates
+    // the translator drops. Nothing reaches the stream before this is set.
+    let agentActive = false;
 
     // The turn's assistant transcript is folded from the yielded event
     // stream by L2 (the generic Tier-1 → Tier-2 fold, README I9.8), so this
@@ -681,6 +682,7 @@ export class AcpAgentHandle<
         entry.sessionId,
         prepared.blocks,
         (update) => {
+          agentActive = true;
           const evt = acpUpdateToStreamEvent(update, logger);
           if (!evt) {
             logger.info(
@@ -720,6 +722,7 @@ export class AcpAgentHandle<
         // push the request onto the drain queue. Not persisted to the
         // sidecar — permission prompts are live-only interactions.
         (req) => {
+          agentActive = true;
           queue.push({ type: 'permission_request', data: req });
           wake();
         },
@@ -765,7 +768,6 @@ export class AcpAgentHandle<
           // union, but `meta`/`end` are transport-synthesized by the route,
           // never emitted here — narrow to the in-stream union we advertise.
           if (evt && evt.type !== 'meta' && evt.type !== 'end') {
-            emitted = true;
             yield* ctx.drainHostEvents?.() ?? [];
             yield evt;
           }
@@ -801,19 +803,28 @@ export class AcpAgentHandle<
 
     await ctx.settleHostEvents?.();
     const trailingHostEvents = ctx.drainHostEvents?.() ?? [];
-    // The request never left for the agent and the turn has nothing to show:
-    // fail the same way a session that could not be opened does, by throwing
-    // before the first event, so the turn is recorded as one the agent never
-    // received. A stopped turn keeps its ordinary ending.
+    // The prompt failed without an answer from the agent and the turn has
+    // nothing to show: the request never left, or the connection closed
+    // before any reply or update came back. Fail the same way a session that
+    // could not be opened does, by throwing before the first event, so the
+    // turn is recorded as one with no result. An error the agent answered
+    // with, and a stopped turn, keep their ordinary ending.
     if (
-      promptError instanceof AcpPromptNotSentError &&
-      !emitted &&
+      promptError &&
+      !(promptError instanceof RequestError) &&
+      !agentActive &&
       trailingHostEvents.length === 0 &&
       !signal?.aborted
     ) {
       logger.warn(
-        { sessionId: entry.sessionId, err: promptError.message },
-        '[acp] session/prompt was not sent',
+        {
+          sessionId: entry.sessionId,
+          err:
+            promptError instanceof Error
+              ? promptError.message
+              : String(promptError),
+        },
+        '[acp] session/prompt failed with nothing from the agent',
       );
       throw promptError;
     }

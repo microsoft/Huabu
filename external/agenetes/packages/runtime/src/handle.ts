@@ -96,6 +96,16 @@ export interface AgentHandle<
    * host-extended event union — e.g. one carrying extra tool metadata, or
    * excluding transport-synthesized frames like `meta`/`end`. `TEvent` is
    * constrained to remain protocol-assignable, keeping the wire contract.
+   *
+   * How a run fails is part of the contract. A run that throws before
+   * yielding its first event is a turn with no result: the agent produced
+   * nothing for this submission, whether or not the submission reached it.
+   * The instance records such a turn as `NOT_STARTED_STOP_REASON` and
+   * history replay leaves it out. A driver throws this way exactly when
+   * that is true; once the agent has produced anything, or has answered
+   * with an error of its own, the failure is a terminal `error` event.
+   * Anything that wraps `run` must let a throw that precedes the first
+   * event through unchanged.
    */
   run(
     submission: TSubmission | null,

@@ -99,8 +99,10 @@ export type ChatHistoryItem =
        */
       invokedSkills?: string[];
       /**
-       * Set when the Agent never received this message (it could not be
-       * started). `reason` is the error that was recorded for the attempt.
+       * Set when the turn for this message failed with nothing from the
+       * Agent: it could not be started, the message was never sent, or the
+       * connection closed before any reply. `reason` is the error that was
+       * recorded for the attempt.
        */
       notDelivered?: { reason: string };
     }

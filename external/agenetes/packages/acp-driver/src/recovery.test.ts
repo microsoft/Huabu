@@ -1,6 +1,6 @@
+import { RequestError } from '@agentclientprotocol/sdk';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { AcpPromptNotSentError } from './client.js';
 import { AcpServiceError } from './errors.js';
 import { AcpAgentHandle, lowerAcpInputs } from './handle.js';
 import { emptyAcpOverlay } from './overlay.js';
@@ -207,7 +207,7 @@ describe('ACP durable history recovery', () => {
     expect(events.indexOf(hostEvent)).toBeLessThan(events.length - 1);
   });
 
-  it('throws before any event when the prompt was never sent', async () => {
+  it('throws before any event when the prompt fails with nothing from the agent', async () => {
     const { entry, prompt } = sessionEntry();
     sessionMocks.ensureAcpSession.mockResolvedValue(entry);
     const handle = new AcpAgentHandle(spec, {
@@ -225,13 +225,44 @@ describe('ACP durable history recovery', () => {
       return events;
     };
 
-    prompt.mockRejectedValueOnce(
-      new AcpPromptNotSentError(new Error('AcpAgentClient is closed')),
-    );
+    // Never sent.
+    prompt.mockRejectedValueOnce(new Error('AcpAgentClient is closed'));
     await expect(run()).rejects.toThrow('AcpAgentClient is closed');
 
-    // Sent, then the connection closed: the agent may have acted on it.
+    // Sent, then the connection closed before any reply or update.
     prompt.mockRejectedValueOnce(new Error('ACP connection closed'));
+    await expect(run()).rejects.toThrow('ACP connection closed');
+
+    // The agent answered with an error: it had the message.
+    prompt.mockRejectedValueOnce(new RequestError(-32603, 'Internal error'));
+    expect(await run()).toEqual([
+      { type: 'error', data: { error: 'Internal error' } },
+    ]);
+
+    // The connection closed after the agent had started to answer.
+    prompt.mockImplementationOnce(async (...args: unknown[]) => {
+      const onUpdate = args[2] as (update: unknown) => void;
+      onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'partial' },
+      });
+      throw new Error('ACP connection closed');
+    });
+    expect((await run()).map((event) => event.type)).toEqual([
+      'text_delta',
+      'error',
+    ]);
+
+    // The agent sent only an update the translator drops, then the
+    // connection closed: it was still at work on the message.
+    prompt.mockImplementationOnce(async (...args: unknown[]) => {
+      const onUpdate = args[2] as (update: unknown) => void;
+      onUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'image', data: 'aGVsbG8=', mimeType: 'image/png' },
+      });
+      throw new Error('ACP connection closed');
+    });
     expect(await run()).toEqual([
       { type: 'error', data: { error: 'ACP connection closed' } },
     ]);

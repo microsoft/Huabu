@@ -78,8 +78,9 @@ export function withInkResponse(
                 }
               }
             } catch (error) {
-              // A run that fails before emitting anything is a start failure;
-              // Agenetes records it as one.
+              // A throw that precedes the first event is a turn with no result;
+              // the `AgentHandle.run` contract has it pass through unchanged
+              // so Agenetes records it as one.
               if (!started) throw error;
               yield {
                 type: 'error',
