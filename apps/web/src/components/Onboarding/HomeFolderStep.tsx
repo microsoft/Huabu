@@ -150,7 +150,7 @@ export function HomeFolderStep() {
 
   return (
     <OnboardingLayout
-      initialFocusRef={fieldRef}
+      focusRef={fieldRef}
       title={t(named ? 'onboarding.nameTitle' : 'onboarding.homeFolderTitle')}
       note={
         message ? (

@@ -1,9 +1,74 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { useId, type ReactNode, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 
 import { Modal } from '../Common/Modal';
+
+/** What a step's layout needs from the dialog it is laid out in. */
+interface OnboardingDialogContext {
+  /** The id the dialog is named by; the step's heading carries it. */
+  titleId: string;
+  /** Where the dialog puts focus when it opens. */
+  initialFocus: RefObject<HTMLElement | null>;
+}
+
+const DialogContext = createContext<OnboardingDialogContext | null>(null);
+
+/** Ignored: the dialog offers no way out of its own. */
+const stay = () => {};
+
+interface OnboardingDialogProps {
+  /**
+   * What Escape does, for a step that may be left. Without it the dialog
+   * cannot be dismissed: nothing works without what it asks for.
+   */
+  onEscape?: () => void;
+  /** The current step, laid out by {@link OnboardingLayout}. */
+  children: ReactNode;
+}
+
+/**
+ * The first-run guide's one dialog, floating over the app. It stays mounted
+ * while the steps inside it change, and its size is fixed, so going from one
+ * step to the next moves nothing but the content. Clicking outside never
+ * closes it.
+ *
+ * It sits below Settings and toasts, which may be opened from behind it.
+ */
+export function OnboardingDialog({
+  onEscape,
+  children,
+}: OnboardingDialogProps) {
+  const titleId = useId();
+  const initialFocus = useRef<HTMLElement | null>(null);
+  const context = useMemo(() => ({ titleId, initialFocus }), [titleId]);
+  return (
+    <Modal
+      isOpen
+      labelledBy={titleId}
+      onClose={onEscape ?? stay}
+      closeOnBackdropClick={false}
+      closeOnEscape={onEscape !== undefined}
+      initialFocusRef={initialFocus}
+      zIndex={40}
+      className="flex h-100 w-130 flex-col overflow-hidden rounded-xl p-0"
+    >
+      <DialogContext.Provider value={context}>
+        {children}
+      </DialogContext.Provider>
+    </Modal>
+  );
+}
 
 interface OnboardingLayoutProps {
   /** The step's one heading. */
@@ -14,42 +79,37 @@ interface OnboardingLayoutProps {
   note?: ReactNode;
   /** The step's buttons. */
   actions: ReactNode;
-  /** Where typing starts when the step appears. */
-  initialFocusRef?: RefObject<HTMLElement | null>;
+  /** Where typing or pressing Enter starts when the step appears. */
+  focusRef?: RefObject<HTMLElement | null>;
 }
 
-/** The guide cannot be dismissed: nothing works without what it asks for. */
-const stay = () => {};
-
 /**
- * The dialog every first-run guide step is laid out in, floating over the
- * app. Its size is fixed so nothing moves between steps: a quiet row at the
- * top, the heading, the step's content, and the buttons at the bottom right.
- *
- * It sits below Settings and toasts, which may be opened from behind it.
+ * How every step fills {@link OnboardingDialog}: a quiet row at the top, the
+ * heading, the step's content, and the buttons at the bottom right. Each part
+ * keeps its place from step to step.
  */
 export function OnboardingLayout({
   title,
   children,
   note,
   actions,
-  initialFocusRef,
+  focusRef,
 }: OnboardingLayoutProps) {
-  const titleId = useId();
+  const dialog = useContext(DialogContext);
+  if (!dialog)
+    throw new Error('OnboardingLayout must be inside OnboardingDialog');
+  const { initialFocus } = dialog;
+  // The dialog focuses this when it opens; a later step takes focus itself.
+  useEffect(() => {
+    initialFocus.current = focusRef?.current ?? null;
+    focusRef?.current?.focus();
+  }, [initialFocus, focusRef]);
+
   return (
-    <Modal
-      isOpen
-      labelledBy={titleId}
-      onClose={stay}
-      closeOnBackdropClick={false}
-      closeOnEscape={false}
-      initialFocusRef={initialFocusRef}
-      zIndex={40}
-      className="flex h-100 w-130 flex-col overflow-hidden rounded-xl p-0"
-    >
+    <>
       <div className="mt-5 h-7 shrink-0 px-6" />
       <h2
-        id={titleId}
+        id={dialog.titleId}
         className="text-fg-default mt-3 shrink-0 px-6 text-lg leading-7 font-semibold"
       >
         {title}
@@ -61,6 +121,6 @@ export function OnboardingLayout({
       <div className="flex shrink-0 items-center justify-end gap-2 px-6 py-5">
         {actions}
       </div>
-    </Modal>
+    </>
   );
 }

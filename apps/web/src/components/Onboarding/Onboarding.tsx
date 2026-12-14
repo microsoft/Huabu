@@ -5,7 +5,7 @@ import { CircleAlert, RotateCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { HomeFolderStep } from './HomeFolderStep';
-import { OnboardingLayout } from './OnboardingLayout';
+import { OnboardingDialog, OnboardingLayout } from './OnboardingLayout';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { Button } from '../Common/Button';
 import { Spinner } from '../Common/Spinner';
@@ -19,7 +19,11 @@ import { Spinner } from '../Common/Spinner';
  */
 export function Onboarding() {
   const canChoose = useWorkspaceStore((s) => s.mode === 'free');
-  return canChoose ? <HomeFolderStep /> : <WorkspaceUnavailable />;
+  return (
+    <OnboardingDialog>
+      {canChoose ? <HomeFolderStep /> : <WorkspaceUnavailable />}
+    </OnboardingDialog>
+  );
 }
 
 function WorkspaceUnavailable() {
