@@ -57,6 +57,10 @@ One router per Space ([router-session.ts](../../apps/server/src/modules/agent/sp
 - [router-pool.ts](../../apps/server/src/modules/agent/space-assistant/router-pool.ts) keeps at most 3 routers (starting ones included, kept per Workspace and Space), reclaims the least recently used idle one for a new Space, reclaims one idle for 10 minutes, and answers `pool_full` when all are busy. `POST /preheat` starts a Space's router ahead of its first message; the page calls it when a Space is opened or switched to, while the feature is on.
 - The routers run on the person's chosen Profile, else the first connected Claude Profile.
 
+### Artifact sweep
+
+The artifact sweep ([canvas-storage.md §3.4](./canvas-storage.md#34-artifact-sweep)) knows two things about the assistant. It reads the dispatch queue (`dispatch-mentions.ts`) on every read and again before it removes anything, so a file a waiting message names (selection image, ink, chosen context) is not set aside before a conversation has the message; settled dispatches are read too and keep nothing, as their stored body is cut down to its words. And it leaves a router's conversation alone (`router-thread-id.ts`): the pool decides when that session exists, so the sweep neither removes it as a conversation no node owns nor counts what it names.
+
 ## Settings and wire contracts
 
 `GET/PUT /api/space-assistant/settings` (`{ enabled, routerProfileId? }`, personal record `space-assistant`, default off). All wire schemas are in [space-assistant.ts](../../packages/shared/src/types/api/space-assistant.ts). Authorization is the ordinary Space guard on `canvasId`; a dispatch is read only through the Space it belongs to.

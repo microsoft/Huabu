@@ -29,6 +29,7 @@ import {
   ROUTER_SYSTEM_PROMPT,
   ROUTER_WARMUP_MESSAGE,
 } from './router-prompt.js';
+import { routerThreadIdFor } from './router-thread-id.js';
 import { getLogger } from '../../../utils/logger.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
@@ -110,7 +111,7 @@ function routerThreadId(
     )
     .digest('hex')
     .slice(0, 12);
-  return `space-router-${digest}`;
+  return routerThreadIdFor(digest);
 }
 
 /**

@@ -28,7 +28,11 @@ import type { SpaceDispatchBody } from '@huabu/shared';
 
 const log = getLogger('space-dispatch-store');
 
-const KEY = { owner: null, name: 'space-dispatches' } as const;
+export const DISPATCH_RECORD_KEY = {
+  owner: null,
+  name: 'space-dispatches',
+} as const;
+const KEY = DISPATCH_RECORD_KEY;
 
 /** Settled dispatches kept for reconnecting pages and retried requests. */
 const KEEP_SETTLED = 200;

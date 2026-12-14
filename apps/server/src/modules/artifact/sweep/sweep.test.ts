@@ -31,6 +31,9 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import { feedDispatchMentions } from '../../agent/space-assistant/dispatch-mentions.js';
+import { dispatchStore } from '../../agent/space-assistant/dispatch-store.js';
+import { routerThreadIdFor } from '../../agent/space-assistant/router-thread-id.js';
 import { acquireAgentTurn } from '../../agent/turn-lease.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
@@ -46,6 +49,7 @@ import {
   canvasAcpNamespace,
   hasWorkspaceSettingDirectory,
 } from '../../workspace/paths.js';
+import { getWorkspaceHandle } from '../../workspace.js';
 
 import type { ThreadRecord } from '@agenetes/agenetes';
 import type { CanvasChangeRecord } from '@huabu/shared/canvas-engine';
@@ -56,6 +60,7 @@ const CONVERSATIONS = {
   stamps: conversationStamps,
   stale: findStaleConversations,
   remove: removeStaleConversation,
+  queued: feedDispatchMentions,
 };
 const UNUSED_AGE_MS = 14 * DAY;
 const HOLD_MS = 3 * DAY;
@@ -1164,6 +1169,162 @@ forEachProductProfile((profile, label) => {
 
         expect(await space(canvasId).changes.read(lostThreadId)).toEqual([]);
         expect(await space(canvasId).artifacts.head(lostFile)).toBeNull();
+      });
+    });
+
+    describe('the Space Assistant', () => {
+      const queuedFile = png('queued00');
+      // The queue is a Server record, which outlives a test's Workspace.
+      let requestId = '';
+      /** A dispatch whose message names a file the page chose, as a selected image. */
+      const dispatch = (
+        workspaceId = getWorkspaceHandle()?.workspaceId ?? '',
+      ) =>
+        dispatchStore.add(
+          {
+            requestId,
+            canvasId,
+            turn: {
+              content: '',
+              canvasContext: {
+                selectedNodes: [
+                  {
+                    id: 'picked',
+                    type: 'image',
+                    src: `/api/canvas/${canvasId}/artifact/${queuedFile}`,
+                  },
+                ],
+              },
+            },
+            placement: { x: 0, y: 0 },
+            sourceNodeIds: [],
+            agentBinding: { kind: 'internal' },
+          },
+          { workspaceId, owner: null, routerProfileId: null },
+        );
+
+      beforeEach(async () => {
+        requestId = createId('request');
+        await space(canvasId).artifacts.put(
+          queuedFile,
+          Buffer.from(queuedFile),
+        );
+      });
+
+      it('keeps a file a message still waiting to be sent names', async () => {
+        await dispatch();
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'artifacts')).toContain(queuedFile);
+        expect(await names(canvasId, 'held')).not.toContain(queuedFile);
+      });
+
+      it('keeps it while the message is decided and delivery is owed', async () => {
+        await dispatch();
+        await dispatchStore.update(requestId, { stage: 'decided' });
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'artifacts')).toContain(queuedFile);
+      });
+
+      it('lets it go once the message is settled, which cuts it down to its words', async () => {
+        await dispatch();
+        await dispatchStore.update(requestId, { stage: 'done' });
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'held')).toContain(queuedFile);
+      });
+
+      it('does not keep a file for a message of another Workspace', async () => {
+        await dispatch('another-workspace');
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'held')).toContain(queuedFile);
+      });
+
+      it('keeps a file named by a message queued after the Spaces were read', async () => {
+        let queuedLate = false;
+        const late = {
+          ...CONVERSATIONS,
+          mentions: async (
+            ...args: Parameters<typeof feedConversationMentions>
+          ) => {
+            const read = await feedConversationMentions(...args);
+            if (!queuedLate) {
+              queuedLate = true;
+              await dispatch();
+            }
+            return read;
+          },
+        };
+
+        await sweepWorkspace(late, {
+          mode: 'on',
+          unusedAgeMs: UNUSED_AGE_MS,
+          holdMs: HOLD_MS,
+          now: () => Date.now() + 15 * DAY,
+        });
+
+        expect(await names(canvasId, 'artifacts')).toContain(queuedFile);
+      });
+
+      describe("a router's conversation", () => {
+        const routerThreadId = routerThreadIdFor('0123456789ab');
+        const routerFile = png('routerfl');
+        const threadIds = async () =>
+          (await conversationThreadStore.list(canvasAcpNamespace(canvasId)))
+            .map((record) => record.spec.threadId)
+            .sort();
+
+        beforeEach(async () => {
+          const namespace = canvasAcpNamespace(canvasId);
+          await space(canvasId).artifacts.put(
+            routerFile,
+            Buffer.from(routerFile),
+          );
+          await conversationThreadStore.upsert(
+            namespace,
+            routerThreadId,
+            threadRecord(canvasId, routerThreadId),
+          );
+          await conversationEventLogStore.appendTurnStart(
+            namespace,
+            routerThreadId,
+            createChatSubmission({
+              user: {
+                content: 'route this',
+                attachments: [{ url: routerFile, source: 'upload' }],
+              },
+            } as never) as never,
+          );
+          await conversationEventLogStore.append(namespace, routerThreadId, {
+            type: 'end',
+            data: {},
+          });
+        });
+
+        it('is not removed as a conversation nobody can reach, however old', async () => {
+          const report = await sweep(15);
+
+          expect(report.conversationsRemoved).toBe(0);
+          expect(await threadIds()).toEqual([routerThreadId, threadId].sort());
+        });
+
+        it('is not reported as one that would go, either', async () => {
+          const report = await sweep(15, 'report');
+
+          expect(report.conversationsRemoved).toBe(0);
+        });
+
+        it('does not keep a file it once carried in use', async () => {
+          await sweep(15);
+
+          expect(await names(canvasId, 'held')).toContain(routerFile);
+        });
       });
     });
   });
