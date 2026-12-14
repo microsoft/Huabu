@@ -22,6 +22,7 @@ import {
   setSpaceAssistantSettings,
 } from './settings.js';
 import { canChangeOwnSettings } from '../../security/owner.js';
+import { WorkspaceActivationInProgressError } from '../../workspace.js';
 
 import type {
   ApiResult,
@@ -99,6 +100,11 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
             .send({ message: error.message, code: 'dispatch_conflict' });
         if (error instanceof SpaceNotFoundError)
           return reply.code(404).send({ message: 'Canvas not found' });
+        // The Workspace is being switched: nothing was queued, so sending again is safe.
+        if (error instanceof WorkspaceActivationInProgressError)
+          return reply
+            .code(409)
+            .send({ message: error.message, code: 'workspace_switching' });
         throw error;
       }
     },

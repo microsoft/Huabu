@@ -44,6 +44,7 @@ vi.mock('../../security/owner.js', () => ({
 }));
 
 import spaceAssistantRoutes from './space-assistant.route.js';
+import { WorkspaceActivationInProgressError } from '../../workspace.js';
 
 import type { SpaceDispatchView } from '@huabu/shared';
 
@@ -194,6 +195,20 @@ describe('space assistant routes', () => {
     });
     expect(response.statusCode).toBe(409);
     expect(response.json().code).toBe('dispatch_conflict');
+  });
+
+  it('says so when the Workspace is being switched, so the page may send again', async () => {
+    const server = await app();
+    mocks.service.submit.mockRejectedValue(
+      new WorkspaceActivationInProgressError(),
+    );
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/space-assistant/dispatches',
+      payload: validBody,
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('workspace_switching');
   });
 
   it('does not lose a dispatch that settles while the stream is being set up', async () => {

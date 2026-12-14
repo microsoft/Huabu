@@ -274,34 +274,42 @@ export class SpaceDispatchService {
    * already started, so a page may retry freely.
    */
   async submit(body: SpaceDispatchBody): Promise<SpaceDispatchView> {
-    const settings = await getSpaceAssistantSettings();
-    if (!settings.enabled) throw new SpaceAssistantDisabledError();
+    // The Workspace this message is sent in and held still from before the
+    // first await: a switch while the settings are read must not queue it in
+    // another Workspace, or queue it and then refuse it as someone else's.
     const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
-    const existing = await this.deps.store.get(body.requestId);
-    if (existing) {
-      // A retry answers with the dispatch it started; an id used elsewhere is not a retry.
-      if (!this.ownedHere(existing, body.canvasId))
+    const lease = acquireWorkspaceOperationLease();
+    try {
+      const settings = await getSpaceAssistantSettings();
+      if (!settings.enabled) throw new SpaceAssistantDisabledError();
+      const existing = await this.deps.store.get(body.requestId);
+      if (existing) {
+        // A retry answers with the dispatch it started; an id used elsewhere is not a retry.
+        if (!this.ownedHere(existing, body.canvasId))
+          throw new DispatchConflictError();
+        this.kick();
+        return this.view(existing);
+      }
+      if (!(await this.deps.readWorkers(body.canvasId)))
+        throw new SpaceNotFoundError(body.canvasId);
+      const routerProfileId = await resolveRouterProfileId(settings);
+      // Taken with the Space's Canvas mutex, which the artifact sweep holds from
+      // its last read of the queue to the removal of a file: the message is in
+      // the queue before that read or after the removal, never between.
+      const { record } = await withCanvasMutexes([body.canvasId], () =>
+        this.deps.store.add(body, {
+          workspaceId,
+          owner: personalOwnerKey(),
+          routerProfileId,
+        }),
+      );
+      if (!this.ownedHere(record, body.canvasId))
         throw new DispatchConflictError();
       this.kick();
-      return this.view(existing);
+      return this.view(record);
+    } finally {
+      lease.release();
     }
-    if (!(await this.deps.readWorkers(body.canvasId)))
-      throw new SpaceNotFoundError(body.canvasId);
-    const routerProfileId = await resolveRouterProfileId(settings);
-    // Taken with the Space's Canvas mutex, which the artifact sweep holds from
-    // its last read of the queue to the removal of a file: the message is in
-    // the queue before that read or after the removal, never between.
-    const { record } = await withCanvasMutexes([body.canvasId], () =>
-      this.deps.store.add(body, {
-        workspaceId,
-        owner: personalOwnerKey(),
-        routerProfileId,
-      }),
-    );
-    if (!this.ownedHere(record, body.canvasId))
-      throw new DispatchConflictError();
-    this.kick();
-    return this.view(record);
   }
 
   /** The current view of a dispatch of this Space, or `undefined` when there is none. */

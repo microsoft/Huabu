@@ -21,6 +21,8 @@ const ws = vi.hoisted(() => ({
   owner: null as string | null,
   leases: 0,
   leaseRefused: false,
+  /** How many leases are given before one is refused. */
+  leasesBeforeRefusal: 0,
 }));
 const settings = vi.hoisted(() => ({
   enabled: true,
@@ -31,7 +33,8 @@ vi.mock('../../storage/index.js', () => ({ getServerRecords: () => records }));
 vi.mock('../../workspace.js', () => ({
   getWorkspaceHandle: () => ({ workspaceId: ws.id }),
   acquireWorkspaceOperationLease: () => {
-    if (ws.leaseRefused) throw new Error('A Workspace switch is pending');
+    if (ws.leaseRefused && ws.leasesBeforeRefusal-- <= 0)
+      throw new Error('A Workspace switch is pending');
     ws.leases += 1;
     return { release: () => void (ws.leases -= 1) };
   },
@@ -169,6 +172,7 @@ beforeEach(() => {
   ws.owner = null;
   ws.leases = 0;
   ws.leaseRefused = false;
+  ws.leasesBeforeRefusal = 0;
 });
 
 describe('SpaceDispatchService', () => {
@@ -591,7 +595,9 @@ describe('SpaceDispatchService', () => {
       worker: null,
       title: 'x',
     });
+    // The request itself is let in; the work behind it is refused.
     ws.leaseRefused = true;
+    ws.leasesBeforeRefusal = 1;
     await service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(deps.decide).not.toHaveBeenCalled();
@@ -920,6 +926,32 @@ describe('SpaceDispatchService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('refuses a message while a Workspace switch is pending, queuing nothing', async () => {
+    const { service } = setup();
+    ws.leaseRefused = true;
+    await expect(service.submit(body('r1'))).rejects.toThrow(
+      'Workspace switch',
+    );
+    ws.leaseRefused = false;
+    expect(await dispatchStore.get('r1')).toBeUndefined();
+  });
+
+  it('holds its Workspace still from the start of the request until the message is queued', async () => {
+    const { service, deps } = setup();
+    let during = -1;
+    const realAdd = deps.store.add;
+    deps.store.add = (async (...args: Parameters<typeof realAdd>) => {
+      during = ws.leases;
+      return realAdd(...args);
+    }) as typeof realAdd;
+    const sending = service.submit(body('r1'));
+    // Before the first await has finished, the Workspace is already held.
+    expect(ws.leases).toBe(1);
+    await sending;
+    expect(during).toBe(1);
+    expect(ws.leases).toBe(0);
   });
 
   it('queues a message only while the Space is not held by the artifact sweep', async () => {
