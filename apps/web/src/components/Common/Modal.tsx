@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 
 import { cn } from './cn';
+import { ownsEscape } from './dialogEscape';
 
 export type ModalProps = {
   isOpen: boolean;
@@ -94,12 +95,13 @@ export function Modal({
     if (!isOpen || !closeOnEscape) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // With another dialog open above or below, only the one in use closes.
+      if (e.key === 'Escape' && ownsEscape(refs.floating.current)) onClose();
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, closeOnEscape, onClose]);
+  }, [isOpen, closeOnEscape, onClose, refs.floating]);
 
   if (!isOpen) return null;
 
