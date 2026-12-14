@@ -2058,7 +2058,9 @@
     "anotherDevice": "Another device",
     "editing": "{{label}} · editing",
     "moving": "{{label}} · moving",
-    "editLocked": "{{label}} is editing this. You can edit it when they finish."
+    "editLocked": "{{label}} is editing this. You can edit it when they finish.",
+    "agent": "Agent",
+    "agentWritingLocked": "{{label}} is writing this. You can edit it once the text arrives."
   },
   "errors": {
     "configureModel": "Configure model",

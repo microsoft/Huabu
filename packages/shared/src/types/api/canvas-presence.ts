@@ -91,9 +91,19 @@ export type CanvasSyncStreamQuery = z.infer<typeof canvasSyncStreamQuerySchema>;
  * an id the server assigned. `displayName` is the other principal's name as
  * the identity provider gives it — a page cannot set it — and is absent for
  * the viewer's own pages.
+ *
+ * An entry with `kind: 'agent'` is not a page but an Agent that is writing to
+ * the Space in its current turn. The server makes it from the Agent's own
+ * writes (nothing reports it), `label` is the Agent's name, and it has no
+ * pointer. Its `editingNodeIds` are the Notes it created with only a heading
+ * and has not filled yet, which other pages treat as the edit lock; its
+ * `revisingNodeIds` are the nodes it wrote in this turn and may still change,
+ * which lock nothing. Both end when the turn ends.
  */
 export const canvasPresencePageSchema = z.object({
   pageId: pageIdSchema,
+  /** Absent for a page. */
+  kind: z.literal('agent').optional(),
   /** Stable for as long as the page stays present; assigned by the server. */
   colorIndex: z
     .number()
@@ -106,6 +116,8 @@ export const canvasPresencePageSchema = z.object({
   selectedNodeIds: nodeIdsSchema,
   draggingNodeIds: nodeIdsSchema,
   editingNodeIds: nodeIdsSchema,
+  /** Only an Agent has these: nodes it wrote this turn and may still change. */
+  revisingNodeIds: nodeIdsSchema.optional(),
 });
 export type CanvasPresencePage = z.infer<typeof canvasPresencePageSchema>;
 

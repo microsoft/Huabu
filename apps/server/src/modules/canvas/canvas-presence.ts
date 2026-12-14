@@ -22,6 +22,12 @@
  *
  * A page leaves when it says so, when its last stream closes, or when it has
  * not reported for `expiryMs`, so a crashed page leaves no marker behind.
+ *
+ * **Agents.** An Agent that is writing to the Space in its current turn is
+ * shown beside the pages (`kind: 'agent'`). Nothing reports it: the server
+ * sets it from the Agent's own writes (`setAgent`) and removes it when the
+ * turn ends (`removeAgent`), so it has no rate budget and no expiry, and it
+ * is counted apart from the pages.
  */
 
 import { randomUUID } from 'node:crypto';
@@ -78,9 +84,27 @@ interface Subscriber {
   listener: Listener;
 }
 
+/** An Agent shown as writing; every viewer sees it under `publicId`. */
+interface AgentEntry {
+  publicId: string;
+  page: CanvasPresencePage;
+}
+
+/** What an Agent is shown as doing; see `canvasPresencePageSchema`. */
+export interface AgentPresenceState {
+  /** The Agent's name. */
+  label: string;
+  /** Notes it created with only a heading and has not filled: the edit lock. */
+  editingNodeIds: readonly string[];
+  /** Nodes it wrote this turn and may still change. */
+  revisingNodeIds: readonly string[];
+}
+
 interface SpacePresence {
   /** By `principalId \0 pageId`. */
   pages: Map<string, Entry>;
+  /** By the id its owner sets it under (the conversation thread). */
+  agents: Map<string, AgentEntry>;
   /** Reports of each principal across all its pages of the Space. */
   principals: Map<string, RateWindow>;
   subscribers: Set<Subscriber>;
@@ -132,6 +156,14 @@ export interface CanvasPresenceHub {
     exceptPageId?: string,
     principalId?: string,
   ): CanvasPresencePage[];
+  /**
+   * Show the Agent `agentId` as writing, or replace what it is shown as
+   * doing. Agents are not counted against the page limits and have no limit
+   * of their own: each lives only as long as its turn.
+   */
+  setAgent(spaceKey: string, agentId: string, state: AgentPresenceState): void;
+  /** Stop showing the Agent `agentId` and tell the pages. */
+  removeAgent(spaceKey: string, agentId: string): void;
   /** Drop every page that has not reported within `expiryMs`. */
   sweep(): void;
   /** Stop the expiry timer and forget everything. */
@@ -177,6 +209,7 @@ export function createCanvasPresenceHub(
     if (!space) {
       space = {
         pages: new Map(),
+        agents: new Map(),
         principals: new Map(),
         subscribers: new Set(),
       };
@@ -186,7 +219,11 @@ export function createCanvasPresenceHub(
   };
 
   const prune = (spaceKey: string, space: SpacePresence): void => {
-    if (space.pages.size === 0 && space.subscribers.size === 0)
+    if (
+      space.pages.size === 0 &&
+      space.agents.size === 0 &&
+      space.subscribers.size === 0
+    )
       spaces.delete(spaceKey);
     if (timer && ![...spaces.values()].some((entry) => entry.pages.size > 0)) {
       clearInterval(timer);
@@ -265,7 +302,22 @@ export function createCanvasPresenceHub(
   const pickColor = (space: SpacePresence): number => {
     const used = new Array<number>(CANVAS_PRESENCE_LIMITS.colorCount).fill(0);
     for (const entry of space.pages.values()) used[entry.page.colorIndex] += 1;
+    for (const agent of space.agents.values()) used[agent.page.colorIndex] += 1;
     return used.indexOf(Math.min(...used));
+  };
+
+  /** Tell every subscriber: an Agent is nobody's own page. */
+  const relayAgent = (
+    space: SpacePresence,
+    event: CanvasPresenceEventData,
+  ): void => {
+    for (const subscriber of space.subscribers) {
+      try {
+        subscriber.listener(event);
+      } catch {
+        /* one failing stream must not stall the others */
+      }
+    }
   };
 
   /** Merge `report` into `entry` and relay what changed. */
@@ -421,7 +473,55 @@ export function createCanvasPresenceHub(
               entry.principalId === principalId && entry.pageId === exceptPageId
             ),
         )
-        .map((entry) => viewOf(entry, principalId));
+        .map((entry) => viewOf(entry, principalId))
+        .concat([...space.agents.values()].map(({ page }) => clonePage(page)));
+    },
+
+    setAgent(spaceKey, agentId, state) {
+      const space = spaceFor(spaceKey);
+      const existing = space.agents.get(agentId);
+      const next = {
+        label: state.label.slice(0, CANVAS_PRESENCE_LIMITS.labelMaxLength),
+        editingNodeIds: state.editingNodeIds.slice(
+          0,
+          CANVAS_PRESENCE_LIMITS.maxNodeIds,
+        ),
+        revisingNodeIds: state.revisingNodeIds.slice(
+          0,
+          CANVAS_PRESENCE_LIMITS.maxNodeIds,
+        ),
+      };
+      if (
+        existing &&
+        existing.page.label === next.label &&
+        sameIds(existing.page.editingNodeIds, next.editingNodeIds) &&
+        sameIds(existing.page.revisingNodeIds ?? [], next.revisingNodeIds)
+      )
+        return;
+      const publicId = existing?.publicId ?? createPublicId();
+      const entry: AgentEntry = {
+        publicId,
+        page: {
+          pageId: publicId,
+          kind: 'agent',
+          colorIndex: existing?.page.colorIndex ?? pickColor(space),
+          pointer: null,
+          selectedNodeIds: [],
+          draggingNodeIds: [],
+          ...next,
+        },
+      };
+      space.agents.set(agentId, entry);
+      relayAgent(space, { op: 'update', page: clonePage(entry.page) });
+    },
+
+    removeAgent(spaceKey, agentId) {
+      const space = spaces.get(spaceKey);
+      const entry = space?.agents.get(agentId);
+      if (!space || !entry) return;
+      space.agents.delete(agentId);
+      relayAgent(space, { op: 'leave', pageId: entry.publicId });
+      prune(spaceKey, space);
     },
 
     sweep,
@@ -441,6 +541,9 @@ function clonePage(page: CanvasPresencePage): CanvasPresencePage {
     selectedNodeIds: [...page.selectedNodeIds],
     draggingNodeIds: [...page.draggingNodeIds],
     editingNodeIds: [...page.editingNodeIds],
+    ...(page.revisingNodeIds
+      ? { revisingNodeIds: [...page.revisingNodeIds] }
+      : {}),
   };
 }
 

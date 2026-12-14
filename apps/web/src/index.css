@@ -105,6 +105,11 @@
   /* The same tint for a control that is always on screen */
   --agent-tint-quiet-from: rgb(110 170 255 / 0.09);
   --agent-tint-quiet-to: rgb(255 150 200 / 0.09);
+  /* The same two colours, a little stronger: enough to be seen moving
+     across an empty node, and no louder than that. What an Agent is still
+     making */
+  --agent-wash-from: rgb(110 170 255 / 0.22);
+  --agent-wash-to: rgb(255 150 200 / 0.22);
 
   /* Status: success */
   --success: #42a863;
@@ -245,6 +250,8 @@
   --agent-tint-to: rgb(240 140 190 / 0.12);
   --agent-tint-quiet-from: rgb(106 170 244 / 0.09);
   --agent-tint-quiet-to: rgb(240 140 190 / 0.08);
+  --agent-wash-from: rgb(106 170 244 / 0.19);
+  --agent-wash-to: rgb(240 140 190 / 0.17);
 
   /* Status: danger */
   --danger: #f08476;
@@ -384,6 +391,22 @@
 
   /* Preview blink animation (faster than default pulse) */
   --animate-preview-blink: preview-blink 0.6s ease-in-out infinite;
+
+  /* One dot of the "an Agent is writing this" indicator; stagger three. */
+  --animate-presence-typing: presence-typing 1.2s ease-in-out infinite;
+}
+
+@keyframes presence-typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-1.5px);
+  }
 }
 
 /* The attention badge on a canvas node. A gap in the colour of what it sits
@@ -892,6 +915,123 @@ body.node-resize-active * {
    into the comment field and clears the page's own selection. */
 ::highlight(comment-selection) {
   background-color: color-mix(in srgb, var(--info) 28%, transparent);
+}
+
+/* An Image an Agent is still generating. Soft colour drifts across the
+   node, as if the picture were forming, and a light sweep passes over it;
+   deliberately unlike the still, pulsing icon that means "bytes are
+   loading". The colours are the two of the Agent tint, the ones on the
+   controls that hand work to an Agent, so the node reads as the Agent's
+   until its picture arrives. Under reduced motion the wash stays and
+   nothing moves. */
+/* Positions run past 0%–100% on purpose: a patch is nearly as large as the
+   node, and a percentage moves it by that share of the little room left
+   over, so only values well outside the range carry it from one side of
+   the node to the other. */
+@keyframes image-generating-drift {
+  0% {
+    background-position:
+      -75% -75%,
+      175% -75%,
+      -75% 175%,
+      175% 175%,
+      0 0;
+  }
+  33% {
+    background-position:
+      175% 50%,
+      50% 175%,
+      50% -75%,
+      -75% 50%,
+      0 0;
+  }
+  66% {
+    background-position:
+      50% 175%,
+      -75% 50%,
+      175% 50%,
+      50% -75%,
+      0 0;
+  }
+  100% {
+    background-position:
+      175% 175%,
+      -75% 175%,
+      175% -75%,
+      -75% -75%,
+      0 0;
+  }
+}
+
+@keyframes image-generating-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  60%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+.image-generating {
+  overflow: hidden;
+  background-color: var(--bg-surface);
+  /* Under the moving patches lies the Agent tint itself, still, so no part
+     of the node ever falls back to the bare surface, wherever they have
+     drifted. */
+  background-image:
+    radial-gradient(closest-side, var(--agent-wash-from), transparent),
+    radial-gradient(closest-side, var(--agent-wash-to), transparent),
+    radial-gradient(closest-side, var(--agent-wash-to), transparent),
+    radial-gradient(closest-side, var(--agent-wash-from), transparent),
+    linear-gradient(100deg, var(--agent-tint-from), var(--agent-tint-to));
+  background-repeat: no-repeat;
+  /* Smaller than the node, so each patch has room to travel across it. */
+  background-size:
+    80% 90%,
+    70% 80%,
+    75% 85%,
+    65% 75%,
+    100% 100%;
+  background-position:
+    -75% -75%,
+    175% -75%,
+    -75% 175%,
+    175% 175%,
+    0 0;
+}
+
+.image-generating::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 35%,
+    color-mix(in srgb, var(--bg-surface) 70%, transparent) 50%,
+    transparent 65%
+  );
+  transform: translateX(-120%);
+}
+
+/* A sheen is lighter than what it crosses; on the dark surface that is the
+   foreground colour, thinned. */
+.dark .image-generating::after {
+  background: linear-gradient(
+    100deg,
+    transparent 35%,
+    color-mix(in srgb, var(--fg-default) 14%, transparent) 50%,
+    transparent 65%
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .image-generating {
+    animation: image-generating-drift 9s ease-in-out infinite alternate;
+  }
+  .image-generating::after {
+    animation: image-generating-sweep 2.4s ease-in-out infinite;
+  }
 }
 
 /* Thinking indicator shimmer — gradient slides across text */

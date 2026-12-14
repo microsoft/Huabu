@@ -76,7 +76,7 @@ const nodeSizeSchema = z
   })
   .strict()
   .describe(
-    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, and `text` / `question` are always content-driven, so leave `height` unset for those. `audio` is always 80 high: a different height is replaced, not rejected.',
+    'Node bounding box. Set `width`. Height: pass a number to pin it, or "auto" to make the node size itself to its content (`note` only — this is the one way to say "fit this note to its text"). `image` derives height from the image\'s aspect ratio, so leave `height` unset for an image that has a `src`; an image created without one, as a placeholder, takes the height you give it until its `src` arrives. `text` / `question` are always content-driven, so leave `height` unset for those. `audio` is always 80 high: a different height is replaced, not rejected.',
   );
 
 const accentTokenSchema = z
@@ -258,7 +258,9 @@ export const createNodesCommandSchema = z
     nodes: z.array(agentNodeCreateInputSchema).min(1),
   })
   .strict()
-  .describe('Create one or more nodes with server-assigned IDs.');
+  .describe(
+    "Create one or more nodes with server-assigned IDs. When a node's content will take you a while to produce (a long Note, a generated or drawn image), create it first as a placeholder, before you produce the content, and bring the content later with MERGE_NODE_DATA: a note with only a heading as content (`## <what it will say>`), an image with no src and a size with the width and height you are about to produce. People in the Space then see what is coming while you work.",
+  );
 
 export const deleteNodesCommandSchema = z
   .object({

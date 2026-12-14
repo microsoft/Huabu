@@ -102,12 +102,14 @@ describe('Image Service entry', () => {
 
   it('runs as an executable entry using leased configuration', async () => {
     const bytes = Buffer.from('generated-image');
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: [{ b64_json: bytes.toString('base64') }],
-        }),
-      ),
+    // A fresh response per call: a body can be read once.
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            data: [{ b64_json: bytes.toString('base64') }],
+          }),
+        ),
     );
     vi.stubGlobal('fetch', fetchMock);
     const sdkSource = `
@@ -147,6 +149,19 @@ describe('Image Service entry', () => {
     await expect(
       import('node:fs/promises').then((fs) => fs.readFile(output)),
     ).resolves.toEqual(bytes);
+    // Without --size the provider chooses: none is sent.
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)),
+    ).not.toHaveProperty('size');
+
+    // The size the caller decided is the size requested.
+    await main(['-p', 'a fox', '-o', output, '--size', '1536x1024']);
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)),
+    ).toMatchObject({ size: '1536x1024' });
+    await expect(
+      main(['-p', 'a fox', '-o', output, '--size', 'wide']),
+    ).rejects.toThrow('--size must be <width>x<height>');
     await import('node:fs/promises').then((fs) => fs.rm(output));
   });
 
