@@ -66,16 +66,18 @@ vi.mock('../../../store/shortcutsUiStore', () => ({
   useShortcutsUiStore: (select: (state: { open: () => void }) => unknown) =>
     select({ open: vi.fn() }),
 }));
-const creation = vi.hoisted(() => ({ allowed: true }));
+const creation = vi.hoisted(() => ({ allowed: true, workspaceReady: true }));
 vi.mock('../../../store/workspaceStore', () => ({
   useCanCreateSpaces: () => creation.allowed,
   useWorkspaceStore: (
     select: (state: {
       capabilities: { canChangeWorkspace: boolean };
+      isReady: boolean;
     }) => unknown,
   ) =>
     select({
       capabilities: { canChangeWorkspace: true },
+      isReady: creation.workspaceReady,
     }),
 }));
 vi.mock('../../Common/DropdownMenu', async (importOriginal) => {
@@ -199,6 +201,28 @@ describe('AppMenu', () => {
     expect(first?.getAttribute('role')).toBe('menuitem');
     expect(first?.textContent).toContain('settings.title');
   });
+
+  it.each([true, false])(
+    'offers the setup guide again only once a Workspace is open (%s)',
+    (workspaceReady) => {
+      creation.allowed = true;
+      creation.workspaceReady = workspaceReady;
+      container = document.createElement('div');
+      document.body.appendChild(container);
+      root = createRoot(container);
+      act(() =>
+        root?.render(
+          <MemoryRouter initialEntries={['/canvas/c1']}>
+            <AppMenu />
+          </MemoryRouter>,
+        ),
+      );
+      expect((container.textContent ?? '').includes('onboarding.reopen')).toBe(
+        workspaceReady,
+      );
+      creation.workspaceReady = true;
+    },
+  );
 
   it('renders Back to Space list as a native router link', () => {
     container = document.createElement('div');

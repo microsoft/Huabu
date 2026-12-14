@@ -71,6 +71,10 @@ export function OnboardingDialog({
 }
 
 interface OnboardingLayoutProps {
+  /** Where the guide is, in the top row's left corner. Absent outside it. */
+  stepper?: ReactNode;
+  /** A quiet control in the top row's right corner: the language, or Close. */
+  corner?: ReactNode;
   /** The step's one heading. */
   title: string;
   /** What the step asks for: a field, a list. Scrolls when it does not fit. */
@@ -84,11 +88,14 @@ interface OnboardingLayoutProps {
 }
 
 /**
- * How every step fills {@link OnboardingDialog}: a quiet row at the top, the
- * heading, the step's content, and the buttons at the bottom right. Each part
- * keeps its place from step to step.
+ * How every step fills {@link OnboardingDialog}: a quiet row at the top
+ * (progress on the left, the language or Close on the right), the heading,
+ * the step's content, and the buttons at the bottom right. The row is kept
+ * when it is empty, so each part keeps its place from step to step.
  */
 export function OnboardingLayout({
+  stepper,
+  corner,
   title,
   children,
   note,
@@ -107,7 +114,11 @@ export function OnboardingLayout({
 
   return (
     <>
-      <div className="mt-5 h-7 shrink-0 px-6" />
+      <div className="mt-5 flex h-7 shrink-0 items-center px-6">
+        {stepper}
+        <span className="flex-1" />
+        {corner && <div className="-mr-1.5 flex items-center">{corner}</div>}
+      </div>
       <h2
         id={dialog.titleId}
         className="text-fg-default mt-3 shrink-0 px-6 text-lg leading-7 font-semibold"
