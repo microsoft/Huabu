@@ -7,7 +7,7 @@ description: Use ONLY when the user explicitly asks to cut a Huabu desktop relea
 
 Huabu ships exactly one artifact: the Huabu desktop (Electron) app. So there is one version per release, held in **`apps/desktop/package.json`**. A release bumps that version, makes one `Release vX.Y.Z` commit + annotated tag, and pushes the branch + tag.
 
-Pushing a `vX.Y.Z` tag triggers **`azure-pipelines.yml`** in Azure DevOps (Huabu pipeline definition `5568`), which builds and ESRP-signs the Windows/macOS artifacts and uploads them to a **draft** GitHub Release. The tag commit must belong to `main`, `release`, or `release/*`; feature-only tags fail before signing. See [the release architecture](../../../docs/architecture/desktop-auto-update.md#azure-pipelines-packaging) for pipeline configuration. This skill does **not** publish the draft; confirming the build is covered in [After the tag is pushed](#after-the-tag-is-pushed).
+Pushing a `vX.Y.Z` tag triggers **`azure-pipelines.yml`** in Azure DevOps (Huabu pipeline definition `5568`), which builds and ESRP-signs the Windows/macOS artifacts and uploads them to a **draft** GitHub Release. The tag commit must belong to `main`, `release`, or `release/*`; feature-only tags fail before signing. See [the release architecture](../../../docs/architecture/desktop-auto-update.md#azure-pipelines-packaging) for pipeline configuration. This skill does **not** publish the draft; tracking the build is covered in [After the tag is pushed](#after-the-tag-is-pushed).
 
 **This is the only release path.** There is no GitHub Actions release workflow (`gh workflow run` and the Actions tab cannot release), and no local signing or upload. Never build installers by hand or upload release assets with `gh release upload`.
 
@@ -50,9 +50,25 @@ Options: `--dry-run` (print without running), `--yes` (confirm the push), `-m/--
 
 ## After the tag is pushed
 
-No CLI available to agents reads the pipeline, so confirm in the browser. The repository does not record the Azure DevOps organization/project URL, so ask the user for the pipeline page link for Huabu definition **5568** (do not guess one) and find the run for `vX.Y.Z` there (it starts within a minute or two of the push). If you cannot open it or are not signed in, have the user tell you whether the run started and when it finishes; never infer the status. When it is green, the `vX.Y.Z` GitHub Release holds the verified assets as a **draft**; the public update feed does not see it until someone publishes it. Publishing is a separate manual decision — do not do it unless asked.
+Azure Pipelines writes a GitHub commit status with context `release` on the tagged commit: `pending` (queued, then in progress), then `success`, `failure` or `error`. The description carries the Azure DevOps run number. Read the newest one (the API lists newest first):
 
-If the run never starts, check that the tag commit belongs to `main`, `release`, or `release/*`. If it fails (signing, notarization, verification, upload), read the failing stage in the Azure DevOps run and report it to the user. Fix forward: change the cause, then cut a **new** version — tags are immutable and are never moved or deleted. Never fall back to building, signing or uploading anywhere else.
+```bash
+SHA=$(git rev-parse vX.Y.Z^{commit})
+gh api "repos/microsoft/Huabu/commits/$SHA/statuses" \
+  --jq '[.[] | select(.context == "release")][0] | "\(.state) \(.description)"'
+```
+
+Poll every 2-3 minutes (run it as a background wait, not a foreground sleep) until the state is no longer `pending`. Allow at most 2 hours; no status within about 10 minutes of the push, or still `pending` at the limit, is reported to the user instead of waited on forever. If nothing ever appears, check that the tag commit belongs to `main`, `release`, or `release/*`.
+
+On `success`, confirm the draft is complete:
+
+```bash
+gh release view vX.Y.Z --json isDraft,assets --jq '{isDraft, assets: [.assets[].name]}'
+```
+
+It must still be a draft and carry the full set from [Release artifacts electron-updater requires](../../../docs/architecture/desktop-auto-update.md#release-artifacts-electron-updater-requires): `*.zip`, `*.zip.blockmap` and `latest-mac.yml` for macOS (`*.dmg` is optional), and `*.exe`, `*.exe.blockmap` and `latest.yml` for Windows. Report any missing file. The public update feed does not see the draft until someone publishes it; publishing is a separate manual decision — do not do it unless asked.
+
+On `failure` or `error`, report the status description (it has the run number) to the user and let them read the failing stage in Azure DevOps; do not guess the cause. Fix forward: after the cause is fixed, cut a **new** version — tags are immutable and are never moved or deleted. Never fall back to building, signing or uploading anywhere else.
 
 ## Guardrails (built into the script)
 
