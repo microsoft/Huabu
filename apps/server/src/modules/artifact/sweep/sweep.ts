@@ -82,10 +82,25 @@ const log = getLogger('artifact-sweep');
 /** Every conversation of one Space and where it stood, by thread id. */
 export type ConversationStamps = ReadonlyMap<string, string>;
 
+/** What is known of a conversation whose event log has a damaged line. */
+export interface ConversationDamage {
+  readonly file: string;
+  /** The 1-based line of the first damage, when known. */
+  readonly line?: number | undefined;
+}
+
+/** Told of each conversation whose event log is damaged. */
+export type OnConversationDamaged = (
+  threadId: string,
+  damage: ConversationDamage,
+) => void;
+
 /**
  * What the sweep asks of conversations. Supplied by the agent domain, which
  * owns them. Every read rejects when any part of a conversation cannot be
- * read.
+ * read, except a damaged event log: that conversation is read as whole text
+ * (so that every name in it counts as used) and never found stale, and
+ * `onDamaged` hears of it, possibly more than once.
  */
 export interface SweepConversations {
   /**
@@ -101,6 +116,7 @@ export interface SweepConversations {
       readonly skip?: ReadonlySet<string>;
       readonly only?: ReadonlySet<string>;
       readonly signal?: AbortSignal;
+      readonly onDamaged?: OnConversationDamaged;
     },
   ): Promise<ConversationStamps>;
   /**
@@ -119,7 +135,11 @@ export interface SweepConversations {
   stale(
     canvasId: string,
     ownedThreadIds: ReadonlySet<string>,
-    options: { readonly before: number; readonly signal?: AbortSignal },
+    options: {
+      readonly before: number;
+      readonly signal?: AbortSignal;
+      readonly onDamaged?: OnConversationDamaged;
+    },
   ): Promise<{
     readonly threads: ConversationStamps;
     readonly undated: number;
@@ -184,6 +204,11 @@ export interface SweepReport {
   conversationsRemoved: number;
   /** Conversations no node owns that could not be dated, left alone. */
   conversationsUndated: number;
+  /**
+   * Conversations whose event log has a damaged line. Each was kept, and every
+   * name anywhere in its log counted as in use.
+   */
+  damagedConversations: number;
 }
 
 /**
@@ -224,12 +249,49 @@ function emptyReport(): SweepReport {
     skippedSpaces: 0,
     conversationsRemoved: 0,
     conversationsUndated: 0,
+    damagedConversations: 0,
   };
 }
 
 function add(tally: SweepTally, blob: BlobInfo): void {
   tally.count += 1;
   tally.bytes += blob.size;
+}
+
+/**
+ * `conversations`, with every damaged event log it meets logged and counted
+ * once for the pass, however often the conversation is read.
+ */
+function noteDamage(
+  conversations: SweepConversations,
+  report: SweepReport,
+): SweepConversations {
+  const noted = new Set<string>();
+  const onDamaged =
+    (canvasId: string): OnConversationDamaged =>
+    (threadId, { file, line }) => {
+      const key = `${canvasId}/${threadId}`;
+      if (noted.has(key)) return;
+      noted.add(key);
+      report.damagedConversations += 1;
+      log.warn(
+        { canvasId, threadId, file, line },
+        'Artifact sweep keeps a conversation whose event log has a damaged line: every name in the log counts as in use',
+      );
+    };
+  return {
+    ...conversations,
+    mentions: (canvasId, scanner, options) =>
+      conversations.mentions(canvasId, scanner, {
+        ...options,
+        onDamaged: onDamaged(canvasId),
+      }),
+    stale: (canvasId, owned, options) =>
+      conversations.stale(canvasId, owned, {
+        ...options,
+        onDamaged: onDamaged(canvasId),
+      }),
+  };
 }
 
 /** What reading one Space's own state says about it. */
@@ -816,12 +878,13 @@ async function decide(
  * leaves what was already handled as it is, and the next pass continues.
  */
 export async function sweepWorkspace(
-  conversations: SweepConversations,
+  source: SweepConversations,
   options: SweepOptions,
 ): Promise<SweepReport> {
   const { signal, mode, unusedAgeMs, holdMs } = options;
   const now = (options.now ?? Date.now)();
   const report = emptyReport();
+  const conversations = noteDamage(source, report);
   // Every step below resolves the Workspace afresh. Should the open
   // Workspace change mid-pass, what was read is about another one.
   const workspaceKey = getWorkspaceKey();
