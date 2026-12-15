@@ -10,7 +10,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const world = vi.hoisted(() => ({
-  records: null as unknown,
   nodes: [] as Array<{ id: string; data: { threadId: string } }>,
   turns: [] as Array<{ threadId: string; requestId: string }>,
   creates: 0,
@@ -18,18 +17,21 @@ const world = vi.hoisted(() => ({
   hangNextInvoke: false,
 }));
 
-vi.mock('../../storage/index.js', () => ({
-  getServerRecords: () => ({
-    get: async () => structuredClone(world.records),
-    update: async (_key: unknown, change: (v: unknown) => unknown) => {
-      world.records = structuredClone(change(structuredClone(world.records)));
-      return world.records;
-    },
-  }),
-  space: () => ({
-    read: async () => ({ state: { nodes: world.nodes, edges: [] } }),
-  }),
-}));
+vi.mock('./dispatch-ledger.js', async () => {
+  const support = await import('./dispatch-storage.test-support.js');
+  return support.dispatchLedgerModule;
+});
+vi.mock('../../storage/index.js', async () => {
+  const support = await import('./dispatch-storage.test-support.js');
+  const { dispatchStorageModule: storage } = support;
+  return {
+    ...storage,
+    space: (canvasId: string) => ({
+      ...storage.space(canvasId),
+      read: async () => ({ state: { nodes: world.nodes, edges: [] } }),
+    }),
+  };
+});
 vi.mock('../../workspace.js', () => ({
   getWorkspaceHandle: () => ({ workspaceId: 'w1' }),
   acquireWorkspaceOperationLease: () => ({ release: () => undefined }),
@@ -120,6 +122,7 @@ vi.mock('../agent-thread.service.js', () => {
 
 import { deliverNewWorker, deliverToWorker } from './dispatch-delivery.js';
 import { SpaceDispatchService } from './dispatch-service.js';
+import { resetDispatchStorage } from './dispatch-storage.test-support.js';
 import { dispatchStore } from './dispatch-store.js';
 
 import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
@@ -172,7 +175,7 @@ async function until(
 }
 
 beforeEach(() => {
-  world.records = null;
+  resetDispatchStorage();
   world.nodes = [];
   world.turns = [];
   world.creates = 0;

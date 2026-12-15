@@ -136,8 +136,9 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
     // Listen before reading the current view, so a change in between is not lost.
     const early: SpaceDispatchView[] = [];
     const stream: { live?: (view: SpaceDispatchView) => void } = {};
-    const stop = spaceDispatchService.subscribe(requestId, (view) =>
-      stream.live ? stream.live(view) : early.push(view),
+    const stop = spaceDispatchService.subscribe(
+      { canvasId: query.data.canvasId, requestId },
+      (view) => (stream.live ? stream.live(view) : early.push(view)),
     );
     // A client that leaves while the dispatch is looked up must not leave the listener behind.
     request.raw.once('close', stop);

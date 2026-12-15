@@ -3,24 +3,13 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const records = vi.hoisted(() => {
-  let value: unknown = null;
-  return {
-    get: vi.fn(async () => structuredClone(value)),
-    update: vi.fn(async (_key: unknown, change: (v: unknown) => unknown) => {
-      value = structuredClone(change(structuredClone(value)));
-      return value;
-    }),
-    reset: () => {
-      value = null;
-    },
-  };
-});
 const ws = vi.hoisted(() => ({
   id: 'w1',
   owner: null as string | null,
   leases: 0,
   leaseRefused: false,
+  /** No Workspace is open, as in a Server just started. */
+  noWorkspace: false,
   /** How many leases are given before one is refused. */
   leasesBeforeRefusal: 0,
 }));
@@ -29,9 +18,17 @@ const settings = vi.hoisted(() => ({
   profile: 'claude' as string | null,
 }));
 
-vi.mock('../../storage/index.js', () => ({ getServerRecords: () => records }));
+vi.mock('./dispatch-ledger.js', async () => {
+  const support = await import('./dispatch-storage.test-support.js');
+  return support.dispatchLedgerModule;
+});
+vi.mock('../../storage/index.js', async () => {
+  const support = await import('./dispatch-storage.test-support.js');
+  return support.dispatchStorageModule;
+});
 vi.mock('../../workspace.js', () => ({
-  getWorkspaceHandle: () => ({ workspaceId: ws.id }),
+  getWorkspaceHandle: () =>
+    ws.noWorkspace ? undefined : { workspaceId: ws.id },
   acquireWorkspaceOperationLease: () => {
     if (ws.leaseRefused && ws.leasesBeforeRefusal-- <= 0)
       throw new Error('A Workspace switch is pending');
@@ -81,6 +78,7 @@ import {
   SpaceDispatchService,
   SpaceNotFoundError,
 } from './dispatch-service.js';
+import { resetDispatchStorage } from './dispatch-storage.test-support.js';
 import { dispatchStore } from './dispatch-store.js';
 import { RouterError } from './router-session.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
@@ -100,6 +98,9 @@ const body = (
   sourceNodeIds: [],
   agentBinding: { kind: 'internal' },
 });
+
+/** A dispatch of the Space every test sends to. */
+const key = (requestId: string) => ({ canvasId: 'space-1', requestId });
 
 const worker: SpaceWorker = {
   nodeId: 'node-w',
@@ -165,13 +166,14 @@ async function settled(
 }
 
 beforeEach(() => {
-  records.reset();
+  resetDispatchStorage();
   settings.enabled = true;
   settings.profile = 'claude';
   ws.id = 'w1';
   ws.owner = null;
   ws.leases = 0;
   ws.leaseRefused = false;
+  ws.noWorkspace = false;
   ws.leasesBeforeRefusal = 0;
 });
 
@@ -343,7 +345,7 @@ describe('SpaceDispatchService', () => {
       .mockRejectedValueOnce(new DeliveryLater('busy'))
       .mockRejectedValueOnce(new DeliveryLater('busy'));
     let sawWaiting = false;
-    service.subscribe('r1', (v) => {
+    service.subscribe(key('r1'), (v) => {
       if (v.phase === 'waiting') sawWaiting = true;
     });
     await service.submit(body('r1'));
@@ -356,7 +358,7 @@ describe('SpaceDispatchService', () => {
     expect(view.phase).toBe('done');
     expect(sawWaiting).toBe(true);
     expect(deps.deliverToWorker).toHaveBeenCalledTimes(3);
-    const record = await dispatchStore.get('r1');
+    const record = await dispatchStore.get(key('r1'));
     expect(record?.waited).toBe(true);
     expect(record?.attempts).toBe(0);
   });
@@ -383,7 +385,7 @@ describe('SpaceDispatchService', () => {
     expect(second.deps.decide).not.toHaveBeenCalled();
     expect(second.deps.deliverNewWorker).toHaveBeenCalledTimes(1);
     // It delivers under the ids the first run reserved.
-    const record = await dispatchStore.get('r1');
+    const record = await dispatchStore.get(key('r1'));
     expect(view.outcome?.nodeId).toBe(record?.decision?.nodeId);
   });
 
@@ -398,7 +400,7 @@ describe('SpaceDispatchService', () => {
     await expect(service.submit(body('r2'))).rejects.toBeInstanceOf(
       SpaceNotFoundError,
     );
-    expect(await dispatchStore.get('r1')).toBeUndefined();
+    expect(await dispatchStore.get(key('r1'))).toBeUndefined();
   });
 
   it('shows each step to a watcher', async () => {
@@ -419,7 +421,7 @@ describe('SpaceDispatchService', () => {
       },
     );
     const phases: string[] = [];
-    service.subscribe('r1', (view) => phases.push(view.phase));
+    service.subscribe(key('r1'), (view) => phases.push(view.phase));
     await service.submit(body('r1'));
     await settled(service, 'r1');
     expect(phases).toContain('thinking');
@@ -427,7 +429,7 @@ describe('SpaceDispatchService', () => {
     expect(phases.at(-1)).toBe('done');
   });
 
-  it('does not answer an id that was used for another Space, Workspace or person', async () => {
+  it('does not answer an id that was used in another Workspace or by another person', async () => {
     const { service, deps } = setup();
     deps.decide.mockResolvedValue({
       spaceId: 'space-1',
@@ -437,12 +439,13 @@ describe('SpaceDispatchService', () => {
     });
     await service.submit(body('r1'));
     await settled(service, 'r1');
+    // An id is the page's choice within its Space: another Space's is another dispatch.
     expect(await service.get('r1', 'space-2')).toBeUndefined();
-    await expect(
-      service.submit({ ...body('r1'), canvasId: 'space-2' }),
-    ).rejects.toBeInstanceOf(DispatchConflictError);
     ws.id = 'w2';
     expect(await service.get('r1', 'space-1')).toBeUndefined();
+    await expect(service.submit(body('r1'))).rejects.toBeInstanceOf(
+      DispatchConflictError,
+    );
     ws.id = 'w1';
     ws.owner = 'someone-else';
     expect(await service.get('r1', 'space-1')).toBeUndefined();
@@ -582,7 +585,7 @@ describe('SpaceDispatchService', () => {
     });
     await service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect((await dispatchStore.get('r1'))?.stage).toBe('queued');
+    expect((await dispatchStore.get(key('r1')))?.stage).toBe('queued');
     expect(deps.deliverNewWorker).not.toHaveBeenCalled();
     ws.id = 'w1';
   });
@@ -669,7 +672,7 @@ describe('SpaceDispatchService', () => {
     const gaps: number[] = [];
     for (let i = 0; i < 12; i++) {
       await new Promise((resolve) => setTimeout(resolve, 30));
-      const record = await dispatchStore.get('r1');
+      const record = await dispatchStore.get(key('r1'));
       gaps.push((record?.notBefore ?? 0) - deps.now());
       advance(31_000);
       service.kick();
@@ -769,7 +772,7 @@ describe('SpaceDispatchService', () => {
       { ...body('foreign'), canvasId: 'space-1' },
       { workspaceId: 'w-other', owner: null, routerProfileId: 'claude' },
     );
-    await dispatchStore.update('foreign', {
+    await dispatchStore.update(key('foreign'), {
       stage: 'decided',
       decision: {
         action: 'new_worker',
@@ -805,7 +808,7 @@ describe('SpaceDispatchService', () => {
       owner: 'b'.repeat(32),
       routerProfileId: 'claude',
     });
-    await dispatchStore.update('theirs', {
+    await dispatchStore.update(key('theirs'), {
       stage: 'decided',
       decision: {
         action: 'to_worker',
@@ -820,7 +823,7 @@ describe('SpaceDispatchService', () => {
       owner: null,
       routerProfileId: 'claude',
     });
-    await dispatchStore.update('mine', {
+    await dispatchStore.update(key('mine'), {
       stage: 'decided',
       decision: {
         action: 'to_worker',
@@ -834,7 +837,7 @@ describe('SpaceDispatchService', () => {
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(deps.deliverToWorker).not.toHaveBeenCalled();
     // The other sender's message is gone: this one is delivered when looked at again.
-    await dispatchStore.update('theirs', { stage: 'done' });
+    await dispatchStore.update(key('theirs'), { stage: 'done' });
     advance(5_000);
     await new Promise((resolve) => setTimeout(resolve, 2_300));
     expect((await settled(service, 'mine')).phase).toBe('done');
@@ -855,13 +858,13 @@ describe('SpaceDispatchService', () => {
       nodeId: 'node-w',
       threadId: null,
     };
-    await dispatchStore.update('theirs', { stage: 'decided', decision });
+    await dispatchStore.update(key('theirs'), { stage: 'decided', decision });
     await dispatchStore.add(body('mine'), {
       workspaceId: 'w1',
       owner: null,
       routerProfileId: 'claude',
     });
-    await dispatchStore.update('mine', { stage: 'decided', decision });
+    await dispatchStore.update(key('mine'), { stage: 'decided', decision });
     service.kick();
     await settled(service, 'mine', (v) => v.phase === 'waiting');
     expect(deps.deliverToWorker).not.toHaveBeenCalled();
@@ -935,7 +938,7 @@ describe('SpaceDispatchService', () => {
       'Workspace switch',
     );
     ws.leaseRefused = false;
-    expect(await dispatchStore.get('r1')).toBeUndefined();
+    expect(await dispatchStore.get(key('r1'))).toBeUndefined();
   });
 
   it('holds its Workspace still from the start of the request until the message is queued', async () => {
@@ -954,6 +957,16 @@ describe('SpaceDispatchService', () => {
     expect(ws.leases).toBe(0);
   });
 
+  it('looks for no queue while no Workspace is open', async () => {
+    const { service } = setup();
+    const open = vi.spyOn(dispatchStore, 'open');
+    ws.noWorkspace = true;
+    service.kick();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
   it('queues a message only while the Space is not held by the artifact sweep', async () => {
     const { service } = setup();
     let release: () => void = () => undefined;
@@ -964,11 +977,11 @@ describe('SpaceDispatchService', () => {
     const submitting = service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 20));
     // The sweep is between its last read of the queue and removing files.
-    expect(await dispatchStore.get('r1')).toBeUndefined();
+    expect(await dispatchStore.get(key('r1'))).toBeUndefined();
     release();
     await sweeping;
     await submitting;
-    expect(await dispatchStore.get('r1')).toBeDefined();
+    expect(await dispatchStore.get(key('r1'))).toBeDefined();
   });
 
   it('delivers messages for one worker in the order they were sent', async () => {
@@ -1063,7 +1076,7 @@ describe('SpaceDispatchService', () => {
     expect(view.phase).toBe('failed');
     // Never retried into a silent "delivered".
     expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
-    expect((await dispatchStore.get('r1'))?.outcome).toBeUndefined();
+    expect((await dispatchStore.get(key('r1')))?.outcome).toBeUndefined();
   });
 
   it('fails in the open when clearing a refused steer note fails', async () => {
@@ -1124,7 +1137,7 @@ describe('SpaceDispatchService', () => {
     });
     await service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 80));
-    expect((await dispatchStore.get('r1'))?.steerIntent).toBe(false);
+    expect((await dispatchStore.get(key('r1')))?.steerIntent).toBe(false);
   });
 
   it('tries again to record a delivery that was made before it repeats it', async () => {

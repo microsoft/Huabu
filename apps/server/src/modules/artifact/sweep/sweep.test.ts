@@ -1308,7 +1308,10 @@ forEachProductProfile((profile, label) => {
 
       it('keeps it while the message is decided and delivery is owed', async () => {
         await dispatch();
-        await dispatchStore.update(requestId, { stage: 'decided' });
+        await dispatchStore.update(
+          { canvasId, requestId },
+          { stage: 'decided' },
+        );
 
         await sweep(15);
 
@@ -1317,7 +1320,7 @@ forEachProductProfile((profile, label) => {
 
       it('lets it go once the message is settled, which cuts it down to its words', async () => {
         await dispatch();
-        await dispatchStore.update(requestId, { stage: 'done' });
+        await dispatchStore.update({ canvasId, requestId }, { stage: 'done' });
 
         await sweep(15);
 
@@ -1326,7 +1329,10 @@ forEachProductProfile((profile, label) => {
 
       it('keeps a file a message that failed to be delivered still names', async () => {
         await dispatch();
-        await dispatchStore.update(requestId, { stage: 'failed' });
+        await dispatchStore.update(
+          { canvasId, requestId },
+          { stage: 'failed' },
+        );
 
         await sweep(15);
 

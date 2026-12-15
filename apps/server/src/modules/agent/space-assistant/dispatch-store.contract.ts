@@ -1,0 +1,345 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+/**
+ * What the dispatch store must do on every storage profile. Run on Disk and
+ * SQLite with the ordinary suite (`dispatch-store.test.ts`) and on every
+ * profile `pnpm test:storage-backends` provisions (`dispatch-store.remote.test.ts`),
+ * Postgres included, so one body answers for all the ledgers.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { createId } from '@huabu/shared';
+
+import { ledgerOf } from './dispatch-ledger.js';
+import { dispatchStore, type DispatchKey } from './dispatch-store.js';
+import { createSpace, deleteSpace, space } from '../../storage/index.js';
+import { describeProfile, mountTestWorkspace } from '../../storage/testing.js';
+import { getWorkspaceHandle } from '../../workspace.js';
+
+import type { StorageProfile } from '../../storage/profile.js';
+import type { MountedTestStorage } from '../../storage/testing.js';
+import type { SpaceDispatchBody } from '@huabu/shared';
+
+const PNG = `data:image/png;base64,${Buffer.from('not really a png').toString('base64')}`;
+
+const grounding = {
+  kind: 'visible-canvas' as const,
+  dataUrl: PNG,
+  viewport: {
+    x: 0,
+    y: 0,
+    zoom: 1,
+    width: 800,
+    height: 600,
+    devicePixelRatio: 1,
+  },
+  crop: { x: 0, y: 0, width: 100, height: 100 },
+  selectedNodeIds: ['n1'],
+  strokeSubsets: [{ nodeId: 'n1', strokeIds: ['s1'] }],
+};
+
+export function describeDispatchStoreContract(profile: StorageProfile): void {
+  describe(`dispatch store (${describeProfile(profile)})`, () => {
+    let mounted: MountedTestStorage;
+    let canvasId: string;
+    let otherCanvasId: string;
+    const context = () => ({
+      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+      owner: null,
+      routerProfileId: null,
+    });
+    const body = (
+      requestId: string,
+      overrides: Partial<SpaceDispatchBody> = {},
+    ): SpaceDispatchBody => ({
+      requestId,
+      canvasId,
+      turn: {
+        content: 'make a chart',
+        canvasContext: {
+          selectedNodes: [{ id: 'n1', type: 'image', src: 'picture.png' }],
+        },
+      },
+      placement: { x: 0, y: 0 },
+      sourceNodeIds: [],
+      agentBinding: { kind: 'internal' },
+      ...overrides,
+    });
+    const key = (requestId: string, id = canvasId): DispatchKey => ({
+      canvasId: id,
+      requestId,
+    });
+
+    beforeEach(async () => {
+      mounted = await mountTestWorkspace(profile, 'dispatch-store-');
+      canvasId = createId('canvas');
+      otherCanvasId = createId('canvas');
+      for (const id of [canvasId, otherCanvasId])
+        if (!(await createSpace(id, id)).ok) throw new Error('No Space');
+    });
+    afterEach(async () => {
+      await mounted?.close();
+    });
+
+    it('adds a dispatch once per request id', async () => {
+      const first = await dispatchStore.add(body('r1'), context(), 100);
+      expect(first.created).toBe(true);
+      const again = await dispatchStore.add(
+        body('r1', { turn: { content: 'something else' } }),
+        context(),
+        200,
+      );
+      expect(again.created).toBe(false);
+      expect(again.record.body.turn.content).toBe('make a chart');
+      expect((await dispatchStore.get(key('r1')))?.createdAt).toBe(100);
+    });
+
+    it('finds a dispatch added after it has already looked, in a Space that had none', async () => {
+      expect(await dispatchStore.open()).toEqual([]);
+      await dispatchStore.add(
+        body('r1', { canvasId: otherCanvasId }),
+        context(),
+      );
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'r1',
+      ]);
+      await dispatchStore.add(body('r2'), context());
+      expect(
+        (await dispatchStore.open()).map((r) => r.requestId).sort(),
+      ).toEqual(['r1', 'r2']);
+    });
+
+    it('keeps a request id to its Space', async () => {
+      await dispatchStore.add(body('r1'), context());
+      await dispatchStore.add(
+        body('r1', { canvasId: otherCanvasId }),
+        context(),
+      );
+      expect(await dispatchStore.get(key('r1'))).toBeDefined();
+      expect(await dispatchStore.get(key('r1', otherCanvasId))).toBeDefined();
+      expect(
+        (await dispatchStore.open()).map((r) => r.canvasId).sort(),
+      ).toEqual([canvasId, otherCanvasId].sort());
+    });
+
+    it('answers undefined for a dispatch it does not hold, in a Space with or without any', async () => {
+      expect(await dispatchStore.get(key('nope'))).toBeUndefined();
+      await dispatchStore.add(body('r1'), context());
+      expect(await dispatchStore.get(key('nope'))).toBeUndefined();
+      expect(
+        await dispatchStore.update(key('nope'), { stage: 'done' }),
+      ).toBeUndefined();
+      expect(await dispatchStore.get(key('r1', otherCanvasId))).toBeUndefined();
+    });
+
+    it('lists what still owes work, oldest first, from every Space of the Workspace', async () => {
+      await dispatchStore.add(
+        body('late', { canvasId: otherCanvasId }),
+        context(),
+        300,
+      );
+      await dispatchStore.add(body('early'), context(), 100);
+      await dispatchStore.add(body('settled'), context(), 200);
+      await dispatchStore.update(key('settled'), { stage: 'done' }, 250);
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'early',
+        'late',
+      ]);
+    });
+
+    it('does not list a dispatch of another Workspace', async () => {
+      await dispatchStore.add(body('mine'), context());
+      await dispatchStore.add(body('theirs'), {
+        ...context(),
+        workspaceId: 'another-workspace',
+      });
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'mine',
+      ]);
+      expect(await dispatchStore.stored()).toHaveLength(1);
+    });
+
+    it('changes one dispatch and leaves the others as they were', async () => {
+      await dispatchStore.add(body('a'), context(), 100);
+      await dispatchStore.add(body('b'), context(), 200);
+      const changed = await dispatchStore.update(
+        key('a'),
+        { stage: 'decided', attempts: 2 },
+        300,
+      );
+      expect(changed).toMatchObject({
+        stage: 'decided',
+        attempts: 2,
+        updatedAt: 300,
+      });
+      expect(await dispatchStore.get(key('b'))).toMatchObject({
+        stage: 'queued',
+        attempts: 0,
+        updatedAt: 200,
+      });
+    });
+
+    it('applies two changes made at once to one dispatch, not one over the other', async () => {
+      await dispatchStore.add(body('a'), context());
+      await Promise.all([
+        dispatchStore.update(key('a'), { attempts: 3 }),
+        dispatchStore.update(key('a'), { waited: true }),
+        dispatchStore.update(key('a'), { notBefore: 99 }),
+      ]);
+      expect(await dispatchStore.get(key('a'))).toMatchObject({
+        attempts: 3,
+        waited: true,
+        notBefore: 99,
+      });
+    });
+
+    it('keeps the screenshot in a blob, not in the record, and puts it back for delivery', async () => {
+      const { record } = await dispatchStore.add(
+        body('r1', { turn: { content: 'look', groundingVisual: grounding } }),
+        context(),
+      );
+      expect(record.grounding?.blob).toBeDefined();
+      const stored = (await dispatchStore.stored()).join('');
+      expect(stored).not.toContain('base64');
+      expect(
+        await space(canvasId).uploads.read(record.grounding?.blob ?? ''),
+      ).toEqual(Buffer.from('not really a png'));
+      const full = await dispatchStore.fullBody(record);
+      expect(full.turn.groundingVisual?.dataUrl).toBe(PNG);
+      expect(full.turn.groundingVisual?.selectedNodeIds).toEqual(['n1']);
+    });
+
+    it('lets go of what a delivered dispatch carried but its words, screenshot included', async () => {
+      const { record } = await dispatchStore.add(
+        body('r1', { turn: { content: 'look', groundingVisual: grounding } }),
+        context(),
+      );
+      const done = await dispatchStore.update(key('r1'), { stage: 'done' });
+      expect(done?.body.turn).toEqual({ content: 'look' });
+      expect(done?.grounding).toBeUndefined();
+      expect(
+        await space(canvasId).uploads.head(record.grounding?.blob ?? ''),
+      ).toBeNull();
+    });
+
+    it('keeps all of a failed dispatch, the only copy of a message already sent', async () => {
+      await dispatchStore.add(
+        body('r1', {
+          turn: {
+            content: 'look',
+            groundingVisual: grounding,
+            canvasContext: {
+              selectedNodes: [{ id: 'n1', type: 'image', src: 'picture.png' }],
+            },
+          },
+        }),
+        context(),
+      );
+      const failed = await dispatchStore.update(key('r1'), { stage: 'failed' });
+      expect(failed?.body.turn.canvasContext).toBeDefined();
+      expect(failed?.grounding).toBeDefined();
+      expect(await dispatchStore.fullBody(failed as never)).toMatchObject({
+        turn: { groundingVisual: { dataUrl: PNG } },
+      });
+    });
+
+    it('keeps what an open dispatch carries', async () => {
+      await dispatchStore.add(body('r1'), context());
+      const open = await dispatchStore.update(key('r1'), { stage: 'decided' });
+      expect(open?.body.turn.canvasContext).toBeDefined();
+    });
+
+    it('forgets old settled dispatches of a Space with their screenshots, never an open one', async () => {
+      const day = 24 * 60 * 60_000;
+      await dispatchStore.add(
+        body('old', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+        0,
+      );
+      await dispatchStore.update(key('old'), { stage: 'failed' }, 0);
+      await dispatchStore.add(body('open'), context(), 0);
+      for (let i = 0; i < 22; i++) {
+        await dispatchStore.add(body(`s${i}`), context(), 1000 + i);
+        await dispatchStore.update(key(`s${i}`), { stage: 'done' }, 1000 + i);
+      }
+      // A day on, adding another prunes.
+      await dispatchStore.add(body('now'), context(), day + 5000);
+      await dispatchStore.update(key('now'), { stage: 'done' }, day + 5000);
+
+      const left = (await dispatchStore.stored()).length;
+      expect(await dispatchStore.get(key('old'))).toBeUndefined();
+      expect(await dispatchStore.get(key('open'))).toBeDefined();
+      // The twenty newest settled and the open one.
+      expect(left).toBeLessThanOrEqual(21);
+      expect(await space(canvasId).uploads.list()).toEqual([]);
+    });
+
+    it('is not what another Space forgets', async () => {
+      for (let i = 0; i < 25; i++) {
+        await dispatchStore.add(body(`s${i}`), context(), 1000 + i);
+        await dispatchStore.update(key(`s${i}`), { stage: 'done' }, 1000 + i);
+      }
+      await dispatchStore.add(
+        body('kept', { canvasId: otherCanvasId }),
+        context(),
+        1,
+      );
+      await dispatchStore.update(
+        key('kept', otherCanvasId),
+        { stage: 'done' },
+        1,
+      );
+      expect(await dispatchStore.get(key('kept', otherCanvasId))).toBeDefined();
+    });
+
+    it('goes with its Space', async () => {
+      await dispatchStore.add(
+        body('r1', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+      );
+      await dispatchStore.add(
+        body('r2', { canvasId: otherCanvasId }),
+        context(),
+      );
+      await deleteSpace(canvasId);
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'r2',
+      ]);
+      expect(await dispatchStore.stored()).toHaveLength(1);
+    });
+
+    it('is still there after the Server restarts, and is found without asking each Space', async () => {
+      await dispatchStore.add(body('r1'), context(), 100);
+      await dispatchStore.add(
+        body('r2', { canvasId: otherCanvasId }),
+        context(),
+        200,
+      );
+      await dispatchStore.update(key('r1'), { stage: 'decided', attempts: 1 });
+      await mounted.reopen();
+      expect(await dispatchStore.open()).toMatchObject([
+        { requestId: 'r1', stage: 'decided', attempts: 1 },
+        { requestId: 'r2', stage: 'queued' },
+      ]);
+    });
+
+    it('drops a stored dispatch it cannot read without losing the others, and still shows it to the sweep', async () => {
+      await dispatchStore.add(body('r1'), context(), 100);
+      const ledger = await ledgerOf(space(canvasId), true);
+      await ledger?.insert({
+        requestId: 'damaged',
+        canvasId,
+        workspaceId: context().workspaceId,
+        open: true,
+        createdAt: 50,
+        json: '{ not json',
+      });
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'r1',
+      ]);
+      expect(await dispatchStore.stored()).toContain('{ not json');
+    });
+  });
+}

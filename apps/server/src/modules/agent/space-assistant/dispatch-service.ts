@@ -49,7 +49,7 @@ import {
 } from '../../workspace.js';
 import { SteerUnconfirmedError } from '../acp/steer.js';
 
-import type { DispatchRecord } from './dispatch-store.js';
+import type { DispatchKey, DispatchRecord } from './dispatch-store.js';
 import type { SpaceWorker } from './worker-table.js';
 import type {
   RouterDecision,
@@ -157,6 +157,10 @@ export function routerMessage(turn: SpaceDispatchBody['turn']): string {
     : NON_TEXT_MESSAGE;
 }
 
+/** The in-memory identity of a dispatch: the request id is the page's choice, unique only in its Space. */
+const idOf = (key: DispatchKey): string =>
+  `${key.canvasId}\u0000${key.requestId}`;
+
 type Decision = NonNullable<DispatchRecord['decision']>;
 
 interface Dependencies {
@@ -263,6 +267,8 @@ export class SpaceDispatchService {
   >();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly pumpScheduled = new Set<string>();
+  /** Scopes that had open dispatches when last looked at, so one that is switched away from is watched until it is back. */
+  private readonly watching = new Set<string>();
   /** The tail of each Space's decisions, so they run in order. */
   private readonly deciding = new Map<string, Promise<unknown>>();
   private stopped = false;
@@ -282,7 +288,7 @@ export class SpaceDispatchService {
     try {
       const settings = await getSpaceAssistantSettings();
       if (!settings.enabled) throw new SpaceAssistantDisabledError();
-      const existing = await this.deps.store.get(body.requestId);
+      const existing = await this.deps.store.get(body);
       if (existing) {
         // A retry answers with the dispatch it started; an id used elsewhere is not a retry.
         if (!this.ownedHere(existing, body.canvasId))
@@ -317,7 +323,7 @@ export class SpaceDispatchService {
     requestId: string,
     canvasId: string,
   ): Promise<SpaceDispatchView | undefined> {
-    const record = await this.deps.store.get(requestId);
+    const record = await this.deps.store.get({ canvasId, requestId });
     this.kick();
     return record && this.ownedHere(record, canvasId)
       ? this.view(record)
@@ -326,16 +332,17 @@ export class SpaceDispatchService {
 
   /** Be told each time the dispatch's view changes. Returns how to stop. */
   subscribe(
-    requestId: string,
+    key: DispatchKey,
     listener: (view: SpaceDispatchView) => void,
   ): () => void {
-    const set = this.listeners.get(requestId) ?? new Set();
+    const id = idOf(key);
+    const set = this.listeners.get(id) ?? new Set();
     set.add(listener);
-    this.listeners.set(requestId, set);
+    this.listeners.set(id, set);
     return () => {
       set.delete(listener);
-      if (set.size === 0 && this.listeners.get(requestId) === set)
-        this.listeners.delete(requestId);
+      if (set.size === 0 && this.listeners.get(id) === set)
+        this.listeners.delete(id);
     };
   }
 
@@ -390,39 +397,45 @@ export class SpaceDispatchService {
   }
 
   private view(record: DispatchRecord): SpaceDispatchView {
-    return viewOf(record, this.live.get(record.requestId));
+    return viewOf(record, this.live.get(idOf(record)));
   }
 
   private publish(record: DispatchRecord): void {
     const view = this.view(record);
-    for (const listener of this.listeners.get(record.requestId) ?? [])
+    for (const listener of this.listeners.get(idOf(record)) ?? [])
       listener(view);
   }
 
   private setLive(record: DispatchRecord, phase: SpaceDispatchPhase): void {
-    this.live.set(record.requestId, phase);
+    this.live.set(idOf(record), phase);
     this.publish(record);
   }
 
   private async pump(workspaceId: string, scope: string): Promise<void> {
+    // No Workspace is open (a Server just started and not yet pointed at one): no queue to read.
+    if (!getWorkspaceHandle()) return;
     const now = this.deps.now();
     const owner = personalOwnerKey();
     let next = Infinity;
-    const open = await this.deps.store.open();
     // A Workspace that is not the active one does its work when it is again:
-    // its dispatches are looked for now and then, and nothing runs against another.
+    // the queue is read for the open Workspace only, so a scope that had work
+    // is looked at now and then, and nothing runs against another.
     const inactive = workspaceId !== (getWorkspaceHandle()?.workspaceId ?? '');
+    if (inactive) {
+      if (this.watching.has(scope)) next = now + INACTIVE_RETRY_MS;
+    }
+    const open = inactive ? [] : await this.deps.store.open();
+    if (!inactive) {
+      if (open.some((r) => r.workspaceId === workspaceId && r.owner === owner))
+        this.watching.add(scope);
+      else this.watching.delete(scope);
+    }
     for (const [index, record] of open.entries()) {
-      if (inactive) {
-        if (record.workspaceId === workspaceId && record.owner === owner)
-          next = Math.min(next, now + INACTIVE_RETRY_MS);
-        continue;
-      }
       // Each runs as the person who sent it, in their Workspace.
       if (
         record.workspaceId !== workspaceId ||
         record.owner !== owner ||
-        this.running.has(record.requestId)
+        this.running.has(idOf(record))
       )
         continue;
       if (record.notBefore && record.notBefore > now) {
@@ -434,7 +447,7 @@ export class SpaceDispatchService {
         // Look again soon: the earlier message may belong to someone else's pump.
         next = Math.min(next, now + LATER_MS);
         if (!record.waited) {
-          const waiting = await this.deps.store.update(record.requestId, {
+          const waiting = await this.deps.store.update(record, {
             waited: true,
           });
           if (waiting) this.publish(waiting);
@@ -446,9 +459,9 @@ export class SpaceDispatchService {
         next = Math.min(next, now + CAPACITY_RETRY_MS);
         break;
       }
-      this.running.add(record.requestId);
+      this.running.add(idOf(record));
       void this.run(
-        record.requestId,
+        record,
         record.stage === 'queued' ? this.reserveDecision(record) : undefined,
       )
         .catch((error: unknown) =>
@@ -459,8 +472,8 @@ export class SpaceDispatchService {
           ),
         )
         .finally(() => {
-          this.running.delete(record.requestId);
-          this.live.delete(record.requestId);
+          this.running.delete(idOf(record));
+          this.live.delete(idOf(record));
           this.kickFor(record.workspaceId);
         });
     }
@@ -481,9 +494,12 @@ export class SpaceDispatchService {
     }
   }
 
-  private async run(requestId: string, slot?: DecisionSlot): Promise<void> {
+  private async run(
+    started: DispatchRecord,
+    slot?: DecisionSlot,
+  ): Promise<void> {
     try {
-      await this.runWithin(requestId, slot);
+      await this.runWithin(started, slot);
     } finally {
       // Whatever became of it, the next decision of the Space may go.
       slot?.release();
@@ -491,10 +507,11 @@ export class SpaceDispatchService {
   }
 
   private async runWithin(
-    requestId: string,
+    started: DispatchRecord,
     slot?: DecisionSlot,
   ): Promise<void> {
-    let record = await this.deps.store.get(requestId);
+    const { requestId } = started;
+    let record = await this.deps.store.get(started);
     if (!record) return;
     try {
       if (record.stage === 'queued') {
@@ -512,7 +529,7 @@ export class SpaceDispatchService {
             : { failed: new SpaceNotFoundError(current.canvasId) };
         });
         if (!read) return;
-        if (read.failed) return void (await this.fail(requestId, read.failed));
+        if (read.failed) return void (await this.fail(record, read.failed));
         const asked = await this.askRouter(current, read.workers);
         const decided = await this.inWorkspace(current, () =>
           this.recordDecision(current, asked),
@@ -527,17 +544,14 @@ export class SpaceDispatchService {
         const current: DispatchRecord = record;
         await this.inWorkspace(current, async () => {
           if (!(await this.deps.canWrite(current.canvasId)))
-            return void (await this.fail(
-              requestId,
-              new SpaceAccessLostError(),
-            ));
+            return void (await this.fail(current, new SpaceAccessLostError()));
           if (await this.waitsForEarlier(current)) return;
           await this.deliver(current);
         });
       }
     } catch (error) {
       log.error({ error, requestId }, 'Dispatch failed unexpectedly');
-      await this.fail(requestId, error);
+      await this.fail(record, error);
     }
   }
 
@@ -558,7 +572,7 @@ export class SpaceDispatchService {
       lease = acquireWorkspaceOperationLease();
     } catch {
       // Look again shortly; not at once, or the pump would spin on it.
-      await this.deps.store.update(record.requestId, {
+      await this.deps.store.update(record, {
         notBefore: this.deps.now() + LATER_MS,
       });
       return undefined;
@@ -679,7 +693,7 @@ export class SpaceDispatchService {
     record: DispatchRecord,
     asked: { decision: Decision; degraded?: SpaceDispatchDegradedReason },
   ): Promise<DispatchRecord> {
-    const decided = await this.deps.store.update(record.requestId, {
+    const decided = await this.deps.store.update(record, {
       stage: 'decided',
       decision: asked.decision,
       ...(asked.degraded ? { degraded: asked.degraded } : {}),
@@ -689,15 +703,14 @@ export class SpaceDispatchService {
   }
 
   private async deliver(record: DispatchRecord): Promise<void> {
-    this.live.delete(record.requestId);
-    const { requestId } = record;
+    this.live.delete(idOf(record));
     try {
       if (record.steerIntent && record.decision?.workerThreadId) {
         // The Server stopped with a steer on its way out: it may have landed,
         // and a steered message cannot be looked up afterwards. Sending it
         // again could repeat it, so it is not sent again; the page is told it
         // may not have arrived.
-        await this.settle(requestId, {
+        await this.settle(record, {
           unconfirmed: true,
           kind: 'to_worker',
           nodeId: record.decision.nodeId ?? '',
@@ -715,13 +728,13 @@ export class SpaceDispatchService {
           record.decision?.action === 'to_worker'
             ? await this.deps.deliverToWorker(record, {
                 beforeSteer: async () => {
-                  await this.deps.store.update(requestId, {
+                  await this.deps.store.update(record, {
                     steerIntent: true,
                   });
                   intentOpen = true;
                 },
                 steerRefused: async () => {
-                  await this.deps.store.update(requestId, {
+                  await this.deps.store.update(record, {
                     steerIntent: false,
                   });
                   intentOpen = false;
@@ -743,7 +756,7 @@ export class SpaceDispatchService {
           );
         throw error;
       }
-      await this.settle(requestId, outcome);
+      await this.settle(record, outcome);
     } catch (error) {
       await this.deliveryFailed(record, error);
     }
@@ -762,7 +775,7 @@ export class SpaceDispatchService {
     )
       return false;
     // Held behind another message, and says so while it is.
-    const waiting = await this.deps.store.update(record.requestId, {
+    const waiting = await this.deps.store.update(record, {
       waited: true,
       notBefore: this.deps.now() + LATER_MS,
     });
@@ -772,13 +785,13 @@ export class SpaceDispatchService {
 
   /** Record that the dispatch is done; a store that fails once is tried again before the delivery is repeated. */
   private async settle(
-    requestId: string,
+    record: DispatchRecord,
     outcome: SpaceDispatchOutcome,
   ): Promise<void> {
     let failure: unknown;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const done = await this.deps.store.update(requestId, {
+        const done = await this.deps.store.update(record, {
           stage: 'done',
           outcome,
         });
@@ -812,7 +825,7 @@ export class SpaceDispatchService {
         return;
       }
       const waits = (record.waits ?? 0) + 1;
-      const waiting = await this.deps.store.update(requestId, {
+      const waiting = await this.deps.store.update(record, {
         waited: true,
         waits,
         notBefore: now + Math.min(LATER_MS * 1.5 ** (waits - 1), LATER_MAX_MS),
@@ -822,19 +835,19 @@ export class SpaceDispatchService {
     }
     if (error instanceof SteerUnconfirmedError) {
       // The worker may have taken the message; sending it again could repeat it.
-      await this.fail(requestId, error);
+      await this.fail(record, error);
       return;
     }
     const attempts = record.attempts + 1;
     if (attempts >= MAX_ATTEMPTS) {
-      await this.fail(requestId, error);
+      await this.fail(record, error);
       return;
     }
     log.warn(
       { error, requestId, attempts },
       'Dispatch delivery failed; will retry',
     );
-    await this.deps.store.update(requestId, {
+    await this.deps.store.update(record, {
       attempts,
       notBefore: now + Math.min(2000 * 2 ** attempts, 60_000),
     });
@@ -845,7 +858,7 @@ export class SpaceDispatchService {
     record: DispatchRecord,
     reason: SpaceDispatchDegradedReason,
   ): Promise<void> {
-    const next = await this.deps.store.update(record.requestId, {
+    const next = await this.deps.store.update(record, {
       decision: newWorkerDecision(''),
       degraded: reason,
       waited: false,
@@ -858,10 +871,10 @@ export class SpaceDispatchService {
   }
 
   private async fail(
-    requestId: string,
+    record: DispatchRecord,
     error: unknown,
   ): Promise<DispatchRecord | undefined> {
-    const failed = await this.deps.store.update(requestId, {
+    const failed = await this.deps.store.update(record, {
       stage: 'failed',
       error: error instanceof Error ? error.message : String(error),
     });

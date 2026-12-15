@@ -19,6 +19,7 @@ import {
   type SpaceDispatchOutcome,
 } from '@huabu/shared';
 
+import { dispatchStore } from './dispatch-store.js';
 import { getLogger } from '../../../utils/logger.js';
 import { executeOnServer } from '../../canvas/canvas-executor.js';
 import { space } from '../../storage/index.js';
@@ -76,7 +77,8 @@ async function startTurn(
   mode: AgentMode,
 ): Promise<'started' | 'already'> {
   const { canvasId, requestId } = record;
-  const { turn } = record.body;
+  // The screenshot comes back from its blob here, once a turn is really started.
+  const { turn } = await dispatchStore.fullBody(record);
   if (
     await agentThreadService.hasAcceptedRequest(canvasId, threadId, requestId)
   )
@@ -255,7 +257,7 @@ export async function deliverToWorker(
     // A steered message carries text only; a turn with ink or a selection waits.
     const plain =
       message &&
-      !record.body.turn.groundingVisual &&
+      !record.grounding &&
       !record.body.turn.inkResources?.length &&
       !record.body.turn.quotedComments?.length &&
       !record.body.turn.canvasContext?.selectedNodes.length;

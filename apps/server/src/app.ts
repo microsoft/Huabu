@@ -50,6 +50,7 @@ import skillsRoutes from './modules/agent/skills.route.js';
 import { feedDispatchMentions } from './modules/agent/space-assistant/dispatch-mentions.js';
 import { spaceDispatchService } from './modules/agent/space-assistant/dispatch-service.js';
 import { routerPool } from './modules/agent/space-assistant/router-pool.js';
+import { getSpaceAssistantSettings } from './modules/agent/space-assistant/settings.js';
 import spaceAssistantRoutes from './modules/agent/space-assistant/space-assistant.route.js';
 import artifactRoute from './modules/artifact/artifact.route.js';
 import { startArtifactSweep } from './modules/artifact/sweep/schedule.js';
@@ -319,7 +320,8 @@ const agentletGateway = mountAgenetes(app, {
 let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
   // Dispatches a restart left open resume here (local mode) or when their Workspace next calls in.
-  spaceDispatchService.kick();
+  // With the feature off nothing is looked for: no Space is asked about a queue.
+  if ((await getSpaceAssistantSettings()).enabled) spaceDispatchService.kick();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
