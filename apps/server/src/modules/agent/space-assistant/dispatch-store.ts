@@ -34,6 +34,7 @@ import {
   createDispatchLedger,
   getStructuredStore,
   space,
+  type DispatchKey,
   type DispatchRow,
 } from '../../storage/index.js';
 import { getWorkspaceHandle } from '../../workspace.js';
@@ -54,12 +55,7 @@ const KEEP_SETTLED_MS = 24 * 60 * 60_000;
  */
 export type DispatchStage = 'queued' | 'decided' | 'done' | 'failed';
 
-/** A dispatch is its Workspace, its Space and its request id. */
-export interface DispatchKey {
-  readonly workspaceId: string;
-  readonly canvasId: string;
-  readonly requestId: string;
-}
+export type { DispatchKey };
 
 /**
  * The message as stored: the screenshot is not in it but in a blob, which
@@ -186,27 +182,67 @@ async function prune(
   );
 }
 
+/** How long a Space found to exist is not looked for again. */
+const EXISTENCE_TTL_MS = 10 * 60_000;
+/** How often a Workspace's settled rows are looked through for ones to forget. */
+const PRUNE_EVERY_MS = 10 * 60_000;
+const verified = new Map<string, number>();
+const prunedAt = new Map<string, number>();
+
+/** Whether a Space is there. A Space that cannot be read at all is taken to be, so one damaged folder never takes the queue with it. */
+async function spaceExists(canvasId: string): Promise<boolean> {
+  try {
+    return (await getStructuredStore().space(canvasId).read()) !== null;
+  } catch (error) {
+    log.warn({ err: error, canvasId }, 'Could not tell if a Space is there');
+    return true;
+  }
+}
+
 /**
  * The rows of the open Workspace. A row is tied to its Space by nothing but its
  * key, so one whose Space has been deleted is removed when it turns up: it can
- * neither be delivered nor read. Looking costs one list of the Workspace's
- * Spaces, and only when there are rows to look at.
+ * neither be delivered nor read. Each Space with rows is asked after once in a
+ * while, not the Workspace's whole list of Spaces, which on Disk means reading
+ * every Space's record. The Workspace's settled rows are also looked through
+ * now and then, so a Space that never gets another dispatch still forgets its
+ * old ones.
  */
 async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
   const workspace = workspaceId();
+  const now = Date.now();
   const rows = await ledger().listWorkspace(workspace, { openOnly });
   if (rows.length === 0) return rows;
-  const present = new Set(await getStructuredStore().spaces().listIds());
-  const orphans = rows.filter((row) => !present.has(row.canvasId));
-  for (const canvasId of new Set(orphans.map((row) => row.canvasId)))
+  const gone = new Set<string>();
+  for (const canvasId of new Set(rows.map((row) => row.canvasId))) {
+    const id = JSON.stringify([workspace, canvasId]);
+    if (now - (verified.get(id) ?? -Infinity) < EXISTENCE_TTL_MS) continue;
+    if (await spaceExists(canvasId)) verified.set(id, now);
+    else gone.add(canvasId);
+  }
+  for (const canvasId of gone)
     await ledger().remove(
       workspace,
       canvasId,
-      orphans.filter((o) => o.canvasId === canvasId).map((o) => o.requestId),
+      rows.filter((r) => r.canvasId === canvasId).map((r) => r.requestId),
     );
-  return orphans.length
-    ? rows.filter((row) => present.has(row.canvasId))
-    : rows;
+  const kept = gone.size ? rows.filter((r) => !gone.has(r.canvasId)) : rows;
+  const last = prunedAt.get(workspace) ?? -Infinity;
+  if (now - last >= PRUNE_EVERY_MS) {
+    prunedAt.set(workspace, now);
+    await pruneWorkspace(workspace, now);
+  }
+  return kept;
+}
+
+/** Forget what every Space of the Workspace should have forgotten, and the unreadable rows a day old. */
+async function pruneWorkspace(workspace: string, now: number): Promise<void> {
+  const rows = await ledger().listWorkspace(workspace, { openOnly: false });
+  for (const row of rows)
+    if (!parse(row) && now - row.createdAt > KEEP_SETTLED_MS)
+      await ledger().remove(workspace, row.canvasId, [row.requestId]);
+  for (const canvasId of new Set(rows.map((row) => row.canvasId)))
+    await prune(workspace, canvasId, now);
 }
 
 export const dispatchStore = {
@@ -335,6 +371,14 @@ export const dispatchStore = {
    */
   async stored(): Promise<string[]> {
     return (await workspaceRows(false)).map((row) => row.json);
+  },
+
+  /** The blobs in a Space's scratch area that dispatches own: what an export of the Space must leave out. */
+  async screenshotBlobs(canvasId: string): Promise<string[]> {
+    const rows = await ledger().listSpace(workspaceId(), canvasId);
+    return parseAll(rows).flatMap((record) =>
+      record.grounding ? [record.grounding.blob] : [],
+    );
   },
 
   /** The message as it was sent, with its screenshot back in it. */

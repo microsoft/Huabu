@@ -156,9 +156,21 @@ async function preparePostgres(pool: Pool): Promise<void> {
  * the Workspace will do when it is left out. Disk needs neither. Resolves to
  * `fallback` when there is no Space to reach a connection by.
  */
+/** The Space a Workspace's connection was last reached through, so a read does not look for one. */
+const anchors = new Map<string, string>();
+
+/**
+ * Run `work` against the table. A SQL backend's connection is reached through
+ * a Space's extension substrate. Writes create the namespace of the Space they
+ * are for; reads only use one that exists (`existingOnly`), so a read takes no
+ * write lock: a Space's own rows are read through that Space, and a Workspace's
+ * rows through any Space of it that has a namespace, found once and kept.
+ * Disk needs none of this. Resolves to `fallback` when there is no Space to
+ * reach a connection by.
+ */
 async function withEngine<T>(
   store: Pick<StructuredStore, 'kind' | 'space' | 'spaces'>,
-  canvasId: string | undefined,
+  target: { canvasId: string; write: boolean } | { workspaceId: string },
   fallback: T,
   work: (engine: Engine) => Promise<T>,
 ): Promise<T> {
@@ -175,11 +187,12 @@ async function withEngine<T>(
       database.close();
     }
   }
-  const anchor = canvasId ?? (await store.spaces().listIds())[0];
   const substrate =
-    anchor === undefined
-      ? null
-      : await store.space(anchor).extension(DISPATCH_EXTENSION);
+    'canvasId' in target
+      ? await store
+          .space(target.canvasId)
+          .extension(DISPATCH_EXTENSION, !target.write)
+      : await workspaceSubstrate(store, target.workspaceId);
   if (!substrate) return fallback;
   if (substrate.kind === 'postgres') {
     await preparePostgres(substrate.database);
@@ -190,6 +203,28 @@ async function withEngine<T>(
     return work(sqliteEngine(substrate.database));
   }
   return fallback;
+}
+
+async function workspaceSubstrate(
+  store: Pick<StructuredStore, 'space' | 'spaces'>,
+  workspaceId: string,
+) {
+  const known = anchors.get(workspaceId);
+  if (known !== undefined) {
+    const found = await store.space(known).extension(DISPATCH_EXTENSION, true);
+    if (found) return found;
+    anchors.delete(workspaceId);
+  }
+  // None known (a restart, or its Space is gone): the first Space that has a namespace will do.
+  for (const canvasId of await store.spaces().listIds()) {
+    const found = await store
+      .space(canvasId)
+      .extension(DISPATCH_EXTENSION, true);
+    if (!found) continue;
+    anchors.set(workspaceId, canvasId);
+    return found;
+  }
+  return null;
 }
 
 // ─── The ledger ──────────────────────────────────────────────────────────────
@@ -212,7 +247,7 @@ export function createDispatchLedger(
     ): Promise<{ row: DispatchRow; created: boolean }> {
       const result = await withEngine(
         store,
-        row.canvasId,
+        { canvasId: row.canvasId, write: true },
         undefined,
         async (engine) => {
           const added = await engine.run(
@@ -239,18 +274,25 @@ export function createDispatchLedger(
         },
       );
       if (!result) throw new Error(`Space ${row.canvasId} does not exist`);
+      // This Space has the namespace now: a read of the Workspace can go through it.
+      anchors.set(row.workspaceId, row.canvasId);
       return result;
     },
 
     async read(key: DispatchKey): Promise<DispatchRow | undefined> {
-      return withEngine(store, key.canvasId, undefined, async (engine) => {
-        const found = (
-          await engine.all(`SELECT ${COLUMNS} FROM ${TABLE} WHERE ${where}`, [
-            ...keyParams(key),
-          ])
-        )[0];
-        return found ? fromSql(found) : undefined;
-      });
+      return withEngine(
+        store,
+        { canvasId: key.canvasId, write: false },
+        undefined,
+        async (engine) => {
+          const found = (
+            await engine.all(`SELECT ${COLUMNS} FROM ${TABLE} WHERE ${where}`, [
+              ...keyParams(key),
+            ])
+          )[0];
+          return found ? fromSql(found) : undefined;
+        },
+      );
     },
 
     /**
@@ -267,25 +309,31 @@ export function createDispatchLedger(
       key: DispatchKey,
       edit: (row: DispatchRow) => DispatchRow | undefined,
     ): Promise<DispatchRow | undefined> {
-      return withEngine(store, key.canvasId, undefined, async (engine) => {
-        for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
-          const found = (
-            await engine.all(`SELECT ${COLUMNS} FROM ${TABLE} WHERE ${where}`, [
-              ...keyParams(key),
-            ])
-          )[0];
-          if (!found) return undefined;
-          const current = fromSql(found);
-          const next = edit(current);
-          if (!next) return current;
-          const changed = await engine.run(
-            `UPDATE ${TABLE} SET is_open = ?, record = ? WHERE ${where} AND record = ?`,
-            [next.open ? 1 : 0, next.json, ...keyParams(key), current.json],
-          );
-          if (changed === 1) return next;
-        }
-        throw new Error('A dispatch kept changing under an update');
-      });
+      return withEngine(
+        store,
+        { canvasId: key.canvasId, write: false },
+        undefined,
+        async (engine) => {
+          for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+            const found = (
+              await engine.all(
+                `SELECT ${COLUMNS} FROM ${TABLE} WHERE ${where}`,
+                [...keyParams(key)],
+              )
+            )[0];
+            if (!found) return undefined;
+            const current = fromSql(found);
+            const next = edit(current);
+            if (!next) return current;
+            const changed = await engine.run(
+              `UPDATE ${TABLE} SET is_open = ?, record = ? WHERE ${where} AND record = ?`,
+              [next.open ? 1 : 0, next.json, ...keyParams(key), current.json],
+            );
+            if (changed === 1) return next;
+          }
+          throw new Error('A dispatch kept changing under an update');
+        },
+      );
     },
 
     /** Every row of one Space, oldest first. */
@@ -293,11 +341,11 @@ export function createDispatchLedger(
       workspaceId: string,
       canvasId: string,
     ): Promise<DispatchRow[]> {
-      return withEngine(store, undefined, [], async (engine) =>
+      return withEngine(store, { canvasId, write: false }, [], async (engine) =>
         (
           await engine.all(
             `SELECT ${COLUMNS} FROM ${TABLE}
-           WHERE workspace_id = ? AND canvas_id = ? ORDER BY created_at`,
+           WHERE workspace_id = ? AND canvas_id = ? ORDER BY created_at, request_id`,
             [workspaceId, canvasId],
           )
         ).map(fromSql),
@@ -309,11 +357,11 @@ export function createDispatchLedger(
       workspaceId: string,
       options: { readonly openOnly: boolean },
     ): Promise<DispatchRow[]> {
-      return withEngine(store, undefined, [], async (engine) =>
+      return withEngine(store, { workspaceId }, [], async (engine) =>
         (
           await engine.all(
             `SELECT ${COLUMNS} FROM ${TABLE} WHERE workspace_id = ?
-           ${options.openOnly ? 'AND is_open = 1' : ''} ORDER BY created_at`,
+           ${options.openOnly ? 'AND is_open = 1' : ''} ORDER BY created_at, request_id`,
             [workspaceId],
           )
         ).map(fromSql),
@@ -326,7 +374,7 @@ export function createDispatchLedger(
       requestIds: readonly string[],
     ): Promise<void> {
       if (requestIds.length === 0) return;
-      await withEngine(store, undefined, undefined, async (engine) => {
+      await withEngine(store, { workspaceId }, undefined, async (engine) => {
         for (const requestId of requestIds)
           await engine.run(`DELETE FROM ${TABLE} WHERE ${where}`, [
             workspaceId,

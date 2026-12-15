@@ -8,7 +8,7 @@
  * Postgres included, so one body answers for all the ledgers.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
@@ -316,7 +316,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       expect(await dispatchStore.stored()).toHaveLength(1);
     });
 
-    it('drops the rows of a Space deleted after the queue was last looked at, settled ones too', async () => {
+    it('drops the rows of a Space deleted before the queue is looked at, settled ones too', async () => {
       await dispatchStore.add(
         body('open', { canvasId: otherCanvasId }),
         context(),
@@ -333,12 +333,56 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
         3,
       );
       await dispatchStore.add(body('mine'), context(), 4);
-      expect(await dispatchStore.open()).toHaveLength(2);
       await deleteSpace(otherCanvasId);
       expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
         'mine',
       ]);
       expect(await dispatchStore.stored()).toHaveLength(1);
+    });
+
+    it("does not list the Workspace's Spaces to read its queue, so one damaged folder cannot stop it", async () => {
+      await dispatchStore.add(body('r1'), context());
+      const spaces = vi.spyOn(getStructuredStore(), 'spaces');
+      try {
+        expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+          'r1',
+        ]);
+        expect(spaces).not.toHaveBeenCalled();
+      } finally {
+        spaces.mockRestore();
+      }
+    });
+
+    it('forgets a failed dispatch of a Space that gets no other, once it is old', async () => {
+      const old = Date.now() - 3 * 24 * 60 * 60_000;
+      await dispatchStore.add(
+        body('old', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+        old,
+      );
+      await dispatchStore.update(key('old'), { stage: 'failed' }, old);
+      await dispatchStore.add(
+        body('mine', { canvasId: otherCanvasId }),
+        context(),
+      );
+      // Looking at the queue is when the Workspace is looked through.
+      await dispatchStore.open();
+      expect(await dispatchStore.get(key('old'))).toBeUndefined();
+      expect(await space(canvasId).uploads.list()).toEqual([]);
+    });
+
+    it('names the screenshots its dispatches own, and only those', async () => {
+      const { record } = await dispatchStore.add(
+        body('r1', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+      );
+      await space(canvasId).uploads.put(
+        'dispatch-mine.png',
+        Buffer.from('mine'),
+      );
+      expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([
+        record.grounding?.blob,
+      ]);
     });
 
     it('is still there after the Server restarts, and is found with one query for the Workspace', async () => {
@@ -363,7 +407,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
         canvasId,
         workspaceId: context().workspaceId,
         open: true,
-        createdAt: 50,
+        createdAt: Date.now(),
         json: '{ not json',
       });
       expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([

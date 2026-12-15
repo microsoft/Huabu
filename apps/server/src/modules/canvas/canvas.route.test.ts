@@ -50,6 +50,7 @@ import { subscribeCanvasUpdates } from './canvas-sync.js';
 import canvasRoutes from './canvas.route.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { registerLocalTestIdentity } from '../../test-support/local-identity.js';
+import { dispatchStore } from '../agent/space-assistant/dispatch-store.js';
 import { withSpaceDirHandlesReleased } from '../storage/backends/disk/space-dir-handles.js';
 import { createCanvas, deleteCanvas } from '../storage/compatibility/canvas.js';
 import {
@@ -63,6 +64,7 @@ import {
   unavailableCapabilityMessage,
 } from '../storage/index.js';
 import { changesPath } from '../storage/paths.js';
+import { getWorkspaceHandle } from '../workspace.js';
 import {
   setWorkspacePath,
   WorkspaceOperationInProgressError,
@@ -83,6 +85,22 @@ async function buildApp() {
   await app.ready();
   return app;
 }
+
+const grounding = {
+  kind: 'visible-canvas' as const,
+  dataUrl: `data:image/png;base64,${Buffer.from('png').toString('base64')}`,
+  viewport: {
+    x: 0,
+    y: 0,
+    zoom: 1,
+    width: 800,
+    height: 600,
+    devicePixelRatio: 1,
+  },
+  crop: { x: 0, y: 0, width: 100, height: 100 },
+  selectedNodeIds: ['n1'],
+  strokeSubsets: [{ nodeId: 'n1', strokeIds: ['s1'] }],
+};
 
 function multipartBody(
   filename: string,
@@ -1475,7 +1493,23 @@ describe('Space export/import persistence', () => {
     // Set aside by the artifact sweep: nothing uses it, so no copy needs it.
     await space('c1').held.put('set-aside.bin', blob);
     // The screenshot a Space Assistant message on its way carried: a copy has no use for it.
-    await space('c1').uploads.put('dispatch-0123.png', blob);
+    // A file of the person's named alike is theirs, and goes.
+    await dispatchStore.add(
+      {
+        requestId: 'r1',
+        canvasId: 'c1',
+        turn: { content: 'x', groundingVisual: grounding },
+        placement: { x: 0, y: 0 },
+        sourceNodeIds: [],
+        agentBinding: { kind: 'internal' },
+      },
+      {
+        workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+        owner: null,
+        routerProfileId: null,
+      },
+    );
+    await space('c1').uploads.put('dispatch-mine.png', blob);
     const sourceBefore = store.read();
     const app = await buildApp();
     try {
@@ -1556,7 +1590,9 @@ describe('Space export/import persistence', () => {
         'Keep the source content',
       );
       expect(await space(importedId).held.list()).toEqual([]);
-      expect(await space(importedId).uploads.list()).toEqual([]);
+      expect(
+        (await space(importedId).uploads.list()).map((b) => b.name),
+      ).toEqual(['dispatch-mine.png']);
       const sidecars = await space(importedId).nodes.list();
       expect(sidecars.has('note')).toBe(false);
       expect(sidecars.has('portal')).toBe(false);

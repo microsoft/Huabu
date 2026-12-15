@@ -67,6 +67,7 @@ export type {
 
 export { createDispatchLedger } from './backends/sql/dispatch-ledger.js';
 export type {
+  DispatchKey,
   DispatchLedger,
   DispatchRow,
 } from './backends/sql/dispatch-ledger.js';
