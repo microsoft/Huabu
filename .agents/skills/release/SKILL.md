@@ -55,8 +55,10 @@ Azure Pipelines writes a GitHub commit status with context `release` on the tagg
 ```bash
 SHA=$(git rev-parse vX.Y.Z^{commit})
 gh api "repos/microsoft/Huabu/commits/$SHA/statuses" \
-  --jq '[.[] | select(.context == "release")][0] | "\(.state) \(.description)"'
+  --jq '[.[] | select(.context == "release")][0] | "\(.state) \(.created_at) \(.description)"'
 ```
+
+Statuses belong to the commit, not to one run, so an older or overlapping run on the same commit (a nightly or manual build) can also write `release`. Ignore any status created before your tag push, and when several runs appear, follow the run number in the description that started after the push; if you cannot tell which run is the tag build, report that instead of guessing.
 
 Poll every 2-3 minutes (run it as a background wait, not a foreground sleep) until the state is no longer `pending`. Allow at most 2 hours; no status within about 10 minutes of the push, or still `pending` at the limit, is reported to the user instead of waited on forever. If nothing ever appears, check that the tag commit belongs to `main`, `release`, or `release/*`.
 
