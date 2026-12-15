@@ -96,7 +96,11 @@ const body = (
 });
 
 /** A dispatch of the Space every test sends to. */
-const key = (requestId: string) => ({ canvasId: 'space-1', requestId });
+const key = (requestId: string) => ({
+  workspaceId: 'w1',
+  canvasId: 'space-1',
+  requestId,
+});
 
 const worker: SpaceWorker = {
   nodeId: 'node-w',
@@ -963,6 +967,102 @@ describe('SpaceDispatchService', () => {
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
+  });
+
+  it('keeps two Workspaces with the same Space and request ids apart', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    // The first one never finishes delivering.
+    deps.deliverNewWorker.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    await service.submit(body('r1'));
+    await vi.waitFor(() => expect(deps.deliverNewWorker).toHaveBeenCalled());
+    const heard: string[] = [];
+    service.subscribe(key('r1'), (view) => heard.push(view.phase));
+    ws.id = 'w2';
+    await service.submit(body('r1'));
+    // The other Workspace's dispatch runs and settles though this id is running in the first.
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('done');
+    ws.id = 'w1';
+    expect((await service.get('r1', 'space-1'))?.phase).not.toBe('done');
+    // And the first Workspace's listener did not hear the other's outcome.
+    expect(heard).not.toContain('done');
+  });
+
+  it('writes a deferral to the Workspace the dispatch is in, not to the one open now', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockImplementation(async () => {
+      ws.id = 'w2';
+      return {
+        spaceId: 'space-1',
+        action: 'new_worker',
+        worker: null,
+        title: 'x',
+      };
+    });
+    await service.submit(body('r1'));
+    // The same ids already exist in the other Workspace.
+    await dispatchStore.add(
+      body('r1'),
+      { workspaceId: 'w2', owner: null, routerProfileId: null },
+      1,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const other = await dispatchStore.get({ ...key('r1'), workspaceId: 'w2' });
+    expect(other?.notBefore).toBeUndefined();
+    expect(other?.stage).toBe('queued');
+    ws.id = 'w1';
+  });
+
+  it('lets a dispatch wait for an earlier one to the same worker even when another Space has the same request id', async () => {
+    const deliver = vi.fn(
+      (_record: { canvasId: string; requestId: string }) =>
+        new Promise<never>(() => undefined),
+    );
+    const { service } = setup({ deliverToWorker: deliver });
+    const decision = {
+      action: 'to_worker' as const,
+      workerThreadId: 'thread-w',
+      title: 'Chart',
+      nodeId: 'node-w',
+      threadId: null,
+    };
+    const add = async (
+      requestId: string,
+      canvasId: string,
+      createdAt: number,
+    ) => {
+      await dispatchStore.add(
+        { ...body(requestId), canvasId },
+        { workspaceId: 'w1', owner: null, routerProfileId: null },
+        createdAt,
+      );
+      await dispatchStore.update(
+        { workspaceId: 'w1', canvasId, requestId },
+        { stage: 'decided', decision },
+        createdAt,
+      );
+    };
+    // Recent, or a dispatch that has waited as long as a busy worker is let through.
+    const t = Date.now();
+    await add('r1', 'space-2', t);
+    await add('earlier', 'space-1', t + 1);
+    await add('r1', 'space-1', t + 2);
+    service.kick();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // In Space 1 only the earlier one is being delivered; this one waits behind it.
+    const space1 = deliver.mock.calls
+      .map((call) => call[0])
+      .filter((record) => record.canvasId === 'space-1')
+      .map((record) => record.requestId);
+    expect(space1).toEqual(['earlier']);
   });
 
   it('queues a message only while the Space is not held by the artifact sweep', async () => {

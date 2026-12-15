@@ -54,8 +54,9 @@ const KEEP_SETTLED_MS = 24 * 60 * 60_000;
  */
 export type DispatchStage = 'queued' | 'decided' | 'done' | 'failed';
 
-/** A dispatch is its Space and its request id. */
+/** A dispatch is its Workspace, its Space and its request id. */
 export interface DispatchKey {
+  readonly workspaceId: string;
   readonly canvasId: string;
   readonly requestId: string;
 }
@@ -185,19 +186,16 @@ async function prune(
   );
 }
 
-/** The Workspaces whose rows of a Space that is gone have been looked for since the Server started. */
-const lookedForOrphans = new Set<string>();
-
 /**
- * The rows of the open Workspace. The first read of a Workspace in this process
- * also removes the rows of Spaces that are gone: a row is tied to its Space by
- * nothing but its key, so a Space deleted while the Server was down, or by
- * another path, leaves its rows behind.
+ * The rows of the open Workspace. A row is tied to its Space by nothing but its
+ * key, so one whose Space has been deleted is removed when it turns up: it can
+ * neither be delivered nor read. Looking costs one list of the Workspace's
+ * Spaces, and only when there are rows to look at.
  */
 async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
   const workspace = workspaceId();
   const rows = await ledger().listWorkspace(workspace, { openOnly });
-  if (lookedForOrphans.has(workspace)) return rows;
+  if (rows.length === 0) return rows;
   const present = new Set(await getStructuredStore().spaces().listIds());
   const orphans = rows.filter((row) => !present.has(row.canvasId));
   for (const canvasId of new Set(orphans.map((row) => row.canvasId)))
@@ -206,8 +204,9 @@ async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
       canvasId,
       orphans.filter((o) => o.canvasId === canvasId).map((o) => o.requestId),
     );
-  lookedForOrphans.add(workspace);
-  return rows.filter((row) => present.has(row.canvasId));
+  return orphans.length
+    ? rows.filter((row) => present.has(row.canvasId))
+    : rows;
 }
 
 export const dispatchStore = {
@@ -293,7 +292,7 @@ export const dispatchStore = {
     >,
     now = Date.now(),
   ): Promise<DispatchRecord | undefined> {
-    const workspace = workspaceId();
+    const workspace = key.workspaceId;
     let dropped: string | undefined;
     const row = await ledger().modify(
       { ...key, workspaceId: workspace },

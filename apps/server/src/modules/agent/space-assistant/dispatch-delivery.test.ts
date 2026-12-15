@@ -166,6 +166,22 @@ describe('deliverToWorker', () => {
     expect(mocks.thread.invoke).not.toHaveBeenCalled();
   });
 
+  it('asks for another worker when the sender may not use the device of this one, instead of failing', async () => {
+    const refused = Object.assign(new Error('Device access required'), {
+      code: 'DEVICE_ACCESS_REQUIRED',
+    });
+    mocks.thread.isActive.mockReturnValue(true);
+    mocks.steer.mockRejectedValue(refused);
+    await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
+      WorkerGoneError,
+    );
+    mocks.thread.isActive.mockReturnValue(false);
+    mocks.thread.invoke.mockRejectedValue(refused);
+    await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
+      WorkerGoneError,
+    );
+  });
+
   it('notes the steer only once it is authorized and about to go out', async () => {
     mocks.thread.isActive.mockReturnValue(true);
     const events: string[] = [];

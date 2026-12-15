@@ -73,6 +73,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       ...overrides,
     });
     const key = (requestId: string, id = canvasId): DispatchKey => ({
+      workspaceId: context().workspaceId,
       canvasId: id,
       requestId,
     });
@@ -311,6 +312,31 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       await deleteSpace(canvasId);
       expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
         'r2',
+      ]);
+      expect(await dispatchStore.stored()).toHaveLength(1);
+    });
+
+    it('drops the rows of a Space deleted after the queue was last looked at, settled ones too', async () => {
+      await dispatchStore.add(
+        body('open', { canvasId: otherCanvasId }),
+        context(),
+        1,
+      );
+      await dispatchStore.add(
+        body('done', { canvasId: otherCanvasId }),
+        context(),
+        2,
+      );
+      await dispatchStore.update(
+        key('done', otherCanvasId),
+        { stage: 'done' },
+        3,
+      );
+      await dispatchStore.add(body('mine'), context(), 4);
+      expect(await dispatchStore.open()).toHaveLength(2);
+      await deleteSpace(otherCanvasId);
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'mine',
       ]);
       expect(await dispatchStore.stored()).toHaveLength(1);
     });

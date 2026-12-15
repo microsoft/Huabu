@@ -159,7 +159,7 @@ export function routerMessage(turn: SpaceDispatchBody['turn']): string {
 
 /** The in-memory identity of a dispatch: the request id is the page's choice, unique only in its Space. */
 const idOf = (key: DispatchKey): string =>
-  `${key.canvasId}\u0000${key.requestId}`;
+  JSON.stringify([key.workspaceId, key.canvasId, key.requestId]);
 
 type Decision = NonNullable<DispatchRecord['decision']>;
 
@@ -288,7 +288,7 @@ export class SpaceDispatchService {
     try {
       const settings = await getSpaceAssistantSettings();
       if (!settings.enabled) throw new SpaceAssistantDisabledError();
-      const existing = await this.deps.store.get(body);
+      const existing = await this.deps.store.get({ ...body, workspaceId });
       if (existing) {
         // A retry answers with the dispatch it started; an id used elsewhere is not a retry.
         if (!this.ownedHere(existing, body.canvasId))
@@ -323,7 +323,11 @@ export class SpaceDispatchService {
     requestId: string,
     canvasId: string,
   ): Promise<SpaceDispatchView | undefined> {
-    const record = await this.deps.store.get({ canvasId, requestId });
+    const record = await this.deps.store.get({
+      canvasId,
+      requestId,
+      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+    });
     this.kick();
     return record && this.ownedHere(record, canvasId)
       ? this.view(record)
@@ -332,10 +336,14 @@ export class SpaceDispatchService {
 
   /** Be told each time the dispatch's view changes. Returns how to stop. */
   subscribe(
-    key: DispatchKey,
+    key: Pick<DispatchKey, 'canvasId' | 'requestId'>,
     listener: (view: SpaceDispatchView) => void,
   ): () => void {
-    const id = idOf(key);
+    // The Workspace of the caller, so another Workspace's dispatch of the same ids is not heard.
+    const id = idOf({
+      ...key,
+      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+    });
     const set = this.listeners.get(id) ?? new Set();
     set.add(listener);
     this.listeners.set(id, set);
@@ -611,7 +619,7 @@ export class SpaceDispatchService {
     return (await this.deps.store.open()).flatMap((other) =>
       other.workspaceId === record.workspaceId &&
       other.canvasId === record.canvasId &&
-      other.requestId !== record.requestId &&
+      idOf(other) !== idOf(record) &&
       other.stage === 'decided' &&
       other.decision?.action === 'new_worker' &&
       other.decision.nodeId &&
@@ -765,7 +773,7 @@ export class SpaceDispatchService {
   /** Whether an earlier message for the same worker is still to be delivered; if so, look again shortly. */
   private async waitsForEarlier(record: DispatchRecord): Promise<boolean> {
     const open = await this.deps.store.open();
-    const index = open.findIndex((o) => o.requestId === record.requestId);
+    const index = open.findIndex((o) => idOf(o) === idOf(record));
     if (
       !blockedByEarlier(
         record,

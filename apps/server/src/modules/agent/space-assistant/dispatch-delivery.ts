@@ -60,6 +60,13 @@ function modeFor(binding: AgentBinding): AgentMode {
   return binding.kind === 'internal' ? 'operate' : 'ask';
 }
 
+/** The sender may not use the device the worker runs on: a permanent refusal before anything is sent. */
+function refusedForDevice(error: unknown): boolean {
+  return (
+    (error as { code?: unknown } | null)?.code === 'DEVICE_ACCESS_REQUIRED'
+  );
+}
+
 async function drain(invocation: AgentThreadInvocation): Promise<void> {
   for await (const _event of invocation.events) {
     // Agenetes and AgentThreadService own event persistence and lifecycle.
@@ -130,7 +137,8 @@ async function startTurn(
     if (error instanceof AgentThreadBusyError)
       throw new DeliveryLater('The worker is still running a turn');
     // This worker cannot take this kind of input (a built-in Chat node and a drawn request): another one must.
-    if (error instanceof InkAgentModeError) throw new WorkerGoneError(threadId);
+    if (error instanceof InkAgentModeError || refusedForDevice(error))
+      throw new WorkerGoneError(threadId);
     throw error;
   }
   // The turn begins when its events are read, so reading starts first and the
@@ -269,6 +277,11 @@ export async function deliverToWorker(
         threadId,
         text: message,
         beforeSend: hooks.beforeSteer,
+      }).catch((error: unknown) => {
+        // A worker on another person's device cannot take this message from
+        // this sender, ever: another one must.
+        if (refusedForDevice(error)) throw new WorkerGoneError(threadId);
+        throw error;
       });
       if (result === 'injected') return outcome('steered');
       // The agent did not take it: nothing was sent.
