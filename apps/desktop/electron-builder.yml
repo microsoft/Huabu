@@ -114,9 +114,9 @@ afterPack: scripts/after-pack.mjs
 # Auto-update feed (electron-updater). electron-builder bakes these
 # values into the app's `app-update.yml` and generates the update
 # metadata (`latest-mac.yml` / `latest.yml` + blockmaps) next to the
-# installers. The publishing itself is still done by `gh release upload`
-# in the release workflow — never by electron-builder — which is why the
-# `dist:*` scripts pass `--publish never`.
+# installers. Publishing is done by the Azure Pipelines release (azure-pipelines.yml),
+# never by electron-builder, which is why the `dist:*` scripts pass
+# `--publish never`.
 #
 # Builds and releases both live in this repository, so the feed points at
 # it directly.
@@ -150,12 +150,11 @@ mac:
         - x64
   category: public.app-category.productivity
   darkModeSupport: true
-  # GitHub Actions signs and notarizes locally. The Developer ID certificate arrives via the
-  # CSC_LINK / CSC_KEY_PASSWORD env vars; notarization credentials via
-  # APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (see
-  # .github/workflows/release.yml). Local `dist:mac` runs without those
-  # env vars still work: electron-builder falls back to ad-hoc signing
-  # and skips notarization with a warning.
+  # Release signing and notarization happen in Azure Pipelines through ESRP
+  # (azure-pipelines.yml), which overrides identity and notarize on the
+  # command line. Local `dist:mac` runs without a Developer ID certificate
+  # still work: electron-builder falls back to ad-hoc signing and skips
+  # notarization with a warning.
   hardenedRuntime: true
   entitlements: build-resources/entitlements.mac.plist
   entitlementsInherit: build-resources/entitlements.mac.plist
