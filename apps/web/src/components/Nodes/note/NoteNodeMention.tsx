@@ -82,6 +82,13 @@ export function NoteNodeMention({
     return () => editor.setMentionHost(null);
   }, [editor]);
 
+  const activeOptionId = matches.length
+    ? `${menuId}-${activeIndex}`
+    : undefined;
+  useEffect(() => {
+    if (open) editor.describeMentionList(menuId, activeOptionId);
+  }, [activeOptionId, editor, menuId, open]);
+
   if (!mention) return null;
   return (
     <Popover

@@ -36,6 +36,11 @@ interface MentionToken {
 }
 
 const DISMISS = 'dismiss';
+const LIST_ATTRIBUTES = [
+  'aria-autocomplete',
+  'aria-controls',
+  'aria-activedescendant',
+];
 
 function tokenAt(state: EditorState): Omit<MentionToken, 'dismissed'> | null {
   const { selection } = state;
@@ -63,6 +68,21 @@ export function createMentionTrigger() {
   let view: EditorView | null = null;
   let open = false;
 
+  function setOpen(next: boolean): void {
+    if (open === next) return;
+    open = next;
+    // The anchor is a viewport box, so it is re-read when the Note scrolls
+    // under it or the window resizes; neither produces a transaction.
+    if (next) {
+      window.addEventListener('scroll', publish, true);
+      window.addEventListener('resize', publish);
+      return;
+    }
+    window.removeEventListener('scroll', publish, true);
+    window.removeEventListener('resize', publish);
+    for (const name of LIST_ATTRIBUTES) view?.dom.removeAttribute(name);
+  }
+
   /** Tell the host what is open now. Skipped mid-composition: the document
    *  then holds unconfirmed IME text, which is not a query yet. */
   function publish(): void {
@@ -70,10 +90,10 @@ export function createMentionTrigger() {
     const token = key.getState(view.state);
     if (!token || token.dismissed || !view.editable || !view.hasFocus()) {
       if (open) host.onChange(null);
-      open = false;
+      setOpen(false);
       return;
     }
-    open = true;
+    setOpen(true);
     const caret = view.coordsAtPos(token.from);
     host.onChange({
       query: token.query,
@@ -110,6 +130,7 @@ export function createMentionTrigger() {
       return {
         update: publish,
         destroy() {
+          setOpen(false);
           view = null;
         },
       };
@@ -146,7 +167,16 @@ export function createMentionTrigger() {
     plugin,
     setHost(next: MilkdownMentionHost | null): void {
       host = next;
-      open = false;
+      setOpen(false);
+    },
+    /** Name the shown list and its active option on the focused textbox, so
+     *  assistive technology follows a choice made without moving focus. */
+    describeList(listId: string, optionId: string | undefined): void {
+      if (!view || !open) return;
+      view.dom.setAttribute('aria-autocomplete', 'list');
+      view.dom.setAttribute('aria-controls', listId);
+      if (optionId) view.dom.setAttribute('aria-activedescendant', optionId);
+      else view.dom.removeAttribute('aria-activedescendant');
     },
     /** Replace the open token with a link, followed by a plain space. */
     accept(label: string, href: string): void {

@@ -727,6 +727,8 @@ export interface MilkdownInstance {
   ): boolean;
   /** The single owner of the typed-`@` list, or null to detach it. */
   setMentionHost(host: MilkdownMentionHost | null): void;
+  /** Tie the textbox to the shown `@` list and its active option. */
+  describeMentionList(listId: string, optionId: string | undefined): void;
   /** Replace the open `@` token with a link to `href`, labelled `label`. */
   acceptMention(label: string, href: string): void;
   /** Active inline math node under the current selection. */
@@ -3384,6 +3386,8 @@ export async function createMilkdown(
       return edit.applied === true;
     },
     setMentionHost: (host) => mention?.setHost(host),
+    describeMentionList: (listId, optionId) =>
+      mention?.describeList(listId, optionId),
     acceptMention: (label, href) => mention?.accept(label, href),
     getActiveInlineMath: () => {
       let result: MilkdownInlineMathState | null = null;

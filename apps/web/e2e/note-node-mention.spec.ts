@@ -112,6 +112,10 @@ test('typing @ in a Note finds a node of the Space and links to it', async ({
   await page.keyboard.press('ArrowUp');
   await page.keyboard.type('res');
   await expect(options).toHaveText([/Research plan/]);
+  await expect(editor).toHaveAttribute(
+    'aria-activedescendant',
+    (await options.first().getAttribute('id')) ?? '',
+  );
   await page.keyboard.press('Enter');
   await expect(menu).toHaveCount(0);
   const link = editor.locator('a[href="#node-mention-research"]');

@@ -69,6 +69,7 @@ function mount(doc = schema.node('doc', null, [schema.node('paragraph')])) {
     },
     /** The query now shown, or null when the list is closed. */
     shown: () => changes.at(-1)?.query ?? null,
+    rect: () => changes.at(-1)?.rect,
   };
 }
 
@@ -163,6 +164,28 @@ describe('mention trigger', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('re-reads the anchor on scroll and names the list on the textbox', () => {
+    const editor = mount();
+    editor.type('@');
+    vi.mocked(editor.view.coordsAtPos).mockReturnValue({
+      left: 10,
+      right: 10,
+      top: 5,
+      bottom: 25,
+    });
+    window.dispatchEvent(new Event('scroll'));
+    expect(editor.rect()?.top).toBe(5);
+
+    editor.trigger.describeList('list', 'list-0');
+    expect(editor.view.dom.getAttribute('aria-controls')).toBe('list');
+    expect(editor.view.dom.getAttribute('aria-activedescendant')).toBe(
+      'list-0',
+    );
+    editor.press('Escape');
+    expect(editor.view.dom.hasAttribute('aria-controls')).toBe(false);
+    expect(editor.view.dom.hasAttribute('aria-activedescendant')).toBe(false);
   });
 
   it('replaces the token with a link and one plain space', () => {
