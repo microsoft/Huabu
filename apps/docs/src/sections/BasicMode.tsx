@@ -9,6 +9,7 @@ import {
   DocImage,
   DocLink,
   H2,
+  H3,
   P,
   PageLayout,
   Shortcut,
@@ -18,7 +19,7 @@ import { NODE_ICON } from '../config/nodeIcons';
 
 const toc: TocEntry[] = [
   { id: '1-install-huabu', label: 'Install Huabu' },
-  { id: '2-connect-an-agent', label: 'Connect an agent' },
+  { id: '2-follow-the-setup-guide', label: 'Follow the setup guide' },
   { id: '3-create-a-space', label: 'Create a Space' },
   { id: '4-add-content-to-your-space', label: 'Add content to your Space' },
   { id: '5-think-and-work-with-ai', label: 'Think and work with AI' },
@@ -28,7 +29,7 @@ export default function BasicMode() {
   return (
     <PageLayout
       title="Basic Mode"
-      description="Install Huabu, connect an agent on your computer, and start working in a Space."
+      description="Install Huabu, follow the setup guide, and start working in a Space."
       toc={toc}
     >
       <P>
@@ -61,30 +62,50 @@ export default function BasicMode() {
           to Applications.
         </li>
       </ul>
-      <P>
-        On first launch, accept the license and choose a <strong>Home</strong>{' '}
-        folder. Huabu saves your Spaces there.
-      </P>
+      <P>On first launch, accept the license. The setup guide starts next.</P>
 
-      <H2>2. Connect an agent</H2>
+      <H2>2. Follow the setup guide</H2>
+      <P>The first time you open Huabu, a two-step setup guide starts.</P>
+      <ol className="text-fg-muted list-decimal space-y-1.5 pl-5 text-[15px] leading-relaxed">
+        <li>
+          <strong>Home folder.</strong> Huabu saves your Spaces here. A folder
+          is suggested; keep it or choose another, then select{' '}
+          <strong>Continue</strong>.
+        </li>
+        <li>
+          <strong>Connect your Agent.</strong> Huabu lists the agents it can
+          already use as <strong>Ready</strong>. Select{' '}
+          <strong>Start using Huabu</strong>.
+        </li>
+      </ol>
+      <P>
+        You can open the guide again from <strong>Help &gt; Setup guide</strong>{' '}
+        in the macOS menu bar, or from <strong>Setup guide</strong> in the app
+        menu on Windows.
+      </P>
+      <P>
+        The agent keeps its own account, models, and permissions. Huabu does not
+        need a model of its own.
+      </P>
+      <H3>If you do not see your agent</H3>
       <P>
         Install an agent on your computer and sign in to it, for example Claude,
         Codex, Gemini, or GitHub Copilot. Run it once in a terminal to finish
-        signing in. Claude and Codex also need their ACP adapter, not only the
-        command-line tool; see{' '}
-        <DocLink href="/docs/ai/external-agents">External Agents</DocLink>. Then
-        open Huabu and select <strong>Settings</strong> (
+        signing in. With no agent ready, the guide shows commands you can copy
+        to install one. Claude and Codex also need their ACP adapter, not only
+        the command-line tool.
+      </P>
+      <P>
+        Then select <strong>Look again</strong>, or{' '}
+        <strong>Set up later</strong> to carry on without one. An agent that is
+        installed but not yet added has an <strong>Add</strong> button that
+        opens Settings (
         <SettingsIcon
           aria-label="Settings"
           className="inline-block size-[1em] align-[-0.15em]"
         />
-        ), or press <Shortcut combo="mod+," />, and choose{' '}
-        <strong>Devices and Agents</strong>. Your agent is already listed. If it
-        is not, restart Huabu.
-      </P>
-      <P>
-        The agent keeps its own account, models, and permissions. Huabu does not
-        need a model of its own. See{' '}
+        , or <Shortcut combo="mod+," />
+        ), where you can add it under <strong>Devices and Agents</strong>. See{' '}
         <DocLink href="/docs/ai/external-agents">External Agents</DocLink> for
         all supported agents and setup details.
       </P>
