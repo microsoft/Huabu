@@ -342,12 +342,17 @@ describe('inspect_nodes / outline — dual-field coordinates', () => {
 });
 
 describe('labelPattern safety', () => {
-  it.each(['(a+)+$', '(a|a)*b', '(.*)*x', '(a{1,5})+', '(a)\\1'])(
-    'refuses %s',
-    (pattern) => {
-      expect(unsafeLabelPattern(pattern)).not.toBeNull();
-    },
-  );
+  it.each([
+    '(a+)+$',
+    '(a|a)*b',
+    '(.*)*x',
+    '(a{1,5})+',
+    '((a+))+',
+    '(?:a+)*',
+    '(a)\\1',
+  ])('refuses %s', (pattern) => {
+    expect(unsafeLabelPattern(pattern)).not.toBeNull();
+  });
 
   it.each(['^Draft', 'plan|notes', '\\d{2,3}', '(a)b', '[a-z]+ \\w*'])(
     'allows %s',
