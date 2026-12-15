@@ -380,7 +380,10 @@ class DiskBlobScope implements BlobScope {
       return true;
     } catch (err) {
       const code = (err as NodeJS.ErrnoException | null)?.code;
-      if (code === 'EXDEV' || code === 'ENOSPC') return false;
+      if (code === 'EXDEV') return false;
+      // No entry free for the probe says nothing about renaming a file that
+      // exists, which needs none: let the move itself find out.
+      if (code === 'ENOSPC') return true;
       throw err;
     } finally {
       await rm(probe, { force: true }).catch(() => {});

@@ -1125,6 +1125,7 @@ export async function sweepWorkspace(
   // pass; what was copied is decided, the rest is tried again next time.
   const inPlace = new Map<string, boolean>();
   const toMove: Pending[] = [];
+  let outOfRoom = false;
   for (const item of pending) {
     if (item.kind === 'expired') continue;
     signal?.throwIfAborted();
@@ -1138,6 +1139,7 @@ export async function sweepWorkspace(
       toMove.push({ ...item, moved: 'rename' });
       continue;
     }
+    if (outOfRoom) continue;
     const blobs = space(item.canvasId);
     try {
       if (await copy(blobs.artifacts, blobs.held, item.blob))
@@ -1148,7 +1150,8 @@ export async function sweepWorkspace(
         { canvasId: item.canvasId, name: item.blob.name },
         'Artifact sweep ran out of disk space while setting files aside',
       );
-      break;
+      // Only copying is over: a Space that renames needs no room.
+      outOfRoom = true;
     }
   }
   await decideAll(toMove);

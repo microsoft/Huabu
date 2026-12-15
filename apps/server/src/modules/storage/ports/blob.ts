@@ -207,7 +207,7 @@ export interface BlobScope {
    * Whether {@link moveIfUnchanged} into `to` costs no extra storage: the
    * bytes stay where they are and only their name changes. Absent on a
    * backend that cannot do that, and `false` when this Space's two areas are
-   * on different file systems or a probe could not be made.
+   * on different file systems.
    */
   canMoveTo?(to: MovableBlobArea): Promise<boolean>;
 
