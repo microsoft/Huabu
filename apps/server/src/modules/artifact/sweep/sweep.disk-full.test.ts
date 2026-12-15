@@ -1,0 +1,256 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { readdirSync, utimesSync } from 'node:fs';
+import path from 'node:path';
+import { Writable } from 'node:stream';
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { createId } from '@huabu/shared';
+
+import { sweepWorkspace } from './sweep.js';
+import {
+  conversationStamps,
+  feedConversationMentions,
+} from '../../agent/conversation/artifact-mentions.js';
+import {
+  findStaleConversations,
+  removeStaleConversation,
+} from '../../agent/conversation/stale-conversations.js';
+import { canvasRoot } from '../../storage/backends/disk/layout.js';
+import { createSpace, space } from '../../storage/index.js';
+import {
+  mountTestWorkspace,
+  type MountedTestStorage,
+} from '../../storage/testing.js';
+
+import type * as NodeFs from 'node:fs';
+import type * as NodeFsPromises from 'node:fs/promises';
+
+/** What the file system is made to refuse, switched per test. */
+const fault = vi.hoisted(() => ({ crossDevice: false, diskFull: false }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFsPromises>();
+  return {
+    ...actual,
+    // A rename between two folders is a rename between file systems.
+    rename: async (from: string, to: string) => {
+      if (fault.crossDevice && path.dirname(from) !== path.dirname(to))
+        throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' });
+      return actual.rename(from, to);
+    },
+  };
+});
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>();
+  return {
+    ...actual,
+    // A write into `held` runs out of room half way.
+    createWriteStream: ((file: string, ...rest: unknown[]) => {
+      if (!fault.diskFull || !String(file).includes('.held'))
+        return (actual.createWriteStream as (...a: unknown[]) => Writable)(
+          file,
+          ...rest,
+        );
+      const stream = (
+        actual.createWriteStream as (...a: unknown[]) => Writable
+      )(file, ...rest);
+      return new Writable({
+        write(chunk, _encoding, done) {
+          stream.write(chunk.subarray(0, 1), () =>
+            done(
+              Object.assign(new Error('ENOSPC: no space left on device'), {
+                code: 'ENOSPC',
+              }),
+            ),
+          );
+        },
+        final(done) {
+          stream.end(done);
+        },
+        destroy(error, done) {
+          stream.destroy();
+          done(error);
+        },
+      });
+    }) as typeof actual.createWriteStream,
+  };
+});
+
+const CONVERSATIONS = {
+  mentions: feedConversationMentions,
+  stamps: conversationStamps,
+  stale: findStaleConversations,
+  remove: removeStaleConversation,
+};
+const DAY = 24 * 60 * 60 * 1000;
+const png = (label: string) =>
+  `artifact-${label}-0000-4000-8000-000000000000.png`;
+const FIRST = png('first000');
+const SECOND = png('second00');
+
+describe('artifact sweep on a disk with no room to copy', () => {
+  let mounted: MountedTestStorage;
+  let canvasId: string;
+
+  const sweep = (days: number) =>
+    sweepWorkspace(CONVERSATIONS, {
+      mode: 'on',
+      unusedAgeMs: 14 * DAY,
+      holdMs: 3 * DAY,
+      now: () => Date.now() + days * DAY,
+    });
+  const names = async (area: 'artifacts' | 'held') =>
+    (await space(canvasId)[area].list()).map((blob) => blob.name).sort();
+  const heldDir = () => path.join(canvasRoot(canvasId), '.held');
+
+  beforeEach(async () => {
+    fault.crossDevice = false;
+    fault.diskFull = false;
+    mounted = await mountTestWorkspace(
+      { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
+      'artifact-sweep-full-',
+    );
+    canvasId = createId('canvas');
+    const created = await createSpace(canvasId, 'Full');
+    if (!created.ok) throw new Error('Space creation failed');
+    for (const name of [FIRST, SECOND])
+      await space(canvasId).artifacts.put(name, Buffer.from(name));
+  });
+
+  afterEach(async () => {
+    await mounted?.close();
+  });
+
+  it('moves a file by renaming it, with no copy made', async () => {
+    fault.diskFull = true;
+
+    const report = await sweep(15);
+
+    expect(report.setAside.count).toBe(2);
+    expect(await names('artifacts')).toEqual([]);
+    expect(await space(canvasId).held.read(FIRST)).toEqual(Buffer.from(FIRST));
+  });
+
+  it('starts the hold when a file is moved, not at its old age', async () => {
+    const old = new Date(Date.now() - 20 * DAY);
+    for (const name of [FIRST, SECOND])
+      utimesSync(path.join(canvasRoot(canvasId), '.artifacts', name), old, old);
+
+    expect((await sweep(0)).setAside.count).toBe(2);
+
+    // Twenty days old, yet the hold has only just begun.
+    expect((await sweep(2)).deleted.count).toBe(0);
+    expect(await names('held')).toEqual([FIRST, SECOND].sort());
+    expect((await sweep(4)).deleted.count).toBe(2);
+  });
+
+  it('puts a file back by renaming it', async () => {
+    await sweep(15);
+    fault.diskFull = true;
+    // Name it again from a node.
+    const current = await space(canvasId).read();
+    if (!current) throw new Error('Space is missing');
+    await space(canvasId).write({
+      expectedVersion: current.version,
+      nextRecord: {
+        ...current,
+        version: current.version + 1,
+        state: {
+          nodes: [
+            {
+              id: 'node-image',
+              type: 'image',
+              position: { x: 0, y: 0 },
+              data: {},
+            },
+          ],
+          edges: [],
+        },
+      },
+      nodeMutations: [
+        {
+          kind: 'put',
+          nodeId: 'node-image',
+          record: {
+            nodeId: 'node-image',
+            type: 'image',
+            label: 'node-image',
+            content: '',
+            src: FIRST,
+          },
+        },
+      ],
+    } as never);
+
+    const report = await sweep(16);
+
+    expect(report.restored.count).toBe(1);
+    expect(await names('artifacts')).toContain(FIRST);
+    expect(await names('held')).not.toContain(FIRST);
+  });
+
+  it('handles a copy left in held by a stopped pass while the original is still there', async () => {
+    // What an aborted run leaves: a complete copy in held, the original in artifacts.
+    const old = new Date(Date.now() - 20 * DAY);
+    for (const name of [FIRST, SECOND]) {
+      await space(canvasId).held.put(name, Buffer.from(name));
+      for (const dir of ['.held', '.artifacts'])
+        utimesSync(path.join(canvasRoot(canvasId), dir, name), old, old);
+    }
+
+    // The old copies have waited out the hold and are deleted; the originals
+    // are then set aside, not lost, and start a hold of their own.
+    const report = await sweep(0);
+
+    expect(report.deleted.count).toBe(2);
+    expect(report.setAside.count).toBe(2);
+    expect(await names('artifacts')).toEqual([]);
+    expect(await space(canvasId).held.read(FIRST)).toEqual(Buffer.from(FIRST));
+    expect((await sweep(2)).deleted.count).toBe(0);
+  });
+
+  it('keeps the original when a held copy sits beside a young original', async () => {
+    await space(canvasId).held.put(FIRST, Buffer.from('stale copy'));
+
+    // Original is old enough: renaming over the young copy replaces it.
+    await sweep(15);
+
+    expect(await space(canvasId).held.read(FIRST)).toEqual(Buffer.from(FIRST));
+    expect(await names('artifacts')).toEqual([]);
+  });
+
+  it('copies when the two folders are on different file systems', async () => {
+    fault.crossDevice = true;
+
+    const report = await sweep(15);
+
+    expect(report.setAside.count).toBe(2);
+    expect(await names('artifacts')).toEqual([]);
+    expect(await space(canvasId).held.read(SECOND)).toEqual(
+      Buffer.from(SECOND),
+    );
+  });
+
+  it('leaves nothing half written when the copy runs out of room', async () => {
+    fault.crossDevice = true;
+    fault.diskFull = true;
+
+    const report = await sweep(15);
+
+    // The pass ends in order, not with an error: nothing was moved.
+    expect(report.setAside.count).toBe(0);
+    expect(await names('artifacts')).toEqual([FIRST, SECOND].sort());
+    expect(await space(canvasId).artifacts.read(FIRST)).toEqual(
+      Buffer.from(FIRST),
+    );
+    expect(readdirSync(heldDir())).toEqual([]);
+
+    // Once there is room the next pass does the work.
+    fault.diskFull = false;
+    expect((await sweep(15)).setAside.count).toBe(2);
+  });
+});
