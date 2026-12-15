@@ -1,5 +1,5 @@
 <h1 align="center">
-	<img src="assets/huabu-logo.svg" alt="Huabu logo" width="64" align="center" />
+	<img src="assets/huabu-logo.svg" alt="Huabu logo" width="64" align="absmiddle" />
 	Huabu
 </h1>
 
@@ -11,19 +11,29 @@
 
 <p align="center">
 	<a href="https://microsoft.github.io/Huabu/docs/">User Handbook</a> ·
-	Download (coming soon) ·
+	<a href="https://microsoft.github.io/Huabu/#overview">Demo</a> ·
+	<a href="#building-from-source">Build from Source</a> ·
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
 </p>
 
-Huabu gives you an infinite work surface where you and your agents think together. Bring ideas, files, open questions, and agents into one living surface, where they stay visible and connected across sessions—and turn clearer thinking into work that ships.
+Huabu is an infinite canvas where you and your AI agents work side by side. Keep notes, files, conversations, and results together in one Space so you can pick up where you left off.
 
-**Bring your own agents.** Huabu is a shared visual interface for the agents you already use. Connect a supported agent harness, keep its model access, authentication, tools, and permissions, and work with it in a Space. You do not need to configure Huabu's built-in model provider to get started.
+**Bring your own agents.** Connect the agents you already use and keep their existing models, tools, and permissions.
 
-## Core Features
+## Huabu in Action
 
-- **Bring scattered information together** — drag ideas, notes, documents, and outputs from different chat sessions and sources into one Space, so everything relevant stays visible and connected.
-- **Organize your thinking with AI** — work with AI to arrange information, uncover relationships, and clarify ideas while reviewing and controlling every proposed change.
-- **Let your agents work with richer context** — bring your own agents into a Space, where they can understand not only the materials you provide, but also how those materials relate to one another—helping them better grasp your intent and do more relevant work.
+<table>
+  <tr>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">See Progress at a Glance</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">Sketch What You Mean</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">Ask Right Where It Matters</a></th>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://microsoft.github.io/Huabu/#agent-progress"><img src="apps/docs/landingpage/media/progress.jpg" width="280" alt="Watch agents update progress on the canvas" /></a></td>
+    <td align="center"><a href="https://microsoft.github.io/Huabu/#ink-sketch"><img src="apps/docs/landingpage/media/sketch.jpg" width="280" alt="Watch a town sketch become a storyboard" /></a></td>
+    <td align="center"><a href="https://microsoft.github.io/Huabu/#follow-up"><img src="apps/docs/landingpage/media/comment-on-everything.png" width="280" alt="Comment on notes, images, PDFs, files, web pages and AI replies" /></a></td>
+  </tr>
+</table>
 
 ## Building from source
 
@@ -60,6 +70,8 @@ Open the server address printed in the terminal, choose your Home folder, and co
 For development with hot reload and local quality checks, see [Contributing](CONTRIBUTING.md#local-development).
 
 ## Quick Start
+
+Your agent uses its existing authentication. You don't need to configure Huabu's built-in model provider.
 
 1. Install and sign in to a supported ACP-compatible agent or adapter on the device where it will run.
 2. Open **Settings > Agent**. Huabu automatically creates Profiles for supported agents discovered on connected devices; use **Add device** or **Add agent** when needed.
