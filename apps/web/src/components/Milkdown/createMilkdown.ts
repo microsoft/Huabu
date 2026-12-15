@@ -80,6 +80,10 @@ import {
 } from './latexCodeFence';
 import { normalizeMathDelimiters } from './markdownUtils';
 import {
+  createMentionTrigger,
+  type MilkdownMentionHost,
+} from './mentionTrigger';
+import {
   findQuotation,
   IMAGE_CLOSE,
   IMAGE_OPEN,
@@ -721,6 +725,10 @@ export interface MilkdownInstance {
     href: string | null,
     text?: string,
   ): boolean;
+  /** The single owner of the typed-`@` list, or null to detach it. */
+  setMentionHost(host: MilkdownMentionHost | null): void;
+  /** Replace the open `@` token with a link to `href`, labelled `label`. */
+  acceptMention(label: string, href: string): void;
   /** Active inline math node under the current selection. */
   getActiveInlineMath(): MilkdownInlineMathState | null;
   /** Toggle an inline mark at the current selection. */
@@ -2689,6 +2697,10 @@ export async function createMilkdown(
     ),
   );
 
+  // Typed-`@` mentions. Previews never receive typing, so they skip it.
+  const mention = previewMode ? null : createMentionTrigger();
+  if (mention) crepe.editor.use($prose(() => mention.plugin));
+
   // Canvas-node clipboard paste. Canvas copy writes node metadata as
   // `text/plain`; without this handler ProseMirror inserts that JSON as text.
   // Only image-only selections are claimed (see the strict parser), while
@@ -3371,6 +3383,8 @@ export async function createMilkdown(
       instance.setLink(href, snapshot.range, edit);
       return edit.applied === true;
     },
+    setMentionHost: (host) => mention?.setHost(host),
+    acceptMention: (label, href) => mention?.accept(label, href),
     getActiveInlineMath: () => {
       let result: MilkdownInlineMathState | null = null;
       crepe.editor.action((ctx) => {
@@ -4127,6 +4141,7 @@ export async function createMilkdown(
     destroy: async () => {
       listeners.clear();
       linkEditListener = null;
+      mention?.setHost(null);
       formattingListeners.clear();
       noteFirstBlockObserver?.disconnect();
       // Neutralise the EditorView's `dispatch` BEFORE we tear Crepe

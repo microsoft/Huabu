@@ -14,6 +14,7 @@ export type { MilkdownEditorProps } from './MilkdownEditor';
 
 export type { MilkdownInstance } from './createMilkdown';
 export type { MilkdownBlockSnapshot } from './createMilkdown';
+export type { MilkdownMention } from './mentionTrigger';
 
 export { MilkdownPreview } from './MilkdownPreview';
 export type { MilkdownPreviewProps } from './MilkdownPreview';

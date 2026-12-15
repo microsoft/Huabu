@@ -1,0 +1,176 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+/**
+ * Typed-`@` trigger for the editable editor. The plugin only tracks the token
+ * and offers keys; the host owns the candidate list, so the factory stays free
+ * of canvas state.
+ */
+
+import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state';
+
+import { parseNodeMention } from '@/utils/nodeMention';
+
+import type { EditorState } from '@milkdown/prose/state';
+import type { EditorView } from '@milkdown/prose/view';
+
+export interface MilkdownMention {
+  /** Text typed after `@`. */
+  query: string;
+  /** Viewport box of the caret line at `@`, to anchor a list under. */
+  rect: DOMRect;
+}
+
+export interface MilkdownMentionHost {
+  /** The token opened, changed, or (null) closed. */
+  onChange(mention: MilkdownMention | null): void;
+  /** Offered each key while open; return true to keep it from the document. */
+  onKeyDown(event: KeyboardEvent): boolean;
+}
+
+interface MentionToken {
+  from: number;
+  to: number;
+  query: string;
+  dismissed: boolean;
+}
+
+const DISMISS = 'dismiss';
+
+function tokenAt(state: EditorState): Omit<MentionToken, 'dismissed'> | null {
+  const { selection } = state;
+  if (!selection.empty) return null;
+  const { $from } = selection;
+  const block = $from.parent;
+  if (!block.isTextblock || block.type.spec.code) return null;
+  if ($from.marks().some((mark) => mark.type.spec.code)) return null;
+  // Inline leaves are one position wide, so a one-character stand-in keeps
+  // text offsets equal to document offsets.
+  const text = block.textBetween(0, block.content.size, undefined, ' ');
+  const token = parseNodeMention(text, $from.parentOffset);
+  if (!token) return null;
+  const base = $from.start();
+  return {
+    from: base + token.start,
+    to: base + token.end,
+    query: token.query,
+  };
+}
+
+export function createMentionTrigger() {
+  const key = new PluginKey<MentionToken | null>('huabu-mention');
+  let host: MilkdownMentionHost | null = null;
+  let view: EditorView | null = null;
+  let open = false;
+
+  /** Tell the host what is open now. Skipped mid-composition: the document
+   *  then holds unconfirmed IME text, which is not a query yet. */
+  function publish(): void {
+    if (!view || !host || view.composing) return;
+    const token = key.getState(view.state);
+    if (!token || token.dismissed || !view.editable || !view.hasFocus()) {
+      if (open) host.onChange(null);
+      open = false;
+      return;
+    }
+    open = true;
+    const caret = view.coordsAtPos(token.from);
+    host.onChange({
+      query: token.query,
+      rect: new DOMRect(caret.left, caret.top, 0, caret.bottom - caret.top),
+    });
+  }
+
+  function dismiss(): void {
+    if (view && key.getState(view.state))
+      view.dispatch(view.state.tr.setMeta(key, DISMISS));
+  }
+
+  const plugin = new Plugin<MentionToken | null>({
+    key,
+    state: {
+      init: () => null,
+      apply(tr, previous, _oldState, state) {
+        const token = tokenAt(state);
+        if (!token) return null;
+        const continued =
+          previous !== null && tr.mapping.map(previous.from) === token.from;
+        // A token only opens by being typed; moving the caret into existing
+        // `@text` does not raise the list.
+        if (!continued)
+          return tr.docChanged ? { ...token, dismissed: false } : null;
+        return {
+          ...token,
+          dismissed: previous.dismissed || tr.getMeta(key) === DISMISS,
+        };
+      },
+    },
+    view(editorView) {
+      view = editorView;
+      return {
+        update: publish,
+        destroy() {
+          view = null;
+        },
+      };
+    },
+    props: {
+      // DOM-level so the list sees Enter and the arrows before any keymap.
+      handleDOMEvents: {
+        keydown(_view, event) {
+          if (!open || !host || event.isComposing || event.keyCode === 229)
+            return false;
+          if (event.key === 'Escape') {
+            // Escape closes the list only, not the surface around the editor.
+            event.stopPropagation();
+            dismiss();
+          } else if (!host.onKeyDown(event)) return false;
+          event.preventDefault();
+          return true;
+        },
+        blur() {
+          dismiss();
+          return false;
+        },
+        compositionend() {
+          // ProseMirror leaves composition after this handler, and confirming
+          // a candidate does not always produce another transaction.
+          setTimeout(publish);
+          return false;
+        },
+      },
+    },
+  });
+
+  return {
+    plugin,
+    setHost(next: MilkdownMentionHost | null): void {
+      host = next;
+      open = false;
+    },
+    /** Replace the open token with a link, followed by a plain space. */
+    accept(label: string, href: string): void {
+      if (!view || !label) return;
+      const { state } = view;
+      const token = key.getState(state);
+      const linkType = state.schema.marks.link;
+      if (!token || !linkType) return;
+      const link = state.schema.text(label, [linkType.create({ href })]);
+      const spaced = state.doc
+        .resolve(token.to)
+        .nodeAfter?.text?.startsWith(' ');
+      const tr = state.tr.replaceWith(
+        token.from,
+        token.to,
+        spaced ? link : [link, state.schema.text(' ')],
+      );
+      view.dispatch(
+        tr
+          .setSelection(
+            TextSelection.create(tr.doc, token.from + label.length + 1),
+          )
+          .scrollIntoView(),
+      );
+    },
+  };
+}

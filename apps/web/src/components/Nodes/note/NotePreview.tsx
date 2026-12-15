@@ -68,6 +68,7 @@ import { dragPayloadToMarkdown } from '@/utils/io/payloadToMarkdown';
 import { openDocumentLink } from '@/utils/openDocumentLink';
 
 import { NoteCommentActions } from './NoteCommentActions';
+import { NoteNodeMention } from './NoteNodeMention';
 import { ProvenanceOverlay } from './ProvenanceOverlay';
 import { getMissingFileKind } from '../MissingFileBanner';
 import { usePreviewCanvasId } from '../PreviewSpaceContext';
@@ -715,6 +716,13 @@ export const NotePreview = ({
               <MilkdownFloatingToolbar
                 instance={editor}
                 surfaceRef={containerRef}
+              />
+            ) : null}
+            {editor && id && canvasId && !readOnly ? (
+              <NoteNodeMention
+                editor={editor}
+                canvasId={canvasId}
+                nodeId={id}
               />
             ) : null}
             <div className="contents" data-preview-search-content>
