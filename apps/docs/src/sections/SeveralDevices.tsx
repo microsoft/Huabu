@@ -77,13 +77,12 @@ export default function SeveralDevices() {
 
       <H2>3. Connect agents on each device</H2>
       <P>
-        Open <strong>Settings &gt; Agent &gt; Connected devices</strong>.
+        Open <strong>Settings &gt; Devices and Agents</strong>.
       </P>
       <ul className="text-fg-muted list-disc space-y-1.5 pl-5 text-[15px] leading-relaxed">
         <li>
-          <strong>Desktop app:</strong> select{' '}
-          <strong>Connect this device</strong>. The agents on this computer
-          appear.
+          <strong>Desktop app:</strong> select <strong>Connect</strong> on the
+          row for this computer, marked “This device”. Its agents appear.
         </li>
         <li>
           <strong>Server or another computer:</strong> select{' '}

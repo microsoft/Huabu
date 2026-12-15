@@ -69,9 +69,7 @@ export default function ExternalAgents() {
       <P>
         Prepare the agent on the device where it will run. For the usual local
         desktop setup, this is your own computer. For another device, open{' '}
-        <strong>
-          Settings &gt; Agent &gt; Connected devices &gt; Connect device
-        </strong>{' '}
+        <strong>Settings &gt; Devices and Agents &gt; Connect device</strong>{' '}
         and follow the Agentlet connection instructions.
       </P>
       <ol className="text-fg-muted list-decimal space-y-2 pl-5 text-[15px] leading-relaxed">

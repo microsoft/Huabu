@@ -39,14 +39,17 @@ export default function BasicUse() {
       <P>
         Install an agent on your computer and sign in to it, for example Claude,
         Codex, Gemini, or GitHub Copilot. Run it once in a terminal to finish
-        signing in. Then open Huabu and select <strong>Settings</strong> (
+        signing in. Claude and Codex also need their ACP adapter, not only the
+        command-line tool; see{' '}
+        <DocLink href="/docs/ai/external-agents">External Agents</DocLink>. Then
+        open Huabu and select <strong>Settings</strong> (
         <SettingsIcon
           aria-label="Settings"
           className="inline-block size-[1em] align-[-0.15em]"
         />
         ), or press <Shortcut combo="mod+," />, and choose{' '}
-        <strong>Agent</strong>. Your agent is already listed. If it is not,
-        restart Huabu.
+        <strong>Devices and Agents</strong>. Your agent is already listed. If it
+        is not, restart Huabu.
       </P>
       <P>
         The agent keeps its own account, models, and permissions. Huabu does not

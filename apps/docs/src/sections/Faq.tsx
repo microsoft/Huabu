@@ -43,8 +43,8 @@ export default function Faq() {
 
       <H2>Who pays for the model?</H2>
       <P>
-        The agent&apos;s own provider. Huabu has no model service and sends no
-        usage data to Microsoft.
+        You are responsible for any charges from your agent&apos;s provider.
+        Huabu has no model service and sends no usage data to Microsoft.
       </P>
 
       <H2>Where is my work saved?</H2>

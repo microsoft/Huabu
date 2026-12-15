@@ -41,8 +41,8 @@ Get the installer from [Releases](https://github.com/microsoft/Huabu/releases/la
 
 **On this computer.** This is the usual way.
 
-1. Install an agent and sign in to it, such as Claude, Codex, Gemini, or GitHub Copilot.
-2. Open Huabu. Your agent is listed in **Settings > Agent**.
+1. Install an agent and sign in to it, such as Claude, Codex, Gemini, or GitHub Copilot. Claude and Codex also need their ACP adapter; see [External Agents](https://microsoft.github.io/Huabu/docs/ai/external-agents/).
+2. Open Huabu. Your agent is listed in **Settings > Devices and Agents**.
 3. Create a Space, open Chat, and pick the agent.
 
 **On several devices.** Host Huabu on one machine and connect the agents on your other devices. See [Several Devices](https://microsoft.github.io/Huabu/docs/several-devices/).
