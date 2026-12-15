@@ -643,12 +643,34 @@ async function copy(
   return false;
 }
 
+/** Whether a write failed because the disk has no room left. */
+function isNoSpace(err: unknown): boolean {
+  return (err as NodeJS.ErrnoException | null)?.code === 'ENOSPC';
+}
+
+/**
+ * Whether this Space can move blobs between `artifacts` and `held` by renaming
+ * them, which needs no free space. A full disk is when that matters most.
+ */
+async function movesInPlace(canvasId: string): Promise<boolean> {
+  const { artifacts, held } = space(canvasId);
+  return (
+    (await artifacts.canMoveTo?.('held')) === true &&
+    (await held.canMoveTo?.('artifacts')) === true
+  );
+}
+
 /** Something the final look at the Workspace decides about. */
 interface Pending {
   readonly canvasId: string;
   readonly blob: BlobInfo;
-  /** `aside`: copied to `held`, the original still in place. `expired`: waiting in `held`. */
+  /**
+   * `aside`: to be moved to `held`; `moved` says whether by renaming it when
+   * decided, or by a copy made beforehand with the original still in place.
+   * `expired`: waiting in `held`.
+   */
   readonly kind: 'aside' | 'expired';
+  readonly moved?: 'rename' | 'copy';
 }
 
 /** The names of the files a pass handled in one Space, for the log. */
@@ -839,7 +861,7 @@ async function decide(
         signal,
       )();
 
-    for (const { canvasId, blob, kind } of batch) {
+    for (const { canvasId, blob, kind, moved } of batch) {
       signal?.throwIfAborted();
       // Each removal acts on the Workspace the pass started in.
       sameWorkspace();
@@ -856,16 +878,24 @@ async function decide(
         continue;
       }
       // Written again since it was listed: the new bytes are not old, and
-      // are not removed.
+      // are not moved or removed.
       if (
         unused &&
-        (await blobs.artifacts.deleteIfUnchanged(blob.name, blob.updatedAt))
+        (moved === 'rename'
+          ? await blobs.artifacts.moveIfUnchanged?.(
+              blob.name,
+              blob.updatedAt,
+              'held',
+            )
+          : await blobs.artifacts.deleteIfUnchanged(blob.name, blob.updatedAt))
       ) {
         add(report.setAside, blob);
         record.aside.push(blob.name);
         continue;
       }
-      await blobs.held.delete(blob.name);
+      // A renamed file has no copy to drop: `held` may hold an older one
+      // that the next pass reads like any other.
+      if (moved === 'copy') await blobs.held.delete(blob.name);
     }
   });
 }
@@ -1038,26 +1068,33 @@ export async function sweepWorkspace(
     // One in `artifacts` under the same name is the one in use: this is a
     // copy left by a pass that stopped half way.
     if (!(await blobs.artifacts.head(blob.name))) {
-      if (!(await copy(blobs.held, blobs.artifacts, blob))) continue;
+      const rename = await movesInPlace(canvasId);
+      try {
+        const back = rename
+          ? await blobs.held.moveIfUnchanged?.(
+              blob.name,
+              blob.updatedAt,
+              'artifacts',
+            )
+          : await copy(blobs.held, blobs.artifacts, blob);
+        if (!back) continue;
+      } catch (err) {
+        if (!isNoSpace(err)) throw err;
+        // No room to copy it back: it stays in `held` until there is.
+        log.warn(
+          { canvasId, name: blob.name },
+          'Artifact sweep has no room to put a file back',
+        );
+        continue;
+      }
       add(report.restored, blob);
       doneOf(done, canvasId).restored.push(blob.name);
+      // A rename leaves nothing behind in `held`.
+      if (rename) continue;
     }
     await blobs.held.delete(blob.name);
   }
 
-  // Copying is the slow part and needs no hold on anything: the originals
-  // stay until the batch is decided.
-  const copied: Pending[] = [];
-  for (const item of pending) {
-    signal?.throwIfAborted();
-    sameWorkspace();
-    if (item.kind === 'expired') {
-      copied.push(item);
-      continue;
-    }
-    const blobs = space(item.canvasId);
-    if (await copy(blobs.artifacts, blobs.held, item.blob)) copied.push(item);
-  }
   const look: SecondLook = {
     canvasIds,
     conversations,
@@ -1065,15 +1102,56 @@ export async function sweepWorkspace(
     names,
     used,
   };
-  for (let start = 0; start < copied.length; start += BATCH_SIZE)
-    await decide(
-      copied.slice(start, start + BATCH_SIZE),
-      look,
-      report,
-      done,
-      sameWorkspace,
-      signal,
-    );
+  const decideAll = async (items: readonly Pending[]): Promise<void> => {
+    for (let start = 0; start < items.length; start += BATCH_SIZE)
+      await decide(
+        items.slice(start, start + BATCH_SIZE),
+        look,
+        report,
+        done,
+        sameWorkspace,
+        signal,
+      );
+  };
+
+  // What has waited out its hold goes first: on a full disk that is what
+  // makes room for the rest.
+  await decideAll(pending.filter((item) => item.kind === 'expired'));
+
+  // A file is moved by renaming it where the Space's areas allow it, at the
+  // moment it is decided. Elsewhere it is copied now, which is the slow part
+  // and needs no hold on anything: the originals stay until the batch is
+  // decided. The copy needs room, so a full disk ends the copying, not the
+  // pass; what was copied is decided, the rest is tried again next time.
+  const inPlace = new Map<string, boolean>();
+  const toMove: Pending[] = [];
+  for (const item of pending) {
+    if (item.kind === 'expired') continue;
+    signal?.throwIfAborted();
+    sameWorkspace();
+    let rename = inPlace.get(item.canvasId);
+    if (rename === undefined) {
+      rename = await movesInPlace(item.canvasId);
+      inPlace.set(item.canvasId, rename);
+    }
+    if (rename) {
+      toMove.push({ ...item, moved: 'rename' });
+      continue;
+    }
+    const blobs = space(item.canvasId);
+    try {
+      if (await copy(blobs.artifacts, blobs.held, item.blob))
+        toMove.push({ ...item, moved: 'copy' });
+    } catch (err) {
+      if (!isNoSpace(err)) throw err;
+      log.warn(
+        { canvasId: item.canvasId, name: item.blob.name },
+        'Artifact sweep ran out of disk space while setting files aside',
+      );
+      break;
+    }
+  }
+  await decideAll(toMove);
   logDone(done, 'did');
 
   log.info({ mode, ...report }, 'Artifact sweep finished');

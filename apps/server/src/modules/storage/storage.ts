@@ -964,6 +964,8 @@ function guardedBlobScope(
     deleteAll(): Promise<void> {
       return delegate.deleteAll();
     },
+    canMoveTo: delegate.canMoveTo?.bind(delegate),
+    moveIfUnchanged: delegate.moveIfUnchanged?.bind(delegate),
   };
 }
 
