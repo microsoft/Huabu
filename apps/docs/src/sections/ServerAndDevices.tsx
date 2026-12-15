@@ -60,9 +60,10 @@ export default function ServerAndDevices() {
         Huabu completely first; the address is read only at startup):
       </P>
       <CodeBlock language="bash">
-        {'Huabu --server https://huabu.example.com'}
+        {'& "C:\\path\\to\\Huabu.exe" --server https://huabu.example.com'}
       </CodeBlock>
       <P>
+        That is PowerShell on Windows; use the folder where you installed Huabu.
         On macOS: <Code>open -a Huabu --args --server &lt;address&gt;</Code>.
       </P>
 
