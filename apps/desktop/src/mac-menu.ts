@@ -144,12 +144,16 @@ const DEFAULT_MENU_CONFIG: MenuConfig = {
   canCheckForUpdates: true,
 };
 
+/** The labels and flags the renderer last pushed. */
+let currentConfig: MenuConfig = DEFAULT_MENU_CONFIG;
 /**
  * Forward a menu-item activation to the renderer, where the same
  * handlers that back the in-app `AppMenu` dropdown live. Targets the
  * focused window so multi-window setups route to the right renderer.
  */
 function sendMenuCommand(command: string): void {
+  // A disabled item cannot be clicked; this holds for anything that could.
+  if (locked) return;
   const contents = getActiveContents();
   if (contents && !contents.isDestroyed()) {
     if (command === 'open-settings') contents.focus();
@@ -219,6 +223,11 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
   };
 }
 
+/** Whether the agreement dialog is covering the window. */
+let locked = false;
+/** What Close does while it is, when that is not closing the window. */
+let closeLocked: (() => void) | undefined;
+
 /**
  * Build the macOS menu-bar template. Standard editing / window items use
  * Electron `role`s for their behaviour + accelerators, but carry an
@@ -231,6 +240,9 @@ function normalizeMenuConfig(raw: unknown): MenuConfig {
  */
 function buildMacMenu(config: MenuConfig): Menu {
   const { labels, canCheckForUpdates } = config;
+  // While the agreement covers the window, what acts on the app is switched off;
+  // quitting, hiding, editing text and the window's own items stay.
+  const open = !locked;
   const template: Electron.MenuItemConstructorOptions[] = [
     {
       // The first submenu is always treated as the app menu by macOS
@@ -240,13 +252,14 @@ function buildMacMenu(config: MenuConfig): Menu {
         { role: 'about', label: labels.about },
         {
           label: labels.checkForUpdates,
-          enabled: canCheckForUpdates,
+          enabled: open && canCheckForUpdates,
           click: () => sendMenuCommand('check-for-updates'),
         },
         { type: 'separator' },
         {
           label: labels.settings,
           accelerator: 'CmdOrCtrl+,',
+          enabled: open,
           click: () => sendMenuCommand('open-settings'),
         },
         { type: 'separator' },
@@ -265,10 +278,12 @@ function buildMacMenu(config: MenuConfig): Menu {
         {
           label: labels.newCanvas,
           accelerator: 'CmdOrCtrl+N',
+          enabled: open,
           click: () => sendMenuCommand('new-canvas'),
         },
         {
           label: labels.import,
+          enabled: open,
           click: () => sendMenuCommand('import-canvas'),
         },
         { type: 'separator' },
@@ -277,8 +292,13 @@ function buildMacMenu(config: MenuConfig): Menu {
           accelerator: 'CmdOrCtrl+W',
           click: (_item, focusedWindow) => {
             if (!focusedWindow) return;
-            if (focusedWindow === getMainWindow() && closeActiveTab)
-              closeActiveTab();
+            if (focusedWindow !== getMainWindow()) focusedWindow.close();
+            // Close goes to what is in front: the agreement while it covers
+            // the window, never the Tab underneath it. An agreement that is
+            // only being read is closed; one that has to be answered is left
+            // unanswered by closing the window.
+            else if (locked) (closeLocked ?? (() => focusedWindow.close()))();
+            else if (closeActiveTab) closeActiveTab();
             else focusedWindow.close();
           },
         },
@@ -315,14 +335,17 @@ function buildMacMenu(config: MenuConfig): Menu {
       submenu: [
         {
           label: labels.setupGuide,
+          enabled: open,
           click: () => sendMenuCommand('open-onboarding'),
         },
         {
           label: labels.userHandbook,
+          enabled: open,
           click: () => sendMenuCommand('open-handbook'),
         },
         {
           label: labels.keyboardShortcuts,
+          enabled: open,
           click: () => sendMenuCommand('open-shortcuts'),
         },
         { type: 'separator' },
@@ -331,14 +354,17 @@ function buildMacMenu(config: MenuConfig): Menu {
           submenu: [
             {
               label: labels.openServerLog,
+              enabled: open,
               click: () => sendMenuCommand('open-server-log'),
             },
             {
               label: labels.openDeveloperTools,
+              enabled: open,
               click: () => sendMenuCommand('open-developer-tools'),
             },
             {
               label: labels.copySystemInfo,
+              enabled: open,
               click: () => sendMenuCommand('copy-system-info'),
             },
           ],
@@ -365,7 +391,7 @@ export function applyApplicationMenu(
   if (resolveActiveContents) getActiveContents = resolveActiveContents;
   closeActiveTab = closeTab;
   if (process.platform === 'darwin') {
-    Menu.setApplicationMenu(buildMacMenu(DEFAULT_MENU_CONFIG));
+    Menu.setApplicationMenu(buildMacMenu(currentConfig));
   } else {
     Menu.setApplicationMenu(null);
   }
@@ -389,6 +415,23 @@ export function registerMenuIpc(
       console.error('[desktop] menu:configure:', error);
       return;
     }
-    Menu.setApplicationMenu(buildMacMenu(normalizeMenuConfig(raw)));
+    currentConfig = normalizeMenuConfig(raw);
+    Menu.setApplicationMenu(buildMacMenu(currentConfig));
   });
+}
+
+/**
+ * Switch off, or back on, every menu item that acts on the app. The
+ * agreement dialog covers the window but not the menu bar or its
+ * accelerators, so the menu is locked whenever the agreement is up: while it
+ * waits for an answer, and while it is only being read. `close` is what Close
+ * (Cmd+W) does meanwhile; without it Close closes the window. No-op off
+ * macOS, which has no native menu.
+ */
+export function setMenuLocked(next: boolean, close?: () => void): void {
+  closeLocked = next ? close : undefined;
+  if (locked === next) return;
+  locked = next;
+  if (process.platform === 'darwin')
+    Menu.setApplicationMenu(buildMacMenu(currentConfig));
 }

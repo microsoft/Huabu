@@ -16,12 +16,21 @@ import { DropdownMenu, DropdownMenuItem } from '../Common/DropdownMenu';
 import { MENU_CHECK_CLASS } from '../Common/menuStyles';
 import { toast } from '../Common/Toast';
 
+import type { SupportedLanguage } from '@/i18n';
+
 /**
  * The interface language, as a quiet control for the guide's first screen.
  * It starts on the language Huabu picked from the system, and a choice takes
  * effect at once and is kept, like the one in Settings.
+ *
+ * `onChoose` replaces how the choice is made and kept, for a page that is
+ * not the app itself (the desktop agreement, which asks the main process).
  */
-export function LanguageMenu() {
+export function LanguageMenu({
+  onChoose = changeLanguage,
+}: {
+  onChoose?: (language: SupportedLanguage) => Promise<void>;
+}) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const current = currentLanguage();
@@ -58,7 +67,7 @@ export function LanguageMenu() {
           }
           onClick={() => {
             setOpen(false);
-            changeLanguage(value).catch((error: unknown) => {
+            onChoose(value).catch((error: unknown) => {
               console.error('[onboarding] Could not change language:', error);
               toast(error instanceof Error ? error.message : String(error), {
                 tone: 'danger',

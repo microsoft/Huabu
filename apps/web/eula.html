@@ -13,6 +13,15 @@
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Huabu End-User License Agreement</title>
+    <!-- The page is a dialog over the app: everything but the dialog and
+         its scrim lets the app show through. -->
+    <style>
+      html,
+      body,
+      #root {
+        background: transparent !important;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

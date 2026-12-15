@@ -9,6 +9,7 @@ import { HomeFolderStep } from './HomeFolderStep';
 import { LanguageMenu } from './LanguageMenu';
 import { OnboardingDialog, OnboardingLayout } from './OnboardingLayout';
 import { OnboardingStepper } from './OnboardingStepper';
+import { getElectronBridge } from '../../hooks/useElectron';
 import {
   ONBOARDING_STEPS,
   useOnboardingStore,
@@ -69,7 +70,8 @@ export function Onboarding() {
     >
       <X />
     </Button>
-  ) : step === 'homeFolder' ? (
+  ) : step === 'homeFolder' && !getElectronBridge()?.tabs ? (
+    // The desktop app asks for the language on the agreement, before this.
     <LanguageMenu />
   ) : undefined;
 
