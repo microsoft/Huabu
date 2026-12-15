@@ -60,7 +60,7 @@ export default function ServerAndDevices() {
         Huabu completely first; the address is read only at startup):
       </P>
       <CodeBlock language="bash">
-        {'& "C:\\path\\to\\Huabu.exe" --server https://huabu.example.com'}
+        {'& "<install folder>\\Huabu.exe" --server https://huabu.example.com'}
       </CodeBlock>
       <P>
         That is PowerShell on Windows; use the folder where you installed Huabu.
