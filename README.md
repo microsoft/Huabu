@@ -42,7 +42,7 @@ Huabu is an infinite canvas where you and your AI agents work side by side. Keep
 **On this computer.** This is the usual way.
 
 1. Install an agent and sign in to it, such as Claude, Codex, Gemini, or GitHub Copilot. Claude and Codex also need their ACP adapter; see [External Agents](https://microsoft.github.io/Huabu/docs/ai/external-agents/).
-2. Open Huabu. A two-step setup guide asks for a Home folder, then shows the agents Huabu found. You can reopen it from **Help > Setup guide**.
+2. Open Huabu. A two-step setup guide asks for a Home folder, then shows the agents Huabu found. Reopen it from **Help > Setup guide** (macOS) or **Setup guide** in the app menu (Windows).
 3. Create a Space, open Chat, and pick the agent.
 
 **On a server or several devices.** Run Huabu on a server or another machine and connect the agents on your other devices. See [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/).
