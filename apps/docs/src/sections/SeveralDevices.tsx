@@ -72,7 +72,9 @@ export default function SeveralDevices() {
       <P>
         On macOS, run{' '}
         <Code>open -a Huabu --args --server https://huabu.example.com</Code>.
-        Use the server&apos;s root address.
+        Use the server&apos;s root address. Quit Huabu completely first (on
+        macOS, closing the window is not enough), because the address is read
+        only at startup.
       </P>
 
       <H2>3. Connect agents on each device</H2>

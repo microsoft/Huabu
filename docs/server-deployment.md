@@ -223,7 +223,7 @@ Or connect the desktop client:
 pnpm start:desktop --server https://huabu.example.com
 ```
 
-A packaged desktop app takes the same option: run `Huabu --server <address>` on Windows, or `open -a Huabu --args --server <address>` on macOS. Use the server's root URL. The desktop connects without starting a local server.
+Quit Huabu completely first (on macOS, closing the window is not enough), because the option is read only at startup. A packaged desktop app takes the same option: run `Huabu --server <address>` on Windows, or `open -a Huabu --args --server <address>` on macOS. Use the server's root URL. The desktop connects without starting a local server.
 
 Before rerunning setup, stop the instance's Huabu and Vite servers; restart them afterward. To reset the connection token, use `pnpm run setup --reset-connection-token`.
 
