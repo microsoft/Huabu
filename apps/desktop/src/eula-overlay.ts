@@ -45,6 +45,8 @@ export interface EulaLanguage {
 const pending = new WeakMap<BrowserWindow, Promise<EulaOutcome>>();
 /** The agreement's view while it shows, by the window it covers. */
 const shown = new WeakMap<BrowserWindow, WebContentsView>();
+/** Takes the keys back for the agreement over a window, from what it covers. */
+const guards = new WeakMap<BrowserWindow, () => void>();
 /** How to close an agreement that is only being read, by its window. */
 const dismissals = new WeakMap<BrowserWindow, () => void>();
 
@@ -67,6 +69,8 @@ export function raiseEula(window: BrowserWindow): void {
   const { children } = window.contentView;
   if (children[children.length - 1] !== view)
     window.contentView.addChildView(view);
+  // The view just added is watched too, and gives back any focus it took.
+  guards.get(window)?.();
 }
 
 /**
@@ -148,13 +152,40 @@ function openEula(
       if (!settled && !window.isDestroyed() && window.isFocused())
         contents.focus();
     };
+    // A page underneath that takes focus (a Tab restored and shown as the
+    // app starts focuses itself) is told apart by its own `focus` event, which
+    // arrives after the agreement's `blur`; both hand the keys back.
+    const watched = new Set<Electron.WebContents>();
+    // After the page's own focus has landed, not in the middle of it.
+    const reclaim = (): void => void setImmediate(keepFocus);
+    const guard = (): void => {
+      if (settled || window.isDestroyed()) return;
+      const underneath = [
+        window.webContents,
+        ...window.contentView.children.flatMap((child) =>
+          child !== view && child instanceof WebContentsView
+            ? [child.webContents]
+            : [],
+        ),
+      ];
+      for (const other of underneath) {
+        if (watched.has(other) || other.isDestroyed()) continue;
+        watched.add(other);
+        other.on('focus', reclaim);
+      }
+      if (underneath.some((other) => !other.isDestroyed() && other.isFocused()))
+        keepFocus();
+    };
     let settled = false;
     const finish = (outcome: EulaOutcome, error?: Error): void => {
       if (settled) return;
       settled = true;
       shown.delete(window);
+      guards.delete(window);
       dismissals.delete(window);
       contents.off('blur', keepFocus);
+      for (const other of watched)
+        if (!other.isDestroyed()) other.off('focus', reclaim);
       ipcMain.removeHandler('eula:read');
       ipcMain.removeHandler('eula:respond');
       ipcMain.removeHandler('eula:set-language');
@@ -217,10 +248,14 @@ function openEula(
     );
     cover();
     shown.set(window, view);
+    guards.set(window, guard);
     if (mode === 'view') dismissals.set(window, () => finish('close'));
     window.contentView.addChildView(view);
     contents.on('blur', keepFocus);
-    contents.once('did-finish-load', () => contents.focus());
+    contents.once('did-finish-load', () => {
+      contents.focus();
+      guard();
+    });
     void contents
       .loadFile(htmlPath)
       .catch((error: unknown) =>
