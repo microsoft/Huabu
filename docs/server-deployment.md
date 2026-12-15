@@ -202,7 +202,7 @@ Finally, after separate operator approval, reboot once and verify service availa
 
 ## 7. Remote access without systemd, and persistence
 
-This section covers a server started by hand (`pnpm start:web`) and what to persist for any deployment. The [Several Devices](https://microsoft.github.io/Huabu/docs/several-devices/) handbook page is the user-facing summary.
+This section covers a server started by hand (`pnpm start:web`) and what to persist for any deployment. The [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/) handbook page is the user-facing summary.
 
 ### Open the server from another device
 

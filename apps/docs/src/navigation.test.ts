@@ -21,14 +21,12 @@ describe('handbook route registry', () => {
     ).toBe(true);
   });
 
-  it('starts with Install, Basic Use, Several Devices and FAQ', () => {
+  it('starts with Basic Mode and Server & Several Devices', () => {
     expect(pinnedItems).toEqual([]);
     expect(groups[0]?.label).toBe('Getting Started');
     expect(groups[0]?.items.map(({ to, label }) => ({ to, label }))).toEqual([
-      { to: '/docs', label: 'Install' },
-      { to: '/docs/basic-use', label: 'Basic Use' },
-      { to: '/docs/several-devices', label: 'Several Devices' },
-      { to: '/docs/faq', label: 'FAQ' },
+      { to: '/docs', label: 'Basic Mode' },
+      { to: '/docs/server-and-devices', label: 'Server & Several Devices' },
     ]);
     expect(allRoutes.some((route) => route.to === '/docs/showcase')).toBe(
       false,
@@ -91,9 +89,10 @@ describe('handbook route registry', () => {
     ).toBe(false);
   });
 
-  it('keeps shortcuts and issue reporting in Help', () => {
+  it('keeps the FAQ, shortcuts and issue reporting in Help', () => {
     const help = groups.find((group) => group.label === 'Help');
     expect(help?.items.map(({ to, label }) => ({ to, label }))).toEqual([
+      { to: '/docs/faq', label: 'FAQ' },
       { to: '/docs/reference/shortcuts', label: 'Keyboard Shortcuts' },
       { to: '/docs/reference/issues', label: 'Report an Issue' },
     ]);

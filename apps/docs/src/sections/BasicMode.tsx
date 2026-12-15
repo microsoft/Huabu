@@ -5,6 +5,7 @@ import { Bot, Settings as SettingsIcon } from 'lucide-react';
 
 import {
   Callout,
+  Code,
   DocImage,
   DocLink,
   H2,
@@ -16,26 +17,56 @@ import {
 import { NODE_ICON } from '../config/nodeIcons';
 
 const toc: TocEntry[] = [
-  { id: '1-connect-an-agent', label: 'Connect an agent' },
-  { id: '2-create-a-space', label: 'Create a Space' },
-  { id: '3-add-content-to-your-space', label: 'Add content to your Space' },
-  { id: '4-think-and-work-with-ai', label: 'Think and work with AI' },
+  { id: '1-install-huabu', label: 'Install Huabu' },
+  { id: '2-connect-an-agent', label: 'Connect an agent' },
+  { id: '3-create-a-space', label: 'Create a Space' },
+  { id: '4-add-content-to-your-space', label: 'Add content to your Space' },
+  { id: '5-think-and-work-with-ai', label: 'Think and work with AI' },
 ];
 
-export default function BasicUse() {
+export default function BasicMode() {
   return (
     <PageLayout
-      title="Basic Use"
-      description="Use the agents already installed on your computer: connect one, create a Space, and start working."
+      title="Basic Mode"
+      description="Install Huabu, connect an agent on your computer, and start working in a Space."
       toc={toc}
     >
       <P>
-        This is the usual way to use Huabu. Huabu works with the agents on your
-        own computer. To use agents on other computers too, see{' '}
-        <DocLink href="/docs/several-devices">Several Devices</DocLink>.
+        This is the usual way to use Huabu: everything runs on your own
+        computer. To run Huabu on a server, or to use agents on several devices,
+        see{' '}
+        <DocLink href="/docs/server-and-devices">
+          Server &amp; Several Devices
+        </DocLink>
+        .
       </P>
 
-      <H2>1. Connect an agent</H2>
+      <H2>1. Install Huabu</H2>
+      <P>
+        Download the installer from{' '}
+        <DocLink href="https://github.com/microsoft/Huabu/releases/latest">
+          GitHub Releases
+        </DocLink>
+        . Updates arrive inside the app.
+      </P>
+      <ul className="text-fg-muted list-disc space-y-1.5 pl-5 text-[15px] leading-relaxed">
+        <li>
+          <strong>Windows:</strong> run the file that starts with{' '}
+          <Code>Huabu-Setup</Code> and ends in <Code>.exe</Code>.
+        </li>
+        <li>
+          <strong>macOS:</strong> macOS builds are zip files for now. Download
+          the one for your Mac (<Code>arm64</Code> for Apple silicon,{' '}
+          <Code>x64</Code> for Intel), unzip it, and drag <Code>Huabu.app</Code>{' '}
+          to Applications.
+        </li>
+      </ul>
+      <P>
+        On first launch, accept the license and choose a <strong>Home</strong>{' '}
+        folder. Huabu saves your Spaces there.
+      </P>
+
+      <H2>2. Connect an agent</H2>
       <P>
         Install an agent on your computer and sign in to it, for example Claude,
         Codex, Gemini, or GitHub Copilot. Run it once in a terminal to finish
@@ -58,7 +89,7 @@ export default function BasicUse() {
         all supported agents and setup details.
       </P>
 
-      <H2>2. Create a Space</H2>
+      <H2>3. Create a Space</H2>
       <P>
         A <strong>Space</strong> is an independent place to think and work on a
         topic, question, or project. Inside your Home, select{' '}
@@ -71,7 +102,7 @@ export default function BasicUse() {
         className="mx-auto max-w-2xl"
       />
 
-      <H2>3. Add content to your Space</H2>
+      <H2>4. Add content to your Space</H2>
       <P>There are several ways to bring content into a Space:</P>
       <ul className="text-fg-muted list-disc space-y-1.5 pl-5 text-[15px] leading-relaxed">
         <li>
@@ -126,7 +157,7 @@ export default function BasicUse() {
         className="mx-auto max-w-2xl"
       />
 
-      <H2>4. Think and work with AI</H2>
+      <H2>5. Think and work with AI</H2>
       <P>
         Every conversation lives in the{' '}
         <DocLink href="/docs/work-with-ai">Chat Panel</DocLink>. Open it with

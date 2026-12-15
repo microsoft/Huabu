@@ -20,7 +20,7 @@ Huabu is an infinite canvas where you and your AI agents work side by side. Keep
 
 **Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
 
-Get the installer from [Releases](https://github.com/microsoft/Huabu/releases/latest). Install steps are in the [handbook](https://microsoft.github.io/Huabu/docs/).
+**Install:** download the installer from [GitHub Releases](https://github.com/microsoft/Huabu/releases/latest) and run it. Details are in the [handbook](https://microsoft.github.io/Huabu/docs/).
 
 ## Huabu in Action
 
@@ -45,7 +45,7 @@ Get the installer from [Releases](https://github.com/microsoft/Huabu/releases/la
 2. Open Huabu. Your agent is listed in **Settings > Devices and Agents**.
 3. Create a Space, open Chat, and pick the agent.
 
-**On several devices.** Host Huabu on one machine and connect the agents on your other devices. See [Several Devices](https://microsoft.github.io/Huabu/docs/several-devices/).
+**On a server or several devices.** Run Huabu on a server or another machine and connect the agents on your other devices. See [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/).
 
 Huabu does not provide a model service. Your agent keeps its own account, and its provider may charge for use. See the [User Handbook](https://microsoft.github.io/Huabu/docs/) for the full guide.
 

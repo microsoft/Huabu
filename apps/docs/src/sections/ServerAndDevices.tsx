@@ -14,16 +14,16 @@ import {
 
 const toc: TocEntry[] = [
   { id: 'how-it-works', label: 'How it works' },
-  { id: '1-host-huabu-on-one-machine', label: 'Host Huabu on one machine' },
+  { id: '1-run-the-huabu-server', label: 'Run the Huabu server' },
   { id: '2-open-it-from-your-devices', label: 'Open it from your devices' },
   { id: '3-connect-agents-on-each-device', label: 'Connect each device' },
 ];
 
-export default function SeveralDevices() {
+export default function ServerAndDevices() {
   return (
     <PageLayout
-      title="Several Devices"
-      description="Host Huabu on one machine and use the agents on all your own devices in the same Spaces."
+      title="Server & Several Devices"
+      description="Run Huabu on a server or another machine, and use the agents on all your own devices in the same Spaces."
       toc={toc}
     >
       <H2>How it works</H2>
@@ -33,15 +33,16 @@ export default function SeveralDevices() {
         runs on its own device, in a folder on that device.
       </P>
       <P>
-        Use this when your agents live on different computers, such as a laptop,
-        a work desktop, and a server. If everything runs on one computer, you do
-        not need it. See <DocLink href="/docs/basic-use">Basic Use</DocLink>.
+        Use this to run Huabu on a server, or when your agents live on different
+        computers, such as a laptop, a work desktop, and a server. If everything
+        runs on one computer, you do not need it. See{' '}
+        <DocLink href="/docs/">Basic Mode</DocLink>.
       </P>
 
-      <H2>1. Host Huabu on one machine</H2>
+      <H2>1. Run the Huabu server</H2>
       <P>
-        The host runs the Huabu server. It is not part of the installer yet, so
-        run it from the{' '}
+        The host can be a spare computer or a Linux server. It is not part of
+        the installer yet, so run it from the{' '}
         <DocLink href="https://github.com/microsoft/Huabu">source</DocLink>{' '}
         (Node.js 24.16+ and pnpm 10+). In the repository folder:
       </P>
