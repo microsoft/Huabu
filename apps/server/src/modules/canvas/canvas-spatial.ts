@@ -103,6 +103,24 @@ interface RawEdge {
 
 // ─── Position normalization ────────────────────────────────────────────────
 
+/** Longest label a `labelPattern` is matched against. */
+const MAX_LABEL_PATTERN_SUBJECT = 500;
+
+/**
+ * Why an agent-supplied `labelPattern` is refused, or null when it may run.
+ * The pattern is executed on the server thread, so shapes that can backtrack
+ * catastrophically are rejected up front: a quantified group that itself holds
+ * a quantifier or an alternation (`(a+)+`, `(a|a)*`), and backreferences.
+ */
+export function unsafeLabelPattern(pattern: string): string | null {
+  if (/\\[1-9]|\\k</.test(pattern)) return 'backreferences are not allowed';
+  if (
+    /\([^)]*(?:[+*]|\{\d*,\d*\}|\|)[^)]*\)\s*(?:[+*]|\{\d*,\d*\})/.test(pattern)
+  )
+    return 'nested quantifiers are not allowed';
+  return null;
+}
+
 /**
  * Walk the parent chain to express the node's position in absolute
  * Space coordinates. Persisted positions are relative to the
@@ -537,6 +555,8 @@ export async function inspectNodes(
 
   // ── labelPattern ──
   if (args.labelPattern) {
+    const unsafe = unsafeLabelPattern(args.labelPattern);
+    if (unsafe) return { error: `Invalid labelPattern: ${unsafe}` };
     let re: RegExp;
     try {
       re = new RegExp(args.labelPattern);
@@ -546,7 +566,8 @@ export async function inspectNodes(
     const hits: string[] = [];
     for (const s of bundle.spatialNodes) {
       const label = memoLabel(s.id);
-      if (label && re.test(label)) hits.push(s.id);
+      if (label && re.test(label.slice(0, MAX_LABEL_PATTERN_SUBJECT)))
+        hits.push(s.id);
     }
     intersect(hits);
   }

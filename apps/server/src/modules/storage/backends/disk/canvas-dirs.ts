@@ -259,12 +259,24 @@ export function suggestCanvasDir(
 ): string {
   ensureScanned();
   const base = toSafeFilename(title, fallback);
-  return dedupeName(
-    base,
-    dirState()
+  // Names the Space index does not know are taken too: a folder the user keeps
+  // in the Workspace root (or a leftover import) must never be replaced by a
+  // new Space that happens to share its name.
+  return dedupeName(base, [
+    ...dirState()
       .index.list()
       .map((entry) => entry.filename),
-  );
+    ...workspaceEntryNames(),
+  ]);
+}
+
+/** Names of every entry in the current Workspace root, or none if it is absent. */
+function workspaceEntryNames(): string[] {
+  try {
+    return readdirSync(getWorkspacePath());
+  } catch {
+    return [];
+  }
 }
 
 export function registerCanvasDir(
