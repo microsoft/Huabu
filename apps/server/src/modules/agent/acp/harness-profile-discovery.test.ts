@@ -38,9 +38,13 @@ const observation: HarnessDiscoveryResult = {
 
 const deviceNames = vi.hoisted(() => ({
   saved: {} as Record<string, string>,
+  readFor: [] as Array<string | null>,
 }));
 vi.mock('./device-names.js', () => ({
-  getDeviceNames: async () => deviceNames.saved,
+  getDeviceNamesOf: async (principalId: string | null) => {
+    deviceNames.readFor.push(principalId);
+    return deviceNames.saved;
+  },
 }));
 
 type Event = { agentletId: string; status: 'connected' | 'disconnected' };
@@ -184,6 +188,22 @@ describe('automatic ordinary Profile provisioning', () => {
   describe('device names', () => {
     afterEach(() => {
       deviceNames.saved = {};
+      deviceNames.readFor = [];
+    });
+
+    it('reads the names of the person the device belongs to', async () => {
+      const context = setup();
+      deviceNames.readFor = [];
+      const getAgentlets = context.gateway.getAgentlets;
+      context.gateway.getAgentlets = () =>
+        getAgentlets().map((agentlet) => ({
+          ...agentlet,
+          metadata: { principalId: 'member-1' },
+        }));
+      const dispose = context.start();
+      await flush();
+      expect(deviceNames.readFor).toEqual(['member-1']);
+      dispose();
     });
 
     it('names a new Profile after the device name its owner saved', async () => {

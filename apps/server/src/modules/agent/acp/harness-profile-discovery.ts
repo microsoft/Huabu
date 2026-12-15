@@ -3,8 +3,9 @@
 
 import { CUSTOM_COMMAND_WRAPPER_ID } from '@agentlet/protocol';
 
-import { getDeviceNames } from './device-names.js';
+import { getDeviceNamesOf } from './device-names.js';
 import { createKeyedMutex } from '../../../utils/keyed-mutex.js';
+import { connectedAgentletOwner } from '../../identity/agent-credentials.js';
 import {
   formatAgentletDeviceDisplayName,
   renameDeviceInAutomaticAlias,
@@ -125,6 +126,7 @@ export async function syncAutomaticAliasesToDeviceName(
 interface DiscoveryGateway {
   getAgentlets(filter: { status: 'connected' }): Array<{
     agentletId: string;
+    metadata?: Readonly<Record<string, unknown>>;
     agentletProfile?: {
       machine?: {
         hostname?: string;
@@ -192,15 +194,20 @@ export function registerHarnessProfileDiscovery({
     const registry = getRegistry();
     if (!registry) throw new Error('Agent Profile registry is not ready');
 
-    const machine = gateway
+    const connection = gateway
       .getAgentlets({ status: 'connected' })
-      .find((candidate) => candidate.agentletId === agentletId)
-      ?.agentletProfile?.machine;
+      .find((candidate) => candidate.agentletId === agentletId);
+    const machine = connection?.agentletProfile?.machine;
     const generatedName = formatAgentletDeviceDisplayName(machine);
     const deviceName = resolveAgentletDeviceDisplayName(
       agentletId,
       machine,
-      await getDeviceNames(),
+      // Names are kept per person, and no call of theirs is running here.
+      await getDeviceNamesOf(
+        connection
+          ? connectedAgentletOwner({ metadata: connection.metadata ?? {} })
+          : null,
+      ),
     );
     if (obsolete()) return;
     // A Profile found before its device was renamed still carries the
