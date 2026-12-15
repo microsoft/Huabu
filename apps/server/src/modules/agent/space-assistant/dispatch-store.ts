@@ -37,7 +37,10 @@ import {
   type DispatchKey,
   type DispatchRow,
 } from '../../storage/index.js';
-import { getWorkspaceHandle } from '../../workspace.js';
+import {
+  acquireWorkspaceOperationLease,
+  getWorkspaceHandle,
+} from '../../workspace.js';
 
 import type { SpaceDispatchBody } from '@huabu/shared';
 
@@ -209,6 +212,18 @@ async function spaceExists(canvasId: string): Promise<boolean> {
  * old ones.
  */
 async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
+  // The Workspace stays the one these rows are of until the looking is done: a
+  // switch must not send the existence checks, removals and screenshot
+  // cleanup to another Workspace, whose Spaces are not these.
+  const lease = acquireWorkspaceOperationLease();
+  try {
+    return await workspaceRowsHeld(openOnly);
+  } finally {
+    lease.release();
+  }
+}
+
+async function workspaceRowsHeld(openOnly: boolean): Promise<DispatchRow[]> {
   const workspace = workspaceId();
   const now = Date.now();
   const rows = await ledger().listWorkspace(workspace, { openOnly });

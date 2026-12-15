@@ -371,6 +371,18 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       expect(await space(canvasId).uploads.list()).toEqual([]);
     });
 
+    it('holds its Workspace still while it looks through the queue', async () => {
+      await dispatchStore.add(body('r1'), context());
+      // A switch cannot begin meanwhile; this is what keeps the Spaces it asks after this Workspace's.
+      const leased = vi.spyOn(
+        await import('../../workspace.js'),
+        'acquireWorkspaceOperationLease',
+      );
+      await dispatchStore.open();
+      expect(leased).toHaveBeenCalled();
+      leased.mockRestore();
+    });
+
     it('names the screenshots its dispatches own, and only those', async () => {
       const { record } = await dispatchStore.add(
         body('r1', { turn: { content: 'x', groundingVisual: grounding } }),

@@ -571,7 +571,8 @@ describe('SpaceDispatchService', () => {
     expect(whileReading).toBe(1);
     expect(whileThinking).toBe(0);
     expect(whileDelivering).toBe(1);
-    expect(ws.leases).toBe(0);
+    // The queue is read under a short lease of its own now and then.
+    await vi.waitFor(() => expect(ws.leases).toBe(0));
   });
 
   it('decides again later when the Workspace was switched while the router thought', async () => {
@@ -956,7 +957,7 @@ describe('SpaceDispatchService', () => {
     expect(ws.leases).toBe(1);
     await sending;
     expect(during).toBe(1);
-    expect(ws.leases).toBe(0);
+    await vi.waitFor(() => expect(ws.leases).toBe(0));
   });
 
   it('looks for no queue while no Workspace is open', async () => {
