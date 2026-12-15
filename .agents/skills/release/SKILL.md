@@ -50,7 +50,7 @@ Options: `--dry-run` (print without running), `--yes` (confirm the push), `-m/--
 
 ## After the tag is pushed
 
-No CLI available to agents reads the pipeline, so confirm in the browser: open the Azure DevOps pipeline page for Huabu definition **5568** and find the run for `vX.Y.Z` (it starts within a minute or two of the push). Report whether it has started, and ask the user to check or tell you when it finishes. When it is green, the `vX.Y.Z` GitHub Release holds the verified assets as a **draft**; the public update feed does not see it until someone publishes it. Publishing is a separate manual decision — do not do it unless asked.
+No CLI available to agents reads the pipeline, so confirm in the browser. The repository does not record the Azure DevOps organization/project URL, so ask the user for the pipeline page link for Huabu definition **5568** (do not guess one) and find the run for `vX.Y.Z` there (it starts within a minute or two of the push). If you cannot open it or are not signed in, have the user tell you whether the run started and when it finishes; never infer the status. When it is green, the `vX.Y.Z` GitHub Release holds the verified assets as a **draft**; the public update feed does not see it until someone publishes it. Publishing is a separate manual decision — do not do it unless asked.
 
 If the run never starts, check that the tag commit belongs to `main`, `release`, or `release/*`. If it fails (signing, notarization, verification, upload), read the failing stage in the Azure DevOps run and report it to the user. Fix forward: change the cause, then cut a **new** version — tags are immutable and are never moved or deleted. Never fall back to building, signing or uploading anywhere else.
 
