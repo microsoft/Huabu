@@ -20,8 +20,6 @@ Huabu is an infinite canvas where you and your AI agents work side by side. Keep
 
 **Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
 
-**Install:** download the installer from [GitHub Releases](https://github.com/microsoft/Huabu/releases/latest).
-
 ## Huabu in Action
 
 <table>
