@@ -193,6 +193,36 @@ describe('artifact sweep on a disk with no room to copy', () => {
     expect(await names('held')).not.toContain(FIRST);
   });
 
+  it('handles a copy left in held by a stopped pass while the original is still there', async () => {
+    // What an aborted run leaves: a complete copy in held, the original in artifacts.
+    const old = new Date(Date.now() - 20 * DAY);
+    for (const name of [FIRST, SECOND]) {
+      await space(canvasId).held.put(name, Buffer.from(name));
+      for (const dir of ['.held', '.artifacts'])
+        utimesSync(path.join(canvasRoot(canvasId), dir, name), old, old);
+    }
+
+    // The old copies have waited out the hold and are deleted; the originals
+    // are then set aside, not lost, and start a hold of their own.
+    const report = await sweep(0);
+
+    expect(report.deleted.count).toBe(2);
+    expect(report.setAside.count).toBe(2);
+    expect(await names('artifacts')).toEqual([]);
+    expect(await space(canvasId).held.read(FIRST)).toEqual(Buffer.from(FIRST));
+    expect((await sweep(2)).deleted.count).toBe(0);
+  });
+
+  it('keeps the original when a held copy sits beside a young original', async () => {
+    await space(canvasId).held.put(FIRST, Buffer.from('stale copy'));
+
+    // Original is old enough: renaming over the young copy replaces it.
+    await sweep(15);
+
+    expect(await space(canvasId).held.read(FIRST)).toEqual(Buffer.from(FIRST));
+    expect(await names('artifacts')).toEqual([]);
+  });
+
   it('copies when the two folders are on different file systems', async () => {
     fault.crossDevice = true;
 
