@@ -21,11 +21,14 @@ describe('handbook route registry', () => {
     ).toBe(true);
   });
 
-  it('starts with the task-focused Quick Start', () => {
+  it('starts with Install, Basic Use, Several Devices and FAQ', () => {
     expect(pinnedItems).toEqual([]);
     expect(groups[0]?.label).toBe('Getting Started');
     expect(groups[0]?.items.map(({ to, label }) => ({ to, label }))).toEqual([
-      { to: '/docs', label: 'Quick Start' },
+      { to: '/docs', label: 'Install' },
+      { to: '/docs/basic-use', label: 'Basic Use' },
+      { to: '/docs/several-devices', label: 'Several Devices' },
+      { to: '/docs/faq', label: 'FAQ' },
     ]);
     expect(allRoutes.some((route) => route.to === '/docs/showcase')).toBe(
       false,

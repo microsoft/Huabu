@@ -70,7 +70,7 @@ export default function ExternalAgents() {
         Prepare the agent on the device where it will run. For the usual local
         desktop setup, this is your own computer. For another device, open{' '}
         <strong>
-          Settings &gt; Agent &gt; Connected devices &gt; Add device
+          Settings &gt; Agent &gt; Connected devices &gt; Connect device
         </strong>{' '}
         and follow the Agentlet connection instructions.
       </P>

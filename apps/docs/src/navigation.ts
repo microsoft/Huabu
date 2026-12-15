@@ -43,10 +43,29 @@ const groupsRaw: RawGroup[] = [
     items: [
       {
         to: '/docs',
-        label: 'Quick Start',
+        label: 'Install',
+        description: 'Download Huabu for Windows or macOS and open it.',
+        load: () => import('./sections/Install'),
+      },
+      {
+        to: '/docs/basic-use',
+        label: 'Basic Use',
         description:
-          'Install Huabu, connect your existing agent, and start working together in a Space.',
-        load: () => import('./sections/QuickStart'),
+          'Use the agents on your computer: connect one, create a Space, and start working.',
+        load: () => import('./sections/BasicUse'),
+      },
+      {
+        to: '/docs/several-devices',
+        label: 'Several Devices',
+        description:
+          'Host Huabu on one machine and use the agents on all your own devices.',
+        load: () => import('./sections/SeveralDevices'),
+      },
+      {
+        to: '/docs/faq',
+        label: 'FAQ',
+        description: 'Short answers to common questions.',
+        load: () => import('./sections/Faq'),
       },
     ],
   },

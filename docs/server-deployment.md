@@ -199,3 +199,40 @@ Build-before-restart does not guarantee uninterrupted service: the same checkout
 | User manager unavailable           | Check that commands run as the runtime account and that its user manager/linger is configured; do not start a parallel tmux deployment.              |
 
 Finally, after separate operator approval, reboot once and verify service availability externally before the first SSH login. Confirm `Linger=yes`, the enabled Huabu user unit, Caddy if used, and persistence of the same workspace and credentials. Until that acceptance check is done, report boot recovery as unverified.
+
+## 7. Remote access without systemd, and persistence
+
+This section covers a server started by hand (`pnpm start:web`) and what to persist for any deployment. The [Several Devices](https://microsoft.github.io/Huabu/docs/several-devices/) handbook page is the user-facing summary.
+
+### Open the server from another device
+
+First stop any Huabu server and Vite development server using this instance's credential storage. Then run setup on the hosting machine, either directly or over SSH, and start the server:
+
+```bash
+pnpm run setup
+pnpm start:web
+```
+
+Setup configures the standalone server (`pnpm start:web`). The desktop's built-in server uses separate instance storage and remains local-only.
+
+Open the configured address on another device. Use HTTPS outside trusted networks; disabling login grants full access to anyone who can reach Huabu.
+
+Or connect the desktop client:
+
+```bash
+pnpm start:desktop --server https://huabu.example.com
+```
+
+A packaged desktop app takes the same option: run `Huabu --server <address>` on Windows, or `open -a Huabu --args --server <address>` on macOS. Use the server's root URL. The desktop connects without starting a local server.
+
+Before rerunning setup, stop the instance's Huabu and Vite servers; restart them afterward. To reset the connection token, use `pnpm run setup --reset-connection-token`.
+
+`pnpm start:web` builds and then starts the application. To separate these steps, run `pnpm build:web` followed by `node scripts/start-web.mjs`. The launch-only entry point loads the existing repository-root `.env` and requires prepared build artifacts.
+
+### Configuration and persistence
+
+Environment variables and `.env` override setup choices and are never rewritten by setup. See [`.env.example`](../.env.example) and [Deployment security](architecture/deployment-security.md).
+
+For Linux containers and the daily App Service image, see [Web container](architecture/web-container.md).
+
+Back up and persist both server data and private credential configuration on Disk and SQLite deployments. A PostgreSQL deployment keeps credentials and settings in the database and needs `HUABU_SECRET_KEY` from the environment. With Disk blobs it still stores uploaded materials under the data directory, so persist that directory. Only PostgreSQL with Azure blobs, with its configuration supplied by the environment and `HUABU_IDENTITY_PROVIDER=bubble`, needs no persistent storage. In local identity mode the Server also runs a bundled Agentlet whose device identity lives in the home directory of the user running Huabu, and its agents work in directories on that filesystem; persist both, or a replaced container gets a new device and saved Profiles and conversations keep targeting the old one (see [Web container](architecture/web-container.md#app-service-configuration)). See [Credential storage](architecture/credential-storage.md).

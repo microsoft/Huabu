@@ -249,7 +249,7 @@ function DocsSidebar({
       )}
     >
       {/* Pinned header: logo + brand + the two universal entry points
-              (Overview / Quick Start). Stays put when the lower list
+              (Overview / Install). Stays put when the lower list
               scrolls. */}
       <div className="shrink-0 border-b border-gray-100 px-4 pt-4 pb-3">
         <div className="mb-3 flex items-center gap-2 text-[15px] font-semibold text-gray-900">
