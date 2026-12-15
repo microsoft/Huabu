@@ -24,6 +24,10 @@
           "codebasePath": { "type": "string", "maxLength": 4096 },
           "fixingProfileId": { "type": "string", "maxLength": 256 },
           "coordinatorProfileId": { "type": "string", "maxLength": 256 },
+          "fixingModel": { "type": "string", "maxLength": 256 },
+          "fixingThoughtLevel": { "type": "string", "maxLength": 64 },
+          "coordinatorModel": { "type": "string", "maxLength": 256 },
+          "coordinatorThoughtLevel": { "type": "string", "maxLength": 64 },
           "repository": { "type": "string", "maxLength": 512 },
           "worktreeRoot": { "type": "string", "maxLength": 4096 },
           "developmentBaseRef": { "type": "string", "maxLength": 512 },
@@ -58,6 +62,30 @@
       "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
       "maxLength": 512,
       "description": "Optional GitHub owner/repo override; derived from codebasePath Git remotes when empty."
+    },
+    "fixingModel": {
+      "default": "",
+      "pattern": "^[A-Za-z0-9@%_./:=+-]+$",
+      "maxLength": 256,
+      "description": "Optional per-node model ID for new Fixing Agents; empty inherits the Fixing Profile default."
+    },
+    "fixingThoughtLevel": {
+      "default": "",
+      "pattern": "^[A-Za-z0-9@%_./:=+-]+$",
+      "maxLength": 64,
+      "description": "Optional per-node thought level for new Fixing Agents; empty inherits the Fixing Profile default."
+    },
+    "coordinatorModel": {
+      "default": "",
+      "pattern": "^[A-Za-z0-9@%_./:=+-]+$",
+      "maxLength": 256,
+      "description": "Optional model ID for new Coordinators; empty inherits the effective Coordinator Profile default, not fixingModel."
+    },
+    "coordinatorThoughtLevel": {
+      "default": "",
+      "pattern": "^[A-Za-z0-9@%_./:=+-]+$",
+      "maxLength": 64,
+      "description": "Optional thought level for new Coordinators; empty inherits the effective Coordinator Profile default, not fixingThoughtLevel."
     },
     "worktreeRoot": {
       "default": "",

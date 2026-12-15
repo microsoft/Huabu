@@ -11,7 +11,7 @@ import React, {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 
 import {
   computeTopicClusters,
@@ -55,7 +55,11 @@ import {
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { writeChatNodesDragData } from '@/utils/io/chatNodeDrop';
 import { resolveNodeListLabel } from '@/utils/spaceHierarchy';
-import { buildSpacePath, isMobileViewport } from '@/utils/spaceRoute';
+import {
+  buildSpacePath,
+  isMobileViewport,
+  parseSpaceRoute,
+} from '@/utils/spaceRoute';
 
 import {
   StudioActiveAgentsPanel,
@@ -433,6 +437,8 @@ export function StudioWorkspaceTopicsTree({
 }): React.JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
+  const routeCanvasId = parseSpaceRoute(location.pathname)?.canvasId ?? '';
 
   const canvasId = useCanvasStore((s) => s.canvasId);
   const canvasTitle = useCanvasStore((s) => s.canvasTitle);
@@ -851,6 +857,12 @@ export function StudioWorkspaceTopicsTree({
       }
 
       entries.sort((a, b) => {
+        if (routeCanvasId) {
+          const routeDiff =
+            Number(b.canvasId === routeCanvasId) -
+            Number(a.canvasId === routeCanvasId);
+          if (routeDiff !== 0) return routeDiff;
+        }
         if (a.isHidden !== b.isHidden) {
           return a.isHidden ? 1 : -1;
         }
@@ -861,9 +873,11 @@ export function StudioWorkspaceTopicsTree({
         if (b.lastActivityAt !== a.lastActivityAt) {
           return b.lastActivityAt - a.lastActivityAt;
         }
-        const aIsRoute = a.canvasId === canvasId ? 1 : 0;
-        const bIsRoute = b.canvasId === canvasId ? 1 : 0;
-        if (bIsRoute !== aIsRoute) return bIsRoute - aIsRoute;
+        if (!routeCanvasId) {
+          const primaryDiff =
+            Number(b.canvasId === canvasId) - Number(a.canvasId === canvasId);
+          if (primaryDiff !== 0) return primaryDiff;
+        }
         return a.title.localeCompare(b.title);
       });
 
@@ -884,6 +898,7 @@ export function StudioWorkspaceTopicsTree({
       primaryEdges,
       primaryNodes,
       remoteSpaces,
+      routeCanvasId,
       selectedKeys,
       showHiddenSpaces,
       showMissingOnly,
@@ -907,24 +922,27 @@ export function StudioWorkspaceTopicsTree({
     [visibleSpaces],
   );
 
-  const isSpaceCollapsed = useCallback(
+  const getDefaultSpaceCollapsed = useCallback(
     (entry: StudioSpaceEntry): boolean => {
-      const key = `space:${entry.canvasId}`;
-      if (key in collapseOverrides) {
-        return collapseOverrides[key];
-      }
-      if (entry.isHidden) return true;
-      if (
-        entry.canvasId === canvasId ||
-        entry.canvasId === activeTabCanvasId ||
-        entry.attentionStatus !== 'idle' ||
-        nonHiddenVisibleCount === 1
-      ) {
-        return false;
-      }
-      return true;
+      if (routeCanvasId) return entry.canvasId !== routeCanvasId;
+      return (
+        entry.isHidden ||
+        !(
+          entry.canvasId === canvasId ||
+          entry.canvasId === activeTabCanvasId ||
+          entry.attentionStatus !== 'idle' ||
+          nonHiddenVisibleCount === 1
+        )
+      );
     },
-    [activeTabCanvasId, canvasId, collapseOverrides, nonHiddenVisibleCount],
+    [activeTabCanvasId, canvasId, nonHiddenVisibleCount, routeCanvasId],
+  );
+
+  const isSpaceCollapsed = useCallback(
+    (entry: StudioSpaceEntry): boolean =>
+      collapseOverrides[`space:${entry.canvasId}`] ??
+      getDefaultSpaceCollapsed(entry),
+    [collapseOverrides, getDefaultSpaceCollapsed],
   );
 
   const isSubSectionCollapsed = useCallback(
@@ -1561,14 +1579,7 @@ export function StudioWorkspaceTopicsTree({
 
   const renderSpaceEntry = useCallback(
     (entry: StudioSpaceEntry) => {
-      const defaultCollapsed =
-        entry.isHidden ||
-        !(
-          entry.canvasId === canvasId ||
-          entry.canvasId === activeTabCanvasId ||
-          entry.attentionStatus !== 'idle' ||
-          nonHiddenVisibleCount === 1
-        );
+      const defaultCollapsed = getDefaultSpaceCollapsed(entry);
       const spaceCollapsed = isSpaceCollapsed(entry);
       const collapseKey = `space:${entry.canvasId}`;
       const openSpaceLabel = t('topics.openSpace', { space: entry.title });
@@ -1817,11 +1828,10 @@ export function StudioWorkspaceTopicsTree({
     [
       activeTabCanvasId,
       activeTabTarget,
-      canvasId,
+      getDefaultSpaceCollapsed,
       hideSpace,
       isFilterActive,
       isSpaceCollapsed,
-      nonHiddenVisibleCount,
       openSpaceInCanvas,
       renderSpaceNodeRow,
       renderSpaceSubSection,

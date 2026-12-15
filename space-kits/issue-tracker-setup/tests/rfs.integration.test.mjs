@@ -456,6 +456,52 @@ it('creates final instruction titles, a JSON Data Node configuration, and an HTM
   expect(writes).toEqual([]);
 });
 
+it('passes only Coordinator preferences through headless HTTP creation and preserves them on reruns', async () => {
+  const step1 = await install({ ...options(), apply: true });
+  const nodeId = step1.nodes.configuration;
+  const values = {
+    codebasePath: '/projects/example',
+    fixingProfileId: 'project-profile',
+    fixingModel: 'coding-model',
+    fixingThoughtLevel: 'high',
+    coordinatorModel: 'chat-model',
+    coordinatorThoughtLevel: 'low',
+  };
+  store().writeNode(nodeId, {
+    ...store().readNode(nodeId),
+    content: configurationJson({ values }),
+  });
+  const ready = await install({ ...options(), apply: true });
+  expect(ready.state).toBe('ready');
+  const launch = () =>
+    store()
+      .read()
+      .state.nodes.find(({ id }) => id === ready.coordinator.nodeId).data
+      .agentLaunchOverrides;
+  expect(launch()).toEqual({
+    workingDirPath: '/projects/example',
+    model: 'chat-model',
+    thoughtLevel: 'low',
+  });
+  const creation = writes.filter(({ path }) => path.endsWith('/agent'));
+  expect(JSON.parse(creation[0].body)).toMatchObject({
+    model: 'chat-model',
+    thoughtLevel: 'low',
+  });
+  store().writeNode(nodeId, {
+    ...store().readNode(nodeId),
+    content: configurationJson({
+      values: { ...values, coordinatorModel: 'next-chat-model' },
+    }),
+  });
+  writes.length = 0;
+  await install({ ...options(), apply: true });
+  expect(writes).toEqual([]);
+  expect(launch().model).toBe('chat-model');
+  expect(agentThreadService.invoke).not.toHaveBeenCalled();
+  expect(agenetes.create).not.toHaveBeenCalled();
+});
+
 it('validates edited configuration for a non-Huabu repository without recreating or starting Agents', async () => {
   const step1 = await install({ ...options(), apply: true });
   fillConfiguration(step1.nodes.configuration);
@@ -690,6 +736,9 @@ it('runs the cloned standalone CLI over huabu-rfs and 3-step workflow with --nod
       codebasePath: '/projects/example',
       fixingProfileId: 'project-profile',
       coordinatorProfileId: '',
+      coordinatorModel: 'chat-model',
+      coordinatorThoughtLevel: 'low',
+      fixingModel: 'coding-model',
       repository: '',
       worktreeRoot: '',
       developmentBaseRef: 'origin/main',
@@ -726,7 +775,11 @@ it('runs the cloned standalone CLI over huabu-rfs and 3-step workflow with --nod
       .read()
       .state.nodes.find((node) => node.id === step3.coordinator.nodeId).data
       .agentLaunchOverrides,
-  ).toEqual({ workingDirPath: configuration.values.codebasePath });
+  ).toEqual({
+    workingDirPath: configuration.values.codebasePath,
+    model: 'chat-model',
+    thoughtLevel: 'low',
+  });
   expect(agentThreadService.invoke).not.toHaveBeenCalled();
   expect(agenetes.create).not.toHaveBeenCalled();
 });
@@ -786,6 +839,10 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
       codebasePath: '/projects/form-configured',
       fixingProfileId: 'project-profile',
       coordinatorProfileId: '',
+      fixingModel: 'coding-model',
+      fixingThoughtLevel: 'high',
+      coordinatorModel: 'chat-model',
+      coordinatorThoughtLevel: 'low',
       repository: 'octo/form-repo',
       worktreeRoot: '',
       developmentBaseRef: 'origin/main',
@@ -813,6 +870,8 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
   const firstCreated = await invokeAction('create-coordinator', {
     profileId: 'project-profile',
     workingDirPath: '/projects/form-configured',
+    model: confirmedConfig.values.coordinatorModel,
+    thoughtLevel: confirmedConfig.values.coordinatorThoughtLevel,
     position: {
       x: promptFrame.absolutePosition.x,
       y: promptFrame.absolutePosition.y + promptFrame.size.height + 64,
@@ -829,7 +888,11 @@ it('completes setup end-to-end via the HTML Setup Form actions (save-config + cr
       .read()
       .state.nodes.find((node) => node.id === firstCreated.nodeId).data
       .agentLaunchOverrides,
-  ).toEqual({ workingDirPath: '/projects/form-configured' });
+  ).toEqual({
+    workingDirPath: '/projects/form-configured',
+    model: 'chat-model',
+    thoughtLevel: 'low',
+  });
   expect(
     store()
       .read()

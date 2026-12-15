@@ -182,6 +182,10 @@ test('configuration requires only codebasePath and fixingProfileId upfront while
     codebasePath: 'D:\\projects\\example',
     fixingProfileId: 'external-test',
     coordinatorProfileId: 'external-test',
+    fixingModel: null,
+    fixingThoughtLevel: null,
+    coordinatorModel: null,
+    coordinatorThoughtLevel: null,
     repository: null,
     worktreeRoot: 'D:\\projects\\example-worktrees',
     developmentBaseRef: 'origin/main',
@@ -298,6 +302,73 @@ test('JSON configuration rejects malformed shapes or unknown fields and preserve
       [{ id: 'external-test' }],
     ).join('\n'),
     /UNVERIFIED user confirmation/,
+  );
+});
+
+test('role preferences validate independently, retain compatibility, and reject unavailable or unsafe options', async () => {
+  const { configurationSchema } = await loadKit();
+  const profiles = [
+    {
+      id: 'external-test',
+      models: [{ id: 'chat-model' }, { id: 'code-model' }],
+      thoughtLevels: [{ id: 'low' }, { id: 'high' }],
+    },
+  ];
+  const values = {
+    codebasePath: '/projects/example',
+    fixingProfileId: 'external-test',
+    fixingModel: 'code-model',
+    fixingThoughtLevel: 'high',
+    coordinatorModel: 'chat-model',
+    coordinatorThoughtLevel: 'low',
+  };
+  const validate = (overrides = {}, catalogue = profiles) =>
+    validateConfiguration(
+      configurationJson({ ...values, ...overrides }),
+      configurationSchema,
+      catalogue,
+    );
+  assert.deepEqual(validate(), []);
+  const resolved = resolveConfigurationValues(values);
+  assert.equal(resolved.fixingModel, 'code-model');
+  assert.equal(resolved.coordinatorModel, 'chat-model');
+  assert.equal(
+    resolveConfigurationValues({
+      fixingProfileId: 'external-test',
+      fixingModel: 'code-model',
+      fixingThoughtLevel: 'high',
+    }).coordinatorModel,
+    null,
+  );
+  assert.equal(
+    resolveConfigurationValues({ fixingThoughtLevel: 'high' })
+      .coordinatorThoughtLevel,
+    null,
+  );
+  for (const [key, value] of [
+    ['fixingModel', 'unknown-model'],
+    ['coordinatorModel', 'unknown-model'],
+    ['fixingThoughtLevel', 'unsupported'],
+    ['coordinatorThoughtLevel', 'unsupported'],
+    ['fixingModel', 'bad model'],
+    ['coordinatorModel', 'bad;model'],
+    ['fixingModel', 'x'.repeat(257)],
+    ['coordinatorThoughtLevel', 'x'.repeat(65)],
+  ]) {
+    assert.match(
+      validate({ [key]: value }).join('\n'),
+      new RegExp(`INVALID ${key}`),
+    );
+  }
+  assert.deepEqual(validate({}, [{ id: 'external-test' }]), []);
+  assert.deepEqual(
+    validate({
+      fixingModel: '',
+      fixingThoughtLevel: '',
+      coordinatorModel: '',
+      coordinatorThoughtLevel: '',
+    }),
+    [],
   );
 });
 
