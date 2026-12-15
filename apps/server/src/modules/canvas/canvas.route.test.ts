@@ -50,7 +50,6 @@ import { subscribeCanvasUpdates } from './canvas-sync.js';
 import canvasRoutes from './canvas.route.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { registerLocalTestIdentity } from '../../test-support/local-identity.js';
-import { ledgerOf } from '../agent/space-assistant/dispatch-ledger.js';
 import { withSpaceDirHandlesReleased } from '../storage/backends/disk/space-dir-handles.js';
 import { createCanvas, deleteCanvas } from '../storage/compatibility/canvas.js';
 import {
@@ -1475,18 +1474,8 @@ describe('Space export/import persistence', () => {
     await space('c1').artifacts.put('asset.bin', blob);
     // Set aside by the artifact sweep: nothing uses it, so no copy needs it.
     await space('c1').held.put('set-aside.bin', blob);
-    // A Space Assistant message on its way, with the screenshot it carried: a copy has no use for it.
+    // The screenshot a Space Assistant message on its way carried: a copy has no use for it.
     await space('c1').uploads.put('dispatch-0123.png', blob);
-    await (
-      await ledgerOf(space('c1'), true)
-    )?.insert({
-      requestId: 'r1',
-      canvasId: 'c1',
-      workspaceId: 'w',
-      open: true,
-      createdAt: 1,
-      json: '{}',
-    });
     const sourceBefore = store.read();
     const app = await buildApp();
     try {
@@ -1568,7 +1557,6 @@ describe('Space export/import persistence', () => {
       );
       expect(await space(importedId).held.list()).toEqual([]);
       expect(await space(importedId).uploads.list()).toEqual([]);
-      expect(await ledgerOf(space(importedId), false)).toBeUndefined();
       const sidecars = await space(importedId).nodes.list();
       expect(sidecars.has('note')).toBe(false);
       expect(sidecars.has('portal')).toBe(false);

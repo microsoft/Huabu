@@ -65,6 +65,11 @@ export type {
 
 // ─── Storage ports and composition ─────────────────────────────────────────
 
+export { createDispatchLedger } from './backends/sql/dispatch-ledger.js';
+export type {
+  DispatchLedger,
+  DispatchRow,
+} from './backends/sql/dispatch-ledger.js';
 export {
   backfillArtifactImageSizes,
   isImageArtifactKey,

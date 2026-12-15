@@ -194,14 +194,10 @@ const SAVE_STATE_EXPORT_IGNORE = '.history/save/**';
 const HELD_ARTIFACTS_EXPORT_IGNORE = '.held/**';
 
 /**
- * The Space Assistant's queue: messages on their way, kept for this Space and
- * Workspace, and the screenshots they carried. A copy has no use for them, and
- * they hold what a person has just said. Never exported.
+ * The screenshots Space Assistant messages on their way carried. A copy has no
+ * use for them, and they show what a person was looking at. Never exported.
  */
-const SPACE_DISPATCH_EXPORT_IGNORE = [
-  '.ext/huabu.spacedispatch/**',
-  '.upload/dispatch-*',
-] as const;
+const SPACE_DISPATCH_EXPORT_IGNORE = ['.upload/dispatch-*'] as const;
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

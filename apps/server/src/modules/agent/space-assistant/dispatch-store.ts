@@ -4,9 +4,9 @@
 /**
  * The Space Assistant's durable dispatch queue.
  *
- * Every dispatch is stored on its own, in the Space it was sent in and for the
- * Workspace that Space is in (`dispatch-ledger.ts` holds the rows), and a change
- * rewrites that one dispatch alone. It is keyed by the request id the page
+ * Every dispatch is a row of its own, for the Space it was sent in and the
+ * Workspace that Space is in (`storage/backends/sql/dispatch-ledger.ts` holds the table),
+ * and a change rewrites that one row alone. It is keyed by the request id the page
  * chose within its Space: adding the same id again changes nothing, which is
  * what makes a retried request safe.
  *
@@ -29,13 +29,13 @@ import {
   visibleCanvasGroundingSchema,
 } from '@huabu/shared';
 
-import {
-  listWorkspaceRows,
-  ledgerOf,
-  type LedgerRow,
-} from './dispatch-ledger.js';
 import { getLogger } from '../../../utils/logger.js';
-import { getStructuredStore, space } from '../../storage/index.js';
+import {
+  createDispatchLedger,
+  getStructuredStore,
+  space,
+  type DispatchRow,
+} from '../../storage/index.js';
 import { getWorkspaceHandle } from '../../workspace.js';
 
 import type { SpaceDispatchBody } from '@huabu/shared';
@@ -108,7 +108,7 @@ export type DispatchRecord = z.infer<typeof dispatchRecordSchema>;
 const isOpen = (stage: DispatchStage): boolean =>
   stage === 'queued' || stage === 'decided';
 
-const toRow = (record: DispatchRecord): LedgerRow => ({
+const toRow = (record: DispatchRecord): DispatchRow => ({
   requestId: record.requestId,
   canvasId: record.canvasId,
   workspaceId: record.workspaceId,
@@ -118,7 +118,7 @@ const toRow = (record: DispatchRecord): LedgerRow => ({
 });
 
 /** A stored dispatch that no longer fits its schema is dropped, not the rest. */
-function parse(row: LedgerRow): DispatchRecord | undefined {
+function parse(row: DispatchRow): DispatchRecord | undefined {
   try {
     const record = dispatchRecordSchema.safeParse(JSON.parse(row.json));
     if (record.success) return record.data;
@@ -132,11 +132,14 @@ function parse(row: LedgerRow): DispatchRecord | undefined {
   return undefined;
 }
 
-const parseAll = (rows: readonly LedgerRow[]): DispatchRecord[] =>
+const parseAll = (rows: readonly DispatchRow[]): DispatchRecord[] =>
   rows.flatMap((row) => {
     const record = parse(row);
     return record ? [record] : [];
   });
+
+/** The ledger on the structured store in use. */
+const ledger = () => createDispatchLedger(getStructuredStore());
 
 const workspaceId = (): string => getWorkspaceHandle()?.workspaceId ?? '';
 
@@ -158,10 +161,12 @@ async function removeBlobs(canvasId: string, names: readonly string[]) {
 }
 
 /** Forget this Space's settled dispatches beyond what is kept, with their screenshots. */
-async function prune(canvasId: string, now: number): Promise<void> {
-  const ledger = await ledgerOf(space(canvasId), false);
-  if (!ledger) return;
-  const settled = parseAll(await ledger.list())
+async function prune(
+  workspace: string,
+  canvasId: string,
+  now: number,
+): Promise<void> {
+  const settled = parseAll(await ledger().listSpace(workspace, canvasId))
     .filter((record) => !isOpen(record.stage))
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const gone = settled.filter(
@@ -169,38 +174,40 @@ async function prune(canvasId: string, now: number): Promise<void> {
       index >= KEEP_SETTLED || now - record.updatedAt > KEEP_SETTLED_MS,
   );
   if (gone.length === 0) return;
-  await ledger.remove(gone.map((record) => record.requestId));
+  await ledger().remove(
+    workspace,
+    canvasId,
+    gone.map((record) => record.requestId),
+  );
   await removeBlobs(
     canvasId,
     gone.flatMap((record) => (record.grounding ? [record.grounding.blob] : [])),
   );
 }
 
-/**
- * The Spaces of each Workspace known to hold dispatches, once the Workspace
- * has been looked through. The first read of a Workspace asks every Space; from
- * then on only these are asked, so the queue is not looked for in all of a
- * Workspace's Spaces each time it is polled. A Space is added here when a
- * dispatch is added to it; one that is gone only costs an answer of nothing.
- */
-const spacesWithDispatches = new Map<string, Set<string>>();
+/** The Workspaces whose rows of a Space that is gone have been looked for since the Server started. */
+const lookedForOrphans = new Set<string>();
 
-async function workspaceRows(openOnly: boolean): Promise<LedgerRow[]> {
+/**
+ * The rows of the open Workspace. The first read of a Workspace in this process
+ * also removes the rows of Spaces that are gone: a row is tied to its Space by
+ * nothing but its key, so a Space deleted while the Server was down, or by
+ * another path, leaves its rows behind.
+ */
+async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
   const workspace = workspaceId();
-  const known = spacesWithDispatches.get(workspace);
-  const found = await listWorkspaceRows(
-    [...(known ?? (await getStructuredStore().spaces().listIds()))].map((id) =>
-      space(id),
-    ),
-    workspace,
-    // The first look at a Workspace takes everything, to learn which Spaces hold any.
-    { openOnly: known ? openOnly : false },
-  );
-  if (!known)
-    spacesWithDispatches.set(workspace, new Set(found.map((r) => r.canvasId)));
-  return (openOnly && !known ? found.filter((row) => row.open) : found).sort(
-    (a, b) => a.createdAt - b.createdAt,
-  );
+  const rows = await ledger().listWorkspace(workspace, { openOnly });
+  if (lookedForOrphans.has(workspace)) return rows;
+  const present = new Set(await getStructuredStore().spaces().listIds());
+  const orphans = rows.filter((row) => !present.has(row.canvasId));
+  for (const canvasId of new Set(orphans.map((row) => row.canvasId)))
+    await ledger().remove(
+      workspace,
+      canvasId,
+      orphans.filter((o) => o.canvasId === canvasId).map((o) => o.requestId),
+    );
+  lookedForOrphans.add(workspace);
+  return rows.filter((row) => present.has(row.canvasId));
 }
 
 export const dispatchStore = {
@@ -218,8 +225,18 @@ export const dispatchStore = {
     },
     now = Date.now(),
   ): Promise<{ record: DispatchRecord; created: boolean }> {
-    const ledger = await ledgerOf(space(body.canvasId), true);
-    if (!ledger) throw new Error(`Space ${body.canvasId} does not exist`);
+    const key = {
+      workspaceId: context.workspaceId,
+      canvasId: body.canvasId,
+      requestId: body.requestId,
+    };
+    // A request the Space already holds answers with what it holds, writing nothing.
+    const held = await ledger().read(key);
+    if (held) {
+      const existing = parse(held);
+      if (!existing) throw new Error('The stored dispatch cannot be read');
+      return { record: existing, created: false };
+    }
     const { groundingVisual, ...turn } = body.turn;
     const record: DispatchRecord = {
       requestId: body.requestId,
@@ -244,15 +261,14 @@ export const dispatchStore = {
       );
       record.grounding = { blob: name, visual };
     }
-    const stored = await ledger.insert(toRow(record));
+    const stored = await ledger().insert(toRow(record));
     if (!stored.created) {
       // A retry of a request the Space already holds: its blob is the first one's.
       const existing = parse(stored.row);
       if (!existing) throw new Error('The stored dispatch cannot be read');
       return { record: existing, created: false };
     }
-    spacesWithDispatches.get(context.workspaceId)?.add(body.canvasId);
-    await prune(body.canvasId, now);
+    await prune(context.workspaceId, body.canvasId, now);
     return { record, created: true };
   },
 
@@ -277,30 +293,37 @@ export const dispatchStore = {
     >,
     now = Date.now(),
   ): Promise<DispatchRecord | undefined> {
-    const ledger = await ledgerOf(space(key.canvasId), false);
-    if (!ledger) return undefined;
+    const workspace = workspaceId();
     let dropped: string | undefined;
-    const row = await ledger.modify(key.requestId, (stored) => {
-      const record = parse(stored);
-      if (!record) return undefined;
-      const next: DispatchRecord = { ...record, ...patch, updatedAt: now };
-      if (next.stage === 'done') {
-        next.body = { ...next.body, turn: { content: next.body.turn.content } };
-        dropped = next.grounding?.blob;
-        delete next.grounding;
-      }
-      return toRow(next);
-    });
+    const row = await ledger().modify(
+      { ...key, workspaceId: workspace },
+      (stored) => {
+        const record = parse(stored);
+        if (!record) return undefined;
+        const next: DispatchRecord = { ...record, ...patch, updatedAt: now };
+        if (next.stage === 'done') {
+          next.body = {
+            ...next.body,
+            turn: { content: next.body.turn.content },
+          };
+          dropped = next.grounding?.blob;
+          delete next.grounding;
+        }
+        return toRow(next);
+      },
+    );
     const record = row && parse(row);
     if (!record) return undefined;
     if (dropped) await removeBlobs(key.canvasId, [dropped]);
-    if (!isOpen(record.stage)) await prune(key.canvasId, now);
+    if (!isOpen(record.stage)) await prune(workspace, key.canvasId, now);
     return record;
   },
 
   async get(key: DispatchKey): Promise<DispatchRecord | undefined> {
-    const ledger = await ledgerOf(space(key.canvasId), false);
-    const row = await ledger?.read(key.requestId);
+    const row = await ledger().read({
+      ...key,
+      workspaceId: workspaceId(),
+    });
     return row && parse(row);
   },
 

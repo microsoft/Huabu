@@ -2,77 +2,82 @@
 // Licensed under the MIT license.
 
 /**
- * Stand-ins for the storage a dispatch store sits on, for tests of what is
- * above it (the service and the delivery): the Spaces' ledgers are kept in
- * memory, so everything resolves in microtasks and fake timers still work,
- * and scratch blobs are a map. The real ledgers are tested on real storage in
- * `dispatch-ledger.test.ts`. `resetDispatchStorage()` starts every test from
- * nothing.
+ * A stand-in for `storage/index.js` for tests of what is above the dispatch
+ * store (the service and the delivery): the dispatch table is a map and the
+ * scratch blobs are maps too, so everything resolves in microtasks and fake
+ * timers still work. The real table is tested on real storage in
+ * `dispatch-store.contract.ts`. `resetDispatchStorage()` starts every test
+ * from nothing.
  */
 
-import type { LedgerRow, SpaceLedger } from './dispatch-ledger.js';
+import type { DispatchRow } from '../../storage/index.js';
 
-const ledgers = new Map<string, Map<string, LedgerRow>>();
+interface DispatchKey {
+  workspaceId: string;
+  canvasId: string;
+  requestId: string;
+}
+
+const rows = new Map<string, DispatchRow>();
 const uploads = new Map<string, Map<string, Buffer>>();
+const spaces = new Set<string>();
 
 export function resetDispatchStorage(): void {
-  ledgers.clear();
+  rows.clear();
   uploads.clear();
+  spaces.clear();
 }
 
-function memoryLedger(rows: Map<string, LedgerRow>): SpaceLedger {
-  return {
-    insert: async (row) => {
-      const existing = rows.get(row.requestId);
-      if (existing) return { row: existing, created: false };
-      rows.set(row.requestId, row);
-      return { row, created: true };
-    },
-    read: async (requestId) => rows.get(requestId),
-    modify: async (requestId, edit) => {
-      const current = rows.get(requestId);
-      if (!current) return undefined;
-      const next = edit(current);
-      if (next) rows.set(requestId, next);
-      return next ?? current;
-    },
-    list: async () =>
-      [...rows.values()].sort((a, b) => a.createdAt - b.createdAt),
-    remove: async (requestIds) => {
-      for (const id of requestIds) rows.delete(id);
-    },
-  };
-}
+const id = (key: DispatchKey) =>
+  JSON.stringify([key.workspaceId, key.canvasId, key.requestId]);
 
-/** What `vi.mock('./dispatch-ledger.js', …)` returns. */
-export const dispatchLedgerModule = {
-  ledgerOf: async (handle: { canvasId: string }, write: boolean) => {
-    const found = ledgers.get(handle.canvasId);
-    if (found) return memoryLedger(found);
-    if (!write) return undefined;
-    const created = new Map<string, LedgerRow>();
-    ledgers.set(handle.canvasId, created);
-    return memoryLedger(created);
+const byAge = (a: DispatchRow, b: DispatchRow) => a.createdAt - b.createdAt;
+
+const ledger = {
+  insert: async (row: DispatchRow) => {
+    spaces.add(row.canvasId);
+    const existing = rows.get(id(row));
+    if (existing) return { row: existing, created: false };
+    rows.set(id(row), row);
+    return { row, created: true };
   },
-  listWorkspaceRows: async (
-    _handles: unknown,
+  read: async (key: DispatchKey) => rows.get(id(key)),
+  modify: async (
+    key: DispatchKey,
+    edit: (row: DispatchRow) => DispatchRow | undefined,
+  ) => {
+    const current = rows.get(id(key));
+    if (!current) return undefined;
+    const next = edit(current);
+    if (next) rows.set(id(key), next);
+    return next ?? current;
+  },
+  listSpace: async (workspaceId: string, canvasId: string) =>
+    [...rows.values()]
+      .filter((r) => r.workspaceId === workspaceId && r.canvasId === canvasId)
+      .sort(byAge),
+  listWorkspace: async (workspaceId: string, options: { openOnly: boolean }) =>
+    [...rows.values()]
+      .filter(
+        (r) => r.workspaceId === workspaceId && (!options.openOnly || r.open),
+      )
+      .sort(byAge),
+  remove: async (
     workspaceId: string,
-    options: { openOnly: boolean },
-  ) =>
-    [...ledgers.values()].flatMap((rows) =>
-      [...rows.values()].filter(
-        (row) =>
-          row.workspaceId === workspaceId && (!options.openOnly || row.open),
-      ),
-    ),
+    canvasId: string,
+    requestIds: readonly string[],
+  ) => {
+    for (const requestId of requestIds)
+      rows.delete(id({ workspaceId, canvasId, requestId }));
+  },
 };
 
 function spaceOf(canvasId: string) {
+  spaces.add(canvasId);
   const blobs = uploads.get(canvasId) ?? new Map<string, Buffer>();
   uploads.set(canvasId, blobs);
   return {
     canvasId,
-    extension: async () => null,
     uploads: {
       put: async (name: string, body: Buffer) => {
         blobs.set(name, body);
@@ -86,9 +91,10 @@ function spaceOf(canvasId: string) {
 
 /** What a test's `vi.mock('…/storage/index.js', …)` returns. */
 export const dispatchStorageModule = {
+  createDispatchLedger: () => ledger,
   space: spaceOf,
   getStructuredStore: () => ({
-    spaces: () => ({ listIds: async () => [...ledgers.keys()] }),
+    spaces: () => ({ listIds: async () => [...spaces] }),
   }),
 };
 

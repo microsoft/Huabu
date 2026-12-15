@@ -12,9 +12,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
-import { ledgerOf } from './dispatch-ledger.js';
 import { dispatchStore, type DispatchKey } from './dispatch-store.js';
-import { createSpace, deleteSpace, space } from '../../storage/index.js';
+import {
+  createSpace,
+  deleteSpace,
+  createDispatchLedger,
+  getStructuredStore,
+  space,
+} from '../../storage/index.js';
 import { describeProfile, mountTestWorkspace } from '../../storage/testing.js';
 import { getWorkspaceHandle } from '../../workspace.js';
 
@@ -294,7 +299,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       expect(await dispatchStore.get(key('kept', otherCanvasId))).toBeDefined();
     });
 
-    it('goes with its Space', async () => {
+    it('is gone once its Space is, with its screenshot', async () => {
       await dispatchStore.add(
         body('r1', { turn: { content: 'x', groundingVisual: grounding } }),
         context(),
@@ -310,7 +315,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       expect(await dispatchStore.stored()).toHaveLength(1);
     });
 
-    it('is still there after the Server restarts, and is found without asking each Space', async () => {
+    it('is still there after the Server restarts, and is found with one query for the Workspace', async () => {
       await dispatchStore.add(body('r1'), context(), 100);
       await dispatchStore.add(
         body('r2', { canvasId: otherCanvasId }),
@@ -327,8 +332,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
 
     it('drops a stored dispatch it cannot read without losing the others, and still shows it to the sweep', async () => {
       await dispatchStore.add(body('r1'), context(), 100);
-      const ledger = await ledgerOf(space(canvasId), true);
-      await ledger?.insert({
+      await createDispatchLedger(getStructuredStore()).insert({
         requestId: 'damaged',
         canvasId,
         workspaceId: context().workspaceId,

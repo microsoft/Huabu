@@ -17,10 +17,6 @@ const world = vi.hoisted(() => ({
   hangNextInvoke: false,
 }));
 
-vi.mock('./dispatch-ledger.js', async () => {
-  const support = await import('./dispatch-storage.test-support.js');
-  return support.dispatchLedgerModule;
-});
 vi.mock('../../storage/index.js', async () => {
   const support = await import('./dispatch-storage.test-support.js');
   const { dispatchStorageModule: storage } = support;

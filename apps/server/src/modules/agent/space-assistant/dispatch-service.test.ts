@@ -18,10 +18,6 @@ const settings = vi.hoisted(() => ({
   profile: 'claude' as string | null,
 }));
 
-vi.mock('./dispatch-ledger.js', async () => {
-  const support = await import('./dispatch-storage.test-support.js');
-  return support.dispatchLedgerModule;
-});
 vi.mock('../../storage/index.js', async () => {
   const support = await import('./dispatch-storage.test-support.js');
   return support.dispatchStorageModule;
@@ -441,13 +437,15 @@ describe('SpaceDispatchService', () => {
     await settled(service, 'r1');
     // An id is the page's choice within its Space: another Space's is another dispatch.
     expect(await service.get('r1', 'space-2')).toBeUndefined();
+    // Another Workspace holds its own dispatches: this id is not in it.
     ws.id = 'w2';
     expect(await service.get('r1', 'space-1')).toBeUndefined();
+    ws.id = 'w1';
+    // The same id from another person is refused, not answered.
+    ws.owner = 'someone-else';
     await expect(service.submit(body('r1'))).rejects.toBeInstanceOf(
       DispatchConflictError,
     );
-    ws.id = 'w1';
-    ws.owner = 'someone-else';
     expect(await service.get('r1', 'space-1')).toBeUndefined();
   });
 
@@ -585,9 +583,9 @@ describe('SpaceDispatchService', () => {
     });
     await service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 80));
+    ws.id = 'w1';
     expect((await dispatchStore.get(key('r1')))?.stage).toBe('queued');
     expect(deps.deliverNewWorker).not.toHaveBeenCalled();
-    ws.id = 'w1';
   });
 
   it('waits when the Workspace cannot be held or is not the one the dispatch was sent in', async () => {
