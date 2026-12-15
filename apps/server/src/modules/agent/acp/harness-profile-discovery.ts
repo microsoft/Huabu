@@ -3,8 +3,14 @@
 
 import { CUSTOM_COMMAND_WRAPPER_ID } from '@agentlet/protocol';
 
+import { getDeviceNamesOf } from './device-names.js';
 import { createKeyedMutex } from '../../../utils/keyed-mutex.js';
-import { formatAgentletDeviceDisplayName } from '../agentlet-device-display.js';
+import { connectedAgentletOwner } from '../../identity/agent-credentials.js';
+import {
+  formatAgentletDeviceDisplayName,
+  renameDeviceInAutomaticAlias,
+  resolveAgentletDeviceDisplayName,
+} from '../agentlet-device-display.js';
 
 import type {
   AgentProfile,
@@ -78,9 +84,49 @@ export function mergeProfileCustomData(
   return source ? { ...customData, [SOURCE_KEY]: { ...source } } : customData;
 }
 
+/**
+ * Bring the automatic Profiles of one device in line with the name it now
+ * goes by. An automatic alias is written once, when the Profile is found, so
+ * a rename (or a hostname change) would otherwise leave the old device name
+ * in it. Only aliases still of the automatic form carrying one of
+ * `previousNames` are changed; one the user has edited is not.
+ */
+export async function syncAutomaticAliasesToDeviceName(
+  registry: Pick<AgentProfileRegistry, 'listProfiles' | 'patchProfile'>,
+  agentletId: string,
+  previousNames: readonly string[],
+  newName: string,
+  log: Pick<FastifyBaseLogger, 'warn'>,
+): Promise<void> {
+  for (const profile of await registry.listProfiles()) {
+    if (profile.agentletId !== agentletId) continue;
+    const source = parseSource(profile.customData?.[SOURCE_KEY]);
+    if (source?.agentletId !== agentletId) continue;
+    const alias = renameDeviceInAutomaticAlias(
+      profile.alias,
+      previousNames,
+      newName,
+    );
+    if (alias === undefined) continue;
+    try {
+      await registry.patchProfile(profile.id, {
+        alias,
+        expectedRevision: profile.revision ?? 0,
+      });
+    } catch (error) {
+      // A concurrent edit wins; the next connection looks again.
+      log.warn(
+        { agentletId, profileId: profile.id, err: error },
+        '[acp] could not rename the device in an automatic alias',
+      );
+    }
+  }
+}
+
 interface DiscoveryGateway {
   getAgentlets(filter: { status: 'connected' }): Array<{
     agentletId: string;
+    metadata?: Readonly<Record<string, unknown>>;
     agentletProfile?: {
       machine?: {
         hostname?: string;
@@ -103,7 +149,7 @@ interface DiscoveryGateway {
 
 type ProfileRegistry = Pick<
   AgentProfileRegistry,
-  'listProfiles' | 'createProfile'
+  'listProfiles' | 'createProfile' | 'patchProfile'
 >;
 
 interface DiscoveryOptions {
@@ -148,6 +194,33 @@ export function registerHarnessProfileDiscovery({
     const registry = getRegistry();
     if (!registry) throw new Error('Agent Profile registry is not ready');
 
+    const connection = gateway
+      .getAgentlets({ status: 'connected' })
+      .find((candidate) => candidate.agentletId === agentletId);
+    const machine = connection?.agentletProfile?.machine;
+    const generatedName = formatAgentletDeviceDisplayName(machine);
+    const deviceName = resolveAgentletDeviceDisplayName(
+      agentletId,
+      machine,
+      // Names are kept per person, and no call of theirs is running here.
+      await getDeviceNamesOf(
+        connection
+          ? connectedAgentletOwner({ metadata: connection.metadata ?? {} })
+          : null,
+      ),
+    );
+    if (obsolete()) return;
+    // A Profile found before its device was renamed still carries the
+    // machine's own name.
+    await syncAutomaticAliasesToDeviceName(
+      registry,
+      agentletId,
+      [generatedName],
+      deviceName,
+      log,
+    );
+    if (obsolete()) return;
+
     for (const harness of result.harnesses) {
       if (harness.id === CUSTOM_COMMAND_WRAPPER_ID) continue;
       for (const diagnostic of harness.diagnostics ?? []) {
@@ -179,12 +252,7 @@ export function registerHarnessProfileDiscovery({
         );
       });
       if (existing) continue;
-      const connection = gateway
-        .getAgentlets({ status: 'connected' })
-        .find((candidate) => candidate.agentletId === agentletId);
-      const defaultAlias = `${harness.displayName} (${formatAgentletDeviceDisplayName(
-        connection?.agentletProfile?.machine,
-      )})`;
+      const defaultAlias = `${harness.displayName} (${deviceName})`;
       const common = {
         agentletId,
         alias: profiles.some((profile) => profile.alias === defaultAlias)

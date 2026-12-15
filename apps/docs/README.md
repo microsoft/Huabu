@@ -1,5 +1,7 @@
 # Huabu User Handbook
 
+The landing page streams MP4s from the dedicated [media release](https://github.com/microsoft/Huabu/releases/tag/media), not a desktop version. Keep the `media` tag and asset names stable when maintaining releases. Posters, screenshots and WebVTT tracks ship with `landingpage/`. The root README links to `#overview`, `#agent-progress`, `#ink-sketch` and `#follow-up` on the published page.
+
 This package contains the public Huabu website at [https://microsoft.github.io/Huabu/](https://microsoft.github.io/Huabu/). The static landing page is served at the site root, while the Vite-powered User Handbook is served from [`/docs/`](https://microsoft.github.io/Huabu/docs/).
 
 The landing page source lives in `landingpage/`. Its handbook links and local assets are deployment-relative. The production build copies it into the artifact root after prerendering the handbook, replaces explicit metadata placeholders with canonical and social-preview URLs derived from `DOCS_BASE_PATH` and `DOCS_CANONICAL_ORIGIN`, and validates both parts as one deployable site. The social-preview image is stored alongside the landing page source and copied into the artifact rather than loaded from an external host.

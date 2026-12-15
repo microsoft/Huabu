@@ -191,7 +191,7 @@ describe('ordinary Profile catalog routes', () => {
     });
     expect(renamed.statusCode).toBe(404);
   });
-  it('renames an exact device without changing Profile identity or aliases', async () => {
+  it('renames an exact device without changing Profile identity', async () => {
     const server = await setup();
     const response = await server.inject({
       method: 'PATCH',
@@ -205,6 +205,40 @@ describe('ordinary Profile catalog routes', () => {
       'My workstation',
     );
     expect(mocks.registry.patchProfile).not.toHaveBeenCalled();
+  });
+
+  it('renames the device inside automatic aliases, but not an alias the user wrote', async () => {
+    const server = await setup();
+    mocks.registry.listProfiles.mockResolvedValue([
+      {
+        ...commandProfile,
+        id: 'auto',
+        alias: 'Codex (machine-a-host: linux x64)',
+        revision: 3,
+        customData: { discoveredAgent: source },
+      },
+      {
+        ...commandProfile,
+        id: 'edited',
+        alias: 'My Codex',
+        customData: { discoveredAgent: source },
+      },
+      {
+        ...commandProfile,
+        id: 'manual',
+        alias: 'Codex (machine-a-host: linux x64)',
+      },
+    ]);
+    const response = await server.inject({
+      method: 'PATCH',
+      url: '/api/acp/devices/machine-a',
+      payload: { displayName: 'Workstation' },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(mocks.registry.patchProfile).toHaveBeenCalledExactlyOnceWith(
+      'auto',
+      { alias: 'Codex (Workstation)', expectedRevision: 3 },
+    );
   });
 
   it.each([

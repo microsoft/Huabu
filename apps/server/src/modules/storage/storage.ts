@@ -915,6 +915,18 @@ function guardedBlobScope(
     }
   }
 
+  const canMoveTo = delegate.canMoveTo?.bind(delegate);
+  const moveIfUnchanged = delegate.moveIfUnchanged?.bind(delegate);
+
+  function admitted<T>(operation: () => Promise<T>): Promise<T> {
+    return withSpacePutAdmission(workspaceKey, canvasId, async () => {
+      assertActiveWorkspace(workspaceKey, canvasId);
+      await requireSpace();
+      assertActiveWorkspace(workspaceKey, canvasId);
+      return operation();
+    });
+  }
+
   return {
     async put(name: string, body: Readable | Buffer): Promise<BlobInfo> {
       try {
@@ -964,6 +976,12 @@ function guardedBlobScope(
     deleteAll(): Promise<void> {
       return delegate.deleteAll();
     },
+    // Both create folders or publish a file, so they are admitted like `put`.
+    canMoveTo: canMoveTo && ((to) => admitted(() => canMoveTo(to))),
+    moveIfUnchanged:
+      moveIfUnchanged &&
+      ((name, updatedAt, to) =>
+        admitted(() => moveIfUnchanged(name, updatedAt, to))),
   };
 }
 

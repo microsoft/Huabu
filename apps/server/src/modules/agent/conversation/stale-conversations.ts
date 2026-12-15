@@ -20,6 +20,7 @@ import { space } from '../../storage/index.js';
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import { acquireWorkspaceOperationLease } from '../../workspace.js';
 import {
+  DamagedEventLogError,
   conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
@@ -42,9 +43,14 @@ export interface StaleConversations {
   readonly undated: number;
 }
 
+/** Told of each conversation whose event log is damaged. */
+type OnDamaged = (threadId: string, damage: DamagedEventLogError) => void;
+
 /**
  * When a conversation was last used, in epoch ms; `undefined` when it holds
  * no event to tell by.
+ *
+ * @throws DamagedEventLogError when the event log has a damaged line.
  *
  * Every turn starts and ends with an event, so the last one dates the last
  * time the conversation was used.
@@ -64,11 +70,17 @@ async function lastActivity(
  *
  * @param ownedThreadIds The threads the Space's Agent Nodes own.
  * @param before Epoch ms; a conversation active at or after it is not stale.
+ * A conversation whose event log is damaged is not stale, and is not counted
+ * as undated: `onDamaged` hears of it instead.
  */
 export async function findStaleConversations(
   canvasId: string,
   ownedThreadIds: ReadonlySet<string>,
-  options: { readonly before: number; readonly signal?: AbortSignal },
+  options: {
+    readonly before: number;
+    readonly signal?: AbortSignal;
+    readonly onDamaged?: OnDamaged;
+  },
 ): Promise<StaleConversations> {
   const namespace = canvasAcpNamespace(canvasId);
   const threads = new Map<string, string>();
@@ -83,7 +95,15 @@ export async function findStaleConversations(
     if (isSpaceRouterThread(threadId)) continue;
     // Before the date: whatever happens after is then seen as a change.
     const stamp = await conversationStamp(namespace, threadId);
-    const used = await lastActivity(namespace, threadId);
+    let used: number | undefined;
+    try {
+      used = await lastActivity(namespace, threadId);
+    } catch (error) {
+      if (!(error instanceof DamagedEventLogError)) throw error;
+      // When it ended cannot be told: taken to be alive, and not stale.
+      options.onDamaged?.(threadId, error);
+      continue;
+    }
     if (used === undefined) {
       undated += 1;
       continue;
@@ -129,7 +149,11 @@ export async function removeStaleConversation(
   try {
     // A turn may have run, or a node may have taken the conversation up,
     // between the finding and the lease.
-    const used = await lastActivity(namespace, threadId);
+    const used = await lastActivity(namespace, threadId).catch((error) => {
+      // Damaged since it was found: when it ended cannot be told.
+      if (error instanceof DamagedEventLogError) return undefined;
+      throw error;
+    });
     if (used === undefined || used >= options.before) return false;
     if (!(await options.stillUnowned())) return false;
     await agenetes.close(threadId, namespace);

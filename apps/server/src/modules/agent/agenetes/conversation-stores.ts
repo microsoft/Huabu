@@ -20,6 +20,8 @@
  * Agenetes explicitly treats as non-persistent.
  */
 
+import { readFileSync } from 'node:fs';
+
 import {
   FileEventLogStore,
   FileThreadStore,
@@ -40,6 +42,7 @@ import {
   SqliteThreadStore,
   SqliteTurnStore,
 } from './sqlite-stores.js';
+import { safeJoin } from '../../../utils/fs.js';
 import { logger } from '../../../utils/logger.js';
 import {
   getStructuredStore,
@@ -264,21 +267,81 @@ export const conversationEventLogStore: EventLogStore = {
 };
 
 /**
+ * An event log kept as a file in which a line is not JSON, or a record is of
+ * no known shape. Only that file is damaged: it says which, and carries the
+ * whole text, so that a reader which cannot use the records can still look
+ * through it.
+ */
+export class DamagedEventLogError extends Error {
+  constructor(
+    readonly file: string,
+    /** The 1-based line of the first damage; unknown for a record of no known shape. */
+    readonly line: number | undefined,
+    /** The file's text as stored, damaged lines included. */
+    readonly text: string,
+    options: { cause: unknown },
+  ) {
+    super(
+      `Damaged event log '${file}'${line === undefined ? '' : ` at line ${line}`}`,
+      options,
+    );
+    this.name = 'DamagedEventLogError';
+  }
+}
+
+/** Where a file-backed thread's event log is, as `FileEventLogStore` keeps it. */
+function eventLogFile(namespace: Namespace, threadId: string): string {
+  return safeJoin(
+    namespace.storage?.root ?? '',
+    'chat_v2',
+    `${threadId}.events.jsonl`,
+  );
+}
+
+/**
+ * The damage {@link FileEventLogStore.readRecordsStrict} refused a file for,
+ * or `undefined` when it refused for another reason (the file cannot be
+ * opened): that one is not a property of the log.
+ */
+function damageOf(
+  namespace: Namespace,
+  threadId: string,
+  error: unknown,
+): DamagedEventLogError | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const parse = error.cause instanceof SyntaxError;
+  if (!parse && !error.message.startsWith('Unknown record')) return undefined;
+  const file = eventLogFile(namespace, threadId);
+  const line = /^Cannot parse line (\d+) of /.exec(error.message)?.[1];
+  return new DamagedEventLogError(
+    file,
+    line === undefined ? undefined : Number(line),
+    readFileSync(file, 'utf8'),
+    { cause: error },
+  );
+}
+
+/**
  * A thread's event records for a reader that decides from all of them, such as
- * the artifact sweep: where the log is a file, a damaged line or an unreadable
- * file throws rather than reading as a shorter log. The other backings answer
- * from a database, whose failures already throw.
+ * the artifact sweep: where the log is a file, an unreadable file throws
+ * rather than reading as a shorter log, and so does a damaged one, as a
+ * {@link DamagedEventLogError} that tells the two apart. The other backings
+ * answer from a database, whose failures already throw.
  */
 export function readEventRecordsStrict(
   namespace: Namespace,
   threadId: string,
   sinceSeq?: number,
 ): Promise<EventLogRecord[]> {
-  return inNamespace(namespace, (current, backing) =>
-    backing.events instanceof FileEventLogStore
-      ? backing.events.readRecordsStrict(current, threadId, sinceSeq)
-      : backing.events.readRecords(current, threadId, sinceSeq),
-  );
+  return inNamespace(namespace, (current, backing) => {
+    if (!(backing.events instanceof FileEventLogStore))
+      return backing.events.readRecords(current, threadId, sinceSeq);
+    try {
+      return backing.events.readRecordsStrict(current, threadId, sinceSeq);
+    } catch (error) {
+      throw damageOf(current, threadId, error) ?? error;
+    }
+  });
 }
 
 export const conversationTurnStore = {

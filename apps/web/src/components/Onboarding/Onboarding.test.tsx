@@ -13,6 +13,7 @@ import type { WorkspaceDescriptor } from '../../api/workspace';
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   remoteServer: false,
+  desktop: false,
   /** The switch actions used once a Workspace is already open. */
   switcher: {
     busy: false,
@@ -50,7 +51,11 @@ vi.mock('react-i18next', () => ({
 vi.mock('../Common/Toast', () => ({ toast: mocks.toast }));
 vi.mock('../../hooks/useElectron', () => ({
   getElectronBridge: () =>
-    mocks.remoteServer ? { isRemoteServer: true } : null,
+    mocks.desktop
+      ? { tabs: { context: { role: 'home' } } }
+      : mocks.remoteServer
+        ? { isRemoteServer: true }
+        : null,
 }));
 vi.mock('./remoteServer', () => ({
   remoteServerHost: () => (mocks.remoteServer ? window.location.host : null),
@@ -138,6 +143,7 @@ const failWith = (reason: string) => async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.remoteServer = false;
+  mocks.desktop = false;
   Object.assign(mocks.state, {
     mode: 'free',
     isReady: false,
@@ -349,6 +355,12 @@ it('shows the language on the first screen, and no step strip outside the guide'
   await render();
   expect(guide().querySelector('[data-testid="language-menu"]')).not.toBeNull();
   expect(guide().querySelector('ol')).toBeNull();
+});
+
+it('leaves the language to the agreement in the desktop app, which comes first there', async () => {
+  mocks.desktop = true;
+  await render();
+  expect(guide().querySelector('[data-testid="language-menu"]')).toBeNull();
 });
 
 it('moves on to the Agents once the Home folder is open, and back from the strip', async () => {

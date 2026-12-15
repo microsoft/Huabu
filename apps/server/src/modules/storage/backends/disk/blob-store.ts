@@ -28,6 +28,7 @@ import {
   rm,
   stat,
   unlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -60,6 +61,7 @@ import type {
   BlobRead,
   BlobScope,
   BlobStore,
+  MovableBlobArea,
   SpaceBlobs,
 } from '../../ports/blob.js';
 import type { StorageHealth } from '../../ports/common.js';
@@ -354,6 +356,67 @@ class DiskBlobScope implements BlobScope {
         return true;
       } catch (err) {
         if (isMissing(err)) return false;
+        throw err;
+      }
+    });
+  }
+
+  /**
+   * Try an empty file rather than compare device numbers: two folders of one
+   * device can still refuse a rename (bind mounts), and an empty file needs
+   * no free space but an entry.
+   */
+  async canMoveTo(to: MovableBlobArea): Promise<boolean> {
+    const from = this.#placement();
+    const toDir = scopePlacement(to, this.#root(this.#canvasId)).directory;
+    const name = `${TEMP_PREFIX}${randomUUID()}`;
+    const probe = path.join(from.directory, name);
+    const landed = path.join(toDir, name);
+    try {
+      await mkdir(from.directory, { recursive: true });
+      await mkdir(toDir, { recursive: true });
+      await writeFile(probe, '');
+      await renameOverWithRetry(probe, landed);
+      return true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'EXDEV') return false;
+      // No entry free for the probe says nothing about renaming a file that
+      // exists, which needs none: let the move itself find out.
+      if (code === 'ENOSPC') return true;
+      throw err;
+    } finally {
+      await rm(probe, { force: true }).catch(() => {});
+      await rm(landed, { force: true }).catch(() => {});
+    }
+  }
+
+  async moveIfUnchanged(
+    name: string,
+    updatedAt: number,
+    to: MovableBlobArea,
+  ): Promise<boolean> {
+    const placement = this.#placement();
+    const safe = this.#assertMember(placement, name);
+    const toDir = scopePlacement(to, this.#root(this.#canvasId)).directory;
+    const full = blobPath(placement.directory, safe);
+    const landed = blobPath(toDir, safe);
+    await mkdir(toDir, { recursive: true });
+    return serializePublish(full, async () => {
+      const current = await this.#headAt(placement.directory, safe);
+      if (!current || current.updatedAt !== updatedAt) return false;
+      try {
+        // A rename keeps the time of the last write, but a move counts as one:
+        // the hold in `held` runs from now, not from the age that got the
+        // file set aside. Done first, so a failure leaves the file in place
+        // and merely younger.
+        const now = new Date();
+        await utimes(full, now, now);
+        await renameOverWithRetry(full, landed);
+        return true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code === 'ENOENT' || code === 'EXDEV') return false;
         throw err;
       }
     });

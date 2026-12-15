@@ -135,3 +135,55 @@ describe('DiskBlobStore temp file hygiene', () => {
     }
   });
 });
+
+describe('DiskBlobStore moves between areas', () => {
+  const canvasId = 'canvas-under-test';
+  let root = '';
+
+  beforeAll(() => {
+    root = mkdtempSync(path.join(tmpdir(), 'huabu-blob-move-'));
+    workspaceState.path = root;
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  it('renames a blob that is unchanged, and counts the move as a write', async () => {
+    const { artifacts, held } = new DiskBlobStore(canvasRoot).space(canvasId);
+    await artifacts.put('moves.bin', Buffer.from('bytes'));
+    const looked = await artifacts.head('moves.bin');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(await artifacts.canMoveTo?.('held')).toBe(true);
+    expect(
+      await artifacts.moveIfUnchanged?.(
+        'moves.bin',
+        looked?.updatedAt ?? 0,
+        'held',
+      ),
+    ).toBe(true);
+
+    expect(await artifacts.head('moves.bin')).toBeNull();
+    expect(await held.read('moves.bin')).toEqual(Buffer.from('bytes'));
+    expect((await held.head('moves.bin'))?.updatedAt).toBeGreaterThan(
+      looked?.updatedAt ?? 0,
+    );
+    // The probe leaves nothing behind in either area.
+    expect(readdirSync(path.join(root, canvasId, '.held'))).toEqual([
+      'moves.bin',
+    ]);
+    expect(readdirSync(path.join(root, canvasId, '.artifacts'))).toEqual([]);
+  });
+
+  it('leaves a blob that was written since, or is gone', async () => {
+    const { artifacts, held } = new DiskBlobStore(canvasRoot).space(canvasId);
+    await artifacts.put('stale.bin', Buffer.from('one'));
+
+    expect(await artifacts.moveIfUnchanged?.('stale.bin', 1, 'held')).toBe(
+      false,
+    );
+    expect(await artifacts.read('stale.bin')).toEqual(Buffer.from('one'));
+    expect(await held.head('stale.bin')).toBeNull();
+    expect(await artifacts.moveIfUnchanged?.('none.bin', 1, 'held')).toBe(
+      false,
+    );
+  });
+});

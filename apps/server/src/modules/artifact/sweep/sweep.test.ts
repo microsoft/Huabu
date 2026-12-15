@@ -2,7 +2,6 @@
 // Licensed under the MIT license.
 
 import {
-  appendFileSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -16,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
+import { createMentionScanner } from './mentions.js';
 import { sweepWorkspace, type SweepOptions } from './sweep.js';
 import {
   conversationEventLogStore,
@@ -697,21 +697,107 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
     });
 
-    it('changes nothing when an event log has a damaged line', async () => {
-      const root = canvasAcpNamespace(canvasId).storage?.root;
-      // Only a conversation kept as files can have a damaged one.
-      if (!root) return;
-      appendFileSync(
-        path.join(root, 'chat_v2', `${threadId}.events.jsonl`),
-        'not json\n',
-      );
+    describe('an event log with a damaged line', () => {
+      /** The log of a thread, or `undefined` when it is not kept as a file. */
+      const logOf = (thread: string): string | undefined => {
+        const root = canvasAcpNamespace(canvasId).storage?.root;
+        return root
+          ? path.join(root, 'chat_v2', `${thread}.events.jsonl`)
+          : undefined;
+      };
 
-      await expect(sweep(15)).rejects.toThrow(/Cannot parse line/);
+      /**
+       * A write cut short, followed by the records after it: a line that is
+       * not the last and is not JSON, naming `name` where nothing reads it.
+       */
+      const damage = (thread: string, name: string): boolean => {
+        const file = logOf(thread);
+        if (!file) return false;
+        const [first = '', ...rest] = readFileSync(file, 'utf8').split('\n');
+        writeFileSync(
+          file,
+          [
+            first,
+            `{"seq":9,"ts":1,"event":{"type":"tool_call","data":"${name}`,
+            ...rest,
+          ].join('\n'),
+        );
+        return true;
+      };
 
-      expect(await names(canvasId, 'held')).toEqual([]);
-      expect(await names(canvasId, 'artifacts')).toEqual(
-        [...USED, ...UNUSED, FOREIGN].sort(),
-      );
+      it('does not end the pass, and counts every name in the log as in use', async () => {
+        if (!damage(threadId, FILE.orphan)) return;
+
+        const report = await sweep(15);
+
+        expect(report.damagedConversations).toBe(1);
+        expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+        expect(await names(canvasId, 'held')).toEqual(
+          UNUSED.filter((name) => name !== FILE.orphan).sort(),
+        );
+      });
+
+      it('is counted and kept in report mode too', async () => {
+        if (!damage(threadId, FILE.orphan)) return;
+
+        const report = await sweep(15, 'report');
+
+        expect(report.damagedConversations).toBe(1);
+        expect(report.setAside.count).toBe(UNUSED.length - 1);
+      });
+
+      it('is told of even when every name was already found', async () => {
+        if (!damage(threadId, FILE.orphan)) return;
+        const damaged: string[] = [];
+
+        await feedConversationMentions(canvasId, createMentionScanner([]), {
+          onDamaged: (thread) => damaged.push(thread),
+        });
+
+        expect(damaged).toEqual([threadId]);
+      });
+
+      it('counts none when no log is damaged', async () => {
+        expect((await sweep(15)).damagedConversations).toBe(0);
+      });
+
+      it('ends the pass when the log cannot be read at all', async () => {
+        const file = logOf(threadId);
+        if (!file) return;
+        rmSync(file);
+        mkdirSync(file);
+
+        await expect(sweep(15)).rejects.toThrow(/Cannot read/);
+
+        expect(await names(canvasId, 'held')).toEqual([]);
+      });
+
+      it('keeps a conversation no node owns, whatever its age', async () => {
+        const lost = 'thread-sweep-damaged';
+        const namespace = canvasAcpNamespace(canvasId);
+        await conversationThreadStore.upsert(
+          namespace,
+          lost,
+          threadRecord(canvasId, lost),
+        );
+        await conversationEventLogStore.appendTurnStart(namespace, lost, null);
+        await conversationEventLogStore.append(namespace, lost, {
+          type: 'end',
+          data: {},
+        });
+        if (!damage(lost, FILE.orphan)) return;
+
+        const report = await sweep(15);
+
+        expect(report.conversationsRemoved).toBe(0);
+        expect(report.damagedConversations).toBe(1);
+        expect(
+          (await conversationThreadStore.list(namespace)).map(
+            (record) => record.spec.threadId,
+          ),
+        ).toContain(lost);
+        expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      });
     });
 
     it('keeps the images of a page a node took up after the Spaces were read', async () => {

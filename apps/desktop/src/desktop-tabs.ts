@@ -13,6 +13,7 @@ import {
   WebContentsView,
 } from 'electron';
 
+import { raiseEula } from './eula-overlay.js';
 import { classifyLink } from './link-targets.js';
 import { PagePreviews } from './page-previews.js';
 import { isSameOrigin } from './server-target.js';
@@ -278,6 +279,7 @@ export class DesktopTabs {
     if (canvasId) this.configureSession?.(view.webContents.session);
     tab.view = view;
     this.win.contentView.addChildView(view);
+    raiseEula(this.win);
     const contents = view.webContents;
     this.guard(contents);
     contents.on(
@@ -1147,6 +1149,26 @@ export class DesktopTabs {
       (this.preferences[key] ?? null) !== expectedValue
     )
       throw new Error('Preferences changed in another Tab. Please try again.');
+    this.applyPreference(key, value, contents);
+  }
+
+  /**
+   * Set a preference on the app's own behalf rather than a page's: the
+   * agreement dialog's language choice. Every page is told.
+   */
+  setApplicationPreference(key: string, value: string): void {
+    if (!PREFERENCE_KEYS.includes(key) || value.length > 65_536)
+      throw new Error('Invalid application preference');
+    if ((this.preferences[key] ?? null) !== value)
+      this.applyPreference(key, value);
+  }
+
+  /** Store a preference and tell every page but the one that set it. */
+  private applyPreference(
+    key: string,
+    value: string | null,
+    from?: WebContents,
+  ): void {
     const preferences = { ...this.preferences };
     if (value === null) delete preferences[key];
     else preferences[key] = value;
@@ -1156,7 +1178,7 @@ export class DesktopTabs {
       this.win.webContents,
       ...this.tabs.flatMap((tab) => (tab.view ? [tab.view.webContents] : [])),
     ]) {
-      if (target !== contents && !target.isDestroyed())
+      if (target !== from && !target.isDestroyed())
         target.send('tabs:preference', { key, value });
     }
   }
