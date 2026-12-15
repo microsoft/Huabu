@@ -44,6 +44,7 @@ import { getDeviceNames, renameDevice } from './device-names.js';
 import {
   hasDiscoverySource,
   mergeProfileCustomData,
+  syncAutomaticAliasesToDeviceName,
 } from './harness-profile-discovery.js';
 import { readPickerDeviceId } from './picker-device.js';
 import {
@@ -63,7 +64,10 @@ import {
   getAgentDefaults,
   initializeAgentDefaults,
 } from '../agent-defaults.js';
-import { resolveAgentletDeviceDisplayName } from '../agentlet-device-display.js';
+import {
+  formatAgentletDeviceDisplayName,
+  resolveAgentletDeviceDisplayName,
+} from '../agentlet-device-display.js';
 
 import type { AgentletConnection } from '@agenetes/agentlet-host';
 import type {
@@ -169,7 +173,33 @@ const acpProfilesRoutes: FastifyPluginAsync = async (app) => {
         });
       }
       try {
-        await renameDevice(params.data.agentletId, body.data.displayName);
+        const { agentletId } = params.data;
+        const machine = getConnectedAgentlets().find(
+          (connection) => connection.agentletId === agentletId,
+        )?.agentletProfile?.machine;
+        const previous = resolveAgentletDeviceDisplayName(
+          agentletId,
+          machine,
+          await getDeviceNames(),
+        );
+        await renameDevice(agentletId, body.data.displayName);
+        // The name is saved either way; Profiles follow it on a best effort,
+        // and the next connection finishes what this leaves.
+        const registry = getAgentProfileRegistry();
+        if (registry) {
+          await syncAutomaticAliasesToDeviceName(
+            registry,
+            agentletId,
+            [previous, formatAgentletDeviceDisplayName(machine)],
+            body.data.displayName,
+            request.log,
+          ).catch((error: unknown) => {
+            request.log.warn(
+              { err: error, agentletId },
+              'Failed to follow a device rename in Profile aliases',
+            );
+          });
+        }
         return body.data;
       } catch (error) {
         request.log.error({ err: error }, 'Failed to save device name');

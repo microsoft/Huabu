@@ -36,6 +36,18 @@ export function openPersonalSettings<T>(fn: () => T): T {
 }
 
 /**
+ * Run `fn` in a member's personal settings, for work that is about them but
+ * does not come from a call of theirs, such as a device connecting. `null`
+ * reads the deployment's.
+ */
+export function runAsPersonalSettingsOf<T>(
+  principalId: string | null,
+  fn: () => T,
+): T {
+  return storage.run({ principalId, access: null }, fn);
+}
+
+/**
  * Record who the call this runs inside is for: a member's own settings and
  * access, including administrators.
  */
