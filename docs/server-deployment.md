@@ -223,7 +223,7 @@ Or connect the desktop client:
 pnpm start:desktop --server https://huabu.example.com
 ```
 
-Use the server's root URL. The desktop connects without starting a local server.
+Quit any running Huabu first (on macOS, closing the window is not enough): the source launcher shares its single-instance lock, and a second launch only focuses the existing window without applying `--server`. Use the server's root URL. The desktop connects without starting a local server.
 
 Before rerunning setup, stop the instance's Huabu and Vite servers; restart them afterward. To reset the connection token, use `pnpm run setup --reset-connection-token`.
 

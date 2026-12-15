@@ -56,7 +56,8 @@ export default function ServerAndDevices() {
       <H2>2. Open it from your devices</H2>
       <P>
         Use a browser, or run the desktop app from the source on that device,
-        with the server address:
+        with the server address. Quit any running Huabu first (on macOS, closing
+        the window is not enough), or the address is ignored:
       </P>
       <CodeBlock language="bash">
         {'pnpm install\npnpm start:desktop --server https://huabu.example.com'}
