@@ -267,6 +267,8 @@ export class SpaceDispatchService {
   >();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly pumpScheduled = new Set<string>();
+  /** Pauses before a run that failed outright may start again. */
+  private readonly backoffs = new Set<NodeJS.Timeout>();
   /** Scopes that had open dispatches when last looked at, so one that is switched away from is watched until it is back. */
   private readonly watching = new Set<string>();
   /** The tail of each Space's decisions, so they run in order. */
@@ -377,6 +379,12 @@ export class SpaceDispatchService {
     });
   }
 
+  /** A dispatch's run is over: it may be started again, and its Workspace is looked at. */
+  private release(record: DispatchRecord): void {
+    this.running.delete(idOf(record));
+    this.kickFor(record.workspaceId);
+  }
+
   /** Look again at a Workspace's queue after a pause, once, unless a look is already planned. */
   private retryPumpLater(workspaceId: string, scope: string): void {
     if (this.stopped || this.timers.has(scope)) return;
@@ -392,6 +400,8 @@ export class SpaceDispatchService {
   stop(): void {
     this.stopped = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
+    for (const timer of this.backoffs) clearTimeout(timer);
+    this.backoffs.clear();
     this.timers.clear();
   }
 
@@ -468,21 +478,31 @@ export class SpaceDispatchService {
         break;
       }
       this.running.add(idOf(record));
+      let failed = false;
       void this.run(
         record,
         record.stage === 'queued' ? this.reserveDecision(record) : undefined,
       )
-        .catch((error: unknown) =>
+        .catch((error: unknown) => {
           // The record stays as it is and is picked up again; nothing is lost.
+          failed = true;
           log.error(
             { error, requestId: record.requestId },
             'Dispatch run failed',
-          ),
-        )
+          );
+        })
         .finally(() => {
-          this.running.delete(idOf(record));
           this.live.delete(idOf(record));
-          this.kickFor(record.workspaceId);
+          if (!failed) return this.release(record);
+          // A run that could not even record its failure is tried again after a
+          // pause, kept running meanwhile so no other pump starts it: restarting
+          // it at once would loop on a store that is failing.
+          const timer = setTimeout(() => {
+            this.backoffs.delete(timer);
+            this.release(record);
+          }, PUMP_RETRY_MS);
+          timer.unref();
+          this.backoffs.add(timer);
         });
     }
     clearTimeout(this.timers.get(scope));

@@ -294,23 +294,20 @@ export const dispatchStore = {
   ): Promise<DispatchRecord | undefined> {
     const workspace = key.workspaceId;
     let dropped: string | undefined;
-    const row = await ledger().modify(
-      { ...key, workspaceId: workspace },
-      (stored) => {
-        const record = parse(stored);
-        if (!record) return undefined;
-        const next: DispatchRecord = { ...record, ...patch, updatedAt: now };
-        if (next.stage === 'done') {
-          next.body = {
-            ...next.body,
-            turn: { content: next.body.turn.content },
-          };
-          dropped = next.grounding?.blob;
-          delete next.grounding;
-        }
-        return toRow(next);
-      },
-    );
+    const row = await ledger().modify(key, (stored) => {
+      const record = parse(stored);
+      if (!record) return undefined;
+      const next: DispatchRecord = { ...record, ...patch, updatedAt: now };
+      if (next.stage === 'done') {
+        next.body = {
+          ...next.body,
+          turn: { content: next.body.turn.content },
+        };
+        dropped = next.grounding?.blob;
+        delete next.grounding;
+      }
+      return toRow(next);
+    });
     const record = row && parse(row);
     if (!record) return undefined;
     if (dropped) await removeBlobs(key.canvasId, [dropped]);

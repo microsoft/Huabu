@@ -190,6 +190,8 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
     if (!body.success) return reply.code(400).send({ message: 'Invalid body' });
     const settings = await getSpaceAssistantSettings();
     if (!settings.enabled) return reply.code(202).send({ started: false });
+    // Opening or switching to a Space is a call into this Workspace: what a restart left open resumes.
+    spaceDispatchService.kick();
     const profileId = await resolveRouterProfileId(settings);
     if (!profileId) return reply.code(202).send({ started: false });
     void routerPool

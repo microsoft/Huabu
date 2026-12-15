@@ -275,6 +275,7 @@ describe('space assistant routes', () => {
     });
     expect(off.json()).toEqual({ started: false });
     expect(mocks.pool.ensure).not.toHaveBeenCalled();
+    expect(mocks.service.kick).not.toHaveBeenCalled();
     mocks.settings.value = { enabled: true };
     const on = await server.inject({
       method: 'POST',
@@ -283,5 +284,7 @@ describe('space assistant routes', () => {
     });
     expect(on.json()).toEqual({ started: true });
     expect(mocks.pool.ensure).toHaveBeenCalledWith('space-1', 'claude');
+    // Opening a Space resumes what this Workspace's queue holds, router or not.
+    expect(mocks.service.kick).toHaveBeenCalled();
   });
 });

@@ -1065,6 +1065,30 @@ describe('SpaceDispatchService', () => {
     expect(space1).toEqual(['earlier']);
   });
 
+  it('waits before trying again a dispatch whose run could not even record its failure, instead of looping', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'new_worker',
+      worker: null,
+      title: 'x',
+    });
+    await service.submit(body('r1'));
+    await settled(service, 'r1', (view) => view.phase !== 'queued');
+    const update = vi
+      .spyOn(dispatchStore, 'update')
+      .mockRejectedValue(new Error('the store is failing'));
+    // A new dispatch whose every write fails.
+    await service.submit(body('r2'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const tries = deps.canWrite.mock.calls.length;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Not started again while it waits out its pause.
+    expect(deps.canWrite.mock.calls.length).toBe(tries);
+    update.mockRestore();
+    service.stop();
+  });
+
   it('queues a message only while the Space is not held by the artifact sweep', async () => {
     const { service } = setup();
     let release: () => void = () => undefined;
