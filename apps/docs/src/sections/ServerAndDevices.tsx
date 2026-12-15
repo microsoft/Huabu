@@ -28,54 +28,42 @@ export default function ServerAndDevices() {
     >
       <H2>How it works</H2>
       <P>
-        One machine hosts Huabu and keeps your Spaces. Your other devices open
-        it, and the agents on each device appear in the same list. Each agent
-        runs on its own device, in a folder on that device.
-      </P>
-      <P>
-        Use this to run Huabu on a server, or when your agents live on different
-        computers, such as a laptop, a work desktop, and a server. If everything
-        runs on one computer, you do not need it. See{' '}
+        One machine or server hosts Huabu and keeps your Spaces. Your other
+        devices open it, and each device brings its own agents. Use this to run
+        Huabu on a server or to work across computers; otherwise see{' '}
         <DocLink href="/docs/">Basic Mode</DocLink>.
       </P>
 
       <H2>1. Run the Huabu server</H2>
       <P>
-        The host can be a spare computer or a Linux server. It is not part of
-        the installer yet, so run it from the{' '}
+        The server is not in the installer yet. Run it from the{' '}
         <DocLink href="https://github.com/microsoft/Huabu">source</DocLink>{' '}
-        (Node.js 24.16+ and pnpm 10+). In the repository folder:
+        (Node.js 24.16+ and pnpm 10+):
       </P>
       <CodeBlock language="bash">
         {'pnpm install\npnpm run setup\npnpm start:web'}
       </CodeBlock>
       <P>
-        Setup lets other devices reach the server. Open the address it prints.
-        For a machine that stays on, see the{' '}
+        Open the address it prints. For a machine that stays on, see the{' '}
         <DocLink href="https://github.com/microsoft/Huabu/blob/main/docs/server-deployment.md">
           server deployment guide
         </DocLink>
         .
       </P>
       <Callout tone="warning">
-        Use HTTPS outside a network you trust. Anyone who can reach the server
-        can use it, so keep sign-in on.
+        Use HTTPS outside a network you trust, and keep sign-in on.
       </Callout>
 
       <H2>2. Open it from your devices</H2>
       <P>
-        In a browser, open the server address. With the desktop app, start it
-        with the server address instead of its own:
+        Use a browser, or start the desktop app with the server address (quit
+        Huabu completely first; the address is read only at startup):
       </P>
       <CodeBlock language="bash">
         {'Huabu --server https://huabu.example.com'}
       </CodeBlock>
       <P>
-        On macOS, run{' '}
-        <Code>open -a Huabu --args --server https://huabu.example.com</Code>.
-        Use the server&apos;s root address. Quit Huabu completely first (on
-        macOS, closing the window is not enough), because the address is read
-        only at startup.
+        On macOS: <Code>open -a Huabu --args --server &lt;address&gt;</Code>.
       </P>
 
       <H2>3. Connect agents on each device</H2>
