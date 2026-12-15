@@ -180,7 +180,8 @@ export async function feedConversationMentions(
     const threadId = record.spec.threadId;
     if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
     read.set(threadId, await conversationStamp(namespace, threadId));
-    if (scanner.complete) continue;
+    // Nothing left to learn, but a damaged log is still to be told of.
+    if (scanner.complete && !onDamaged) continue;
     // Every event record, not only those after the last folded turn: a turn
     // interrupted before a later one folded over it is kept in the events
     // alone. What was folded is read twice, as turns and as events, and a
@@ -198,6 +199,7 @@ export async function feedConversationMentions(
       );
       scanner.feedText(error.text);
     }
+    if (scanner.complete) continue;
     let before: string | undefined;
     do {
       signal?.throwIfAborted();

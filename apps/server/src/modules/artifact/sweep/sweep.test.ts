@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
+import { createMentionScanner } from './mentions.js';
 import { sweepWorkspace, type SweepOptions } from './sweep.js';
 import {
   conversationEventLogStore,
@@ -738,6 +739,17 @@ forEachProductProfile((profile, label) => {
 
         expect(report.damagedConversations).toBe(1);
         expect(report.setAside.count).toBe(UNUSED.length - 1);
+      });
+
+      it('is told of even when every name was already found', async () => {
+        if (!damage(threadId, FILE.orphan)) return;
+        const damaged: string[] = [];
+
+        await feedConversationMentions(canvasId, createMentionScanner([]), {
+          onDamaged: (thread) => damaged.push(thread),
+        });
+
+        expect(damaged).toEqual([threadId]);
       });
 
       it('counts none when no log is damaged', async () => {
