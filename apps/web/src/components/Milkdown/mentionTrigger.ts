@@ -48,13 +48,18 @@ function tokenAt(state: EditorState): Omit<MentionToken, 'dismissed'> | null {
   const { $from } = selection;
   const block = $from.parent;
   if (!block.isTextblock || block.type.spec.code) return null;
-  if ($from.marks().some((mark) => mark.type.spec.code)) return null;
   // Inline leaves are one position wide, so a one-character stand-in keeps
   // text offsets equal to document offsets.
   const text = block.textBetween(0, block.content.size, undefined, ' ');
   const token = parseNodeMention(text, $from.parentOffset);
   if (!token) return null;
   const base = $from.start();
+  // Any code in the token, `@` included, makes it literal text.
+  let code = $from.marks().some((mark) => mark.type.spec.code);
+  state.doc.nodesBetween(base + token.start, base + token.end, (node) => {
+    code ||= node.marks.some((mark) => mark.type.spec.code);
+  });
+  if (code) return null;
   return {
     from: base + token.start,
     to: base + token.end,
@@ -110,19 +115,22 @@ export function createMentionTrigger() {
     key,
     state: {
       init: () => null,
-      apply(tr, previous, _oldState, state) {
+      apply(tr, previous, oldState, state) {
         const token = tokenAt(state);
         if (!token) return null;
         const continued =
           previous !== null && tr.mapping.map(previous.from) === token.from;
-        // A token only opens by being typed; moving the caret into existing
-        // `@text` does not raise the list.
-        if (!continued)
-          return tr.docChanged ? { ...token, dismissed: false } : null;
-        return {
-          ...token,
-          dismissed: previous.dismissed || tr.getMeta(key) === DISMISS,
-        };
+        // A token only opens by being typed. Moving the caret into existing
+        // `@text`, or restructuring the block around it, does not raise the
+        // list.
+        if (continued)
+          return {
+            ...token,
+            dismissed: previous.dismissed || tr.getMeta(key) === DISMISS,
+          };
+        const before = tr.docChanged ? tokenAt(oldState) : token;
+        const existed = before && tr.mapping.map(before.from) === token.from;
+        return existed ? null : { ...token, dismissed: false };
       },
     },
     view(editorView) {

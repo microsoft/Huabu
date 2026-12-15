@@ -76,7 +76,15 @@ export function NoteNodeMention({
 
   useEffect(() => {
     editor.setMentionHost({
-      onChange: setMention,
+      onChange: (next) => {
+        setMention(next);
+        // A choice belongs to one query of one open list.
+        setHighlight((current) =>
+          next && current.query === next.query
+            ? current
+            : { query: next?.query ?? '', index: 0 },
+        );
+      },
       onKeyDown: (event) => handleKeyDownRef.current(event),
     });
     return () => editor.setMentionHost(null);

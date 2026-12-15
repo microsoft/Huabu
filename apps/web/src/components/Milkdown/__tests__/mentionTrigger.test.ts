@@ -123,6 +123,39 @@ describe('mention trigger', () => {
     expect(editor.shown()).toBeNull();
   });
 
+  it('does not open for a code-marked @ or a structural edit', () => {
+    const coded = mount(
+      schema.node('doc', null, [
+        schema.node('paragraph', null, [
+          schema.text('@foo', [schema.marks.code.create()]),
+        ]),
+      ]),
+    );
+    coded.view.dispatch(
+      coded.view.state.tr.setSelection(
+        TextSelection.create(coded.view.state.doc, 5),
+      ),
+    );
+    coded.view.dispatch(coded.view.state.tr.setStoredMarks([]));
+    coded.type('bar');
+    expect(coded.shown()).toBeNull();
+
+    const moved = mount(
+      schema.node('doc', null, [
+        schema.node('paragraph', null, [schema.text('@foo')]),
+      ]),
+    );
+    moved.view.dispatch(
+      moved.view.state.tr.setSelection(
+        TextSelection.create(moved.view.state.doc, 5),
+      ),
+    );
+    moved.view.dispatch(
+      moved.view.state.tr.insert(0, schema.node('paragraph')),
+    );
+    expect(moved.shown()).toBeNull();
+  });
+
   it('closes on Escape and stays closed for that token', () => {
     const editor = mount();
     editor.type('@a');

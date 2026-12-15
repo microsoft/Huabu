@@ -107,9 +107,14 @@ test('typing @ in a Note finds a node of the Space and links to it', async ({
   await expect(menu).toHaveCount(0);
 
   // Arrow keys choose, Enter inserts the link an agent would write.
+  // A choice made in one list does not carry into the next.
   await page.keyboard.type('@');
   await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('ArrowUp');
+  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('@');
+  await expect(options.first()).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.type('res');
   await expect(options).toHaveText([/Research plan/]);
   await expect(editor).toHaveAttribute(
