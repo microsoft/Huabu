@@ -9,7 +9,7 @@ import {
   createAgentProfileRegistry,
   FileAgentProfileRegistryStore,
 } from '@agenetes/agent-profile';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { registerHarnessProfileDiscovery } from './harness-profile-discovery.js';
 import { AgentDefaultsService } from '../agent-defaults.js';
@@ -36,6 +36,13 @@ const observation: HarnessDiscoveryResult = {
   ],
 };
 
+const deviceNames = vi.hoisted(() => ({
+  saved: {} as Record<string, string>,
+}));
+vi.mock('./device-names.js', () => ({
+  getDeviceNames: async () => deviceNames.saved,
+}));
+
 type Event = { agentletId: string; status: 'connected' | 'disconnected' };
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -45,6 +52,17 @@ function setup(initialMachines = ['machine-a']) {
   const profiles: AgentProfile[] = [];
   const registry = {
     listProfiles: async () => profiles,
+    patchProfile: vi.fn(
+      async (
+        id: string,
+        input: { alias?: string; expectedRevision?: number },
+      ) => {
+        const profile = profiles.find((entry) => entry.id === id)!;
+        if (input.alias !== undefined) profile.alias = input.alias;
+        profile.revision = (profile.revision ?? 0) + 1;
+        return profile;
+      },
+    ),
     createProfile: vi.fn(
       async (input: CreateAgentProfileInput): Promise<AgentProfile> => {
         const profile: AgentProfile = {
@@ -161,6 +179,41 @@ describe('automatic ordinary Profile provisioning', () => {
     expect(context.registry.createProfile).toHaveBeenCalledOnce();
     expect(context.profiles[0]!.alias).toBe('My Pi');
     dispose();
+  });
+
+  describe('device names', () => {
+    afterEach(() => {
+      deviceNames.saved = {};
+    });
+
+    it('names a new Profile after the device name its owner saved', async () => {
+      const context = setup();
+      deviceNames.saved = { 'machine-a': 'Studio' };
+      const dispose = context.start();
+      await flush();
+      expect(context.profiles[0]!.alias).toBe('GitHub Copilot (Studio)');
+      dispose();
+    });
+
+    it('renames the device inside an automatic alias made before the device was renamed, and leaves an edited alias', async () => {
+      const context = setup(['machine-a']);
+      const dispose = context.start();
+      await flush();
+      const [auto] = context.profiles;
+      expect(auto!.alias).toBe('GitHub Copilot (machine-a: linux x64)');
+      deviceNames.saved = { 'machine-a': 'Studio' };
+      context.emit({ agentletId: 'machine-a', status: 'connected' });
+      await flush();
+      expect(context.profiles).toHaveLength(1);
+      expect(auto!.alias).toBe('GitHub Copilot (Studio)');
+
+      auto!.alias = 'My Copilot';
+      deviceNames.saved = { 'machine-a': 'Other' };
+      context.emit({ agentletId: 'machine-a', status: 'connected' });
+      await flush();
+      expect(auto!.alias).toBe('My Copilot');
+      dispose();
+    });
   });
 
   it('creates the filesystem proxy as a hidden Profile', async () => {
