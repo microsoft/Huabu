@@ -660,6 +660,30 @@ async function movesInPlace(canvasId: string): Promise<boolean> {
   );
 }
 
+/**
+ * Move one file to `held` by renaming it. Resolves to whether it moved; a
+ * disk too full even to create `held` leaves the file where it is, for the
+ * next pass, and does not end this one.
+ */
+async function renameAside(canvasId: string, blob: BlobInfo): Promise<boolean> {
+  try {
+    return (
+      (await space(canvasId).artifacts.moveIfUnchanged?.(
+        blob.name,
+        blob.updatedAt,
+        'held',
+      )) === true
+    );
+  } catch (err) {
+    if (!isNoSpace(err)) throw err;
+    log.warn(
+      { canvasId, name: blob.name },
+      'Artifact sweep has no room to set a file aside',
+    );
+    return false;
+  }
+}
+
 /** Something the final look at the Workspace decides about. */
 interface Pending {
   readonly canvasId: string;
@@ -882,11 +906,7 @@ async function decide(
       if (
         unused &&
         (moved === 'rename'
-          ? await blobs.artifacts.moveIfUnchanged?.(
-              blob.name,
-              blob.updatedAt,
-              'held',
-            )
+          ? await renameAside(canvasId, blob)
           : await blobs.artifacts.deleteIfUnchanged(blob.name, blob.updatedAt))
       ) {
         add(report.setAside, blob);
