@@ -3,7 +3,6 @@
 
 import {
   Callout,
-  Code,
   CodeBlock,
   DocLink,
   H2,
@@ -56,16 +55,12 @@ export default function ServerAndDevices() {
 
       <H2>2. Open it from your devices</H2>
       <P>
-        Use a browser, or start the desktop app with the server address (quit
-        Huabu completely first; the address is read only at startup):
+        Use a browser, or run the desktop app from the source on that device,
+        with the server address:
       </P>
       <CodeBlock language="bash">
-        {'& "<install folder>\\Huabu.exe" --server https://huabu.example.com'}
+        {'pnpm install\npnpm start:desktop --server https://huabu.example.com'}
       </CodeBlock>
-      <P>
-        That is PowerShell on Windows; use the folder where you installed Huabu.
-        On macOS: <Code>open -a Huabu --args --server &lt;address&gt;</Code>.
-      </P>
 
       <H2>3. Connect agents on each device</H2>
       <P>
