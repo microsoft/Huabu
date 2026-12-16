@@ -87,9 +87,9 @@ function host() {
 }
 
 describe('Space access', () => {
-  it.each([true, false])(
-    'isolates only unavailable record errors in display listings (batch: %s)',
-    async (batch) => {
+  it.each(['settled', 'batch', 'single'] as const)(
+    'isolates only unavailable record errors in display listings (%s)',
+    async (mode) => {
       const unavailable = new SyntaxError('unavailable');
       markUnavailableSpaceRecord(unavailable);
       let failure: Error = unavailable;
@@ -106,10 +106,18 @@ describe('Space access', () => {
           owner: false,
           access: {
             can,
-            ...(batch
+            ...(mode !== 'single'
               ? {
                   canMany: async (level, resources) =>
                     Promise.all(
+                      resources.map((resource) => can(level, resource)),
+                    ),
+                }
+              : {}),
+            ...(mode === 'settled'
+              ? {
+                  canManySettled: async (level, resources) =>
+                    Promise.allSettled(
                       resources.map((resource) => can(level, resource)),
                     ),
                 }

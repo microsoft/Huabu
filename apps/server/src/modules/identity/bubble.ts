@@ -568,23 +568,30 @@ export async function openBubbleIdentity(options: {
           }
         : null;
     };
-    const canMany = async (
+    const checks = async (
       level: AccessLevel,
       resources: readonly HuabuResource[],
-    ): Promise<boolean[]> => {
+    ): Promise<Promise<boolean>[]> => {
       // Capture targets before any await; one operation shares Bubble's own
       // grant/ancestry memo, while the next operation starts afresh.
       const targets = resources.map(target);
-      if (!targets.some(Boolean)) return targets.map(() => false);
+      if (!targets.some(Boolean))
+        return targets.map(() => Promise.resolve(false));
       const policy = await currentPolicy();
-      return Promise.all(
-        targets.map((resolved) =>
-          policy && resolved
-            ? policy.can(CAPABILITY[level], principalId, resolved)
-            : false,
-        ),
+      return targets.map((resolved) =>
+        policy && resolved
+          ? policy.can(CAPABILITY[level], principalId, resolved)
+          : Promise.resolve(false),
       );
     };
+    const canMany = async (
+      level: AccessLevel,
+      resources: readonly HuabuResource[],
+    ) => Promise.all(await checks(level, resources));
+    const canManySettled = async (
+      level: AccessLevel,
+      resources: readonly HuabuResource[],
+    ) => Promise.allSettled(await checks(level, resources));
     // The Workspaces the caller holds a role in, or a Space in. A Space shared
     // on its own makes its Workspace enterable; what the caller sees there is
     // still decided Space by Space.
@@ -608,6 +615,7 @@ export async function openBubbleIdentity(options: {
       access: {
         can: async (level, resource) => (await canMany(level, [resource]))[0]!,
         canMany,
+        canManySettled,
         claim: async (resource) => {
           const resolved = target(resource);
           if (!resolved)

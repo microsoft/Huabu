@@ -36,10 +36,24 @@ import {
 
 import type * as WorkspaceActivationModule from '../workspace-activation.js';
 import type * as WorkspaceModule from '../workspace.js';
+import type * as FsModule from 'node:fs';
 
 // Lets a test take away the Server's own Workspace, as on a fresh Disk
 // install whose administrator has yet to pick a folder.
 const processWorkspace = vi.hoisted(() => ({ hidden: false }));
+const scans = vi.hoisted(() => ({ path: '', count: 0 }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsModule>();
+  return {
+    ...actual,
+    readdirSync: new Proxy(actual.readdirSync, {
+      apply(target, thisArg, args) {
+        if (args[0] === scans.path) scans.count++;
+        return Reflect.apply(target, thisArg, args);
+      },
+    }),
+  };
+});
 vi.mock('../workspace.js', async (importOriginal) => {
   const actual = await importOriginal<typeof WorkspaceModule>();
   return {
@@ -90,6 +104,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   processWorkspace.hidden = false;
+  scans.path = '';
   await closeStorage();
   if (previousDataDir === undefined) delete process.env.HUABU_DATA_DIR;
   else process.env.HUABU_DATA_DIR = previousDataDir;
@@ -105,11 +120,16 @@ it('omits children with unavailable ancestry from a viewer catalogue', async () 
   const parent = (
     await call('carol', 'POST', '/api/canvas', { title: 'Parent' })
   ).body.canvasId as string;
-  const child = (
-    await call('carol', 'POST', `/api/canvas/${parent}/children`, {
-      title: 'Child',
-    })
-  ).body.canvasId as string;
+  const children: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    children.push(
+      (
+        await call('carol', 'POST', `/api/canvas/${parent}/children`, {
+          title: `Child ${i}`,
+        })
+      ).body.canvasId as string,
+    );
+  }
   const healthy = (
     await call('carol', 'POST', '/api/canvas', { title: 'Healthy' })
   ).body.canvasId as string;
@@ -127,13 +147,19 @@ it('omits children with unavailable ancestry from a viewer catalogue', async () 
   const saved = readFileSync(record);
   writeFileSync(record, '{broken');
 
+  if (!scope.path) throw new Error('Workspace path not found');
+  scans.path = scope.path;
+  scans.count = 0;
   const partial = await call('dave', 'GET', '/api/canvas');
+  expect(scans.count).toBeGreaterThanOrEqual(1);
+  expect(scans.count).toBeLessThanOrEqual(2);
+  scans.path = '';
   expect(partial.status).toBe(200);
   expect(
     partial.body.canvases.map((item: { canvasId: string }) => item.canvasId),
   ).toEqual([healthy]);
   expect(
-    (await call('dave', 'GET', `/api/canvas/${child}`)).status,
+    (await call('dave', 'GET', `/api/canvas/${children[0]}`)).status,
   ).toBeGreaterThanOrEqual(400);
 
   writeFileSync(record, saved);
@@ -141,7 +167,7 @@ it('omits children with unavailable ancestry from a viewer catalogue', async () 
   expect(restored.status).toBe(200);
   expect(
     restored.body.canvases.map((item: { canvasId: string }) => item.canvasId),
-  ).toEqual(expect.arrayContaining([parent, child, healthy]));
+  ).toEqual(expect.arrayContaining([parent, ...children, healthy]));
 });
 
 it('lists only allowed Workspace manifests even when an unrelated manifest is corrupt', async () => {

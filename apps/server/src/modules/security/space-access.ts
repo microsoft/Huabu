@@ -259,14 +259,16 @@ export async function readableSpaces<T extends { canvasId: string }>(
         }
       }),
     );
-  let readable: boolean[];
-  try {
-    readable = access.canMany
-      ? await access.canMany('read', resources)
-      : await individually();
-  } catch (error) {
-    if (!onUnavailable || !isUnavailableSpaceRecord(error)) throw error;
-    readable = await individually();
-  }
+  const readable =
+    onUnavailable && access.canManySettled
+      ? (await access.canManySettled('read', resources)).map((result) => {
+          if (result.status === 'fulfilled') return result.value;
+          if (!isUnavailableSpaceRecord(result.reason)) throw result.reason;
+          onUnavailable(result.reason);
+          return false;
+        })
+      : onUnavailable || !access.canMany
+        ? await individually()
+        : await access.canMany('read', resources);
   return spaces.filter((_, index) => readable[index]);
 }
