@@ -43,7 +43,7 @@ Huabu is an infinite canvas where you and your AI agents work side by side. Keep
 2. Open Huabu and follow the setup guide. You can reopen it from the **Setup guide** menu item.
 3. Create a Space, open Chat, and pick the agent.
 
-**On a server or several devices.** Run Huabu on a server or another machine and connect the agents on your other devices. See [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/).
+**On a server or several devices.** Run Huabu on one machine, a server or another computer, and open the same Huabu from the browser or desktop app on your other devices, using the agents on each of them. See [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/).
 
 Huabu does not provide a model service. Your agent keeps its own account, and its provider may charge for use. See the [User Handbook](https://microsoft.github.io/Huabu/docs/) for the full guide.
 

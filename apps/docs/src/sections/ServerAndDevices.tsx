@@ -27,10 +27,10 @@ export default function ServerAndDevices() {
     >
       <H2>How it works</H2>
       <P>
-        One machine or server hosts Huabu and keeps your Spaces. Your other
-        devices open it, and each device brings its own agents. Use this to run
-        Huabu on a server or to work across computers; otherwise see{' '}
-        <DocLink href="/docs/">Basic Mode</DocLink>.
+        Run Huabu on one machine, a server or another computer, and open the
+        same Huabu from the browser or desktop app on your other devices, using
+        the agents on each of them. The host keeps your Spaces. If everything is
+        on one computer, see <DocLink href="/docs/">Basic Mode</DocLink>.
       </P>
 
       <H2>1. Run the Huabu server</H2>
