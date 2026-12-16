@@ -192,6 +192,14 @@ describe('Inbox HTTP surface', () => {
     expect(created.statusCode).toBe(201);
     const id: string = created.json().id;
     const item = `${automationBase}/${id}?canvasId=canvas-inbox`;
+    const updated = await server.inject({
+      method: 'PUT',
+      url: item,
+      payload: { ...config, name: '<script>alert(1)</script>' },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.headers['content-type']).toMatch(/^application\/json\b/);
+    expect(updated.json().name).toBe('<script>alert(1)</script>');
     expect(
       (
         await server.inject({

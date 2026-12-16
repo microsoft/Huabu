@@ -31,6 +31,7 @@ import {
   SAVE_DIR_NAME,
   SPACE_JSON_FILENAME,
 } from './layout.js';
+import { resolveDirectChildPath } from '../../../../utils/fs.js';
 import { toSafeFilename } from '../../../../utils/naming.js';
 import { getWorkspacePath } from '../../../workspace.js';
 
@@ -79,7 +80,10 @@ export interface DiskSpaceImport {
  * record reader's self-heal as one titled after its own directory.
  */
 export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
-  const stagingDirectory = path.join(getWorkspacePath(), `.import-${canvasId}`);
+  const stagingDirectory = resolveDirectChildPath(
+    getWorkspacePath(),
+    `.import-${canvasId}`,
+  );
 
   return {
     stagingDirectory,

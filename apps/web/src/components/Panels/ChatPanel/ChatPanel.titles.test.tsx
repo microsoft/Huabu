@@ -19,6 +19,7 @@ import { MODEL_SELECTION_ID } from '@huabu/shared';
 import { ApiError } from '@/api/_client';
 import { setAcpSessionConfigOption, setAcpSessionModel } from '@/api/acp';
 import { agentApi } from '@/api/agent';
+import { agentInboxApi } from '@/api/agentInbox';
 import {
   queryConversationTitles,
   setConversationTitle,
@@ -236,6 +237,9 @@ vi.mock('@/api/conversationTitles', () => ({
 vi.mock('@/api/agent', () => ({
   streamAgentConversationOwner: vi.fn(() => Promise.resolve()),
   agentApi: { streamMessage: vi.fn(), stopThread: vi.fn() },
+}));
+vi.mock('@/api/agentInbox', () => ({
+  agentInboxApi: { get: vi.fn(), submit: vi.fn() },
 }));
 vi.mock('@/api/acp', async (original) => ({
   ...(await original<typeof AcpApi>()),
@@ -901,6 +905,15 @@ describe('rendered conversation titles', () => {
   });
 
   it('queues a submission instead of blocking it while history is not ready', async () => {
+    vi.mocked(agentInboxApi.submit).mockImplementation(async (request) => {
+      assert(request.requestId);
+      return { messageId: request.requestId, status: 'queued' };
+    });
+    vi.mocked(agentInboxApi.get).mockResolvedValue({
+      paused: false,
+      revision: 0,
+      messages: [],
+    });
     useChatStore.getState().setHistoryLoaded('thread', false);
     await renderPanel();
     const form = container.querySelector('form');
@@ -914,15 +927,20 @@ describe('rendered conversation titles', () => {
         );
     });
     expect(agentApi.streamMessage).not.toHaveBeenCalled();
+    expect(agentInboxApi.submit).not.toHaveBeenCalled();
     expect(useChatStore.getState().threadsById.thread.queuedTurns).toHaveLength(
       1,
     );
     await act(async () => {
       useChatStore.getState().setHistoryLoaded('thread', true);
       await vi.waitFor(() =>
-        expect(agentApi.streamMessage).toHaveBeenCalledTimes(1),
+        expect(agentInboxApi.submit).toHaveBeenCalledTimes(1),
       );
     });
+    expect(agentApi.streamMessage).not.toHaveBeenCalled();
+    expect(agentInboxApi.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ canvasId: 'canvas', threadId: 'thread' }),
+    );
   });
 
   it('keeps scroll readiness false after history fails until retry succeeds', async () => {

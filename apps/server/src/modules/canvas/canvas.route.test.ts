@@ -51,6 +51,7 @@ import canvasRoutes from './canvas.route.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { registerLocalTestIdentity } from '../../test-support/local-identity.js';
 import { withSpaceDirHandlesReleased } from '../storage/backends/disk/space-dir-handles.js';
+import { stageDiskSpaceImport } from '../storage/backends/disk/space-import.js';
 import { createCanvas, deleteCanvas } from '../storage/compatibility/canvas.js';
 import {
   space,
@@ -1569,6 +1570,13 @@ describe('Space export/import persistence', () => {
       await app.close();
     }
   });
+
+  it.each(['canvas/../../outside', '../outside', 'canvas\\..\\outside'])(
+    'rejects unsafe import staging identities: %s',
+    (id) => {
+      expect(() => stageDiskSpaceImport(id)).toThrow();
+    },
+  );
 
   it('omits prompt logs, discards imported execution state, and preserves passive extensions', async () => {
     createCanvas('c1', 'Private Export');
