@@ -140,8 +140,8 @@ function normalizeRememberedForCanvas(
 /**
  * The conversation a comment on `commentedNodeId` goes to before anything
  * about the Space as a whole is consulted: the one that node was last sent
- * to, else the one that last made or changed it, which must have a node here
- * and not be still being forked.
+ * to, else the one that last made or changed it. Either must have a node here
+ * and not be still being forked, or the next rule is tried.
  */
 function destinationForNode(
   canvasId: string,
@@ -158,9 +158,16 @@ function destinationForNode(
       : [];
   });
   const sent = memory.byNode.get(commentedNodeKey(canvasId, commentedNodeId));
-  // A conversation the node was sent to stays named even when it is gone,
-  // so it shows as unavailable instead of being silently replaced.
-  if (sent) return sent;
+  // One that is gone or still being forked is passed over to the next rule.
+  if (
+    sent &&
+    (sent.canvasId !== canvasId ||
+      conversations.some(
+        (item) =>
+          item.nodeId === sent.nodeId && item.threadId === sent.threadId,
+      ))
+  )
+    return sent;
   const node = nodes.find((item) => item.id === commentedNodeId);
   return node ? (producerConversation(node.data, conversations) ?? null) : null;
 }

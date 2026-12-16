@@ -593,7 +593,7 @@ it('does not remember a node against a temporary Chat', async () => {
   expect(useCommentDestinationMemory.getState().byNode.size).toBe(0);
 });
 
-it('keeps a node on the conversation it was sent to after that is deleted', async () => {
+it('passes over the conversation a node was sent to once it is deleted', async () => {
   withNote('thread-b');
   await act(async () => root.render(<Harness nodeId="note" />));
   act(() => current.choose({ nodeId: 'a', threadId: 'thread-a' }));
@@ -605,8 +605,8 @@ it('keeps a node on the conversation it was sent to after that is deleted', asyn
   );
   await act(async () => root.render(<Harness nodeId="other" />));
   await act(async () => root.render(<Harness nodeId="note" />));
-  expect(current.destination?.nodeId).toBe('a');
-  expect(current.available).toBe(false);
+  expect(current.destination?.nodeId).toBe('b');
+  expect(current.available).toBe(true);
 });
 
 it('looks up the Space default when the commented node changes to one without a producer', async () => {
