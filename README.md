@@ -77,7 +77,7 @@ For the complete intended-use statement, evaluation summary, limitations, and re
 
 ## Citation
 
-To cite Huabu, please cite the first paper below ([arXiv:2610.30893](https://arxiv.org/abs/2610.30893)). If you use the sketch feature, please also cite the second ([arXiv:2610.39905](https://arxiv.org/abs/2610.39905)).
+If you find Huabu useful in your research, please cite:
 
 ```bibtex
 @misc{chen2026workingrepresentationmalleableworkspaces,
@@ -90,6 +90,8 @@ To cite Huabu, please cite the first paper below ([arXiv:2610.30893](https://arx
       url={https://arxiv.org/abs/2610.30893},
 }
 ```
+
+If you use Huabu’s sketch features, please also cite:
 
 ```bibtex
 @misc{wang2026inkitiateinitiatingsteeringagent,

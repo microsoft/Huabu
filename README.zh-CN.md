@@ -77,7 +77,7 @@ Huabu 以研究和实验用途发布。AI 生成的内容可能不准确、不�
 
 ## 引用
 
-引用 Huabu 时，请引用下面的第一篇论文（[arXiv:2610.30893](https://arxiv.org/abs/2610.30893)）。如果用到了 sketch 功能，请再引用第二篇（[arXiv:2610.39905](https://arxiv.org/abs/2610.39905)）。
+如果 Huabu 对你的研究有帮助，欢迎引用：
 
 ```bibtex
 @misc{chen2026workingrepresentationmalleableworkspaces,
@@ -90,6 +90,8 @@ Huabu 以研究和实验用途发布。AI 生成的内容可能不准确、不�
       url={https://arxiv.org/abs/2610.30893},
 }
 ```
+
+如果用到了 Huabu 的 sketch 功能，也请引用：
 
 ```bibtex
 @misc{wang2026inkitiateinitiatingsteeringagent,
