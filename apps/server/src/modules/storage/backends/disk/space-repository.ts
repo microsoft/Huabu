@@ -83,11 +83,13 @@ export class DiskSpaceRepository implements SpaceRepository {
     return true;
   }
 
-  async list(): Promise<CanvasSummary[]> {
+  async list(options?: {
+    onUnavailable: (error: Error) => void;
+  }): Promise<CanvasSummary[]> {
     this.#assertActiveWorkspace();
     refreshCanvasDirIndex();
 
-    return listCanvasDirEntries().map((entry) => {
+    return listCanvasDirEntries(options?.onUnavailable).map((entry) => {
       return {
         canvasId: entry.id,
         ...(entry.parentSpaceId

@@ -610,7 +610,15 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     async function (request, reply) {
       const readable = await readableSpaces(
         request,
-        await getStructuredStore().spaces().list(),
+        await getStructuredStore()
+          .spaces()
+          .list({
+            onUnavailable: (err) =>
+              request.log.warn(
+                { errorType: err.name },
+                'Space catalogue is incomplete: some records could not be read',
+              ),
+          }),
       );
       // A readable Space under a parent the caller cannot see is listed as
       // a root of its own; the stored hierarchy is unchanged.
