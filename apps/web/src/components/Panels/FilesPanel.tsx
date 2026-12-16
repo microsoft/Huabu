@@ -43,6 +43,7 @@ import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import {
   filesPathKey,
   lastFilesDevice,
+  resolveFilesScope,
   usePanelStore,
 } from '@/store/panelStore';
 import {
@@ -55,6 +56,10 @@ import {
   selectActiveTab,
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
+import {
+  useSpaceCanWrite,
+  useSpaceIsLoading,
+} from '@/store/spaceDocumentStore';
 import { deviceFileName, fileReferenceData } from '@/utils/deviceFile';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import {
@@ -95,18 +100,42 @@ export function FilesPanel() {
   const openFiles = usePanelStore((state) => state.openFiles);
   const devices = useAcpProfilesStore((state) => state.connectedDevices);
   const profilesError = useAcpProfilesStore((state) => state.error);
-  const canWrite = useCanvasStore(selectCanWriteCanvas);
+  const mode = usePreviewWorkspaceStore((state) => state.mode);
+  const routeCanvasId = usePreviewWorkspaceStore((state) => state.canvasId);
+  const studioWorkspaceId = usePreviewWorkspaceStore(
+    (state) => state.studioWorkspaceId,
+  );
+  const scope = useMemo(
+    () =>
+      resolveFilesScope(canvasId, {
+        mode,
+        canvasId: routeCanvasId,
+        studioWorkspaceId,
+      }),
+    [canvasId, mode, routeCanvasId, studioWorkspaceId],
+  );
   // The remembered directory browsing was started from, until it has loaded.
   const [rememberedStart, setRememberedStart] = useState<string | null>(null);
   const localDeviceId = useAcpProfilesStore(
     (state) => state.folderPickerAgentletId,
   );
-  const source = location?.canvasId === canvasId ? location : null;
+  const source =
+    location && filesPathKey(location, '') === filesPathKey(scope, '')
+      ? location
+      : null;
+  const ownerCanvasId = source?.ownerCanvasId;
+  const targetCanvasId = ownerCanvasId ?? source?.canvasId ?? null;
+  const canWrite = useSpaceCanWrite(targetCanvasId);
+  const spaceLoading = useSpaceIsLoading(targetCanvasId);
+  const canAdd = canWrite && !spaceLoading;
+  const canDrag = canAdd && mode === 'canvas' && targetCanvasId === canvasId;
   const sourceAgentletId = source?.agentletId;
   const sourcePath = source?.path;
   const previewedPath = usePreviewWorkspaceStore((state) => {
     const target = selectActiveTab(state)?.target;
-    return target?.kind === 'file' && target.agentletId === sourceAgentletId
+    return target?.kind === 'file' &&
+      target.agentletId === sourceAgentletId &&
+      target.canvasId === (targetCanvasId ?? undefined)
       ? target.path
       : null;
   });
@@ -183,10 +212,9 @@ export function FilesPanel() {
   /** Where browsing starts on a device: its last directory here, else its root. */
   const browse = useCallback(
     (agentletId: string, useRemembered = true) => {
-      if (!canvasId) return;
       const remembered = useRemembered
         ? usePanelStore.getState().filesLastPaths[
-            filesPathKey(canvasId, agentletId)
+            filesPathKey(scope, agentletId)
           ]
         : undefined;
       const platform = useAcpProfilesStore
@@ -196,18 +224,19 @@ export function FilesPanel() {
         )?.platform;
       setRememberedStart(remembered ?? null);
       openFiles({
-        canvasId,
+        ...scope,
+        ...(ownerCanvasId ? { ownerCanvasId } : {}),
         agentletId,
         path: remembered ?? (platform?.startsWith('win') ? 'C:\\' : '/'),
       });
     },
-    [canvasId, openFiles],
+    [scope, ownerCanvasId, openFiles],
   );
   // Nobody should have to know a path to get started. With nothing open yet,
-  // return to the device this Space browsed last; failing that, start on
+  // return to the device this scope browsed last; failing that, start on
   // this machine when it is connected, else on the first device.
   const lastDeviceId = usePanelStore((state) =>
-    canvasId ? lastFilesDevice(canvasId, state.filesLastPaths) : undefined,
+    lastFilesDevice(scope, state.filesLastPaths),
   );
   const firstDeviceId = (
     [lastDeviceId, localDeviceId]
@@ -242,15 +271,15 @@ export function FilesPanel() {
   });
   /** Put a reference card for `entry` in the Space, opening it when asked. */
   const addToSpace = (entry: FileEntry, open: boolean) => {
-    if (!source) return;
     try {
+      if (!source || !targetCanvasId) throw new Error(t('files.spaceChanged'));
       (open ? openFileReference : addFileReferenceNode)(
-        source.canvasId,
+        targetCanvasId,
         reference(entry),
         entry.name,
       );
       // The node's own Preview takes over from the node-free one.
-      if (open) closePreviewFile(reference(entry), source.canvasId);
+      if (open) closePreviewFile(reference(entry), targetCanvasId);
       setActionError(null);
     } catch (failure) {
       setActionError(
@@ -301,14 +330,14 @@ export function FilesPanel() {
     : t('files.selectDevice');
   /** Open `directory` on this device, or re-list it when already there. */
   const go = (directory: string) => {
-    if (!canvasId || !sourceAgentletId) return;
+    if (!source) return;
     if (directory === sourcePath) {
       tree.refresh();
       return;
     }
     // Going up, leave the folder just left open so it stays in view.
     if (directory === parent && root) tree.keepOpen(root.path);
-    openFiles({ canvasId, agentletId: sourceAgentletId, path: directory });
+    openFiles({ ...source, path: directory });
   };
   const treeError = snapshot.error
     ? snapshot.error.kind === 'limit'
@@ -630,7 +659,8 @@ export function FilesPanel() {
                   ? () => addToSpace(entry, false)
                   : undefined
               }
-              canAdd={canWrite}
+              canOpen={!!targetCanvasId && !spaceLoading}
+              canAdd={canAdd}
             >
               {directory ? (
                 <button
@@ -673,14 +703,22 @@ export function FilesPanel() {
                   )}
                   style={{ paddingLeft: indent }}
                   aria-current={previewedPath === entry.path || undefined}
-                  draggable={canWrite}
-                  onClick={() => openPreviewFile(reference(entry))}
+                  draggable={canDrag}
+                  onClick={() =>
+                    openPreviewFile(reference(entry), {
+                      canvasId: targetCanvasId,
+                    })
+                  }
                   onDragStart={(event) => {
                     // Write access may have changed since this row rendered.
                     const canvas = useCanvasStore.getState();
                     if (
+                      !source ||
+                      !targetCanvasId ||
+                      usePanelStore.getState().isStudio ||
+                      canvas.isLoading ||
                       !selectCanWriteCanvas(canvas) ||
-                      canvas.canvasId !== source?.canvasId
+                      canvas.canvasId !== targetCanvasId
                     ) {
                       event.preventDefault();
                       setActionError(t('files.creationReadOnly'));
