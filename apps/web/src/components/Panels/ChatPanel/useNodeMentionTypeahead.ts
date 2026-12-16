@@ -20,6 +20,7 @@ import {
 } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
 import { buildSpaceNodeChatAttachment } from '@/utils/io/crossSpaceAttachment';
+import { parseNodeMention, rankNodeMentions } from '@/utils/nodeMention';
 
 import type { Node } from '@xyflow/react';
 import type { KeyboardEvent, RefObject } from 'react';
@@ -31,20 +32,6 @@ export interface NodeMentionCandidate {
   label: string;
   canvasId: string;
   spaceTitle?: string | null;
-}
-
-export function parseNodeMention(value: string, start: number, end = start) {
-  if (start !== end || start < 0 || start > value.length) return null;
-  const match =
-    /(?:^|[\s([{"'，。！？：；、（【])@([^\s@,，。！？：；、()[\]{}]*)$/u.exec(
-      value.slice(0, start),
-    );
-  if (!match) return null;
-  const query = match[1];
-  const tokenStart = start - query.length - 1;
-  const suffix =
-    /^[^\s@,，。！？：；、()[\]{}]*/u.exec(value.slice(start))?.[0] ?? '';
-  return { start: tokenStart, end: start + suffix.length, query };
 }
 
 export function useNodeMentionTypeahead({
@@ -157,21 +144,9 @@ export function useNodeMentionTypeahead({
 
   const localMatches = useMemo<NodeMentionCandidate[]>(() => {
     if (!open || !canvasId) return [];
-    const needle = query.toLocaleLowerCase();
-    const prefixes: NodeMentionCandidate[] = [];
-    const substrings: NodeMentionCandidate[] = [];
-    for (const node of ownerNodes) {
-      const label =
-        typeof node.data.label === 'string' && node.data.label.trim()
-          ? node.data.label
-          : t('node.untitled');
-      const normalized = label.toLocaleLowerCase();
-      if (normalized.startsWith(needle))
-        prefixes.push({ node, label, canvasId });
-      else if (normalized.includes(needle))
-        substrings.push({ node, label, canvasId });
-    }
-    return prefixes.concat(substrings);
+    return rankNodeMentions(ownerNodes, query, t('node.untitled')).map(
+      (match) => ({ ...match, canvasId }),
+    );
   }, [canvasId, open, ownerNodes, query, t]);
 
   const otherSpaceMatches = useMemo<NodeMentionCandidate[]>(() => {
