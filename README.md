@@ -1,3 +1,5 @@
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
+
 <h1 align="center">
 	<img src="assets/huabu-logo.svg" alt="Huabu logo" width="64" align="absmiddle" />
 	Huabu
@@ -72,6 +74,36 @@ When an AI feature is used, the configured model provider or connected service m
 Huabu is released for research and experimental use. AI-generated output may be inaccurate, incomplete, biased, or unsafe, and Huabu has not been evaluated for every language, model, or downstream scenario. Do not use it for high-risk or time-critical decisions, or in workflows where output is acted upon without qualified human review.
 
 For the complete intended-use statement, evaluation summary, limitations, and responsible-use guidance, read [RAI_README.md](RAI_README.md).
+
+## Citation
+
+If you find Huabu useful in your research, please cite:
+
+```bibtex
+@misc{chen2026workingrepresentationmalleableworkspaces,
+      title={Working Through Representation: Malleable Workspaces for Human-Agent Knowledge Work},
+      author={Nan Chen and Long Ling and Luna K. Qiu and Zilong Wang and Yuqing Yang},
+      year={2026},
+      eprint={2610.30893},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.30893},
+}
+```
+
+If you use Huabu’s sketch features, please also cite:
+
+```bibtex
+@misc{wang2026inkitiateinitiatingsteeringagent,
+      title={Inkitiate: Initiating and Steering Agent Assistance through Ink in a Spatial Workspace},
+      author={Liangwei Wang and Nan Chen and Luna K. Qiu and Zilong Wang and Fugee Tsung and Yuyu Luo and Yuqing Yang},
+      year={2026},
+      eprint={2610.39905},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.39905},
+}
+```
 
 ## Support and Feedback
 
