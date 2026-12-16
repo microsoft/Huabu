@@ -1570,11 +1570,16 @@ describe('Space export/import persistence', () => {
     }
   });
 
-  it('omits prompt logs but preserves other extension state without history', async () => {
+  it('omits prompt logs, discards imported execution state, and preserves passive extensions', async () => {
     createCanvas('c1', 'Private Export');
     const promptStore = await space('c1').extension('huabu.prompt.log');
     const memoryStore = await space('c1').extension('huabu.memory');
-    if (promptStore?.kind !== 'disk' || memoryStore?.kind !== 'disk') {
+    const executionStore = await space('c1').extension('huabu.agentexecution');
+    if (
+      promptStore?.kind !== 'disk' ||
+      memoryStore?.kind !== 'disk' ||
+      executionStore?.kind !== 'disk'
+    ) {
       throw new Error('Expected Disk stores');
     }
     writeFileSync(
@@ -1585,6 +1590,11 @@ describe('Space export/import persistence', () => {
     writeFileSync(
       join(memoryStore.directory, 'state.json'),
       JSON.stringify({ counter: 17 }),
+      'utf8',
+    );
+    writeFileSync(
+      join(executionStore.directory, 'state.sqlite'),
+      'Source execution state',
       'utf8',
     );
 
@@ -1601,6 +1611,9 @@ describe('Space export/import persistence', () => {
         'application/zip',
         exported.rawPayload,
       );
+      expect(exported.rawPayload.includes('.ext/huabu.agentexecution/')).toBe(
+        false,
+      );
       const imported = await app.inject({
         method: 'POST',
         url: '/canvas/import',
@@ -1608,6 +1621,15 @@ describe('Space export/import persistence', () => {
         headers: upload.headers,
       });
       expect(imported.statusCode).toBe(200);
+      expect(
+        await space(imported.json().canvasId).extension(
+          'huabu.agentexecution',
+          true,
+        ),
+      ).toBeNull();
+      expect(
+        readFileSync(join(executionStore.directory, 'state.sqlite'), 'utf8'),
+      ).toBe('Source execution state');
       const importedId = (imported.json() as { canvasId: string }).canvasId;
 
       const importedPrompt =
@@ -1865,7 +1887,7 @@ describe('Space export/import and reliable-save state', () => {
     },
   );
 
-  it('drops save state carried by a bundle that was not made by this export', async () => {
+  it('drops save and execution state carried by a bundle that was not made by this export', async () => {
     const { basis, saveDir } = await seedSavedSpace();
     // An intent as a crashed writer would leave it, to be sure it is not
     // carried over and "finished" in the copy.
@@ -1883,6 +1905,9 @@ describe('Space export/import and reliable-save state', () => {
     archive.append(JSON.stringify({ version: '2', title: 'Saved' }), {
       name: 'manifest.json',
     });
+    archive.append('Source queue and enabled schedules', {
+      name: '.ext/huabu.agentexecution/state.sqlite',
+    });
     archive.glob('**/*', { cwd: space('c1').diskTree!.directory(), dot: true });
     await archive.finalize();
     await finished;
@@ -1892,7 +1917,11 @@ describe('Space export/import and reliable-save state', () => {
 
     const app = await buildApp();
     try {
-      await expectFreshSaveState(await importBundle(app, bundle), basis);
+      const importedId = await importBundle(app, bundle);
+      await expectFreshSaveState(importedId, basis);
+      expect(
+        await space(importedId).extension('huabu.agentexecution', true),
+      ).toBeNull();
     } finally {
       await app.close();
     }

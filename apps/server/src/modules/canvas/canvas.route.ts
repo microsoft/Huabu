@@ -1919,8 +1919,8 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
       cwd: canvasDir,
       dot: true,
       ignore: includeHistory
-        ? [SAVE_STATE_EXPORT_IGNORE]
-        : [...HISTORY_EXPORT_IGNORE],
+        ? [SAVE_STATE_EXPORT_IGNORE, '.ext/huabu.agentexecution/**']
+        : [...HISTORY_EXPORT_IGNORE, '.ext/huabu.agentexecution/**'],
     });
 
     void archive.finalize();

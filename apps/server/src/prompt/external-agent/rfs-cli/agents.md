@@ -83,7 +83,7 @@ This opt-in mode selects `all` events, validates an `accepted` receipt matching 
 
 Huabu tells every Agent you prompt that the request came from you and where to reply, so ask in plain words ("tell me when it is done") and only when your own work depends on the result. The reply reaches you after your turn ends: hand over without waiting (`agent create --no-start`, then `agent prompt --until-accepted`) and finish your turn. If you wait on its stream instead, you already get its answer; do not ask for a reply as well.
 
-A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space: `huabu-rfs agent prompt --until-accepted --text "<result>" <that thread>`. `agent prompt` sends again while the other Agent is busy, for up to ten minutes; if it still fails with `thread_busy`, tell the user.
+A request another Agent sent you carries `<from_agent>` naming its thread. Reply only when the request asks, once, after your products are on the Space: `huabu-rfs agent prompt --enqueue --text "<result>" <that thread>`. This returns a durable Inbox receipt even while the recipient is busy; it is not turn start or completion. It does not expand your credential's conversation scope. On an unconfirmed outcome, inspect the Inbox/history rather than blindly resending.
 
 An Agent can repeat the same create-and-prompt workflow to delegate recursively. Prefer direct work when another Agent adds no useful specialization, isolation, or parallelism.
 
@@ -97,3 +97,31 @@ huabu-rfs agent title "Concise topic title"
 ```
 
 Omitting `[title]` reads `{ "title": string | null }`. Passing `[title]` sends `PUT` and returns `{ "title": string | null, "updated": boolean, "reason"?: "user_title_protected" | "unchanged" }`. Update only when `<conversation_title>` is present and the current title is an untitled/generic/truncated placeholder or a genuine multi-turn topic shift has occurred; never override user-set titles (`reason: "user_title_protected"`) or structured status labels prescribed by `<space_prompt>`. If HTTP `409` (`label_conflict`) is returned because another node in the Space uses a colliding safe filename, retry at most once with a more specific title.
+
+## 7. Inbox and Scheduled Messages
+
+Use the Inbox for durable waiting messages, and Scheduled Message Automation when the user asks for one future message or a fixed cadence. This is not a connector, cron, or generic workflow engine. These commands default to your current conversation; explicit targets remain subject to the existing credential scope.
+
+```bash
+huabu-rfs agent inbox
+huabu-rfs agent inbox --pause
+huabu-rfs agent inbox --resume
+huabu-rfs agent inbox --remove <messageId>
+huabu-rfs agent inbox --steer <messageId>
+huabu-rfs agent prompt --enqueue --text-file ./follow-up.txt <threadId>
+huabu-rfs agent automation list
+huabu-rfs agent automation create --json '{
+  "schemaVersion": 1,
+  "name": "Check the PR",
+  "type": "scheduled-message",
+  "enabled": true,
+  "config": {
+    "message": "Check the PR and report any blocker.",
+    "schedule": { "kind": "once", "at": "2027-01-01T12:00:00Z" }
+  }
+}'
+```
+
+Replace example dates with the requested UTC time. An interval uses `{ "kind": "interval", "startsAt": "<UTC ISO datetime>", "everySeconds": 300 }`, with a minimum cadence of 60 seconds. `--thread <threadId>` selects an Automation target; the CLI defaults an omitted `config.targetThreadId` to it. Create returns a resource with `id`, `nextRunAt`, `deliveries`, and `lastError`. Use that returned ID with `agent automation get`, `update`, `pause`, `resume`, or `cancel`; update takes the complete configuration via `--json`/`--json-file`, without resource-only fields (`id`, `nextRunAt`, `deliveries`, `lastError`).
+
+Inbox GET returns `{ paused, revision, messages }`. A queue-only prompt returns HTTP 202 `{ messageId, status: "queued" }`; unlike `--until-accepted`, it does not wait for a turn-start receipt. The two flags are mutually exclusive. Pausing an Inbox does not stop its active turn. Steer acts on a waiting message; uncertain delivery is visible and never automatically resent. Pausing/cancelling Automation stops future production only, leaving already queued messages and the active turn alone. An overdue interval delivers only its latest missed occurrence, then keeps its original cadence. A completed one-shot needs a new scheduled time before resuming.

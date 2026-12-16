@@ -244,6 +244,10 @@ The existing process-local Space lifecycle gate and keyed transaction queue are 
 
 A Postgres extension substrate exposes its pool and a Space-owned namespace row. Existing namespaces are read before insertion so repeated resolution does not consume identity values. Agent-owned asynchronous document/log helpers lazily create `extension_documents`, keyed by extension id and document name, with cascade deletion and atomic SQL log append. The substrate is a raw owner extension point; direct owner SQL does not enter the structured adapter's transaction queue or deletion gate.
 
+### Agent Inbox persistence
+
+The separate `huabu.agentexecution` extension owns `agent_inboxes`, `agent_inbox_messages`, and `agent_automations`. SQLite/PostgreSQL reuse the Space's existing database connections and cascading extension ownership; Disk owns `.ext/huabu.agentexecution/state.sqlite` with short-lived handles, independent of Agenetes' Chat-V2 database. Exports omit the extension, and bundle publication discards it from legacy/hand-made archives, so an imported Space cannot run source messages or schedules against stale identities. See [Agent Inbox](./agent-inbox.md) for payloads, recovery, limits, and lifecycle semantics.
+
 ### Agenetes conversation persistence
 
 The three Agenetes storage ports accept a value or a promise, and the mounted stores are dispatchers: a namespace with a `storage.root` gets the file stores, a named namespace without one gets the store for the active structured backend, and an unnamed namespace stays in memory. `agent/agenetes/postgres-stores.ts` owns `agenetes_threads`, `agenetes_events`, `agenetes_turns`, and `agenetes_turn_generations`, each hanging off the Space's `space_extensions` row with `ON DELETE CASCADE`, so deleting a Space takes its conversations with it. Writes run in a transaction under a per-thread advisory lock with a five-second lock timeout; a wholesale replacement bumps the thread's generation, which is what refuses a history cursor issued against the previous arrangement. A missing Space is each adapter's own case: reads answer empty and writes refuse.

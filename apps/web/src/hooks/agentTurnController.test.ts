@@ -112,6 +112,12 @@ vi.mock('@/api/acp', async (original) => ({
   ...((await original()) as object),
   steerAcpThread: mocks.steerAcp,
 }));
+// Keep coverage of the retained transient queue/steer engine. Space-owned
+// delivery and its server projection are exercised in serverInbox.test.ts.
+vi.mock('./serverInbox', () => ({
+  hasServerInbox: () => false,
+  refreshServerInbox: vi.fn(),
+}));
 vi.mock('@/api/conversationTitles', () => ({
   queryConversationTitles: vi.fn(async () => ({ titles: {} })),
   setConversationTitle: vi.fn(),

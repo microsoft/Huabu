@@ -54,8 +54,8 @@ import {
   interactiveViewResourceParamsSchema,
   rfsAgentCreateHeadersSchema,
   rfsAgentCreateRequestSchema,
-  rfsAgentHeadersSchema,
   rfsAgentPromptRequestSchema,
+  rfsAgentPromptHeadersSchema,
   rfsAgentProfilesHeadersSchema,
   rfsAgentProfilesQuerySchema,
   rfsExecuteHeadersSchema,
@@ -134,6 +134,7 @@ import { buildChatEnvelope } from '../agent/conversation/envelope.js';
 import { isPromptDebugEnabled } from '../agent/conversation/prompt/debug-prompt.js';
 import { ConversationTitleConflictError } from '../agent/conversation-title-node-store.js';
 import { conversationTitleService } from '../agent/conversation-title.service.js';
+import { agentInbox } from '../agent/inbox.service.js';
 import {
   listAvailableAgentProfiles,
   SelectableAgentProfileError,
@@ -1930,15 +1931,18 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
       };
       let invocation;
       try {
-        invocation = await agentThreadService.invoke({
-          threadId: created.threadId,
-          canvasId,
-          content: initialPrompt,
-          mode: 'operate',
-          envelope,
-          fixedTarget: target,
-          logger: request.log,
-        });
+        invocation = await agentInbox.submit(
+          {
+            threadId: created.threadId,
+            canvasId,
+            content: initialPrompt,
+            mode: 'operate',
+            envelope,
+            fixedTarget: target,
+            logger: request.log,
+          },
+          'rfs',
+        );
       } catch (error) {
         if (error instanceof AgentThreadBusyError) {
           return reply.code(409).send(rfsError(error.message, 'thread_busy'));
@@ -1983,7 +1987,9 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
     '/:canvasId/agent/:threadId/prompt',
     async (request, reply) => {
       const { canvasId, threadId } = request.params;
-      const parsedHeaders = rfsAgentHeadersSchema.safeParse(request.headers);
+      const parsedHeaders = rfsAgentPromptHeadersSchema.safeParse(
+        request.headers,
+      );
       if (!parsedHeaders.success) {
         return reply
           .code(400)
@@ -2075,22 +2081,33 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         });
       let invocation;
       try {
-        invocation = await agentThreadService.invoke({
-          threadId,
-          canvasId,
-          content: prompt,
-          mode: 'operate',
-          envelope,
-          fixedTarget,
-          agentTarget: target,
-          logger: request.log,
-        });
+        invocation = await agentInbox.submit(
+          {
+            threadId,
+            canvasId,
+            content: prompt,
+            mode: 'operate',
+            envelope,
+            fixedTarget,
+            agentTarget: target,
+            logger: request.log,
+          },
+          'rfs',
+          parsedHeaders.data['x-huabu-agent-queue-only']
+            ? { content: prompt, queueOnly: true }
+            : undefined,
+        );
       } catch (error) {
         if (error instanceof AgentThreadBusyError) {
           return reply.code(409).send(rfsError(error.message, 'thread_busy'));
         }
         throw error;
       }
+      if (
+        parsedHeaders.data['x-huabu-agent-queue-only'] &&
+        invocation.inboxReceipt
+      )
+        return reply.code(202).send(invocation.inboxReceipt);
       await streamAgent(reply, request, {
         canvasId,
         prompt,

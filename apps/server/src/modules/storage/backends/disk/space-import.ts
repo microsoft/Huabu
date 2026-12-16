@@ -133,6 +133,11 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
         recursive: true,
         force: true,
       });
+      // Imported conversations must not inherit executable queue/scheduler state.
+      await rm(path.join(stagingDirectory, '.ext', 'huabu.agentexecution'), {
+        recursive: true,
+        force: true,
+      });
 
       await mkdir(path.dirname(stagingDirectory), { recursive: true });
       await rename(
