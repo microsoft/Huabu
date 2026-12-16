@@ -1,4 +1,5 @@
 <p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
+
 <h1 align="center">
 	<img src="assets/huabu-logo.svg" alt="Huabu logo" width="64" align="absmiddle" />
 	Huabu
