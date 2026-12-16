@@ -75,6 +75,34 @@ Huabu is released for research and experimental use. AI-generated output may be 
 
 For the complete intended-use statement, evaluation summary, limitations, and responsible-use guidance, read [RAI_README.md](RAI_README.md).
 
+## Citation
+
+To cite Huabu, please cite the first paper below ([arXiv:2610.30893](https://arxiv.org/abs/2610.30893)). If you use the sketch feature, please also cite the second ([arXiv:2610.39905](https://arxiv.org/abs/2610.39905)).
+
+```bibtex
+@misc{chen2026workingrepresentationmalleableworkspaces,
+      title={Working Through Representation: Malleable Workspaces for Human-Agent Knowledge Work},
+      author={Nan Chen and Long Ling and Luna K. Qiu and Zilong Wang and Yuqing Yang},
+      year={2026},
+      eprint={2610.30893},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.30893},
+}
+```
+
+```bibtex
+@misc{wang2026inkitiateinitiatingsteeringagent,
+      title={Inkitiate: Initiating and Steering Agent Assistance through Ink in a Spatial Workspace},
+      author={Liangwei Wang and Nan Chen and Luna K. Qiu and Zilong Wang and Fugee Tsung and Yuyu Luo and Yuqing Yang},
+      year={2026},
+      eprint={2610.39905},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.39905},
+}
+```
+
 ## Support and Feedback
 
 Community support is available on a best-effort basis through the [Huabu issue tracker](https://github.com/microsoft/Huabu/issues). See [SUPPORT.md](SUPPORT.md) for support guidance. Report security vulnerabilities privately by following [SECURITY.md](SECURITY.md).

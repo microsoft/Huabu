@@ -75,6 +75,34 @@ Huabu 以研究和实验用途发布。AI 生成的内容可能不准确、不�
 
 完整的预期用途说明、评估摘要、局限性和负责任使用指南，请阅读 [RAI_README.md](RAI_README.md)。
 
+## 引用
+
+引用 Huabu 时，请引用下面的第一篇论文（[arXiv:2610.30893](https://arxiv.org/abs/2610.30893)）。如果用到了 sketch 功能，请再引用第二篇（[arXiv:2610.39905](https://arxiv.org/abs/2610.39905)）。
+
+```bibtex
+@misc{chen2026workingrepresentationmalleableworkspaces,
+      title={Working Through Representation: Malleable Workspaces for Human-Agent Knowledge Work},
+      author={Nan Chen and Long Ling and Luna K. Qiu and Zilong Wang and Yuqing Yang},
+      year={2026},
+      eprint={2610.30893},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.30893},
+}
+```
+
+```bibtex
+@misc{wang2026inkitiateinitiatingsteeringagent,
+      title={Inkitiate: Initiating and Steering Agent Assistance through Ink in a Spatial Workspace},
+      author={Liangwei Wang and Nan Chen and Luna K. Qiu and Zilong Wang and Fugee Tsung and Yuyu Luo and Yuqing Yang},
+      year={2026},
+      eprint={2610.39905},
+      archivePrefix={arXiv},
+      primaryClass={cs.HC},
+      url={https://arxiv.org/abs/2610.39905},
+}
+```
+
 ## 支持与反馈
 
 我们通过 [Huabu issue tracker](https://github.com/microsoft/Huabu/issues) 尽力提供社区支持。支持相关说明见 [SUPPORT.md](SUPPORT.md)。安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告。
