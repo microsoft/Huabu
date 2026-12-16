@@ -28,8 +28,14 @@ let root: Root;
 let host: HTMLDivElement;
 let current: ReturnType<typeof useCommentDestination>;
 
-function Harness({ canvasId = 'space' }: { canvasId?: string }) {
-  current = useCommentDestination(canvasId);
+function Harness({
+  canvasId = 'space',
+  nodeId,
+}: {
+  canvasId?: string;
+  nodeId?: string;
+}) {
+  current = useCommentDestination(canvasId, nodeId);
   return null;
 }
 
@@ -487,4 +493,102 @@ it('surfaces cross-Space conversations under otherSpaces while excluding hidden 
 
   useSpaceDocumentStore.getState().resetAll();
   useHiddenSpacesStore.setState({ hiddenCanvasIds: [] });
+});
+
+/** `owners(...)` plus a Note that Agents wrote, the latest named first. */
+function withNote(...threads: string[]) {
+  owners('a', 'b');
+  useCanvasStore.setState({
+    nodes: [
+      ...useCanvasStore.getState().nodes,
+      {
+        id: 'note',
+        type: 'note',
+        position: { x: 0, y: 0 },
+        data: {
+          content: 'text',
+          agentSources: threads.map((threadId, index) => ({
+            threadId,
+            kind: 'update',
+            at: 100 - index,
+          })),
+        },
+      },
+    ],
+  });
+}
+
+it('defaults a comment on a node to the conversation that last changed it', async () => {
+  withNote('thread-b', 'thread-a');
+  vi.mocked(getRecentCanvasConversation).mockResolvedValue({
+    conversation: { nodeId: 'a', threadId: 'thread-a' },
+  });
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination).toEqual({ nodeId: 'b', threadId: 'thread-b' });
+  expect(current.available).toBe(true);
+  expect(getRecentCanvasConversation).not.toHaveBeenCalled();
+});
+
+it('passes over a producer with no conversation here to the one before it', async () => {
+  withNote('thread-gone', 'thread-a');
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('a');
+});
+
+it('skips a producer whose conversation is still being forked', async () => {
+  withNote('thread-b', 'thread-a');
+  useCanvasStore.setState({ pendingForkThreadIds: { 'thread-b': true } });
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('a');
+});
+
+it('falls back to the Space rules when no producer is usable', async () => {
+  withNote('thread-gone');
+  vi.mocked(getRecentCanvasConversation).mockResolvedValue({
+    conversation: { nodeId: 'a', threadId: 'thread-a' },
+  });
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination).toEqual({ nodeId: 'a', threadId: 'thread-a' });
+});
+
+it('sends two nodes to their own conversations when commented in turn', async () => {
+  withNote('thread-b');
+  useCanvasStore.setState({
+    nodes: [
+      ...useCanvasStore.getState().nodes,
+      {
+        id: 'other',
+        type: 'note',
+        position: { x: 0, y: 0 },
+        data: {
+          content: 'text',
+          agentSources: [{ threadId: 'thread-a', kind: 'create', at: 1 }],
+        },
+      },
+    ],
+  });
+  await act(async () => root.render(<Harness nodeId="note" />));
+  act(() => current.rememberStaged('thread-b'));
+  await act(async () => root.render(<Harness nodeId="other" />));
+  expect(current.destination?.nodeId).toBe('a');
+  act(() => current.rememberStaged('thread-a'));
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('b');
+});
+
+it('remembers where a node was last sent over the conversation that made it', async () => {
+  withNote('thread-b');
+  await act(async () => root.render(<Harness nodeId="note" />));
+  act(() => current.choose({ nodeId: 'a', threadId: 'thread-a' }));
+  act(() => current.rememberStaged('thread-a'));
+  await act(async () => root.render(<Harness nodeId="other-note" />));
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('a');
+});
+
+it('does not remember a node against a temporary Chat', async () => {
+  withNote('thread-b');
+  await act(async () => root.render(<Harness nodeId="note" />));
+  act(() => current.rememberStaged('temp', null));
+  expect(useCommentDestinationMemory.getState().byNode.size).toBe(0);
 });

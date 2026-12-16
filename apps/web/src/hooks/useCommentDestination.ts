@@ -8,6 +8,7 @@ import { querySpaceCards } from '@/api/spaceCard';
 import useCanvasStore from '@/store/canvasStore';
 import {
   commentDestinationKey,
+  commentedNodeKey,
   isCommentScopeCurrent,
   rememberCommentDestination,
   useCommentDestinationMemory,
@@ -20,6 +21,7 @@ import {
   useSpaceDocumentStore,
 } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { producerConversation } from '@/utils/agentSources';
 
 import type { CommentDestination } from '@/store/commentDestinationMemory';
 import type {
@@ -29,6 +31,7 @@ import type {
   AgentMode,
   SpaceCardQueryResponse,
 } from '@huabu/shared';
+import type { Node } from '@xyflow/react';
 
 type Candidate = CommentDestination & { title: string; available: boolean };
 
@@ -134,24 +137,64 @@ function normalizeRememberedForCanvas(
   return remembered;
 }
 
-function createSession(canvasId: string) {
+/**
+ * The conversation a comment on `commentedNodeId` goes to before anything
+ * about the Space as a whole is consulted: the one that node was last sent
+ * to, else the one that last made or changed it. Only a conversation that
+ * has a node here and is not still being forked can be named.
+ */
+function destinationForNode(
+  canvasId: string,
+  nodes: readonly Node[],
+  memory: ReturnType<typeof useCommentDestinationMemory.getState>,
+  commentedNodeId: string,
+): CommentDestination | null {
+  const pendingForks = useCanvasStore.getState().pendingForkThreadIds;
+  const conversations = nodes.flatMap((node) => {
+    const view = conversationViewForNode(node, canvasId);
+    const threadId = view?.conversationOwner.threadId;
+    return threadId && !pendingForks[threadId]
+      ? [{ nodeId: node.id, threadId }]
+      : [];
+  });
+  const sent = memory.byNode.get(commentedNodeKey(canvasId, commentedNodeId));
+  if (
+    sent &&
+    (sent.canvasId !== canvasId ||
+      conversations.some(
+        (item) =>
+          item.nodeId === sent.nodeId && item.threadId === sent.threadId,
+      ))
+  )
+    return sent;
+  const node = nodes.find((item) => item.id === commentedNodeId);
+  return node ? (producerConversation(node.data, conversations) ?? null) : null;
+}
+
+function createSession(canvasId: string, commentedNodeId?: string) {
   const memory = useCommentDestinationMemory.getState();
-  const remembered = memory.lastComment;
-  const rawDestination =
-    remembered?.kind === 'agent'
-      ? remembered.destination
-      : remembered
-        ? null
-        : memory.lastPreview;
-  const destination = normalizeRememberedForCanvas(canvasId, rawDestination);
   const canvas = useCanvasStore.getState();
   const pooledDoc = canvasId
     ? useSpaceDocumentStore.getState().documents[canvasId]
     : undefined;
   const nodes =
     canvas.canvasId === canvasId ? canvas.nodes : (pooledDoc?.nodes ?? []);
+  const own =
+    canvasId && commentedNodeId
+      ? destinationForNode(canvasId, nodes, memory, commentedNodeId)
+      : null;
+  const remembered = own ? null : memory.lastComment;
+  const rawDestination =
+    own ??
+    (remembered?.kind === 'agent'
+      ? remembered.destination
+      : remembered
+        ? null
+        : memory.lastPreview);
+  const destination = normalizeRememberedForCanvas(canvasId, rawDestination);
   return {
     canvasId,
+    commentedNodeId,
     scope: memory.scope,
     destination,
     temporary: remembered?.kind === 'temporary',
@@ -174,7 +217,11 @@ function createSession(canvasId: string) {
 }
 
 /** Existing owners only; staging never creates, realizes or starts an Agent. */
-export function useCommentDestination(canvasId: string) {
+export function useCommentDestination(
+  canvasId: string,
+  /** The node the comment is about; its own conversation is the default. */
+  commentedNodeId?: string,
+) {
   const nodes = useCanvasStore((state) => state.nodes);
   const pendingForks = useCanvasStore((state) => state.pendingForkThreadIds);
   const activeCanvasId = useCanvasStore((state) => state.canvasId);
@@ -190,7 +237,9 @@ export function useCommentDestination(canvasId: string) {
     (state) => state.hiddenCanvasIds,
   );
   const scope = useCommentDestinationMemory((state) => state.scope);
-  const [session, setSession] = useState(() => createSession(canvasId));
+  const [session, setSession] = useState(() =>
+    createSession(canvasId, commentedNodeId),
+  );
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [retry, setRetry] = useState(0);
@@ -202,8 +251,11 @@ export function useCommentDestination(canvasId: string) {
     SpaceCardQueryResponse['spaces']
   >({});
 
-  if (session.canvasId !== canvasId) {
-    setSession(createSession(canvasId));
+  if (
+    session.canvasId !== canvasId ||
+    session.commentedNodeId !== commentedNodeId
+  ) {
+    setSession(createSession(canvasId, commentedNodeId));
   }
   const spaceReady = canvasId
     ? (activeCanvasId === canvasId && !isLoading) ||
@@ -573,6 +625,7 @@ export function useCommentDestination(canvasId: string) {
           ? overrideDestination
           : session.destination,
         threadId,
+        commentedNodeId,
       ),
     choose: (choice: CommentDestination | null) => {
       if (!isCommentScopeCurrent(canvasId, session.scope)) return;

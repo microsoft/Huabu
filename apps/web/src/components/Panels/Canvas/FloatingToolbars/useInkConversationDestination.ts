@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getRecentCanvasConversation } from '@/api/canvas';
+import { producerConversation } from '@/utils/agentSources';
 
 import type { AgentChoice } from '@/components/Panels/ChatPanel/agentMenu';
 import type { RecentCanvasConversationResponse } from '@huabu/shared';
@@ -32,10 +33,40 @@ interface DestinationDraft {
 
 const UNRESOLVED: InkDestination = { kind: 'unresolved' };
 
+/**
+ * The conversation that last made or changed the selected nodes, when they
+ * agree on one. A node no Agent touched has none and does not count; nodes
+ * that name different conversations leave the choice to the other rules,
+ * since no one of them is the selection's own.
+ */
+function producerDestination(
+  sourceNodes: readonly { data?: unknown }[],
+  candidates: readonly ConversationCandidate[],
+): InkDestination | null {
+  const compatible = candidates.filter(
+    (candidate) => candidate.inkCompatible && candidate.threadId,
+  );
+  const producers = new Map<string, ConversationCandidate>();
+  for (const node of sourceNodes) {
+    const producer = producerConversation(
+      node.data as Record<string, unknown> | undefined,
+      compatible,
+    );
+    if (producer?.threadId) producers.set(producer.threadId, producer);
+  }
+  const [only] = producers.size === 1 ? [...producers.values()] : [];
+  return only?.threadId
+    ? { kind: 'continue', nodeId: only.nodeId, threadId: only.threadId }
+    : null;
+}
+
 function resolveDefaultDestination(
   conversation: RecentCanvasConversationResponse['conversation'],
   candidates: readonly ConversationCandidate[],
+  sourceNodes: readonly { data?: unknown }[],
 ): InkDestination {
+  const own = producerDestination(sourceNodes, candidates);
+  if (own) return own;
   const compatible = candidates.filter((candidate) => candidate.inkCompatible);
   const available = compatible.filter(
     (candidate) => candidate.available && candidate.threadId,
@@ -66,12 +97,15 @@ export function useInkConversationDestination({
   selecting,
   selectionSession,
   conversations,
+  sourceNodes,
 }: {
   canvasId: string;
   hasSelection: boolean;
   selecting: boolean;
   selectionSession: object | null;
   conversations: readonly ConversationCandidate[];
+  /** The nodes the selection takes from, whose own conversation is the default. */
+  sourceNodes: readonly { data?: unknown }[];
 }) {
   const [draft, setDraft] = useState<DestinationDraft | null>(null);
   const draftRef = useRef<DestinationDraft | null>(null);
@@ -83,6 +117,8 @@ export function useInkConversationDestination({
   } | null>(null);
   const candidatesRef = useRef(conversations);
   candidatesRef.current = conversations;
+  const sourceNodesRef = useRef(sourceNodes);
+  sourceNodesRef.current = sourceNodes;
   const updateDraft = useCallback((next: DestinationDraft | null) => {
     draftRef.current = next;
     setDraft(next);
@@ -133,11 +169,13 @@ export function useInkConversationDestination({
     const localDestination = resolveDefaultDestination(
       null,
       candidatesRef.current,
+      sourceNodesRef.current,
     );
     const destination = prefetched
       ? resolveDefaultDestination(
           prefetched.conversation,
           candidatesRef.current,
+          sourceNodesRef.current,
         )
       : localDestination;
     updateDraft({
@@ -152,7 +190,11 @@ export function useInkConversationDestination({
         if (request !== generation.current || controller.signal.aborted) return;
         const candidates = candidatesRef.current;
         prefetchedRecentRef.current = { canvasId, conversation };
-        const destination = resolveDefaultDestination(conversation, candidates);
+        const destination = resolveDefaultDestination(
+          conversation,
+          candidates,
+          sourceNodesRef.current,
+        );
         updateDraft({
           ...scope,
           destination,
