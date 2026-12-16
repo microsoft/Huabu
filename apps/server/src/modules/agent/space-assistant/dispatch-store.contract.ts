@@ -17,6 +17,7 @@ import {
   createSpace,
   deleteSpace,
   createDispatchLedger,
+  getStorage,
   getStructuredStore,
   space,
 } from '../../storage/index.js';
@@ -44,6 +45,28 @@ const grounding = {
   selectedNodeIds: ['n1'],
   strokeSubsets: [{ nodeId: 'n1', strokeIds: ['s1'] }],
 };
+
+/** Make every deletion of a Space's scratch blobs fail, as a full disk or a lost connection would. Resolves to how to stop. */
+function failingBlobDeletes(): () => void {
+  const storage = getStorage();
+  const real = storage.space.bind(storage);
+  const spy = vi.spyOn(storage, 'space').mockImplementation((canvasId) => {
+    const handle = real(canvasId);
+    const uploads = new Proxy(handle.uploads, {
+      get: (target, key) =>
+        key === 'delete'
+          ? async () => {
+              throw new Error('the blob cannot be deleted');
+            }
+          : Reflect.get(target, key, target),
+    });
+    return new Proxy(handle, {
+      get: (target, key) =>
+        key === 'uploads' ? uploads : Reflect.get(target, key, target),
+    });
+  });
+  return () => spy.mockRestore();
+}
 
 export function describeDispatchStoreContract(profile: StorageProfile): void {
   describe(`dispatch store (${describeProfile(profile)})`, () => {
@@ -228,6 +251,74 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       expect(
         await space(canvasId).uploads.head(record.grounding?.blob ?? ''),
       ).toBeNull();
+    });
+
+    it('keeps the screenshot of a delivered dispatch named until it is really deleted, then deletes it on a later look', async () => {
+      const { record } = await dispatchStore.add(
+        body('r1', { turn: { content: 'look', groundingVisual: grounding } }),
+        context(),
+      );
+      const blob = record.grounding?.blob ?? '';
+      const stop = failingBlobDeletes();
+      try {
+        const done = await dispatchStore.update(key('r1'), { stage: 'done' });
+        // Not deleted, and still named: an export leaves it out, and it is not forgotten.
+        expect(done?.releasing).toBe(blob);
+        expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([blob]);
+        expect(await space(canvasId).uploads.head(blob)).not.toBeNull();
+      } finally {
+        stop();
+      }
+      // The Server stopped before the delete went through, and comes back.
+      await mounted.reopen();
+      await dispatchStore.add(body('r2'), context());
+      expect(await space(canvasId).uploads.head(blob)).toBeNull();
+      expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([]);
+      expect((await dispatchStore.get(key('r1')))?.releasing).toBeUndefined();
+    });
+
+    it('retries a screenshot that could not be deleted when the queue is looked through', async () => {
+      const { record } = await dispatchStore.add(
+        body('r1', { turn: { content: 'look', groundingVisual: grounding } }),
+        context(),
+      );
+      const blob = record.grounding?.blob ?? '';
+      const stop = failingBlobDeletes();
+      try {
+        await dispatchStore.update(key('r1'), { stage: 'done' });
+      } finally {
+        stop();
+      }
+      await dispatchStore.add(
+        body('open', { canvasId: otherCanvasId }),
+        context(),
+      );
+      // The first look at the Workspace in this process looks through its settled rows.
+      await dispatchStore.open();
+      expect(await space(canvasId).uploads.head(blob)).toBeNull();
+    });
+
+    it('keeps the row of an old failed dispatch while its screenshot cannot be deleted', async () => {
+      const old = Date.now() - 3 * 24 * 60 * 60_000;
+      const { record } = await dispatchStore.add(
+        body('old', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+        old,
+      );
+      const blob = record.grounding?.blob ?? '';
+      await dispatchStore.update(key('old'), { stage: 'failed' }, old);
+      const stop = failingBlobDeletes();
+      try {
+        await dispatchStore.add(body('next'), context());
+        // Too old to keep, but its screenshot is still there and still named.
+        expect(await dispatchStore.get(key('old'))).toBeDefined();
+        expect(await dispatchStore.screenshotBlobs(canvasId)).toContain(blob);
+      } finally {
+        stop();
+      }
+      await dispatchStore.add(body('after'), context());
+      expect(await dispatchStore.get(key('old'))).toBeUndefined();
+      expect(await space(canvasId).uploads.head(blob)).toBeNull();
     });
 
     it('keeps all of a failed dispatch, the only copy of a message already sent', async () => {

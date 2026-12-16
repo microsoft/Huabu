@@ -83,6 +83,12 @@ const dispatchRecordSchema = z.strictObject({
       visual: visibleCanvasGroundingSchema.omit({ dataUrl: true }),
     })
     .optional(),
+  /**
+   * A screenshot blob this dispatch no longer uses and has still to delete:
+   * noted before the delete and cleared after it, so one that could not be
+   * deleted stays named (for the export and the sweep) and is tried again.
+   */
+  releasing: z.string().optional(),
   /** The Agent Profile the routers run on, read from the person's settings when accepted. */
   routerProfileId: z.string().nullable(),
   stage: z.enum(['queued', 'decided', 'done', 'failed']),
@@ -149,18 +155,45 @@ const blobName = (requestId: string): string =>
 
 const PNG_PREFIX = 'data:image/png;base64,';
 
-async function removeBlobs(canvasId: string, names: readonly string[]) {
+/** The screenshot blobs a dispatch owns: the one it carries and one it has yet to delete. */
+const blobsOf = (record: DispatchRecord): string[] => [
+  ...(record.grounding ? [record.grounding.blob] : []),
+  ...(record.releasing ? [record.releasing] : []),
+];
+
+/** Delete blobs; resolves to the names that are gone. One that cannot be deleted stays, and is tried again later. */
+async function deleteBlobs(
+  canvasId: string,
+  names: readonly string[],
+): Promise<Set<string>> {
+  const gone = new Set<string>();
   for (const name of names) {
     try {
       await space(canvasId).uploads.delete(name);
+      gone.add(name);
     } catch (error) {
-      // A blob left behind is scratch the Space's deletion sweeps.
       log.warn({ err: error, canvasId, name }, 'A dispatch screenshot stayed');
     }
   }
+  return gone;
 }
 
-/** Forget this Space's settled dispatches beyond what is kept, with their screenshots. */
+/** The blob of a delivered dispatch is deleted: only now is it no longer named. */
+async function clearRelease(key: DispatchKey, blob: string): Promise<void> {
+  await ledger().modify(key, (stored) => {
+    const record = parse(stored);
+    if (!record || record.releasing !== blob) return undefined;
+    const { releasing: _released, ...rest } = record;
+    return toRow(rest);
+  });
+}
+
+/**
+ * Forget this Space's settled dispatches beyond what is kept, with their
+ * screenshots, and delete the screenshots delivered dispatches still hold
+ * back. A row goes only once its blobs are gone, so a screenshot that could
+ * not be deleted is still named and is tried again the next time.
+ */
 async function prune(
   workspace: string,
   canvasId: string,
@@ -169,20 +202,20 @@ async function prune(
   const settled = parseAll(await ledger().listSpace(workspace, canvasId))
     .filter((record) => !isOpen(record.stage))
     .sort((a, b) => b.updatedAt - a.updatedAt);
-  const gone = settled.filter(
-    (record, index) =>
-      index >= KEEP_SETTLED || now - record.updatedAt > KEEP_SETTLED_MS,
-  );
-  if (gone.length === 0) return;
-  await ledger().remove(
-    workspace,
-    canvasId,
-    gone.map((record) => record.requestId),
-  );
-  await removeBlobs(
-    canvasId,
-    gone.flatMap((record) => (record.grounding ? [record.grounding.blob] : [])),
-  );
+  const forget = (record: DispatchRecord, index: number) =>
+    index >= KEEP_SETTLED || now - record.updatedAt > KEEP_SETTLED_MS;
+  for (const record of settled.filter((r, i) => !forget(r, i) && r.releasing)) {
+    if ((await deleteBlobs(canvasId, [record.releasing ?? ''])).size)
+      await clearRelease(record, record.releasing ?? '');
+  }
+  const removable: string[] = [];
+  for (const record of settled.filter(forget)) {
+    const names = blobsOf(record);
+    const deleted = await deleteBlobs(canvasId, names);
+    if (names.every((name) => deleted.has(name)))
+      removable.push(record.requestId);
+  }
+  await ledger().remove(workspace, canvasId, removable);
 }
 
 /** How long a Space found to exist is not looked for again. */
@@ -339,12 +372,12 @@ export const dispatchStore = {
         | 'owner'
         | 'body'
         | 'grounding'
+        | 'releasing'
       >
     >,
     now = Date.now(),
   ): Promise<DispatchRecord | undefined> {
     const workspace = key.workspaceId;
-    let dropped: string | undefined;
     const row = await ledger().modify(key, (stored) => {
       const record = parse(stored);
       if (!record) return undefined;
@@ -354,14 +387,19 @@ export const dispatchStore = {
           ...next.body,
           turn: { content: next.body.turn.content },
         };
-        dropped = next.grounding?.blob;
+        // Named for deletion before the blob is deleted, not after.
+        next.releasing = next.grounding?.blob ?? next.releasing;
         delete next.grounding;
       }
       return toRow(next);
     });
     const record = row && parse(row);
     if (!record) return undefined;
-    if (dropped) await removeBlobs(key.canvasId, [dropped]);
+    if (
+      record.releasing &&
+      (await deleteBlobs(key.canvasId, [record.releasing])).size
+    )
+      await clearRelease(key, record.releasing);
     if (!isOpen(record.stage)) await prune(workspace, key.canvasId, now);
     return record;
   },
@@ -391,9 +429,7 @@ export const dispatchStore = {
   /** The blobs in a Space's scratch area that dispatches own: what an export of the Space must leave out. */
   async screenshotBlobs(canvasId: string): Promise<string[]> {
     const rows = await ledger().listSpace(workspaceId(), canvasId);
-    return parseAll(rows).flatMap((record) =>
-      record.grounding ? [record.grounding.blob] : [],
-    );
+    return parseAll(rows).flatMap(blobsOf);
   },
 
   /** The message as it was sent, with its screenshot back in it. */
