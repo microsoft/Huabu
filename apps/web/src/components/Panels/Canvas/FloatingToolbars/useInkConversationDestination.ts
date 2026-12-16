@@ -35,7 +35,8 @@ const UNRESOLVED: InkDestination = { kind: 'unresolved' };
 
 /**
  * The conversation that last made or changed the selected nodes, when they
- * agree on one. A node no Agent touched has none and does not count; nodes
+ * agree on one that can take Ink now: a conversation that is running or
+ * unavailable is passed over, so it never blocks the other rules. A node no Agent touched has none and does not count; nodes
  * that name different conversations leave the choice to the other rules,
  * since no one of them is the selection's own.
  */
@@ -44,7 +45,8 @@ function producerDestination(
   candidates: readonly ConversationCandidate[],
 ): InkDestination | null {
   const compatible = candidates.filter(
-    (candidate) => candidate.inkCompatible && candidate.threadId,
+    (candidate) =>
+      candidate.inkCompatible && candidate.available && candidate.threadId,
   );
   const producers = new Map<string, ConversationCandidate>();
   for (const node of sourceNodes) {

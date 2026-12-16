@@ -28,19 +28,23 @@ const by = (threadId: string) => ({
 let root: Root;
 let host: HTMLDivElement;
 let current: ReturnType<typeof useInkConversationDestination>;
-const selectionSession = {};
+const defaultSession = {};
 
 function Harness({
   sourceNodes,
+  selectionSession = defaultSession,
+  candidates = conversations,
 }: {
   sourceNodes: readonly { data?: unknown }[];
+  selectionSession?: object;
+  candidates?: typeof conversations;
 }) {
   current = useInkConversationDestination({
     canvasId: 'space',
     hasSelection: true,
     selecting: false,
     selectionSession,
-    conversations,
+    conversations: candidates,
     sourceNodes,
   });
   return null;
@@ -96,4 +100,34 @@ it('keeps the producer when the recent-conversation lookup fails', async () => {
   expect(current.destination).toMatchObject({ nodeId: 'a', threadId: 'ta' });
   expect(current.confirming).toBe(false);
   expect(current.error).toBeNull();
+});
+
+it('passes over a producer that is running or unavailable', async () => {
+  const busy = conversations.map((item) =>
+    item.nodeId === 'a' ? { ...item, available: false } : item,
+  );
+  await act(async () =>
+    root.render(<Harness sourceNodes={[by('ta')]} candidates={busy} />),
+  );
+  expect(current.destination).toMatchObject({ nodeId: 'b', threadId: 'tb' });
+});
+
+it('keeps a manual choice when the selection is unchanged', async () => {
+  await open([by('ta')]);
+  act(() => current.choose({ kind: 'continue', nodeId: 'b', threadId: 'tb' }));
+  await open([by('ta')]);
+  expect(current.destination).toMatchObject({ nodeId: 'b' });
+});
+
+it('resets to the new default when the selection changes', async () => {
+  await open([by('ta')]);
+  act(() => current.choose({ kind: 'continue', nodeId: 'b', threadId: 'tb' }));
+  await act(async () =>
+    root.render(<Harness sourceNodes={[by('tb')]} selectionSession={{}} />),
+  );
+  expect(current.destination).toMatchObject({ nodeId: 'b' });
+  await act(async () =>
+    root.render(<Harness sourceNodes={[by('ta')]} selectionSession={{}} />),
+  );
+  expect(current.destination).toMatchObject({ nodeId: 'a' });
 });
