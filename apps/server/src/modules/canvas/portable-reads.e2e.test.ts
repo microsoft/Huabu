@@ -561,6 +561,25 @@ describe('GET /canvas/:canvasId/preview-scene', () => {
 // ─── 4. Duplicate Space directories ─────────────────────────────────────────
 
 describe('Space catalogue with an unavailable sibling', () => {
+  it('opens a recovered Space while another record remains unavailable', async () => {
+    await seedSpace('healthy', 'Healthy Space', []);
+    await seedSpace('recovered', 'Recovered Space', []);
+    await seedSpace('offline', 'Offline Space', []);
+    const recovered = path.join(spaceDirectory('recovered'), 'space.json');
+    const offline = path.join(spaceDirectory('offline'), 'space.json');
+    const backup = path.join(workspacePath, '.saved-record');
+    cpSync(recovered, backup);
+    writeFileSync(recovered, '{broken');
+    writeFileSync(offline, '{broken');
+    refreshCanvasDirIndex();
+
+    expect((await app.inject('/canvas')).statusCode).toBe(200);
+    cpSync(backup, recovered);
+    expect((await app.inject('/canvas/recovered')).statusCode).toBe(200);
+    expect((await app.inject('/canvas/missing')).statusCode).toBe(500);
+    await expect(getStructuredStore().spaces().listIds()).rejects.toThrow();
+  });
+
   it.each(['unreadable', 'malformed'])(
     'lists and opens healthy Spaces while one record is %s',
     async (failure) => {

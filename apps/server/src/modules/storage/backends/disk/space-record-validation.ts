@@ -5,6 +5,7 @@
 
 import { readJsonStrict } from '../../../../utils/fs.js';
 import { canvasFileShapeError } from '../../../canvas/persistence-validation.js';
+import { markUnavailableSpaceRecord } from '../../space-record-errors.js';
 
 import type { CanvasFile } from '../../../canvas/persistence-types.js';
 
@@ -21,12 +22,19 @@ export function readValidCanvasFile(
   filePath: string,
   expectedCanvasId: string,
 ): CanvasFile | null {
-  const parsed = readJsonStrict<unknown>(filePath);
-  if (parsed === null) return null;
+  try {
+    const parsed = readJsonStrict<unknown>(filePath);
+    if (parsed === null) return null;
 
-  const shapeError = canvasFileShapeError(parsed, expectedCanvasId);
-  if (shapeError) {
-    throw new SyntaxError(`Invalid Space record in ${filePath}: ${shapeError}`);
+    const shapeError = canvasFileShapeError(parsed, expectedCanvasId);
+    if (shapeError) {
+      throw new SyntaxError(
+        `Invalid Space record in ${filePath}: ${shapeError}`,
+      );
+    }
+    return parsed as CanvasFile;
+  } catch (error) {
+    markUnavailableSpaceRecord(error);
+    throw error;
   }
-  return parsed as CanvasFile;
 }

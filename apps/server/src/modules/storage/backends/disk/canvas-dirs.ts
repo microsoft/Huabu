@@ -31,6 +31,7 @@ import {
 } from '../../../../utils/naming.js';
 import { spaceHierarchyShapeError } from '../../../canvas/persistence-validation.js';
 import { getWorkspacePath } from '../../../workspace.js';
+import { markUnavailableSpaceRecord } from '../../space-record-errors.js';
 
 export interface CanvasDirEntry {
   id: string;
@@ -153,6 +154,7 @@ function scanWorkspace(): void {
         !(error instanceof SyntaxError || 'syscall' in error)
       )
         throw error;
+      markUnavailableSpaceRecord(error);
       state.incomplete ??= error;
       continue;
     }
@@ -212,7 +214,12 @@ export function canvasDirName(canvasId: string): string {
   const known = state.index.get(canvasId);
   if (known) return known.filename;
   // Never fall back to an ID-based path on the strength of a partial scan.
-  if (state.incomplete) ensureScanned();
+  if (state.incomplete) {
+    scanWorkspace();
+    const recovered = state.index.get(canvasId);
+    if (recovered) return recovered.filename;
+    if (state.incomplete) throw state.incomplete;
+  }
   return state.index.get(canvasId)?.filename ?? canvasId;
 }
 

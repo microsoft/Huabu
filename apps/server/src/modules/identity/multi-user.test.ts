@@ -4,6 +4,7 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -97,6 +98,51 @@ afterEach(async () => {
 });
 
 describeSeveralPeople('Disk', () => tmp);
+
+it('omits children with unavailable ancestry from a viewer catalogue', async () => {
+  const { call, store, workspaceOf } = await host();
+  const workspaceId = await workspaceOf('carol');
+  const parent = (
+    await call('carol', 'POST', '/api/canvas', { title: 'Parent' })
+  ).body.canvasId as string;
+  const child = (
+    await call('carol', 'POST', `/api/canvas/${parent}/children`, {
+      title: 'Child',
+    })
+  ).body.canvasId as string;
+  const healthy = (
+    await call('carol', 'POST', '/api/canvas', { title: 'Healthy' })
+  ).body.canvasId as string;
+  await store.grants.add({
+    target: { type: 'huabu.workspace', id: workspaceId },
+    principalId: 'dave',
+    role: 'huabu.workspace.viewer',
+    grantedByPrincipalId: 'carol',
+  });
+  await call('dave', 'POST', `/api/workspaces/${workspaceId}/activate`);
+  const workspace = await getWorkspaceRepository().get(workspaceId);
+  if (!workspace) throw new Error('Workspace not found');
+  const scope = await openWorkspace(workspace);
+  const record = await runInWorkspace(scope, () => canvasJsonPath(parent));
+  const saved = readFileSync(record);
+  writeFileSync(record, '{broken');
+
+  const partial = await call('dave', 'GET', '/api/canvas');
+  expect(partial.status).toBe(200);
+  expect(
+    partial.body.canvases.map((item: { canvasId: string }) => item.canvasId),
+  ).toEqual([healthy]);
+  expect(
+    (await call('dave', 'GET', `/api/canvas/${child}`)).status,
+  ).toBeGreaterThanOrEqual(400);
+
+  writeFileSync(record, saved);
+  const restored = await call('dave', 'GET', '/api/canvas');
+  expect(restored.status).toBe(200);
+  expect(
+    restored.body.canvases.map((item: { canvasId: string }) => item.canvasId),
+  ).toEqual(expect.arrayContaining([parent, child, healthy]));
+});
 
 it('lists only allowed Workspace manifests even when an unrelated manifest is corrupt', async () => {
   const { call, workspaceOf } = await host();
