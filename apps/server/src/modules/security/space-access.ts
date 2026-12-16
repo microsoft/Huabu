@@ -6,7 +6,7 @@ import {
   recordRequestAuthorization,
 } from '../identity/request.js';
 import { UNRESTRICTED_ACCESS } from '../identity/service.js';
-import { isUnavailableSpaceRecord } from '../storage/space-record-errors.js';
+import { isUnavailableSpaceRecord } from '../storage/ports/space-record-errors.js';
 import { getWorkspaceHandle } from '../workspace.js';
 
 import type { AccessLevel } from '../identity/service.js';

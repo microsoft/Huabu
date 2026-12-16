@@ -31,7 +31,7 @@ import {
 } from '../../../../utils/naming.js';
 import { spaceHierarchyShapeError } from '../../../canvas/persistence-validation.js';
 import { getWorkspacePath } from '../../../workspace.js';
-import { markUnavailableSpaceRecord } from '../../space-record-errors.js';
+import { markUnavailableSpaceRecord } from '../../ports/space-record-errors.js';
 
 export interface CanvasDirEntry {
   id: string;

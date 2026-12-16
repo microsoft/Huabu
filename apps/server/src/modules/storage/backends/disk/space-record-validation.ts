@@ -5,7 +5,7 @@
 
 import { readJsonStrict } from '../../../../utils/fs.js';
 import { canvasFileShapeError } from '../../../canvas/persistence-validation.js';
-import { markUnavailableSpaceRecord } from '../../space-record-errors.js';
+import { markUnavailableSpaceRecord } from '../../ports/space-record-errors.js';
 
 import type { CanvasFile } from '../../../canvas/persistence-types.js';
 

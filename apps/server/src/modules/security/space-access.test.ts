@@ -14,7 +14,7 @@ import {
   setRequestIdentity,
 } from '../identity/request.js';
 import { UNRESTRICTED_ACCESS } from '../identity/service.js';
-import { markUnavailableSpaceRecord } from '../storage/space-record-errors.js';
+import { markUnavailableSpaceRecord } from '../storage/ports/space-record-errors.js';
 
 import type { FastifyInstance } from 'fastify';
 
