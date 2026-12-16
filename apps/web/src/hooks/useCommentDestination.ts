@@ -140,8 +140,8 @@ function normalizeRememberedForCanvas(
 /**
  * The conversation a comment on `commentedNodeId` goes to before anything
  * about the Space as a whole is consulted: the one that node was last sent
- * to, else the one that last made or changed it. Only a conversation that
- * has a node here and is not still being forked can be named.
+ * to, else the one that last made or changed it, which must have a node here
+ * and not be still being forked.
  */
 function destinationForNode(
   canvasId: string,
@@ -158,15 +158,9 @@ function destinationForNode(
       : [];
   });
   const sent = memory.byNode.get(commentedNodeKey(canvasId, commentedNodeId));
-  if (
-    sent &&
-    (sent.canvasId !== canvasId ||
-      conversations.some(
-        (item) =>
-          item.nodeId === sent.nodeId && item.threadId === sent.threadId,
-      ))
-  )
-    return sent;
+  // A conversation the node was sent to stays named even when it is gone,
+  // so it shows as unavailable instead of being silently replaced.
+  if (sent) return sent;
   const node = nodes.find((item) => item.id === commentedNodeId);
   return node ? (producerConversation(node.data, conversations) ?? null) : null;
 }
@@ -562,7 +556,7 @@ export function useCommentDestination(
       },
     );
     return () => controller.abort();
-  }, [canvasId, retry, scope, current]);
+  }, [canvasId, commentedNodeId, retry, scope, current]);
 
   const isCrossSpaceSelected = Boolean(
     session.destination?.canvasId && session.destination.canvasId !== canvasId,

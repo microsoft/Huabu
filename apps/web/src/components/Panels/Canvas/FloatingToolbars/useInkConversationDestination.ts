@@ -63,10 +63,7 @@ function producerDestination(
 function resolveDefaultDestination(
   conversation: RecentCanvasConversationResponse['conversation'],
   candidates: readonly ConversationCandidate[],
-  sourceNodes: readonly { data?: unknown }[],
 ): InkDestination {
-  const own = producerDestination(sourceNodes, candidates);
-  if (own) return own;
   const compatible = candidates.filter((candidate) => candidate.inkCompatible);
   const available = compatible.filter(
     (candidate) => candidate.available && candidate.threadId,
@@ -160,8 +157,24 @@ export function useInkConversationDestination({
       !previous.refreshing
     )
       return;
-    const controller = new AbortController();
     const scope = { canvasId, selectionSession, retry };
+    // The selection's own conversation needs no lookup of the Space's recent
+    // one, so a failed lookup cannot take it away.
+    const own = producerDestination(
+      sourceNodesRef.current,
+      candidatesRef.current,
+    );
+    if (own) {
+      updateDraft({
+        ...scope,
+        destination: own,
+        loading: false,
+        refreshing: false,
+        error: null,
+      });
+      return;
+    }
+    const controller = new AbortController();
     const prefetched =
       prefetchedRecentRef.current?.canvasId === canvasId
         ? prefetchedRecentRef.current
@@ -169,13 +182,11 @@ export function useInkConversationDestination({
     const localDestination = resolveDefaultDestination(
       null,
       candidatesRef.current,
-      sourceNodesRef.current,
     );
     const destination = prefetched
       ? resolveDefaultDestination(
           prefetched.conversation,
           candidatesRef.current,
-          sourceNodesRef.current,
         )
       : localDestination;
     updateDraft({
@@ -190,11 +201,7 @@ export function useInkConversationDestination({
         if (request !== generation.current || controller.signal.aborted) return;
         const candidates = candidatesRef.current;
         prefetchedRecentRef.current = { canvasId, conversation };
-        const destination = resolveDefaultDestination(
-          conversation,
-          candidates,
-          sourceNodesRef.current,
-        );
+        const destination = resolveDefaultDestination(conversation, candidates);
         updateDraft({
           ...scope,
           destination,

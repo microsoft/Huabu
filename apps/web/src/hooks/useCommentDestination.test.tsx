@@ -592,3 +592,31 @@ it('does not remember a node against a temporary Chat', async () => {
   act(() => current.rememberStaged('temp', null));
   expect(useCommentDestinationMemory.getState().byNode.size).toBe(0);
 });
+
+it('keeps a node on the conversation it was sent to after that is deleted', async () => {
+  withNote('thread-b');
+  await act(async () => root.render(<Harness nodeId="note" />));
+  act(() => current.choose({ nodeId: 'a', threadId: 'thread-a' }));
+  act(() => current.rememberStaged('thread-a'));
+  act(() =>
+    useCanvasStore.setState({
+      nodes: useCanvasStore.getState().nodes.filter((n) => n.id !== 'a'),
+    }),
+  );
+  await act(async () => root.render(<Harness nodeId="other" />));
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('a');
+  expect(current.available).toBe(false);
+});
+
+it('looks up the Space default when the commented node changes to one without a producer', async () => {
+  withNote('thread-b');
+  vi.mocked(getRecentCanvasConversation).mockResolvedValue({
+    conversation: { nodeId: 'a', threadId: 'thread-a' },
+  });
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination?.nodeId).toBe('b');
+  await act(async () => root.render(<Harness nodeId="unrelated" />));
+  expect(current.destination?.nodeId).toBe('a');
+  expect(current.loading).toBe(false);
+});

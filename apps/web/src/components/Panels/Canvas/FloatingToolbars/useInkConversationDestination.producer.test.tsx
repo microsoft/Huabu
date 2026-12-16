@@ -89,3 +89,11 @@ it('uses the recent conversation when no selected node has a producer', async ()
   await open([{}]);
   expect(current.destination).toMatchObject({ nodeId: 'b' });
 });
+
+it('keeps the producer when the recent-conversation lookup fails', async () => {
+  vi.mocked(getRecentCanvasConversation).mockRejectedValue(new Error('down'));
+  await open([by('ta')]);
+  expect(current.destination).toMatchObject({ nodeId: 'a', threadId: 'ta' });
+  expect(current.confirming).toBe(false);
+  expect(current.error).toBeNull();
+});
