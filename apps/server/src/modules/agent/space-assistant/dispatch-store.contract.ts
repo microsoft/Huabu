@@ -474,6 +474,21 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       leased.mockRestore();
     });
 
+    it('forgets an expired failed dispatch when the queue is looked at though nothing is open', async () => {
+      const old = Date.now() - 3 * 24 * 60 * 60_000;
+      const { record } = await dispatchStore.add(
+        body('old', { turn: { content: 'x', groundingVisual: grounding } }),
+        context(),
+        old,
+      );
+      await dispatchStore.update(key('old'), { stage: 'failed' }, old);
+      expect(await dispatchStore.open()).toEqual([]);
+      expect(await dispatchStore.get(key('old'))).toBeUndefined();
+      expect(
+        await space(canvasId).uploads.head(record.grounding?.blob ?? ''),
+      ).toBeNull();
+    });
+
     it('names the screenshots its dispatches own, and only those', async () => {
       const { record } = await dispatchStore.add(
         body('r1', { turn: { content: 'x', groundingVisual: grounding } }),

@@ -259,6 +259,13 @@ async function workspaceRows(openOnly: boolean): Promise<DispatchRow[]> {
 async function workspaceRowsHeld(openOnly: boolean): Promise<DispatchRow[]> {
   const workspace = workspaceId();
   const now = Date.now();
+  // Even with nothing open: the last dispatch settling must not leave its failed
+  // message and screenshot for good.
+  const last = prunedAt.get(workspace) ?? -Infinity;
+  if (now - last >= PRUNE_EVERY_MS) {
+    prunedAt.set(workspace, now);
+    await pruneWorkspace(workspace, now);
+  }
   const rows = await ledger().listWorkspace(workspace, { openOnly });
   if (rows.length === 0) return rows;
   const gone = new Set<string>();
@@ -274,13 +281,7 @@ async function workspaceRowsHeld(openOnly: boolean): Promise<DispatchRow[]> {
       canvasId,
       rows.filter((r) => r.canvasId === canvasId).map((r) => r.requestId),
     );
-  const kept = gone.size ? rows.filter((r) => !gone.has(r.canvasId)) : rows;
-  const last = prunedAt.get(workspace) ?? -Infinity;
-  if (now - last >= PRUNE_EVERY_MS) {
-    prunedAt.set(workspace, now);
-    await pruneWorkspace(workspace, now);
-  }
-  return kept;
+  return gone.size ? rows.filter((r) => !gone.has(r.canvasId)) : rows;
 }
 
 /** Forget what every Space of the Workspace should have forgotten, and the unreadable rows a day old. */
