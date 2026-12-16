@@ -1249,6 +1249,7 @@ export const ChatPanel = ({
                   />
                   {showWorkingDirectoryOverride ? (
                     <WorkingDirectoryOverride
+                      ownerCanvasId={ownerCanvasId}
                       agentletId={selectedExternalDevice?.agentletId}
                       deviceName={selectedExternalDevice?.displayName}
                       profileWorkingDirPath={
