@@ -12,17 +12,17 @@
 </p>
 
 <p align="center">
-	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>Download</strong></a> ·
-	<a href="https://microsoft.github.io/Huabu/docs/">User Handbook</a> ·
-	<a href="https://microsoft.github.io/Huabu/#overview">Demo</a> ·
-	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
+	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>下载</strong></a> ·
+	<a href="https://microsoft.github.io/Huabu/docs/">用户手册</a> ·
+	<a href="https://microsoft.github.io/Huabu/#overview">演示</a> ·
+	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
 </p>
 
 Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作。笔记、文件、对话和成果，都放在同一个 Space 里。
 
 **自带 agent。** 接入你已经在用的 agent。它们保留各自的模型、工具和权限。
 
-## Huabu in Action
+## Huabu 实际效果
 
 <table>
   <tr>
@@ -37,7 +37,7 @@ Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作。笔�
   </tr>
 </table>
 
-## Get started
+## 快速开始
 
 **在本机上手。** 这是最常见的用法。
 
@@ -47,9 +47,9 @@ Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作。笔�
 
 **用服务器或多台设备。** 在一台机器（服务器或另一台电脑）上运行 Huabu，再从其他设备的浏览器或桌面应用打开同一个 Huabu，并使用各设备上的 agent。见 [Server & Several Devices](https://microsoft.github.io/Huabu/docs/server-and-devices/)。
 
-Huabu 不提供模型服务。agent 使用它自己的账号，其服务商可能按用量收费。完整指南见 [User Handbook](https://microsoft.github.io/Huabu/docs/)。
+Huabu 不提供模型服务。agent 使用它自己的账号，其服务商可能按用量收费。完整指南见 [用户手册](https://microsoft.github.io/Huabu/docs/)。
 
-## Build from source
+## 从源码构建
 
 环境要求：Node.js 24.16.0+ 和 pnpm 10+。请使用 `.nvmrc` 中固定的版本。
 
@@ -59,7 +59,7 @@ pnpm start:desktop   # desktop app
 pnpm start:web       # web app and server
 ```
 
-热重载和质量检查见 [Contributing](CONTRIBUTING.md#local-development)。如需把 Huabu 作为服务器供其他设备使用，见 [server deployment guide](docs/server-deployment.md)。
+热重载和质量检查见 [贡献指南](CONTRIBUTING.md#local-development)。如需把 Huabu 作为服务器供其他设备使用，见 [服务器部署指南](docs/server-deployment.md)。
 
 ## 数据、凭据与所连接的服务
 
