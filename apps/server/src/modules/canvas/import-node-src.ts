@@ -39,6 +39,7 @@ import {
 } from '@huabu/shared';
 
 import { assertCurrentCanvasNodeTypes } from './canvas-write-policy.js';
+import { agentDataSrcProblem, agentPageProblem } from './web-page-limits.js';
 import { getLogger } from '../../utils/logger.js';
 import {
   safeResolve,
@@ -227,6 +228,10 @@ async function assertValidWebSrc(
   strictAllLocal: boolean,
 ): Promise<void> {
   const candidate = resolvedSrc ?? (typeof rawSrc === 'string' ? rawSrc : '');
+  if (strictAllLocal && candidate.startsWith('data:')) {
+    const problem = agentDataSrcProblem(candidate);
+    if (problem) throw new NodeSourceError(problem);
+  }
   if (
     !candidate ||
     candidate.startsWith('data:') ||
@@ -249,6 +254,13 @@ async function assertValidWebSrc(
     throw new NodeSourceError(
       `Web node src ${JSON.stringify(rawSrc)} must be an HTTPS URL, a data: URI, or an existing HTML/MHTML artifact key (.html, .htm, .mhtml)`,
     );
+  }
+  if (strictAllLocal && ext !== '.mhtml') {
+    const problem = await agentPageProblem(
+      space(canvasId).artifacts,
+      candidate,
+    );
+    if (problem) throw new NodeSourceError(problem);
   }
 }
 

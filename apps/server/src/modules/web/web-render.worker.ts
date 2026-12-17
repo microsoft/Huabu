@@ -10,10 +10,10 @@
  * is loaded as a standalone worker and must not pull in Server modules.
  */
 
-import { parentPort } from 'node:worker_threads';
-
 import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
+
+import { serveWorkerJobs } from './worker-protocol.js';
 
 import type { WebRenderKind } from './web-render.js';
 
@@ -151,21 +151,6 @@ const RENDERERS: Record<WebRenderKind, (markdown: string) => string> = {
   preview: toPreviewHtml,
 };
 
-parentPort?.on(
-  'message',
-  (job: { id: number; kind: WebRenderKind; markdown: string }) => {
-    try {
-      parentPort?.postMessage({
-        id: job.id,
-        ok: true,
-        html: RENDERERS[job.kind](job.markdown),
-      });
-    } catch (error) {
-      parentPort?.postMessage({
-        id: job.id,
-        ok: false,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    }
-  },
+serveWorkerJobs((job: { kind: WebRenderKind; markdown: string }) =>
+  RENDERERS[job.kind](job.markdown),
 );

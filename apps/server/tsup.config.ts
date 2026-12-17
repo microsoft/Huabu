@@ -44,6 +44,7 @@ export default defineConfig([
       server: 'src/server.ts',
       'workspace-prepare.worker': 'src/modules/workspace-prepare.worker.ts',
       'web-render.worker': 'src/modules/web/web-render.worker.ts',
+      'web-html.worker': 'src/modules/preprocessing/loaders/web-html.worker.ts',
     },
     format: ['esm'],
     outDir: 'dist-bundle',

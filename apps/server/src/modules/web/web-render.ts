@@ -2,11 +2,8 @@
 // Licensed under the MIT license.
 
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { Worker } from 'node:worker_threads';
 
+import { WorkerJobError, WorkerLane } from './worker-lane.js';
 import { getLogger } from '../../utils/logger.js';
 
 const log = getLogger('web-render');
@@ -41,101 +38,14 @@ export const MAX_RENDER_CHARS = 1_000_000;
 const RENDER_TIMEOUT_MS = 5_000;
 const FAILURE_TTL_MS = 5 * 60_000;
 const MAX_REMEMBERED_FAILURES = 500;
-/** A runaway parse that exhausts memory ends the worker, not the Server. */
-const WORKER_HEAP_MB = 256;
 
-interface Job {
-  id: number;
-  kind: WebRenderKind;
-  markdown: string;
-  timeoutMs: number;
-  timer?: NodeJS.Timeout;
-  resolve: (html: string) => void;
-  reject: (error: WebRenderError) => void;
-}
-
-type WorkerReply =
-  | { id: number; ok: true; html: string }
-  | { id: number; ok: false; message: string };
-
-const queue: Job[] = [];
-let current: Job | undefined;
-let worker: Worker | undefined;
-let nextJobId = 1;
+const lane = new WorkerLane<{ kind: WebRenderKind; markdown: string }, string>(
+  'web-render.worker',
+  new URL('./web-render.worker.ts', import.meta.url),
+);
 
 /** Failure -> expiry time; insertion order doubles as eviction order. */
 const failures = new Map<string, { reason: WebRenderFailure; until: number }>();
-
-function workerPath(): string {
-  const bundled = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    'web-render.worker.js',
-  );
-  if (existsSync(bundled)) return bundled;
-  return fileURLToPath(new URL('./web-render.worker.ts', import.meta.url));
-}
-
-function spawnWorker(): Worker {
-  const file = workerPath();
-  const spawned = new Worker(file, {
-    resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB },
-    // Source-mode callers (dev server, tests) need tsx to load the .ts file.
-    ...(file.endsWith('.ts')
-      ? {
-          execArgv: [
-            ...process.execArgv,
-            '--import',
-            import.meta.resolve('tsx'),
-          ],
-        }
-      : {}),
-  });
-  // An idle worker must not keep the Server process alive.
-  spawned.unref();
-  spawned.on('message', (reply: WorkerReply) => {
-    if (worker !== spawned || current?.id !== reply.id) return;
-    if (reply.ok) finish(current, reply.html);
-    else finish(current, new WebRenderError('failed', reply.message));
-  });
-  const lost = (error: Error): void => {
-    if (worker !== spawned) return;
-    worker = undefined;
-    log.warn({ err: error }, 'Web render worker ended');
-    if (current) finish(current, new WebRenderError('failed', error.message));
-  };
-  spawned.on('error', lost);
-  spawned.on('exit', (code) => lost(new Error(`exited with code ${code}`)));
-  return spawned;
-}
-
-function finish(job: Job, outcome: string | WebRenderError): void {
-  clearTimeout(job.timer);
-  if (current === job) current = undefined;
-  if (typeof outcome === 'string') job.resolve(outcome);
-  else job.reject(outcome);
-  pump();
-}
-
-function pump(): void {
-  if (current) return;
-  const job = queue.shift();
-  if (!job) return;
-  current = job;
-  const active = (worker ??= spawnWorker());
-  job.timer = setTimeout(() => {
-    // Only a terminated worker stops a runaway parse.
-    if (worker === active) worker = undefined;
-    void active.terminate();
-    finish(
-      job,
-      new WebRenderError(
-        'timeout',
-        `Rendering took longer than ${job.timeoutMs} ms`,
-      ),
-    );
-  }, job.timeoutMs);
-  active.postMessage({ id: job.id, kind: job.kind, markdown: job.markdown });
-}
 
 function rememberFailure(key: string, reason: WebRenderFailure): void {
   failures.delete(key);
@@ -174,25 +84,18 @@ export async function renderWebMarkdown(
   }
 
   try {
-    return await new Promise<string>((resolve, reject) => {
-      queue.push({
-        id: nextJobId++,
-        kind,
-        markdown,
-        timeoutMs: options.timeoutMs ?? RENDER_TIMEOUT_MS,
-        resolve,
-        reject,
-      });
-      pump();
-    });
+    return await lane.run(
+      { kind, markdown },
+      options.timeoutMs ?? RENDER_TIMEOUT_MS,
+    );
   } catch (error) {
-    if (error instanceof WebRenderError) {
-      rememberFailure(key, error.reason);
-      log.warn(
-        { nodeKey, kind, reason: error.reason, chars: markdown.length },
-        'Web content rendering failed',
-      );
-    }
-    throw error;
+    if (!(error instanceof WorkerJobError)) throw error;
+    const failure = new WebRenderError(error.reason, error.message);
+    rememberFailure(key, failure.reason);
+    log.warn(
+      { nodeKey, kind, reason: failure.reason, chars: markdown.length },
+      'Web content rendering failed',
+    );
+    throw failure;
   }
 }

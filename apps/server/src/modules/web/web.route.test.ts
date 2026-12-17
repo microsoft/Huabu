@@ -233,3 +233,38 @@ describe('GET /api/web/reader and /api/web/preview', () => {
     }
   }, 30_000);
 });
+
+describe('GET /api/web/reader and /api/web/preview — a page with many inline images', () => {
+  it('answers at once for the ~2 MB Markdown such a page produces', async () => {
+    const image = `![n](data:image/png;base64,${Buffer.alloc(46_000, 7).toString('base64')})`;
+    const content = Array.from({ length: 37 }, () => image).join('\n\n');
+    expect(content.length).toBeGreaterThan(2_000_000);
+    createCanvas('c-inline');
+    getCanvasStore('c-inline').writeNode('n-inline', {
+      nodeId: 'n-inline',
+      type: 'web',
+      label: 'Map',
+      content,
+      src: 'art_map.html',
+    });
+
+    const app = await buildApp();
+    try {
+      const started = performance.now();
+      const reader = await app.inject({
+        method: 'GET',
+        url: '/web/reader?canvasId=c-inline&nodeId=n-inline',
+      });
+      const preview = await app.inject({
+        method: 'GET',
+        url: '/web/preview?canvasId=c-inline&nodeId=n-inline',
+      });
+      expect(reader.statusCode).toBe(422);
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json().contentHtml).toBeUndefined();
+      expect(performance.now() - started).toBeLessThan(1000);
+    } finally {
+      await app.close();
+    }
+  });
+});
