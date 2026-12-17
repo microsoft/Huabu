@@ -8,10 +8,7 @@ import {
   inboxQuerySchema,
 } from '@huabu/shared';
 
-import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
-import { agentThreadService } from './agent-thread.service.js';
 import { agentInbox } from './inbox.service.js';
-import { isRestrictedRequest } from '../security/space-access.js';
 
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 
@@ -35,32 +32,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       }
       const canvasId = (params.data.canvasId ?? query.data.canvasId)!;
       const threadId = params.data.threadId;
-      const external = await agentThreadService.resolveExternalTarget(
-        canvasId,
-        threadId,
-      );
-      if (external) {
-        const { agenetes } = await import('./agenetes/drivers.js');
-        const { canvasAcpNamespace } = await import('../workspace/paths.js');
-        const { resolveThreadAgentletId } =
-          await import('./acp/thread-agentlet.js');
-        const { requireOwnAgentlet } =
-          await import('../identity/agent-credentials.js');
-        const record = await agenetes.record(
-          canvasAcpNamespace(canvasId),
-          threadId,
-        );
-        const id = resolveThreadAgentletId(record);
-        if (id) await requireOwnAgentlet(id);
-        if (
-          !record &&
-          isRestrictedRequest(request) &&
-          !(await resolveProfileSnapshot(external.binding.profileId))
-        )
-          throw Object.assign(new Error('Agent is unavailable to this user'), {
-            statusCode: 403,
-          });
-      }
+      await agentInbox.authorizeTarget(canvasId, threadId);
       return {
         canvasId,
         threadId,

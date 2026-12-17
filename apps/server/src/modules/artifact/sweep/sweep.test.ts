@@ -32,7 +32,10 @@ import {
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
 import { InboxStore } from '../../agent/inbox-store.js';
-import { acquireAgentTurn } from '../../agent/turn-lease.js';
+import {
+  acquireAgentSessionControl,
+  acquireAgentTurn,
+} from '../../agent/turn-lease.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
   createSpace,
@@ -558,17 +561,21 @@ forEachProductProfile((profile, label) => {
         now: () => Date.now() + days * DAY,
       });
 
-    async function enqueueArtifactReference(status = 'pending') {
+    async function enqueueArtifactReference(
+      status = 'pending',
+      targetCanvasId = otherCanvasId,
+      targetThreadId = 'thread-paused',
+    ) {
       const store = new InboxStore();
       await store.enqueue(
-        otherCanvasId,
+        targetCanvasId,
         'waiting-reference',
         {
           schemaVersion: 1,
           principalId: null,
           requestId: 'waiting-reference',
-          canvasId: otherCanvasId,
-          threadId: 'thread-paused',
+          canvasId: targetCanvasId,
+          threadId: targetThreadId,
           content: 'Use the captured attachment',
           mode: 'operate',
           envelope: {
@@ -595,8 +602,8 @@ forEachProductProfile((profile, label) => {
         },
         'rfs',
       );
-      await store.state(otherCanvasId, 'waiting-reference', status);
-      await store.pause(otherCanvasId, 'thread-paused', true);
+      await store.state(targetCanvasId, 'waiting-reference', status);
+      await store.pause(targetCanvasId, targetThreadId, true);
     }
 
     it.each(['pending', 'dispatching', 'uncertain', 'failed', 'accepted'])(
@@ -615,9 +622,13 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
     });
 
-    async function scheduleArtifactReference(enabled: boolean) {
+    async function scheduleArtifactReference(
+      enabled: boolean,
+      targetCanvasId = otherCanvasId,
+      targetThreadId = 'thread-paused',
+    ) {
       await new InboxStore().saveAutomation(
-        otherCanvasId,
+        targetCanvasId,
         {
           schemaVersion: 1,
           id: '00000000-0000-4000-8000-000000000002',
@@ -625,7 +636,7 @@ forEachProductProfile((profile, label) => {
           type: 'scheduled-message',
           enabled,
           config: {
-            targetThreadId: 'thread-paused',
+            targetThreadId,
             message: `Use /api/canvas/${canvasId}/artifact/${FILE.orphan}`,
             schedule: { kind: 'once', at: '2099-01-01T00:00:00Z' },
           },
@@ -1208,6 +1219,99 @@ forEachProductProfile((profile, label) => {
         expect(await names(canvasId, 'held')).toEqual(
           [...UNUSED, lostFile].sort(),
         );
+      });
+
+      it.each(['inbox', 'automation', 'paused automation'])(
+        'retains history and pending review targeted by %s',
+        async (source) => {
+          await space(canvasId).changes.append(lostThreadId, [
+            {
+              id: 'change-retained',
+              kind: 'create',
+              label: 'Pending review',
+              nodeId: 'node-retained',
+              revertDeltas: [
+                { type: 'DELETE_NODE', node: { id: 'node-retained' } },
+              ],
+            },
+          ]);
+          if (source === 'inbox')
+            await enqueueArtifactReference('pending', canvasId, lostThreadId);
+          else
+            await scheduleArtifactReference(
+              source === 'automation',
+              canvasId,
+              lostThreadId,
+            );
+          const report = await sweep(15);
+          expect(report.conversationsRemoved).toBe(0);
+          expect(await threadIds()).toContain(lostThreadId);
+          expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+          expect(await space(canvasId).changes.read(lostThreadId)).toHaveLength(
+            1,
+          );
+        },
+      );
+
+      it.each(['inbox', 'automation'])(
+        'rechecks a %s target admitted after stale discovery',
+        async (source) => {
+          const report = await sweepWith({
+            ...CONVERSATIONS,
+            remove: async (id, thread, options) => {
+              if (source === 'inbox')
+                await enqueueArtifactReference('pending', id, thread);
+              else await scheduleArtifactReference(false, id, thread);
+              return removeStaleConversation(id, thread, options);
+            },
+          });
+          expect(report.conversationsRemoved).toBe(0);
+          expect(await threadIds()).toContain(lostThreadId);
+          expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+        },
+      );
+
+      it('keeps a conversation while admission holds its session-control lease', async () => {
+        const release = acquireAgentSessionControl(
+          lostThreadId,
+          canvasAcpNamespace(canvasId),
+        );
+        expect(release).not.toBeNull();
+        try {
+          const report = await sweep(15);
+          expect(report.conversationsRemoved).toBe(0);
+          expect(await threadIds()).toContain(lostThreadId);
+          expect(await space(canvasId).artifacts.head(lostFile)).not.toBeNull();
+        } finally {
+          release?.();
+        }
+      });
+
+      it('excludes new admission while the removal lease rechecks retention', async () => {
+        let checked = false;
+        const report = await sweepWith({
+          ...CONVERSATIONS,
+          remove: (id, thread, options) =>
+            removeStaleConversation(id, thread, {
+              ...options,
+              stillUnowned: async () => {
+                const unowned = await options.stillUnowned();
+                const release = acquireAgentSessionControl(
+                  thread,
+                  canvasAcpNamespace(id),
+                );
+                try {
+                  expect(release).toBeNull();
+                  checked = true;
+                } finally {
+                  release?.();
+                }
+                return unowned;
+              },
+            }),
+        });
+        expect(checked).toBe(true);
+        expect(report.conversationsRemoved).toBe(1);
       });
 
       it('is only reported in report mode', async () => {

@@ -4,6 +4,8 @@
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as profiles from './acp/profile-snapshot.js';
+import { agenetes } from './agenetes/drivers.js';
 import {
   agentThreadService,
   AgentThreadBusyError,
@@ -11,6 +13,9 @@ import {
 import { InboxStore } from './inbox-store.js';
 import { AgentInboxService } from './inbox.service.js';
 import { acquireAgentTurn } from './turn-lease.js';
+import * as credentials from '../identity/agent-credentials.js';
+import * as personalSettings from '../identity/personal-settings.js';
+import { UNRESTRICTED_ACCESS } from '../identity/service.js';
 import {
   getStructuredStore,
   getWorkspaceRepository,
@@ -139,6 +144,82 @@ function execution(gate?: Promise<void>, fail = false, signal?: AbortSignal) {
 }
 
 describe('server Inbox consumer', () => {
+  it.each(['chat', 'rfs', 'automation'] as const)(
+    'rejects %s admission to another owner before changing their Inbox',
+    async (source) => {
+      const invoke = execution();
+      await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      vi.mocked(agentThreadService.resolveBinding).mockResolvedValue({
+        kind: 'external',
+        profileId: 'private-profile',
+        alias: 'Private',
+      });
+      vi.spyOn(agenetes, 'record').mockResolvedValue({
+        driverSchemaVersion: 1,
+        spec: {
+          kind: 'test',
+          workloadType: 'Deployment',
+          threadId: 'thread-a',
+          namespace: canvasAcpNamespace('canvas-inbox'),
+          spec: { agentletId: 'private-device' },
+        },
+        state: { driverState: {} },
+      });
+      const authorize = vi
+        .spyOn(credentials, 'requireOwnAgentlet')
+        .mockRejectedValue(
+          Object.assign(new Error('Device belongs to another user'), {
+            statusCode: 403,
+          }),
+        );
+      await expect(
+        inbox.submit(options('refused'), source, {
+          content: 'refused',
+          queueOnly: true,
+        }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      expect(authorize).toHaveBeenCalledWith('private-device');
+      expect(
+        await inbox.store.snapshot('canvas-inbox', 'thread-a'),
+      ).toMatchObject({
+        paused: true,
+        messages: [],
+      });
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
+  it('rejects an unrealized private Profile before enqueue, while allowing local admission', async () => {
+    execution();
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    vi.mocked(agentThreadService.resolveBinding).mockResolvedValue({
+      kind: 'external',
+      profileId: 'private-profile',
+      alias: 'Private',
+    });
+    const access = vi
+      .spyOn(personalSettings, 'callerAccess')
+      .mockReturnValue({ ...UNRESTRICTED_ACCESS });
+    const profile = vi
+      .spyOn(profiles, 'resolveProfileSnapshot')
+      .mockResolvedValue(null);
+    await expect(
+      inbox.submit(options('refused-profile'), 'rfs'),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(profile).toHaveBeenCalledWith('private-profile');
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+    ).toEqual([]);
+    access.mockReturnValue(null);
+    await inbox.submit(options('local-profile'), 'rfs', {
+      content: 'local-profile',
+      queueOnly: true,
+    });
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+    ).toMatchObject([{ id: 'local-profile', status: 'pending' }]);
+  });
+
   it.each([
     { stage: 'target resolution', resume: false },
     { stage: 'control acknowledgement', resume: false },

@@ -4,6 +4,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 
+import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import { resolveThreadAgentletId } from './acp/thread-agentlet.js';
 import { beginTurnSteer } from './acp/turn-host-events.js';
 import { agenetes } from './agenetes/drivers.js';
@@ -21,6 +22,7 @@ import {
   personalSettingsOwner,
   useCaller,
 } from '../identity/personal-settings.js';
+import { UNRESTRICTED_ACCESS } from '../identity/service.js';
 import {
   getStructuredStore,
   getWorkspaceRepository,
@@ -38,6 +40,7 @@ import type { PersistedInvocation, StoredMessage } from './inbox-store.js';
 import type { IdentityService } from '../identity/service.js';
 import type {
   AgentRequest,
+  AgentBinding,
   AgentStreamEvent,
   AgentTurnAccepted,
   InboxMessage,
@@ -115,6 +118,33 @@ export class AgentInboxService {
     return JSON.stringify([getWorkspaceHandle()?.workspaceId, canvasId, id]);
   }
 
+  async authorizeTarget(
+    canvasId: string,
+    threadId: string,
+    binding?: AgentBinding,
+  ): Promise<void> {
+    const external =
+      (await agentThreadService.resolveExternalTarget(canvasId, threadId))
+        ?.binding ?? (binding?.kind === 'external' ? binding : null);
+    if (!external) return;
+    const record = await agenetes.record(
+      canvasAcpNamespace(canvasId),
+      threadId,
+    );
+    const id = resolveThreadAgentletId(record);
+    if (id) await requireOwnAgentlet(id);
+    const access = callerAccess();
+    if (
+      !record &&
+      access &&
+      access !== UNRESTRICTED_ACCESS &&
+      !(await resolveProfileSnapshot(external.profileId))
+    )
+      throw Object.assign(new Error('Agent is unavailable to this user'), {
+        statusCode: 403,
+      });
+  }
+
   async submit(
     options: AgentThreadInvocationOptions,
     source: InboxMessage['source'],
@@ -174,6 +204,7 @@ export class AgentInboxService {
     });
     const key = this.key(canvasId, id);
     const binding = await agentThreadService.resolveBinding(options);
+    await this.authorizeTarget(canvasId, options.threadId, binding);
     options.signal?.throwIfAborted();
     let registered = false;
     let inserted: boolean;
