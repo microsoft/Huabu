@@ -606,6 +606,51 @@ export class InboxStore {
     );
   }
 
+  async setAutomationEnabled(
+    canvasId: string,
+    threadId: string,
+    id: string,
+    enabled: boolean,
+    principalId: string | null,
+  ): Promise<Automation> {
+    return withStore(
+      canvasId,
+      async (s) => {
+        const rows = await s.query(
+          'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+          [s.id, id],
+        );
+        const current = rows[0]
+          ? automationSchema.parse(JSON.parse(String(rows[0].body)))
+          : undefined;
+        if (!current || current.config.targetThreadId !== threadId)
+          throw Object.assign(new Error('Automation not found'), {
+            statusCode: 404,
+          });
+        if (enabled && current.nextRunAt === null)
+          throw Object.assign(
+            new Error(
+              'A completed one-shot automation needs a new scheduled time',
+            ),
+            { statusCode: 409 },
+          );
+        const updated: Automation = { ...current, enabled, lastError: null };
+        await s.query(
+          'UPDATE agent_automations SET principal_id=?,enabled=?,body=? WHERE extension_id=? AND id=?',
+          [
+            principalId,
+            enabled ? 1 : 0,
+            JSON.stringify(automationSchema.parse(updated)),
+            s.id,
+            id,
+          ],
+        );
+        return updated;
+      },
+      true,
+    );
+  }
+
   async retainedPayloads(
     canvasId: string,
   ): Promise<Array<PersistedInvocation | Automation>> {

@@ -70,6 +70,8 @@ Pause or cancellation stops future production only: it neither deletes already q
 
 Only creation can insert a missing Automation. Update and pause/resume operations require its row to remain present inside the serialized write, returning 404 if cancellation won after the route's initial lookup rather than recreating the schedule.
 
+Pause/resume reads the current Automation inside that same serialized write and changes only its enabled state and clears the reported error, without replacing configuration or delivery progress from an earlier route snapshot. Concurrent name, message, schedule, and delivery updates survive the control operation. Resume checks the current next-run value there, so a completed one-shot is refused with 409 unless a new scheduled time has already been saved. Controls retain the existing target session-control lease and caller attribution.
+
 The target must match the conversation in the management URL. These endpoints do not expand conversation-scoped RFS credentials to other conversations. Recovered delivery restores the stored principal and checks current Space access; private external-Agent ownership is still checked by the existing execution path.
 
 ## Management API and CLI

@@ -37,6 +37,33 @@ export class AgentAutomationService {
     }
   }
 
+  async control(
+    canvasId: string,
+    threadId: string,
+    id: string,
+    enabled: boolean,
+  ) {
+    const release = acquireAgentSessionControl(
+      threadId,
+      canvasAcpNamespace(canvasId),
+    );
+    if (!release)
+      throw Object.assign(new Error('Agent conversation is being moved'), {
+        statusCode: 409,
+      });
+    try {
+      return await this.inbox.store.setAutomationEnabled(
+        canvasId,
+        threadId,
+        id,
+        enabled,
+        personalSettingsOwner(),
+      );
+    } finally {
+      release();
+    }
+  }
+
   async tickSpace(canvasId: string, logger: FastifyBaseLogger) {
     for (const {
       automation,

@@ -157,20 +157,11 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       )?.automation;
       if (!existing)
         return reply.code(404).send({ message: 'Automation not found' });
-      if (body.data.operation === 'resume' && existing.nextRunAt === null)
-        return reply.code(409).send({
-          message: 'A completed one-shot automation needs a new scheduled time',
-        });
-      return agentInbox.automations.save(
+      return agentInbox.automations.control(
         t.canvasId,
-        {
-          schemaVersion: existing.schemaVersion,
-          type: existing.type,
-          name: existing.name,
-          enabled: body.data.operation === 'resume',
-          config: existing.config,
-        },
+        t.threadId,
         existing.id,
+        body.data.operation === 'resume',
       );
     });
   };
