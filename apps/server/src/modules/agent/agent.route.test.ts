@@ -50,6 +50,14 @@ vi.mock('./agent-thread.service.js', () => {
   };
 });
 
+vi.mock('./inbox.service.js', () => ({
+  agentInbox: {
+    submit: (options: unknown) => mocks.invoke(options),
+    store: { pause: vi.fn(async () => {}) },
+    cancelUnacceptedRequest: vi.fn(async () => {}),
+  },
+}));
+
 vi.mock('./acp/external-agent-realization.js', () => ({
   ExternalAgentRealizationError: class extends Error {
     readonly code = 'external_realization_failed';

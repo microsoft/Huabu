@@ -55,6 +55,9 @@ export interface QueuedAgentTurn {
   id: string;
   prepared: PreparedAgentTurn;
   status: 'pending' | 'sending';
+  /** Projection of the server Inbox, never consumed by the browser. */
+  serverOwned?: boolean;
+  inboxError?: string;
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
   /** Sent as a steer: it jumped the queue and interrupted the running turn. */
@@ -80,6 +83,7 @@ export interface ChatThreadState {
   excludeCanvasSelection: boolean;
   /** Whether history has been fetched from the server at least once. */
   historyLoaded: boolean;
+  serverInboxRevision?: number;
   historyError?: string | null;
   /** Exclusive cursor for the next older server history page. */
   historyBefore: string | null;

@@ -1,0 +1,95 @@
+# Agent Inbox and Scheduled Messages
+
+Space-owned Chat, RFS prompts, and Scheduled Messages share one server-owned Inbox per conversation. The browser only prepares inputs and projects waiting messages; it never consumes server-owned messages. Conversations without an owning Space retain the transient browser queue. Interactive View submissions retain their existing direct execution-service entry point and share its turn lease.
+
+```text
+Chat / RFS / Scheduled Message
+             |
+       persistent Inbox
+             |
+     AgentThreadService
+             |
+      existing runtime
+```
+
+## Admission and consumption
+
+Admission captures the complete ChatEnvelope, original Chat request when available, binding intent, working directory, preferences, model, thought level, and submitting principal. Attachments, selection context, quotes, invoked Skills, and Ink resources are not reduced to plain text. The envelope's neighbourhood and resolved context are captured at enqueue time; execution resolves current ownership and permissions again. No bearer token is stored.
+
+Ordinary consumption is FIFO, one message per turn, through the existing `AgentThreadService`. A per-conversation in-process guard prevents simultaneous consumers. The existing native turn lease still owns execution and interoperates with other callers. Opening a page, keeping a socket connected, or waiting for the Agent to finish is not required for subsequent consumption. Server polling discovers pending conversations every second.
+
+Chat's existing `POST /api/agent` accepts `queueOnly: true` and returns HTTP 202 `{ messageId, status: "queued" }` after durable admission. `resumeInbox: true` also resumes consumption. The ordinary streaming form remains available and does not mistake enqueue for the canonical `accepted` turn-start event. Envelope/visual preparation can reject before enqueue; execution/model failures after admission are visible through the Inbox or stream rather than guaranteeing a synchronous HTTP rejection.
+
+RFS retains `POST /agent` creation and `POST /agent/:threadId/prompt` continuation. Continuations optionally send `X-Huabu-Agent-Queue-Only: true` for the same HTTP 202 Inbox receipt (`agent prompt --enqueue`). Otherwise they stream through eventual turn execution, including when admitted while busy. `--until-accepted` still waits for an actual turn-start receipt, not just enqueue, and can time out while a queued message remains durable; never blindly resend an unconfirmed submission.
+
+## Stop, pause, removal, and Steer
+
+Explicit Stop pauses the Inbox and stops the active turn; later messages remain stored. A request-scoped Stop that confirms no acceptance also cancels that Inbox message durably, so restarting cannot resurrect it. Pause alone does not interrupt execution. Resume permits ordinary consumption again. A new deliberate Chat send can resume the queue; RFS and Automation admission do not silently unpause it.
+
+Steer names a waiting Inbox message and claims it before ordinary consumption can take it. Plain-text external messages reuse the existing Agenetes steering control and host-event lease; successful injection records `user_steer` in the active turn and consumes the waiting message without a new turn-start receipt. Its original waiting stream closes. Attachments, quotes, invoked Skills, selected nodes/resources, or unavailable steering use the existing `stopAndWait(..., "steer")` path and promote the complete message for the next turn. `steered` termination does not count as a failed turn.
+
+An unconfirmed injection becomes `uncertain` and is never automatically resent. An interrupting Stop failure leaves the message pending and pauses consumption. Removing a pending, uncertain, or failed message affects only the Inbox, not the active turn.
+
+## Automation
+
+Automation is a separate producer, not an Inbox state or workflow engine. The versioned tagged union has shared `schemaVersion`, `name`, `type`, and `enabled` fields; stored resources add `id` and delivery metadata. The first type is:
+
+```json
+{
+  "schemaVersion": 1,
+  "name": "Check the PR",
+  "type": "scheduled-message",
+  "enabled": true,
+  "config": {
+    "targetThreadId": "thread-example",
+    "message": "Check the PR and report any blocker.",
+    "schedule": {
+      "kind": "interval",
+      "startsAt": "2027-01-01T12:00:00Z",
+      "everySeconds": 300
+    }
+  }
+}
+```
+
+`schedule` is either `{ kind: "once", at: <UTC ISO datetime> }` or `{ kind: "interval", startsAt: <UTC ISO datetime>, everySeconds }`. Each due occurrence enqueues independently of Agent activity or completion. An overdue one-shot delivers once. An overdue interval compensates only its latest anchored occurrence and keeps the original cadence, rather than replaying every missed tick. Occurrence identity is stable (`automation ID + occurrence timestamp`), so retrying the same retained occurrence does not create another message.
+
+Pause or cancellation stops future production only: it neither deletes already queued messages nor interrupts a turn. A completed one-shot needs a new scheduled time before it can be enabled again. Delivery errors disable the Automation with a visible `lastError`. Runtime updates conditionally match the saved configuration, so completing a delivery does not resurrect a cancelled Automation or overwrite a concurrent edit. A delivery already in progress when paused/cancelled may still enqueue.
+
+The target must match the conversation in the management URL. These endpoints do not expand conversation-scoped RFS credentials to other conversations. Recovered delivery restores the stored principal and checks current Space access; private external-Agent ownership is still checked by the existing execution path.
+
+## Management API and CLI
+
+Chat's base is `/api/agent/inbox/:threadId?canvasId=:canvasId`. RFS uses `/api/rfs/:canvasId/agent/:threadId/inbox`, including the existing Workspace-qualified form.
+
+| Relative path                | Method             | Contract                                                                                              |
+| ---------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
+| base                         | GET                | `{ paused, revision, messages }`; revision lets pages discover fast turns that finished between polls |
+| base                         | POST               | `{ operation: "pause" \| "resume" }`                                                                  |
+| `/messages/:messageId`       | DELETE             | Remove a waiting message                                                                              |
+| `/messages/:messageId/steer` | POST               | `{ outcome: "injected" \| "queued" \| "uncertain" }`                                                  |
+| `/automations`               | GET / POST         | List / create this conversation's Automations                                                         |
+| `/automations/:automationId` | GET / PUT / DELETE | Read / replace configuration / cancel                                                                 |
+| `/automations/:automationId` | POST               | `{ operation: "pause" \| "resume" }`                                                                  |
+
+`agent inbox [threadId]` reads a snapshot and offers mutually exclusive `--pause`, `--resume`, `--remove <messageId>`, and `--steer <messageId>`. `agent automation <list|create|get|update|pause|resume|cancel> [automationId]` defaults to the current thread or accepts `--thread`. Create/update use existing JSON input options; the CLI defaults an omitted `config.targetThreadId` to that target. See the live `agents` guide for examples.
+
+## Persistence and reliability
+
+The feature owns `agent_inboxes`, `agent_inbox_messages`, and `agent_automations` under the Space extension `huabu.agentexecution`. SQLite and PostgreSQL reuse their shared database connections with extension-owned cascading rows. Disk uses `.ext/huabu.agentexecution/state.sqlite`, not Agenetes' conversation database. Disk handles close after each operation, so Space renames do not retain a path-bound execution database handle. Deleting a Space removes its feature state. Exports omit this executable extension, and importing older/hand-made bundles discards it rather than replaying source messages or schedules against stale identities.
+
+This is single-Server Best Effort delivery, not a distributed queue or exactly-once protocol. Pending messages survive restart. Messages interrupted while dispatching become visibly `uncertain` and block ordinary FIFO progress until the user checks history and removes/resubmits as appropriate. Known accepted messages are not replayed. A genuine turn error or cancellation pauses the queue. There is no distributed lock, lease expiry, historical reconciliation engine, batching, latest-only policy, connector runner, cron, or generic workflow graph.
+
+Limits are 100 waiting/in-doubt/failed messages per conversation, 8 MiB per complete stored message, 100 Automations per Space, and interval cadence from 60 seconds to one year. Completed/cancelled admission identities are retained for at least one day and pruned on subsequent enqueue; this bounds retry deduplication rather than promising indefinite idempotency.
+
+## Code entry points
+
+| File                                                                               | Responsibility                                                            |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [agent-inbox.ts](../../packages/shared/src/types/api/agent-inbox.ts)               | Shared Zod contracts                                                      |
+| [inbox-store.ts](../../apps/server/src/modules/agent/inbox-store.ts)               | Feature SQL tables, FIFO claims, recovery, conditional Automation updates |
+| [inbox.service.ts](../../apps/server/src/modules/agent/inbox.service.ts)           | Admission, consumption, Steer, identity restoration, scheduler            |
+| [automation.service.ts](../../apps/server/src/modules/agent/automation.service.ts) | Independent Scheduled Message producer and configuration lifecycle        |
+| [inbox.route.ts](../../apps/server/src/modules/agent/inbox.route.ts)               | Chat/RFS management endpoints                                             |
+| [serverInbox.ts](../../apps/web/src/hooks/serverInbox.ts)                          | Browser queue projection and history invalidation                         |
+| [rfs-cli.ts](../../packages/client-runtime/src/rfs-cli.ts)                         | CLI command declarations                                                  |

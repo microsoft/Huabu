@@ -1,17 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-/**
- * Unified Agent Route
- *
- * Single SSE endpoint that handles all modes: chat, agent.
- * Replaces the separate chat.route.ts with a
- * unified API powered by pi-ai.
- *
- * POST /api/agent          — Start or continue an agent conversation
- * GET  /api/agent/history/:threadId — Load conversation history
- */
-
 import {
   MalformedTurnCursorError,
   StaleTurnCursorError,
@@ -33,6 +22,7 @@ import {
   stopThreadBodySchema,
 } from '@huabu/shared';
 
+import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import {
   AgentNodeBindingError,
   agentNodeBinding,
@@ -40,6 +30,7 @@ import {
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import conversationOwnerRoutes from './conversation-owner.route.js';
 import conversationTitleRoutes from './conversation-title.route.js';
+import { agentInbox } from './inbox.service.js';
 import { InkAgentModeError } from './ink-response.js';
 import { ExternalAgentRealizationError } from '../agent/acp/external-agent-realization.js';
 import {
@@ -61,7 +52,6 @@ import {
 import { buildHistoryFromTurns } from '../agent/conversation/transcript/history.js';
 import { getLLMModel } from '../agent/llm.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
-import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import { getRequestIdentity } from '../identity/request.js';
 import { isRestrictedRequest } from '../security/space-access.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
@@ -535,14 +525,26 @@ const agentRoutes: FastifyPluginAsync = async (
         message: 'A conversation is addressed through its query Space',
         code: 'SPACE_ACCESS_AMBIGUOUS',
       });
-    return reply.send(
-      await agentThreadService.stopAndWait(
-        threadId,
-        parsedQuery.data.canvasId,
-        parsedBody.data.requestId,
-        parsedBody.data.reason,
-      ),
+    if (parsedQuery.data.canvasId && !parsedBody.data.reason) {
+      await agentInbox.store.pause(parsedQuery.data.canvasId, threadId, true);
+    }
+    const stopped = await agentThreadService.stopAndWait(
+      threadId,
+      parsedQuery.data.canvasId,
+      parsedBody.data.requestId,
+      parsedBody.data.reason,
     );
+    if (
+      parsedQuery.data.canvasId &&
+      parsedBody.data.requestId &&
+      stopped.request?.accepted === false
+    )
+      await agentInbox.cancelUnacceptedRequest(
+        parsedQuery.data.canvasId,
+        threadId,
+        parsedBody.data.requestId,
+      );
+    return reply.send(stopped);
   });
 
   /**
@@ -963,24 +965,28 @@ const agentRoutes: FastifyPluginAsync = async (
 
     let invocation;
     try {
-      invocation = await agentThreadService.invoke({
-        threadId: resolvedThreadId,
-        requestId,
-        canvasId,
-        content,
-        mode: effectiveMode,
-        envelope,
-        requestBinding: agentBinding,
-        requestedCwd: cwd,
-        requestedPreferences: initialPreferences,
-        agentTarget,
-        fixedTarget,
-        modelId,
-        reasoningEffort,
-        signal: preparation.signal,
-        logger: request.log,
-        debugPrompt,
-      });
+      invocation = await agentInbox.submit(
+        {
+          threadId: resolvedThreadId,
+          requestId,
+          canvasId,
+          content,
+          mode: effectiveMode,
+          envelope,
+          requestBinding: agentBinding,
+          requestedCwd: cwd,
+          requestedPreferences: initialPreferences,
+          agentTarget,
+          fixedTarget,
+          modelId,
+          reasoningEffort,
+          signal: preparation.signal,
+          logger: request.log,
+          debugPrompt,
+        },
+        'chat',
+        parsed.data,
+      );
     } catch (error) {
       if (error instanceof AgentThreadBusyError) {
         return reply.code(409).send({
@@ -1019,6 +1025,10 @@ const agentRoutes: FastifyPluginAsync = async (
       throw error;
     }
     finishPreparation();
+
+    if (parsed.data.queueOnly && invocation.inboxReceipt) {
+      return reply.code(202).send(invocation.inboxReceipt);
+    }
 
     try {
       // SSE streaming

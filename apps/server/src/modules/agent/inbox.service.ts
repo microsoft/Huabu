@@ -1,0 +1,572 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+
+import { resolveThreadAgentletId } from './acp/thread-agentlet.js';
+import { beginTurnSteer } from './acp/turn-host-events.js';
+import { agenetes } from './agenetes/drivers.js';
+import { agentThreadService } from './agent-thread.service.js';
+import { AgentAutomationService } from './automation.service.js';
+import { InboxStore } from './inbox-store.js';
+import { requireOwnAgentlet } from '../identity/agent-credentials.js';
+import {
+  callerAccess,
+  openPersonalSettings,
+  personalSettingsOwner,
+  useCaller,
+} from '../identity/personal-settings.js';
+import {
+  getStructuredStore,
+  getWorkspaceRepository,
+  openWorkspace,
+} from '../storage/index.js';
+import { currentWorkspaceScope, runInWorkspace } from '../workspace/context.js';
+import { canvasAcpNamespace } from '../workspace/paths.js';
+import { getWorkspaceHandle, getWorkspaceDirectory } from '../workspace.js';
+
+import type {
+  AgentThreadInvocation,
+  AgentThreadInvocationOptions,
+} from './agent-thread.service.js';
+import type { PersistedInvocation, StoredMessage } from './inbox-store.js';
+import type { IdentityService } from '../identity/service.js';
+import type {
+  AgentRequest,
+  AgentStreamEvent,
+  AgentTurnAccepted,
+  InboxMessage,
+  InboxReceipt,
+  InboxSteerResponse,
+} from '@huabu/shared';
+import type { FastifyBaseLogger } from 'fastify';
+
+function mailbox() {
+  const buffer: AgentStreamEvent[] = [];
+  let wake: (() => void) | undefined;
+  let ended = false;
+  let failure: unknown;
+  return {
+    push(event: AgentStreamEvent) {
+      if (!ended) {
+        buffer.push(event);
+        wake?.();
+      }
+    },
+    end(error?: unknown) {
+      if (!ended) {
+        ended = true;
+        failure = error;
+        wake?.();
+      }
+    },
+    async *events(): AsyncGenerator<AgentStreamEvent, void> {
+      while (true) {
+        while (buffer.length) yield buffer.shift()!;
+        if (ended) {
+          if (failure) throw failure;
+          return;
+        }
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+    },
+  };
+}
+
+interface Observer {
+  stream: ReturnType<typeof mailbox>;
+  accept(value: AgentTurnAccepted | null): void;
+}
+
+export class AgentInboxService {
+  readonly store = new InboxStore();
+  readonly automations = new AgentAutomationService(this);
+  private readonly draining = new Set<string>();
+  private readonly steering = new Set<string>();
+  private readonly observers = new Map<string, Observer>();
+  private readonly contexts = new Map<
+    string,
+    ReturnType<typeof AsyncLocalStorage.snapshot>
+  >();
+  private identity?: IdentityService;
+  private logger?: FastifyBaseLogger;
+  private timer?: ReturnType<typeof setInterval>;
+  private poll?: Promise<void>;
+  private readonly workers = new Set<Promise<void>>();
+  private readonly controllers = new Set<AbortController>();
+  private ticking = false;
+  private closed = false;
+
+  configure(identity: IdentityService, logger: FastifyBaseLogger) {
+    this.identity = identity;
+    this.logger = logger;
+  }
+
+  private key(canvasId: string, id: string) {
+    return JSON.stringify([getWorkspaceHandle()?.workspaceId, canvasId, id]);
+  }
+
+  async submit(
+    options: AgentThreadInvocationOptions,
+    source: InboxMessage['source'],
+    request?: AgentRequest,
+  ): Promise<AgentThreadInvocation & { inboxReceipt?: InboxReceipt }> {
+    if (!options.canvasId) return agentThreadService.invoke(options);
+    if (options.submission)
+      throw new Error('Inbox does not accept a prebuilt execution submission');
+    options.signal?.throwIfAborted();
+    const canvasId = options.canvasId;
+    const envelope =
+      typeof options.envelope === 'function'
+        ? await options.envelope()
+        : options.envelope;
+    options.signal?.throwIfAborted();
+    const id = options.requestId ?? randomUUID();
+    const payload: PersistedInvocation = {
+      schemaVersion: 1,
+      principalId: personalSettingsOwner(),
+      threadId: options.threadId,
+      canvasId,
+      requestId: id,
+      content: options.content,
+      mode: options.mode,
+      envelope: { ...envelope, requestId: id },
+      requestBinding: options.requestBinding,
+      requestedCwd: options.requestedCwd,
+      requestedPreferences: options.requestedPreferences,
+      modelId: options.modelId,
+      reasoningEffort: options.reasoningEffort,
+      request,
+    };
+    const stream = mailbox();
+    let accept!: Observer['accept'];
+    const acceptance = new Promise<AgentTurnAccepted | null>((resolve) => {
+      accept = resolve;
+    });
+    const key = this.key(canvasId, id);
+    const binding = await agentThreadService.resolveBinding(options);
+    options.signal?.throwIfAborted();
+    const inserted = await this.store.enqueue(canvasId, id, payload, source);
+    if (!inserted && !request?.queueOnly)
+      throw Object.assign(
+        new Error(
+          'This request was already submitted; inspect Inbox or conversation history',
+        ),
+        { statusCode: 409 },
+      );
+    if (source === 'chat' && (request?.resumeInbox ?? !request?.queueOnly))
+      await this.store.pause(canvasId, options.threadId, false);
+    if (options.signal?.aborted) {
+      if (inserted) await this.store.state(canvasId, id, 'cancelled');
+      await this.store.pause(canvasId, options.threadId, true);
+      options.signal.throwIfAborted();
+    }
+    if (inserted) this.contexts.set(key, AsyncLocalStorage.snapshot());
+    // Queue-only callers observe through history and the Inbox, not an unused stream.
+    if (!request?.queueOnly) this.observers.set(key, { stream, accept });
+    else {
+      accept(null);
+      stream.end();
+    }
+    this.kick(canvasId, options.threadId, options.logger);
+    return {
+      binding,
+      fixedTarget: options.fixedTarget ?? null,
+      signal: new AbortController().signal,
+      acceptance,
+      events: stream.events(),
+      dispose: async () => {
+        this.observers.delete(key);
+        stream.end();
+      },
+      inboxReceipt: { messageId: id, status: 'queued' },
+    };
+  }
+
+  kick(canvasId: string, threadId: string, logger = this.logger) {
+    if (!logger || this.closed) return;
+    const key = this.key(canvasId, threadId);
+    if (this.draining.has(key) || this.steering.has(key)) return;
+    this.draining.add(key);
+    const scope = currentWorkspaceScope() ?? {
+      handle: getWorkspaceHandle()!,
+      path: getWorkspaceDirectory(),
+    };
+    const worker = runInWorkspace(scope, async () => {
+      try {
+        while (!this.closed && !this.steering.has(key)) {
+          if (agentThreadService.isActive(threadId, canvasId)) break;
+          const message = await this.store.head(canvasId, threadId);
+          if (!message) break;
+          if (this.steering.has(key)) {
+            await this.store.state(canvasId, message.id, 'pending');
+            break;
+          }
+          await this.runMessage(message, logger);
+        }
+      } catch (error) {
+        logger.error(
+          { err: error, canvasId, threadId },
+          'Inbox consumer failed',
+        );
+      } finally {
+        this.draining.delete(key);
+      }
+    });
+    this.workers.add(worker);
+    void worker.finally(() => this.workers.delete(worker));
+  }
+
+  async withAuthor<T>(
+    principalId: string | null,
+    canvasId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    return openPersonalSettings(async () => {
+      if (principalId) {
+        const identity = await this.identity?.resolvePrincipal?.(principalId);
+        if (!identity?.member)
+          throw new Error('Inbox author no longer has access');
+        useCaller(identity);
+        if (
+          !(await identity.access.can('write', { type: 'space', id: canvasId }))
+        )
+          throw new Error(
+            'Inbox author no longer has write access to this Space',
+          );
+      }
+      return fn();
+    });
+  }
+
+  private async runMessage(message: StoredMessage, logger: FastifyBaseLogger) {
+    const { payload } = message;
+    const key = this.key(payload.canvasId, message.id);
+    const observer = this.observers.get(key);
+    const controller = new AbortController();
+    this.controllers.add(controller);
+    let accepted = false;
+    const run = async () => {
+      const access = callerAccess();
+      if (
+        access &&
+        !(await access.can('write', { type: 'space', id: payload.canvasId }))
+      )
+        throw new Error(
+          'Inbox author no longer has write access to this Space',
+        );
+      if (this.closed) {
+        await this.store.state(payload.canvasId, message.id, 'pending');
+        return;
+      }
+      const invocation = await agentThreadService.invoke({
+        ...payload,
+        logger,
+        signal: controller.signal,
+      });
+      const acceptance = invocation.acceptance.then(async (value) => {
+        accepted = value !== null;
+        if (accepted)
+          await this.store.state(payload.canvasId, message.id, 'accepted');
+        observer?.accept(value);
+      });
+      void acceptance.catch((error: unknown) =>
+        logger.error(
+          { err: error, messageId: message.id },
+          'Inbox acceptance could not be persisted',
+        ),
+      );
+      let failed = false;
+      try {
+        for await (const event of invocation.events) {
+          if (event.type === 'error') failed = true;
+          if (
+            event.type === 'done' &&
+            ['cancelled', 'aborted', 'error'].includes(
+              String(event.data.meta?.stopReason),
+            )
+          )
+            failed = true;
+          observer?.stream.push(event);
+        }
+        await acceptance;
+        if (failed)
+          await this.store.pause(payload.canvasId, payload.threadId, true);
+        await this.store.state(
+          payload.canvasId,
+          message.id,
+          accepted ? 'completed' : 'failed',
+          accepted ? undefined : 'Agent did not accept the message',
+        );
+      } finally {
+        await invocation.dispose();
+      }
+    };
+    try {
+      const context = this.contexts.get(key);
+      if (context) {
+        const scope = currentWorkspaceScope();
+        if (!scope)
+          throw new Error('Inbox consumer requires a Workspace scope');
+        await context(() => runInWorkspace(scope, run));
+      } else await this.withAuthor(payload.principalId, payload.canvasId, run);
+      observer?.stream.end();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      logger.error(
+        { err: error, messageId: message.id },
+        'Inbox message failed',
+      );
+      try {
+        await this.store.state(
+          payload.canvasId,
+          message.id,
+          accepted ? 'completed' : 'failed',
+          detail,
+        );
+        await this.store.pause(payload.canvasId, payload.threadId, true);
+      } finally {
+        observer?.stream.end(error);
+      }
+    } finally {
+      observer?.accept(null);
+      this.controllers.delete(controller);
+      this.contexts.delete(key);
+      this.observers.delete(key);
+    }
+  }
+
+  async remove(canvasId: string, threadId: string, id: string) {
+    await this.store.cancel(canvasId, threadId, id);
+    this.finishObserver(canvasId, id, new Error('Queued message was removed'));
+  }
+
+  async cancelUnacceptedRequest(
+    canvasId: string,
+    threadId: string,
+    id: string,
+  ) {
+    const message = await this.store.get(canvasId, threadId, id);
+    if (
+      !message ||
+      ['accepted', 'completed', 'cancelled'].includes(message.status)
+    )
+      return;
+    await this.store.state(canvasId, id, 'cancelled');
+    this.finishObserver(
+      canvasId,
+      id,
+      new Error('Queued request was stopped before acceptance'),
+    );
+  }
+
+  private finishObserver(canvasId: string, id: string, error?: Error) {
+    const key = this.key(canvasId, id);
+    const observer = this.observers.get(key);
+    observer?.accept(null);
+    observer?.stream.end(error);
+    this.observers.delete(key);
+    this.contexts.delete(key);
+  }
+
+  async steer(
+    canvasId: string,
+    threadId: string,
+    id: string,
+  ): Promise<InboxSteerResponse> {
+    const key = this.key(canvasId, threadId);
+    if (this.steering.has(key))
+      throw Object.assign(new Error('A steer is already being decided'), {
+        statusCode: 409,
+      });
+    this.steering.add(key);
+    let claimed = false;
+    let mayHaveInjected = false;
+    const settle = (error?: Error) => this.finishObserver(canvasId, id, error);
+    try {
+      const message = await this.store.get(canvasId, threadId, id);
+      if (!message || message.status !== 'pending')
+        throw Object.assign(new Error('Message is no longer waiting'), {
+          statusCode: 409,
+        });
+      await this.store.promote(canvasId, threadId, id);
+      claimed = true;
+      const envelope = message.payload.envelope;
+      const plain =
+        !envelope.user.attachments.length &&
+        !envelope.user.quotedComments?.length &&
+        !envelope.skills.invokedIds.length &&
+        !envelope.focus.selection.selectedIds.length &&
+        !envelope.focus.resources &&
+        (!envelope.user.inputKind || envelope.user.inputKind === 'text');
+      const namespace = canvasAcpNamespace(canvasId);
+      const target = await agentThreadService.resolveExternalTarget(
+        canvasId,
+        threadId,
+      );
+      if (plain && target) {
+        const record = await agenetes.record(namespace, threadId);
+        const agentletId = resolveThreadAgentletId(record);
+        if (agentletId) await requireOwnAgentlet(agentletId);
+        const handle = agenetes.get(threadId, namespace);
+        const lease = handle ? beginTurnSteer(namespace, threadId) : null;
+        if (handle && lease) {
+          try {
+            mayHaveInjected = true;
+            const ack = await handle.control({
+              type: 'steer',
+              data: {
+                blocks: [{ type: 'text', text: message.payload.content }],
+              },
+            });
+            if (ack.ok) {
+              lease.record({
+                type: 'user_steer',
+                data: { content: message.payload.content },
+              });
+              await this.store.state(canvasId, id, 'completed');
+              settle();
+              return { outcome: 'injected' };
+            }
+            if (
+              ![
+                'unsupported',
+                'not_running',
+                'not_found',
+                'session_suspended',
+              ].includes(ack.code ?? '')
+            ) {
+              await this.store.state(
+                canvasId,
+                id,
+                'uncertain',
+                'Agent did not confirm the steer; check the conversation before resubmitting',
+              );
+              settle(
+                new Error(
+                  'Agent did not confirm the steer; check the conversation before resubmitting',
+                ),
+              );
+              return { outcome: 'uncertain' };
+            }
+            mayHaveInjected = false;
+          } finally {
+            lease.release();
+          }
+        }
+      }
+      await this.store.pause(canvasId, threadId, false);
+      await agentThreadService.stopAndWait(
+        threadId,
+        canvasId,
+        undefined,
+        'steer',
+      );
+      await this.store.state(canvasId, id, 'pending');
+      return { outcome: 'queued' };
+    } catch (error) {
+      if (claimed) {
+        await this.store.state(
+          canvasId,
+          id,
+          mayHaveInjected ? 'uncertain' : 'pending',
+          error instanceof Error ? error.message : String(error),
+        );
+        await this.store.pause(canvasId, threadId, true);
+        if (mayHaveInjected)
+          settle(error instanceof Error ? error : new Error(String(error)));
+      }
+      throw error;
+    } finally {
+      this.steering.delete(key);
+      this.kick(canvasId, threadId);
+    }
+  }
+
+  async start() {
+    this.closed = false;
+    this.poll = this.tick(true);
+    await this.poll;
+    this.timer = setInterval(() => {
+      if (!this.ticking) this.poll = this.tick(false);
+    }, 1000);
+    this.timer.unref();
+  }
+
+  async close() {
+    this.closed = true;
+    if (this.timer) clearInterval(this.timer);
+    await this.poll;
+    for (const controller of this.controllers)
+      controller.abort(new Error('Server shutting down'));
+    await Promise.all(this.workers);
+    for (const observer of this.observers.values()) {
+      observer.accept(null);
+      observer.stream.end(
+        new Error(
+          'Server shutting down; inspect the Inbox before resubmitting',
+        ),
+      );
+    }
+    this.observers.clear();
+    this.contexts.clear();
+  }
+
+  private async tick(recover: boolean) {
+    if (this.ticking || this.closed || !this.logger) return;
+    this.ticking = true;
+    try {
+      for (const workspace of await getWorkspaceRepository().list()) {
+        if (this.closed) break;
+        try {
+          const scope = await openWorkspace(workspace);
+          await runInWorkspace(scope, async () => {
+            for (const item of await getStructuredStore().spaces().list()) {
+              const canvasId = item.canvasId;
+              if (this.closed) break;
+              try {
+                // Read-only discovery must not install execution storage into every Space.
+                const { space } = await import('../storage/index.js');
+                if (
+                  !(await space(canvasId).extension(
+                    'huabu.agentexecution',
+                    true,
+                  ))
+                )
+                  continue;
+                if (recover)
+                  for (const threadId of await this.store.recover(canvasId))
+                    this.kick(canvasId, threadId);
+                else
+                  for (const threadId of await this.store.pendingThreads(
+                    canvasId,
+                  ))
+                    this.kick(canvasId, threadId);
+                await this.automations.tickSpace(canvasId, this.logger!);
+              } catch (error) {
+                this.logger!.error(
+                  { err: error, canvasId },
+                  'Space Inbox polling failed',
+                );
+              }
+            }
+          });
+        } catch (error) {
+          this.logger.error(
+            { err: error, workspaceId: workspace.workspaceId },
+            'Workspace Inbox polling failed',
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error({ err: error }, 'Automation discovery failed');
+    } finally {
+      this.ticking = false;
+    }
+  }
+}
+
+export const agentInbox = new AgentInboxService();

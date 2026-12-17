@@ -1,0 +1,444 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import fastify from 'fastify';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { agentThreadService } from './agent-thread.service.js';
+import { AgentInboxService } from './inbox.service.js';
+import {
+  getStructuredStore,
+  getWorkspaceRepository,
+  openWorkspace,
+} from '../storage/index.js';
+import { mountTestWorkspace } from '../storage/testing.js';
+import { runInWorkspace } from '../workspace/context.js';
+import { getWorkspaceHandle } from '../workspace.js';
+
+import type { AgentThreadInvocationOptions } from './agent-thread.service.js';
+import type { MountedTestStorage } from '../storage/testing.js';
+import type * as HostEventsModule from './acp/turn-host-events.js';
+import type * as DriversModule from './agenetes/drivers.js';
+import type { AgentStreamEvent } from '@huabu/shared';
+
+const steering = vi.hoisted(() => ({ control: vi.fn(), begin: vi.fn() }));
+vi.mock('./agenetes/drivers.js', async (original) => {
+  const actual = await original<typeof DriversModule>();
+  return {
+    ...actual,
+    agenetes: {
+      ...actual.agenetes,
+      get: () => ({ control: steering.control }),
+      record: async () => null,
+    },
+  };
+});
+vi.mock('./acp/turn-host-events.js', async (original) => ({
+  ...(await original<typeof HostEventsModule>()),
+  beginTurnSteer: steering.begin,
+}));
+
+const log = fastify().log;
+let mounted: MountedTestStorage;
+let inbox: AgentInboxService;
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+function options(id: string): AgentThreadInvocationOptions {
+  return {
+    threadId: 'thread-a',
+    canvasId: 'canvas-inbox',
+    requestId: id,
+    content: id,
+    mode: 'operate',
+    logger: log,
+    envelope: {
+      user: { text: id, attachments: [] },
+      skills: { invokedIds: [], resolved: [] },
+      focus: {
+        selection: {
+          refs: [],
+          selectedIds: [],
+          imageAttachments: [],
+          snapshotAttachments: [],
+        },
+      },
+    },
+  };
+}
+
+beforeEach(async () => {
+  mounted = await mountTestWorkspace(
+    { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
+    'inbox-service-',
+  );
+  await getStructuredStore()
+    .spaces()
+    .create({ canvasId: 'canvas-inbox', title: 'Inbox' });
+  vi.spyOn(getWorkspaceRepository(), 'list').mockResolvedValue([
+    getWorkspaceHandle()!,
+  ]);
+  vi.spyOn(agentThreadService, 'resolveBinding').mockResolvedValue({
+    kind: 'internal',
+  });
+  vi.spyOn(agentThreadService, 'resolveExternalTarget').mockResolvedValue(null);
+  vi.spyOn(agentThreadService, 'resolveTarget').mockResolvedValue(null);
+  inbox = new AgentInboxService();
+  inbox.configure(
+    { provider: 'local', challenge: '', authenticate: async () => null },
+    log,
+  );
+  steering.control.mockReset();
+  steering.begin.mockReset();
+});
+afterEach(async () => {
+  await inbox.close();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  await mounted.close();
+});
+
+function execution(gate?: Promise<void>, fail = false) {
+  return vi
+    .spyOn(agentThreadService, 'invoke')
+    .mockImplementation(async (input) => ({
+      binding: { kind: 'internal' },
+      fixedTarget: null,
+      signal: new AbortController().signal,
+      acceptance: Promise.resolve({
+        threadId: input.threadId,
+        turnStartSeq: 1,
+      }),
+      dispose: async () => {},
+      events: (async function* (): AsyncGenerator<AgentStreamEvent, void> {
+        if (gate) await gate;
+        yield fail
+          ? { type: 'error', data: { error: 'Agent failed' } }
+          : { type: 'done', data: { message: 'Done' } };
+      })(),
+    }));
+}
+
+describe('server Inbox consumer', () => {
+  it('keeps the queued Workspace when restoring a local request context after activation changes', async () => {
+    const original = getWorkspaceHandle();
+    if (!original) throw new Error('Missing test Workspace');
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    await inbox.submit(options('old-workspace'), 'chat', {
+      content: 'old-workspace',
+      queueOnly: true,
+    });
+    await inbox.store.snapshot('canvas-inbox', 'thread-a');
+    const other = await mountTestWorkspace(
+      { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },
+      'other-inbox-workspace-',
+    );
+    try {
+      let dispatchedIn: string | undefined;
+      vi.spyOn(agentThreadService, 'invoke').mockImplementation(
+        async (input) => {
+          dispatchedIn = getWorkspaceHandle()?.workspaceId;
+          return {
+            binding: { kind: 'internal' },
+            fixedTarget: null,
+            signal: new AbortController().signal,
+            dispose: async () => {},
+            acceptance: Promise.resolve({
+              threadId: input.threadId,
+              turnStartSeq: 1,
+            }),
+            events: (async function* (): AsyncGenerator<
+              AgentStreamEvent,
+              void
+            > {
+              yield { type: 'done', data: { message: 'Done' } };
+            })(),
+          };
+        },
+      );
+      await runInWorkspace(await openWorkspace(original), async () => {
+        await inbox.store.pause('canvas-inbox', 'thread-a', false);
+        inbox.kick('canvas-inbox', 'thread-a', log);
+        await vi.waitFor(async () =>
+          expect(
+            (await inbox.store.get('canvas-inbox', 'thread-a', 'old-workspace'))
+              ?.status,
+          ).toBe('completed'),
+        );
+      });
+      expect(dispatchedIn).toBe(original.workspaceId);
+    } finally {
+      await other.close();
+    }
+  });
+  it('drains independently of subscribers and starts only one turn at a time', async () => {
+    const gate = deferred();
+    const invoke = execution(gate.promise);
+    await inbox.submit(options('first'), 'chat', {
+      content: 'first',
+      queueOnly: true,
+    });
+    await inbox.submit(options('second'), 'rfs', {
+      content: 'second',
+      queueOnly: true,
+    });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages.map(
+        (m) => m.content,
+      ),
+    ).toEqual(['second']);
+    gate.resolve();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+      ).toEqual([]),
+    );
+  });
+
+  it('does not equate durable queue receipt with turn acceptance', async () => {
+    const invoke = execution();
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    const invocation = await inbox.submit(options('waiting'), 'rfs');
+    let accepted = false;
+    void invocation.acceptance.then(() => {
+      accepted = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(invocation.inboxReceipt).toEqual({
+      messageId: 'waiting',
+      status: 'queued',
+    });
+    expect(accepted).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    await inbox.store.pause('canvas-inbox', 'thread-a', false);
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    expect(await invocation.acceptance).toEqual({
+      threadId: 'thread-a',
+      turnStartSeq: 1,
+    });
+    for await (const event of invocation.events)
+      expect(event.type).toBe('done');
+  });
+
+  it('preserves a paused queue when automation enqueues and pauses on a genuine turn error', async () => {
+    const invoke = execution(undefined, true);
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    await inbox.submit(options('automatic'), 'automation', {
+      content: 'automatic',
+      queueOnly: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(invoke).not.toHaveBeenCalled();
+    await inbox.store.pause('canvas-inbox', 'thread-a', false);
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(true),
+    );
+  });
+
+  it('returns the same receipt for a repeated occurrence without executing it twice', async () => {
+    const invoke = execution();
+    await inbox.submit(options('occurrence'), 'automation', {
+      content: 'occurrence',
+      queueOnly: true,
+    });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    await inbox.submit(options('occurrence'), 'automation', {
+      content: 'occurrence',
+      queueOnly: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it('compensates missed intervals once and keeps recurrence on the original clock', async () => {
+    execution();
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.setSystemTime(new Date('2026-12-16T14:20:30Z'));
+    const automation = await inbox.automations.save('canvas-inbox', {
+      schemaVersion: 1,
+      type: 'scheduled-message',
+      name: 'Follow up',
+      enabled: true,
+      config: {
+        targetThreadId: 'thread-a',
+        message: 'Check the PR',
+        schedule: {
+          kind: 'interval',
+          startsAt: '2026-12-16T14:00:00Z',
+          everySeconds: 300,
+        },
+      },
+    });
+    const submit = vi.spyOn(inbox, 'submit').mockResolvedValue({
+      binding: { kind: 'internal' },
+      fixedTarget: null,
+      signal: new AbortController().signal,
+      acceptance: Promise.resolve(null),
+      dispose: async () => {},
+      events: (async function* () {})(),
+    });
+    await inbox.start();
+    expect(submit).toHaveBeenCalledOnce();
+    expect(submit.mock.calls[0]?.[0].requestId).toBe(
+      `${automation.id}:${Date.parse('2026-12-16T14:20:00Z')}`,
+    );
+    const updated = (await inbox.store.automations('canvas-inbox'))[0]!
+      .automation;
+    expect(updated.nextRunAt).toBe(Date.parse('2026-12-16T14:25:00Z'));
+    expect(updated.deliveries).toBe(1);
+  });
+
+  it('delivers an overdue one-shot once without unpausing its Inbox or allowing an inert resume', async () => {
+    const invoke = execution();
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    const config = {
+      schemaVersion: 1,
+      type: 'scheduled-message',
+      name: 'Once',
+      enabled: true,
+      config: {
+        targetThreadId: 'thread-a',
+        message: 'A reminder',
+        schedule: { kind: 'once', at: '2020-01-01T12:00:00Z' },
+      },
+    } as const;
+    const resource = await inbox.automations.save('canvas-inbox', config);
+    await inbox.automations.tickSpace('canvas-inbox', log);
+    await inbox.automations.tickSpace('canvas-inbox', log);
+    const snapshot = await inbox.store.snapshot('canvas-inbox', 'thread-a');
+    expect(snapshot.paused).toBe(true);
+    expect(snapshot.messages).toEqual([
+      expect.objectContaining({ source: 'automation', content: 'A reminder' }),
+    ]);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(
+      (await inbox.store.automations('canvas-inbox'))[0]?.automation,
+    ).toMatchObject({
+      enabled: false,
+      nextRunAt: null,
+      deliveries: 1,
+    });
+    await expect(
+      inbox.automations.save('canvas-inbox', config, resource.id),
+    ).rejects.toThrow('new scheduled time');
+  });
+
+  it('settles a waiting stream when its message is injected into the active turn', async () => {
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    vi.mocked(agentThreadService.resolveExternalTarget).mockResolvedValue({
+      binding: { kind: 'external', profileId: 'profile-a', alias: 'Profile A' },
+      fixedTarget: null,
+    });
+    const record = vi.fn();
+    steering.begin.mockReturnValue({ record, release: vi.fn() });
+    steering.control.mockResolvedValue({ ok: true });
+    const invocation = await inbox.submit(options('steer'), 'rfs');
+    expect(await inbox.steer('canvas-inbox', 'thread-a', 'steer')).toEqual({
+      outcome: 'injected',
+    });
+    expect(await invocation.acceptance).toBeNull();
+    expect(await invocation.events.next()).toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(record).toHaveBeenCalledWith({
+      type: 'user_steer',
+      data: { content: 'steer' },
+    });
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+    ).toEqual([]);
+  });
+
+  it('keeps an unconfirmed injection visible and never falls back to resend', async () => {
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    vi.mocked(agentThreadService.resolveExternalTarget).mockResolvedValue({
+      binding: { kind: 'external', profileId: 'profile-a', alias: 'Profile A' },
+      fixedTarget: null,
+    });
+    steering.begin.mockReturnValue({ record: vi.fn(), release: vi.fn() });
+    steering.control.mockRejectedValue(new Error('Control connection lost'));
+    const stop = vi.spyOn(agentThreadService, 'stopAndWait');
+    const invocation = await inbox.submit(options('uncertain'), 'rfs');
+    await expect(
+      inbox.steer('canvas-inbox', 'thread-a', 'uncertain'),
+    ).rejects.toThrow('Control connection lost');
+    expect(await invocation.acceptance).toBeNull();
+    await expect(invocation.events.next()).rejects.toThrow(
+      'Control connection lost',
+    );
+    expect(stop).not.toHaveBeenCalled();
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages[0]
+        ?.status,
+    ).toBe('uncertain');
+  });
+
+  it('preserves a normal waiting message if the interrupting Stop fails', async () => {
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    vi.spyOn(agentThreadService, 'stopAndWait').mockRejectedValue(
+      new Error('Stop failed'),
+    );
+    await inbox.submit(options('fallback'), 'chat', {
+      content: 'fallback',
+      queueOnly: true,
+    });
+    await expect(
+      inbox.steer('canvas-inbox', 'thread-a', 'fallback'),
+    ).rejects.toThrow('Stop failed');
+    const snapshot = await inbox.store.snapshot('canvas-inbox', 'thread-a');
+    expect(snapshot.paused).toBe(true);
+    expect(snapshot.messages[0]?.status).toBe('pending');
+  });
+
+  it('rechecks the stored author before dispatching recovered messages', async () => {
+    const invoke = execution();
+    await inbox.store.enqueue(
+      'canvas-inbox',
+      'revoked',
+      {
+        schemaVersion: 1,
+        principalId: 'revoked-user',
+        content: 'revoked',
+        mode: 'operate',
+        threadId: 'thread-a',
+        envelope: {
+          user: { text: 'revoked', attachments: [] },
+          skills: { invokedIds: [], resolved: [] },
+          focus: {
+            selection: {
+              refs: [],
+              selectedIds: [],
+              imageAttachments: [],
+              snapshotAttachments: [],
+            },
+          },
+        },
+        canvasId: 'canvas-inbox',
+        requestId: 'revoked',
+      },
+      'rfs',
+    );
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(true),
+    );
+    expect(invoke).not.toHaveBeenCalled();
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages[0]
+        ?.error,
+    ).toContain('no longer has access');
+  });
+});

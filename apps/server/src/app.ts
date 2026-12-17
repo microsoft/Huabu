@@ -36,6 +36,10 @@ import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
+import inboxRoutes, {
+  inboxRoutes as createInboxRoutes,
+} from './modules/agent/inbox.route.js';
+import { agentInbox } from './modules/agent/inbox.service.js';
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
@@ -184,6 +188,7 @@ registerWorkspaceRequiredGuard(app);
 registerSpaceAccess(app);
 
 app.register(agentRoutes, { prefix: '/api/agent' });
+app.register(inboxRoutes, { prefix: '/api/agent' });
 app.register(agentChangeReviewConfigRoutes, {
   prefix: '/api/agent-change-review',
 });
@@ -213,6 +218,13 @@ app.register(skillsRoutes, { prefix: '/api/skills' });
 app.register(workspaceRoutes, { prefix: '/api/workspace' });
 app.register(workspacesRoutes, { prefix: '/api/workspaces' });
 app.register(rfsRoutes, { prefix: '/api/rfs' });
+app.register(createInboxRoutes('/:canvasId/agent/:threadId/inbox'), {
+  prefix: '/api/rfs',
+});
+app.register(
+  workspaceScopedRoutes(createInboxRoutes('/:canvasId/agent/:threadId/inbox')),
+  { prefix: '/api/rfs/w/:workspaceId' },
+);
 // An agent's reachback names the Workspace its run started in.
 app.register(workspaceScopedRoutes(rfsRoutes), {
   prefix: '/api/rfs/w/:workspaceId',
@@ -305,6 +317,8 @@ const agentletGateway = mountAgenetes(app, {
 });
 let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
+  agentInbox.configure(identity.service, app.log);
+  await agentInbox.start();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
@@ -315,6 +329,7 @@ app.addHook('onReady', async () => {
   });
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
+app.addHook('preClose', () => agentInbox.close());
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a
 // force-terminated process leaves them open — and on virtual/network

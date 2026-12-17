@@ -31,6 +31,7 @@ import {
   SAVE_DIR_NAME,
   SPACE_JSON_FILENAME,
 } from './layout.js';
+import { resolveDirectChildPath } from '../../../../utils/fs.js';
 import { toSafeFilename } from '../../../../utils/naming.js';
 import { getWorkspacePath } from '../../../workspace.js';
 
@@ -79,7 +80,10 @@ export interface DiskSpaceImport {
  * record reader's self-heal as one titled after its own directory.
  */
 export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
-  const stagingDirectory = path.join(getWorkspacePath(), `.import-${canvasId}`);
+  const stagingDirectory = resolveDirectChildPath(
+    getWorkspacePath(),
+    `.import-${canvasId}`,
+  );
 
   return {
     stagingDirectory,
@@ -130,6 +134,11 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
       // an older export, or a hand-made archive — would otherwise let a read
       // version or a request id of the source be honoured here.
       await rm(path.join(stagingDirectory, HISTORY_DIR_NAME, SAVE_DIR_NAME), {
+        recursive: true,
+        force: true,
+      });
+      // Imported conversations must not inherit executable queue/scheduler state.
+      await rm(path.join(stagingDirectory, '.ext', 'huabu.agentexecution'), {
         recursive: true,
         force: true,
       });
