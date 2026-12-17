@@ -67,19 +67,24 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         );
       },
     );
-    app.post(prefix, authorized, async (request, reply) => {
+    app.post(prefix, async (request, reply) => {
       const t = target(request);
       const body = inboxControlSchema.safeParse(request.body);
       if (!body.success)
         return reply.code(400).send({ message: 'Invalid Inbox operation' });
-      await agentInbox.store.pause(
+      const control = agentInbox.store.beginPauseControl(
         t.canvasId,
         t.threadId,
-        body.data.operation === 'pause',
       );
-      if (body.data.operation === 'resume')
-        agentInbox.kick(t.canvasId, t.threadId, request.log);
-      return agentInbox.store.snapshot(t.canvasId, t.threadId);
+      try {
+        await agentInbox.authorizeTarget(t.canvasId, t.threadId);
+        await control.pause(body.data.operation === 'pause');
+        if (body.data.operation === 'resume')
+          agentInbox.kick(t.canvasId, t.threadId, request.log);
+        return await agentInbox.store.snapshot(t.canvasId, t.threadId);
+      } finally {
+        control.release();
+      }
     });
     app.delete(
       `${prefix}/messages/:messageId`,

@@ -247,29 +247,42 @@ describe('Inbox HTTP surface', () => {
     },
   );
 
-  it('rate-limits Steer before service authorization or cancellation-guard registration', async () => {
-    const limited = app();
-    await limited.register(
-      rateLimit,
-      createApplicationRateLimitOptions({ max: 1 }),
-    );
-    await limited.register(inboxRoutes(), { prefix: '/api/agent' });
-    try {
-      expect((await limited.inject(base)).statusCode).toBe(200);
-      const authorize = vi.spyOn(agentInbox, 'authorizeTarget');
-      const steer = vi.spyOn(agentInbox, 'steer');
-      const response = await limited.inject({
-        method: 'POST',
-        url: '/api/agent/inbox/thread-a/messages/rate-limited/steer?canvasId=canvas-inbox',
-      });
-      expect(response.statusCode).toBe(429);
-      expect(response.json()).toMatchObject({ code: 'RATE_LIMITED' });
-      expect(authorize).not.toHaveBeenCalled();
-      expect(steer).not.toHaveBeenCalled();
-    } finally {
-      await limited.close();
-    }
-  });
+  it.each([
+    {
+      name: 'Steer',
+      url: '/api/agent/inbox/thread-a/messages/rate-limited/steer?canvasId=canvas-inbox',
+      payload: undefined,
+    },
+    { name: 'Inbox control', url: base, payload: { operation: 'resume' } },
+  ])(
+    'rate-limits $name before authorization or control registration',
+    async ({ url, payload }) => {
+      const limited = app();
+      await limited.register(
+        rateLimit,
+        createApplicationRateLimitOptions({ max: 1 }),
+      );
+      await limited.register(inboxRoutes(), { prefix: '/api/agent' });
+      try {
+        expect((await limited.inject(base)).statusCode).toBe(200);
+        const authorize = vi.spyOn(agentInbox, 'authorizeTarget');
+        const steer = vi.spyOn(agentInbox, 'steer');
+        const control = vi.spyOn(agentInbox.store, 'beginPauseControl');
+        const response = await limited.inject({
+          method: 'POST',
+          url,
+          payload,
+        });
+        expect(response.statusCode).toBe(429);
+        expect(response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+        expect(authorize).not.toHaveBeenCalled();
+        expect(steer).not.toHaveBeenCalled();
+        expect(control).not.toHaveBeenCalled();
+      } finally {
+        await limited.close();
+      }
+    },
+  );
 
   it.each(['PUT', 'POST'] as const)(
     'does not recreate a cancelled Automation through a concurrent %s',
@@ -381,6 +394,129 @@ describe('Inbox HTTP surface', () => {
         enabled: operation === 'resume',
       });
       expect((await server.inject(url)).json()).toEqual(response.json());
+    },
+  );
+
+  it.each([
+    { rfs: false, initiallyPaused: false },
+    { rfs: true, initiallyPaused: false },
+    { rfs: false, initiallyPaused: true },
+    { rfs: true, initiallyPaused: true },
+  ])(
+    'preserves Stop over HTTP Resume awaiting authorization (RFS: $rfs, already paused: $initiallyPaused)',
+    async ({ rfs, initiallyPaused }) => {
+      const admitted = await server.inject({
+        method: 'POST',
+        url: '/api/agent',
+        payload: {
+          threadId: 'thread-a',
+          requestId: 'authorization-resume',
+          canvasId: 'canvas-inbox',
+          content: 'Keep waiting',
+          noWait: true,
+          resumeInbox: false,
+        },
+      });
+      expect(admitted.statusCode, admitted.body).toBe(202);
+      await agentInbox.store.pause('canvas-inbox', 'thread-a', initiallyPaused);
+      let enter!: () => void;
+      let release!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      vi.spyOn(agentInbox, 'authorizeTarget').mockImplementationOnce(
+        async () => {
+          enter();
+          await gate;
+        },
+      );
+      vi.spyOn(agentThreadService, 'stopAndWait').mockResolvedValue({
+        stopped: true,
+        acceptance: null,
+      });
+      const url = rfs ? '/api/rfs/canvas-inbox/agent/thread-a/inbox' : base;
+      const resuming = server
+        .inject({
+          method: 'POST',
+          url,
+          payload: { operation: 'resume' },
+        })
+        .then((response) => response);
+      await entered;
+      const stopped = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+        payload: {},
+      });
+      expect(stopped.statusCode, stopped.body).toBe(200);
+      release();
+      const resumed = await resuming;
+      expect(resumed.statusCode, resumed.body).toBe(200);
+      expect(resumed.json()).toMatchObject({
+        paused: true,
+        messages: [{ id: 'authorization-resume', status: 'pending' }],
+      });
+      expect(
+        await agentInbox.store.head('canvas-inbox', 'thread-a'),
+      ).toBeNull();
+      const later = await server.inject({
+        method: 'POST',
+        url,
+        payload: { operation: 'resume' },
+      });
+      expect(later.statusCode, later.body).toBe(200);
+      expect(later.json()).toMatchObject({ paused: false });
+    },
+  );
+
+  it.each([false, true])(
+    'refuses unauthorized Inbox controls without mutating pause state (RFS: %s)',
+    async (rfs) => {
+      await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
+      const before = await agentInbox.store.snapshot(
+        'canvas-inbox',
+        'thread-a',
+      );
+      const begin = agentInbox.store.beginPauseControl.bind(agentInbox.store);
+      const release = vi.fn();
+      vi.spyOn(agentInbox.store, 'beginPauseControl').mockImplementationOnce(
+        (...args) => {
+          const control = begin(...args);
+          return {
+            pause: control.pause,
+            release: () => {
+              release();
+              control.release();
+            },
+          };
+        },
+      );
+      vi.spyOn(agentInbox, 'authorizeTarget').mockRejectedValueOnce(
+        Object.assign(new Error('Agent is unavailable to this user'), {
+          statusCode: 403,
+        }),
+      );
+      const url = rfs ? '/api/rfs/canvas-inbox/agent/thread-a/inbox' : base;
+      const refused = await server.inject({
+        method: 'POST',
+        url,
+        payload: { operation: 'resume' },
+      });
+      expect(refused.statusCode, refused.body).toBe(403);
+      expect(
+        await agentInbox.store.snapshot('canvas-inbox', 'thread-a'),
+      ).toEqual(before);
+      expect(release).toHaveBeenCalledOnce();
+      const allowed = await server.inject({
+        method: 'POST',
+        url,
+        payload: { operation: 'resume' },
+      });
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      expect(allowed.json()).toMatchObject({ paused: false });
     },
   );
 
