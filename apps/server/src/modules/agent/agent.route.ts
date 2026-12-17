@@ -544,6 +544,18 @@ const agentRoutes: FastifyPluginAsync = async (
         message: 'A conversation is addressed through its query Space',
         code: 'SPACE_ACCESS_AMBIGUOUS',
       });
+    if (parsedBody.data.reason === 'reconcile') {
+      const canvasId =
+        parsedQuery.data.canvasId ??
+        (await agentThreadService.inbox.resolveStopCanvas(threadId));
+      return reply.send(
+        await agentThreadService.inbox.reconcileRequest(
+          canvasId,
+          threadId,
+          parsedBody.data.requestId,
+        ),
+      );
+    }
     const stopped = await agentThreadService.stopConversation(
       threadId,
       parsedQuery.data.canvasId,
