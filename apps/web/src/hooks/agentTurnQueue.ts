@@ -184,10 +184,22 @@ export function settleAgentTurnQueue(
 
 export function resumeAgentTurnQueue(session: ChatSession): void {
   if (hasServerInbox(session)) {
+    const chat = useChatStore.getState();
+    chat.setQueuePaused(
+      session.threadId,
+      chat.threadsById[session.threadId]?.queuePaused ?? false,
+    );
+    const control =
+      useChatStore.getState().threadsById[session.threadId]?.queueControlToken;
     void agentInboxApi
       .control(session.ownerCanvasId, session.threadId, 'resume')
       .then(
         () => {
+          if (
+            useChatStore.getState().threadsById[session.threadId]
+              ?.queueControlToken !== control
+          )
+            return;
           useChatStore.getState().setQueuePaused(session.threadId, false);
           settleAgentTurnQueue(session);
         },
