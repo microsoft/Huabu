@@ -430,8 +430,10 @@ export class InboxStore {
     canvasId: string,
     threadId: string,
     paused: boolean,
+    signal?: AbortSignal,
   ): Promise<void> {
     await withStore(canvasId, async (s) => {
+      signal?.throwIfAborted();
       await s.query(
         'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
         [s.id, threadId, paused ? 1 : 0],

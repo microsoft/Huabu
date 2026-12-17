@@ -53,7 +53,7 @@ vi.mock('./agent-thread.service.js', () => {
 vi.mock('./inbox.service.js', () => ({
   agentInbox: {
     submit: (options: unknown) => mocks.invoke(options),
-    store: { pause: vi.fn(async () => {}) },
+    pauseForStop: vi.fn(async () => {}),
     cancelUnacceptedRequest: vi.fn(async () => {}),
     resolveStopCanvas: vi.fn(async () => undefined),
   },

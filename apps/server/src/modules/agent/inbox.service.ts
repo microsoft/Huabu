@@ -89,7 +89,7 @@ export class AgentInboxService {
   readonly store = new InboxStore();
   readonly automations = new AgentAutomationService(this);
   private readonly draining = new Set<string>();
-  private readonly steering = new Set<string>();
+  private readonly steering = new Map<string, AbortController>();
   private readonly observers = new Map<string, Observer>();
   private readonly contexts = new Map<
     string,
@@ -482,6 +482,15 @@ export class AgentInboxService {
     this.contexts.delete(key);
   }
 
+  async pauseForStop(canvasId: string, threadId: string): Promise<void> {
+    this.steering.get(this.key(canvasId, threadId))?.abort(
+      Object.assign(new Error('Steer was interrupted by Stop'), {
+        statusCode: 409,
+      }),
+    );
+    await this.store.pause(canvasId, threadId, true);
+  }
+
   async steer(
     canvasId: string,
     threadId: string,
@@ -492,7 +501,10 @@ export class AgentInboxService {
       throw Object.assign(new Error('A steer is already being decided'), {
         statusCode: 409,
       });
-    this.steering.add(key);
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.steering.set(key, controller);
+    this.controllers.add(controller);
     let claimed = false;
     let mayHaveInjected = false;
     const settle = (error?: Error) => this.finishObserver(canvasId, id, error);
@@ -504,6 +516,7 @@ export class AgentInboxService {
         });
       await this.store.promote(canvasId, threadId, id);
       claimed = true;
+      signal.throwIfAborted();
       const envelope = message.payload.envelope;
       const plain =
         !envelope.user.fromAgent &&
@@ -518,10 +531,12 @@ export class AgentInboxService {
         canvasId,
         threadId,
       );
+      signal.throwIfAborted();
       if (plain && target) {
         const record = await agenetes.record(namespace, threadId);
         const agentletId = resolveThreadAgentletId(record);
         if (agentletId) await requireOwnAgentlet(agentletId);
+        signal.throwIfAborted();
         const handle = agenetes.get(threadId, namespace);
         const lease = handle ? beginTurnSteer(namespace, threadId) : null;
         if (handle && lease) {
@@ -569,13 +584,15 @@ export class AgentInboxService {
           }
         }
       }
-      await this.store.pause(canvasId, threadId, false);
+      await this.store.pause(canvasId, threadId, false, signal);
+      signal.throwIfAborted();
       await agentThreadService.stopAndWait(
         threadId,
         canvasId,
         undefined,
         'steer',
       );
+      signal.throwIfAborted();
       await this.store.state(canvasId, id, 'pending');
       return { outcome: 'queued' };
     } catch (error) {
@@ -586,13 +603,15 @@ export class AgentInboxService {
           mayHaveInjected ? 'uncertain' : 'pending',
           error instanceof Error ? error.message : String(error),
         );
-        await this.store.pause(canvasId, threadId, true);
+        if (!signal.aborted)
+          await this.store.pause(canvasId, threadId, true, signal);
         if (mayHaveInjected)
           settle(error instanceof Error ? error : new Error(String(error)));
       }
       throw error;
     } finally {
       this.steering.delete(key);
+      this.controllers.delete(controller);
       this.kick(canvasId, threadId);
     }
   }

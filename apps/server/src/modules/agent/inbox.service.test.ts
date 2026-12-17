@@ -139,6 +139,72 @@ function execution(gate?: Promise<void>, fail = false, signal?: AbortSignal) {
 }
 
 describe('server Inbox consumer', () => {
+  it.each([
+    { stage: 'target resolution', resume: false },
+    { stage: 'control acknowledgement', resume: false },
+    { stage: 'resume write', resume: false },
+    { stage: 'resume write', resume: true },
+  ])(
+    'fences Steer during $stage against a later Stop (subsequent Resume: $resume)',
+    async ({ stage, resume }) => {
+      vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+      const invoke = execution();
+      const stop = vi
+        .spyOn(agentThreadService, 'stopAndWait')
+        .mockResolvedValue({ stopped: true, acceptance: null });
+      await inbox.submit(options('stale-steer'), 'rfs', {
+        content: 'stale-steer',
+        queueOnly: true,
+      });
+      const entered = deferred();
+      const release = deferred();
+      if (stage === 'target resolution') {
+        vi.mocked(
+          agentThreadService.resolveExternalTarget,
+        ).mockImplementationOnce(async () => {
+          entered.resolve();
+          await release.promise;
+          return null;
+        });
+      } else if (stage === 'control acknowledgement') {
+        vi.mocked(agentThreadService.resolveExternalTarget).mockResolvedValue({
+          binding: { kind: 'external', profileId: 'profile-a', alias: 'A' },
+          fixedTarget: null,
+        });
+        steering.begin.mockReturnValue({ record: vi.fn(), release: vi.fn() });
+        steering.control.mockImplementation(async () => {
+          entered.resolve();
+          await release.promise;
+          return { ok: false, code: 'unsupported' };
+        });
+      } else {
+        const pause = inbox.store.pause.bind(inbox.store);
+        vi.spyOn(inbox.store, 'pause').mockImplementation(async (...args) => {
+          if (!args[2] && args[3]) {
+            entered.resolve();
+            await release.promise;
+          }
+          await pause(...args);
+        });
+      }
+      const deciding = inbox.steer('canvas-inbox', 'thread-a', 'stale-steer');
+      const rejected = expect(deciding).rejects.toThrow('interrupted by Stop');
+      await entered.promise;
+      await inbox.pauseForStop('canvas-inbox', 'thread-a');
+      await agentThreadService.stopAndWait('thread-a', 'canvas-inbox');
+      if (resume) await inbox.store.pause('canvas-inbox', 'thread-a', false);
+      release.resolve();
+      await rejected;
+      const snapshot = await inbox.store.snapshot('canvas-inbox', 'thread-a');
+      expect(snapshot.paused).toBe(!resume);
+      expect(snapshot.messages).toMatchObject([
+        { id: 'stale-steer', status: 'pending' },
+      ]);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
   it('retries a native busy refusal without pausing or ending the waiting stream', async () => {
     const invoke = execution();
     invoke.mockRejectedValueOnce(new AgentThreadBusyError('thread-a'));

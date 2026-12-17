@@ -529,7 +529,7 @@ const agentRoutes: FastifyPluginAsync = async (
       parsedQuery.data.canvasId ??
       (await agentInbox.resolveStopCanvas(threadId));
     if (canvasId && !parsedBody.data.reason) {
-      await agentInbox.store.pause(canvasId, threadId, true);
+      await agentInbox.pauseForStop(canvasId, threadId);
     }
     const stopped = await agentThreadService.stopAndWait(
       threadId,

@@ -76,6 +76,58 @@ afterEach(async () => {
 });
 
 describe('Inbox HTTP surface', () => {
+  it('cancels an asynchronous Steer before explicit HTTP Stop returns without undoing its pause', async () => {
+    const admitted = await server.inject({
+      method: 'POST',
+      url: '/api/agent',
+      payload: {
+        threadId: 'thread-a',
+        requestId: 'stale-steer',
+        canvasId: 'canvas-inbox',
+        content: 'Change course',
+        queueOnly: true,
+        agentBinding: { kind: 'internal' },
+      },
+    });
+    expect(admitted.statusCode, admitted.body).toBe(202);
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(agentThreadService.resolveExternalTarget).mockImplementationOnce(
+      async () => {
+        enter();
+        await gate;
+        return null;
+      },
+    );
+    const deciding = agentInbox.steer(
+      'canvas-inbox',
+      'thread-a',
+      'stale-steer',
+    );
+    const rejected = expect(deciding).rejects.toThrow('interrupted by Stop');
+    await entered;
+    const stopped = await server.inject({
+      method: 'POST',
+      url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+      payload: {},
+    });
+    expect(stopped.statusCode, stopped.body).toBe(200);
+    release();
+    await rejected;
+    expect(
+      await agentInbox.store.snapshot('canvas-inbox', 'thread-a'),
+    ).toMatchObject({
+      paused: true,
+      messages: [{ id: 'stale-steer', status: 'pending' }],
+    });
+  });
+
   it.each(['?canvasId=canvas-inbox', ''])(
     'durably cancels request-scoped Stop with query %s before acceptance',
     async (query) => {

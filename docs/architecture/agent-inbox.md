@@ -32,6 +32,8 @@ Draining a natively aborted turn does not pause the Inbox again: a later explici
 
 Steer names a waiting Inbox message and claims it before ordinary consumption can take it. Plain-text external messages reuse the existing Agenetes steering control and host-event lease; successful injection records `user_steer` in the active turn and consumes the waiting message without a new turn-start receipt. Its original waiting stream closes. Agent-sender/reply metadata, attachments, quotes, invoked Skills, selected nodes/resources, or unavailable steering use the existing `stopAndWait(..., "steer")` path and promote the complete message for the next turn. `steered` termination does not count as a failed turn.
 
+Explicit Stop invalidates an in-flight Steer before persisting its pause. Steer rechecks cancellation after asynchronous target/control work and inside serialized pause writes, so a late fallback cannot resume the Inbox or launch a turn after Stop. An already confirmed injection remains consumed; an unconfirmed injection remains uncertain. Cancellation cleanup also preserves any later deliberate Resume.
+
 An unconfirmed injection becomes `uncertain` and is never automatically resent. An interrupting Stop failure leaves the message pending and pauses consumption. Removing a pending, uncertain, or failed message affects only the Inbox, not the active turn.
 
 ## Automation
