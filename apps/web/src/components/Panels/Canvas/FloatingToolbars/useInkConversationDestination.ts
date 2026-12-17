@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getRecentCanvasConversation } from '@/api/canvas';
+import { producerConversation } from '@/utils/agentSources';
 
 import type { AgentChoice } from '@/components/Panels/ChatPanel/agentMenu';
 import type { RecentCanvasConversationResponse } from '@huabu/shared';
@@ -31,6 +32,35 @@ interface DestinationDraft {
 }
 
 const UNRESOLVED: InkDestination = { kind: 'unresolved' };
+
+/**
+ * The conversation that last made or changed the selected nodes, when they
+ * agree on one that can take Ink now: a conversation that is running or
+ * unavailable is passed over, so it never blocks the other rules. A node no Agent touched has none and does not count; nodes
+ * that name different conversations leave the choice to the other rules,
+ * since no one of them is the selection's own.
+ */
+function producerDestination(
+  sourceNodes: readonly { data?: unknown }[],
+  candidates: readonly ConversationCandidate[],
+): InkDestination | null {
+  const compatible = candidates.filter(
+    (candidate) =>
+      candidate.inkCompatible && candidate.available && candidate.threadId,
+  );
+  const producers = new Map<string, ConversationCandidate>();
+  for (const node of sourceNodes) {
+    const producer = producerConversation(
+      node.data as Record<string, unknown> | undefined,
+      compatible,
+    );
+    if (producer?.threadId) producers.set(producer.threadId, producer);
+  }
+  const [only] = producers.size === 1 ? [...producers.values()] : [];
+  return only?.threadId
+    ? { kind: 'continue', nodeId: only.nodeId, threadId: only.threadId }
+    : null;
+}
 
 function resolveDefaultDestination(
   conversation: RecentCanvasConversationResponse['conversation'],
@@ -66,12 +96,15 @@ export function useInkConversationDestination({
   selecting,
   selectionSession,
   conversations,
+  sourceNodes,
 }: {
   canvasId: string;
   hasSelection: boolean;
   selecting: boolean;
   selectionSession: object | null;
   conversations: readonly ConversationCandidate[];
+  /** The nodes the selection takes from, whose own conversation is the default. */
+  sourceNodes: readonly { data?: unknown }[];
 }) {
   const [draft, setDraft] = useState<DestinationDraft | null>(null);
   const draftRef = useRef<DestinationDraft | null>(null);
@@ -83,6 +116,8 @@ export function useInkConversationDestination({
   } | null>(null);
   const candidatesRef = useRef(conversations);
   candidatesRef.current = conversations;
+  const sourceNodesRef = useRef(sourceNodes);
+  sourceNodesRef.current = sourceNodes;
   const updateDraft = useCallback((next: DestinationDraft | null) => {
     draftRef.current = next;
     setDraft(next);
@@ -124,8 +159,24 @@ export function useInkConversationDestination({
       !previous.refreshing
     )
       return;
-    const controller = new AbortController();
     const scope = { canvasId, selectionSession, retry };
+    // The selection's own conversation needs no lookup of the Space's recent
+    // one, so a failed lookup cannot take it away.
+    const own = producerDestination(
+      sourceNodesRef.current,
+      candidatesRef.current,
+    );
+    if (own) {
+      updateDraft({
+        ...scope,
+        destination: own,
+        loading: false,
+        refreshing: false,
+        error: null,
+      });
+      return;
+    }
+    const controller = new AbortController();
     const prefetched =
       prefetchedRecentRef.current?.canvasId === canvasId
         ? prefetchedRecentRef.current
