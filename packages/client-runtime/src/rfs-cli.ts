@@ -10,7 +10,7 @@ export interface InputOptions {
   textFile?: string;
   noStart?: boolean;
   untilAccepted?: boolean;
-  queueOnly?: boolean;
+  noWait?: boolean;
 }
 
 export interface AgentProfilesOptions {
@@ -306,8 +306,8 @@ export function createRfsProgram(
           'Return a validated durable acceptance receipt within 60s, without waiting for the answer',
         )
         .option(
-          '--enqueue',
-          'Return a durable Inbox receipt without waiting for turn acceptance',
+          '--no-wait',
+          'Return a durable received receipt without waiting for execution or the answer',
         ),
       true,
     ),
@@ -316,10 +316,10 @@ export function createRfsProgram(
   prompt.action((thread: string) => {
     const options = {
       ...prompt.opts<InputOptions>(),
-      queueOnly: prompt.opts<{ enqueue?: boolean }>().enqueue,
+      noWait: prompt.opts<{ wait: boolean }>().wait === false,
     };
-    if (options.queueOnly && options.untilAccepted)
-      throw new Error('--enqueue and --until-accepted are mutually exclusive');
+    if (options.noWait && options.untilAccepted)
+      throw new Error('--no-wait and --until-accepted are mutually exclusive');
     return actions.prompt(thread, options);
   });
   const title = guide(

@@ -51,18 +51,6 @@ const serviceMocks = vi.hoisted(() => ({
 vi.mock('../agent/agent.service.js', () => ({
   runAgent: agentMocks.runAgent,
 }));
-// Route tests isolate admission; durable consumption is covered by the Inbox suites.
-vi.mock('../agent/inbox.service.js', async () => {
-  const { agentThreadService } =
-    await import('../agent/agent-thread.service.js');
-  return {
-    agentInbox: {
-      submit: (options: Parameters<typeof agentThreadService.invoke>[0]) =>
-        agentThreadService.invoke(options),
-    },
-  };
-});
-
 vi.mock('../agent/agenetes/drivers.js', () => ({
   INTERNAL_DRIVER_KIND: 'internal',
   agenetes: {
@@ -238,6 +226,10 @@ function seedInstructionFrame(
 }
 
 beforeEach(() => {
+  // Durable admission is exercised by the Inbox suites.
+  vi.spyOn(agentThreadService, 'submit').mockImplementation((options) =>
+    agentThreadService.invoke(options),
+  );
   tmp = mkdtempSync(join(tmpdir(), 'huabu-rfs-'));
   setWorkspacePath(tmp);
   agentMocks.runAgent.mockReset();

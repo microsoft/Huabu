@@ -606,7 +606,7 @@ forEachProductProfile((profile, label) => {
       await store.pause(targetCanvasId, targetThreadId, true);
     }
 
-    it.each(['pending', 'dispatching', 'uncertain', 'failed', 'accepted'])(
+    it.each(['pending', 'dispatching', 'uncertain', 'failed'])(
       'keeps artifacts referenced only by a %s Inbox envelope',
       async (status) => {
         await enqueueArtifactReference(status);
@@ -615,6 +615,35 @@ forEachProductProfile((profile, label) => {
         expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
       },
     );
+
+    it('hands accepted input references to canonical Tier 1 without losing cross-Space artifacts', async () => {
+      await enqueueArtifactReference('dispatching');
+      const store = new InboxStore();
+      const message = await store.get(
+        otherCanvasId,
+        'thread-paused',
+        'waiting-reference',
+      );
+      if (!message) throw new Error('Missing admitted artifact reference');
+      const namespace = canvasAcpNamespace(otherCanvasId);
+      await conversationThreadStore.upsert(
+        namespace,
+        message.threadId,
+        threadRecord(otherCanvasId, message.threadId),
+      );
+      await conversationEventLogStore.appendTurnStart(
+        namespace,
+        message.threadId,
+        createChatSubmission(message.payload.envelope),
+      );
+      await store.state(otherCanvasId, message.id, 'accepted');
+      expect(await store.retainedPayloads(otherCanvasId)).toEqual([
+        { threadId: message.threadId },
+      ]);
+      await sweep(15);
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+    });
 
     it('rechecks Inbox references admitted after the initial scan before removing artifact bytes', async () => {
       await sweepWith(meanwhile(() => enqueueArtifactReference('uncertain')));

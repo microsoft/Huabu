@@ -40,6 +40,8 @@ import type {
   ForkThreadResponse,
   StopThreadBody,
   StopThreadResponse,
+  InboxReceipt,
+  AgentMessageStatus,
 } from '@huabu/shared';
 
 export async function getAgentConversationOwner(
@@ -151,6 +153,7 @@ export async function streamAgentConversationOwner(
 }
 
 export interface AgentStreamCallbacks {
+  onReceived?: (receipt: InboxReceipt) => void;
   onAccepted?: (acceptance: AgentTurnAccepted) => void;
   /** Called for each streaming event */
   onEvent: (event: AgentStreamEvent) => void;
@@ -185,6 +188,18 @@ async function pumpAgentStream(
     response,
     (event) => {
       if (terminal === 'end' || terminal === 'error') return;
+
+      if (event.type === AGENT_HOST_SSE_EVENTS.Received) {
+        if (
+          event.data.received !== true ||
+          !event.data.messageId ||
+          !event.data.threadId ||
+          event.data.requestId !== event.data.messageId
+        )
+          throw new Error('Invalid agent receipt');
+        callbacks.onReceived?.(event.data);
+        return;
+      }
 
       if (event.type === AGENT_HOST_SSE_EVENTS.Accepted) {
         if (
@@ -230,6 +245,14 @@ async function pumpAgentStream(
 // ==================== API ====================
 
 export const agentApi = {
+  messageStatus: (threadId: string, canvasId: string, messageId: string) =>
+    apiFetch<AgentMessageStatus>(
+      routes.agentMessage(threadId, messageId, canvasId),
+      {
+        cache: 'no-store',
+        fallbackMessage: 'Unable to confirm message delivery',
+      },
+    ),
   /**
    * Fetch conversation history for a thread.
    */

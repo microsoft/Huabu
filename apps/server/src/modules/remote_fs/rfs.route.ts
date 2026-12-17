@@ -134,7 +134,6 @@ import { buildChatEnvelope } from '../agent/conversation/envelope.js';
 import { isPromptDebugEnabled } from '../agent/conversation/prompt/debug-prompt.js';
 import { ConversationTitleConflictError } from '../agent/conversation-title-node-store.js';
 import { conversationTitleService } from '../agent/conversation-title.service.js';
-import { agentInbox } from '../agent/inbox.service.js';
 import {
   listAvailableAgentProfiles,
   SelectableAgentProfileError,
@@ -1931,7 +1930,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
       };
       let invocation;
       try {
-        invocation = await agentInbox.submit(
+        invocation = await agentThreadService.submit(
           {
             threadId: created.threadId,
             canvasId,
@@ -2081,7 +2080,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         });
       let invocation;
       try {
-        invocation = await agentInbox.submit(
+        invocation = await agentThreadService.submit(
           {
             threadId,
             canvasId,
@@ -2093,8 +2092,8 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
             logger: request.log,
           },
           'rfs',
-          parsedHeaders.data['x-huabu-agent-queue-only']
-            ? { content: prompt, queueOnly: true }
+          parsedHeaders.data['x-huabu-no-wait']
+            ? { content: prompt, noWait: true }
             : undefined,
         );
       } catch (error) {
@@ -2103,10 +2102,7 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
         }
         throw error;
       }
-      if (
-        parsedHeaders.data['x-huabu-agent-queue-only'] &&
-        invocation.inboxReceipt
-      )
+      if (parsedHeaders.data['x-huabu-no-wait'] && invocation.inboxReceipt)
         return reply.code(202).send(invocation.inboxReceipt);
       await streamAgent(reply, request, {
         canvasId,
@@ -2174,6 +2170,10 @@ async function streamAgent(
       raw.write(`event: created\ndata: ${JSON.stringify(created)}\n\n`);
     }
     if (eventMode === 'all') {
+      if (invocation.inboxReceipt)
+        raw.write(
+          `event: ${AGENT_HOST_SSE_EVENTS.Received}\ndata: ${JSON.stringify(invocation.inboxReceipt)}\n\n`,
+        );
       raw.write(
         `event: ${AGENT_SSE_EVENTS.Meta}\ndata: ${JSON.stringify({
           threadId,

@@ -37,11 +37,10 @@ vi.mock('./agenetes/drivers.js', async (original) => {
   const actual = await original<typeof DriversModule>();
   return {
     ...actual,
-    agenetes: {
-      ...actual.agenetes,
+    agenetes: Object.assign(actual.agenetes, {
       get: () => ({ control: steering.control }),
       record: async () => null,
-    },
+    }),
   };
 });
 vi.mock('./acp/turn-host-events.js', async (original) => ({
@@ -99,7 +98,7 @@ beforeEach(async () => {
   });
   vi.spyOn(agentThreadService, 'resolveExternalTarget').mockResolvedValue(null);
   vi.spyOn(agentThreadService, 'resolveTarget').mockResolvedValue(null);
-  inbox = new AgentInboxService();
+  inbox = new AgentInboxService(agentThreadService);
   inbox.configure(
     { provider: 'local', challenge: '', authenticate: async () => null },
     log,
@@ -171,7 +170,7 @@ describe('server Inbox consumer', () => {
       }
       const admitting = inbox.submit(input, 'chat', {
         content: input.content,
-        queueOnly: true,
+        noWait: true,
         resumeInbox: true,
       });
       await entered.promise;
@@ -209,7 +208,7 @@ describe('server Inbox consumer', () => {
         'chat',
         {
           content: 'cancelled-admission',
-          queueOnly: true,
+          noWait: true,
           resumeInbox: true,
         },
       );
@@ -222,7 +221,7 @@ describe('server Inbox consumer', () => {
       else
         await inbox.submit(options('later-send'), 'chat', {
           content: 'later-send',
-          queueOnly: true,
+          noWait: true,
           resumeInbox: true,
         });
       release.resolve();
@@ -274,7 +273,7 @@ describe('server Inbox consumer', () => {
       await expect(
         inbox.submit(options('refused'), source, {
           content: 'refused',
-          queueOnly: true,
+          noWait: true,
         }),
       ).rejects.toMatchObject({ statusCode: 403 });
       expect(authorize).toHaveBeenCalledWith('private-device');
@@ -312,7 +311,7 @@ describe('server Inbox consumer', () => {
     access.mockReturnValue(null);
     await inbox.submit(options('local-profile'), 'rfs', {
       content: 'local-profile',
-      queueOnly: true,
+      noWait: true,
     });
     expect(
       (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
@@ -334,7 +333,7 @@ describe('server Inbox consumer', () => {
         .mockResolvedValue({ stopped: true, acceptance: null });
       await inbox.submit(options('stale-steer'), 'rfs', {
         content: 'stale-steer',
-        queueOnly: true,
+        noWait: true,
       });
       const entered = deferred();
       const release = deferred();
@@ -428,7 +427,7 @@ describe('server Inbox consumer', () => {
       else
         await inbox.submit(options('new-send'), 'chat', {
           content: 'new-send',
-          queueOnly: true,
+          noWait: true,
           resumeInbox: true,
         });
       gate.resolve();
@@ -438,7 +437,7 @@ describe('server Inbox consumer', () => {
         expect(
           (await inbox.store.get('canvas-inbox', 'thread-a', 'stopped-run'))
             ?.status,
-        ).toBe('completed'),
+        ).toBe('accepted'),
       );
       expect(
         (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
@@ -513,7 +512,7 @@ describe('server Inbox consumer', () => {
       expect(
         (await inbox.store.get('canvas-inbox', 'thread-a', 'admission-race'))
           ?.status,
-      ).toBe('completed'),
+      ).toBe('accepted'),
     );
     release.resolve();
     const invocation = await submitting;
@@ -673,7 +672,7 @@ describe('server Inbox consumer', () => {
         },
       },
       'rfs',
-      { content: 'Report back', queueOnly: true },
+      { content: 'Report back', noWait: true },
     );
     expect(await inbox.steer('canvas-inbox', 'thread-a', 'from-agent')).toEqual(
       { outcome: 'queued' },
@@ -692,7 +691,8 @@ describe('server Inbox consumer', () => {
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
     await inbox.submit(options('old-workspace'), 'chat', {
       content: 'old-workspace',
-      queueOnly: true,
+      noWait: true,
+      resumeInbox: false,
     });
     await vi.waitFor(() => expect(head).toHaveBeenCalledOnce());
     await inbox.store.snapshot('canvas-inbox', 'thread-a');
@@ -730,7 +730,7 @@ describe('server Inbox consumer', () => {
           expect(
             (await inbox.store.get('canvas-inbox', 'thread-a', 'old-workspace'))
               ?.status,
-          ).toBe('completed'),
+          ).toBe('accepted'),
         );
       });
       expect(dispatchedIn).toBe(original.workspaceId);
@@ -743,11 +743,11 @@ describe('server Inbox consumer', () => {
     const invoke = execution(gate.promise);
     await inbox.submit(options('first'), 'chat', {
       content: 'first',
-      queueOnly: true,
+      noWait: true,
     });
     await inbox.submit(options('second'), 'rfs', {
       content: 'second',
-      queueOnly: true,
+      noWait: true,
     });
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
     expect(
@@ -774,7 +774,10 @@ describe('server Inbox consumer', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(invocation.inboxReceipt).toEqual({
+      threadId: 'thread-a',
       messageId: 'waiting',
+      requestId: 'waiting',
+      received: true,
       status: 'queued',
     });
     expect(accepted).toBe(false);
@@ -794,7 +797,7 @@ describe('server Inbox consumer', () => {
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
     await inbox.submit(options('automatic'), 'automation', {
       content: 'automatic',
-      queueOnly: true,
+      noWait: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(invoke).not.toHaveBeenCalled();
@@ -811,12 +814,12 @@ describe('server Inbox consumer', () => {
     const invoke = execution();
     await inbox.submit(options('occurrence'), 'automation', {
       content: 'occurrence',
-      queueOnly: true,
+      noWait: true,
     });
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
     await inbox.submit(options('occurrence'), 'automation', {
       content: 'occurrence',
-      queueOnly: true,
+      noWait: true,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(invoke).toHaveBeenCalledOnce();
@@ -1156,11 +1159,23 @@ describe('server Inbox consumer', () => {
     const record = vi.fn();
     steering.begin.mockReturnValue({ record, release: vi.fn() });
     steering.control.mockResolvedValue({ ok: true });
+    const acceptance = {
+      threadId: 'thread-a',
+      requestId: 'parent',
+      turnStartSeq: 7,
+    };
+    vi.spyOn(agentThreadService, 'activeAcceptance').mockReturnValue(
+      acceptance,
+    );
     const invocation = await inbox.submit(options('steer'), 'rfs');
     expect(await inbox.steer('canvas-inbox', 'thread-a', 'steer')).toEqual({
       outcome: 'injected',
     });
     expect(await invocation.acceptance).toBeNull();
+    expect(
+      (await inbox.store.get('canvas-inbox', 'thread-a', 'steer'))?.payload
+        .acceptance,
+    ).toEqual(acceptance);
     expect(await invocation.events.next()).toEqual({
       done: true,
       value: undefined,
@@ -1205,7 +1220,7 @@ describe('server Inbox consumer', () => {
     );
     await inbox.submit(options('fallback'), 'chat', {
       content: 'fallback',
-      queueOnly: true,
+      noWait: true,
     });
     await expect(
       inbox.steer('canvas-inbox', 'thread-a', 'fallback'),

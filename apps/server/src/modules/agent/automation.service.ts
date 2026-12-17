@@ -3,7 +3,6 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { agentThreadService } from './agent-thread.service.js';
 import { buildChatEnvelope } from './conversation/envelope.js';
 import { acquireAgentSessionControl } from './turn-lease.js';
 import { personalSettingsOwner } from '../identity/personal-settings.js';
@@ -96,7 +95,7 @@ export class AgentAutomationService {
                 ) *
                   schedule.everySeconds *
                   1000;
-          const target = await agentThreadService.resolveTarget(
+          const target = await this.inbox.execution.resolveTarget(
             canvasId,
             automation.config.targetThreadId,
           );
@@ -117,7 +116,7 @@ export class AgentAutomationService {
               logger,
             },
             'automation',
-            { content: automation.config.message, queueOnly: true },
+            { content: automation.config.message, noWait: true },
           );
           automation.deliveries++;
           automation.lastError = null;

@@ -762,6 +762,7 @@ export interface AgentTurnResult {
     | 'undelivered'
     | 'busy';
   accepted?: AgentTurnAcceptance;
+  received?: true;
   error?: Error;
   /** True only after a successful done event, never just a transport close. */
   completedNormally?: boolean;
@@ -1395,7 +1396,18 @@ async function executePreparedAgentTurn(
         console.error('Agent acceptance callback failed', error);
       }
     };
+    const receiveTurn = () => {
+      result.received = true;
+      if (ended) {
+        removeThreadMessage(threadId, userMessageId);
+        useChatStore.getState().setHistoryLoaded(threadId, false);
+        void refreshServerInbox(session).catch((error) =>
+          console.error('Failed to refresh received Agent message', error),
+        );
+      }
+    };
     const acceptanceSink: TurnAcceptanceSink = {
+      receive: receiveTurn,
       requestId,
       afterTurnStartSeq: latestAcceptanceSeq(acceptanceKey),
       accept: acceptTurn,
@@ -1461,6 +1473,16 @@ async function executePreparedAgentTurn(
         threadId,
         agentMode,
         {
+          onReceived: (receipt) => {
+            if (
+              receipt.threadId !== threadId ||
+              receipt.messageId !== requestId
+            )
+              throw new Error(
+                'Agent receipt does not match the submitted message',
+              );
+            receiveTurn();
+          },
           onAccepted: (accepted) => {
             observeAgentTurnAcceptance(requestScope.canvasId, accepted);
           },
@@ -1617,13 +1639,14 @@ async function executePreparedAgentTurn(
         clearHiddenIntentCalls(threadId);
         ended = true;
         const retainForReconciliation =
-          result.status === 'unknown' && !result.accepted;
+          result.status === 'unknown' && !result.accepted && !result.received;
         if (retainForReconciliation) markDelivery('confirming');
         else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
           deleteAcceptanceSink(acceptanceKey);
         setThreadLoading(threadId, false);
         releaseTurn();
-        if (result.accepted && result.connectionLost) {
+        if (result.received && !result.accepted) receiveTurn();
+        if ((result.accepted || result.received) && result.connectionLost) {
           // Reloading history rediscovers the still-running turn and resumes
           // its stream, the same path a page refresh takes.
           useChatStore.getState().setHistoryLoaded(threadId, false);

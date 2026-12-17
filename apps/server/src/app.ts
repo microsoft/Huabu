@@ -34,6 +34,7 @@ import { agentProfileRecordStore } from './modules/agent/acp/profile-registry-st
 import { isCurrentReachback } from './modules/agent/acp/reachback-conversation.js';
 import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
+import { agentThreadService } from './modules/agent/agent-thread.service.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
 import {
@@ -47,7 +48,6 @@ import {
 import inboxRoutes, {
   inboxRoutes as createInboxRoutes,
 } from './modules/agent/inbox.route.js';
-import { agentInbox } from './modules/agent/inbox.service.js';
 import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
@@ -326,8 +326,8 @@ const agentletGateway = mountAgenetes(app, {
 });
 let unregisterHarnessDiscovery: (() => void) | undefined;
 app.addHook('onReady', async () => {
-  agentInbox.configure(identity.service, app.log);
-  await agentInbox.start();
+  agentThreadService.inbox.configure(identity.service, app.log);
+  await agentThreadService.inbox.start();
   const registry = getAgentProfileRegistry();
   if (registry) await initializeAgentDefaults(await registry.listProfiles());
   unregisterHarnessDiscovery = registerHarnessProfileDiscovery({
@@ -338,7 +338,7 @@ app.addHook('onReady', async () => {
   });
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
-app.addHook('preClose', () => agentInbox.close());
+app.addHook('preClose', () => agentThreadService.inbox.close());
 // Files nothing uses any more go away on their own: once shortly after start,
 // then daily. The agent domain says what conversations still mention.
 startArtifactSweep(app, {

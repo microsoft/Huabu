@@ -44,20 +44,13 @@ vi.mock('./agent-thread.service.js', () => {
       resolveBinding: mocks.resolveBinding,
       beginPreparation: mocks.beginPreparation,
       invoke: mocks.invoke,
+      submit: (options: unknown) => mocks.invoke(options),
+      stopConversation: mocks.stopAndWait,
       stopAndWait: mocks.stopAndWait,
       resolveExternalTarget: mocks.resolveExternalTarget,
     },
   };
 });
-
-vi.mock('./inbox.service.js', () => ({
-  agentInbox: {
-    submit: (options: unknown) => mocks.invoke(options),
-    pauseForStop: vi.fn(async () => {}),
-    cancelUnacceptedRequest: vi.fn(async () => {}),
-    resolveStopCanvas: vi.fn(async () => undefined),
-  },
-}));
 
 vi.mock('./acp/external-agent-realization.js', () => ({
   ExternalAgentRealizationError: class extends Error {

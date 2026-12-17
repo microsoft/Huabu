@@ -8,13 +8,12 @@ import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import { resolveThreadAgentletId } from './acp/thread-agentlet.js';
 import { beginTurnSteer } from './acp/turn-host-events.js';
 import { agenetes } from './agenetes/drivers.js';
-import {
-  agentThreadService,
-  AgentThreadBusyError,
-} from './agent-thread.service.js';
 import { AgentAutomationService } from './automation.service.js';
 import { InboxStore } from './inbox-store.js';
-import { acquireAgentSessionControl } from './turn-lease.js';
+import {
+  acquireAgentSessionControl,
+  AgentThreadBusyError,
+} from './turn-lease.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
 import {
   callerAccess,
@@ -35,6 +34,7 @@ import { getWorkspaceHandle, getWorkspaceDirectory } from '../workspace.js';
 import type {
   AgentThreadInvocation,
   AgentThreadInvocationOptions,
+  AgentThreadService,
 } from './agent-thread.service.js';
 import type { PersistedInvocation, StoredMessage } from './inbox-store.js';
 import type { IdentityService } from '../identity/service.js';
@@ -89,6 +89,8 @@ interface Observer {
 }
 
 export class AgentInboxService {
+  constructor(readonly execution: AgentThreadService) {}
+
   readonly store = new InboxStore();
   readonly automations = new AgentAutomationService(this);
   private readonly draining = new Set<string>();
@@ -124,7 +126,7 @@ export class AgentInboxService {
     binding?: AgentBinding,
   ): Promise<void> {
     const external =
-      (await agentThreadService.resolveExternalTarget(canvasId, threadId))
+      (await this.execution.resolveExternalTarget(canvasId, threadId))
         ?.binding ?? (binding?.kind === 'external' ? binding : null);
     if (!external) return;
     const record = await agenetes.record(
@@ -150,7 +152,7 @@ export class AgentInboxService {
     source: InboxMessage['source'],
     request?: AgentRequest,
   ): Promise<AgentThreadInvocation & { inboxReceipt?: InboxReceipt }> {
-    if (!options.canvasId) return agentThreadService.invoke(options);
+    if (!options.canvasId) return this.execution.invoke(options);
     if (options.submission)
       throw new Error('Inbox does not accept a prebuilt execution submission');
     const release = acquireAgentSessionControl(
@@ -215,7 +217,7 @@ export class AgentInboxService {
       accept = resolve;
     });
     const key = this.key(canvasId, id);
-    const binding = await agentThreadService.resolveBinding(options);
+    const binding = await this.execution.resolveBinding(options);
     await this.authorizeTarget(canvasId, options.threadId, binding);
     options.signal?.throwIfAborted();
     let registered = false;
@@ -223,10 +225,10 @@ export class AgentInboxService {
     try {
       inserted = await this.store.enqueue(canvasId, id, payload, source, () => {
         this.contexts.set(key, AsyncLocalStorage.snapshot());
-        if (!request?.queueOnly) this.observers.set(key, { stream, accept });
+        if (!request?.noWait) this.observers.set(key, { stream, accept });
         registered = true;
       });
-      if (!inserted && !request?.queueOnly)
+      if (!inserted && !request?.noWait)
         throw Object.assign(
           new Error(
             'This request was already submitted; inspect Inbox or conversation history',
@@ -236,7 +238,8 @@ export class AgentInboxService {
       if (
         !options.signal?.aborted &&
         source === 'chat' &&
-        (request?.resumeInbox ?? !request?.queueOnly)
+        inserted &&
+        (request?.resumeInbox ?? true)
       )
         await control.pause(false);
       if (options.signal?.aborted) {
@@ -253,8 +256,8 @@ export class AgentInboxService {
         );
       throw error;
     }
-    // Queue-only callers observe through history and the Inbox, not an unused stream.
-    if (request?.queueOnly) {
+    // Receipt-only callers do not retain an unused execution stream.
+    if (request?.noWait) {
       accept(null);
       stream.end();
     }
@@ -269,7 +272,13 @@ export class AgentInboxService {
         this.observers.delete(key);
         stream.end();
       },
-      inboxReceipt: { messageId: id, status: 'queued' },
+      inboxReceipt: {
+        threadId: options.threadId,
+        messageId: id,
+        requestId: id,
+        received: true,
+        status: 'queued',
+      },
     };
   }
 
@@ -286,7 +295,7 @@ export class AgentInboxService {
       try {
         await this.ensureRecovered(canvasId);
         while (!this.closed && !this.steering.has(key)) {
-          if (agentThreadService.isActive(threadId, canvasId)) break;
+          if (this.execution.isActive(threadId, canvasId)) break;
           const message = await this.store.head(canvasId, threadId);
           if (!message) break;
           if (this.steering.has(key)) {
@@ -352,7 +361,7 @@ export class AgentInboxService {
     const key = this.key(payload.canvasId, message.id);
     const observer = this.observers.get(key);
     const controller = new AbortController();
-    const preparation = agentThreadService.beginPreparation(
+    const preparation = this.execution.beginPreparation(
       payload.threadId,
       payload.canvasId,
       payload.requestId,
@@ -377,7 +386,7 @@ export class AgentInboxService {
         return;
       }
       signal.throwIfAborted();
-      const invocation = await agentThreadService.invoke({
+      const invocation = await this.execution.invoke({
         ...payload,
         logger,
         signal,
@@ -387,7 +396,13 @@ export class AgentInboxService {
       const acceptance = invocation.acceptance.then(async (value) => {
         accepted = value !== null;
         if (accepted)
-          await this.store.state(payload.canvasId, message.id, 'accepted');
+          await this.store.state(
+            payload.canvasId,
+            message.id,
+            'accepted',
+            undefined,
+            value ?? undefined,
+          );
         observer?.accept(value);
       });
       void acceptance.catch((error: unknown) =>
@@ -412,12 +427,13 @@ export class AgentInboxService {
         await acceptance;
         if (failed && !invocation.signal.aborted)
           await this.store.pause(payload.canvasId, payload.threadId, true);
-        await this.store.state(
-          payload.canvasId,
-          message.id,
-          accepted ? 'completed' : 'failed',
-          accepted ? undefined : 'Agent did not accept the message',
-        );
+        if (!accepted)
+          await this.store.state(
+            payload.canvasId,
+            message.id,
+            'failed',
+            'Agent did not accept the message',
+          );
       } finally {
         await invocation.dispose();
       }
@@ -453,11 +469,11 @@ export class AgentInboxService {
           payload.threadId,
           message.id,
         );
-        if (current?.status !== 'cancelled')
+        if (!accepted && current?.status !== 'cancelled')
           await this.store.state(
             payload.canvasId,
             message.id,
-            accepted ? 'completed' : aborted ? 'pending' : 'failed',
+            aborted ? 'pending' : 'failed',
             aborted ? undefined : detail,
           );
         if (!aborted)
@@ -477,7 +493,7 @@ export class AgentInboxService {
   }
 
   async resolveStopCanvas(threadId: string): Promise<string | undefined> {
-    const candidates = agentThreadService.activeCanvasScopes(threadId);
+    const candidates = this.execution.activeCanvasScopes(threadId);
     for (const { canvasId } of await getStructuredStore().spaces().list()) {
       const { space } = await import('../storage/index.js');
       if (!(await space(canvasId).extension('huabu.agentexecution', true)))
@@ -505,7 +521,7 @@ export class AgentInboxService {
       ? this.store.beginPauseControl(canvasId, threadId)
       : undefined;
     try {
-      const response = await agentThreadService.stopAndWait(
+      const response = await this.execution.stopAndWait(
         threadId,
         canvasId,
         requestId,
@@ -598,7 +614,7 @@ export class AgentInboxService {
         !envelope.focus.resources &&
         (!envelope.user.inputKind || envelope.user.inputKind === 'text');
       const namespace = canvasAcpNamespace(canvasId);
-      const target = await agentThreadService.resolveExternalTarget(
+      const target = await this.execution.resolveExternalTarget(
         canvasId,
         threadId,
       );
@@ -613,6 +629,10 @@ export class AgentInboxService {
         if (handle && lease) {
           try {
             mayHaveInjected = true;
+            const acceptance = this.execution.activeAcceptance(
+              threadId,
+              canvasId,
+            );
             const ack = await handle.control({
               type: 'steer',
               data: {
@@ -624,7 +644,13 @@ export class AgentInboxService {
                 type: 'user_steer',
                 data: { content: message.payload.content },
               });
-              await this.store.state(canvasId, id, 'completed');
+              await this.store.state(
+                canvasId,
+                id,
+                'accepted',
+                undefined,
+                acceptance,
+              );
               settle();
               return { outcome: 'injected' };
             }
@@ -657,12 +683,7 @@ export class AgentInboxService {
       }
       await this.store.pause(canvasId, threadId, false, signal);
       signal.throwIfAborted();
-      await agentThreadService.stopAndWait(
-        threadId,
-        canvasId,
-        undefined,
-        'steer',
-      );
+      await this.execution.stopAndWait(threadId, canvasId, undefined, 'steer');
       signal.throwIfAborted();
       await this.store.state(canvasId, id, 'pending');
       return { outcome: 'queued' };
@@ -775,5 +796,3 @@ export class AgentInboxService {
     }
   }
 }
-
-export const agentInbox = new AgentInboxService();

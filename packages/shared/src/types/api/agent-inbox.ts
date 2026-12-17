@@ -3,7 +3,7 @@
 
 import { z } from 'zod';
 
-import { agentRequestSchema } from './agent.js';
+import { agentRequestSchema, agentTurnAcceptedSchema } from './agent.js';
 
 export const inboxParamsSchema = z.object({
   threadId: z.string().min(1).max(128),
@@ -37,9 +37,36 @@ export const inboxSnapshotSchema = z.object({
 });
 export const inboxPollResponseSchema = inboxSnapshotSchema.nullable();
 export const inboxReceiptSchema = z.object({
+  threadId: z.string().min(1),
   messageId: z.string().min(1),
+  requestId: z.string().min(1),
+  received: z.literal(true),
   status: z.literal('queued'),
 });
+export const agentMessageStatusSchema = z.union([
+  inboxReceiptSchema.extend({
+    status: z.enum([
+      'queued',
+      'dispatching',
+      'accepted',
+      'completed',
+      'failed',
+      'cancelled',
+      'uncertain',
+    ]),
+    acceptance: agentTurnAcceptedSchema.optional(),
+    turnAccepted: z.literal(true).optional(),
+    error: z.string().optional(),
+  }),
+  z.object({
+    threadId: z.string().min(1),
+    messageId: z.string().min(1),
+    requestId: z.string().min(1),
+    received: z.null(),
+    status: z.literal('unknown'),
+  }),
+]);
+export type AgentMessageStatus = z.infer<typeof agentMessageStatusSchema>;
 export const inboxSteerResponseSchema = z.object({
   outcome: z.enum(['injected', 'queued', 'uncertain']),
 });
