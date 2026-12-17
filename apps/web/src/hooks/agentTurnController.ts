@@ -1793,6 +1793,7 @@ export async function steerAgentTurn(
         tone: 'danger',
       });
     } finally {
+      useChatStore.getState().clearQueuedTurnSteer(session.threadId, turnId);
       endSteerAttempt(turnId);
     }
     return;

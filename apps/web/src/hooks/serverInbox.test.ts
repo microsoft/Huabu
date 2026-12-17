@@ -688,6 +688,38 @@ describe('server-owned Inbox UI', () => {
     expect(mocks.stream).not.toHaveBeenCalled();
   });
 
+  it('restores a removable queued row after a rejected server Steer even when polling is unchanged', async () => {
+    useChatStore.getState().setDraft(session.threadId, 'Draft');
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 8,
+      messages: [remote('refused-steer')],
+    });
+    await refreshServerInbox(session);
+    const chat = useChatStore.getState();
+    chat.promoteQueuedTurnToSteer(session.threadId, 'refused-steer');
+    mocks.steer.mockRejectedValueOnce(
+      new Error('Steer was interrupted by Stop'),
+    );
+    mocks.get.mockResolvedValue(null);
+    await steerAgentTurn(session, 'refused-steer');
+    await refreshServerInbox(session);
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.queuedTurns[0]).toMatchObject({
+      id: 'refused-steer',
+      status: 'pending',
+      serverOwned: true,
+    });
+    expect(thread.queuedTurns[0]?.steer).not.toBe(true);
+    expect(thread.serverInboxPollRevision).toBe(8);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.steer).toHaveBeenCalledOnce();
+    chat.removeQueuedTurn(session.threadId, 'refused-steer');
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+  });
+
   it('reloads history for a complete server turn that finished between polls', async () => {
     useChatStore.getState().setHistoryLoaded(session.threadId, true);
     mocks.get.mockResolvedValue({ paused: false, revision: 3, messages: [] });
