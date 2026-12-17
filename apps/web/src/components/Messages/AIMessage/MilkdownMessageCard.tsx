@@ -163,6 +163,11 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
         <TextSelectionToolbar
           canvasId={activeCanvasId}
           threadId={threadId}
+          boundary={
+            selection.surface?.closest<HTMLElement>(
+              '[data-chat-thread-root]',
+            ) ?? null
+          }
           position={selection.position}
           selectionRect={selection.selectionRect}
           quote={{

@@ -84,6 +84,7 @@ export interface MilkdownPreviewProps {
 export interface MilkdownPreviewSelection extends MilkdownTextSelection {
   position: { x: number; y: number };
   selectionRect?: DOMRect;
+  surface?: HTMLElement;
 }
 
 /**
@@ -361,6 +362,7 @@ export function MilkdownPreview(
         ...snapshot,
         position,
         selectionRect: rect,
+        surface: mountRoot,
       });
     };
     const schedule = () => {

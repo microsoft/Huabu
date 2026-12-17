@@ -350,6 +350,7 @@ export function FileReferencePreview({
               key={`${canvasId}\0${id ?? ''}\0${agentletId}\0${path}`}
               view={view}
               surfaceRef={surfaceRef}
+              boundaryRef={scrollContainerRef}
               canvasId={canvasId}
               nodeId={id}
               agentletId={agentletId}

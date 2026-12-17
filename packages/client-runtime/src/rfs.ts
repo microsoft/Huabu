@@ -17,6 +17,7 @@ import {
   RFS_HEADERS,
   RFS_SKILL_CLIENT_HEADER,
   agentTurnAcceptedSchema,
+  inboxReceiptSchema,
   spaceQueryResponseSchema,
 } from '@huabu/shared';
 import { serviceParamsSchema } from '@huabu/shared/service-package';
@@ -382,6 +383,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
     usage?: string;
     service?: { id: string; folder: string };
     acceptedThread?: string;
+    noWait?: boolean;
     /** Send again while the Server answers that the target Agent is busy. */
     retryBusy?: boolean;
   }
@@ -413,9 +415,10 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         body: request.body,
         duplex: request.duplex,
         redirect: 'manual',
-        signal: request.acceptedThread
-          ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
-          : signal,
+        signal:
+          request.acceptedThread || request.noWait
+            ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
+            : signal,
       };
       return fetch(`${config.base}${request.path}`, init);
     };
@@ -460,7 +463,20 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
       code = 1;
       return;
     }
-    if (request.acceptedThread) {
+    if (request.noWait) {
+      if (response.status !== 202) {
+        await response.body?.cancel();
+        throw new Error(
+          'Server did not confirm receipt; inspect the Inbox/history before resubmitting',
+        );
+      }
+      const receipt = inboxReceiptSchema.safeParse(await response.json());
+      if (!receipt.success)
+        throw new Error(
+          'Invalid Inbox receipt; inspect the Inbox/history before resubmitting',
+        );
+      stdout.write(`${JSON.stringify(receipt.data)}\n`);
+    } else if (request.acceptedThread) {
       event(await readAcceptance(response, request.acceptedThread));
     } else if (response.ok && request.service) {
       const target = await installServicePackage(
@@ -545,16 +561,21 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
       headers: {
         'Content-Type': source.contentType,
         ...(options.noStart ? { 'X-Huabu-Agent-Start': 'false' } : {}),
+        ...(options.noWait ? { 'X-Huabu-No-Wait': 'true' } : {}),
         ...(acceptedThread ? { 'X-Huabu-Event-Mode': 'all' } : {}),
         // An Agent that is prompted learns from this whether its sender is
         // still reading the answer here or has already left.
         ...(path.startsWith('/agent')
-          ? { 'X-Huabu-Awaits-Answer': acceptedThread ? 'false' : 'true' }
+          ? {
+              'X-Huabu-Awaits-Answer':
+                acceptedThread || options.noWait ? 'false' : 'true',
+            }
           : {}),
       },
       mutation: path !== '/query',
       correlate,
       acceptedThread,
+      noWait: options.noWait,
       retryBusy,
     });
   }
@@ -1023,6 +1044,104 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
           body: JSON.stringify({ title: nextTitle }),
           headers: { 'Content-Type': 'application/json' },
           mutation: true,
+          correlate: true,
+        });
+      },
+      inbox: async (thread, options) => {
+        const target = thread ?? env.HUABU_THREAD_ID?.trim();
+        const base = `/agent/${segment(target)}/inbox`;
+        const operations = [
+          options.pause,
+          options.resume,
+          options.remove !== undefined,
+          options.steer !== undefined,
+        ].filter(Boolean);
+        if (operations.length > 1)
+          throw new Error('Choose at most one Inbox operation');
+        if (options.remove !== undefined) {
+          await send({
+            path: `${base}/messages/${segment(options.remove)}`,
+            method: 'DELETE',
+            mutation: true,
+            correlate: true,
+          });
+        } else if (options.steer !== undefined) {
+          await send({
+            path: `${base}/messages/${segment(options.steer)}/steer`,
+            method: 'POST',
+            mutation: true,
+            correlate: true,
+          });
+        } else if (options.pause || options.resume) {
+          await send({
+            path: base,
+            method: 'POST',
+            body: JSON.stringify({
+              operation: options.pause ? 'pause' : 'resume',
+            }),
+            headers: { 'Content-Type': 'application/json' },
+            mutation: true,
+            correlate: true,
+          });
+        } else await send({ path: base, correlate: true });
+      },
+      automation: async (operation, id, options) => {
+        const target = options.thread ?? env.HUABU_THREAD_ID?.trim();
+        const base = `/agent/${segment(target)}/inbox/automations`;
+        if (operation === 'list') {
+          if (id !== undefined)
+            throw new Error('list does not take an automationId');
+          await send({ path: base, correlate: true });
+          return;
+        }
+        if (operation === 'create' || operation === 'update') {
+          if ((operation === 'create') === (id !== undefined))
+            throw new Error('create omits automationId; update requires it');
+          const source = await input(options, stdin, true, signal);
+          const value: unknown = JSON.parse(source.bytes.toString('utf8'));
+          if (
+            !value ||
+            typeof value !== 'object' ||
+            !('config' in value) ||
+            !value.config ||
+            typeof value.config !== 'object'
+          )
+            throw new Error(
+              'Expected a versioned Automation object with config',
+            );
+          await send({
+            path: id !== undefined ? `${base}/${segment(id)}` : base,
+            method: id !== undefined ? 'PUT' : 'POST',
+            body: JSON.stringify({
+              ...value,
+              config: { targetThreadId: target, ...value.config },
+            }),
+            headers: { 'Content-Type': 'application/json' },
+            mutation: true,
+            correlate: true,
+          });
+          return;
+        }
+        if (!['get', 'pause', 'resume', 'cancel'].includes(operation))
+          throw new Error(
+            'Expected list, create, get, update, pause, resume, or cancel',
+          );
+        const path = `${base}/${segment(id)}`;
+        await send({
+          path,
+          method:
+            operation === 'get'
+              ? 'GET'
+              : operation === 'cancel'
+                ? 'DELETE'
+                : 'POST',
+          ...(operation === 'pause' || operation === 'resume'
+            ? {
+                body: JSON.stringify({ operation }),
+                headers: { 'Content-Type': 'application/json' },
+              }
+            : {}),
+          mutation: operation !== 'get',
           correlate: true,
         });
       },

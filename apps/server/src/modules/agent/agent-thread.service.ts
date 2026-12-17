@@ -26,11 +26,16 @@ import {
 import { runAgent } from './agent.service.js';
 import { envelopeHasImage } from './conversation/envelope.js';
 import { conversationTitleService } from './conversation-title.service.js';
+import { AgentInboxService } from './inbox.service.js';
 import { InkAgentModeError } from './ink-response.js';
 import { readWorkspaceMemory } from './memory/index.js';
 import { planSkillDispatch } from './skill-model-routing.js';
 import { resolveSpacePrompt } from './space-instruction-frames.js';
-import { acquireAgentTurn, waitForAgentTurnRelease } from './turn-lease.js';
+import {
+  AgentThreadBusyError,
+  acquireAgentTurn,
+  waitForAgentTurnRelease,
+} from './turn-lease.js';
 import { loadAgent } from '../../prompt/index.js';
 import { setSourceTurnProvider } from '../canvas/source-turn.js';
 import { getStructuredStore } from '../storage/index.js';
@@ -56,6 +61,10 @@ import type {
   ReasoningEffort,
   StopThreadResponse,
   AgentInitialPreferences,
+  InboxReceipt,
+  AgentRequest,
+  AgentMessageStatus,
+  InboxMessage,
 } from '@huabu/shared';
 import type { FastifyBaseLogger } from 'fastify';
 
@@ -215,12 +224,7 @@ const DEFAULT_DEPENDENCIES: AgentThreadServiceDependencies = {
     conversationTitleService.resolvePromptTitle(canvasId, threadId, content),
 };
 
-export class AgentThreadBusyError extends Error {
-  constructor(threadId: string) {
-    super(`Another turn is already running for thread ${threadId}`);
-    this.name = 'AgentThreadBusyError';
-  }
-}
+export { AgentThreadBusyError } from './turn-lease.js';
 
 export class AgentRequestStoppedError extends Error {
   constructor() {
@@ -269,6 +273,7 @@ type EffectiveAgentThreadInvocationOptions = Omit<
 };
 
 export interface AgentThreadInvocation {
+  inboxReceipt?: InboxReceipt;
   binding: AgentBinding;
   fixedTarget: FixedAgentNodeTarget | null;
   signal: AbortSignal;
@@ -349,6 +354,105 @@ function invocationIdentity(
 }
 
 export class AgentThreadService {
+  readonly inbox = new AgentInboxService(this);
+
+  submit(
+    options: AgentThreadInvocationOptions,
+    source: InboxMessage['source'],
+    request?: AgentRequest,
+  ) {
+    return this.inbox.submit(options, source, request);
+  }
+
+  async stopConversation(
+    threadId: string,
+    canvasId?: string,
+    requestId?: string,
+    reason?: 'steer',
+  ) {
+    canvasId ??= await this.inbox.resolveStopCanvas(threadId);
+    if (canvasId && !reason) await this.inbox.pauseForStop(canvasId, threadId);
+    const result = await this.stopAndWait(
+      threadId,
+      canvasId,
+      requestId,
+      reason,
+    );
+    if (canvasId && requestId && result.request?.accepted === false)
+      await this.inbox.cancelUnacceptedRequest(canvasId, threadId, requestId);
+    return result;
+  }
+
+  async messageStatus(
+    canvasId: string,
+    threadId: string,
+    messageId: string,
+  ): Promise<AgentMessageStatus> {
+    const message = canvasId
+      ? await this.inbox.store.get(canvasId, threadId, messageId)
+      : null;
+    const identity = { threadId, messageId, requestId: messageId };
+    if (message?.status === 'pending' || message?.status === 'dispatching')
+      return {
+        ...identity,
+        received: true,
+        status: message.status === 'pending' ? 'queued' : 'dispatching',
+      };
+    const history = await agenetes.history(
+      canvasAcpNamespace(canvasId),
+      threadId,
+      {
+        withTail: true,
+      },
+    );
+    const turn = history.turns.find(
+      (turn) =>
+        chatEnvelopeFromSubmission(turn.request)?.requestId ===
+        (message?.payload.acceptance?.requestId ?? messageId),
+    );
+    if (turn) {
+      const reason = turn.meta?.stopReason;
+      const failed =
+        reason === 'error' ||
+        reason === 'not_started' ||
+        turn.transcript.some((entry) => entry.type === 'error');
+      return {
+        ...identity,
+        received: true,
+        ...(chatEnvelopeFromSubmission(turn.request)?.requestId === messageId
+          ? { turnAccepted: true as const }
+          : {}),
+        status: turn.isIncomplete
+          ? this.activeAcceptance(threadId, canvasId)?.requestId ===
+            (message?.payload.acceptance?.requestId ?? messageId)
+            ? 'accepted'
+            : 'uncertain'
+          : failed
+            ? 'failed'
+            : reason === 'cancelled' || reason === 'aborted'
+              ? 'cancelled'
+              : 'completed',
+        acceptance: message?.payload.acceptance,
+      };
+    }
+    if (!message) return { ...identity, received: null, status: 'unknown' };
+    return {
+      ...identity,
+      received: true,
+      status: message.status === 'completed' ? 'accepted' : message.status,
+      acceptance: message.payload.acceptance,
+      error: message.error,
+    };
+  }
+
+  activeAcceptance(
+    threadId: string,
+    canvasId: string,
+  ): AgentTurnAccepted | undefined {
+    const state = this.currentInvocation(threadId, canvasId)?.turnStartState;
+    return state?.started ? state.acceptance : undefined;
+  }
+
   // Fence delayed POSTs for the lifetime of their server process.
   private readonly stoppedRequests = new Set<string>();
   private readonly activeInvocations = new Map<string, ActiveAgentInvocation>();
@@ -1141,27 +1245,37 @@ export class AgentThreadService {
    * Return all Space IDs in the active Workspace that currently hold an
    * in-memory running or preparing Agent turn.
    */
-  activeCanvasIds(): Set<string> {
+  activeCanvasIds(threadId?: string): Set<string> {
+    return new Set(
+      [...this.activeCanvasScopes(threadId)].filter(
+        (id): id is string => id !== undefined,
+      ),
+    );
+  }
+
+  /** Include the unnamed scope when resolving ownership of a local Stop. */
+  activeCanvasScopes(threadId?: string): Set<string | undefined> {
     const workspaceId = getWorkspaceHandle()?.workspaceId;
-    const ids = new Set<string>();
+    const ids = new Set<string | undefined>();
     for (const invocation of this.activeInvocations.values()) {
       if (
         invocation.workspaceId === workspaceId &&
-        invocation.canvasId &&
+        (threadId === undefined || invocation.identity.threadId === threadId) &&
         invocation.phase !== 'settled' &&
         !invocation.outcome
       ) {
-        ids.add(invocation.canvasId);
+        ids.add(invocation.canvasId || undefined);
       }
     }
     for (const preparations of this.pendingPreparations.values()) {
       for (const preparation of preparations) {
         if (
           preparation.workspaceId === workspaceId &&
-          preparation.canvasId &&
+          (threadId === undefined ||
+            preparation.identity.threadId === threadId) &&
           !preparation.abortController.signal.aborted
         ) {
-          ids.add(preparation.canvasId);
+          ids.add(preparation.canvasId || undefined);
         }
       }
     }

@@ -5,6 +5,13 @@ import { threadIdentityKey } from '@agenetes/runtime';
 
 import type { Namespace } from '@agenetes/protocol';
 
+export class AgentThreadBusyError extends Error {
+  constructor(threadId: string) {
+    super(`Another turn is already running for thread ${threadId}`);
+    this.name = 'AgentThreadBusyError';
+  }
+}
+
 interface TurnLease {
   released: Promise<void>;
   resolveReleased: () => void;

@@ -1,0 +1,768 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { agentInboxApi } from '@/api/agentInbox';
+import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
+
+import {
+  submitQueuedAgentTurn,
+  settleAgentTurnQueue,
+  resumeAgentTurnQueue,
+  steerAgentTurn,
+  stopAgentTurn,
+  resetAgentTurnAcceptanceObserversForTests,
+} from './agentTurnController';
+import {
+  deleteAcceptanceSink,
+  setAcceptanceSink,
+  turnKey,
+} from './agentTurnRegistry';
+import { refreshServerInbox } from './serverInbox';
+
+import type { PreparedAgentTurn } from './agentTurnController';
+import type * as SpaceDocumentStore from '@/store/spaceDocumentStore';
+import type { InboxMessage, InboxSnapshot } from '@huabu/shared';
+
+const mocks = vi.hoisted(() => ({
+  submit: vi.fn(),
+  get: vi.fn(),
+  steer: vi.fn(),
+  control: vi.fn(),
+  stream: vi.fn(),
+  stop: vi.fn(),
+  save: vi.fn(),
+}));
+vi.mock('@/api/agentInbox', () => ({
+  agentInboxApi: {
+    submit: mocks.submit,
+    get: mocks.get,
+    steer: mocks.steer,
+    control: mocks.control,
+  },
+}));
+vi.mock('@/api/agent', () => ({
+  agentApi: { streamMessage: mocks.stream, stopThread: mocks.stop },
+}));
+vi.mock('@/store/spaceDocumentStore', async (original) => ({
+  ...(await original<typeof SpaceDocumentStore>()),
+  saveSpaceForSubmission: mocks.save,
+}));
+
+const session = {
+  canvasId: 'canvas-a',
+  ownerCanvasId: 'canvas-a',
+  threadId: 'thread-a',
+  conversationView: null,
+};
+function prepared(content: string): PreparedAgentTurn {
+  return {
+    session,
+    content,
+    mode: 'operate',
+    inputKind: 'text',
+    settings: { modelId: null, reasoningEffort: null },
+    agentBinding: { kind: 'internal' },
+    sources: {
+      canvasId: 'canvas-a',
+      canvasContext: {
+        selectedNodes: [
+          { id: 'node-a', type: 'note', content: 'Captured source' },
+        ],
+      },
+    },
+    attachments: [
+      { type: 'text', source: 'upload', content: 'Attached evidence' },
+    ],
+    quotedComments: [
+      {
+        quote: 'Quoted evidence',
+        comment: 'Explain it',
+        contextBefore: '',
+        contextAfter: '',
+      },
+    ],
+  };
+}
+function remote(id: string): InboxMessage {
+  return {
+    id,
+    content: id,
+    threadId: session.threadId,
+    sequence: 1,
+    status: 'pending',
+    source: 'chat',
+    createdAt: 1,
+    request: {
+      content: id,
+      canvasContext: prepared(id).sources.canvasContext,
+      attachments: prepared(id).attachments,
+    },
+  };
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetAgentTurnAcceptanceObserversForTests();
+  useChatStore.setState({ threadsById: {} });
+  mocks.save.mockResolvedValue(undefined);
+  mocks.submit.mockImplementation(async (request) => ({
+    messageId: request.requestId,
+    status: 'queued',
+  }));
+  mocks.get.mockResolvedValue({ paused: false, messages: [] });
+  mocks.steer.mockResolvedValue({ outcome: 'queued' });
+});
+
+describe('server-owned Inbox UI', () => {
+  it('does not restore removed messages or roll back pause and revision after a newer refresh', async () => {
+    useChatStore.getState().setDraft(session.threadId, 'Draft');
+    let release = () => {};
+    mocks.get.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        release = () =>
+          resolve({
+            paused: false,
+            revision: 1,
+            messages: [remote('removed')],
+          });
+      }),
+    );
+    const older = refreshServerInbox(session);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    const current = useChatStore.getState().threadsById[session.threadId];
+    release();
+    await older;
+    expect(useChatStore.getState().threadsById[session.threadId]).toBe(current);
+    expect(current).toMatchObject({
+      queuedTurns: [],
+      queuePaused: true,
+      serverInboxPollRevision: 2,
+      historyLoaded: true,
+    });
+  });
+
+  it('does not acknowledge a newer revision with an older conditional response', async () => {
+    const chat = useChatStore.getState();
+    chat.setDraft(session.threadId, 'Draft');
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 5,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    chat.setThreadLoading(session.threadId, true);
+    let release = () => {};
+    mocks.get.mockReturnValueOnce(
+      new Promise<null>((resolve) => {
+        release = () => resolve(null);
+      }),
+    );
+    const older = refreshServerInbox(session);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 7,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    chat.setThreadLoading(session.threadId, false);
+    chat.setHistoryLoaded(session.threadId, true);
+    release();
+    await older;
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        serverInboxRevision: 5,
+        serverInboxPollRevision: 7,
+        historyLoaded: true,
+      },
+    );
+    mocks.get.mockResolvedValueOnce(null);
+    await refreshServerInbox(session);
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        serverInboxRevision: 7,
+        historyLoaded: false,
+      },
+    );
+  });
+
+  it('keeps Stop paused when an older refresh completes during queued-send preflight', async () => {
+    const chat = useChatStore.getState();
+    const input = prepared('Captured input');
+    chat.setThreadLoading(session.threadId, true);
+    chat.enqueueTurn(session.threadId, {
+      id: 'captured',
+      status: 'pending',
+      prepared: input,
+    });
+    let releaseSave = () => {};
+    mocks.save.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      }),
+    );
+    const sending = submitQueuedAgentTurn(input, 'captured');
+    let releaseRefresh = () => {};
+    mocks.get.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        releaseRefresh = () =>
+          resolve({ paused: false, revision: 1, messages: [] });
+      }),
+    );
+    const refreshing = refreshServerInbox(session);
+    mocks.stop.mockResolvedValueOnce({ stopped: true });
+    stopAgentTurn(session);
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].isStopping,
+      ).toBe(false),
+    );
+    releaseRefresh();
+    await refreshing;
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(true);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [remote('captured')],
+    });
+    releaseSave();
+    await sending;
+    expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ requestId: 'captured', resumeInbox: false }),
+    );
+  });
+
+  it.each([false, true])(
+    'invalidates in-flight refreshes for local pause intent %s, including redundant controls',
+    async (paused) => {
+      const chat = useChatStore.getState();
+      chat.setQueuePaused(session.threadId, paused);
+      let release = () => {};
+      mocks.get.mockReturnValueOnce(
+        new Promise<InboxSnapshot>((resolve) => {
+          release = () =>
+            resolve({ paused: !paused, revision: 1, messages: [] });
+        }),
+      );
+      const refreshing = refreshServerInbox(session);
+      chat.setQueuePaused(session.threadId, paused);
+      release();
+      await refreshing;
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuePaused,
+      ).toBe(paused);
+    },
+  );
+
+  it('does not poll while Stop is awaiting confirmation, but resumes polling afterward', async () => {
+    useChatStore.getState().setThreadLoading(session.threadId, true);
+    let release = () => {};
+    mocks.stop.mockReturnValueOnce(
+      new Promise<{ stopped: boolean }>((resolve) => {
+        release = () => resolve({ stopped: true });
+      }),
+    );
+    stopAgentTurn(session);
+    await refreshServerInbox(session);
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(true);
+    release();
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].isStopping,
+      ).toBe(false),
+    );
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    expect(mocks.get).toHaveBeenCalledOnce();
+  });
+
+  it('does not apply an older Resume acknowledgement after a later Stop', async () => {
+    useChatStore.getState().setQueuePaused(session.threadId, true);
+    let release = () => {};
+    mocks.control.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        release = () => resolve({ paused: false, revision: 1, messages: [] });
+      }),
+    );
+    resumeAgentTurnQueue(session);
+    mocks.stop.mockResolvedValueOnce({ stopped: true });
+    stopAgentTurn(session);
+    await vi.waitFor(() =>
+      expect(
+        useChatStore.getState().threadsById[session.threadId].isStopping,
+      ).toBe(false),
+    );
+    release();
+    await Promise.resolve();
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(true);
+  });
+
+  it('invalidates pre-Resume refreshes before the control is acknowledged', async () => {
+    useChatStore.getState().setQueuePaused(session.threadId, false);
+    let releaseRefresh = () => {};
+    mocks.get.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        releaseRefresh = () =>
+          resolve({ paused: true, revision: 1, messages: [] });
+      }),
+    );
+    const refreshing = refreshServerInbox(session);
+    let releaseResume = () => {};
+    mocks.control.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        releaseResume = () =>
+          resolve({ paused: false, revision: 2, messages: [] });
+      }),
+    );
+    resumeAgentTurnQueue(session);
+    releaseRefresh();
+    await refreshing;
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(false);
+    releaseResume();
+    await Promise.resolve();
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuePaused,
+    ).toBe(false);
+  });
+
+  it('resets revision comparisons on a Space switch and ignores the old scope response', async () => {
+    useChatStore.getState().setDraft(session.threadId, 'Draft');
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 9,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    let release = () => {};
+    mocks.get.mockReturnValueOnce(
+      new Promise<InboxSnapshot>((resolve) => {
+        release = () =>
+          resolve({ paused: false, revision: 10, messages: [remote('old')] });
+      }),
+    );
+    const older = refreshServerInbox(session);
+    const moved = {
+      ...session,
+      ownerCanvasId: 'canvas-b',
+      canvasId: 'canvas-b',
+    };
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 1,
+      messages: [],
+    });
+    await refreshServerInbox(moved);
+    expect(mocks.get).toHaveBeenLastCalledWith(
+      'canvas-b',
+      'thread-a',
+      undefined,
+    );
+    release();
+    await older;
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        serverInboxPollRevision: 1,
+        queuePaused: true,
+        queuedTurns: [],
+      },
+    );
+  });
+
+  it.each([
+    { stage: 'preflight', resume: false },
+    { stage: 'admission', resume: false },
+    { stage: 'admission', resume: true },
+  ])(
+    'keeps a captured Steer waiting when Stop wins during $stage (later Resume: $resume)',
+    async ({ stage, resume }) => {
+      const input = prepared('Change course');
+      const id = 'cancelled-steer';
+      const chat = useChatStore.getState();
+      chat.setThreadLoading(session.threadId, true);
+      chat.enqueueTurn(session.threadId, {
+        id,
+        status: 'pending',
+        steer: true,
+        prepared: input,
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      if (stage === 'preflight') mocks.save.mockReturnValueOnce(gate);
+      else
+        mocks.submit.mockImplementationOnce(async () => {
+          await gate;
+          return { messageId: id, status: 'queued' };
+        });
+      mocks.stop.mockResolvedValueOnce({ stopped: true });
+      mocks.get.mockResolvedValue({
+        paused: !resume,
+        messages: [remote(id)],
+      });
+      const steering = steerAgentTurn(session, id);
+      await vi.waitFor(() =>
+        expect(
+          stage === 'preflight' ? mocks.save : mocks.submit,
+        ).toHaveBeenCalledOnce(),
+      );
+      stopAgentTurn(session);
+      await vi.waitFor(() =>
+        expect(
+          selectThreadIsLoading(useChatStore.getState(), session.threadId),
+        ).toBe(false),
+      );
+      expect(mocks.stop).toHaveBeenCalledOnce();
+      if (resume) chat.setQueuePaused(session.threadId, false);
+      release();
+      await steering;
+      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ requestId: id, resumeInbox: false }),
+      );
+      expect(mocks.steer).not.toHaveBeenCalled();
+      const thread = useChatStore.getState().threadsById[session.threadId];
+      expect(thread.queuePaused).toBe(!resume);
+      expect(thread.queuedTurns).toHaveLength(1);
+      expect(thread.queuedTurns[0]).toMatchObject({
+        id,
+        status: 'pending',
+        serverOwned: true,
+        prepared: input,
+      });
+      expect(thread.queuedTurns[0].steer).not.toBe(true);
+
+      await steerAgentTurn(session, id);
+      expect(mocks.steer).toHaveBeenCalledExactlyOnceWith(
+        'canvas-a',
+        'thread-a',
+        id,
+      );
+    },
+  );
+
+  it.each(['preflight', 'admission'])(
+    'restores a removable captured steer after %s fails without automatically resending',
+    async (stage) => {
+      const input = prepared('Change course');
+      useChatStore.getState().enqueueTurn(session.threadId, {
+        id: 'failed-steer',
+        status: 'pending',
+        steer: true,
+        prepared: input,
+      });
+      if (stage === 'preflight')
+        mocks.save.mockRejectedValueOnce(new Error('Send failed'));
+      else mocks.submit.mockRejectedValueOnce(new Error('Send failed'));
+      await expect(
+        submitQueuedAgentTurn(input, 'failed-steer'),
+      ).rejects.toThrow('Send failed');
+      await refreshServerInbox(session);
+      settleAgentTurnQueue(session);
+      const thread = useChatStore.getState().threadsById[session.threadId];
+      expect(thread.queuedTurns[0]).toMatchObject({
+        id: 'failed-steer',
+        status: 'pending',
+        steer: false,
+        inboxError: 'Send failed',
+        prepared: input,
+      });
+      expect(mocks.submit).toHaveBeenCalledTimes(stage === 'preflight' ? 0 : 1);
+      useChatStore
+        .getState()
+        .removeQueuedTurn(session.threadId, 'failed-steer');
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns,
+      ).toEqual([]);
+    },
+  );
+
+  it.each(['preparing', 'awaiting acceptance'])(
+    'waits behind a direct send that is %s, then admits while its accepted turn still runs',
+    async (stage) => {
+      const chat = useChatStore.getState();
+      const key = turnKey(session.ownerCanvasId, session.threadId);
+      chat.setThreadLoading(session.threadId, true);
+      if (stage === 'preparing')
+        chat.setThreadPreparing(session.threadId, true);
+      else
+        setAcceptanceSink(key, {
+          requestId: 'earlier-direct',
+          afterTurnStartSeq: 0,
+          accept: vi.fn(),
+          reject: vi.fn(),
+        });
+      chat.enqueueTurn(session.threadId, {
+        id: 'later-queued',
+        status: 'pending',
+        prepared: prepared('Later'),
+      });
+      settleAgentTurnQueue(session);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mocks.submit).not.toHaveBeenCalled();
+      deleteAcceptanceSink(key);
+      chat.setThreadPreparing(session.threadId, false);
+      await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce(), {
+        timeout: 2000,
+      });
+      expect(
+        selectThreadIsLoading(useChatStore.getState(), session.threadId),
+      ).toBe(true);
+    },
+  );
+
+  it('submits the complete input once and does not mistake enqueue for turn acceptance', async () => {
+    const input = prepared('Follow up');
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'message-a',
+      status: 'pending',
+      prepared: input,
+    });
+    mocks.get.mockResolvedValue({
+      paused: false,
+      messages: [remote('message-a')],
+    });
+    await submitQueuedAgentTurn(input, 'message-a');
+    expect(agentInboxApi.submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId: 'message-a',
+        canvasId: 'canvas-a',
+        content: 'Follow up',
+        canvasContext: input.sources.canvasContext,
+        attachments: input.attachments,
+        quotedComments: input.quotedComments,
+      }),
+    );
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        ?.serverOwned,
+    ).toBe(true);
+    await submitQueuedAgentTurn(input, 'message-a');
+    expect(mocks.submit).toHaveBeenCalledOnce();
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
+  it('reconciles an accepted message after a delayed admission receipt without weakening revision guards', async () => {
+    const input = prepared('Already accepted');
+    const chat = useChatStore.getState();
+    chat.enqueueTurn(session.threadId, {
+      id: 'late-receipt',
+      status: 'pending',
+      prepared: input,
+    });
+    let receive!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      mocks.submit.mockImplementationOnce(() => {
+        resolve();
+        return new Promise((done) => {
+          receive = () => done({ messageId: 'late-receipt', status: 'queued' });
+        });
+      });
+    });
+    const submitting = submitQueuedAgentTurn(input, 'late-receipt');
+    await entered;
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 5,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toHaveLength(1);
+    mocks.get.mockImplementationOnce(async (_canvas, _thread, revision) =>
+      revision === undefined
+        ? { paused: false, revision: 5, messages: [] }
+        : null,
+    );
+    receive();
+    await submitting;
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+    expect(
+      useChatStore.getState().threadsById[session.threadId]
+        .serverInboxPollRevision,
+    ).toBe(5);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 4,
+      messages: [remote('late-receipt')],
+    });
+    await refreshServerInbox(session);
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        queuedTurns: [],
+        queuePaused: false,
+        serverInboxPollRevision: 5,
+      },
+    );
+  });
+
+  it('sends waiting messages to the server while a turn is running, without a browser execution consumer', async () => {
+    const chat = useChatStore.getState();
+    chat.setThreadLoading(session.threadId, true);
+    for (const id of ['one', 'two'])
+      chat.enqueueTurn(session.threadId, {
+        id,
+        status: 'pending',
+        prepared: prepared(id),
+      });
+    mocks.get.mockImplementation(
+      async (): Promise<InboxSnapshot> => ({
+        paused: false,
+        revision: 1,
+        messages: mocks.submit.mock.calls.map(([request]) =>
+          remote(request.requestId),
+        ),
+      }),
+    );
+    settleAgentTurnQueue(session);
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(2));
+    expect(mocks.submit.mock.calls.map(([request]) => request.content)).toEqual(
+      ['one', 'two'],
+    );
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
+  it('restores remote messages after reload and refreshes history when a message leaves the queue', async () => {
+    useChatStore.getState().setDraft(session.threadId, 'Unsent draft');
+    mocks.get.mockResolvedValue({
+      paused: true,
+      messages: [
+        {
+          ...remote('restored'),
+          status: 'uncertain',
+          error: 'Confirm delivery',
+        },
+      ],
+    });
+    await refreshServerInbox(session);
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.draft).toBe('Unsent draft');
+    expect(thread.queuedTurns[0]).toMatchObject({
+      serverOwned: true,
+      inboxError: 'Confirm delivery',
+    });
+    expect(thread.queuedTurns[0]?.prepared.attachments).toEqual(
+      prepared('restored').attachments,
+    );
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValue({ paused: false, messages: [] });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(false);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it('steers a server message as an Inbox operation instead of deleting and resending it', async () => {
+    useChatStore.getState().enqueueTurn(session.threadId, {
+      id: 'steer-a',
+      serverOwned: true,
+      status: 'pending',
+      prepared: prepared('Change course'),
+    });
+    await steerAgentTurn(session, 'steer-a');
+    expect(mocks.steer).toHaveBeenCalledWith('canvas-a', 'thread-a', 'steer-a');
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.stop).not.toHaveBeenCalled();
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
+  it('restores a removable queued row after a rejected server Steer even when polling is unchanged', async () => {
+    useChatStore.getState().setDraft(session.threadId, 'Draft');
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 8,
+      messages: [remote('refused-steer')],
+    });
+    await refreshServerInbox(session);
+    const chat = useChatStore.getState();
+    chat.promoteQueuedTurnToSteer(session.threadId, 'refused-steer');
+    mocks.steer.mockRejectedValueOnce(
+      new Error('Steer was interrupted by Stop'),
+    );
+    mocks.get.mockResolvedValue(null);
+    await steerAgentTurn(session, 'refused-steer');
+    await refreshServerInbox(session);
+    const thread = useChatStore.getState().threadsById[session.threadId];
+    expect(thread.queuedTurns[0]).toMatchObject({
+      id: 'refused-steer',
+      status: 'pending',
+      serverOwned: true,
+    });
+    expect(thread.queuedTurns[0]?.steer).not.toBe(true);
+    expect(thread.serverInboxPollRevision).toBe(8);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.steer).toHaveBeenCalledOnce();
+    chat.removeQueuedTurn(session.threadId, 'refused-steer');
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+  });
+
+  it('reloads history for a complete server turn that finished between polls', async () => {
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValue({ paused: false, revision: 3, messages: [] });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(false);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(true);
+  });
+
+  it('uses conditional polling without losing deferred history invalidation after streaming', async () => {
+    useChatStore.getState().setThreadLoading(session.threadId, true);
+    mocks.get.mockResolvedValue({
+      paused: true,
+      revision: 5,
+      messages: [remote('rich')],
+    });
+    await refreshServerInbox(session);
+    const previous = useChatStore.getState().threadsById[session.threadId];
+    mocks.get.mockResolvedValue(null);
+    await refreshServerInbox(session);
+    expect(mocks.get).toHaveBeenLastCalledWith('canvas-a', 'thread-a', 5);
+    expect(useChatStore.getState().threadsById[session.threadId]).toBe(
+      previous,
+    );
+    useChatStore.getState().setThreadLoading(session.threadId, false);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(false);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        ?.prepared.attachments,
+    ).toEqual(prepared('rich').attachments);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(true);
+  });
+});

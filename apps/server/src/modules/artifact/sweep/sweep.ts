@@ -67,6 +67,7 @@ import { MD_BACKED_NODE_TYPES } from '@huabu/shared/canvas-engine';
 import { createMentionScanner, type MentionScanner } from './mentions.js';
 import { feedWorkspaceSettings } from './workspace-settings.js';
 import { getLogger } from '../../../utils/logger.js';
+import { InboxStore } from '../../agent/inbox-store.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
@@ -146,8 +147,9 @@ export interface SweepConversations {
   }>;
   /**
    * Remove one conversation {@link stale} found, unless it has been used
-   * since, a node owns it now (`stillUnowned`, asked once no turn can start)
-   * or a turn is running in it. Resolves to whether it was removed.
+   * since, a node or executable input retains it now (`stillUnowned`, asked
+   * once no turn or admission can start), or a turn is running in it.
+   * Resolves to whether it was removed.
    */
   remove(
     canvasId: string,
@@ -296,7 +298,7 @@ function noteDamage(
 
 /** What reading one Space's own state says about it. */
 interface SpaceStateRead {
-  /** The threads its Agent Nodes own. */
+  /** Threads owned by nodes or retained executable inputs. */
   readonly threadIds: readonly string[];
   /**
    * Whether the stored node contents line up with the Space's nodes.
@@ -346,9 +348,13 @@ async function feedSpaceState(
         !contents.has(node.id)),
   );
   scanner.feedValue(await handle.tasks.read());
+  const retained = await new InboxStore().retainedPayloads(canvasId);
+  scanner.feedValue(retained);
   const memory = await handle.memory.read(SPACE_MEMORY_BLOB_NAME);
   if (memory) scanner.feedText(memory.toString('utf8'));
-  const threadIds: string[] = [];
+  const threadIds = retained.map((item) =>
+    'threadId' in item ? item.threadId : item.config.targetThreadId,
+  );
   for (const node of nodes) {
     if (typeof node.data?.threadId === 'string')
       threadIds.push(node.data.threadId);
@@ -460,9 +466,17 @@ async function removeStale(
     // A Space deleted meanwhile takes its conversations with it elsewhere;
     // this is not the place to decide they are nobody's.
     if (!record) return true;
-    return (
-      record.state.nodes as readonly { data?: { threadId?: unknown } }[]
-    ).some((node) => node.data?.threadId === threadId);
+    if (
+      (record.state.nodes as readonly { data?: { threadId?: unknown } }[]).some(
+        (node) => node.data?.threadId === threadId,
+      )
+    )
+      return true;
+    return (await new InboxStore().retainedPayloads(canvasId)).some(
+      (item) =>
+        ('threadId' in item ? item.threadId : item.config.targetThreadId) ===
+        threadId,
+    );
   };
   const removed: string[] = [];
   for (const threadId of stale.keys()) {

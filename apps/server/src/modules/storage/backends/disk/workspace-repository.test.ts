@@ -404,6 +404,32 @@ describe('DiskWorkspaceRepository', () => {
     );
   });
 
+  it('isolates damaged manifests only for explicitly tolerant Workspace discovery', async () => {
+    const filePath = registryPath(tempDir('huabu-workspace-isolated-data-'));
+    const repository = new DiskWorkspaceRepository(filePath);
+    const healthy = repository.adopt(tempDir('huabu-workspace-isolated-kept-'));
+    const root = tempDir('huabu-workspace-isolated-damaged-');
+    const damaged = repository.adopt(root);
+    writeFileSync(manifestPath(root), '{ definitely not json', 'utf8');
+    const onUnavailable = vi.fn();
+    await expect(
+      repository.list(undefined, { onUnavailable }),
+    ).resolves.toEqual([healthy]);
+    expect(onUnavailable).toHaveBeenCalledWith(
+      expect.any(Error),
+      damaged.workspaceId,
+    );
+    await expect(repository.list()).rejects.toThrow(/workspace manifest/i);
+    await expect(repository.get(damaged.workspaceId)).rejects.toThrow(
+      /workspace manifest/i,
+    );
+    onUnavailable.mockClear();
+    await expect(
+      repository.list([healthy.workspaceId], { onUnavailable }),
+    ).resolves.toEqual([healthy]);
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
   it('re-adopts a registered path whose folder was replaced', async () => {
     const dataDir = tempDir('huabu-workspace-replaced-data-');
     const parent = tempDir('huabu-workspace-replaced-root-');

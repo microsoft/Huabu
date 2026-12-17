@@ -21,6 +21,7 @@ function callbacks(): AgentStreamCallbacks {
   return {
     onEvent: vi.fn(),
     onAccepted: vi.fn(),
+    onReceived: vi.fn(),
     onError: vi.fn(),
     onComplete: vi.fn(),
   };
@@ -43,6 +44,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('keeps durable receipt separate from turn acceptance', async () => {
+  const receipt = {
+    threadId: 'thread-a',
+    messageId: 'message-a',
+    requestId: 'message-a',
+    received: true as const,
+    status: 'queued' as const,
+  };
+  respond([
+    { type: 'received', data: receipt },
+    { type: 'end', data: {} },
+  ]);
+  const receive = callbacks();
+  await agentApi.streamMessage('Hello', 'thread-a', 'operate', receive);
+  expect(receive.onReceived).toHaveBeenCalledWith(receipt);
+  expect(receive.onAccepted).not.toHaveBeenCalled();
 });
 
 it('times out only the short owner query after ten seconds and permits a later read', async () => {
@@ -147,33 +166,43 @@ describe('agent API host acceptance', () => {
     },
   );
 
-  it('sends the same request identity to dispatch and Stop', async () => {
-    const fetchMock = respond([{ type: 'end', data: {} }]);
-    await agentApi.streamMessage('Hello', 'thread-a', 'operate', callbacks(), {
-      requestId: 'request-a',
-    });
-    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
-      requestId: 'request-a',
-    });
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          stopped: false,
-          acceptance: null,
-          request: { id: 'request-a', accepted: false },
-        }),
-        { headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
-    await expect(
-      agentApi.stopThread('thread-a', 'canvas-a', 'request-a'),
-    ).resolves.toMatchObject({
-      request: { id: 'request-a', accepted: false },
-    });
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
-      requestId: 'request-a',
-    });
-  });
+  it.each([undefined, 'reconcile'] as const)(
+    'sends the same request identity to dispatch and Stop (reason: %s)',
+    async (reason) => {
+      const fetchMock = respond([{ type: 'end', data: {} }]);
+      await agentApi.streamMessage(
+        'Hello',
+        'thread-a',
+        'operate',
+        callbacks(),
+        {
+          requestId: 'request-a',
+        },
+      );
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
+        requestId: 'request-a',
+      });
+      fetchMock.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            stopped: false,
+            acceptance: null,
+            request: { id: 'request-a', accepted: false },
+          }),
+          { headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+      await expect(
+        agentApi.stopThread('thread-a', 'canvas-a', 'request-a', reason),
+      ).resolves.toMatchObject({
+        request: { id: 'request-a', accepted: false },
+      });
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({
+        requestId: 'request-a',
+        ...(reason ? { reason } : {}),
+      });
+    },
+  );
 
   it('sends quoted comments as structured input rather than interpolating the prompt', async () => {
     const fetchMock = respond([{ type: 'end', data: {} }]);

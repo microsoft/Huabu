@@ -137,5 +137,5 @@ Load a focused guide only when the task requires it (`huabu-rfs get-skill <id>`)
 
 - `layout` — canonical per-type default sizes, Note sizing rules, free-Frame insets, structured `column`/`row`/`grid` Frames, and diagram recipes (`huabu-rfs get-skill layout`).
 - `pages` — how to author static or interactive HTML pages for a `web` node, including Data Node form bindings, Space/Agent capabilities, and `MessagePort` actions (`huabu-rfs get-skill pages`).
-- `agents` — full Agent creation/continuation reference, Profile selection, SSE stream events, and `--until-accepted` handoff semantics (`huabu-rfs get-skill agents`).
+- `agents` — Agent creation/continuation, Profile selection, Inbox/Steer, Scheduled Message Automation, and enqueue/acceptance receipts (`huabu-rfs get-skill agents`).
 - `services` — configured provider Service discovery, safe Package extraction (`<id>/service.yaml` + declared files), reading `SKILL.md` before use, and in-memory configuration leases (`huabu-rfs get-skill services` or `huabu-rfs service --help`). Never print, persist, or pass leased credentials via argv or shell env.

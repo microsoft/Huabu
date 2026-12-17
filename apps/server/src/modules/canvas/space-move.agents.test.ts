@@ -25,6 +25,7 @@ import {
 } from '../agent/agenetes/conversation-stores.js';
 import { agenetes } from '../agent/agenetes/drivers.js';
 import { agentThreadService } from '../agent/agent-thread.service.js';
+import { InboxStore } from '../agent/inbox-store.js';
 import {
   acquireAgentSessionControl,
   acquireAgentTurn,
@@ -292,6 +293,78 @@ forEachProductProfile((profile, label) => {
       }
       assertReleased();
     }
+
+    it.each([
+      'pending',
+      'uncertain',
+      'failed',
+      'automation',
+      'paused-automation',
+    ])(
+      'blocks moving an Agent with %s execution state until it is removed',
+      async (kind) => {
+        await seed();
+        const store = new InboxStore();
+        if (kind.endsWith('automation')) {
+          await store.saveAutomation(
+            SOURCE,
+            {
+              schemaVersion: 1,
+              id: '00000000-0000-4000-8000-000000000001',
+              name: 'Scheduled',
+              type: 'scheduled-message',
+              enabled: kind === 'automation',
+              config: {
+                targetThreadId: THREAD,
+                message: 'Continue',
+                schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
+              },
+            },
+            null,
+          );
+        } else {
+          await store.enqueue(
+            SOURCE,
+            'waiting',
+            {
+              schemaVersion: 1,
+              principalId: null,
+              requestId: 'waiting',
+              canvasId: SOURCE,
+              threadId: THREAD,
+              content: 'Continue',
+              mode: 'operate',
+              envelope: {
+                user: { text: 'Continue', attachments: [] },
+                skills: { invokedIds: [], resolved: [] },
+                focus: {
+                  selection: {
+                    refs: [],
+                    selectedIds: [],
+                    imageAttachments: [],
+                    snapshotAttachments: [],
+                  },
+                },
+              },
+            },
+            'rfs',
+          );
+          await store.state(SOURCE, 'waiting', kind);
+        }
+        await expect(move()).rejects.toMatchObject({
+          code: 'MOVE_AGENT_RUNNING',
+        });
+        await assertRestored();
+        if (kind.endsWith('automation'))
+          await store.deleteAutomation(
+            SOURCE,
+            '00000000-0000-4000-8000-000000000001',
+          );
+        else await store.cancel(SOURCE, THREAD, 'waiting');
+        await expect(move()).resolves.toBeDefined();
+        assertReleased();
+      },
+    );
 
     it.each([SOURCE, DESTINATION])(
       'rejects a held %s admission lease before closing or writing',

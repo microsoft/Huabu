@@ -34,9 +34,11 @@ export interface PreviewCommentCapture {
 
 export function PreviewCommentEditor({
   capture,
+  boundary,
   onDismiss,
 }: {
   capture: PreviewCommentCapture;
+  boundary?: HTMLElement | null;
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
@@ -91,6 +93,7 @@ export function PreviewCommentEditor({
       : capture.source;
   return (
     <FragmentCommentPopover
+      boundary={boundary}
       selection={capture.selection}
       onDismiss={onDismiss}
       addDisabled={!target.available || target.loading}
