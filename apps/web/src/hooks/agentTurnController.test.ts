@@ -571,6 +571,28 @@ describe('steering a running turn', () => {
     ).toMatchObject([{ id: 'steer-1', steer: false, steerAmbiguous: true }]);
   });
 
+  it('does not fall back to interrupting after a later explicit Stop', async () => {
+    let finishSteer!: () => void;
+    mocks.steerAcp.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSteer = () => resolve({ outcome: 'unsupported' });
+      }),
+    );
+    mocks.stop.mockReturnValueOnce(new Promise(() => {}));
+    queueSteer();
+    const steering = steerAgentTurn(session, 'steer-1');
+    stopAgentTurn(session);
+    finishSteer();
+    await steering;
+    expect(mocks.stop).toHaveBeenCalledOnce();
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        queuePaused: true,
+        queuedTurns: [{ id: 'steer-1', status: 'pending', steer: false }],
+      },
+    );
+  });
+
   it('settles a steer in its own thread when the user has moved to another conversation', async () => {
     let finishSteer!: () => void;
     mocks.steerAcp.mockReturnValueOnce(

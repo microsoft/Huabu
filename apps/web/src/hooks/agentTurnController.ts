@@ -118,6 +118,7 @@ import {
   beginSteering,
   awaitStopForSteer,
   beginSteerAttempt,
+  cancelSteerAttempts,
   claimSteerFromResponse,
   claimSteerFromStream,
   clearSteerEchoes,
@@ -1001,6 +1002,7 @@ const inboxSubmissions = new Map<string, Promise<void>>();
 export async function submitQueuedAgentTurn(
   prepared: PreparedAgentTurn,
   id: string,
+  resumeInbox = true,
 ): Promise<void> {
   const { session } = prepared;
   const key = turnKey(session.ownerCanvasId, id);
@@ -1065,6 +1067,8 @@ export async function submitQueuedAgentTurn(
           : (prepared.settings.reasoningEffort ??
             undefined)) as AgentRequest['reasoningEffort'],
         resumeInbox:
+          resumeInbox &&
+          !turn.steer &&
           !useChatStore.getState().threadsById[session.threadId]?.queuePaused,
       });
       useChatStore.setState((state) => {
@@ -1738,15 +1742,22 @@ export async function steerAgentTurn(
   session: ChatSession,
   turnId: string,
 ): Promise<void> {
+  // A second click while the first is being decided must not steer twice.
+  const attempt = beginSteerAttempt(
+    turnId,
+    turnKey(session.ownerCanvasId, session.threadId),
+  );
+  if (!attempt) return;
   if (hasServerInbox(session)) {
-    if (!beginSteerAttempt(turnId)) return;
     try {
       const turn = selectThreadQueuedTurns(
         useChatStore.getState(),
         session.threadId,
       ).find((item) => item.id === turnId);
       if (!turn) return;
-      if (!turn.serverOwned) await submitQueuedAgentTurn(turn.prepared, turnId);
+      if (!turn.serverOwned)
+        await submitQueuedAgentTurn(turn.prepared, turnId, false);
+      if (attempt.aborted) return;
       await agentInboxApi.steer(
         session.ownerCanvasId,
         session.threadId,
@@ -1764,8 +1775,6 @@ export async function steerAgentTurn(
     return;
   }
   const { threadId, ownerCanvasId, conversationView } = session;
-  // A second click while the first is being decided must not steer twice.
-  if (!beginSteerAttempt(turnId)) return;
   // Nothing may go out as an ordinary turn while the steer is being decided.
   const release = holdAgentTurnQueue(session);
   try {
@@ -1800,6 +1809,7 @@ export async function steerAgentTurn(
         return;
       }
     }
+    if (attempt.aborted) return;
     beginSteering(threadId);
     useChatStore.getState().setQueuePaused(threadId, false);
     stopAgentTurn(session, { steerTurnId: turnId });
@@ -1814,6 +1824,10 @@ export function stopAgentTurn(
   options: { steerTurnId?: string } = {},
 ): void {
   const { threadId, ownerCanvasId, conversationView } = session;
+  if (!options.steerTurnId) {
+    for (const id of cancelSteerAttempts(turnKey(ownerCanvasId, threadId)))
+      useChatStore.getState().clearQueuedTurnSteer(threadId, id);
+  }
   // One Stop in flight per thread; the pending one decides the outcome.
   if (selectThreadTurnPhase(useChatStore.getState(), threadId) === 'stopping') {
     // A steer riding on that Stop shares its fate if it fails.

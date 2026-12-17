@@ -10,6 +10,7 @@ import {
   submitQueuedAgentTurn,
   settleAgentTurnQueue,
   steerAgentTurn,
+  stopAgentTurn,
   resetAgentTurnAcceptanceObserversForTests,
 } from './agentTurnController';
 import {
@@ -113,6 +114,78 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it.each([
+    { stage: 'preflight', resume: false },
+    { stage: 'admission', resume: false },
+    { stage: 'admission', resume: true },
+  ])(
+    'keeps a captured Steer waiting when Stop wins during $stage (later Resume: $resume)',
+    async ({ stage, resume }) => {
+      const input = prepared('Change course');
+      const id = 'cancelled-steer';
+      const chat = useChatStore.getState();
+      chat.setThreadLoading(session.threadId, true);
+      chat.enqueueTurn(session.threadId, {
+        id,
+        status: 'pending',
+        steer: true,
+        prepared: input,
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      if (stage === 'preflight') mocks.save.mockReturnValueOnce(gate);
+      else
+        mocks.submit.mockImplementationOnce(async () => {
+          await gate;
+          return { messageId: id, status: 'queued' };
+        });
+      mocks.stop.mockResolvedValueOnce({ stopped: true });
+      mocks.get.mockResolvedValue({
+        paused: !resume,
+        messages: [remote(id)],
+      });
+      const steering = steerAgentTurn(session, id);
+      await vi.waitFor(() =>
+        expect(
+          stage === 'preflight' ? mocks.save : mocks.submit,
+        ).toHaveBeenCalledOnce(),
+      );
+      stopAgentTurn(session);
+      await vi.waitFor(() =>
+        expect(
+          selectThreadIsLoading(useChatStore.getState(), session.threadId),
+        ).toBe(false),
+      );
+      expect(mocks.stop).toHaveBeenCalledOnce();
+      if (resume) chat.setQueuePaused(session.threadId, false);
+      release();
+      await steering;
+      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ requestId: id, resumeInbox: false }),
+      );
+      expect(mocks.steer).not.toHaveBeenCalled();
+      const thread = useChatStore.getState().threadsById[session.threadId];
+      expect(thread.queuePaused).toBe(!resume);
+      expect(thread.queuedTurns).toHaveLength(1);
+      expect(thread.queuedTurns[0]).toMatchObject({
+        id,
+        status: 'pending',
+        serverOwned: true,
+        prepared: input,
+      });
+      expect(thread.queuedTurns[0].steer).not.toBe(true);
+
+      await steerAgentTurn(session, id);
+      expect(mocks.steer).toHaveBeenCalledExactlyOnceWith(
+        'canvas-a',
+        'thread-a',
+        id,
+      );
+    },
+  );
+
   it.each(['preflight', 'admission'])(
     'restores a removable captured steer after %s fails without automatically resending',
     async (stage) => {
