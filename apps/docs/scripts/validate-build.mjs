@@ -128,10 +128,12 @@ if (!root.includes(`url('${basePath}huabu-logo.svg')`))
 for (const asset of [
   'huabu-logo.svg',
   'huabu-social-preview-v11.png',
-  'media/showcase-overview.webp',
-  'media/showcase-side-by-side.webp',
-  'media/showcase-point.webp',
-  'media/showcase-context.webp',
+  'Huabu-Video-Poster.jpg',
+  'Huabu-Video.vtt',
+  'media/progress.jpg',
+  'media/progress.en.vtt',
+  'media/sketch.jpg',
+  'media/point.jpg',
 ]) {
   if (!(await exists(path.join(distDir, asset))))
     failures.push(`Missing landing page asset: ${asset}`);

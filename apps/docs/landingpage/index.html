@@ -13,12 +13,7 @@
       name="description"
       content="One place for all your agents' work: see the whole picture, point at any detail."
     />
-    <link
-      rel="preload"
-      as="image"
-      href="media/showcase-overview.webp"
-      type="image/webp"
-    />
+    <link rel="preload" as="image" href="Huabu-Video-Poster.jpg" />
 
     <!-- Build placeholders are replaced by scripts/assemble-site.mjs. -->
     <link rel="canonical" href="__HUABU_CANONICAL_URL__" />
@@ -40,7 +35,7 @@
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Huabu landing page with the headline Huabu, where you and your agents think together and a Space of notes, a PDF, images and a web page."
+      content="Huabu landing page with the headline Huabu, where you and your agents think together."
     />
 
     <meta name="twitter:card" content="summary_large_image" />
@@ -55,7 +50,7 @@
     <meta name="twitter:image" content="__HUABU_SOCIAL_PREVIEW_URL__" />
     <meta
       name="twitter:image:alt"
-      content="Huabu landing page with the headline Huabu, where you and your agents think together and a Space of notes, a PDF, images and a web page."
+      content="Huabu landing page with the headline Huabu, where you and your agents think together."
     />
     <style>
       :root {
@@ -203,20 +198,46 @@
         line-height: 1.5;
         text-wrap: balance;
       }
+      .video-frame {
+        position: relative;
+        margin: 0;
+        overflow: hidden;
+        border-radius: 14px;
+        background: #000;
+        box-shadow: var(--shadow);
+      }
+      .video-frame video,
+      .video-frame img {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        display: block;
+        object-fit: cover;
+        background: #000;
+      }
+      .video-frame video:fullscreen,
+      .video-frame video:-webkit-full-screen {
+        object-fit: contain;
+      }
+      .video-frame video::cue {
+        font:
+          500 clamp(14px, 1.7vw, 20px) / 1.2 -apple-system,
+          sans-serif;
+        color: #fff;
+        background-color: rgba(0, 0, 0, 0.55);
+      }
       .hero-figure {
         max-width: 1120px;
         margin: 72px auto 0;
       }
-      .hero-figure img {
-        width: 100%;
-        border-radius: 16px 16px 0 0;
+      .hero-figure .video-frame {
+        border-radius: 16px;
         box-shadow: 0 30px 80px rgba(17, 19, 22, 0.14);
       }
 
       .why {
-        padding: 140px 32px;
+        padding: 140px 32px 100px;
       }
-      .benefit {
+      .demo {
         max-width: 1200px;
         margin: 0 auto 120px;
         display: grid;
@@ -224,33 +245,54 @@
         gap: 64px;
         align-items: center;
       }
-      .benefit:last-child {
-        margin-bottom: 0;
-      }
-      .benefit:nth-child(even) {
+      .demo:nth-child(even) {
         grid-template-columns: 1fr 1.6fr;
       }
-      .benefit:nth-child(even) figure {
+      .demo:nth-child(even) .video-frame {
         order: 2;
       }
-      .benefit figure {
-        margin: 0;
-        overflow: hidden;
-        border-radius: 14px;
-        background: var(--surface);
-        box-shadow: var(--shadow);
-      }
-      .benefit h2 {
+      .demo h2 {
         margin: 0 0 16px;
         font-size: 36px;
         font-weight: 650;
         line-height: 1.12;
         letter-spacing: -0.03em;
       }
-      .benefit p {
+      .demo p {
         margin: 0;
         color: var(--fg-muted);
         font-size: 18px;
+      }
+
+      .how {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 32px 140px;
+      }
+      .how .how-lede {
+        margin: 0 0 48px;
+        color: var(--fg);
+        font-size: 28px;
+        font-weight: 650;
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+        text-align: center;
+      }
+      .how-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 48px;
+      }
+      .how h3 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+      }
+      .how p {
+        margin: 0;
+        color: var(--fg-muted);
+        font-size: 16px;
       }
 
       .finale {
@@ -328,17 +370,24 @@
         h1 {
           font-size: 48px;
         }
-        .benefit,
-        .benefit:nth-child(even) {
+        .demo,
+        .demo:nth-child(even) {
           grid-template-columns: 1fr;
           gap: 28px;
           margin-bottom: 80px;
         }
-        .benefit:nth-child(even) figure {
+        .demo:nth-child(even) .video-frame {
           order: 0;
         }
         .why {
-          padding: 96px 24px;
+          padding: 96px 24px 40px;
+        }
+        .how {
+          padding: 0 24px 96px;
+        }
+        .how-grid {
+          grid-template-columns: 1fr;
+          gap: 32px;
         }
       }
 
@@ -364,14 +413,18 @@
         .hero-figure {
           margin-top: 48px;
         }
-        .hero-figure img {
-          border-radius: 10px 10px 0 0;
+        .hero-figure .video-frame {
+          border-radius: 10px;
         }
-        .benefit h2 {
+        .demo h2 {
           font-size: 28px;
         }
-        .benefit p {
+        .demo p {
           font-size: 16px;
+        }
+        .how .how-lede {
+          font-size: 22px;
+          text-align: left;
         }
         .finale {
           padding: 96px 20px 48px;
@@ -441,74 +494,140 @@
           <a class="button" href="#why">Why Huabu</a>
         </div>
       </div>
-      <figure class="hero-figure" id="overview">
-        <img
-          src="media/showcase-overview.webp"
-          width="2240"
-          height="1400"
-          fetchpriority="high"
-          alt="A Huabu Space for a product launch: notes, a PDF report, a chart, a hero image and a web page, linked together on one canvas."
-        />
-      </figure>
+      <div class="hero-figure" id="overview">
+        <figure class="video-frame">
+          <video
+            controls
+            preload="metadata"
+            playsinline
+            poster="Huabu-Video-Poster.jpg"
+            aria-label="Huabu product demo video"
+          >
+            <source
+              src="https://github.com/microsoft/Huabu/releases/download/media/huabu-overview.mp4"
+              type="video/mp4"
+            />
+            <track
+              kind="captions"
+              src="Huabu-Video.vtt"
+              srclang="en"
+              label="English"
+              default
+            />
+          </video>
+        </figure>
+      </div>
     </header>
 
-    <main class="why" id="why">
-      <article class="benefit" id="agent-progress">
-        <figure>
-          <img
-            src="media/showcase-side-by-side.webp"
-            width="1500"
-            height="781"
-            loading="lazy"
-            alt="Three agents, a researcher, a copywriter and a designer, each connected to the note or page it produced; the designer is still running."
-          />
-        </figure>
-        <div>
-          <h2>Every agent, side by side.</h2>
-          <p>
-            Run several agents at once. Their notes, images, pages and files
-            land next to the work they came from, so you can see where things
-            stand at a glance.
-          </p>
+    <main>
+      <section class="why" id="why">
+        <article class="demo" id="agent-progress">
+          <figure class="video-frame">
+            <video
+              controls
+              preload="none"
+              playsinline
+              poster="media/progress.jpg"
+              aria-labelledby="progress-title"
+            >
+              <source
+                src="https://github.com/microsoft/Huabu/releases/download/media/huabu-agent-progress.mp4"
+                type="video/mp4"
+              />
+              <track
+                kind="captions"
+                src="media/progress.en.vtt"
+                srclang="en"
+                label="English"
+                default
+              />
+              <track
+                kind="subtitles"
+                src="media/progress.zh.vtt"
+                srclang="zh"
+                label="中文"
+              />
+            </video>
+          </figure>
+          <div>
+            <h2 id="progress-title">See progress at a glance.</h2>
+            <p>
+              Every agent reports on the canvas, next to the work it's doing. No
+              scrolling back through chat to find where things stand.
+            </p>
+          </div>
+        </article>
+        <article class="demo" id="ink-sketch">
+          <figure class="video-frame">
+            <video
+              controls
+              preload="none"
+              playsinline
+              poster="media/sketch.jpg"
+              aria-labelledby="sketch-title"
+            >
+              <source
+                src="https://github.com/microsoft/Huabu/releases/download/media/huabu-ink-full.mp4"
+                type="video/mp4"
+              />
+            </video>
+          </figure>
+          <div>
+            <h2 id="sketch-title">Sketch what you mean.</h2>
+            <p>
+              Draw it roughly, and your agent turns the sketch into the real
+              thing.
+            </p>
+          </div>
+        </article>
+        <article class="demo" id="follow-up">
+          <figure class="video-frame">
+            <img
+              src="media/point.jpg"
+              width="1250"
+              height="703"
+              loading="lazy"
+              alt="Comment boxes attached to a highlighted passage of a note, a marked area of an image and a PDF paragraph."
+            />
+          </figure>
+          <div>
+            <h2>Point at any detail.</h2>
+            <p>
+              Highlight a passage or mark part of an image, and ask about
+              exactly that.
+            </p>
+          </div>
+        </article>
+      </section>
+
+      <section class="how" id="how" aria-labelledby="how-title">
+        <p class="how-lede" id="how-title">
+          Chat is linear, but your thinking is not.
+        </p>
+        <div class="how-grid">
+          <div>
+            <h3>Bring in anything.</h3>
+            <p>
+              A thought from chat, a PDF, a page, an image: each becomes
+              something you can see.
+            </p>
+          </div>
+          <div>
+            <h3>Arrange them.</h3>
+            <p>
+              Group and connect them, and the layout becomes context for you and
+              your agents.
+            </p>
+          </div>
+          <div>
+            <h3>Put agents to work.</h3>
+            <p>
+              They start from what's already there, run in parallel, and bring
+              results back.
+            </p>
+          </div>
         </div>
-      </article>
-      <article class="benefit" id="follow-up">
-        <figure id="ink-sketch">
-          <img
-            src="media/showcase-point.webp"
-            width="1500"
-            height="1020"
-            loading="lazy"
-            alt="A paragraph in a note is highlighted and a region of an image is marked; the comment box addressed to the designer agent reads: Make the hills greener and lift the button."
-          />
-        </figure>
-        <div>
-          <h2>Point at exactly what to change.</h2>
-          <p>
-            Circle a paragraph, mark a corner of an image, highlight a line in a
-            PDF, or sketch what you mean. The agent gets exactly that, without
-            you describing it in words.
-          </p>
-        </div>
-      </article>
-      <article class="benefit">
-        <figure>
-          <img
-            src="media/showcase-context.webp"
-            width="1500"
-            height="975"
-            loading="lazy"
-            alt="A reviewer agent connected to the brief, the survey PDF and the competitor scan, and the plan review it wrote from them, citing the survey and the scan."
-          />
-        </figure>
-        <div>
-          <h2>Never explain it twice.</h2>
-          <p>
-            What you've gathered and how you've arranged it stays in front of
-            every agent. A new one picks up where the last one left off.
-          </p>
-        </div>
-      </article>
+      </section>
     </main>
 
     <footer class="finale" id="download">
