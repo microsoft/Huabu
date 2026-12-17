@@ -9,7 +9,6 @@ Use scripts wherever the page needs them: interaction, computation, animation. O
 - Put the content that matters in the markup, and let a script add to it rather than produce it.
 - Where CSS or SVG does the job as well, prefer it: `:checked` or `<details>` for tabs and toggles, inline SVG for charts.
 - Inline the CSS, images, and fonts the page needs rather than linking them.
-- Do not embed the whole Space in the page; show the part the page is about.
 - Lay the page out for one fixed width, and set a background on `body`, which fills the node.
 - Never embed `HUABU_RFS_TOKEN`, `HUABU_RFS_URL`, API routes, filesystem credentials, or secrets in HTML, Data Nodes, or View state, and never call Huabu APIs directly from the iframe.
 
