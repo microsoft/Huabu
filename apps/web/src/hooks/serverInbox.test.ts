@@ -223,4 +223,36 @@ describe('server-owned Inbox UI', () => {
       useChatStore.getState().threadsById[session.threadId].historyLoaded,
     ).toBe(true);
   });
+
+  it('uses conditional polling without losing deferred history invalidation after streaming', async () => {
+    useChatStore.getState().setThreadLoading(session.threadId, true);
+    mocks.get.mockResolvedValue({
+      paused: true,
+      revision: 5,
+      messages: [remote('rich')],
+    });
+    await refreshServerInbox(session);
+    const previous = useChatStore.getState().threadsById[session.threadId];
+    mocks.get.mockResolvedValue(null);
+    await refreshServerInbox(session);
+    expect(mocks.get).toHaveBeenLastCalledWith('canvas-a', 'thread-a', 5);
+    expect(useChatStore.getState().threadsById[session.threadId]).toBe(
+      previous,
+    );
+    useChatStore.getState().setThreadLoading(session.threadId, false);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(false);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns[0]
+        ?.prepared.attachments,
+    ).toEqual(prepared('rich').attachments);
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].historyLoaded,
+    ).toBe(true);
+  });
 });

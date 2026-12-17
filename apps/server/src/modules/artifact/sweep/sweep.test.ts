@@ -31,6 +31,7 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import { InboxStore } from '../../agent/inbox-store.js';
 import { acquireAgentTurn } from '../../agent/turn-lease.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
@@ -556,6 +557,63 @@ forEachProductProfile((profile, label) => {
         holdMs: HOLD_MS,
         now: () => Date.now() + days * DAY,
       });
+
+    async function enqueueArtifactReference(status = 'pending') {
+      const store = new InboxStore();
+      await store.enqueue(
+        otherCanvasId,
+        'waiting-reference',
+        {
+          schemaVersion: 1,
+          principalId: null,
+          requestId: 'waiting-reference',
+          canvasId: otherCanvasId,
+          threadId: 'thread-paused',
+          content: 'Use the captured attachment',
+          mode: 'operate',
+          envelope: {
+            user: {
+              text: 'Use the captured attachment',
+              attachments: [
+                {
+                  type: 'text',
+                  source: 'upload',
+                  content: `/api/canvas/${canvasId}/artifact/${FILE.orphan}`,
+                },
+              ],
+            },
+            skills: { invokedIds: [], resolved: [] },
+            focus: {
+              selection: {
+                refs: [],
+                selectedIds: [],
+                imageAttachments: [],
+                snapshotAttachments: [],
+              },
+            },
+          },
+        },
+        'rfs',
+      );
+      await store.state(otherCanvasId, 'waiting-reference', status);
+      await store.pause(otherCanvasId, 'thread-paused', true);
+    }
+
+    it.each(['pending', 'dispatching', 'uncertain', 'failed', 'accepted'])(
+      'keeps artifacts referenced only by a %s Inbox envelope',
+      async (status) => {
+        await enqueueArtifactReference(status);
+        await sweep(15);
+        expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+        expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+      },
+    );
+
+    it('rechecks Inbox references admitted after the initial scan before removing artifact bytes', async () => {
+      await sweepWith(meanwhile(() => enqueueArtifactReference('uncertain')));
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+    });
 
     it('keeps a file a node started using after the Spaces were read', async () => {
       const report = await sweepWith(

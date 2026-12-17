@@ -10,6 +10,7 @@ import { agenetes } from './agenetes/drivers.js';
 import { agentThreadService } from './agent-thread.service.js';
 import { AgentAutomationService } from './automation.service.js';
 import { InboxStore } from './inbox-store.js';
+import { acquireAgentSessionControl } from './turn-lease.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
 import {
   callerAccess,
@@ -97,6 +98,8 @@ export class AgentInboxService {
   private poll?: Promise<void>;
   private readonly workers = new Set<Promise<void>>();
   private readonly controllers = new Set<AbortController>();
+  private readonly recovered = new Set<string>();
+  private readonly recoveries = new Map<string, Promise<void>>();
   private ticking = false;
   private closed = false;
 
@@ -117,8 +120,28 @@ export class AgentInboxService {
     if (!options.canvasId) return agentThreadService.invoke(options);
     if (options.submission)
       throw new Error('Inbox does not accept a prebuilt execution submission');
+    const release = acquireAgentSessionControl(
+      options.threadId,
+      canvasAcpNamespace(options.canvasId),
+    );
+    if (!release)
+      throw Object.assign(new Error('Agent conversation is being moved'), {
+        statusCode: 409,
+      });
+    try {
+      return await this.admit(options, options.canvasId, source, request);
+    } finally {
+      release();
+    }
+  }
+
+  private async admit(
+    options: AgentThreadInvocationOptions,
+    canvasId: string,
+    source: InboxMessage['source'],
+    request?: AgentRequest,
+  ): Promise<AgentThreadInvocation & { inboxReceipt?: InboxReceipt }> {
     options.signal?.throwIfAborted();
-    const canvasId = options.canvasId;
     const envelope =
       typeof options.envelope === 'function'
         ? await options.envelope()
@@ -149,25 +172,39 @@ export class AgentInboxService {
     const key = this.key(canvasId, id);
     const binding = await agentThreadService.resolveBinding(options);
     options.signal?.throwIfAborted();
-    const inserted = await this.store.enqueue(canvasId, id, payload, source);
-    if (!inserted && !request?.queueOnly)
-      throw Object.assign(
-        new Error(
-          'This request was already submitted; inspect Inbox or conversation history',
-        ),
-        { statusCode: 409 },
-      );
-    if (source === 'chat' && (request?.resumeInbox ?? !request?.queueOnly))
-      await this.store.pause(canvasId, options.threadId, false);
-    if (options.signal?.aborted) {
-      if (inserted) await this.store.state(canvasId, id, 'cancelled');
-      await this.store.pause(canvasId, options.threadId, true);
-      options.signal.throwIfAborted();
+    let registered = false;
+    let inserted: boolean;
+    try {
+      inserted = await this.store.enqueue(canvasId, id, payload, source, () => {
+        this.contexts.set(key, AsyncLocalStorage.snapshot());
+        if (!request?.queueOnly) this.observers.set(key, { stream, accept });
+        registered = true;
+      });
+      if (!inserted && !request?.queueOnly)
+        throw Object.assign(
+          new Error(
+            'This request was already submitted; inspect Inbox or conversation history',
+          ),
+          { statusCode: 409 },
+        );
+      if (source === 'chat' && (request?.resumeInbox ?? !request?.queueOnly))
+        await this.store.pause(canvasId, options.threadId, false);
+      if (options.signal?.aborted) {
+        if (inserted) await this.store.state(canvasId, id, 'cancelled');
+        await this.store.pause(canvasId, options.threadId, true);
+        options.signal.throwIfAborted();
+      }
+    } catch (error) {
+      if (registered)
+        this.finishObserver(
+          canvasId,
+          id,
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      throw error;
     }
-    if (inserted) this.contexts.set(key, AsyncLocalStorage.snapshot());
     // Queue-only callers observe through history and the Inbox, not an unused stream.
-    if (!request?.queueOnly) this.observers.set(key, { stream, accept });
-    else {
+    if (request?.queueOnly) {
       accept(null);
       stream.end();
     }
@@ -197,6 +234,7 @@ export class AgentInboxService {
     };
     const worker = runInWorkspace(scope, async () => {
       try {
+        await this.ensureRecovered(canvasId);
         while (!this.closed && !this.steering.has(key)) {
           if (agentThreadService.isActive(threadId, canvasId)) break;
           const message = await this.store.head(canvasId, threadId);
@@ -205,6 +243,7 @@ export class AgentInboxService {
             await this.store.state(canvasId, message.id, 'pending');
             break;
           }
+
           await this.runMessage(message, logger);
         }
       } catch (error) {
@@ -218,6 +257,22 @@ export class AgentInboxService {
     });
     this.workers.add(worker);
     void worker.finally(() => this.workers.delete(worker));
+  }
+
+  private async ensureRecovered(canvasId: string): Promise<void> {
+    const key = this.key(canvasId, 'recovery');
+    if (this.recovered.has(key)) return;
+    let recovery = this.recoveries.get(key);
+    if (!recovery) {
+      recovery = this.store
+        .recover(canvasId)
+        .then(() => {
+          this.recovered.add(key);
+        })
+        .finally(() => this.recoveries.delete(key));
+      this.recoveries.set(key, recovery);
+    }
+    await recovery;
   }
 
   async withAuthor<T>(
@@ -247,9 +302,16 @@ export class AgentInboxService {
     const key = this.key(payload.canvasId, message.id);
     const observer = this.observers.get(key);
     const controller = new AbortController();
+    const preparation = agentThreadService.beginPreparation(
+      payload.threadId,
+      payload.canvasId,
+      payload.requestId,
+    );
+    const signal = AbortSignal.any([controller.signal, preparation.signal]);
     this.controllers.add(controller);
     let accepted = false;
     const run = async () => {
+      signal.throwIfAborted();
       const access = callerAccess();
       if (
         access &&
@@ -262,11 +324,13 @@ export class AgentInboxService {
         await this.store.state(payload.canvasId, message.id, 'pending');
         return;
       }
+      signal.throwIfAborted();
       const invocation = await agentThreadService.invoke({
         ...payload,
         logger,
-        signal: controller.signal,
+        signal,
       });
+      preparation.finish();
       const acceptance = invocation.acceptance.then(async (value) => {
         accepted = value !== null;
         if (accepted)
@@ -321,22 +385,49 @@ export class AgentInboxService {
         'Inbox message failed',
       );
       try {
-        await this.store.state(
+        const current = await this.store.get(
           payload.canvasId,
+          payload.threadId,
           message.id,
-          accepted ? 'completed' : 'failed',
-          detail,
         );
+        if (current?.status !== 'cancelled')
+          await this.store.state(
+            payload.canvasId,
+            message.id,
+            accepted ? 'completed' : signal.aborted ? 'pending' : 'failed',
+            signal.aborted ? undefined : detail,
+          );
         await this.store.pause(payload.canvasId, payload.threadId, true);
       } finally {
         observer?.stream.end(error);
       }
     } finally {
+      preparation.finish();
       observer?.accept(null);
       this.controllers.delete(controller);
       this.contexts.delete(key);
       this.observers.delete(key);
     }
+  }
+
+  async resolveStopCanvas(threadId: string): Promise<string | undefined> {
+    const candidates = agentThreadService.activeCanvasIds(threadId);
+    for (const { canvasId } of await getStructuredStore().spaces().list()) {
+      const { space } = await import('../storage/index.js');
+      if (!(await space(canvasId).extension('huabu.agentexecution', true)))
+        continue;
+      if ((await this.store.snapshot(canvasId, threadId)).messages.length)
+        candidates.add(canvasId);
+    }
+    if (candidates.size > 1)
+      throw Object.assign(
+        new Error('A conversation is addressed through its query Space'),
+        {
+          statusCode: 409,
+          code: 'SPACE_ACCESS_AMBIGUOUS',
+        },
+      );
+    return candidates.values().next().value;
   }
 
   async remove(canvasId: string, threadId: string, id: string) {
@@ -396,6 +487,7 @@ export class AgentInboxService {
       claimed = true;
       const envelope = message.payload.envelope;
       const plain =
+        !envelope.user.fromAgent &&
         !envelope.user.attachments.length &&
         !envelope.user.quotedComments?.length &&
         !envelope.skills.invokedIds.length &&
@@ -488,10 +580,11 @@ export class AgentInboxService {
 
   async start() {
     this.closed = false;
-    this.poll = this.tick(true);
+    this.recovered.clear();
+    this.poll = this.tick();
     await this.poll;
     this.timer = setInterval(() => {
-      if (!this.ticking) this.poll = this.tick(false);
+      if (!this.ticking) this.poll = this.tick();
     }, 1000);
     this.timer.unref();
   }
@@ -515,7 +608,7 @@ export class AgentInboxService {
     this.contexts.clear();
   }
 
-  private async tick(recover: boolean) {
+  private async tick() {
     if (this.ticking || this.closed || !this.logger) return;
     this.ticking = true;
     try {
@@ -524,7 +617,15 @@ export class AgentInboxService {
         try {
           const scope = await openWorkspace(workspace);
           await runInWorkspace(scope, async () => {
-            for (const item of await getStructuredStore().spaces().list()) {
+            for (const item of await getStructuredStore()
+              .spaces()
+              .list({
+                onUnavailable: (error) =>
+                  this.logger!.warn(
+                    { errorType: error.name },
+                    'Space catalogue is incomplete during Inbox polling',
+                  ),
+              })) {
               const canvasId = item.canvasId;
               if (this.closed) break;
               try {
@@ -537,14 +638,11 @@ export class AgentInboxService {
                   ))
                 )
                   continue;
-                if (recover)
-                  for (const threadId of await this.store.recover(canvasId))
-                    this.kick(canvasId, threadId);
-                else
-                  for (const threadId of await this.store.pendingThreads(
-                    canvasId,
-                  ))
-                    this.kick(canvasId, threadId);
+                await this.ensureRecovered(canvasId);
+                for (const threadId of await this.store.pendingThreads(
+                  canvasId,
+                ))
+                  this.kick(canvasId, threadId);
                 await this.automations.tickSpace(canvasId, this.logger!);
               } catch (error) {
                 this.logger!.error(

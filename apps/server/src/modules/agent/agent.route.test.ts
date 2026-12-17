@@ -55,6 +55,7 @@ vi.mock('./inbox.service.js', () => ({
     submit: (options: unknown) => mocks.invoke(options),
     store: { pause: vi.fn(async () => {}) },
     cancelUnacceptedRequest: vi.fn(async () => {}),
+    resolveStopCanvas: vi.fn(async () => undefined),
   },
 }));
 

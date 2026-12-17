@@ -66,12 +66,13 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         threadId,
         messageId: params.data.messageId,
         automationId: params.data.automationId,
+        revision: query.data.revision,
       };
     }
 
     app.get(prefix, async (request) => {
       const t = await target(request);
-      return agentInbox.store.snapshot(t.canvasId, t.threadId);
+      return agentInbox.store.snapshot(t.canvasId, t.threadId, t.revision);
     });
     app.post(prefix, async (request, reply) => {
       const t = await target(request);

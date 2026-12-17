@@ -67,6 +67,7 @@ import { MD_BACKED_NODE_TYPES } from '@huabu/shared/canvas-engine';
 import { createMentionScanner, type MentionScanner } from './mentions.js';
 import { feedWorkspaceSettings } from './workspace-settings.js';
 import { getLogger } from '../../../utils/logger.js';
+import { InboxStore } from '../../agent/inbox-store.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
@@ -346,6 +347,7 @@ async function feedSpaceState(
         !contents.has(node.id)),
   );
   scanner.feedValue(await handle.tasks.read());
+  scanner.feedValue(await new InboxStore().retainedPayloads(canvasId));
   const memory = await handle.memory.read(SPACE_MEMORY_BLOB_NAME);
   if (memory) scanner.feedText(memory.toString('utf8'));
   const threadIds: string[] = [];

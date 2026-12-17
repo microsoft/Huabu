@@ -146,5 +146,89 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       });
       expect(await store.automations('canvas-inbox')).toEqual([]);
     });
+
+    it('enforces the Space automation limit inside concurrent writes while allowing updates', async () => {
+      const store = await setup();
+      const automation: Automation = {
+        schemaVersion: 1,
+        id: randomUUID(),
+        name: 'Scheduled',
+        type: 'scheduled-message',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Continue',
+          schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
+        },
+        nextRunAt: 1,
+        deliveries: 0,
+        lastError: null,
+      };
+      const results = await Promise.allSettled(
+        Array.from({ length: 101 }, () =>
+          store.saveAutomation(
+            'canvas-inbox',
+            { ...automation, id: randomUUID() },
+            null,
+          ),
+        ),
+      );
+      expect(
+        results.filter((result) => result.status === 'fulfilled'),
+      ).toHaveLength(100);
+      expect(
+        results.filter((result) => result.status === 'rejected'),
+      ).toHaveLength(1);
+      const saved = (await store.automations('canvas-inbox'))[0]!.automation;
+      await store.saveAutomation(
+        'canvas-inbox',
+        { ...saved, name: 'Updated' },
+        null,
+      );
+      expect(await store.automations('canvas-inbox')).toHaveLength(100);
+    });
+
+    it('invalidates conditional snapshots for all visible queue transitions', async () => {
+      const store = await setup();
+      let revision = (await store.snapshot('canvas-inbox', 'thread-a'))
+        .revision;
+      const changed = async () => {
+        const snapshot = await store.snapshot(
+          'canvas-inbox',
+          'thread-a',
+          revision,
+        );
+        expect(snapshot).not.toBeNull();
+        revision = snapshot!.revision;
+        expect(
+          await store.snapshot('canvas-inbox', 'thread-a', revision),
+        ).toBeNull();
+      };
+      await store.enqueue('canvas-inbox', 'a', payload('a'), 'chat');
+      await changed();
+      await store.pause('canvas-inbox', 'thread-a', true);
+      await changed();
+      await store.pause('canvas-inbox', 'thread-a', false);
+      await changed();
+      await store.head('canvas-inbox', 'thread-a');
+      await changed();
+      await store.recover('canvas-inbox');
+      await changed();
+      await store.state('canvas-inbox', 'a', 'pending');
+      await changed();
+      await store.promote('canvas-inbox', 'thread-a', 'a');
+      await changed();
+      await store.state('canvas-inbox', 'a', 'pending');
+      await changed();
+      await store.cancel('canvas-inbox', 'thread-a', 'a');
+      await changed();
+      await store.state('canvas-inbox', 'a', 'pending');
+      expect((await store.get('canvas-inbox', 'thread-a', 'a'))?.status).toBe(
+        'cancelled',
+      );
+      expect(
+        await store.snapshot('canvas-inbox', 'thread-a', revision),
+      ).toBeNull();
+    });
   });
 }

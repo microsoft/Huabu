@@ -76,41 +76,132 @@ afterEach(async () => {
 });
 
 describe('Inbox HTTP surface', () => {
-  it('admits Chat input and permanently cancels a request-scoped Stop before acceptance', async () => {
-    vi.spyOn(agentThreadService, 'stopAndWait').mockResolvedValue({
-      stopped: false,
-      acceptance: null,
-      request: { id: 'chat-request', accepted: false },
+  it.each(['?canvasId=canvas-inbox', ''])(
+    'durably cancels request-scoped Stop with query %s before acceptance',
+    async (query) => {
+      vi.spyOn(agentThreadService, 'stopAndWait').mockResolvedValue({
+        stopped: false,
+        acceptance: null,
+        request: { id: 'chat-request', accepted: false },
+      });
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/agent',
+        payload: {
+          threadId: 'thread-a',
+          requestId: 'chat-request',
+          canvasId: 'canvas-inbox',
+          content: 'Keep my context',
+          queueOnly: true,
+          agentBinding: { kind: 'internal' },
+        },
+      });
+      expect(response.statusCode, response.body).toBe(202);
+      expect(response.json()).toEqual({
+        messageId: 'chat-request',
+        status: 'queued',
+      });
+      expect(
+        (
+          await server.inject({
+            method: 'POST',
+            url: `/api/agent/stop/thread-a${query}`,
+            payload: { requestId: 'chat-request' },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect((await server.inject(base)).json().messages).toEqual([]);
+      await mounted.reopen();
+      expect(await agentInbox.store.recover('canvas-inbox')).toEqual([]);
+    },
+  );
+
+  it('rejects an unqualified Stop when multiple Spaces hold waiting work for the thread', async () => {
+    await getStructuredStore()
+      .spaces()
+      .create({ canvasId: 'canvas-other', title: 'Other' });
+    for (const canvasId of ['canvas-inbox', 'canvas-other']) {
+      await agentInbox.store.enqueue(
+        canvasId,
+        'ambiguous',
+        {
+          schemaVersion: 1,
+          principalId: null,
+          requestId: 'ambiguous',
+          canvasId,
+          threadId: 'thread-a',
+          content: 'Waiting',
+          mode: 'operate',
+          envelope: {
+            user: { text: 'Waiting', attachments: [] },
+            skills: { invokedIds: [], resolved: [] },
+            focus: {
+              selection: {
+                refs: [],
+                selectedIds: [],
+                imageAttachments: [],
+                snapshotAttachments: [],
+              },
+            },
+          },
+        },
+        'rfs',
+      );
+    }
+    const stop = vi.spyOn(agentThreadService, 'stopAndWait');
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/agent/stop/thread-a',
+      payload: { requestId: 'ambiguous' },
     });
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe('SPACE_ACCESS_AMBIGUOUS');
+    expect(stop).not.toHaveBeenCalled();
+    for (const canvasId of ['canvas-inbox', 'canvas-other'])
+      expect(
+        (await agentInbox.store.snapshot(canvasId, 'thread-a')).messages,
+      ).toHaveLength(1);
+  });
+
+  it('omits large captured requests on unchanged polls and returns changes after pause/removal', async () => {
     const response = await server.inject({
       method: 'POST',
       url: '/api/agent',
       payload: {
         threadId: 'thread-a',
-        requestId: 'chat-request',
+        requestId: 'large-request',
         canvasId: 'canvas-inbox',
-        content: 'Keep my context',
+        content: 'Rich context',
         queueOnly: true,
         agentBinding: { kind: 'internal' },
+        attachments: [
+          { type: 'text', source: 'upload', content: 'x'.repeat(256 * 1024) },
+        ],
       },
     });
     expect(response.statusCode, response.body).toBe(202);
-    expect(response.json()).toEqual({
-      messageId: 'chat-request',
-      status: 'queued',
+    const snapshot = await server.inject(base);
+    expect(snapshot.body.length).toBeGreaterThan(256 * 1024);
+    const revision: number = snapshot.json().revision;
+    const unchanged = await server.inject(`${base}&revision=${revision}`);
+    expect(unchanged.statusCode).toBe(200);
+    expect(unchanged.body).toBe('null');
+    expect((await server.inject(`${base}&revision=-1`)).statusCode).toBe(400);
+    await server.inject({
+      method: 'POST',
+      url: base,
+      payload: { operation: 'pause' },
+    });
+    const paused = await server.inject(`${base}&revision=${revision}`);
+    expect(paused.json().paused).toBe(true);
+    await server.inject({
+      method: 'DELETE',
+      url: '/api/agent/inbox/thread-a/messages/large-request?canvasId=canvas-inbox',
     });
     expect(
-      (
-        await server.inject({
-          method: 'POST',
-          url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
-          payload: { requestId: 'chat-request' },
-        })
-      ).statusCode,
-    ).toBe(200);
-    expect((await server.inject(base)).json().messages).toEqual([]);
-    await mounted.reopen();
-    expect(await agentInbox.store.recover('canvas-inbox')).toEqual([]);
+      (await server.inject(`${base}&revision=${paused.json().revision}`)).json()
+        .messages,
+    ).toEqual([]);
   });
   it('returns a durable RFS queue receipt while the target remains busy', async () => {
     const response = await server.inject({

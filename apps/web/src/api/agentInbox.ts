@@ -7,6 +7,7 @@ import { routes } from './_routes';
 import type {
   AgentRequest,
   InboxReceipt,
+  InboxPollResponse,
   InboxSnapshot,
   InboxSteerResponse,
 } from '@huabu/shared';
@@ -17,8 +18,11 @@ export const agentInboxApi = {
       method: 'POST',
       json: { ...request, queueOnly: true },
     }),
-  get: (canvasId: string, threadId: string) =>
-    apiFetch<InboxSnapshot>(routes.agentInbox(canvasId, threadId)),
+  get: (canvasId: string, threadId: string, revision?: number) =>
+    apiFetch<InboxPollResponse>(
+      routes.agentInbox(canvasId, threadId) +
+        (revision === undefined ? '' : `&revision=${revision}`),
+    ),
   control: (
     canvasId: string,
     threadId: string,

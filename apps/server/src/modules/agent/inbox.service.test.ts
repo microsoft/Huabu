@@ -5,7 +5,9 @@ import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentThreadService } from './agent-thread.service.js';
+import { InboxStore } from './inbox-store.js';
 import { AgentInboxService } from './inbox.service.js';
+import { acquireAgentTurn } from './turn-lease.js';
 import {
   getStructuredStore,
   getWorkspaceRepository,
@@ -13,6 +15,7 @@ import {
 } from '../storage/index.js';
 import { mountTestWorkspace } from '../storage/testing.js';
 import { runInWorkspace } from '../workspace/context.js';
+import { canvasAcpNamespace } from '../workspace/paths.js';
 import { getWorkspaceHandle } from '../workspace.js';
 
 import type { AgentThreadInvocationOptions } from './agent-thread.service.js';
@@ -125,14 +128,254 @@ function execution(gate?: Promise<void>, fail = false) {
 }
 
 describe('server Inbox consumer', () => {
+  it('does not replace the original stream observer when a duplicate admission is rejected', async () => {
+    execution();
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    const invocation = await inbox.submit(options('duplicate-stream'), 'rfs');
+    await expect(
+      inbox.submit(options('duplicate-stream'), 'rfs'),
+    ).rejects.toThrow('already submitted');
+    await inbox.store.pause('canvas-inbox', 'thread-a', false);
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    expect(await invocation.acceptance).toMatchObject({ threadId: 'thread-a' });
+    expect(await invocation.events.next()).toMatchObject({
+      value: { type: 'done' },
+    });
+    expect((await invocation.events.next()).done).toBe(true);
+  });
+  it('rejects Inbox and Automation admission while Move reserves the conversation', async () => {
+    const release = acquireAgentTurn(
+      'thread-a',
+      canvasAcpNamespace('canvas-inbox'),
+      { excludeControls: true },
+    );
+    expect(release).not.toBeNull();
+    try {
+      await expect(inbox.submit(options('during-move'), 'rfs')).rejects.toThrow(
+        'being moved',
+      );
+      await expect(
+        inbox.automations.save('canvas-inbox', {
+          schemaVersion: 1,
+          name: 'During move',
+          type: 'scheduled-message',
+          enabled: true,
+          config: {
+            targetThreadId: 'thread-a',
+            message: 'Continue',
+            schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
+          },
+        }),
+      ).rejects.toThrow('being moved');
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+      ).toEqual([]);
+      expect(await inbox.store.automations('canvas-inbox')).toEqual([]);
+    } finally {
+      release?.();
+    }
+  });
+  it('registers a streaming observer before a poll can claim the admitted row', async () => {
+    execution();
+    const paused = deferred();
+    const release = deferred();
+    const pause = inbox.store.pause.bind(inbox.store);
+    vi.spyOn(inbox.store, 'pause').mockImplementation(async (...args) => {
+      await pause(...args);
+      if (!args[2]) {
+        paused.resolve();
+        await release.promise;
+      }
+    });
+    const submitting = inbox.submit(options('admission-race'), 'chat');
+    await paused.promise;
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.get('canvas-inbox', 'thread-a', 'admission-race'))
+          ?.status,
+      ).toBe('completed'),
+    );
+    release.resolve();
+    const invocation = await submitting;
+    expect(await invocation.acceptance).toMatchObject({ threadId: 'thread-a' });
+    expect(await invocation.events.next()).toMatchObject({
+      value: { type: 'done' },
+    });
+    expect((await invocation.events.next()).done).toBe(true);
+  });
+
+  it('does not invoke a claimed message after Stop aborts asynchronous author restoration', async () => {
+    const invoke = execution();
+    const entered = deferred();
+    const release = deferred();
+    await inbox.store.enqueue(
+      'canvas-inbox',
+      'author-race',
+      {
+        schemaVersion: 1,
+        principalId: null,
+        canvasId: 'canvas-inbox',
+        threadId: 'thread-a',
+        requestId: 'author-race',
+        content: 'author-race',
+        mode: 'operate',
+        envelope: await Promise.resolve(options('author-race').envelope).then(
+          (envelope) =>
+            typeof envelope === 'function' ? envelope() : envelope,
+        ),
+      },
+      'rfs',
+    );
+    vi.spyOn(inbox, 'withAuthor').mockImplementation(
+      async (_principal, _canvas, fn) => {
+        entered.resolve();
+        await release.promise;
+        return fn();
+      },
+    );
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    await entered.promise;
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    expect(
+      (await agentThreadService.stopAndWait('thread-a', 'canvas-inbox'))
+        .stopped,
+    ).toBe(true);
+    release.resolve();
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.get('canvas-inbox', 'thread-a', 'author-race'))
+          ?.status,
+      ).toBe('pending'),
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('retries failed recovery and does not reclassify a live dispatch on later polls', async () => {
+    const gate = deferred();
+    const invoke = execution(gate.promise);
+    const original = InboxStore.prototype.recover;
+    const recover = vi
+      .spyOn(inbox.store, 'recover')
+      .mockRejectedValueOnce(new Error('Storage temporarily unavailable'))
+      .mockImplementation((canvasId) => original.call(inbox.store, canvasId));
+    await inbox.store.enqueue(
+      'canvas-inbox',
+      'retry-recovery',
+      {
+        schemaVersion: 1,
+        principalId: null,
+        requestId: 'retry-recovery',
+        canvasId: 'canvas-inbox',
+        threadId: 'thread-a',
+        mode: 'operate',
+        content: 'retry-recovery',
+        envelope: {
+          user: { text: 'retry-recovery', attachments: [] },
+          skills: { invokedIds: [], resolved: [] },
+          focus: {
+            selection: {
+              refs: [],
+              selectedIds: [],
+              imageAttachments: [],
+              snapshotAttachments: [],
+            },
+          },
+        },
+      },
+      'rfs',
+    );
+    await inbox.store.head('canvas-inbox', 'thread-a');
+    await inbox.start();
+    expect(recover).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(2), {
+      timeout: 2500,
+    });
+    expect(
+      (await inbox.store.get('canvas-inbox', 'thread-a', 'retry-recovery'))
+        ?.status,
+    ).toBe('uncertain');
+    await inbox.store.state('canvas-inbox', 'retry-recovery', 'pending');
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(recover).toHaveBeenCalledTimes(2);
+    expect(
+      (await inbox.store.get('canvas-inbox', 'thread-a', 'retry-recovery'))
+        ?.status,
+    ).toBe('accepted');
+    gate.resolve();
+  });
+
+  it('continues polling healthy Spaces when a sibling record is unavailable', async () => {
+    execution();
+    const repository = getStructuredStore().spaces();
+    const prototype: typeof repository = Object.getPrototypeOf(repository);
+    const list = repository.list.bind(repository);
+    const listing = vi
+      .spyOn(prototype, 'list')
+      .mockImplementation(async (options) => {
+        if (!options) throw new Error('Unreadable sibling');
+        options.onUnavailable(new Error('Unreadable sibling'));
+        return list();
+      });
+    const tick = vi.spyOn(inbox.automations, 'tickSpace');
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    await inbox.start();
+    expect(listing).toHaveBeenCalledWith({
+      onUnavailable: expect.any(Function),
+    });
+    expect(tick).toHaveBeenCalledWith('canvas-inbox', log);
+  });
+
+  it('preserves the reply destination by falling back to full-envelope execution for Agent messages', async () => {
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    vi.mocked(agentThreadService.resolveExternalTarget).mockResolvedValue({
+      binding: { kind: 'external', profileId: 'profile-a', alias: 'Profile A' },
+      fixedTarget: null,
+    });
+    const stop = vi
+      .spyOn(agentThreadService, 'stopAndWait')
+      .mockResolvedValue({ stopped: true, acceptance: null });
+    const input = options('from-agent');
+    const envelope =
+      typeof input.envelope === 'function'
+        ? await input.envelope()
+        : input.envelope;
+    await inbox.submit(
+      {
+        ...input,
+        envelope: {
+          ...envelope,
+          user: {
+            ...envelope.user,
+            fromAgent: { nodeId: 'node-sender', threadId: 'thread-sender' },
+          },
+        },
+      },
+      'rfs',
+      { content: 'Report back', queueOnly: true },
+    );
+    expect(await inbox.steer('canvas-inbox', 'thread-a', 'from-agent')).toEqual(
+      { outcome: 'queued' },
+    );
+    expect(stop).toHaveBeenCalled();
+    expect(steering.control).not.toHaveBeenCalled();
+    expect(
+      (await inbox.store.get('canvas-inbox', 'thread-a', 'from-agent'))?.payload
+        .envelope.user.fromAgent?.threadId,
+    ).toBe('thread-sender');
+  });
   it('keeps the queued Workspace when restoring a local request context after activation changes', async () => {
     const original = getWorkspaceHandle();
     if (!original) throw new Error('Missing test Workspace');
+    const head = vi.spyOn(inbox.store, 'head');
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
     await inbox.submit(options('old-workspace'), 'chat', {
       content: 'old-workspace',
       queueOnly: true,
     });
+    await vi.waitFor(() => expect(head).toHaveBeenCalledOnce());
     await inbox.store.snapshot('canvas-inbox', 'thread-a');
     const other = await mountTestWorkspace(
       { structured: { kind: 'disk' }, blobs: { kind: 'disk' } },

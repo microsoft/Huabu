@@ -1141,12 +1141,13 @@ export class AgentThreadService {
    * Return all Space IDs in the active Workspace that currently hold an
    * in-memory running or preparing Agent turn.
    */
-  activeCanvasIds(): Set<string> {
+  activeCanvasIds(threadId?: string): Set<string> {
     const workspaceId = getWorkspaceHandle()?.workspaceId;
     const ids = new Set<string>();
     for (const invocation of this.activeInvocations.values()) {
       if (
         invocation.workspaceId === workspaceId &&
+        (threadId === undefined || invocation.identity.threadId === threadId) &&
         invocation.canvasId &&
         invocation.phase !== 'settled' &&
         !invocation.outcome
@@ -1158,6 +1159,8 @@ export class AgentThreadService {
       for (const preparation of preparations) {
         if (
           preparation.workspaceId === workspaceId &&
+          (threadId === undefined ||
+            preparation.identity.threadId === threadId) &&
           preparation.canvasId &&
           !preparation.abortController.signal.aborted
         ) {

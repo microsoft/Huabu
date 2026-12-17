@@ -84,6 +84,7 @@ export interface ChatThreadState {
   /** Whether history has been fetched from the server at least once. */
   historyLoaded: boolean;
   serverInboxRevision?: number;
+  serverInboxPollRevision?: number;
   historyError?: string | null;
   /** Exclusive cursor for the next older server history page. */
   historyBefore: string | null;

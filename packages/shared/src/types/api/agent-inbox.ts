@@ -13,6 +13,7 @@ export const inboxParamsSchema = z.object({
 });
 export const inboxQuerySchema = z.object({
   canvasId: z.string().min(1).optional(),
+  revision: z.coerce.number().int().nonnegative().optional(),
 });
 export const inboxControlSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('pause') }).strict(),
@@ -34,6 +35,7 @@ export const inboxSnapshotSchema = z.object({
   revision: z.number().int().nonnegative(),
   messages: z.array(inboxMessageSchema),
 });
+export const inboxPollResponseSchema = inboxSnapshotSchema.nullable();
 export const inboxReceiptSchema = z.object({
   messageId: z.string().min(1),
   status: z.literal('queued'),
@@ -43,6 +45,7 @@ export const inboxSteerResponseSchema = z.object({
 });
 export type InboxMessage = z.infer<typeof inboxMessageSchema>;
 export type InboxSnapshot = z.infer<typeof inboxSnapshotSchema>;
+export type InboxPollResponse = z.infer<typeof inboxPollResponseSchema>;
 export type InboxReceipt = z.infer<typeof inboxReceiptSchema>;
 export type InboxSteerResponse = z.infer<typeof inboxSteerResponseSchema>;
 

@@ -22,10 +22,29 @@ export async function refreshServerInbox(session: ChatSession): Promise<void> {
   const snapshot = await agentInboxApi.get(
     session.ownerCanvasId,
     session.threadId,
+    useChatStore.getState().threadsById[session.threadId]
+      ?.serverInboxPollRevision,
   );
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
     if (!thread) return state;
+    if (snapshot === null) {
+      if (
+        thread.isStreaming ||
+        thread.serverInboxPollRevision === thread.serverInboxRevision
+      )
+        return state;
+      return {
+        threadsById: {
+          ...state.threadsById,
+          [session.threadId]: {
+            ...thread,
+            serverInboxRevision: thread.serverInboxPollRevision,
+            historyLoaded: false,
+          },
+        },
+      };
+    }
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const received = new Set(snapshot.messages.map((message) => message.id));
     const departed = thread.queuedTurns.some(
@@ -70,6 +89,7 @@ export async function refreshServerInbox(session: ChatSession): Promise<void> {
         [session.threadId]: {
           ...thread,
           queuePaused: snapshot.paused,
+          serverInboxPollRevision: snapshot.revision,
           queuedTurns: [
             ...remote,
             ...local.filter((turn) => !received.has(turn.id)),

@@ -525,22 +525,25 @@ const agentRoutes: FastifyPluginAsync = async (
         message: 'A conversation is addressed through its query Space',
         code: 'SPACE_ACCESS_AMBIGUOUS',
       });
-    if (parsedQuery.data.canvasId && !parsedBody.data.reason) {
-      await agentInbox.store.pause(parsedQuery.data.canvasId, threadId, true);
+    const canvasId =
+      parsedQuery.data.canvasId ??
+      (await agentInbox.resolveStopCanvas(threadId));
+    if (canvasId && !parsedBody.data.reason) {
+      await agentInbox.store.pause(canvasId, threadId, true);
     }
     const stopped = await agentThreadService.stopAndWait(
       threadId,
-      parsedQuery.data.canvasId,
+      canvasId,
       parsedBody.data.requestId,
       parsedBody.data.reason,
     );
     if (
-      parsedQuery.data.canvasId &&
+      canvasId &&
       parsedBody.data.requestId &&
       stopped.request?.accepted === false
     )
       await agentInbox.cancelUnacceptedRequest(
-        parsedQuery.data.canvasId,
+        canvasId,
         threadId,
         parsedBody.data.requestId,
       );

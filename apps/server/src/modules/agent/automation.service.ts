@@ -5,7 +5,9 @@ import { randomUUID } from 'node:crypto';
 
 import { agentThreadService } from './agent-thread.service.js';
 import { buildChatEnvelope } from './conversation/envelope.js';
+import { acquireAgentSessionControl } from './turn-lease.js';
 import { personalSettingsOwner } from '../identity/personal-settings.js';
+import { canvasAcpNamespace } from '../workspace/paths.js';
 
 import type { AgentInboxService } from './inbox.service.js';
 import type { AutomationConfig } from '@huabu/shared';
@@ -19,12 +21,28 @@ export class AgentAutomationService {
     config: AutomationConfig,
     id: string = randomUUID(),
   ) {
-    const items = await this.inbox.store.automations(canvasId);
-    const previous = items.find((item) => item.automation.id === id);
-    if (!previous && items.length >= 100)
-      throw Object.assign(new Error('Space automation limit reached (100)'), {
+    const release = acquireAgentSessionControl(
+      config.config.targetThreadId,
+      canvasAcpNamespace(canvasId),
+    );
+    if (!release)
+      throw Object.assign(new Error('Agent conversation is being moved'), {
         statusCode: 409,
       });
+    try {
+      return await this.saveConfig(canvasId, config, id);
+    } finally {
+      release();
+    }
+  }
+
+  private async saveConfig(
+    canvasId: string,
+    config: AutomationConfig,
+    id: string,
+  ) {
+    const items = await this.inbox.store.automations(canvasId);
+    const previous = items.find((item) => item.automation.id === id);
     const schedule = config.config.schedule;
     const changed =
       !previous ||
