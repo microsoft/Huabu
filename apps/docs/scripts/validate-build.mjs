@@ -106,8 +106,8 @@ const expectedCanonicalUrl = canonicalOrigin
   ? `${canonicalOrigin}${basePath}`
   : basePath;
 const expectedSocialPreviewUrl = canonicalOrigin
-  ? `${canonicalOrigin}${basePath}huabu-social-preview-v10.png`
-  : `${basePath}huabu-social-preview-v10.png`;
+  ? `${canonicalOrigin}${basePath}huabu-social-preview-v11.png`
+  : `${basePath}huabu-social-preview-v11.png`;
 if (!root.includes(`<link rel="canonical" href="${expectedCanonicalUrl}" />`))
   failures.push('Invalid landing page canonical URL');
 if (
@@ -127,8 +127,13 @@ if (!root.includes(`url('${basePath}huabu-logo.svg')`))
   failures.push('Missing or invalid logo image URL in landing page');
 for (const asset of [
   'huabu-logo.svg',
-  'huabu-social-preview-v10.png',
-  'image-for-shell-act.png',
+  'huabu-social-preview-v11.png',
+  'Huabu-Video-Poster.jpg',
+  'Huabu-Video.vtt',
+  'media/progress.jpg',
+  'media/progress.en.vtt',
+  'media/sketch.jpg',
+  'media/point.webp',
 ]) {
   if (!(await exists(path.join(distDir, asset))))
     failures.push(`Missing landing page asset: ${asset}`);
