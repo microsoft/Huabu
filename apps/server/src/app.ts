@@ -36,6 +36,14 @@ import { initializeAgentDefaults } from './modules/agent/agent-defaults.js';
 import agentDefaultsRoutes from './modules/agent/agent-defaults.route.js';
 import agentRoutes from './modules/agent/agent.route.js';
 import agentChangeReviewConfigRoutes from './modules/agent/change-review-config.route.js';
+import {
+  conversationStamps,
+  feedConversationMentions,
+} from './modules/agent/conversation/artifact-mentions.js';
+import {
+  findStaleConversations,
+  removeStaleConversation,
+} from './modules/agent/conversation/stale-conversations.js';
 import inboxRoutes, {
   inboxRoutes as createInboxRoutes,
 } from './modules/agent/inbox.route.js';
@@ -44,6 +52,7 @@ import llmRoutes from './modules/agent/llm.route.js';
 import { registerOpCounterHook } from './modules/agent/memory/op-counter-hook.js';
 import skillsRoutes from './modules/agent/skills.route.js';
 import artifactRoute from './modules/artifact/artifact.route.js';
+import { startArtifactSweep } from './modules/artifact/sweep/schedule.js';
 import canvasRoutes from './modules/canvas/canvas.route.js';
 import { setCommitReactions } from './modules/canvas/commit-follow-up.js';
 import { resetExternalNoteSessions } from './modules/canvas/external-watcher.js';
@@ -330,6 +339,14 @@ app.addHook('onReady', async () => {
 });
 app.addHook('preClose', async () => unregisterHarnessDiscovery?.());
 app.addHook('preClose', () => agentInbox.close());
+// Files nothing uses any more go away on their own: once shortly after start,
+// then daily. The agent domain says what conversations still mention.
+startArtifactSweep(app, {
+  mentions: feedConversationMentions,
+  stamps: conversationStamps,
+  stale: findStaleConversations,
+  remove: removeStaleConversation,
+});
 // Release every active external-note session on shutdown. Their `fs.watch`
 // handles are otherwise only closed on a workspace switch, so a
 // force-terminated process leaves them open — and on virtual/network

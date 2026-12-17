@@ -1526,6 +1526,7 @@
           sans-serif;
       }
       .hero h1,
+      #examples h2,
       .caption h2,
       .finale h2,
       .statement,
@@ -1549,6 +1550,7 @@
         word-spacing: -0.08em;
         font-weight: 700;
       }
+      #examples h2,
       .caption h2 {
         letter-spacing: -0.005em;
         font-weight: 700;
@@ -2482,6 +2484,107 @@
         }
       }
     </style>
+    <style>
+      #ways {
+        max-width: 880px;
+        margin: auto;
+        padding: 56px 5% 0;
+        color: var(--fg);
+      }
+      #ways h2 {
+        margin: 0 0 28px;
+        text-align: center;
+        font-size: clamp(26px, 3.4vw, 38px);
+      }
+      .ways-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 24px;
+      }
+      .ways-grid article {
+        padding: 24px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow-sm);
+      }
+      .ways-grid h3 {
+        margin: 0 0 8px;
+        font-size: 21px;
+        letter-spacing: -0.025em;
+      }
+      .ways-grid p {
+        margin: 0 0 14px;
+        color: var(--fg-muted);
+        line-height: 1.55;
+      }
+      .ways-grid a {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      #overview,
+      #examples,
+      .examples-grid article {
+        scroll-margin-top: 76px;
+      }
+      #examples {
+        max-width: 1240px;
+        margin: auto;
+        padding: 64px 5% 80px;
+        color: var(--fg);
+      }
+      #examples h2 {
+        margin: 0 0 32px;
+        text-align: center;
+        font-size: clamp(30px, 4vw, 48px);
+      }
+      .examples-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 32px 24px;
+      }
+      .examples-grid video,
+      .examples-grid img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        box-shadow: var(--shadow-sm);
+        background: var(--surface);
+      }
+      .examples-grid h3 {
+        margin: 20px 0 8px;
+        font-size: 21px;
+        letter-spacing: -0.025em;
+      }
+      .examples-grid p {
+        margin: 0 0 12px;
+        color: var(--fg-muted);
+        line-height: 1.55;
+      }
+      .examples-grid img {
+        object-fit: contain;
+        cursor: zoom-in;
+      }
+      #follow-up a {
+        display: block;
+      }
+      #comment-preview {
+        padding: 0;
+        border: 0;
+        border-radius: 12px;
+        cursor: zoom-out;
+      }
+      #comment-preview::backdrop {
+        background: color-mix(in srgb, var(--dark) 80%, transparent);
+      }
+      #comment-preview img {
+        display: block;
+        max-width: 92vw;
+        max-height: 90dvh;
+      }
+    </style>
   </head>
   <body>
     <!-- Hidden SVG defs: hand-drawn wobble filter + arrowhead marker -->
@@ -2546,10 +2649,10 @@
         >
         <a
           class="nav-link primary"
-          href="https://github.com/microsoft/Huabu#building-from-source"
+          href="https://github.com/microsoft/Huabu/releases/latest"
           target="_blank"
           rel="noreferrer"
-          >Run from source</a
+          >Download</a
         >
       </div>
     </nav>
@@ -2565,10 +2668,10 @@
         <div class="hero-actions">
           <a
             class="button primary"
-            href="https://github.com/microsoft/Huabu#building-from-source"
+            href="https://github.com/microsoft/Huabu/releases/latest"
             target="_blank"
             rel="noreferrer"
-            >Run from source
+            >Download
             <svg
               class="arrow"
               viewBox="0 0 16 16"
@@ -2596,7 +2699,7 @@
         </div>
       </div>
 
-      <div class="video-shell" aria-label="Huabu product film">
+      <div class="video-shell" id="overview" aria-label="Huabu product film">
         <div class="video-chrome">
           <span class="window-dots" aria-hidden="true"
             ><i></i><i></i><i></i
@@ -2613,7 +2716,7 @@
           aria-label="Huabu product demo video"
         >
           <source
-            src="https://github.com/microsoft/Huabu/releases/download/v0.9.0/Huabu-Video.mp4"
+            src="https://github.com/microsoft/Huabu/releases/download/media/huabu-overview.mp4"
             type="video/mp4"
           />
           <track
@@ -2626,6 +2729,109 @@
         </video>
       </div>
     </header>
+
+    <section id="ways" aria-labelledby="ways-title">
+      <h2 id="ways-title">Two ways to use Huabu</h2>
+      <div class="ways-grid">
+        <article>
+          <h3>On this computer</h3>
+          <p>
+            Use the agents you already have. Install Huabu, follow the setup
+            guide, and pick an agent.
+          </p>
+          <a href="./docs/">Get started →</a>
+        </article>
+        <article>
+          <h3>On all your devices</h3>
+          <p>
+            Host Huabu on one machine and connect the agents on your other
+            devices.
+          </p>
+          <a href="./docs/server-and-devices/">Set up a server or devices →</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="examples" aria-labelledby="examples-title">
+      <h2 id="examples-title">Huabu in Action</h2>
+      <div class="examples-grid">
+        <article id="agent-progress">
+          <video
+            controls
+            playsinline
+            preload="none"
+            poster="./media/progress.jpg"
+            aria-labelledby="progress-title"
+          >
+            <source
+              src="https://github.com/microsoft/Huabu/releases/download/media/huabu-agent-progress.mp4"
+              type="video/mp4"
+            />
+            <track
+              kind="captions"
+              src="./media/progress.en.vtt"
+              srclang="en"
+              label="English"
+              default
+            />
+            <track
+              kind="subtitles"
+              src="./media/progress.zh.vtt"
+              srclang="zh"
+              label="中文"
+            />
+          </video>
+          <h3 id="progress-title">See Progress at a Glance</h3>
+          <p>
+            Your agents update their progress on the canvas. No more scrolling
+            through chat history.
+          </p>
+        </article>
+        <article id="ink-sketch">
+          <video
+            controls
+            playsinline
+            preload="none"
+            poster="./media/sketch.jpg"
+            aria-labelledby="sketch-title"
+          >
+            <source
+              src="https://github.com/microsoft/Huabu/releases/download/media/huabu-ink-full.mp4"
+              type="video/mp4"
+            />
+          </video>
+          <h3 id="sketch-title">Sketch What You Mean</h3>
+          <p>
+            Draw a town on the canvas and work with your agent to turn the
+            sketch into a storyboard.
+          </p>
+        </article>
+        <article id="follow-up">
+          <a
+            href="./media/comment-on-everything.png"
+            aria-haspopup="dialog"
+            aria-label="Enlarge comment examples"
+          >
+            <img
+              src="./media/comment-on-everything.png"
+              loading="lazy"
+              alt="Comments on a note, image, PDF, code file, web page and AI reply"
+            />
+          </a>
+          <h3>Ask Right Where It Matters</h3>
+          <p>
+            Highlight text or mark an area on an image. Ask your agent about
+            exactly what you selected, without copying and pasting.
+          </p>
+        </article>
+      </div>
+      <dialog id="comment-preview" aria-label="Comment on everything">
+        <img
+          src="./media/comment-on-everything.png"
+          alt="Comments on a note, image, PDF, code file, web page and AI reply"
+        />
+      </dialog>
+    </section>
 
     <section
       class="canvas-story"
@@ -2729,26 +2935,23 @@
         <h2>
           Stop prompting into the void. <span>Start thinking on Huabu.</span>
         </h2>
-        <p>
-          Run Huabu from source as a desktop or web application. Desktop
-          installers are coming soon.
-        </p>
+        <p>Download the installer for Windows or macOS.</p>
         <div class="finale-actions">
           <a
             class="button primary"
+            href="https://github.com/microsoft/Huabu/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            >Download <span>↗</span></a
+          >
+          <a class="button" href="./docs/">Handbook <span>→</span></a>
+          <a
+            class="button"
             href="https://github.com/microsoft/Huabu"
             target="_blank"
             rel="noreferrer"
-            >View Huabu on GitHub <span>↗</span></a
+            >GitHub</a
           >
-          <a
-            class="button"
-            href="https://github.com/microsoft/Huabu#building-from-source"
-            target="_blank"
-            rel="noreferrer"
-            >Run from source</a
-          >
-          <a class="button" href="./docs/">Huabu Handbook <span>→</span></a>
         </div>
       </div>
     </footer>
@@ -4533,6 +4736,21 @@
           if (!raf) raf = requestAnimationFrame(render);
         }
         addEventListener('scroll', requestRender, { passive: true });
+        const preview = document.getElementById('comment-preview');
+        document
+          .querySelector('#follow-up a')
+          .addEventListener('click', (event) => {
+            if (
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey
+            )
+              return;
+            event.preventDefault();
+            preview.showModal();
+          });
+        preview.addEventListener('click', () => preview.close());
         addEventListener('resize', () => {
           updateStoryMetrics();
           requestRender(true);

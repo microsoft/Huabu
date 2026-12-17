@@ -59,6 +59,13 @@ export interface SpaceBlobs {
   readonly memory: BlobScope;
   /** Scratch an upload lands in before anything claims it. */
   readonly uploads: BlobScope;
+  /**
+   * Artifacts nothing uses any more, set aside before they are deleted.
+   *
+   * A blob keeps its artifact name here, so the sweep (or a person) can move
+   * one back. Nothing is served from this area.
+   */
+  readonly held: BlobScope;
 }
 
 /**
@@ -83,7 +90,13 @@ export const SPACE_MEMORY_BLOB_NAME = 'space.md';
  * rather than restated by the saga.
  */
 export function spaceBlobAreas(blobs: SpaceBlobs): readonly BlobScope[] {
-  return [blobs.artifacts, blobs.guide, blobs.memory, blobs.uploads];
+  return [
+    blobs.artifacts,
+    blobs.guide,
+    blobs.memory,
+    blobs.uploads,
+    blobs.held,
+  ];
 }
 
 export interface BlobInfo {
@@ -167,14 +180,56 @@ export interface BlobScope {
   materialize(name: string): Promise<BlobLease | null>;
 
   /**
-   * Remove every blob in this scope.
+   * Remove one blob. Resolves to whether it was there.
    *
-   * The only deletion this port offers, because deleting a Space is the
-   * only deletion the application performs today. Per-key deletion needs a
-   * reference-counting and GC design that is still open.
+   * The port removes the bytes it is told to and nothing more: whether a blob
+   * is still used is decided by the caller, which is the artifact sweep
+   * (`modules/artifact/sweep`). No other caller deletes by name.
    */
+  delete(name: string): Promise<boolean>;
+
+  /**
+   * Remove one blob only if it was last written at `updatedAt`, the time
+   * {@link list} or {@link head} reported. Resolves to whether it was removed:
+   * `false` when it is absent or has been written since.
+   *
+   * The comparison and the removal are one step with respect to writes this
+   * Server makes to the same name, so bytes written between a caller's look
+   * and its removal are never removed unseen. Another process writing the
+   * same name is not covered on Disk.
+   */
+  deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean>;
+
+  /** Remove every blob in this scope. Deleting a Space sweeps every area. */
   deleteAll(): Promise<void>;
+
+  /**
+   * Whether {@link moveIfUnchanged} into `to` costs no extra storage: the
+   * bytes stay where they are and only their name changes. Absent on a
+   * backend that cannot do that, and `false` when this Space's two areas are
+   * on different file systems.
+   */
+  canMoveTo?(to: MovableBlobArea): Promise<boolean>;
+
+  /**
+   * Move one blob to the same name in another area of this Space, only if it
+   * was last written at `updatedAt`. Resolves to whether it moved: `false`
+   * when it is absent, has been written since, or cannot be moved in place.
+   *
+   * The comparison and the move are one step with respect to writes this
+   * Server makes to the same name, like {@link deleteIfUnchanged}, and the
+   * moved blob counts as written now. Only offered where {@link canMoveTo}
+   * can say yes; it never copies.
+   */
+  moveIfUnchanged?(
+    name: string,
+    updatedAt: number,
+    to: MovableBlobArea,
+  ): Promise<boolean>;
 }
+
+/** The areas the artifact sweep moves blobs between. */
+export type MovableBlobArea = 'artifacts' | 'held';
 
 /** A connection to a blob backend. Process-wide; handles are derived. */
 export interface BlobStore {

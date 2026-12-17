@@ -1,13 +1,15 @@
 ---
 name: release
-description: Use ONLY when the user explicitly asks to cut a Huabu desktop release or tag a version. Bumps, commits, tags, and pushes the desktop version, triggering an Azure DevOps build and draft GitHub Release. Does not publish the draft.
+description: Use ONLY when the user explicitly asks to cut a Huabu desktop release, ship a build, or tag a version (including 发包, 发版, 打包发布). The only release path - bumps, commits, tags and pushes the desktop version, then Azure Pipelines builds, signs, notarizes and uploads to a draft GitHub Release. There is no GitHub Actions release workflow. Does not publish the draft.
 ---
 
 # Release
 
 Huabu ships exactly one artifact: the Huabu desktop (Electron) app. So there is one version per release, held in **`apps/desktop/package.json`**. A release bumps that version, makes one `Release vX.Y.Z` commit + annotated tag, and pushes the branch + tag.
 
-Pushing a `vX.Y.Z` tag triggers **`azure-pipelines.yml`** in Azure DevOps (Huabu pipeline definition `5568`), which builds and ESRP-signs the Windows/macOS artifacts and uploads them to a **draft** GitHub Release. The tag commit must belong to `main`, `release`, or `release/*`; feature-only tags fail before signing. See [the release architecture](../../../docs/architecture/desktop-auto-update.md#azure-pipelines-packaging) for pipeline configuration. This skill does **not** await the build or publish the draft.
+Pushing a `vX.Y.Z` tag triggers **`azure-pipelines.yml`** in Azure DevOps (Huabu pipeline definition `5568`), which builds and ESRP-signs the Windows/macOS artifacts and uploads them to a **draft** GitHub Release. The tag commit must belong to `main`, `release`, or `release/*`; feature-only tags fail before signing. See [the release architecture](../../../docs/architecture/desktop-auto-update.md#azure-pipelines-packaging) for pipeline configuration. This skill does **not** publish the draft; tracking the build is covered in [After the tag is pushed](#after-the-tag-is-pushed).
+
+**This is the only release path.** There is no GitHub Actions release workflow (`gh workflow run` and the Actions tab cannot release), and no local signing or upload. Never build installers by hand or upload release assets with `gh release upload`.
 
 The build handoff is **`run` = `bump` → `tag-push`**; public publication remains separate.
 
@@ -46,7 +48,29 @@ Options: `--dry-run` (print without running), `--yes` (confirm the push), `-m/--
 .agents/skills/release/scripts/release.sh run 0.3.0 --yes
 ```
 
-Then watch Azure DevOps → Huabu pipeline **5568** for the `v0.3.0` build; when it finishes, inspect the verified artifacts in the `v0.3.0` draft GitHub Release. The public update feed does not see the draft until it is published.
+## After the tag is pushed
+
+Azure Pipelines writes a GitHub commit status with context `release` on the tagged commit: `pending` (queued, then in progress), then `success`, `failure` or `error`. The description carries the Azure DevOps run number. Read the newest one (the API lists newest first):
+
+```bash
+SHA=$(git rev-parse vX.Y.Z^{commit})
+gh api "repos/microsoft/Huabu/commits/$SHA/statuses" \
+  --jq '[.[] | select(.context == "release")][0] | "\(.state) \(.created_at) \(.description)"'
+```
+
+Statuses belong to the commit, not to one run, so an older or overlapping run on the same commit (a nightly or manual build) can also write `release`. Ignore any status created before your tag push, and when several runs appear, follow the run number in the description that started after the push; if you cannot tell which run is the tag build, report that instead of guessing.
+
+Poll every 2-3 minutes (run it as a background wait, not a foreground sleep) until the state is no longer `pending`. Allow at most 2 hours; no status within about 10 minutes of the push, or still `pending` at the limit, is reported to the user instead of waited on forever. If nothing ever appears, check that the tag commit belongs to `main`, `release`, or `release/*`.
+
+On `success`, confirm the draft is complete:
+
+```bash
+gh release view vX.Y.Z --json isDraft,assets --jq '{isDraft, assets: [.assets[].name]}'
+```
+
+It must still be a draft and carry the full set from [Release artifacts electron-updater requires](../../../docs/architecture/desktop-auto-update.md#release-artifacts-electron-updater-requires): `*.zip`, `*.zip.blockmap` and `latest-mac.yml` for macOS (`*.dmg` is optional), and `*.exe`, `*.exe.blockmap` and `latest.yml` for Windows. Report any missing file. The public update feed does not see the draft until someone publishes it; publishing is a separate manual decision — do not do it unless asked.
+
+On `failure` or `error`, report the status description (it has the run number) to the user and let them read the failing stage in Azure DevOps; do not guess the cause. Fix forward: after the cause is fixed, cut a **new** version — tags are immutable and are never moved or deleted. Never fall back to building, signing or uploading anywhere else.
 
 ## Guardrails (built into the script)
 
@@ -58,7 +82,7 @@ Then watch Azure DevOps → Huabu pipeline **5568** for the `v0.3.0` build; when
 
 ## Pre-release (draft) builds
 
-For a build without a version commit/tag push, manually run ADO pipeline **5568** from `main`, `release`, or `release/*` with `releaseTag` such as `v0.3.0-rc.1`. It temporarily derives the app version from that parameter and uploads a draft. The manual GitHub Actions **"Release"** workflow remains a certificate-based fallback, not the ESRP path; do not run both publishers for the same tag concurrently.
+For a build without a version commit/tag push, manually run ADO pipeline **5568** from `main`, `release`, or `release/*` with `releaseTag` such as `v0.3.0-rc.1`. It temporarily derives the app version from that parameter and uploads a draft.
 
 ## Notes
 

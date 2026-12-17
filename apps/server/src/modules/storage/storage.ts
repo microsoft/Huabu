@@ -272,6 +272,7 @@ function composeSpace(storage: Storage, canvasId: string): Space {
     guide: guarded(blobs.guide),
     memory: guarded(blobs.memory),
     uploads: guarded(blobs.uploads),
+    held: guarded(blobs.held),
     diskTree:
       storage.profile.structured.kind === 'disk'
         ? diskSpaceTree(canvasId)
@@ -914,6 +915,18 @@ function guardedBlobScope(
     }
   }
 
+  const canMoveTo = delegate.canMoveTo?.bind(delegate);
+  const moveIfUnchanged = delegate.moveIfUnchanged?.bind(delegate);
+
+  function admitted<T>(operation: () => Promise<T>): Promise<T> {
+    return withSpacePutAdmission(workspaceKey, canvasId, async () => {
+      assertActiveWorkspace(workspaceKey, canvasId);
+      await requireSpace();
+      assertActiveWorkspace(workspaceKey, canvasId);
+      return operation();
+    });
+  }
+
   return {
     async put(name: string, body: Readable | Buffer): Promise<BlobInfo> {
       try {
@@ -954,9 +967,21 @@ function guardedBlobScope(
     materialize(name: string): Promise<BlobLease | null> {
       return delegate.materialize(name);
     },
+    delete(name: string): Promise<boolean> {
+      return delegate.delete(name);
+    },
+    deleteIfUnchanged(name: string, updatedAt: number): Promise<boolean> {
+      return delegate.deleteIfUnchanged(name, updatedAt);
+    },
     deleteAll(): Promise<void> {
       return delegate.deleteAll();
     },
+    // Both create folders or publish a file, so they are admitted like `put`.
+    canMoveTo: canMoveTo && ((to) => admitted(() => canMoveTo(to))),
+    moveIfUnchanged:
+      moveIfUnchanged &&
+      ((name, updatedAt, to) =>
+        admitted(() => moveIfUnchanged(name, updatedAt, to))),
   };
 }
 

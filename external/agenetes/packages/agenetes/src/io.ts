@@ -102,6 +102,46 @@ export function appendJsonLine(filePath: string, data: unknown): void {
 }
 
 /**
+ * Read a JSONL file into an array like {@link readJsonLines}, but refuse to
+ * guess: a file that exists and cannot be read, or a line that is not JSON,
+ * throws instead of reading as less than the file holds. For a caller that
+ * decides something from the whole file and must not act on a part of it.
+ *
+ * One tolerance: a final line with no line break after it that is not JSON
+ * is a write cut short, never an acknowledged record, and is skipped.
+ *
+ * @throws Error naming the file (and line) that could not be read.
+ */
+export function readJsonLinesStrict<T>(filePath: string): T[] {
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, 'utf-8');
+  } catch (error) {
+    // Only a file that is not there is an empty log; `existsSync` would say
+    // the same of a directory that cannot be searched.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw new Error(`Cannot read '${filePath}'`, { cause: error });
+  }
+  const lines = raw.split('\n');
+  // What follows the last line break: empty, or a write that may be unfinished.
+  const unterminated = lines.length - 1;
+  const out: T[] = [];
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    try {
+      out.push(JSON.parse(trimmed) as T);
+    } catch (error) {
+      if (index === unterminated) return;
+      throw new Error(`Cannot parse line ${index + 1} of '${filePath}'`, {
+        cause: error,
+      });
+    }
+  });
+  return out;
+}
+
+/**
  * Atomically OVERWRITE a JSONL file with exactly `items`, one per line
  * (write to a `.tmp` sibling, then rename), replacing any prior content.
  * Unlike {@link appendJsonLine} this is O(whole file) and is reserved for

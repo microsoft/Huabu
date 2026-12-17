@@ -258,7 +258,7 @@ cmd_tag_push() {
   log "Pushing ${branch} + ${tag} to origin (triggers Azure DevOps pipeline 5568)"
   run git -C "${repo_root}" push --atomic origin "${branch}" "refs/tags/${tag}"
 
-  log "Done. Follow Azure DevOps pipeline 5568 for ${tag}; inspect the draft before publishing."
+  log "Done. Track the 'release' commit status on ${tag} (gh api; see SKILL.md), then inspect the draft before publishing."
 }
 
 # --- run ---------------------------------------------------------------------

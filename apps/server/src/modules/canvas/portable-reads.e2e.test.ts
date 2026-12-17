@@ -560,6 +560,60 @@ describe('GET /canvas/:canvasId/preview-scene', () => {
 
 // ─── 4. Duplicate Space directories ─────────────────────────────────────────
 
+describe('Space catalogue with an unavailable sibling', () => {
+  it('opens a recovered Space while another record remains unavailable', async () => {
+    await seedSpace('healthy', 'Healthy Space', []);
+    await seedSpace('recovered', 'Recovered Space', []);
+    await seedSpace('offline', 'Offline Space', []);
+    const recovered = path.join(spaceDirectory('recovered'), 'space.json');
+    const offline = path.join(spaceDirectory('offline'), 'space.json');
+    const backup = path.join(workspacePath, '.saved-record');
+    cpSync(recovered, backup);
+    writeFileSync(recovered, '{broken');
+    writeFileSync(offline, '{broken');
+    refreshCanvasDirIndex();
+
+    expect((await app.inject('/canvas')).statusCode).toBe(200);
+    cpSync(backup, recovered);
+    expect((await app.inject('/canvas/recovered')).statusCode).toBe(200);
+    expect((await app.inject('/canvas/missing')).statusCode).toBe(500);
+    await expect(getStructuredStore().spaces().listIds()).rejects.toThrow();
+  });
+
+  it.each(['unreadable', 'malformed'])(
+    'lists and opens healthy Spaces while one record is %s',
+    async (failure) => {
+      await seedSpace('healthy', 'Healthy Space', []);
+      await seedSpace('offline', 'Offline Space', []);
+      const record = path.join(spaceDirectory('offline'), 'space.json');
+      const backup = path.join(workspacePath, '.saved-record');
+      cpSync(record, backup);
+      rmSync(record);
+      if (failure === 'unreadable') mkdirSync(record);
+      else writeFileSync(record, '{broken');
+      refreshCanvasDirIndex();
+
+      const list = () => app.inject({ method: 'GET', url: '/canvas' });
+      const partial = await list();
+      expect(partial.statusCode).toBe(200);
+      expect(partial.json().canvases).toEqual([
+        expect.objectContaining({ canvasId: 'healthy' }),
+      ]);
+      refreshCanvasDirIndex();
+      const opened = await app.inject({
+        method: 'GET',
+        url: '/canvas/healthy',
+      });
+      expect(opened.statusCode).toBe(200);
+      await expect(getStructuredStore().spaces().listIds()).rejects.toThrow();
+
+      rmSync(record, { recursive: true });
+      cpSync(backup, record);
+      expect((await list()).json().canvases).toHaveLength(2);
+    },
+  );
+});
+
 describe('two directories claiming one Space', () => {
   it('fails every catalogue read loudly and names both directories', async () => {
     await seedSpace('canvas-dupe', 'Duplicated', [

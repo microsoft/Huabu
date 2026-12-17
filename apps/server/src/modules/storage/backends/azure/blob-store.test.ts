@@ -194,3 +194,36 @@ it('scopes listing and deletion, excluding nested or foreign guide members', asy
     deleteSnapshots: 'include',
   });
 });
+it('deletes a blob only on the ETag it was compared on, and treats a change as an answer', async () => {
+  const h = harness();
+  await h.store.init();
+  const scope = h.store.space('space').artifacts;
+  h.blob.getProperties.mockResolvedValue({
+    lastModified: new Date(5000),
+    etag: '"v1"',
+  });
+  h.blob.deleteIfExists.mockResolvedValue({ succeeded: true });
+
+  expect(await scope.deleteIfUnchanged('file', 5000)).toBe(true);
+  expect(h.blob.deleteIfExists).toHaveBeenCalledWith(
+    expect.objectContaining({ conditions: { ifMatch: '"v1"' } }),
+  );
+
+  // Written since it was looked at: nothing is deleted.
+  h.blob.deleteIfExists.mockClear();
+  expect(await scope.deleteIfUnchanged('file', 4000)).toBe(false);
+  expect(h.blob.deleteIfExists).not.toHaveBeenCalled();
+
+  // Written between the comparison and the delete: Azure answers 412.
+  h.blob.deleteIfExists.mockRejectedValue({ statusCode: 412 });
+  expect(await scope.deleteIfUnchanged('file', 5000)).toBe(false);
+
+  // Gone, or any other failure.
+  h.blob.getProperties.mockRejectedValue({ statusCode: 404 });
+  expect(await scope.deleteIfUnchanged('file', 5000)).toBe(false);
+  const failure = Object.assign(new Error('service failure'), {
+    statusCode: 500,
+  });
+  h.blob.getProperties.mockRejectedValue(failure);
+  await expect(scope.deleteIfUnchanged('file', 5000)).rejects.toBe(failure);
+});

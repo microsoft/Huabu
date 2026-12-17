@@ -43,10 +43,17 @@ const groupsRaw: RawGroup[] = [
     items: [
       {
         to: '/docs',
-        label: 'Quick Start',
+        label: 'Basic Mode',
         description:
-          'Install Huabu, connect your existing agent, and start working together in a Space.',
-        load: () => import('./sections/QuickStart'),
+          'Install Huabu, connect an agent on your computer, and start working in a Space.',
+        load: () => import('./sections/BasicMode'),
+      },
+      {
+        to: '/docs/server-and-devices',
+        label: 'Server & Several Devices',
+        description:
+          'Run Huabu on a server or another machine, and use the agents on all your own devices.',
+        load: () => import('./sections/ServerAndDevices'),
       },
     ],
   },
@@ -110,6 +117,13 @@ const groupsRaw: RawGroup[] = [
   {
     label: 'Help',
     items: [
+      {
+        to: '/docs/faq',
+        label: 'FAQ',
+        description:
+          'Answers to setup problems that people have run into, with where each comes from.',
+        load: () => import('./sections/Faq'),
+      },
       {
         to: '/docs/reference/shortcuts',
         label: 'Keyboard Shortcuts',

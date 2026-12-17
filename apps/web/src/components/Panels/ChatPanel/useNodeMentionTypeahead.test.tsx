@@ -8,6 +8,7 @@ import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as canvasApi from '@/api/canvas';
+import { NodeMentionMenu } from '@/components/Nodes/shared/NodeMentionMenu';
 import { ChatSessionProvider, type ChatSession } from '@/hooks/useChatSession';
 import en from '@/i18n/resources/en/common.json';
 import useCanvasStore from '@/store/canvasStore';
@@ -18,12 +19,9 @@ import {
 import { useHiddenSpacesStore } from '@/store/hiddenSpacesStore';
 import { useSpaceDocumentStore } from '@/store/spaceDocumentStore';
 import { useWorkspaceStore } from '@/store/workspaceStore';
+import { parseNodeMention } from '@/utils/nodeMention';
 
-import { NodeMentionMenu } from './NodeMentionMenu';
-import {
-  parseNodeMention,
-  useNodeMentionTypeahead,
-} from './useNodeMentionTypeahead';
+import { useNodeMentionTypeahead } from './useNodeMentionTypeahead';
 
 const translations = createInstance();
 void translations.init({ lng: 'en', resources: { en: { translation: en } } });
