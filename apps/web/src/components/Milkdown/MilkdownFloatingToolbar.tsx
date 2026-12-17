@@ -33,7 +33,14 @@ import {
   Table2,
   Type,
 } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
@@ -59,9 +66,17 @@ import {
 } from '@/components/Common/menuStyles';
 import { Popover } from '@/components/Common/Popover';
 import { getAccentTokens } from '@/components/Nodes/design/accentTokens';
+import { usePressSettledIsNotMouse } from '@/hooks/useInputMode';
 import { useTrackAttention } from '@/hooks/useTrackAttention';
 import { useAnyGlobalModalOpen } from '@/store/globalModalUi';
 import { releaseAnchor } from '@/utils/pointerAnchor';
+import {
+  computeDockedPosition,
+  readVisualViewportBounds,
+  resolveDockBoundary,
+  subscribeVisualViewport,
+  type DockedPosition,
+} from '@/utils/selectionDock';
 import { trackTextSelectionGesture } from '@/utils/textSelectionGesture';
 
 import type { MilkdownInstance, MilkdownTextRange } from './createMilkdown';
@@ -264,6 +279,11 @@ export function MilkdownFloatingToolbar({
     !disabled &&
     !hiddenByGlobalModal &&
     (mode === 'edit' || hasTextSelection);
+  const docked = usePressSettledIsNotMouse(toolbarOpen || suspended);
+  const floatingElRef = useRef<HTMLDivElement | null>(null);
+  const [dockedPosition, setDockedPosition] = useState<DockedPosition | null>(
+    null,
+  );
   // Opened where the mouse was released when that is on the selection, else
   // centred under the selection itself.
   const anchorRect = useMemo(
@@ -272,17 +292,17 @@ export function MilkdownFloatingToolbar({
   );
   const anchoredToPointer = anchorRect !== selectionRect;
   const virtualSelectionReference = useMemo(() => {
-    if (!anchorRect) return null;
+    if (!anchorRect || docked) return null;
     return {
       getBoundingClientRect: () => anchorRect,
     };
-  }, [anchorRect]);
+  }, [anchorRect, docked]);
   const {
     refs: toolbarRefs,
     floatingStyles: toolbarStyles,
     isPositioned: toolbarPositioned,
   } = useFloating({
-    open: toolbarOpen,
+    open: toolbarOpen && !docked,
     placement: anchoredToPointer ? 'bottom-start' : 'bottom',
     middleware: [
       offset(8),
@@ -305,6 +325,56 @@ export function MilkdownFloatingToolbar({
   useLayoutEffect(() => {
     toolbarRefs.setPositionReference(virtualSelectionReference);
   }, [toolbarRefs, virtualSelectionReference]);
+
+  const updateDockedPosition = useCallback(() => {
+    if (!docked || (!toolbarOpen && !suspended)) {
+      setDockedPosition(null);
+      return;
+    }
+    const el = floatingElRef.current;
+    if (!el) return;
+    const dockBoundary = resolveDockBoundary(surfaceRef.current);
+    const bounds = readVisualViewportBounds(dockBoundary, {
+      includeSafeAreaBottom: true,
+    });
+    const margin = 12;
+    el.style.setProperty(
+      '--popover-available-width',
+      `${Math.max(0, bounds.right - bounds.left - margin * 2)}px`,
+    );
+    const panelRect = el.getBoundingClientRect();
+    setDockedPosition(
+      computeDockedPosition({
+        bounds,
+        panelWidth: panelRect.width,
+        panelHeight: panelRect.height,
+        margin,
+        dock: { avoidRect: selectionRect },
+      }),
+    );
+  }, [docked, selectionRect, surfaceRef, suspended, toolbarOpen]);
+
+  useLayoutEffect(() => {
+    updateDockedPosition();
+  }, [updateDockedPosition]);
+
+  useEffect(() => {
+    if (!docked || (!toolbarOpen && !suspended)) return;
+    const el = floatingElRef.current;
+    const dockBoundary = resolveDockBoundary(surfaceRef.current);
+    const ro = new ResizeObserver(() => updateDockedPosition());
+    if (el) ro.observe(el);
+    if (dockBoundary) ro.observe(dockBoundary);
+    const stopVisualViewport = subscribeVisualViewport(updateDockedPosition);
+    window.addEventListener('resize', updateDockedPosition);
+    window.addEventListener('scroll', updateDockedPosition, true);
+    return () => {
+      ro.disconnect();
+      stopVisualViewport();
+      window.removeEventListener('resize', updateDockedPosition);
+      window.removeEventListener('scroll', updateDockedPosition, true);
+    };
+  }, [docked, surfaceRef, suspended, toolbarOpen, updateDockedPosition]);
 
   useEffect(() => {
     setFormatting(readFormattingState(instance));
@@ -429,7 +499,10 @@ export function MilkdownFloatingToolbar({
   const formattingToolbar = (
     <FloatingToolbar
       className={cn(
-        'w-fit max-w-full flex-wrap',
+        'w-fit max-w-full',
+        docked
+          ? 'min-w-0 shrink [scrollbar-width:none] flex-nowrap overflow-x-auto [&::-webkit-scrollbar]:hidden'
+          : 'flex-wrap',
         conversationActions &&
           'canvas-context-toolbar selection-formatting-toolbar',
         className,
@@ -635,7 +708,7 @@ export function MilkdownFloatingToolbar({
               }}
               placeholder="x + y"
               aria-label={t('editor.inlineMath')}
-              className="border-edge-default bg-bg-default text-fg-default placeholder:text-fg-subtle focus:border-info h-7 w-56 rounded-sm border px-2 font-mono text-xs outline-none"
+              className="border-edge-default bg-bg-default text-fg-default placeholder:text-fg-subtle focus:border-info h-7 w-56 rounded-sm border px-2 font-mono text-xs outline-none [@media(pointer:coarse)]:text-base"
             />
             <Button
               type="submit"
@@ -656,8 +729,12 @@ export function MilkdownFloatingToolbar({
 
   return createPortal(
     <div
-      ref={toolbarRefs.setFloating}
+      ref={(node) => {
+        floatingElRef.current = node;
+        toolbarRefs.setFloating(node);
+      }}
       {...FLOATING_CHROME_PROPS}
+      data-popover-dock={docked ? dockedPosition?.edge : undefined}
       role="presentation"
       onKeyDown={(event) => {
         if (
@@ -676,11 +753,23 @@ export function MilkdownFloatingToolbar({
           setOpenPopover(null);
         }
       }}
-      style={{
-        ...toolbarStyles,
-        zIndex: 1000,
-        visibility: toolbarPositioned && !suspended ? 'visible' : 'hidden',
-      }}
+      style={
+        docked
+          ? {
+              position: 'fixed',
+              left: dockedPosition?.x ?? 0,
+              top: dockedPosition?.y ?? 0,
+              zIndex: 1000,
+              visibility:
+                dockedPosition !== null && !suspended ? 'visible' : 'hidden',
+            }
+          : {
+              ...toolbarStyles,
+              zIndex: 1000,
+              visibility:
+                toolbarPositioned && !suspended ? 'visible' : 'hidden',
+            }
+      }
     >
       <div className="selection-context-toolbar">
         {' '}

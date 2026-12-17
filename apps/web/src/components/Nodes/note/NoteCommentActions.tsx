@@ -52,6 +52,7 @@ export function NoteCommentActions({
         conversationActions={
           <SelectionCommentAction
             canvasId={canvasId}
+            boundary={surfaceRef.current}
             onEditingChange={setEditingComment}
             capture={() => {
               const captured = readSelection();

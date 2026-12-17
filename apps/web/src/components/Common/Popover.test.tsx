@@ -478,4 +478,110 @@ describe('Popover', () => {
       true,
     );
   });
+
+  it('docks centered within boundary ∩ visualViewport and flips to top when selection nears bottom', () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const boundary = document.createElement('div');
+    document.body.appendChild(boundary);
+    vi.spyOn(boundary, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(50, 40, 300, 600),
+    );
+
+    const listeners = new Map<string, Set<() => void>>();
+    const vv = {
+      offsetLeft: 0,
+      offsetTop: 0,
+      width: 400,
+      height: 640,
+      addEventListener: (type: string, cb: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)?.add(cb);
+      },
+      removeEventListener: (type: string, cb: () => void) => {
+        listeners.get(type)?.delete(cb);
+      },
+    };
+    vi.stubGlobal('visualViewport', vv);
+
+    try {
+      let panel: HTMLDivElement | null = null;
+      root = createRoot(container);
+      act(() => {
+        root?.render(
+          <Popover
+            boundary={boundary}
+            viewportMargin={10}
+            dock={{ avoidRect: new DOMRect(80, 120, 180, 24) }}
+            contentRef={(el) => {
+              if (el) {
+                vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(
+                  new DOMRect(0, 0, 100, 36),
+                );
+              }
+              panel = el;
+            }}
+          >
+            <span>Docked toolbar</span>
+          </Popover>,
+        );
+      });
+      // Re-run resize so the mocked panel dimensions take effect after mount.
+      act(() => window.dispatchEvent(new Event('resize')));
+      expect(panel).not.toBeNull();
+      expect((panel as unknown as HTMLElement).dataset.popoverDock).toBe(
+        'bottom',
+      );
+      expect((panel as unknown as HTMLElement).style.left).toBe('150px');
+      expect((panel as unknown as HTMLElement).style.top).toBe('594px');
+
+      // Shrink visualViewport (e.g. soft keyboard opens) and move selection near bottom.
+      vv.height = 460;
+      act(() => {
+        root?.render(
+          <Popover
+            boundary={boundary}
+            viewportMargin={10}
+            dock={{ avoidRect: new DOMRect(80, 410, 180, 24) }}
+            contentRef={(el) => {
+              panel = el;
+            }}
+          >
+            <span>Docked toolbar</span>
+          </Popover>,
+        );
+      });
+      expect((panel as unknown as HTMLElement).dataset.popoverDock).toBe('top');
+      expect((panel as unknown as HTMLElement).style.top).toBe('50px');
+
+      // Keyboard shrinks further while docked to bottom ('bottom' composer mode).
+      act(() => {
+        root?.render(
+          <Popover
+            boundary={boundary}
+            viewportMargin={10}
+            dock="bottom"
+            contentRef={(el) => {
+              panel = el;
+            }}
+          >
+            <span>Docked composer</span>
+          </Popover>,
+        );
+      });
+      expect((panel as unknown as HTMLElement).dataset.popoverDock).toBe(
+        'bottom',
+      );
+      expect((panel as unknown as HTMLElement).style.top).toBe('414px');
+
+      vv.height = 380;
+      act(() => {
+        for (const cb of listeners.get('resize') ?? []) cb();
+      });
+      expect((panel as unknown as HTMLElement).style.top).toBe('334px');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
 });
