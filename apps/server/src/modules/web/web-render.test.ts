@@ -104,6 +104,25 @@ describe('renderWebMarkdown', () => {
     expect(performance.now() - started).toBeLessThan(900);
   });
 
+  it('refuses requests beyond the queue instead of holding them all', async () => {
+    const results = await Promise.allSettled(
+      Array.from({ length: 45 }, (_, i) =>
+        renderWebMarkdown(`c/burst-${i}`, 'reader', `item ${i}`),
+      ),
+    );
+    const refused = results.filter(
+      (r) =>
+        r.status === 'rejected' &&
+        (r.reason as WebRenderError).reason === 'busy',
+    );
+    expect(refused.length).toBeGreaterThan(0);
+    expect(results.filter((r) => r.status === 'fulfilled').length).toBe(33);
+    // A refusal is not remembered against the content.
+    await expect(
+      renderWebMarkdown('c/burst-44', 'reader', 'item 44'),
+    ).resolves.toContain('item 44');
+  });
+
   it('survives a parse that exhausts memory', async () => {
     // 813 K characters: inside the size limit, and still exhausts the heap.
     const nested = Array.from(

@@ -107,6 +107,13 @@ describe('inlineDataBytes', () => {
     expect(inlineDataBytes('<p>plain page</p>')).toBe(0);
   });
 
+  it('counts DATA: and Data: URIs too', () => {
+    const uri = `Data:image/png;base64,${'A'.repeat(50)}`;
+    expect(
+      inlineDataBytes(`<img src="${uri}"><img src="${uri.toUpperCase()}">`),
+    ).toBe(uri.length * 2);
+  });
+
   it('counts base64 wrapped across lines inside a quoted attribute', () => {
     const wrapped = `data:image/png;base64,\n${'A'.repeat(76)}\n${'B'.repeat(76)}\n`;
     expect(inlineDataBytes(`<img src="${wrapped}">`)).toBe(wrapped.length);

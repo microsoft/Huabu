@@ -38,18 +38,27 @@ export class WebRenderError extends Error {
 /** Longer content is refused without being parsed. */
 export const MAX_RENDER_CHARS = 1_000_000;
 const RENDER_TIMEOUT_MS = 5_000;
+/** Requests that may wait for the worker; a few seconds of work at most. */
+const MAX_QUEUED_RENDERS = 32;
 const FAILURE_TTL_MS = 5 * 60_000;
 const MAX_REMEMBERED_FAILURES = 500;
 
 const lane = new WorkerLane<{ kind: WebRenderKind; markdown: string }, string>(
   'web-render.worker',
   new URL('./web-render.worker.ts', import.meta.url),
+  MAX_QUEUED_RENDERS,
 );
 
 /** Failure -> expiry time; insertion order doubles as eviction order. */
-const failures = new Map<string, { reason: WorkerFailure; until: number }>();
+const failures = new Map<
+  string,
+  { reason: Exclude<WorkerFailure, 'busy'>; until: number }
+>();
 
-function rememberFailure(key: string, reason: WorkerFailure): void {
+function rememberFailure(
+  key: string,
+  reason: Exclude<WorkerFailure, 'busy'>,
+): void {
   failures.delete(key);
   failures.set(key, { reason, until: Date.now() + FAILURE_TTL_MS });
   if (failures.size > MAX_REMEMBERED_FAILURES) {
@@ -100,6 +109,8 @@ export async function renderWebMarkdown(
   } catch (error) {
     if (!(error instanceof WorkerJobError)) throw error;
     const failure = new WebRenderError(error.reason, error.message);
+    // A full queue says nothing about this content.
+    if (error.reason === 'busy') throw failure;
     rememberFailure(key, error.reason);
     log.warn(
       { nodeKey, kind, reason: failure.reason, chars: markdown.length },

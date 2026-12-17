@@ -138,6 +138,11 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
         );
       } catch (error) {
         if (error instanceof WebRenderError) {
+          if (error.reason === 'busy') {
+            return reply
+              .code(503)
+              .send({ message: 'Rendering is busy, try again shortly' });
+          }
           return reply
             .code(422)
             .send({ message: 'Content could not be rendered' });

@@ -47,8 +47,11 @@ const RETRY_ADVICE =
 export function inlineDataBytes(source: string): number {
   let total = 0;
   let from = 0;
+  // The scheme is case-insensitive; lengths are unchanged for the ASCII that
+  // matters (the caller decodes the page as latin1).
+  const lower = source.toLowerCase();
   for (;;) {
-    const start = source.indexOf('data:', from);
+    const start = lower.indexOf('data:', from);
     if (start === -1) return total;
     from = start + 5;
     // The header must reach a comma within a bounded distance, with no

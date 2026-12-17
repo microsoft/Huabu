@@ -77,13 +77,19 @@ const MAX_HTML_BYTES = 20 * 1024 * 1024;
 
 /** Longer than any page should need; a parse past it is stopped. */
 const HTML_SNAPSHOT_TIMEOUT_MS = 30_000;
+/** Pages waiting for the worker, each held whole (up to 20 MiB) meanwhile. */
+const MAX_QUEUED_SNAPSHOTS = 8;
 
 const REMOTE_URL_RE = /^https?:\/\//i;
 
 const snapshotLane = new WorkerLane<
   { rawHtml: string; baseUrl?: string },
   WebSnapshot
->('web-html.worker', new URL('./web-html.worker.ts', import.meta.url));
+>(
+  'web-html.worker',
+  new URL('./web-html.worker.ts', import.meta.url),
+  MAX_QUEUED_SNAPSHOTS,
+);
 
 /** Run {@link htmlToSnapshot} in a worker thread so a heavy page cannot stall the Server. */
 async function snapshotHtml(

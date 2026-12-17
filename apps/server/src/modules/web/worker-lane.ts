@@ -15,7 +15,8 @@ const log = getLogger('worker-lane');
 /** A runaway job that exhausts memory ends the worker, not the Server. */
 const WORKER_HEAP_MB = 256;
 
-export type WorkerFailure = 'timeout' | 'failed';
+/** `busy`: the lane's queue was full, so the job was never run. */
+export type WorkerFailure = 'timeout' | 'failed' | 'busy';
 
 export class WorkerJobError extends Error {
   readonly reason: WorkerFailure;
@@ -55,10 +56,13 @@ export class WorkerLane<Req, Res> {
   /**
    * @param workerName Bundle file name without extension, next to `server.js`.
    * @param sourceUrl The worker's `.ts` file, used when running from source.
+   * @param maxQueued Jobs allowed to wait; more are refused as `busy`, so a
+   *   burst cannot pile up their payloads in memory.
    */
   constructor(
     private readonly workerName: string,
     private readonly sourceUrl: URL,
+    private readonly maxQueued: number,
   ) {}
 
   /**
@@ -71,6 +75,10 @@ export class WorkerLane<Req, Res> {
     precheck?: () => WorkerJobError | undefined,
   ): Promise<Res> {
     return new Promise<Res>((resolve, reject) => {
+      if (this.queue.length >= this.maxQueued) {
+        reject(new WorkerJobError('busy', 'Too many jobs are waiting'));
+        return;
+      }
       this.queue.push({
         id: this.nextJobId++,
         request,
@@ -133,7 +141,9 @@ export class WorkerLane<Req, Res> {
     if (this.current === job) this.current = undefined;
     if (outcome instanceof WorkerJobError) job.reject(outcome);
     else job.resolve(outcome);
-    this.pump();
+    // After the caller's own continuation, which may record this failure for
+    // the next job's `precheck` to find.
+    queueMicrotask(() => this.pump());
   }
 
   private pump(): void {
@@ -143,7 +153,7 @@ export class WorkerLane<Req, Res> {
     const refused = job.precheck?.();
     if (refused) {
       job.reject(refused);
-      this.pump();
+      queueMicrotask(() => this.pump());
       return;
     }
     this.current = job;
