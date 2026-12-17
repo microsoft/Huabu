@@ -119,6 +119,7 @@ export class AgentAutomationService {
             { content: automation.config.message, noWait: true },
           );
           automation.deliveries++;
+          automation.lastRunAt = at;
           automation.lastError = null;
           automation.nextRunAt =
             schedule.kind === 'once' ? null : at + schedule.everySeconds * 1000;

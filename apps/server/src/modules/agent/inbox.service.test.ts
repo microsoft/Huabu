@@ -447,6 +447,64 @@ describe('server Inbox consumer', () => {
     },
   );
 
+  it.each([false, true])(
+    'does not fail an aborted unaccepted invocation with an empty stream (request cancellation: %s)',
+    async (cancelRequest) => {
+      const entered = deferred();
+      const release = deferred();
+      const stopped = new AbortController();
+      const invoke = execution();
+      invoke.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return {
+          binding: { kind: 'internal' },
+          fixedTarget: null,
+          signal: stopped.signal,
+          acceptance: Promise.resolve(null),
+          events: (async function* () {})(),
+          dispose: async () => {},
+        };
+      });
+      const invocation = await inbox.submit(options('unstarted'), 'rfs');
+      await entered.promise;
+      vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+      await inbox.pauseForStop('canvas-inbox', 'thread-a');
+      stopped.abort();
+      if (cancelRequest)
+        await inbox.cancelUnacceptedRequest(
+          'canvas-inbox',
+          'thread-a',
+          'unstarted',
+        );
+      release.resolve();
+      expect(await invocation.acceptance).toBeNull();
+      if (cancelRequest)
+        await expect(invocation.events.next()).rejects.toThrow(
+          'stopped before acceptance',
+        );
+      else expect((await invocation.events.next()).done).toBe(true);
+      await vi.waitFor(async () =>
+        expect(
+          (await inbox.store.get('canvas-inbox', 'thread-a', 'unstarted'))
+            ?.status,
+        ).toBe(cancelRequest ? 'cancelled' : 'pending'),
+      );
+      if (!cancelRequest) {
+        await inbox.store.pause('canvas-inbox', 'thread-a', false);
+        vi.mocked(agentThreadService.isActive).mockReturnValue(false);
+        inbox.kick('canvas-inbox', 'thread-a', log);
+        await vi.waitFor(async () =>
+          expect(
+            (await inbox.store.get('canvas-inbox', 'thread-a', 'unstarted'))
+              ?.status,
+          ).toBe('accepted'),
+        );
+        expect(invoke).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
+
   it('does not replace the original stream observer when a duplicate admission is rejected', async () => {
     execution();
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
@@ -644,6 +702,29 @@ describe('server Inbox consumer', () => {
       onUnavailable: expect.any(Function),
     });
     expect(tick).toHaveBeenCalledWith('canvas-inbox', log);
+  });
+
+  it('continues polling healthy Workspaces when a sibling manifest is unavailable', async () => {
+    const repository = getWorkspaceRepository();
+    const healthy = getWorkspaceHandle();
+    if (!healthy) throw new Error('Missing test Workspace');
+    vi.mocked(repository.list).mockImplementation(async (_ids, options) => {
+      if (!options) throw new Error('Malformed Workspace manifest');
+      options.onUnavailable(
+        new Error('Malformed Workspace manifest'),
+        'damaged-workspace',
+      );
+      return [healthy];
+    });
+    const warn = vi.spyOn(log, 'warn');
+    const tick = vi.spyOn(inbox.automations, 'tickSpace');
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    await inbox.start();
+    expect(tick).toHaveBeenCalledWith('canvas-inbox', log);
+    expect(warn).toHaveBeenCalledWith(
+      { errorType: 'Error', workspaceId: 'damaged-workspace' },
+      'Workspace catalogue is incomplete during Inbox polling',
+    );
   });
 
   it('preserves the reply destination by falling back to full-envelope execution for Agent messages', async () => {
@@ -862,6 +943,71 @@ describe('server Inbox consumer', () => {
     expect(updated.nextRunAt).toBe(Date.parse('2026-12-16T14:25:00Z'));
     expect(updated.deliveries).toBe(1);
   });
+
+  it.each([false, true])(
+    'does not replay a delivered occurrence after an interval edit (message changed: %s)',
+    async (changeMessage) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T14:10:00Z'));
+      await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      const config = {
+        schemaVersion: 1,
+        type: 'scheduled-message',
+        name: 'Editable interval',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Original',
+          schedule: {
+            kind: 'interval',
+            startsAt: '2026-12-16T14:00:00Z',
+            everySeconds: 300,
+          },
+        },
+      } as const;
+      const saved = await inbox.automations.save('canvas-inbox', config);
+      await inbox.automations.tickSpace('canvas-inbox', log);
+      vi.setSystemTime(new Date('2026-12-16T14:11:00Z'));
+      await inbox.automations.save(
+        'canvas-inbox',
+        {
+          ...config,
+          config: {
+            ...config.config,
+            message: changeMessage ? 'Edited' : config.config.message,
+            schedule: { ...config.config.schedule, everySeconds: 600 },
+          },
+        },
+        saved.id,
+      );
+      await inbox.automations.tickSpace('canvas-inbox', log);
+      expect(
+        (await inbox.store.automations('canvas-inbox'))[0]?.automation,
+      ).toMatchObject({
+        enabled: true,
+        deliveries: 1,
+        nextRunAt: Date.parse('2026-12-16T14:20:00Z'),
+        lastError: null,
+      });
+      vi.setSystemTime(new Date('2026-12-16T14:20:00Z'));
+      await inbox.automations.tickSpace('canvas-inbox', log);
+      expect(
+        (await inbox.store.automations('canvas-inbox'))[0]?.automation,
+      ).toMatchObject({
+        enabled: true,
+        deliveries: 2,
+        nextRunAt: Date.parse('2026-12-16T14:30:00Z'),
+      });
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages.map(
+          (message) => message.id,
+        ),
+      ).toEqual([
+        `${saved.id}:${Date.parse('2026-12-16T14:10:00Z')}`,
+        `${saved.id}:${Date.parse('2026-12-16T14:20:00Z')}`,
+      ]);
+    },
+  );
 
   it('uses only one store read per poll for 100 paused or future Automations', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });

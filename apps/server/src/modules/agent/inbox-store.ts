@@ -83,6 +83,34 @@ export interface StoredMessage {
 const serialize = createKeyedMutex();
 const postgresSchemas = new WeakSet<Pool>();
 const namespace = 'huabu.agentexecution';
+function lastAutomationRun(
+  automation: Automation | undefined,
+): number | undefined {
+  if (!automation) return undefined;
+  if (automation.lastRunAt !== undefined) return automation.lastRunAt;
+  if (!automation.deliveries) return undefined;
+  // Legacy resources encode their last occurrence in the next-run deadline.
+  const schedule = automation.config.schedule;
+  return schedule.kind === 'once'
+    ? Date.parse(schedule.at)
+    : automation.nextRunAt === null
+      ? undefined
+      : automation.nextRunAt - schedule.everySeconds * 1000;
+}
+
+function nextAutomationRun(
+  schedule: AutomationConfig['config']['schedule'],
+  lastRunAt: number | undefined,
+): number | null {
+  const start = Date.parse(
+    schedule.kind === 'once' ? schedule.at : schedule.startsAt,
+  );
+  if (lastRunAt === undefined || start > lastRunAt) return start;
+  if (schedule.kind === 'once') return null;
+  const interval = schedule.everySeconds * 1000;
+  return start + (Math.floor((lastRunAt - start) / interval) + 1) * interval;
+}
+
 const schema = (foreignKey: string) => `
   CREATE TABLE IF NOT EXISTS agent_inboxes (
     extension_id INTEGER NOT NULL ${foreignKey},
@@ -648,6 +676,7 @@ export class InboxStore {
             statusCode: 404,
           });
         const schedule = config.config.schedule;
+        const lastRunAt = lastAutomationRun(previous);
         const changed =
           !previous ||
           JSON.stringify(previous.config.schedule) !== JSON.stringify(schedule);
@@ -662,10 +691,9 @@ export class InboxStore {
           ...config,
           id: input.id,
           nextRunAt: changed
-            ? Date.parse(
-                schedule.kind === 'once' ? schedule.at : schedule.startsAt,
-              )
+            ? nextAutomationRun(schedule, lastRunAt)
             : previous.nextRunAt,
+          ...(lastRunAt !== undefined ? { lastRunAt } : {}),
           deliveries: previous?.deliveries ?? 0,
           lastError: null,
         };
@@ -815,21 +843,35 @@ export class InboxStore {
       );
       if (!rows[0]) return;
       const current = automationSchema.parse(JSON.parse(String(rows[0].body)));
+      const sameSchedule =
+        current.nextRunAt === previous.nextRunAt &&
+        current.config.targetThreadId === previous.config.targetThreadId &&
+        JSON.stringify(current.config.schedule) ===
+          JSON.stringify(previous.config.schedule);
       if (
-        current.nextRunAt !== previous.nextRunAt ||
-        current.config.targetThreadId !== previous.config.targetThreadId ||
-        JSON.stringify(current.config.schedule) !==
-          JSON.stringify(previous.config.schedule) ||
-        (next.lastError !== null &&
-          JSON.stringify(current) !== JSON.stringify(previous))
+        next.lastError !== null &&
+        JSON.stringify(current) !== JSON.stringify(previous)
       )
         return;
+      if (!sameSchedule && next.deliveries <= previous.deliveries) return;
+      const lastRunAt =
+        next.lastRunAt === undefined
+          ? lastAutomationRun(current)
+          : Math.max(
+              lastAutomationRun(current) ?? next.lastRunAt,
+              next.lastRunAt,
+            );
       const updated: Automation = {
         ...current,
-        nextRunAt: next.nextRunAt,
-        deliveries: next.deliveries,
-        lastError: next.lastError,
-        enabled: current.enabled && next.enabled,
+        nextRunAt: sameSchedule
+          ? next.nextRunAt
+          : nextAutomationRun(current.config.schedule, lastRunAt),
+        deliveries: sameSchedule
+          ? next.deliveries
+          : current.deliveries + next.deliveries - previous.deliveries,
+        ...(lastRunAt !== undefined ? { lastRunAt } : {}),
+        lastError: sameSchedule ? next.lastError : current.lastError,
+        enabled: current.enabled && (!sameSchedule || next.enabled),
       };
       await s.query(
         'UPDATE agent_automations SET enabled=?,next_run_at=?,body=? WHERE extension_id=? AND id=?',

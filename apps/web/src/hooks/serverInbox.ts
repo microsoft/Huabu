@@ -17,7 +17,10 @@ export function hasServerInbox(
   return Boolean(session.ownerCanvasId);
 }
 
-export async function refreshServerInbox(session: ChatSession): Promise<void> {
+export async function refreshServerInbox(
+  session: ChatSession,
+  forceFullSnapshot = false,
+): Promise<void> {
   if (!hasServerInbox(session)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
@@ -41,7 +44,9 @@ export async function refreshServerInbox(session: ChatSession): Promise<void> {
   });
   const before = useChatStore.getState().threadsById[session.threadId];
   if (!before || before.isStopping) return;
-  const revision = before.serverInboxPollRevision;
+  const revision = forceFullSnapshot
+    ? undefined
+    : before.serverInboxPollRevision;
   const control = before.queueControlToken;
   const snapshot = await agentInboxApi.get(
     session.ownerCanvasId,

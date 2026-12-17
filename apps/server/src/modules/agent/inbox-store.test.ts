@@ -436,6 +436,117 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       });
     });
 
+    it.each([false, true])(
+      'preserves occurrence progress across repeated anchor edits (legacy metadata: %s)',
+      async (legacy) => {
+        const store = await setup();
+        const config = {
+          schemaVersion: 1,
+          id: randomUUID(),
+          type: 'scheduled-message',
+          name: 'Interval',
+          enabled: true,
+          config: {
+            targetThreadId: 'thread-a',
+            message: 'Continue',
+            schedule: {
+              kind: 'interval',
+              startsAt: '2026-12-16T14:00:00Z',
+              everySeconds: 300,
+            },
+          },
+        } as const;
+        const saved = await store.saveAutomation('canvas-inbox', config, null);
+        const at = Date.parse('2026-12-16T14:10:00Z');
+        await store.finishAutomation('canvas-inbox', saved, {
+          ...saved,
+          deliveries: 1,
+          nextRunAt: at + 300_000,
+          ...(!legacy ? { lastRunAt: at } : {}),
+        });
+        const shifted = await store.saveAutomation(
+          'canvas-inbox',
+          {
+            ...config,
+            config: {
+              ...config.config,
+              schedule: {
+                kind: 'interval',
+                startsAt: '2026-12-16T14:01:00Z',
+                everySeconds: 600,
+              },
+            },
+          },
+          null,
+        );
+        expect(shifted).toMatchObject({
+          lastRunAt: at,
+          nextRunAt: at + 60_000,
+        });
+        if (!mounted) throw new Error('Missing test Workspace');
+        await mounted.reopen();
+        const restored = await store.saveAutomation(
+          'canvas-inbox',
+          config,
+          null,
+        );
+        expect(restored).toMatchObject({
+          lastRunAt: at,
+          nextRunAt: at + 300_000,
+          deliveries: 1,
+        });
+      },
+    );
+
+    it('records an in-flight occurrence across a concurrent schedule replacement', async () => {
+      const store = await setup();
+      const config = {
+        schemaVersion: 1,
+        id: randomUUID(),
+        type: 'scheduled-message',
+        name: 'Interval',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Continue',
+          schedule: {
+            kind: 'interval',
+            startsAt: '2026-12-16T14:00:00Z',
+            everySeconds: 300,
+          },
+        },
+      } as const;
+      const saved = await store.saveAutomation('canvas-inbox', config, null);
+      await store.saveAutomation(
+        'canvas-inbox',
+        {
+          ...config,
+          config: {
+            ...config.config,
+            message: 'Edited',
+            schedule: { ...config.config.schedule, everySeconds: 600 },
+          },
+        },
+        null,
+      );
+      const at = Date.parse('2026-12-16T14:10:00Z');
+      await store.finishAutomation('canvas-inbox', saved, {
+        ...saved,
+        deliveries: 1,
+        lastRunAt: at,
+        nextRunAt: at + 300_000,
+      });
+      expect(
+        (await store.automations('canvas-inbox'))[0]?.automation,
+      ).toMatchObject({
+        config: { message: 'Edited', schedule: { everySeconds: 600 } },
+        deliveries: 1,
+        lastRunAt: at,
+        nextRunAt: at + 600_000,
+        enabled: true,
+      });
+    });
+
     it('enforces the Space automation limit inside concurrent writes while allowing updates', async () => {
       const store = await setup();
       const automation: Automation = {

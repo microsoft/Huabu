@@ -112,6 +112,7 @@ export const automationConfigSchema = z.discriminatedUnion('type', [
 export const automationSchema = scheduledMessageSchema.extend({
   id: z.string().uuid(),
   nextRunAt: z.number().nullable(),
+  lastRunAt: z.number().optional(),
   deliveries: z.number().int().nonnegative(),
   lastError: z.string().nullable(),
 });

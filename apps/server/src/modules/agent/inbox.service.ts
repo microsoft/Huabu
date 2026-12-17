@@ -427,13 +427,15 @@ export class AgentInboxService {
         await acceptance;
         if (failed && !invocation.signal.aborted)
           await this.store.pause(payload.canvasId, payload.threadId, true);
-        if (!accepted)
+        if (!accepted) {
+          const aborted = signal.aborted || invocation.signal.aborted;
           await this.store.state(
             payload.canvasId,
             message.id,
-            'failed',
-            'Agent did not accept the message',
+            aborted ? 'pending' : 'failed',
+            aborted ? undefined : 'Agent did not accept the message',
           );
+        }
       } finally {
         await invocation.dispose();
       }
@@ -743,10 +745,17 @@ export class AgentInboxService {
   }
 
   private async tick() {
-    if (this.ticking || this.closed || !this.logger) return;
+    const logger = this.logger;
+    if (this.ticking || this.closed || !logger) return;
     this.ticking = true;
     try {
-      for (const workspace of await getWorkspaceRepository().list()) {
+      for (const workspace of await getWorkspaceRepository().list(undefined, {
+        onUnavailable: (error, workspaceId) =>
+          logger.warn(
+            { errorType: error.name, workspaceId },
+            'Workspace catalogue is incomplete during Inbox polling',
+          ),
+      })) {
         if (this.closed) break;
         try {
           const scope = await openWorkspace(workspace);
@@ -755,7 +764,7 @@ export class AgentInboxService {
               .spaces()
               .list({
                 onUnavailable: (error) =>
-                  this.logger!.warn(
+                  logger.warn(
                     { errorType: error.name },
                     'Space catalogue is incomplete during Inbox polling',
                   ),
@@ -777,9 +786,9 @@ export class AgentInboxService {
                   canvasId,
                 ))
                   this.kick(canvasId, threadId);
-                await this.automations.tickSpace(canvasId, this.logger!);
+                await this.automations.tickSpace(canvasId, logger);
               } catch (error) {
-                this.logger!.error(
+                logger.error(
                   { err: error, canvasId },
                   'Space Inbox polling failed',
                 );
@@ -787,14 +796,14 @@ export class AgentInboxService {
             }
           });
         } catch (error) {
-          this.logger.error(
+          logger.error(
             { err: error, workspaceId: workspace.workspaceId },
             'Workspace Inbox polling failed',
           );
         }
       }
     } catch (error) {
-      this.logger.error({ err: error }, 'Automation discovery failed');
+      logger.error({ err: error }, 'Automation discovery failed');
     } finally {
       this.ticking = false;
     }

@@ -560,6 +560,63 @@ describe('server-owned Inbox UI', () => {
     expect(mocks.stream).not.toHaveBeenCalled();
   });
 
+  it('reconciles an accepted message after a delayed admission receipt without weakening revision guards', async () => {
+    const input = prepared('Already accepted');
+    const chat = useChatStore.getState();
+    chat.enqueueTurn(session.threadId, {
+      id: 'late-receipt',
+      status: 'pending',
+      prepared: input,
+    });
+    let receive!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      mocks.submit.mockImplementationOnce(() => {
+        resolve();
+        return new Promise((done) => {
+          receive = () => done({ messageId: 'late-receipt', status: 'queued' });
+        });
+      });
+    });
+    const submitting = submitQueuedAgentTurn(input, 'late-receipt');
+    await entered;
+    mocks.get.mockResolvedValueOnce({
+      paused: false,
+      revision: 5,
+      messages: [],
+    });
+    await refreshServerInbox(session);
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toHaveLength(1);
+    mocks.get.mockImplementationOnce(async (_canvas, _thread, revision) =>
+      revision === undefined
+        ? { paused: false, revision: 5, messages: [] }
+        : null,
+    );
+    receive();
+    await submitting;
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+    expect(
+      useChatStore.getState().threadsById[session.threadId]
+        .serverInboxPollRevision,
+    ).toBe(5);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 4,
+      messages: [remote('late-receipt')],
+    });
+    await refreshServerInbox(session);
+    expect(useChatStore.getState().threadsById[session.threadId]).toMatchObject(
+      {
+        queuedTurns: [],
+        queuePaused: false,
+        serverInboxPollRevision: 5,
+      },
+    );
+  });
+
   it('sends waiting messages to the server while a turn is running, without a browser execution consumer', async () => {
     const chat = useChatStore.getState();
     chat.setThreadLoading(session.threadId, true);

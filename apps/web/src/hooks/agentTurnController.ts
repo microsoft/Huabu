@@ -1094,7 +1094,7 @@ export async function submitQueuedAgentTurn(
           },
         };
       });
-      await refreshServerInbox(session);
+      await refreshServerInbox(session, true);
     } catch (error) {
       useChatStore.setState((state) => {
         const thread = state.threadsById[session.threadId];

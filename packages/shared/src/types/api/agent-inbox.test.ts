@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { automationConfigSchema } from './agent-inbox.js';
+import { automationConfigSchema, automationSchema } from './agent-inbox.js';
 
 const config = {
   schemaVersion: 1,
@@ -22,6 +22,28 @@ const config = {
 };
 
 describe('Automation contract', () => {
+  it('accepts legacy resources and a server-owned occurrence watermark, but not client configuration metadata', () => {
+    const resource = {
+      ...config,
+      id: 'a7d604e7-9c2c-4c79-888f-d3258af6870d',
+      nextRunAt: 1797429900000,
+      deliveries: 1,
+      lastError: null,
+    };
+    expect(automationSchema.safeParse(resource).success).toBe(true);
+    expect(
+      automationSchema.parse({ ...resource, lastRunAt: 1797429600000 })
+        .lastRunAt,
+    ).toBe(1797429600000);
+    expect(
+      automationSchema.safeParse({ ...resource, lastRunAt: 'invalid' }).success,
+    ).toBe(false);
+    expect(
+      automationConfigSchema.safeParse({ ...config, lastRunAt: 1797429600000 })
+        .success,
+    ).toBe(false);
+  });
+
   it('requires a supported version, type-specific config and a bounded interval', () => {
     expect(automationConfigSchema.safeParse(config).success).toBe(true);
     for (const invalid of [
