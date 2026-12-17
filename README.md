@@ -20,7 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
 </p>
 
-Huabu keeps your notes, files, conversations, and your agents' results together in one Space.
+Huabu is a desktop and web app for working with several AI agents in one shared Space.
 
 **Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
 

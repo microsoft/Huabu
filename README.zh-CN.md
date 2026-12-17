@@ -20,7 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
 </p>
 
-Huabu 把你的笔记、文件、对话和 agent 的成果放在同一个 Space 里。
+Huabu 是一个桌面和网页应用，让你在同一个 Space 里和多个 AI agent 一起工作。
 
 **自带 agent。** 接入你已经在用的 agent。它们保留各自的模型、工具和权限。
 
