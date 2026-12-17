@@ -868,6 +868,39 @@ describe('importForeignNodeSources — heavy staged web pages', () => {
     ).rejects.toThrow(NodeSourceError);
     expect(await space(canvasId).artifacts.list()).toEqual([]);
   });
+
+  it('keeps a valid sibling upload when another page in the batch is refused', async () => {
+    const canvasId = 'c-web-local';
+    const good = stageUpload(canvasId, 'good.html', '<h1>good</h1>');
+    const image = `data:image/png;base64,${Buffer.alloc(46_000, 7).toString('base64')}`;
+    stageUpload(
+      canvasId,
+      'heavy2.html',
+      `<html><body>${`<img src="${image}">`.repeat(37)}</body></html>`,
+    );
+    const page = (src: string, x: number) => ({
+      nodeType: 'web' as const,
+      data: { src, label: src },
+      position: { x, y: 0 },
+    });
+
+    await expect(
+      importForeignNodeSources(
+        canvasId,
+        [
+          {
+            type: 'CREATE_NODES',
+            nodes: [
+              page('upload/good.html', 0),
+              page('upload/heavy2.html', 400),
+            ],
+          },
+        ],
+        { agentCovers: true },
+      ),
+    ).rejects.toThrow(NodeSourceError);
+    expect(existsSync(good)).toBe(true);
+  });
 });
 
 describe('importForeignNodeSources — portable artifact keys and non-Disk storage', () => {

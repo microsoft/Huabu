@@ -351,7 +351,9 @@ export async function importForeignNodeSources(
             data?.['src'],
             mode.allowRemoteDownload,
             mode.allowedLocalExtensions,
-            undefined,
+            // Reclaimed once the whole batch is accepted, so a refused batch
+            // can be corrected and sent again.
+            stagedCoverUploads,
             stagedCoverUploads,
           );
           if (node.nodeType === 'web') {
@@ -391,7 +393,9 @@ export async function importForeignNodeSources(
             entry.patch?.['src'],
             mode.allowRemoteDownload,
             mode.allowedLocalExtensions,
-            undefined,
+            // Reclaimed once the whole batch is accepted, so a refused batch
+            // can be corrected and sent again.
+            stagedCoverUploads,
             stagedCoverUploads,
           );
           if (targetType === 'web' && entry.patch?.['src'] !== undefined) {
@@ -717,7 +721,9 @@ async function copyToArtifact(
     const normalized = resolvedRel.split(path.sep).join('/');
     if (!normalized.startsWith(UPLOAD_DIR_NAME + '/')) return key;
     // A caller that may still reject the batch reclaims the upload itself.
-    if (deferredUploads) deferredUploads.push(absPath);
+    if (deferredUploads) {
+      if (!deferredUploads.includes(absPath)) deferredUploads.push(absPath);
+    }
     // Already owed to a cover in this batch: its owner decides when it goes.
     else if (!keptUploads?.includes(absPath)) {
       try {
