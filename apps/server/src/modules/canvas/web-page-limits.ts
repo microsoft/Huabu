@@ -85,28 +85,52 @@ export function inlineDataBytes(source: string): number {
   }
 }
 
-/** A web page the Agent may not attach, as a message the Agent can act on; `null` when acceptable. */
+function sizeProblem(name: string, size: number): string | null {
+  return size > MAX_AGENT_PAGE_BYTES
+    ? `Page ${name} is ${mib(size)}, over the ${mib(MAX_AGENT_PAGE_BYTES)} limit. ${RETRY_ADVICE}`
+    : null;
+}
+
+function inlineProblem(name: string, inline: number): string | null {
+  return inline > MAX_AGENT_PAGE_INLINE_BYTES
+    ? `Page ${name} embeds ${kib(inline)} of inline data: images or fonts, over the ${kib(MAX_AGENT_PAGE_INLINE_BYTES)} limit. ${RETRY_ADVICE}`
+    : null;
+}
+
+/**
+ * A page the Agent is about to store, as a message the Agent can act on;
+ * `null` when acceptable. Checked before the bytes are written, so a refused
+ * page leaves nothing behind.
+ */
+export function agentPageBytesProblem(
+  name: string,
+  bytes: Buffer,
+): string | null {
+  return (
+    sizeProblem(name, bytes.length) ??
+    // Only a page larger than the inline budget can exceed it.
+    (bytes.length > MAX_AGENT_PAGE_INLINE_BYTES
+      ? inlineProblem(name, inlineDataBytes(bytes.toString('latin1')))
+      : null)
+  );
+}
+
+/** A stored page the Agent may not attach, as a message; `null` when acceptable. */
 export async function agentPageProblem(
   artifacts: BlobScope,
   key: string,
 ): Promise<string | null> {
   const info = await artifacts.head(key);
   if (!info) return null;
-  if (info.size > MAX_AGENT_PAGE_BYTES) {
-    return `Page ${key} is ${mib(info.size)}, over the ${mib(MAX_AGENT_PAGE_BYTES)} limit. ${RETRY_ADVICE}`;
-  }
-  // Only a page larger than the inline budget can exceed it.
-  if (info.size <= MAX_AGENT_PAGE_INLINE_BYTES) return null;
-  const inline = await scans.run(async () => {
+  const tooBig = sizeProblem(key, info.size);
+  if (tooBig || info.size <= MAX_AGENT_PAGE_INLINE_BYTES) return tooBig;
+  return scans.run(async () => {
     const read = await artifacts.open(key);
-    if (!read) return 0;
+    if (!read) return null;
     const chunks: Buffer[] = [];
     for await (const chunk of read.body) chunks.push(chunk as Buffer);
-    return inlineDataBytes(Buffer.concat(chunks).toString('latin1'));
+    return agentPageBytesProblem(key, Buffer.concat(chunks));
   });
-  return inline > MAX_AGENT_PAGE_INLINE_BYTES
-    ? `Page ${key} embeds ${kib(inline)} of inline data: images or fonts, over the ${kib(MAX_AGENT_PAGE_INLINE_BYTES)} limit. ${RETRY_ADVICE}`
-    : null;
 }
 
 /** A `data:` URI used as a web node's `src`, as a message; `null` when acceptable. */

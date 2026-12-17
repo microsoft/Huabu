@@ -838,6 +838,38 @@ describe('importForeignNodeSources — PDF covers', () => {
   });
 });
 
+describe('importForeignNodeSources — heavy staged web pages', () => {
+  it('refuses a staged page over the inline budget before copying it into artifacts', async () => {
+    const canvasId = 'c-web-local';
+    const image = `data:image/png;base64,${Buffer.alloc(46_000, 7).toString('base64')}`;
+    stageUpload(
+      canvasId,
+      'heavy.html',
+      `<html><body>${`<img src="${image}">`.repeat(37)}</body></html>`,
+    );
+
+    await expect(
+      importForeignNodeSources(
+        canvasId,
+        [
+          {
+            type: 'CREATE_NODES',
+            nodes: [
+              {
+                nodeType: 'web',
+                data: { src: 'upload/heavy.html', label: 'Heavy' },
+                position: { x: 0, y: 0 },
+              },
+            ],
+          },
+        ],
+        { agentCovers: true },
+      ),
+    ).rejects.toThrow(NodeSourceError);
+    expect(await space(canvasId).artifacts.list()).toEqual([]);
+  });
+});
+
 describe('importForeignNodeSources — portable artifact keys and non-Disk storage', () => {
   it('accepts .htm and .mhtml local uploads and bare artifact keys on web nodes', async () => {
     const canvasId = 'c-web-local';

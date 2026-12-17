@@ -39,7 +39,11 @@ import {
 } from '@huabu/shared';
 
 import { assertCurrentCanvasNodeTypes } from './canvas-write-policy.js';
-import { agentDataSrcProblem, agentPageProblem } from './web-page-limits.js';
+import {
+  agentDataSrcProblem,
+  agentPageBytesProblem,
+  agentPageProblem,
+} from './web-page-limits.js';
 import { getLogger } from '../../utils/logger.js';
 import {
   safeResolve,
@@ -220,6 +224,14 @@ export async function reclaimStagedUploads(
     absPaths.map((absPath) => rm(absPath, { force: true }).catch(noop)),
   );
 }
+
+/** Refuse a page the Agent may not store before any of its bytes are written. */
+function assertPageBytesWithinLimits(name: string, bytes: Buffer): void {
+  const problem = agentPageBytesProblem(name, bytes);
+  if (problem) throw new NodeSourceError(problem);
+}
+
+const HTML_PAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.html', '.htm']);
 
 async function assertValidWebSrc(
   canvasId: string,
@@ -593,6 +605,9 @@ async function resolveImportedSrc(
         }
         const bytes = await handle.uploads.read(uploadName);
         if (!bytes) return null;
+        if (allowedLocalExtensions && HTML_PAGE_EXTENSIONS.has(localExt)) {
+          assertPageBytesWithinLimits(uploadName, bytes);
+        }
         const ext = path.extname(uploadName) || '.bin';
         const key = `${createId('artifact')}${ext}`;
         await handle.artifacts.put(key, bytes);
@@ -651,6 +666,7 @@ async function resolveImportedSrc(
     resolvedPhysicalRel,
     deferredUploads,
     keptUploads,
+    Boolean(allowedLocalExtensions) && HTML_PAGE_EXTENSIONS.has(localExt),
   );
 }
 
@@ -665,12 +681,14 @@ async function copyToArtifact(
   resolvedRel: string,
   deferredUploads?: string[],
   keptUploads?: readonly string[],
+  agentPage = false,
 ): Promise<string | null> {
   try {
     const ext = path.extname(absPath) || '.bin';
     const id = createId('artifact');
     const key = `${id}${ext}`;
     const buffer = await readFile(absPath);
+    if (agentPage) assertPageBytesWithinLimits(path.basename(absPath), buffer);
     await space(canvasId).artifacts.put(key, buffer);
 
     // Move semantics: reclaim RFS scratch uploads once they are safely
@@ -690,6 +708,7 @@ async function copyToArtifact(
     }
     return key;
   } catch (err) {
+    if (err instanceof NodeSourceError) throw err;
     log.warn(
       { err, absPath },
       'Failed to import local node src into artifacts',
