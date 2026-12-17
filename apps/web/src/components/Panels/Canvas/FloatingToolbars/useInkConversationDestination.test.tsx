@@ -31,6 +31,7 @@ function Probe({ spaceAssistant }: { spaceAssistant: boolean }) {
     selectionSession,
     spaceAssistant,
     conversations,
+    sourceNodes: [],
   });
   return null;
 }

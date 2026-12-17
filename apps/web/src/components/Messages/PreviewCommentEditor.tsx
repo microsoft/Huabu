@@ -49,7 +49,10 @@ export function PreviewCommentEditor({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const target = useCommentDestination(capture.source.canvasId);
+  const target = useCommentDestination(
+    capture.source.canvasId,
+    'nodeId' in capture.source ? capture.source.nodeId : undefined,
+  );
   const [stagingError, setStagingError] = useState(false);
   const canWrite = useSpaceCanWrite(capture.source.canvasId || null);
   // The Space Assistant is a destination for a Space the person can write to;

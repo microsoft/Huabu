@@ -57,6 +57,11 @@ export interface ResourceAccess {
     level: AccessLevel,
     resources: readonly HuabuResource[],
   ): Promise<boolean[]>;
+  /** As `canMany`, but preserves each resource's lookup error in the shared scope. */
+  canManySettled?(
+    level: AccessLevel,
+    resources: readonly HuabuResource[],
+  ): Promise<PromiseSettledResult<boolean>[]>;
   /** Make the caller the owner of a resource it has just created. */
   claim(resource: HuabuResource): Promise<void>;
   /**

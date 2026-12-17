@@ -225,7 +225,10 @@ export function DocumentCommentEditor({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const target = useCommentDestination(canvasId);
+  const target = useCommentDestination(
+    canvasId,
+    quote.source && 'nodeId' in quote.source ? quote.source.nodeId : undefined,
+  );
   const staged = useRef(false);
   const [newChoice, setNewChoice] = useState<AgentChoice | null>(null);
   const profiles = useAcpProfiles();

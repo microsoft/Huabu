@@ -5,10 +5,10 @@ import { Bot, Settings as SettingsIcon } from 'lucide-react';
 
 import {
   Callout,
-  CodeBlock,
   DocImage,
   DocLink,
   H2,
+  H3,
   P,
   PageLayout,
   Shortcut,
@@ -17,90 +17,63 @@ import {
 import { NODE_ICON } from '../config/nodeIcons';
 
 const toc: TocEntry[] = [
-  { id: '1-run-huabu-from-source', label: 'Run Huabu from source' },
-  { id: '2-choose-a-home-folder', label: 'Choose a Home Folder' },
-  { id: '3-connect-your-agent', label: 'Connect your agent' },
-  { id: '4-create-a-space', label: 'Create a Space' },
-  { id: '5-add-content-to-your-space', label: 'Add content to your Space' },
-  { id: '6-think-and-work-with-ai', label: 'Think and work with AI' },
+  { id: '1-install-huabu', label: 'Install Huabu' },
+  { id: '2-follow-the-setup-guide', label: 'Follow the setup guide' },
+  { id: '3-create-a-space', label: 'Create a Space' },
+  { id: '4-add-content-to-your-space', label: 'Add content to your Space' },
+  { id: '5-think-and-work-with-ai', label: 'Think and work with AI' },
 ];
 
-export default function QuickStart() {
+export default function BasicMode() {
   return (
     <PageLayout
-      title="Quick Start"
-      description="Run Huabu, connect an agent you already use, and start working together in your first Space."
+      title="Basic Mode"
+      description="Install Huabu, follow the setup guide, and start working in a Space."
       toc={toc}
     >
-      <span id="1-download-and-install-huabu" />
-      <H2>1. Run Huabu from source</H2>
       <P>
-        Running from source is the recommended way to use Huabu. Desktop
-        installers are coming soon.
+        This is the usual way to use Huabu: everything runs on your own
+        computer. To run Huabu on a server, or to use agents on several devices,
+        see{' '}
+        <DocLink href="/docs/server-and-devices">
+          Server &amp; Several Devices
+        </DocLink>
+        .
       </P>
+
+      <H2>1. Install Huabu</H2>
       <P>
-        Requirements: Node.js 24.16.0+ and pnpm 10+. Get the source from{' '}
-        <DocLink href="https://github.com/microsoft/Huabu">GitHub</DocLink>,
-        then install dependencies in the repository directory:
-      </P>
-      <CodeBlock language="bash">pnpm install</CodeBlock>
-      <P>Start the desktop application:</P>
-      <CodeBlock language="bash">pnpm start:desktop</CodeBlock>
-      <P>Or start the web application:</P>
-      <CodeBlock language="bash">pnpm start:web</CodeBlock>
-      <P>
-        For the web application, open the server address printed in the
-        terminal. See the{' '}
-        <DocLink href="https://github.com/microsoft/Huabu#building-from-source">
-          README
+        Download the installer from{' '}
+        <DocLink href="https://github.com/microsoft/Huabu/releases/latest">
+          GitHub Releases
         </DocLink>{' '}
-        for more setup options.
+        (macOS builds are zip files for now). Updates arrive inside the app.
       </P>
 
-      <H2>2. Choose a Home Folder</H2>
+      <H2>2. Follow the setup guide</H2>
       <P>
-        On first launch, Huabu suggests a folder to open as your{' '}
-        <strong>Home</strong>; keep it or choose another. Huabu stores your
-        Spaces and their materials in this folder so you can choose where your
-        work lives.
+        The first launch opens a short setup guide. Choose a Home folder for
+        your Spaces, then check the agents Huabu found. You can reopen the guide
+        from the <strong>Setup guide</strong> menu item.
       </P>
-
-      <H2>3. Connect your agent</H2>
+      <H3>If you do not see your agent</H3>
       <P>
-        Huabu is a visual workspace for the agents you already use. Install a
-        supported ACP-compatible agent or adapter and complete its sign-in on
-        the device where it will run. Open <strong>Settings</strong> (
+        Install it and sign in once in a terminal. Claude and Codex also need
+        their ACP adapter, not only the command-line tool. Then select{' '}
+        <strong>Look again</strong> in the guide, or add the agent in{' '}
+        <strong>Settings</strong> (
         <SettingsIcon
           aria-label="Settings"
           className="inline-block size-[1em] align-[-0.15em]"
         />
-        ) from the app header (or press <Shortcut combo="mod+," />
-        ), then select <strong>Agent</strong>. Check{' '}
-        <strong>Connected devices</strong> and <strong>External agents</strong>:
-        supported agents discovered on a connected device receive
-        ready-to-select Profiles automatically.
-      </P>
-      <P>
-        Use <strong>Add device</strong> to follow the connection instructions
-        for another device, or <strong>Add agent</strong> to create a Profile
-        with your own working directory or ACP command. See{' '}
+        , or <Shortcut combo="mod+," />) under{' '}
+        <strong>Devices and Agents</strong>. See{' '}
         <DocLink href="/docs/ai/external-agents">External Agents</DocLink> for
-        supported agents and setup details. The agent keeps its own model
-        access, tools, permissions, and provider account.
+        supported agents. The agent keeps its own account, models, and
+        permissions.
       </P>
-      <Callout tone="info">
-        You do not need to configure a built-in model provider to get started.
-        Built-In Pi remains an optional alternative. Review{' '}
-        <strong>Settings &gt; Agent &gt; Utility tasks</strong> for background
-        work, and configure optional integrations separately under{' '}
-        <strong>Settings &gt; Services</strong>. See{' '}
-        <DocLink href="/docs/ai/models-and-capabilities">
-          Models &amp; Capabilities
-        </DocLink>{' '}
-        for capability requirements and limits.
-      </Callout>
 
-      <H2>4. Create a Space</H2>
+      <H2>3. Create a Space</H2>
       <P>
         A <strong>Space</strong> is an independent place to think and work on a
         topic, question, or project. Inside your Home, select{' '}
@@ -113,7 +86,7 @@ export default function QuickStart() {
         className="mx-auto max-w-2xl"
       />
 
-      <H2>5. Add content to your Space</H2>
+      <H2>4. Add content to your Space</H2>
       <P>There are several ways to bring content into a Space:</P>
       <ul className="text-fg-muted list-disc space-y-1.5 pl-5 text-[15px] leading-relaxed">
         <li>
@@ -168,7 +141,7 @@ export default function QuickStart() {
         className="mx-auto max-w-2xl"
       />
 
-      <H2>6. Think and work with AI</H2>
+      <H2>5. Think and work with AI</H2>
       <P>
         Every conversation lives in the{' '}
         <DocLink href="/docs/work-with-ai">Chat Panel</DocLink>. Open it with

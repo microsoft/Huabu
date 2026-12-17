@@ -6,6 +6,7 @@ import {
   recordRequestAuthorization,
 } from '../identity/request.js';
 import { UNRESTRICTED_ACCESS } from '../identity/service.js';
+import { isUnavailableSpaceRecord } from '../storage/ports/space-record-errors.js';
 import { getWorkspaceHandle } from '../workspace.js';
 
 import type { AccessLevel } from '../identity/service.js';
@@ -238,6 +239,7 @@ export async function canReadSpace(
 export async function readableSpaces<T extends { canvasId: string }>(
   request: FastifyRequest,
   spaces: readonly T[],
+  onUnavailable?: (error: Error) => void,
 ): Promise<T[]> {
   const access = getRequestIdentity(request)?.access;
   if (!access) return [];
@@ -245,10 +247,28 @@ export async function readableSpaces<T extends { canvasId: string }>(
     type: 'space' as const,
     id: space.canvasId,
   }));
-  const readable = access.canMany
-    ? await access.canMany('read', resources)
-    : await Promise.all(
-        resources.map((resource) => access.can('read', resource)),
-      );
+  const individually = () =>
+    Promise.all(
+      resources.map(async (resource) => {
+        try {
+          return await access.can('read', resource);
+        } catch (error) {
+          if (!onUnavailable || !isUnavailableSpaceRecord(error)) throw error;
+          onUnavailable(error);
+          return false;
+        }
+      }),
+    );
+  const readable =
+    onUnavailable && access.canManySettled
+      ? (await access.canManySettled('read', resources)).map((result) => {
+          if (result.status === 'fulfilled') return result.value;
+          if (!isUnavailableSpaceRecord(result.reason)) throw result.reason;
+          onUnavailable(result.reason);
+          return false;
+        })
+      : onUnavailable || !access.canMany
+        ? await individually()
+        : await access.canMany('read', resources);
   return spaces.filter((_, index) => readable[index]);
 }

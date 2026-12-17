@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { openableSources } from './agentSources';
+import { openableSources, producerConversation } from './agentSources';
 
 describe('openableSources', () => {
   const data = {
@@ -32,5 +32,33 @@ describe('openableSources', () => {
   it('is empty for a node no Agent touched', () => {
     expect(openableSources({ content: 'mine' }, () => ({}))).toEqual([]);
     expect(openableSources(undefined, () => ({}))).toEqual([]);
+  });
+});
+
+describe('producerConversation', () => {
+  const source = (threadId: string, at: number) => ({
+    threadId,
+    kind: 'update',
+    at,
+  });
+  const conversations = [
+    { nodeId: 'a', threadId: 'ta' },
+    { nodeId: 'b', threadId: 'tb' },
+  ];
+
+  it('names the latest source that has a conversation', () => {
+    const data = { agentSources: [source('gone', 3), source('tb', 2)] };
+    expect(producerConversation(data, conversations)).toBe(conversations[1]);
+  });
+
+  it('names nothing for a node no Agent touched', () => {
+    expect(producerConversation({}, conversations)).toBeUndefined();
+    expect(producerConversation(undefined, conversations)).toBeUndefined();
+    expect(
+      producerConversation(
+        { agentSources: [source('gone', 1)] },
+        conversations,
+      ),
+    ).toBeUndefined();
   });
 });
