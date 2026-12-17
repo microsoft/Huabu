@@ -9,6 +9,7 @@ import {
   agentBindingSchema,
   agentInitialPreferencesSchema,
   agentRequestSchema,
+  automationConfigSchema,
   automationSchema,
   chatEnvelopeSchema,
   REASONING_EFFORT_VALUES,
@@ -23,7 +24,12 @@ import {
   getWorkspaceHandle,
 } from '../workspace.js';
 
-import type { Automation, InboxMessage, InboxSnapshot } from '@huabu/shared';
+import type {
+  Automation,
+  AutomationConfig,
+  InboxMessage,
+  InboxSnapshot,
+} from '@huabu/shared';
 import type { Pool, PoolClient } from 'pg';
 
 export const persistedInvocationSchema = z.object({
@@ -74,6 +80,7 @@ const schema = (foreignKey: string) => `
     status TEXT NOT NULL,
     source TEXT NOT NULL,
     created_at BIGINT NOT NULL,
+    terminal_at BIGINT,
     payload TEXT NOT NULL,
     error TEXT,
     PRIMARY KEY (extension_id, id),
@@ -123,6 +130,13 @@ async function withStore<T>(
                   'REFERENCES space_extensions(extension_id) ON DELETE CASCADE',
                 ),
               );
+              await substrate.database.query(
+                'ALTER TABLE agent_inbox_messages ADD COLUMN IF NOT EXISTS terminal_at BIGINT',
+              );
+              await substrate.database.query(
+                "UPDATE agent_inbox_messages SET terminal_at=$1 WHERE terminal_at IS NULL AND status IN ('completed','cancelled')",
+                [Date.now()],
+              );
               postgresSchemas.add(substrate.database);
             });
             const client = await substrate.database.connect();
@@ -157,6 +171,20 @@ async function withStore<T>(
                   : 'REFERENCES space_extensions(extension_id) ON DELETE CASCADE',
               ),
             );
+            if (
+              !db
+                .prepare('PRAGMA table_info(agent_inbox_messages)')
+                .all()
+                .some((column) => column.name === 'terminal_at')
+            ) {
+              db.exec(
+                'ALTER TABLE agent_inbox_messages ADD COLUMN terminal_at BIGINT',
+              );
+              // Older terminal rows have no completion time; retain them from upgrade.
+              db.prepare(
+                "UPDATE agent_inbox_messages SET terminal_at=? WHERE status IN ('completed','cancelled')",
+              ).run(Date.now());
+            }
             if (disk) db.exec('SAVEPOINT agent_execution');
             try {
               const result = await action({
@@ -280,7 +308,7 @@ export class InboxStore {
           ],
         );
         await s.query(
-          "DELETE FROM agent_inbox_messages WHERE extension_id=? AND status IN ('completed','cancelled') AND created_at<?",
+          "DELETE FROM agent_inbox_messages WHERE extension_id=? AND status IN ('completed','cancelled') AND terminal_at<?",
           [s.id, Date.now() - 86_400_000],
         );
         onInserted?.();
@@ -387,8 +415,8 @@ export class InboxStore {
   ): Promise<void> {
     await withStore(canvasId, async (s) => {
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET status=?,error=? WHERE extension_id=? AND id=? AND status<>'cancelled' RETURNING thread_id",
-        [status, error ?? null, s.id, id],
+        "UPDATE agent_inbox_messages SET status=?,error=?,terminal_at=CASE WHEN ? IN ('completed','cancelled') THEN COALESCE(terminal_at,?) ELSE NULL END WHERE extension_id=? AND id=? AND status<>'cancelled' RETURNING thread_id",
+        [status, error ?? null, status, Date.now(), s.id, id],
       );
       if (changed[0])
         await s.query(
@@ -443,8 +471,8 @@ export class InboxStore {
         [s.id],
       );
       await s.query(
-        "UPDATE agent_inbox_messages SET status='completed' WHERE extension_id=? AND status='accepted'",
-        [s.id],
+        "UPDATE agent_inbox_messages SET status='completed',terminal_at=? WHERE extension_id=? AND status='accepted'",
+        [Date.now(), s.id],
       );
       const rows = await s.query(
         "SELECT DISTINCT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status IN ('pending','uncertain','failed')",
@@ -468,8 +496,8 @@ export class InboxStore {
   async cancel(canvasId: string, threadId: string, id: string): Promise<void> {
     await withStore(canvasId, async (s) => {
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET status='cancelled' WHERE extension_id=? AND thread_id=? AND id=? AND status IN ('pending','uncertain','failed') RETURNING id",
-        [s.id, threadId, id],
+        "UPDATE agent_inbox_messages SET status='cancelled',terminal_at=? WHERE extension_id=? AND thread_id=? AND id=? AND status IN ('pending','uncertain','failed') RETURNING id",
+        [Date.now(), s.id, threadId, id],
       );
       if (!changed.length)
         throw Object.assign(new Error('Only waiting messages can be removed'), {
@@ -501,44 +529,97 @@ export class InboxStore {
 
   async saveAutomation(
     canvasId: string,
-    automation: Automation,
+    input: AutomationConfig & { id: string },
     principalId: string | null,
-  ): Promise<void> {
-    await withStore(canvasId, async (s) => {
-      const count = await s.query(
-        'SELECT COUNT(*) AS count FROM agent_automations WHERE extension_id=? AND id<>?',
-        [s.id, automation.id],
-      );
-      if (Number(count[0]?.count) >= 100)
-        throw Object.assign(new Error('Space automation limit reached (100)'), {
-          statusCode: 409,
+  ): Promise<Automation> {
+    return withStore(
+      canvasId,
+      async (s) => {
+        const config = automationConfigSchema.parse({
+          schemaVersion: input.schemaVersion,
+          name: input.name,
+          type: input.type,
+          enabled: input.enabled,
+          config: input.config,
         });
-      await s.query(
-        'INSERT INTO agent_automations(extension_id,id,principal_id,enabled,next_run_at,body) VALUES (?,?,?,?,?,?) ON CONFLICT(extension_id,id) DO UPDATE SET principal_id=excluded.principal_id,enabled=excluded.enabled,next_run_at=excluded.next_run_at,body=excluded.body',
-        [
-          s.id,
-          automation.id,
-          principalId,
-          automation.enabled ? 1 : 0,
-          automation.nextRunAt,
-          JSON.stringify(automationSchema.parse(automation)),
-        ],
-      );
-    });
+        const rows = await s.query(
+          'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+          [s.id, input.id],
+        );
+        const previous = rows[0]
+          ? automationSchema.parse(JSON.parse(String(rows[0].body)))
+          : undefined;
+        const schedule = config.config.schedule;
+        const changed =
+          !previous ||
+          JSON.stringify(previous.config.schedule) !== JSON.stringify(schedule);
+        if (!changed && previous.nextRunAt === null && config.enabled)
+          throw Object.assign(
+            new Error(
+              'A completed one-shot automation needs a new scheduled time',
+            ),
+            { statusCode: 409 },
+          );
+        const automation: Automation = {
+          ...config,
+          id: input.id,
+          nextRunAt: changed
+            ? Date.parse(
+                schedule.kind === 'once' ? schedule.at : schedule.startsAt,
+              )
+            : previous.nextRunAt,
+          deliveries: previous?.deliveries ?? 0,
+          lastError: null,
+        };
+        const count = await s.query(
+          'SELECT COUNT(*) AS count FROM agent_automations WHERE extension_id=? AND id<>?',
+          [s.id, automation.id],
+        );
+        if (Number(count[0]?.count) >= 100)
+          throw Object.assign(
+            new Error('Space automation limit reached (100)'),
+            {
+              statusCode: 409,
+            },
+          );
+        await s.query(
+          'INSERT INTO agent_automations(extension_id,id,principal_id,enabled,next_run_at,body) VALUES (?,?,?,?,?,?) ON CONFLICT(extension_id,id) DO UPDATE SET principal_id=excluded.principal_id,enabled=excluded.enabled,next_run_at=excluded.next_run_at,body=excluded.body',
+          [
+            s.id,
+            automation.id,
+            principalId,
+            automation.enabled ? 1 : 0,
+            automation.nextRunAt,
+            JSON.stringify(automationSchema.parse(automation)),
+          ],
+        );
+        return automation;
+      },
+      true,
+    );
   }
 
-  async retainedPayloads(canvasId: string): Promise<PersistedInvocation[]> {
+  async retainedPayloads(
+    canvasId: string,
+  ): Promise<Array<PersistedInvocation | Automation>> {
     if (!(await space(canvasId).extension(namespace, true))) return [];
-    return withStore(canvasId, async (s) =>
-      (
+    return withStore(canvasId, async (s) => {
+      const messages = (
         await s.query(
           "SELECT payload FROM agent_inbox_messages WHERE extension_id=? AND status NOT IN ('completed','cancelled')",
           [s.id],
         )
       ).map((row) =>
         persistedInvocationSchema.parse(JSON.parse(String(row.payload))),
-      ),
-    );
+      );
+      const automations = (
+        await s.query(
+          'SELECT body FROM agent_automations WHERE extension_id=? AND next_run_at IS NOT NULL',
+          [s.id],
+        )
+      ).map((row) => automationSchema.parse(JSON.parse(String(row.body))));
+      return [...messages, ...automations];
+    });
   }
 
   async hasExecutionState(
@@ -580,15 +661,36 @@ export class InboxStore {
     next: Automation,
   ): Promise<void> {
     await withStore(canvasId, async (s) => {
+      const rows = await s.query(
+        'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+        [s.id, previous.id],
+      );
+      if (!rows[0]) return;
+      const current = automationSchema.parse(JSON.parse(String(rows[0].body)));
+      if (
+        current.nextRunAt !== previous.nextRunAt ||
+        current.config.targetThreadId !== previous.config.targetThreadId ||
+        JSON.stringify(current.config.schedule) !==
+          JSON.stringify(previous.config.schedule) ||
+        (next.lastError !== null &&
+          JSON.stringify(current) !== JSON.stringify(previous))
+      )
+        return;
+      const updated: Automation = {
+        ...current,
+        nextRunAt: next.nextRunAt,
+        deliveries: next.deliveries,
+        lastError: next.lastError,
+        enabled: current.enabled && next.enabled,
+      };
       await s.query(
-        'UPDATE agent_automations SET enabled=?,next_run_at=?,body=? WHERE extension_id=? AND id=? AND body=?',
+        'UPDATE agent_automations SET enabled=?,next_run_at=?,body=? WHERE extension_id=? AND id=?',
         [
-          next.enabled ? 1 : 0,
-          next.nextRunAt,
-          JSON.stringify(automationSchema.parse(next)),
+          updated.enabled ? 1 : 0,
+          updated.nextRunAt,
+          JSON.stringify(automationSchema.parse(updated)),
           s.id,
           previous.id,
-          JSON.stringify(automationSchema.parse(previous)),
         ],
       );
     });

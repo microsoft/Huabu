@@ -4,7 +4,10 @@
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { agentThreadService } from './agent-thread.service.js';
+import {
+  agentThreadService,
+  AgentThreadBusyError,
+} from './agent-thread.service.js';
 import { InboxStore } from './inbox-store.js';
 import { AgentInboxService } from './inbox.service.js';
 import { acquireAgentTurn } from './turn-lease.js';
@@ -106,13 +109,13 @@ afterEach(async () => {
   await mounted.close();
 });
 
-function execution(gate?: Promise<void>, fail = false) {
+function execution(gate?: Promise<void>, fail = false, signal?: AbortSignal) {
   return vi
     .spyOn(agentThreadService, 'invoke')
     .mockImplementation(async (input) => ({
       binding: { kind: 'internal' },
       fixedTarget: null,
-      signal: new AbortController().signal,
+      signal: signal ?? new AbortController().signal,
       acceptance: Promise.resolve({
         threadId: input.threadId,
         turnStartSeq: 1,
@@ -122,12 +125,83 @@ function execution(gate?: Promise<void>, fail = false) {
         if (gate) await gate;
         yield fail
           ? { type: 'error', data: { error: 'Agent failed' } }
-          : { type: 'done', data: { message: 'Done' } };
+          : {
+              type: 'done',
+              data: {
+                message: 'Done',
+                ...(signal?.aborted
+                  ? { meta: { stopReason: 'cancelled' } }
+                  : {}),
+              },
+            };
       })(),
     }));
 }
 
 describe('server Inbox consumer', () => {
+  it('retries a native busy refusal without pausing or ending the waiting stream', async () => {
+    const invoke = execution();
+    invoke.mockRejectedValueOnce(new AgentThreadBusyError('thread-a'));
+    const invocation = await inbox.submit(options('busy-claim'), 'rfs');
+    let accepted = false;
+    void invocation.acceptance.then(() => {
+      accepted = true;
+    });
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages[0]
+          ?.status,
+      ).toBe('pending'),
+    );
+    expect(accepted).toBe(false);
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+    ).toBe(false);
+    inbox.kick('canvas-inbox', 'thread-a', log);
+    expect(await invocation.acceptance).toMatchObject({ threadId: 'thread-a' });
+    expect(await invocation.events.next()).toMatchObject({
+      value: { type: 'done' },
+    });
+    expect((await invocation.events.next()).done).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['resume', 'send'])(
+    'does not pause again when an explicitly stopped run drains after a deliberate %s',
+    async (operation) => {
+      const gate = deferred();
+      const stopped = new AbortController();
+      const invoke = execution(gate.promise, false, stopped.signal);
+      const invocation = await inbox.submit(options('stopped-run'), 'rfs');
+      await invocation.acceptance;
+      await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      stopped.abort();
+      if (operation === 'resume')
+        await inbox.store.pause('canvas-inbox', 'thread-a', false);
+      else
+        await inbox.submit(options('new-send'), 'chat', {
+          content: 'new-send',
+          queueOnly: true,
+          resumeInbox: true,
+        });
+      gate.resolve();
+      for await (const event of invocation.events)
+        expect(event.type).toBe('done');
+      await vi.waitFor(async () =>
+        expect(
+          (await inbox.store.get('canvas-inbox', 'thread-a', 'stopped-run'))
+            ?.status,
+        ).toBe('completed'),
+      );
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(false);
+      if (operation === 'send')
+        await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    },
+  );
+
   it('does not replace the original stream observer when a duplicate admission is rejected', async () => {
     execution();
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
@@ -539,6 +613,59 @@ describe('server Inbox consumer', () => {
       .automation;
     expect(updated.nextRunAt).toBe(Date.parse('2026-12-16T14:25:00Z'));
     expect(updated.deliveries).toBe(1);
+  });
+
+  it('records an in-flight occurrence without losing a concurrent message edit or disabling the schedule', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T14:00:00Z'));
+    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    const config = {
+      schemaVersion: 1,
+      type: 'scheduled-message',
+      name: 'Editable',
+      enabled: true,
+      config: {
+        targetThreadId: 'thread-a',
+        message: 'Original',
+        schedule: {
+          kind: 'interval',
+          startsAt: '2026-12-16T14:00:00Z',
+          everySeconds: 300,
+        },
+      },
+    } as const;
+    const resource = await inbox.automations.save('canvas-inbox', config);
+    const admitted = deferred();
+    const release = deferred();
+    const submit = inbox.submit.bind(inbox);
+    vi.spyOn(inbox, 'submit').mockImplementation(async (...args) => {
+      const result = await submit(...args);
+      admitted.resolve();
+      await release.promise;
+      return result;
+    });
+    const ticking = inbox.automations.tickSpace('canvas-inbox', log);
+    await admitted.promise;
+    await inbox.automations.save(
+      'canvas-inbox',
+      { ...config, config: { ...config.config, message: 'Edited' } },
+      resource.id,
+    );
+    release.resolve();
+    await ticking;
+    await inbox.automations.tickSpace('canvas-inbox', log);
+    expect(
+      (await inbox.store.automations('canvas-inbox'))[0]?.automation,
+    ).toMatchObject({
+      enabled: true,
+      config: { message: 'Edited' },
+      deliveries: 1,
+      nextRunAt: Date.parse('2026-12-16T14:05:00Z'),
+      lastError: null,
+    });
+    expect(
+      (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+    ).toMatchObject([{ content: 'Original' }]);
   });
 
   it('delivers an overdue one-shot once without unpausing its Inbox or allowing an inert resume', async () => {

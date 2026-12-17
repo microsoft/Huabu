@@ -1104,6 +1104,7 @@ export async function submitQueuedAgentTurn(
                   ? {
                       ...item,
                       status: 'pending',
+                      steer: false,
                       inboxError:
                         error instanceof Error ? error.message : String(error),
                     }

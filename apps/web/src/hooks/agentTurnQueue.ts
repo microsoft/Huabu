@@ -216,7 +216,11 @@ async function drainAgentTurnQueue(
             !turn.serverOwned && turn.status === 'pending' && !turn.inboxError,
         );
         if (!next) return;
-        if (sendNotReady(next.prepared.session)) {
+        if (
+          sendNotReady(next.prepared.session) ||
+          thread.isPreparing ||
+          hasAcceptanceSink(key)
+        ) {
           await waitForQueueChange(session);
           continue;
         }

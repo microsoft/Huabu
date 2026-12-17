@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentInboxApi } from '@/api/agentInbox';
-import { useChatStore } from '@/store/chatStore';
+import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
 
 import {
   submitQueuedAgentTurn,
@@ -12,6 +12,11 @@ import {
   steerAgentTurn,
   resetAgentTurnAcceptanceObserversForTests,
 } from './agentTurnController';
+import {
+  deleteAcceptanceSink,
+  setAcceptanceSink,
+  turnKey,
+} from './agentTurnRegistry';
 import { refreshServerInbox } from './serverInbox';
 
 import type { PreparedAgentTurn } from './agentTurnController';
@@ -108,6 +113,76 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it.each(['preflight', 'admission'])(
+    'restores a removable captured steer after %s fails without automatically resending',
+    async (stage) => {
+      const input = prepared('Change course');
+      useChatStore.getState().enqueueTurn(session.threadId, {
+        id: 'failed-steer',
+        status: 'pending',
+        steer: true,
+        prepared: input,
+      });
+      if (stage === 'preflight')
+        mocks.save.mockRejectedValueOnce(new Error('Send failed'));
+      else mocks.submit.mockRejectedValueOnce(new Error('Send failed'));
+      await expect(
+        submitQueuedAgentTurn(input, 'failed-steer'),
+      ).rejects.toThrow('Send failed');
+      await refreshServerInbox(session);
+      settleAgentTurnQueue(session);
+      const thread = useChatStore.getState().threadsById[session.threadId];
+      expect(thread.queuedTurns[0]).toMatchObject({
+        id: 'failed-steer',
+        status: 'pending',
+        steer: false,
+        inboxError: 'Send failed',
+        prepared: input,
+      });
+      expect(mocks.submit).toHaveBeenCalledTimes(stage === 'preflight' ? 0 : 1);
+      useChatStore
+        .getState()
+        .removeQueuedTurn(session.threadId, 'failed-steer');
+      expect(
+        useChatStore.getState().threadsById[session.threadId].queuedTurns,
+      ).toEqual([]);
+    },
+  );
+
+  it.each(['preparing', 'awaiting acceptance'])(
+    'waits behind a direct send that is %s, then admits while its accepted turn still runs',
+    async (stage) => {
+      const chat = useChatStore.getState();
+      const key = turnKey(session.ownerCanvasId, session.threadId);
+      chat.setThreadLoading(session.threadId, true);
+      if (stage === 'preparing')
+        chat.setThreadPreparing(session.threadId, true);
+      else
+        setAcceptanceSink(key, {
+          requestId: 'earlier-direct',
+          afterTurnStartSeq: 0,
+          accept: vi.fn(),
+          reject: vi.fn(),
+        });
+      chat.enqueueTurn(session.threadId, {
+        id: 'later-queued',
+        status: 'pending',
+        prepared: prepared('Later'),
+      });
+      settleAgentTurnQueue(session);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mocks.submit).not.toHaveBeenCalled();
+      deleteAcceptanceSink(key);
+      chat.setThreadPreparing(session.threadId, false);
+      await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce(), {
+        timeout: 2000,
+      });
+      expect(
+        selectThreadIsLoading(useChatStore.getState(), session.threadId),
+      ).toBe(true);
+    },
+  );
+
   it('submits the complete input once and does not mistake enqueue for turn acceptance', async () => {
     const input = prepared('Follow up');
     useChatStore.getState().enqueueTurn(session.threadId, {

@@ -615,6 +615,41 @@ forEachProductProfile((profile, label) => {
       expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
     });
 
+    async function scheduleArtifactReference(enabled: boolean) {
+      await new InboxStore().saveAutomation(
+        otherCanvasId,
+        {
+          schemaVersion: 1,
+          id: '00000000-0000-4000-8000-000000000002',
+          name: 'Future reference',
+          type: 'scheduled-message',
+          enabled,
+          config: {
+            targetThreadId: 'thread-paused',
+            message: `Use /api/canvas/${canvasId}/artifact/${FILE.orphan}`,
+            schedule: { kind: 'once', at: '2099-01-01T00:00:00Z' },
+          },
+        },
+        null,
+      );
+    }
+
+    it.each([true, false])(
+      'keeps artifacts referenced only by an Automation with enabled=%s',
+      async (enabled) => {
+        await scheduleArtifactReference(enabled);
+        await sweep(15);
+        expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+        expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+      },
+    );
+
+    it('rechecks Automation references saved after the initial scan before removing artifact bytes', async () => {
+      await sweepWith(meanwhile(() => scheduleArtifactReference(true)));
+      expect(await names(canvasId, 'artifacts')).toContain(FILE.orphan);
+      expect(await names(canvasId, 'held')).not.toContain(FILE.orphan);
+    });
+
     it('keeps a file a node started using after the Spaces were read', async () => {
       const report = await sweepWith(
         meanwhile(() =>

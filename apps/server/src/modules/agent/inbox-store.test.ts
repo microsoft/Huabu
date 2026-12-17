@@ -2,11 +2,14 @@
 // Licensed under the MIT license.
 
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InboxStore } from './inbox-store.js';
-import { getStructuredStore } from '../storage/index.js';
+import { safeJoin } from '../../utils/fs.js';
+import { withCanvasMutex } from '../canvas/write-coordinator.js';
+import { getStructuredStore, space } from '../storage/index.js';
 import {
   mountTestWorkspace,
   PRODUCT_STORAGE_PROFILES,
@@ -18,6 +21,7 @@ import type { Automation } from '@huabu/shared';
 
 let mounted: MountedTestStorage | undefined;
 afterEach(async () => {
+  vi.useRealTimers();
   await mounted?.close();
   mounted = undefined;
 });
@@ -112,7 +116,68 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect((await store.head('canvas-inbox', 'thread-a'))?.id).toBe('b');
     });
 
-    it('does not resurrect a cancelled automation or overwrite an edit during delivery', async () => {
+    it.each(['completed', 'cancelled'])(
+      'retains a long-paused request identity for a day after it becomes %s',
+      async (status) => {
+        const store = await setup();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const admittedAt = new Date('2026-12-01T00:00:00Z');
+        vi.setSystemTime(admittedAt);
+        await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat');
+        await store.pause('canvas-inbox', 'thread-a', true);
+        vi.setSystemTime(admittedAt.getTime() + 2 * 86_400_000);
+        if (status === 'cancelled')
+          await store.cancel('canvas-inbox', 'thread-a', 'old');
+        else await store.state('canvas-inbox', 'old', status);
+        await store.enqueue('canvas-inbox', 'new', payload('new'), 'chat');
+        expect(
+          (await store.get('canvas-inbox', 'thread-a', 'old'))?.createdAt,
+        ).toBe(admittedAt.getTime());
+        expect(
+          await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat'),
+        ).toBe(false);
+        vi.setSystemTime(admittedAt.getTime() + 3 * 86_400_000 + 1);
+        await store.enqueue('canvas-inbox', 'prune', payload('prune'), 'chat');
+        expect(await store.get('canvas-inbox', 'thread-a', 'old')).toBeNull();
+      },
+    );
+
+    it.skipIf(profile.structured.kind === 'postgres')(
+      'upgrades existing terminal identities without expiring them at their old admission time',
+      async () => {
+        const store = await setup();
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const admittedAt = Date.parse('2026-12-01T00:00:00Z');
+        vi.setSystemTime(admittedAt);
+        await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat');
+        await store.state('canvas-inbox', 'old', 'completed');
+        const substrate = await space('canvas-inbox').extension(
+          'huabu.agentexecution',
+        );
+        if (!substrate || substrate.kind === 'postgres')
+          throw new Error('Expected a SQLite test substrate');
+        const db =
+          substrate.kind === 'disk'
+            ? new DatabaseSync(safeJoin(substrate.directory, 'state.sqlite'))
+            : substrate.database;
+        try {
+          db.exec('ALTER TABLE agent_inbox_messages DROP COLUMN terminal_at');
+        } finally {
+          if (substrate.kind === 'disk') db.close();
+        }
+        await mounted!.reopen();
+        vi.setSystemTime(admittedAt + 2 * 86_400_000);
+        await store.enqueue('canvas-inbox', 'new', payload('new'), 'chat');
+        expect(
+          await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat'),
+        ).toBe(false);
+        vi.setSystemTime(admittedAt + 3 * 86_400_000 + 1);
+        await store.enqueue('canvas-inbox', 'prune', payload('prune'), 'chat');
+        expect(await store.get('canvas-inbox', 'thread-a', 'old')).toBeNull();
+      },
+    );
+
+    it('preserves a concurrent pause while recording delivery and never resurrects cancellation', async () => {
       const store = await setup();
       const automation: Automation = {
         schemaVersion: 1,
@@ -129,22 +194,75 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
         deliveries: 0,
         lastError: null,
       };
-      await store.saveAutomation('canvas-inbox', automation, null);
-      const edited = { ...automation, enabled: false };
-      await store.saveAutomation('canvas-inbox', edited, null);
-      await store.finishAutomation('canvas-inbox', automation, {
-        ...automation,
+      const saved = await store.saveAutomation(
+        'canvas-inbox',
+        automation,
+        null,
+      );
+      const edited = await store.saveAutomation(
+        'canvas-inbox',
+        { ...saved, enabled: false },
+        null,
+      );
+      await store.finishAutomation('canvas-inbox', saved, {
+        ...saved,
+        enabled: false,
+        nextRunAt: null,
         deliveries: 1,
       });
-      expect((await store.automations('canvas-inbox'))[0]?.automation).toEqual(
-        edited,
-      );
+      expect((await store.automations('canvas-inbox'))[0]?.automation).toEqual({
+        ...edited,
+        deliveries: 1,
+        nextRunAt: null,
+      });
       await store.deleteAutomation('canvas-inbox', automation.id);
       await store.finishAutomation('canvas-inbox', edited, {
         ...edited,
         deliveries: 1,
       });
       expect(await store.automations('canvas-inbox')).toEqual([]);
+    });
+
+    it('saves Automation references under the Canvas mutex and preserves progress across a stale config edit', async () => {
+      const store = await setup();
+      const input = {
+        schemaVersion: 1,
+        id: randomUUID(),
+        name: 'Scheduled',
+        type: 'scheduled-message',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Continue',
+          schedule: {
+            kind: 'interval',
+            startsAt: '2026-12-16T14:00:00Z',
+            everySeconds: 300,
+          },
+        },
+      } as const;
+      let saving!: Promise<Automation>;
+      await withCanvasMutex('canvas-inbox', async () => {
+        saving = store.saveAutomation('canvas-inbox', input, null);
+        expect(await store.automations('canvas-inbox')).toEqual([]);
+      });
+      const saved = await saving;
+      const delivered = {
+        ...saved,
+        deliveries: 1,
+        nextRunAt: saved.nextRunAt! + 300_000,
+      };
+      await store.finishAutomation('canvas-inbox', saved, delivered);
+      const edited = await store.saveAutomation(
+        'canvas-inbox',
+        { ...saved, config: { ...saved.config, message: 'Edited' } },
+        null,
+      );
+      expect(edited).toMatchObject({
+        config: { message: 'Edited' },
+        nextRunAt: delivered.nextRunAt,
+        deliveries: 1,
+      });
     });
 
     it('enforces the Space automation limit inside concurrent writes while allowing updates', async () => {

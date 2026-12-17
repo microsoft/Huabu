@@ -7,7 +7,10 @@ import { randomUUID } from 'node:crypto';
 import { resolveThreadAgentletId } from './acp/thread-agentlet.js';
 import { beginTurnSteer } from './acp/turn-host-events.js';
 import { agenetes } from './agenetes/drivers.js';
-import { agentThreadService } from './agent-thread.service.js';
+import {
+  agentThreadService,
+  AgentThreadBusyError,
+} from './agent-thread.service.js';
 import { AgentAutomationService } from './automation.service.js';
 import { InboxStore } from './inbox-store.js';
 import { acquireAgentSessionControl } from './turn-lease.js';
@@ -244,7 +247,7 @@ export class AgentInboxService {
             break;
           }
 
-          await this.runMessage(message, logger);
+          if ((await this.runMessage(message, logger)) === 'busy') break;
         }
       } catch (error) {
         logger.error(
@@ -310,6 +313,8 @@ export class AgentInboxService {
     const signal = AbortSignal.any([controller.signal, preparation.signal]);
     this.controllers.add(controller);
     let accepted = false;
+    let retry = false;
+    let invocationSignal: AbortSignal | undefined;
     const run = async () => {
       signal.throwIfAborted();
       const access = callerAccess();
@@ -330,6 +335,7 @@ export class AgentInboxService {
         logger,
         signal,
       });
+      invocationSignal = invocation.signal;
       preparation.finish();
       const acceptance = invocation.acceptance.then(async (value) => {
         accepted = value !== null;
@@ -357,7 +363,7 @@ export class AgentInboxService {
           observer?.stream.push(event);
         }
         await acceptance;
-        if (failed)
+        if (failed && !invocation.signal.aborted)
           await this.store.pause(payload.canvasId, payload.threadId, true);
         await this.store.state(
           payload.canvasId,
@@ -379,7 +385,17 @@ export class AgentInboxService {
       } else await this.withAuthor(payload.principalId, payload.canvasId, run);
       observer?.stream.end();
     } catch (error) {
+      if (error instanceof AgentThreadBusyError && !accepted) {
+        await this.store.state(payload.canvasId, message.id, 'pending');
+        retry = true;
+        logger.debug(
+          { messageId: message.id },
+          'Inbox claim deferred while another turn holds the conversation',
+        );
+        return 'busy';
+      }
       const detail = error instanceof Error ? error.message : String(error);
+      const aborted = signal.aborted || invocationSignal?.aborted;
       logger.error(
         { err: error, messageId: message.id },
         'Inbox message failed',
@@ -394,19 +410,22 @@ export class AgentInboxService {
           await this.store.state(
             payload.canvasId,
             message.id,
-            accepted ? 'completed' : signal.aborted ? 'pending' : 'failed',
-            signal.aborted ? undefined : detail,
+            accepted ? 'completed' : aborted ? 'pending' : 'failed',
+            aborted ? undefined : detail,
           );
-        await this.store.pause(payload.canvasId, payload.threadId, true);
+        if (!aborted)
+          await this.store.pause(payload.canvasId, payload.threadId, true);
       } finally {
         observer?.stream.end(error);
       }
     } finally {
       preparation.finish();
-      observer?.accept(null);
       this.controllers.delete(controller);
-      this.contexts.delete(key);
-      this.observers.delete(key);
+      if (!retry) {
+        observer?.accept(null);
+        this.contexts.delete(key);
+        this.observers.delete(key);
+      }
     }
   }
 

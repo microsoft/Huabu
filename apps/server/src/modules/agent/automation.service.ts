@@ -30,44 +30,14 @@ export class AgentAutomationService {
         statusCode: 409,
       });
     try {
-      return await this.saveConfig(canvasId, config, id);
+      return await this.inbox.store.saveAutomation(
+        canvasId,
+        { ...config, id },
+        personalSettingsOwner(),
+      );
     } finally {
       release();
     }
-  }
-
-  private async saveConfig(
-    canvasId: string,
-    config: AutomationConfig,
-    id: string,
-  ) {
-    const items = await this.inbox.store.automations(canvasId);
-    const previous = items.find((item) => item.automation.id === id);
-    const schedule = config.config.schedule;
-    const changed =
-      !previous ||
-      JSON.stringify(previous.automation.config.schedule) !==
-        JSON.stringify(schedule);
-    if (!changed && previous.automation.nextRunAt === null && config.enabled)
-      throw Object.assign(
-        new Error('A completed one-shot automation needs a new scheduled time'),
-        { statusCode: 409 },
-      );
-    const automation = {
-      ...config,
-      id,
-      nextRunAt: changed
-        ? Date.parse(schedule.kind === 'once' ? schedule.at : schedule.startsAt)
-        : previous.automation.nextRunAt,
-      deliveries: previous?.automation.deliveries ?? 0,
-      lastError: null,
-    };
-    await this.inbox.store.saveAutomation(
-      canvasId,
-      automation,
-      personalSettingsOwner(),
-    );
-    return automation;
   }
 
   async tickSpace(canvasId: string, logger: FastifyBaseLogger) {

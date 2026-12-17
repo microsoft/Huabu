@@ -319,9 +319,6 @@ forEachProductProfile((profile, label) => {
                 message: 'Continue',
                 schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
               },
-              nextRunAt: 1,
-              deliveries: 0,
-              lastError: null,
             },
             null,
           );
