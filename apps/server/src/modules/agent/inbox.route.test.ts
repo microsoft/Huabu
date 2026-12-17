@@ -502,6 +502,72 @@ describe('Inbox HTTP surface', () => {
       ).toHaveLength(1);
   });
 
+  it('rejects an unqualified Stop before mutating a Space Inbox when unnamed preparation shares its thread', async () => {
+    const admitted = await server.inject({
+      method: 'POST',
+      url: '/api/agent',
+      payload: {
+        threadId: 'thread-a',
+        canvasId: 'canvas-inbox',
+        content: 'Keep waiting',
+        noWait: true,
+        agentBinding: { kind: 'internal' },
+      },
+    });
+    expect(admitted.statusCode, admitted.body).toBe(202);
+    const preparation = agentThreadService.beginPreparation('thread-a');
+    const stop = vi.spyOn(agentThreadService, 'stopAndWait');
+    const pause = vi.spyOn(agentInbox, 'pauseForStop');
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a',
+        payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(409);
+      expect(response.json().code).toBe('SPACE_ACCESS_AMBIGUOUS');
+      expect(stop).not.toHaveBeenCalled();
+      expect(pause).not.toHaveBeenCalled();
+      expect(preparation.signal.aborted).toBe(false);
+      expect(
+        await agentInbox.store.snapshot('canvas-inbox', 'thread-a'),
+      ).toMatchObject({
+        paused: false,
+        messages: [{ content: 'Keep waiting' }],
+      });
+      const qualified = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+        payload: {},
+      });
+      expect(qualified.statusCode, qualified.body).toBe(200);
+      expect(preparation.signal.aborted).toBe(false);
+      expect(
+        (await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(true);
+    } finally {
+      preparation.finish();
+    }
+  });
+
+  it('still stops a unique unnamed preparation without creating or pausing a Space Inbox', async () => {
+    const preparation = agentThreadService.beginPreparation('thread-a');
+    const pause = vi.spyOn(agentInbox, 'pauseForStop');
+    try {
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a',
+        payload: {},
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().stopped).toBe(true);
+      expect(preparation.signal.aborted).toBe(true);
+      expect(pause).not.toHaveBeenCalled();
+    } finally {
+      preparation.finish();
+    }
+  });
+
   it('omits large captured requests on unchanged polls and returns changes after pause/removal', async () => {
     const response = await server.inject({
       method: 'POST',

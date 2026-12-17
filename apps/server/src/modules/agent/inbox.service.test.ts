@@ -863,6 +863,32 @@ describe('server Inbox consumer', () => {
     expect(updated.deliveries).toBe(1);
   });
 
+  it('uses only one store read per poll for 100 paused or future Automations', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T14:00:00Z'));
+    for (let index = 0; index < 100; index++)
+      await inbox.automations.save('canvas-inbox', {
+        schemaVersion: 1,
+        type: 'scheduled-message',
+        name: `Idle ${index}`,
+        enabled: index % 2 !== 0,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Not due',
+          schedule: {
+            kind: 'once',
+            at:
+              index % 2 === 0 ? '2026-12-16T13:00:00Z' : '2026-12-16T15:00:00Z',
+          },
+        },
+      });
+    const reads = vi.spyOn(inbox.store, 'automations');
+    const submit = vi.spyOn(inbox, 'submit');
+    await inbox.automations.tickSpace('canvas-inbox', log);
+    expect(reads).toHaveBeenCalledExactlyOnceWith('canvas-inbox');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('records an in-flight occurrence without losing a concurrent message edit or disabling the schedule', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-16T14:00:00Z'));
