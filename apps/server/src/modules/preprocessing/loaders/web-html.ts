@@ -45,6 +45,9 @@ function pickFavicon(doc: Document, baseUrl?: string): string | undefined {
   return baseUrl ? absoluteUrl(href, baseUrl) : href;
 }
 
+/** Elements whose content is code or markup, never text a reader sees. */
+const NON_VISIBLE_SELECTOR = 'script, style, noscript, template';
+
 let turndownInstance: TurndownService | null = null;
 function getTurndown(): TurndownService {
   if (turndownInstance) return turndownInstance;
@@ -105,8 +108,13 @@ export function htmlToSnapshot(rawHtml: string, baseUrl?: string): WebSnapshot {
     markdown = getTurndown().turndown(articleHtml).trim();
   } else {
     // Readability failed (very short pages, login walls, etc.) — fall back
-    // to body innerText so we still persist *something* useful.
+    // to the body's visible text so we still persist *something* useful.
+    // `textContent` would also return script, style and template source: for
+    // a page that keeps its data in an inline script that is the whole body.
     const body = document.querySelector('body');
+    body
+      ?.querySelectorAll(NON_VISIBLE_SELECTOR)
+      .forEach((node) => node.remove());
     const text = body?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
     markdown = text;
   }
