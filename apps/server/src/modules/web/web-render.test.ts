@@ -1,0 +1,97 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  MAX_RENDER_CHARS,
+  WebRenderError,
+  renderWebMarkdown,
+} from './web-render.js';
+
+/** About 1 s of `marked` at 4 KB, and cubic: effectively unbounded at 24 KB. */
+const PATHOLOGICAL = '[a]('.repeat(6000);
+
+describe('renderWebMarkdown', () => {
+  it('renders sanitized HTML for reader and preview', async () => {
+    const markdown =
+      '# Title\n\n[link](https://example.com) <script>x</script>';
+    const reader = await renderWebMarkdown('c/ok', 'reader', markdown);
+    expect(reader).toContain('<h1>Title</h1>');
+    expect(reader).toContain('rel="noopener noreferrer"');
+    expect(reader).not.toContain('<script');
+
+    const preview = await renderWebMarkdown('c/ok', 'preview', markdown);
+    expect(preview).toContain('<h1>Title</h1>');
+    expect(preview).not.toContain('<a ');
+  });
+
+  it('refuses oversized content without parsing it', async () => {
+    const error = await renderWebMarkdown(
+      'c/big',
+      'reader',
+      'a'.repeat(MAX_RENDER_CHARS + 1),
+    ).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WebRenderError);
+    expect((error as WebRenderError).reason).toBe('too-large');
+  });
+
+  it('keeps the event loop free, stops a runaway parse and recovers', async () => {
+    let maxStall = 0;
+    let last = performance.now();
+    const ticker = setInterval(() => {
+      const now = performance.now();
+      maxStall = Math.max(maxStall, now - last);
+      last = now;
+    }, 10);
+
+    try {
+      const started = performance.now();
+      const error = await renderWebMarkdown('c/slow', 'reader', PATHOLOGICAL, {
+        timeoutMs: 300,
+      }).catch((e: unknown) => e);
+      expect((error as WebRenderError).reason).toBe('timeout');
+      expect(performance.now() - started).toBeLessThan(3000);
+      expect(maxStall).toBeLessThan(250);
+
+      // The worker that was stopped is replaced.
+      await expect(
+        renderWebMarkdown('c/after', 'reader', 'still **works**'),
+      ).resolves.toContain('<strong>works</strong>');
+    } finally {
+      clearInterval(ticker);
+    }
+  });
+
+  it('answers a repeat of a failed node at once, until the content changes', async () => {
+    await renderWebMarkdown('c/bad', 'reader', PATHOLOGICAL, {
+      timeoutMs: 300,
+    }).catch(() => undefined);
+
+    const started = performance.now();
+    const error = await renderWebMarkdown('c/bad', 'reader', PATHOLOGICAL, {
+      timeoutMs: 300,
+    }).catch((e: unknown) => e);
+    expect((error as WebRenderError).reason).toBe('timeout');
+    expect(performance.now() - started).toBeLessThan(100);
+
+    await expect(
+      renderWebMarkdown('c/bad', 'reader', 'edited'),
+    ).resolves.toContain('edited');
+  });
+
+  it('survives a parse that exhausts memory', async () => {
+    const nested = Array.from(
+      { length: 20000 },
+      (_, i) => `${' '.repeat(i * 2)}- x`,
+    ).join('\n');
+    const error = await renderWebMarkdown('c/oom', 'reader', nested, {
+      timeoutMs: 20_000,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WebRenderError);
+
+    await expect(
+      renderWebMarkdown('c/after-oom', 'reader', 'fine'),
+    ).resolves.toContain('fine');
+  }, 30_000);
+});

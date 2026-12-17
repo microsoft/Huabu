@@ -155,3 +155,81 @@ describe('GET /api/web/page', () => {
     }
   });
 });
+
+describe('GET /api/web/reader and /api/web/preview', () => {
+  const PATHOLOGICAL = '[a]('.repeat(6000);
+
+  function writeWebNode(nodeId: string, content: string) {
+    createCanvas('c-render');
+    getCanvasStore('c-render').writeNode(nodeId, {
+      nodeId,
+      type: 'web',
+      label: 'Page',
+      content,
+      src: 'https://example.com/page',
+    });
+  }
+
+  it('renders a normal page', async () => {
+    writeWebNode('n-ok', '# Hello\n\nbody');
+    const app = await buildApp();
+    try {
+      const reader = await app.inject({
+        method: 'GET',
+        url: '/web/reader?canvasId=c-render&nodeId=n-ok',
+      });
+      expect(reader.statusCode).toBe(200);
+      expect(reader.json().html).toContain('<h1>Hello</h1>');
+
+      const preview = await app.inject({
+        method: 'GET',
+        url: '/web/preview?canvasId=c-render&nodeId=n-ok',
+      });
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json().contentHtml).toContain('<h1>Hello</h1>');
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps other routes responsive while a pathological page is rendered, then fails fast', async () => {
+    writeWebNode('n-bad', PATHOLOGICAL);
+    const app = await buildApp();
+    try {
+      const pending = app.inject({
+        method: 'GET',
+        url: '/web/reader?canvasId=c-render&nodeId=n-bad',
+      });
+
+      const started = performance.now();
+      const page = await app.inject({
+        method: 'GET',
+        url: '/web/page?canvasId=c-render&nodeId=n-bad',
+      });
+      expect(page.statusCode).toBe(200);
+      expect(performance.now() - started).toBeLessThan(500);
+
+      const reader = await pending;
+      expect(reader.statusCode).toBe(422);
+
+      // The preview card survives without its body text, and asking again
+      // does not parse the page again.
+      const again = performance.now();
+      const preview = await app.inject({
+        method: 'GET',
+        url: '/web/preview?canvasId=c-render&nodeId=n-bad',
+      });
+      const repeat = await app.inject({
+        method: 'GET',
+        url: '/web/reader?canvasId=c-render&nodeId=n-bad',
+      });
+      expect(preview.statusCode).toBe(200);
+      expect(preview.json().label).toBe('Page');
+      expect(preview.json().contentHtml).toBeUndefined();
+      expect(repeat.statusCode).toBe(422);
+      expect(performance.now() - again).toBeLessThan(500);
+    } finally {
+      await app.close();
+    }
+  }, 30_000);
+});

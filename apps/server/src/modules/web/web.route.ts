@@ -1,15 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { marked } from 'marked';
-import sanitizeHtml from 'sanitize-html';
-
 import {
   WEB_PAGE_PROBE_QUERY,
   interactiveViewDefinitionV1Schema,
   webLookupQuerySchema,
 } from '@huabu/shared';
 
+import { WebRenderError, renderWebMarkdown } from './web-render.js';
 import { space } from '../storage/index.js';
 
 import type {
@@ -27,135 +25,6 @@ const DATA_URL_RE = /^data:/i;
 
 function isMhtmlArtifactKey(src: string): boolean {
   return src.toLowerCase().endsWith('.mhtml');
-}
-
-function toReaderHtml(markdown: string): string {
-  const rawHtml = marked.parse(markdown) as string;
-
-  const clean = sanitizeHtml(rawHtml, {
-    allowedTags: [
-      'p',
-      'br',
-      'hr',
-      'h1',
-      'h2',
-      'h3',
-      'h4',
-      'h5',
-      'h6',
-      'blockquote',
-      'pre',
-      'code',
-      'ul',
-      'ol',
-      'li',
-      'strong',
-      'em',
-      'del',
-      'a',
-      'table',
-      'thead',
-      'tbody',
-      'tr',
-      'th',
-      'td',
-      'div',
-      'span',
-      'img',
-      'figure',
-      'figcaption',
-    ],
-    allowedAttributes: {
-      a: ['href', 'title', 'target', 'rel'],
-      code: ['class'],
-      th: ['colspan', 'rowspan'],
-      td: ['colspan', 'rowspan'],
-      img: [
-        'src',
-        'alt',
-        'title',
-        'width',
-        'height',
-        'loading',
-        'referrerpolicy',
-      ],
-    },
-    allowedSchemes: ['http', 'https', 'mailto'],
-    transformTags: {
-      a: (tagName: string, attribs: Record<string, string>) => {
-        const href = typeof attribs.href === 'string' ? attribs.href : '';
-        return {
-          tagName,
-          attribs: {
-            ...attribs,
-            href,
-            target: '_blank',
-            rel: 'noopener noreferrer',
-          },
-        };
-      },
-      img: (tagName: string, attribs: Record<string, string>) => {
-        const src = typeof attribs.src === 'string' ? attribs.src : '';
-        return {
-          tagName,
-          attribs: {
-            ...attribs,
-            src,
-            loading: 'lazy',
-            referrerpolicy: 'no-referrer',
-          },
-        };
-      },
-    },
-  });
-
-  return clean;
-}
-
-/**
- * Convert markdown to sanitized HTML for compact node preview.
- * Strips links (replaced with plain text) and images entirely.
- */
-function toPreviewHtml(markdown: string): string {
-  const rawHtml = marked.parse(markdown) as string;
-
-  const clean = sanitizeHtml(rawHtml, {
-    allowedTags: [
-      'p',
-      'br',
-      'hr',
-      'h1',
-      'h2',
-      'h3',
-      'h4',
-      'h5',
-      'h6',
-      'blockquote',
-      'pre',
-      'code',
-      'ul',
-      'ol',
-      'li',
-      'strong',
-      'em',
-      'del',
-      'table',
-      'thead',
-      'tbody',
-      'tr',
-      'th',
-      'td',
-      'div',
-      'span',
-    ],
-    allowedAttributes: {
-      code: ['class'],
-      th: ['colspan', 'rowspan'],
-      td: ['colspan', 'rowspan'],
-    },
-  });
-
-  return clean;
 }
 
 const webRoutes: FastifyPluginAsync = async (fastify) => {
@@ -186,11 +55,23 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
       })();
 
       const content = (source.content ?? '').trim();
+      // The card shows the rest of the preview without the body text, so a
+      // body that cannot be rendered is left out instead of failing the card.
+      const contentHtml = content
+        ? await renderWebMarkdown(
+            `${canvasId}/${nodeId}`,
+            'preview',
+            content,
+          ).catch((error: unknown) => {
+            if (error instanceof WebRenderError) return undefined;
+            throw error;
+          })
+        : undefined;
 
       const payload: WebPreviewResponse = {
         url: uri,
         label: (source.label ?? '').trim() || undefined,
-        contentHtml: content ? toPreviewHtml(content) : undefined,
+        contentHtml,
         summary:
           typeof meta.summary === 'string' && meta.summary.trim()
             ? meta.summary.trim()
@@ -248,7 +129,21 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
         }
       })();
 
-      const html = toReaderHtml(markdown);
+      let html: string;
+      try {
+        html = await renderWebMarkdown(
+          `${canvasId}/${nodeId}`,
+          'reader',
+          markdown,
+        );
+      } catch (error) {
+        if (error instanceof WebRenderError) {
+          return reply
+            .code(422)
+            .send({ message: 'Content could not be rendered' });
+        }
+        throw error;
+      }
       const payload: WebReaderResponse = {
         url: uri,
         label: (source.label ?? '').trim(),

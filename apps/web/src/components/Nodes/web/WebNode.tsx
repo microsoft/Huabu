@@ -66,6 +66,10 @@ export const WebNode = memo(
     const [previewLoading, setPreviewLoading] = useState(false);
     const [previewError, setPreviewError] = useState<string | null>(null);
     const [retryAttempt, setRetryAttempt] = useState(0);
+    // The request that last failed. Leaving and re-entering minimal LOD or
+    // reselecting the node re-runs the effect below; asking the Server again
+    // for the same request would only repeat the failure.
+    const failedRequestRef = useRef<string | null>(null);
 
     const handleRetry = useCallback(() => {
       setPreviewError(null);
@@ -132,6 +136,9 @@ export const WebNode = memo(
       if (isMinimalLOD && !selected) return;
       if (!webHydrated) return;
 
+      const requestKey = `${canvasId}:${id}:${src}:${ingestion?.status}:${retryAttempt}`;
+      if (failedRequestRef.current === requestKey) return;
+
       let cancelled = false;
       setPreviewLoading(true);
       setPreviewError(null);
@@ -143,6 +150,7 @@ export const WebNode = memo(
           setPreview(result);
         } catch (error) {
           if (cancelled) return;
+          failedRequestRef.current = requestKey;
           // 404 here is normal — happens when the node markdown hasn't
           // been written yet (first render before preprocessing has
           // persisted anything). The next effect run (when ingestion

@@ -187,6 +187,10 @@ Two things a page used to ask for are gone or moved. A returning Agent Node's co
 
 No route: nothing outside the server asks for preprocessing. `node-jobs.ts` calls the dispatcher for the nodes a committed write selected (§4). A job does not run for a node whose record is missing, so preprocessing never recreates a deleted node's record; and it runs as the caller whose write started it, so a cited artifact in a Space that caller may not read is not read (`assertArtifactSourceReadable`).
 
+### Reading a Web node's content
+
+`GET /api/web/reader` and `GET /api/web/preview` turn a Web node's stored Markdown into sanitized HTML through `modules/web/web-render.ts`. The `marked` parser backtracks cubically on some inputs (4 KB of repeated `[a](` takes about a second, 12 KB about 30 s, and some nested lists exhaust the heap), so it never runs on the Server's event loop: a worker thread (`web-render.worker.ts`, a second tsup entry beside `server.js`) renders one job at a time. A job over 5 s terminates the worker, which is replaced on the next job; a worker out of memory (256 MB heap limit) ends alone. Content over 1,000,000 characters is refused without parsing. The failure is remembered for five minutes per node and content hash (up to 500 entries), so repeated requests are answered at once and edited content is tried again. The reader answers 422 `Content could not be rendered`; the preview answers normally without `contentHtml`. The Web node's preview effect does not repeat a request that failed for the same node, source, ingestion status and manual retry.
+
 ---
 
 ## 6. Not yet done
