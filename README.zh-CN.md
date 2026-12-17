@@ -18,24 +18,31 @@
 	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
 </p>
 
-Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作，笔记、文件、对话和成果都放在同一个 Space 里。把你的笔记、文件和想法放进来，按你的方式摆放，让 agent 在此基础上探索、连接和延展。
+Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作，笔记、文件、对话和成果都放在同一个 Space 里。
+
+把你的笔记、文件和想法放进来，按你的方式摆放，让 agent 在此基础上探索、连接和延展。
 
 **自带 agent。** 接入你已经在用的 agent。它们保留各自的模型、工具和权限。
 
 ## Huabu 实际效果
 
-<table>
-  <tr>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">进度一目了然</a></th>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">画出你的想法</a></th>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">指着任何细节提问</a></th>
-  </tr>
-  <tr>
-    <td align="center"><a href="https://microsoft.github.io/Huabu/#agent-progress"><img src="apps/docs/landingpage/media/progress.jpg" width="280" alt="看 agent 在画布上更新进度" /></a></td>
-    <td align="center"><a href="https://microsoft.github.io/Huabu/#ink-sketch"><img src="apps/docs/landingpage/media/sketch.jpg" width="280" alt="看一幅小镇草图变成分镜" /></a></td>
-    <td align="center"><a href="https://microsoft.github.io/Huabu/#follow-up"><img src="apps/docs/landingpage/media/point.webp" width="280" alt="指着笔记、图片、PDF、文件、网页和 AI 回复中的任何细节" /></a></td>
-  </tr>
-</table>
+### [进度一目了然](https://microsoft.github.io/Huabu/#agent-progress)
+
+每个 agent 都在画布上汇报，就在它正在做的工作旁边。不用再翻聊天记录找进展。
+
+<a href="https://microsoft.github.io/Huabu/#agent-progress"><img src="apps/docs/landingpage/media/progress.jpg" width="720" alt="看 agent 在画布上更新进度" /></a>
+
+### [画出你的想法](https://microsoft.github.io/Huabu/#ink-sketch)
+
+随手画个草图，agent 把它变成真正的成品。
+
+<a href="https://microsoft.github.io/Huabu/#ink-sketch"><img src="apps/docs/landingpage/media/sketch.jpg" width="720" alt="看一幅小镇草图变成分镜" /></a>
+
+### [指着任何细节提问](https://microsoft.github.io/Huabu/#follow-up)
+
+划出一段文字，或圈出图片的一部分，直接针对它提问。
+
+<a href="https://microsoft.github.io/Huabu/#follow-up"><img src="apps/docs/landingpage/media/point-16x9.webp" width="720" alt="指着笔记、图片、PDF、文件、网页和 AI 回复中的任何细节" /></a>
 
 ## 快速开始
 
