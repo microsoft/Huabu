@@ -31,6 +31,7 @@ import {
 } from '../../../../utils/naming.js';
 import { spaceHierarchyShapeError } from '../../../canvas/persistence-validation.js';
 import { getWorkspacePath } from '../../../workspace.js';
+import { markUnavailableSpaceRecord } from '../../ports/space-record-errors.js';
 
 export interface CanvasDirEntry {
   id: string;
@@ -55,6 +56,8 @@ interface DirIndexState {
   scanned: boolean;
   /** Every entry name the last scan saw in the Workspace root, Space or not. */
   entryNames: string[];
+  /** A partial scan can locate known Spaces but cannot prove absence. */
+  incomplete?: Error;
 }
 
 const states = new Map<string, DirIndexState>();
@@ -124,7 +127,9 @@ function readCanvasDirEntry(
 
 function scanWorkspace(): void {
   const state = dirState();
+  state.scanned = false;
   state.index.reset([]);
+  delete state.incomplete;
   const ws = getWorkspacePath();
   if (!existsSync(ws)) {
     state.scanned = true;
@@ -143,7 +148,21 @@ function scanWorkspace(): void {
     } catch {
       continue;
     }
-    const canvasEntry = readCanvasDirEntry(full, entry);
+    let canvasEntry: CanvasDirEntry | null;
+    try {
+      canvasEntry = readCanvasDirEntry(full, entry);
+    } catch (error) {
+      // A cloud-backed space.json may be visible but not yet readable.
+      // Keep duplicate ID detection and workspace-level failures fatal.
+      if (
+        !(error instanceof Error) ||
+        !(error instanceof SyntaxError || 'syscall' in error)
+      )
+        throw error;
+      markUnavailableSpaceRecord(error);
+      state.incomplete ??= error;
+      continue;
+    }
     if (!canvasEntry) continue;
     // Two directories claiming one stable id used to resolve last-wins, so a
     // Finder-side duplication of a Space silently became an arbitrary copy —
@@ -164,7 +183,9 @@ function scanWorkspace(): void {
 }
 
 function ensureScanned(): void {
-  if (!dirState().scanned) scanWorkspace();
+  const state = dirState();
+  if (!state.scanned || state.incomplete) scanWorkspace();
+  if (state.incomplete) throw state.incomplete;
 }
 
 /**
@@ -193,8 +214,18 @@ export function resetCanvasDirIndexes(): void {
 }
 
 export function canvasDirName(canvasId: string): string {
-  ensureScanned();
-  return dirState().index.get(canvasId)?.filename ?? canvasId;
+  const state = dirState();
+  if (!state.scanned) scanWorkspace();
+  const known = state.index.get(canvasId);
+  if (known) return known.filename;
+  // Never fall back to an ID-based path on the strength of a partial scan.
+  if (state.incomplete) {
+    scanWorkspace();
+    const recovered = state.index.get(canvasId);
+    if (recovered) return recovered.filename;
+    if (state.incomplete) throw state.incomplete;
+  }
+  return state.index.get(canvasId)?.filename ?? canvasId;
 }
 
 export type CanvasDeletionTarget = { kind: 'owned' | 'orphan'; root: string };
@@ -249,9 +280,19 @@ export function resolveCanvasDeletionTarget(
 }
 
 /** Ordinary user-visible Spaces only. */
-export function listCanvasDirEntries(): CanvasDirEntry[] {
-  ensureScanned();
-  return dirState().index.list();
+export function listCanvasDirEntries(
+  onUnavailable?: (error: Error) => void,
+): CanvasDirEntry[] {
+  const state = dirState();
+  if (!onUnavailable) ensureScanned();
+  else {
+    scanWorkspace();
+    if (state.incomplete) {
+      if (!state.index.size()) throw state.incomplete;
+      onUnavailable(state.incomplete);
+    }
+  }
+  return state.index.list();
 }
 
 /**

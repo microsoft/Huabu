@@ -172,6 +172,17 @@ click / auxclick on <a href> → node link (#node-<id>) or validated HTTP(S) hre
 
 No preload API or IPC is involved in external opening: the desktop main process already routes `window.open` for `http(s)` targets to the OS browser. Expanded Note and Chat share host routing while retaining different editing capabilities; raw Markdown mode remains a source editor.
 
+### Typing a node link
+
+Typing `@` in an editable expanded Note opens the node picker Chat uses, anchored under the `@`. It lists the other nodes of the Note's Space — the Note itself is left out — and narrows as the query is typed: title prefix, then title substring, then body text, each tier in Canvas order. Arrow keys move, Enter, Tab or a click inserts `[title](#<node id>)` followed by a plain space, which is the node link an agent writes and is activated as described above. Escape, leaving the token, or leaving the editor closes the list; with no match every key stays with the document, so Enter breaks the line.
+
+```
+keystroke → mentionTrigger plugin (token under the caret) → NoteNodeMention (rank nodes, show list)
+  Enter / Tab / click → instance.acceptMention(title, '#' + node id) → link replaces the token
+```
+
+The `@` must open the block or follow whitespace or opening punctuation ([`parseNodeMention`](../../apps/web/src/utils/nodeMention.ts), shared with Chat), so an address such as `name@example.com` is ordinary text, and a token is ignored in code blocks and when any of it, the `@` included, is inline code. The focused textbox names the list and its active option (`aria-controls`, `aria-activedescendant`) while it is open, and the anchor is re-read when the Note scrolls or the window resizes. A token only opens by being typed: moving the caret into existing `@text`, typing on from it, or restructuring its block does not raise the list. While an IME composes, the list keeps showing the last confirmed query and is offered no keys, so confirming a candidate with Enter never picks a node; the query catches up when the composition ends. The trigger plugin tracks only the token and offers keys to one host; the candidate list is the host's, so the factory holds no Canvas state. Lower-cased bodies are kept per node object, so a keystroke re-cases only nodes that changed, and the list mounts a fixed window of rows whatever the Space holds.
+
 ### Shared editable link controls
 
 Every editable `MilkdownEditor` mounts one `MilkdownLinkPopover`, independently of link activation policy and navigation callback presence. Chat and read-only previews do not mount edit chrome. `MilkdownFloatingToolbar` has no separate link form, URL state, or submit path: its Link button and `Cmd/Ctrl+K` while its portalled controls have focus call the instance-scoped `requestLinkEdit()`. The editor's single `onLinkEditRequested()` subscriber opens the same panel used by editor shortcuts and link hover. Explicit requests capture the current selection or focused anchor rather than borrowing an open hover target. Once explicitly opened or focused, the panel cannot be retargeted by hover.
@@ -228,6 +239,8 @@ When a later agent rewrite restores a modified block to its original user-owned 
 | [`openDocumentLink.ts`](../../apps/web/src/utils/openDocumentLink.ts)                               | Shared Note/Chat host routing with source node or thread identity.                                                                        |
 | [`MilkdownLinkPopover.tsx`](../../apps/web/src/components/Milkdown/MilkdownLinkPopover.tsx)         | Single editable-editor link panel for toolbar, keyboard and hover creation/editing, copy, remove, and snapshot invalidation.              |
 | [`MilkdownFloatingToolbar.tsx`](../../apps/web/src/components/Milkdown/MilkdownFloatingToolbar.tsx) | Formatting toolbar; forwards link actions and portal-focused shortcuts to the instance-scoped panel owner.                                |
+| [`mentionTrigger.ts`](../../apps/web/src/components/Milkdown/mentionTrigger.ts)                     | Typed-`@` token tracking, key offering and link insertion for one host.                                                                   |
+| [`NoteNodeMention.tsx`](../../apps/web/src/components/Nodes/note/NoteNodeMention.tsx)               | Note host of the trigger: ranks the Space's nodes and shows the shared `NodeMentionMenu`.                                                 |
 | [`safeLink.ts`](../../apps/web/src/utils/safeLink.ts)                                               | Shared HTTP(S)-only link validation for Milkdown and URL preview targets.                                                                 |
 | [`node.ts`](../../packages/shared/src/types/canvas/node.ts)                                         | `NoteNodeData` and the `isNoteNode` guard.                                                                                                |
 | [`NoteNode.tsx`](../../apps/web/src/components/Nodes/note/NoteNode.tsx)                             | Canvas card: layout shell, height-mode toggle, drop handling.                                                                             |

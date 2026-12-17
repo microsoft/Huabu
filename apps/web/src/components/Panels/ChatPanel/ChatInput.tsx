@@ -6,7 +6,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { uploadImage, uploadPdf } from '@/api/artifact';
+import { POPOVER_SURFACE_CLASS } from '@/components/Common/Popover';
 import { toast } from '@/components/Common/Toast';
+import { NodeMentionMenu } from '@/components/Nodes/shared/NodeMentionMenu';
 import { useAutoSizeTextArea } from '@/hooks/useAutoSizeTextArea';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
@@ -24,7 +26,6 @@ import { pageLifecycle } from '@/utils/pageLifecycle';
 
 import { ChatContextSources } from './ChatContextSources';
 import { ContextUsageRing } from './ContextUsageRing';
-import { NodeMentionMenu } from './NodeMentionMenu';
 import { QuotedCommentDraft } from './QuotedCommentDraft';
 import { SessionUsage } from './SessionUsage';
 import { SlashCommandMenu } from './SlashCommandMenu';
@@ -501,7 +502,12 @@ export const ChatInput = ({
           }
           className={`group/composer focus-within:border-info focus-within:ring-info-bg data-[chat-pointer-drop-over=true]:bg-info-bg relative border px-3 pt-3 pb-2 transition-colors focus-within:ring-2 ${connectedTop ? 'rounded-t-none rounded-b-2xl' : 'rounded-2xl'} ${isDragOver ? 'border-edge-default bg-info-bg' : 'border-edge-default bg-surface'}`}
         >
-          {mention.open ? <NodeMentionMenu mention={mention} /> : null}
+          {mention.open ? (
+            <NodeMentionMenu
+              mention={mention}
+              className={`${POPOVER_SURFACE_CLASS} absolute bottom-full left-0 z-50 mb-2 w-full max-w-sm`}
+            />
+          ) : null}
           <ChatContextSources
             adjacentNodeSourceId={adjacentNodeSourceId}
             adjacentNodeSourceCanvasId={adjacentNodeSourceCanvasId}

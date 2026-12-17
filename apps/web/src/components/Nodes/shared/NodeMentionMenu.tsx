@@ -6,25 +6,50 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/Common/Button';
+import { cn } from '@/components/Common/cn';
 import {
   MENU_ITEM_CLASS,
   MENU_SECTION_LABEL_CLASS,
   MENU_SEPARATOR_CLASS,
   MENU_SURFACE_CLASS,
 } from '@/components/Common/menuStyles';
-import { POPOVER_SURFACE_CLASS } from '@/components/Common/Popover';
 import { getNodeIcon } from '@/config/nodeIcons';
 
-import type { useNodeMentionTypeahead } from './useNodeMentionTypeahead';
+import type { Node } from '@xyflow/react';
+
+/** What the list shows and reports; the caller owns matching and keys. */
+export interface NodeMentionMenuModel {
+  query: string;
+  matches: ReadonlyArray<{
+    node: Node;
+    label: string;
+    canvasId: string;
+    spaceTitle?: string | null;
+  }>;
+  /** Matches before this index belong to the current Space. */
+  localMatchCount: number;
+  activeIndex: number;
+  menuId: string;
+  highlight: (index: number) => void;
+  accept: (index: number) => void;
+  /** Present only where other Spaces can be searched. */
+  hasOtherSpaces?: boolean;
+  otherSpacesExpanded?: boolean;
+  otherSpaceMatchCount?: number;
+  toggleOtherSpaces?: () => void;
+}
 
 const ROW_HEIGHT = 28;
 const VISIBLE_ROWS = 8;
 const OVERSCAN_ROWS = 3;
 
+/** Surface and placement come from the caller through `className`. */
 export function NodeMentionMenu({
   mention,
+  className,
 }: {
-  mention: ReturnType<typeof useNodeMentionTypeahead>;
+  mention: NodeMentionMenuModel;
+  className?: string;
 }) {
   const { t } = useTranslation();
   const listRef = useRef<HTMLDivElement>(null);
@@ -60,10 +85,7 @@ export function NodeMentionMenu({
   }
 
   return (
-    <div
-      data-node-mention-menu
-      className={`${POPOVER_SURFACE_CLASS} ${MENU_SURFACE_CLASS} absolute bottom-full left-0 z-50 mb-2 w-full max-w-sm`}
-    >
+    <div data-node-mention-menu className={cn(MENU_SURFACE_CLASS, className)}>
       <div className={`${MENU_SECTION_LABEL_CLASS} truncate`}>
         {mention.query
           ? t('chat.nodesMatching', { query: mention.query })
@@ -152,7 +174,7 @@ export function NodeMentionMenu({
             aria-expanded={mention.otherSpacesExpanded}
             className={`${MENU_ITEM_CLASS} text-fg-muted w-full justify-start text-xs`}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => mention.toggleOtherSpaces()}
+            onClick={() => mention.toggleOtherSpaces?.()}
           >
             {mention.otherSpacesExpanded ? (
               <ChevronDown size={14} aria-hidden />
@@ -161,7 +183,7 @@ export function NodeMentionMenu({
             )}
             <span className="min-w-0 flex-1 truncate">
               {t('topics.otherSpaces', 'Other Spaces')}
-              {mention.otherSpaceMatchCount > 0
+              {mention.otherSpaceMatchCount
                 ? ` (${mention.otherSpaceMatchCount})`
                 : ''}
             </span>

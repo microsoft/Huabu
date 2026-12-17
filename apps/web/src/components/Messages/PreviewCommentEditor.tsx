@@ -40,7 +40,10 @@ export function PreviewCommentEditor({
   onDismiss: () => void;
 }) {
   const { t } = useTranslation();
-  const target = useCommentDestination(capture.source.canvasId);
+  const target = useCommentDestination(
+    capture.source.canvasId,
+    'nodeId' in capture.source ? capture.source.nodeId : undefined,
+  );
   const [stagingError, setStagingError] = useState(false);
   const [open, setOpen] = useState(false);
   const staged = useRef(false);

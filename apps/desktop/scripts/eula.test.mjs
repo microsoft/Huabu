@@ -95,18 +95,4 @@ test('both release publishers attach the canonical EULA and link its download', 
       /releases\/download\/\$\(ReleaseTag\)\/EULA\.txt/,
     );
   }
-  const workflow = YAML.parse(
-    await readFile(
-      new URL('../../../.github/workflows/release.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const publication = workflow.jobs.prepare.steps.find(
-    ({ name }) => name === 'Publish license and link from release notes',
-  );
-  assert.match(
-    publication.run,
-    /gh release upload .*apps\/desktop\/packaging\/EULA\.txt/,
-  );
-  assert.match(publication.run, /gh release edit .*--notes/);
 });

@@ -17,6 +17,7 @@
 
 import { canvasAcpNamespace } from '../../workspace/paths.js';
 import {
+  DamagedEventLogError,
   conversationEventLogStore,
   conversationThreadStore,
   conversationTurnStore,
@@ -152,7 +153,11 @@ export async function conversationStamps(
  * With `only`, no other thread is read.
  *
  * Rejects when any part of a conversation cannot be read, so that a caller
- * never takes what it could not read for something nobody cited.
+ * never takes what it could not read for something nobody cited. A damaged
+ * event log is the exception, and only for its own conversation: what can be
+ * read of it counts as above, and so does the text of the whole file, damaged
+ * lines included, which takes in more than the person's messages and the
+ * replies and so can only keep more.
  */
 export async function feedConversationMentions(
   canvasId: string,
@@ -161,21 +166,40 @@ export async function feedConversationMentions(
     readonly skip?: ReadonlySet<string>;
     readonly only?: ReadonlySet<string>;
     readonly signal?: AbortSignal;
+    /** Told of each conversation whose event log is damaged. */
+    readonly onDamaged?: (
+      threadId: string,
+      damage: DamagedEventLogError,
+    ) => void;
   } = {},
 ): Promise<Map<string, string>> {
-  const { skip, only, signal } = options;
+  const { skip, only, signal, onDamaged } = options;
   const namespace = canvasAcpNamespace(canvasId);
   const read = new Map<string, string>();
   for (const record of await conversationThreadStore.list(namespace)) {
     const threadId = record.spec.threadId;
     if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
     read.set(threadId, await conversationStamp(namespace, threadId));
-    if (scanner.complete) continue;
+    // Nothing left to learn, but a damaged log is still to be told of.
+    if (scanner.complete && !onDamaged) continue;
     // Every event record, not only those after the last folded turn: a turn
     // interrupted before a later one folded over it is kept in the events
     // alone. What was folded is read twice, as turns and as events, and a
     // turn folded while the pages are read is seen at least once.
-    feedTail(await readEventRecordsStrict(namespace, threadId), scanner);
+    try {
+      feedTail(await readEventRecordsStrict(namespace, threadId), scanner);
+    } catch (error) {
+      if (!(error instanceof DamagedEventLogError)) throw error;
+      onDamaged?.(threadId, error);
+      // The records that can be read, as the reply they make up; and the
+      // whole text on top, for what the damage keeps out of them.
+      feedTail(
+        await conversationEventLogStore.readRecords(namespace, threadId),
+        scanner,
+      );
+      scanner.feedText(error.text);
+    }
+    if (scanner.complete) continue;
     let before: string | undefined;
     do {
       signal?.throwIfAborted();
