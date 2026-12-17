@@ -16,11 +16,7 @@ import type { FastifyBaseLogger } from 'fastify';
 export class AgentAutomationService {
   constructor(private readonly inbox: AgentInboxService) {}
 
-  async save(
-    canvasId: string,
-    config: AutomationConfig,
-    id: string = randomUUID(),
-  ) {
+  async save(canvasId: string, config: AutomationConfig, id?: string) {
     const release = acquireAgentSessionControl(
       config.config.targetThreadId,
       canvasAcpNamespace(canvasId),
@@ -32,8 +28,9 @@ export class AgentAutomationService {
     try {
       return await this.inbox.store.saveAutomation(
         canvasId,
-        { ...config, id },
+        { ...config, id: id ?? randomUUID() },
         personalSettingsOwner(),
+        id !== undefined,
       );
     } finally {
       release();

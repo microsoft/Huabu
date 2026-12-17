@@ -223,6 +223,30 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect(await store.automations('canvas-inbox')).toEqual([]);
     });
 
+    it('refuses a stale update deleted while its write waited for the Canvas mutex', async () => {
+      const store = await setup();
+      const input = {
+        schemaVersion: 1,
+        id: randomUUID(),
+        name: 'Cancelled',
+        type: 'scheduled-message',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Continue',
+          schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
+        },
+      } as const;
+      await store.saveAutomation('canvas-inbox', input, null);
+      let saving!: Promise<Automation>;
+      await withCanvasMutex('canvas-inbox', async () => {
+        saving = store.saveAutomation('canvas-inbox', input, null, true);
+        await store.deleteAutomation('canvas-inbox', input.id);
+      });
+      await expect(saving).rejects.toMatchObject({ statusCode: 404 });
+      expect(await store.automations('canvas-inbox')).toEqual([]);
+    });
+
     it('saves Automation references under the Canvas mutex and preserves progress across a stale config edit', async () => {
       const store = await setup();
       const input = {

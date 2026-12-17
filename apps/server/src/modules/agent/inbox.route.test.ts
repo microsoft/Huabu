@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import rateLimit from '@fastify/rate-limit';
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -10,6 +11,7 @@ import agentRoutes from './agent.route.js';
 import { inboxRoutes } from './inbox.route.js';
 import { agentInbox } from './inbox.service.js';
 import rfsRoutes from '../remote_fs/rfs.route.js';
+import { createApplicationRateLimitOptions } from '../security/rate-limit.js';
 import {
   getStructuredStore,
   getWorkspaceRepository,
@@ -76,6 +78,75 @@ afterEach(async () => {
 });
 
 describe('Inbox HTTP surface', () => {
+  it.each([base, `${automationBase}?canvasId=canvas-inbox`])(
+    'rate-limits %s before target authorization and storage reads',
+    async (url) => {
+      const limited = app();
+      await limited.register(
+        rateLimit,
+        createApplicationRateLimitOptions({ max: 1 }),
+      );
+      await limited.register(inboxRoutes(), { prefix: '/api/agent' });
+      try {
+        expect((await limited.inject(base)).statusCode).toBe(200);
+        const authorize = vi.spyOn(agentInbox, 'authorizeTarget');
+        const snapshot = vi.spyOn(agentInbox.store, 'snapshot');
+        const automations = vi.spyOn(agentInbox.store, 'automations');
+        const response = await limited.inject(url);
+        expect(response.statusCode).toBe(429);
+        expect(response.json()).toMatchObject({ code: 'RATE_LIMITED' });
+        expect(authorize).not.toHaveBeenCalled();
+        expect(snapshot).not.toHaveBeenCalled();
+        expect(automations).not.toHaveBeenCalled();
+      } finally {
+        await limited.close();
+      }
+    },
+  );
+
+  it.each(['PUT', 'POST'] as const)(
+    'does not recreate a cancelled Automation through a concurrent %s',
+    async (method) => {
+      const created = await server.inject({
+        method: 'POST',
+        url: `${automationBase}?canvasId=canvas-inbox`,
+        payload: { ...config, enabled: false },
+      });
+      expect(created.statusCode).toBe(201);
+      const url = `${automationBase}/${created.json().id}?canvasId=canvas-inbox`;
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const save = agentInbox.store.saveAutomation.bind(agentInbox.store);
+      vi.spyOn(agentInbox.store, 'saveAutomation').mockImplementation(
+        async (...args) => {
+          entered();
+          await gate;
+          return save(...args);
+        },
+      );
+      const editing = server
+        .inject({
+          method,
+          url,
+          payload: method === 'PUT' ? config : { operation: 'resume' },
+        })
+        .then((response) => response);
+      await started;
+      expect((await server.inject({ method: 'DELETE', url })).statusCode).toBe(
+        204,
+      );
+      release();
+      expect((await editing).statusCode).toBe(404);
+      expect(await agentInbox.store.automations('canvas-inbox')).toEqual([]);
+    },
+  );
+
   it('cancels an asynchronous Steer before explicit HTTP Stop returns without undoing its pause', async () => {
     const admitted = await server.inject({
       method: 'POST',

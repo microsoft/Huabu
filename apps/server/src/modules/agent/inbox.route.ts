@@ -14,7 +14,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 
 export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
   return async (app) => {
-    async function target(request: FastifyRequest) {
+    function target(request: FastifyRequest) {
       const params = inboxParamsSchema.safeParse(request.params);
       const query = inboxQuerySchema.safeParse(request.query);
       if (
@@ -32,7 +32,6 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       }
       const canvasId = (params.data.canvasId ?? query.data.canvasId)!;
       const threadId = params.data.threadId;
-      await agentInbox.authorizeTarget(canvasId, threadId);
       return {
         canvasId,
         threadId,
@@ -42,12 +41,17 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       };
     }
 
+    app.addHook('preHandler', async (request) => {
+      const { canvasId, threadId } = target(request);
+      await agentInbox.authorizeTarget(canvasId, threadId);
+    });
+
     app.get(prefix, async (request) => {
-      const t = await target(request);
+      const t = target(request);
       return agentInbox.store.snapshot(t.canvasId, t.threadId, t.revision);
     });
     app.post(prefix, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const body = inboxControlSchema.safeParse(request.body);
       if (!body.success)
         return reply.code(400).send({ message: 'Invalid Inbox operation' });
@@ -61,27 +65,27 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       return agentInbox.store.snapshot(t.canvasId, t.threadId);
     });
     app.delete(`${prefix}/messages/:messageId`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       if (!t.messageId)
         return reply.code(400).send({ message: 'Message id is required' });
       await agentInbox.remove(t.canvasId, t.threadId, t.messageId);
       return agentInbox.store.snapshot(t.canvasId, t.threadId);
     });
     app.post(`${prefix}/messages/:messageId/steer`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       if (!t.messageId)
         return reply.code(400).send({ message: 'Message id is required' });
       return agentInbox.steer(t.canvasId, t.threadId, t.messageId);
     });
     const automations = `${prefix}/automations`;
     app.get(automations, async (request) => {
-      const t = await target(request);
+      const t = target(request);
       return (await agentInbox.store.automations(t.canvasId))
         .map((item) => item.automation)
         .filter((item) => item.config.targetThreadId === t.threadId);
     });
     app.post(automations, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const body = automationConfigSchema.safeParse(request.body);
       if (!body.success || body.data.config.targetThreadId !== t.threadId)
         return reply.code(400).send({
@@ -92,7 +96,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         .send(await agentInbox.automations.save(t.canvasId, body.data));
     });
     app.get(`${automations}/:automationId`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const item = (await agentInbox.store.automations(t.canvasId)).find(
         (item) =>
           item.automation.id === t.automationId &&
@@ -103,7 +107,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         : reply.code(404).send({ message: 'Automation not found' });
     });
     app.put(`${automations}/:automationId`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const body = automationConfigSchema.safeParse(request.body);
       if (!body.success || body.data.config.targetThreadId !== t.threadId)
         return reply.code(400).send({
@@ -127,7 +131,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         );
     });
     app.delete(`${automations}/:automationId`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const existing = (await agentInbox.store.automations(t.canvasId)).find(
         (item) =>
           item.automation.id === t.automationId &&
@@ -142,7 +146,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       return reply.code(204).send();
     });
     app.post(`${automations}/:automationId`, async (request, reply) => {
-      const t = await target(request);
+      const t = target(request);
       const body = inboxControlSchema.safeParse(request.body);
       if (!body.success)
         return reply.code(400).send({ message: 'Expected pause or resume' });

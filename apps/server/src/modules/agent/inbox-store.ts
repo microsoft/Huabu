@@ -533,6 +533,7 @@ export class InboxStore {
     canvasId: string,
     input: AutomationConfig & { id: string },
     principalId: string | null,
+    requireExisting = false,
   ): Promise<Automation> {
     return withStore(
       canvasId,
@@ -551,6 +552,10 @@ export class InboxStore {
         const previous = rows[0]
           ? automationSchema.parse(JSON.parse(String(rows[0].body)))
           : undefined;
+        if (requireExisting && !previous)
+          throw Object.assign(new Error('Automation not found'), {
+            statusCode: 404,
+          });
         const schedule = config.config.schedule;
         const changed =
           !previous ||
