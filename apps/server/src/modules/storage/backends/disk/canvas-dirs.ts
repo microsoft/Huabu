@@ -53,6 +53,8 @@ export interface CanvasDirEntry {
 interface DirIndexState {
   readonly index: NameIndex<CanvasDirEntry>;
   scanned: boolean;
+  /** Every entry name the last scan saw in the Workspace root, Space or not. */
+  entryNames: string[];
 }
 
 const states = new Map<string, DirIndexState>();
@@ -65,6 +67,7 @@ function dirState(): DirIndexState {
     state = {
       index: new NameIndex<CanvasDirEntry>(),
       scanned: false,
+      entryNames: [],
     };
     states.set(workspacePath, state);
   }
@@ -130,7 +133,9 @@ function scanWorkspace(): void {
 
   /** Stable id → the directory that already claimed it, for duplicate detection. */
   const duplicateOf = new Map<string, string>();
-  for (const entry of readdirSync(ws)) {
+  const entries = readdirSync(ws);
+  state.entryNames = entries;
+  for (const entry of entries) {
     if (entry.startsWith('.')) continue;
     const full = path.join(ws, entry);
     try {
@@ -266,17 +271,8 @@ export function suggestCanvasDir(
     ...dirState()
       .index.list()
       .map((entry) => entry.filename),
-    ...workspaceEntryNames(),
+    ...dirState().entryNames,
   ]);
-}
-
-/** Names of every entry in the current Workspace root, or none if it is absent. */
-function workspaceEntryNames(): string[] {
-  try {
-    return readdirSync(getWorkspacePath());
-  } catch {
-    return [];
-  }
 }
 
 export function registerCanvasDir(

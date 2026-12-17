@@ -31,7 +31,6 @@ import {
   SAVE_DIR_NAME,
   SPACE_JSON_FILENAME,
 } from './layout.js';
-import { resolveDirectChildPath } from '../../../../utils/fs.js';
 import { toSafeFilename } from '../../../../utils/naming.js';
 import { getWorkspacePath } from '../../../workspace.js';
 
@@ -138,7 +137,11 @@ export function stageDiskSpaceImport(canvasId: string): DiskSpaceImport {
       await mkdir(path.dirname(stagingDirectory), { recursive: true });
       // The name was chosen free a moment ago; check again right before the
       // move, because `rename` onto an existing empty directory replaces it.
-      const target = resolveDirectChildPath(getWorkspacePath(), directoryName);
+      const workspaceRoot = path.resolve(getWorkspacePath());
+      const target = path.resolve(workspaceRoot, directoryName);
+      if (!target.startsWith(`${workspaceRoot}${path.sep}`)) {
+        throw new Error(`Refusing to leave the Workspace: ${directoryName}`);
+      }
       if (existsSync(target)) {
         throw new Error(`Cannot import over existing path: ${directoryName}`);
       }
