@@ -60,7 +60,7 @@ function prototypePage(): string {
       id: `n${i}`,
       name: `Node ${i}`,
       image,
-      html: `<h1>Title ${i}</h1>\n<p>See <a href=\"#n${i}\">[a](b)</a> **bold** [x]</p>`,
+      html: `<h1>Title ${i}</h1>\n<p>See <a href="#n${i}">[a](b)</a> **bold** [x]</p>`,
     })),
   });
   return `<!doctype html><html><head><title>认知地图原型</title></head><body>
