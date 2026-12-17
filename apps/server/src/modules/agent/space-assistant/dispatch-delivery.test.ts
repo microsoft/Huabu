@@ -168,6 +168,38 @@ describe('deliverToWorker', () => {
     });
   });
 
+  it("asks for another worker when the Inbox refuses the sender's Profile", async () => {
+    mocks.thread.submit.mockRejectedValue(
+      Object.assign(new Error('Agent is unavailable to this user'), {
+        statusCode: 403,
+      }),
+    );
+    await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
+      WorkerGoneError,
+    );
+  });
+
+  it.each(['failed', 'cancelled'])(
+    'fails a message the Inbox gave up (%s) even when the worker node is gone',
+    async (status) => {
+      mocks.thread.resolveFixedTarget.mockResolvedValue(null);
+      mocks.thread.resolveTarget.mockResolvedValue(null);
+      mocks.thread.messageStatus.mockResolvedValue({ status });
+      await expect(deliverToWorker(record())).rejects.toBeInstanceOf(
+        NotDeliveredError,
+      );
+    },
+  );
+
+  it('keeps the warning for a message in doubt when the worker node is gone', async () => {
+    mocks.thread.resolveFixedTarget.mockResolvedValue(null);
+    mocks.thread.resolveTarget.mockResolvedValue(null);
+    mocks.thread.messageStatus.mockResolvedValue({ status: 'uncertain' });
+    expect(await deliverToWorker(record())).toMatchObject({
+      unconfirmed: true,
+    });
+  });
+
   it('reports a message the Inbox holds in doubt, and never sends it again', async () => {
     mocks.thread.messageStatus.mockResolvedValue({ status: 'uncertain' });
     const outcome = await deliverToWorker(record());
@@ -288,6 +320,15 @@ describe('deliverNewWorker', () => {
       threadId: 'thread-new',
       title: 'Chart',
     });
+  });
+
+  it('warns when the first message of a new worker is held in doubt', async () => {
+    mocks.thread.messageStatus.mockResolvedValue({ status: 'uncertain' });
+    expect(await deliverNewWorker(fresh())).toMatchObject({
+      kind: 'new_worker',
+      unconfirmed: true,
+    });
+    expect(mocks.thread.submit).not.toHaveBeenCalled();
   });
 
   it('runs the built-in agent in operate mode', async () => {

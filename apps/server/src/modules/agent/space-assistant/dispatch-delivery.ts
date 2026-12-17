@@ -66,11 +66,36 @@ function modeFor(binding: AgentBinding): AgentMode {
   return binding.kind === 'internal' ? 'operate' : 'ask';
 }
 
-/** The sender may not use the device the worker runs on: a permanent refusal before anything is sent. */
-function refusedForDevice(error: unknown): boolean {
+/**
+ * The Inbox refused the sender for good, before anything was sent: the device
+ * the worker runs on is another person's, or its Profile is not theirs to use.
+ */
+function refusedForSender(error: unknown): boolean {
+  const refusal = error as { code?: unknown; statusCode?: unknown } | null;
   return (
-    (error as { code?: unknown } | null)?.code === 'DEVICE_ACCESS_REQUIRED'
+    refusal?.code === 'DEVICE_ACCESS_REQUIRED' || refusal?.statusCode === 403
   );
+}
+
+/**
+ * What the Inbox already holds for this request id: nothing (`undefined`), or
+ * the message, queued or taken (`unconfirmed` when a stop left it in doubt,
+ * which the Inbox never resends). A message it gave up is an error.
+ */
+async function inboxState(
+  canvasId: string,
+  threadId: string,
+  requestId: string,
+): Promise<{ unconfirmed: boolean } | undefined> {
+  const known = await agentThreadService.messageStatus(
+    canvasId,
+    threadId,
+    requestId,
+  );
+  if (known.status === 'unknown') return undefined;
+  if (known.status === 'failed' || known.status === 'cancelled')
+    throw new NotDeliveredError(threadId, known.error ?? known.status);
+  return { unconfirmed: known.status === 'uncertain' };
 }
 
 /**
@@ -86,15 +111,8 @@ async function enqueue(
   mode: AgentMode,
 ): Promise<{ unconfirmed: boolean }> {
   const { canvasId, requestId } = record;
-  const known = await agentThreadService.messageStatus(
-    canvasId,
-    threadId,
-    requestId,
-  );
-  if (known.status === 'uncertain') return { unconfirmed: true };
-  if (known.status === 'failed' || known.status === 'cancelled')
-    throw new NotDeliveredError(threadId, known.error ?? known.status);
-  if (known.status !== 'unknown') return { unconfirmed: false };
+  const known = await inboxState(canvasId, threadId, requestId);
+  if (known) return known;
 
   // The screenshot comes back from its blob here, once the message is really sent.
   const { turn } = await dispatchStore.fullBody(record);
@@ -166,7 +184,7 @@ async function enqueue(
     );
   } catch (error) {
     // This worker cannot take this message from this sender, ever: another one must.
-    if (refusedForDevice(error)) throw new WorkerGoneError(threadId);
+    if (refusedForSender(error)) throw new WorkerGoneError(threadId);
     throw error;
   }
   return { unconfirmed: false };
@@ -224,12 +242,17 @@ export async function deliverNewWorker(
   });
   await connectSources(record.canvasId, created.nodeId, body.sourceNodeIds);
   // Its first message takes the Inbox like every message of a Space's conversation (as an RFS-created Agent's does).
-  await enqueue(record, created.threadId, modeFor(binding));
+  const { unconfirmed } = await enqueue(
+    record,
+    created.threadId,
+    modeFor(binding),
+  );
   return {
     kind: 'new_worker',
     nodeId: created.nodeId,
     threadId: created.threadId,
     title: decision.title,
+    ...(unconfirmed ? { unconfirmed } : {}),
   };
 }
 
@@ -263,12 +286,8 @@ export async function deliverToWorker(
   if (!target) {
     // The worker may have taken this very message before its node was deleted:
     // it is then delivered, not undelivered.
-    const known = await agentThreadService.messageStatus(
-      canvasId,
-      threadId,
-      requestId,
-    );
-    if (known.status !== 'unknown') return outcome('new_turn');
+    const known = await inboxState(canvasId, threadId, requestId);
+    if (known) return outcome('new_turn', known.unconfirmed);
     throw new WorkerGoneError(threadId);
   }
   const binding: AgentBinding = target.agentBinding ?? record.body.agentBinding;
