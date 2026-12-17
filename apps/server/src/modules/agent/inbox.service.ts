@@ -163,9 +163,20 @@ export class AgentInboxService {
       throw Object.assign(new Error('Agent conversation is being moved'), {
         statusCode: 409,
       });
+    const control = this.store.beginPauseControl(
+      options.canvasId,
+      options.threadId,
+    );
     try {
-      return await this.admit(options, options.canvasId, source, request);
+      return await this.admit(
+        options,
+        options.canvasId,
+        source,
+        control,
+        request,
+      );
     } finally {
+      control.release();
       release();
     }
   }
@@ -174,6 +185,7 @@ export class AgentInboxService {
     options: AgentThreadInvocationOptions,
     canvasId: string,
     source: InboxMessage['source'],
+    control: ReturnType<InboxStore['beginPauseControl']>,
     request?: AgentRequest,
   ): Promise<AgentThreadInvocation & { inboxReceipt?: InboxReceipt }> {
     options.signal?.throwIfAborted();
@@ -223,11 +235,16 @@ export class AgentInboxService {
           ),
           { statusCode: 409 },
         );
-      if (source === 'chat' && inserted && (request?.resumeInbox ?? true))
-        await this.store.pause(canvasId, options.threadId, false);
+      if (
+        !options.signal?.aborted &&
+        source === 'chat' &&
+        inserted &&
+        (request?.resumeInbox ?? true)
+      )
+        await control.pause(false);
       if (options.signal?.aborted) {
         if (inserted) await this.store.state(canvasId, id, 'cancelled');
-        await this.store.pause(canvasId, options.threadId, true);
+        await control.pause(true);
         options.signal.throwIfAborted();
       }
     } catch (error) {

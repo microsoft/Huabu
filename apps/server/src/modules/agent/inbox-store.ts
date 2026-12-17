@@ -271,6 +271,11 @@ function decodeMessage(row: Record<string, unknown>): StoredMessage {
 }
 
 export class InboxStore {
+  private readonly pauseControls = new Map<
+    string,
+    { next: number; latest: number; users: number }
+  >();
+
   async enqueue(
     canvasId: string,
     id: string,
@@ -479,13 +484,50 @@ export class InboxStore {
     paused: boolean,
     signal?: AbortSignal,
   ): Promise<void> {
-    await withStore(canvasId, async (s) => {
-      signal?.throwIfAborted();
-      await s.query(
-        'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
-        [s.id, threadId, paused ? 1 : 0],
-      );
-    });
+    const control = this.beginPauseControl(canvasId, threadId);
+    try {
+      await control.pause(paused, signal);
+    } finally {
+      control.release();
+    }
+  }
+
+  /** Keep control intent order across asynchronous admission, not completion order. */
+  beginPauseControl(canvasId: string, threadId: string) {
+    const key = JSON.stringify([
+      getWorkspaceHandle()?.workspaceId,
+      canvasId,
+      threadId,
+    ]);
+    const state = this.pauseControls.get(key) ?? {
+      next: 0,
+      latest: 0,
+      users: 0,
+    };
+    const sequence = ++state.next;
+    state.users++;
+    this.pauseControls.set(key, state);
+    let released = false;
+    return {
+      pause: async (paused: boolean, signal?: AbortSignal): Promise<void> => {
+        if (released) throw new Error('Inbox pause control was released');
+        signal?.throwIfAborted();
+        state.latest = Math.max(state.latest, sequence);
+        await withStore(canvasId, async (s) => {
+          signal?.throwIfAborted();
+          if (state.latest !== sequence) return;
+          await s.query(
+            'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
+            [s.id, threadId, paused ? 1 : 0],
+          );
+        });
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        if (--state.users === 0) this.pauseControls.delete(key);
+      },
+    };
   }
 
   async promote(canvasId: string, threadId: string, id: string): Promise<void> {
@@ -561,12 +603,14 @@ export class InboxStore {
 
   async automations(
     canvasId: string,
+    automationId?: string,
   ): Promise<Array<{ automation: Automation; principalId: string | null }>> {
     return withStore(canvasId, async (s) =>
       (
         await s.query(
-          'SELECT body,principal_id FROM agent_automations WHERE extension_id=?',
-          [s.id],
+          'SELECT body,principal_id FROM agent_automations WHERE extension_id=?' +
+            (automationId === undefined ? '' : ' AND id=?'),
+          [s.id, ...(automationId === undefined ? [] : [automationId])],
         )
       ).map((row) => ({
         automation: automationSchema.parse(JSON.parse(String(row.body))),
@@ -648,6 +692,51 @@ export class InboxStore {
           ],
         );
         return automation;
+      },
+      true,
+    );
+  }
+
+  async setAutomationEnabled(
+    canvasId: string,
+    threadId: string,
+    id: string,
+    enabled: boolean,
+    principalId: string | null,
+  ): Promise<Automation> {
+    return withStore(
+      canvasId,
+      async (s) => {
+        const rows = await s.query(
+          'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+          [s.id, id],
+        );
+        const current = rows[0]
+          ? automationSchema.parse(JSON.parse(String(rows[0].body)))
+          : undefined;
+        if (!current || current.config.targetThreadId !== threadId)
+          throw Object.assign(new Error('Automation not found'), {
+            statusCode: 404,
+          });
+        if (enabled && current.nextRunAt === null)
+          throw Object.assign(
+            new Error(
+              'A completed one-shot automation needs a new scheduled time',
+            ),
+            { statusCode: 409 },
+          );
+        const updated: Automation = { ...current, enabled, lastError: null };
+        await s.query(
+          'UPDATE agent_automations SET principal_id=?,enabled=?,body=? WHERE extension_id=? AND id=?',
+          [
+            principalId,
+            enabled ? 1 : 0,
+            JSON.stringify(automationSchema.parse(updated)),
+            s.id,
+            id,
+          ],
+        );
+        return updated;
       },
       true,
     );

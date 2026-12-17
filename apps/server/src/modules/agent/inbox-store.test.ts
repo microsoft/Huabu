@@ -60,6 +60,43 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       return new InboxStore();
     }
 
+    it.each([true, false])(
+      'fences an older pause control even when a newer control keeps paused=%s',
+      async (paused) => {
+        const store = await setup();
+        await store.pause('canvas-inbox', 'thread-a', paused);
+        const before = await store.snapshot('canvas-inbox', 'thread-a');
+        const older = store.beginPauseControl('canvas-inbox', 'thread-a');
+        try {
+          await store.pause('canvas-inbox', 'thread-a', paused);
+          await older.pause(!paused);
+          const after = await store.snapshot('canvas-inbox', 'thread-a');
+          expect(after.paused).toBe(paused);
+          expect(after.revision).toBe(before.revision);
+        } finally {
+          older.release();
+        }
+      },
+    );
+
+    it('keeps pause control ordering local to its target conversation', async () => {
+      const store = await setup();
+      await store.pause('canvas-inbox', 'thread-a', true);
+      const control = store.beginPauseControl('canvas-inbox', 'thread-a');
+      try {
+        await store.pause('canvas-inbox', 'other-thread', true);
+        await control.pause(false);
+        expect((await store.snapshot('canvas-inbox', 'thread-a')).paused).toBe(
+          false,
+        );
+        expect(
+          (await store.snapshot('canvas-inbox', 'other-thread')).paused,
+        ).toBe(true);
+      } finally {
+        control.release();
+      }
+    });
+
     it('persists concurrent FIFO submissions, rejects identity reuse, and claims each message once', async () => {
       const store = await setup();
       await Promise.all(
@@ -262,29 +299,100 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect(await store.automations('canvas-inbox')).toEqual([]);
     });
 
-    it('refuses a stale update deleted while its write waited for the Canvas mutex', async () => {
-      const store = await setup();
-      const input = {
-        schemaVersion: 1,
-        id: randomUUID(),
-        name: 'Cancelled',
-        type: 'scheduled-message',
-        enabled: true,
-        config: {
-          targetThreadId: 'thread-a',
-          message: 'Continue',
-          schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
-        },
-      } as const;
-      await store.saveAutomation('canvas-inbox', input, null);
-      let saving!: Promise<Automation>;
-      await withCanvasMutex('canvas-inbox', async () => {
-        saving = store.saveAutomation('canvas-inbox', input, null, true);
-        await store.deleteAutomation('canvas-inbox', input.id);
-      });
-      await expect(saving).rejects.toMatchObject({ statusCode: 404 });
-      expect(await store.automations('canvas-inbox')).toEqual([]);
-    });
+    it.each(['update', 'control'])(
+      'refuses a stale %s deleted while its write waited for the Canvas mutex',
+      async (operation) => {
+        const store = await setup();
+        const input = {
+          schemaVersion: 1,
+          id: randomUUID(),
+          name: 'Cancelled',
+          type: 'scheduled-message',
+          enabled: true,
+          config: {
+            targetThreadId: 'thread-a',
+            message: 'Continue',
+            schedule: { kind: 'once', at: '2027-01-01T00:00:00Z' },
+          },
+        } as const;
+        await store.saveAutomation('canvas-inbox', input, null);
+        let saving!: Promise<Automation>;
+        await withCanvasMutex('canvas-inbox', async () => {
+          saving =
+            operation === 'update'
+              ? store.saveAutomation('canvas-inbox', input, null, true)
+              : store.setAutomationEnabled(
+                  'canvas-inbox',
+                  'thread-a',
+                  input.id,
+                  true,
+                  null,
+                );
+          await store.deleteAutomation('canvas-inbox', input.id);
+        });
+        await expect(saving).rejects.toMatchObject({ statusCode: 404 });
+        expect(await store.automations('canvas-inbox')).toEqual([]);
+      },
+    );
+
+    it.each([
+      { once: false, enabled: false },
+      { once: false, enabled: true },
+      { once: true, enabled: true },
+    ])(
+      'applies enabled=$enabled to current delivery state after its write waits (one-shot: $once)',
+      async ({ once, enabled }) => {
+        const store = await setup();
+        const startsAt = '2027-01-01T00:00:00Z';
+        const saved = await store.saveAutomation(
+          'canvas-inbox',
+          {
+            schemaVersion: 1,
+            id: randomUUID(),
+            name: 'Scheduled',
+            type: 'scheduled-message',
+            enabled: !enabled,
+            config: {
+              targetThreadId: 'thread-a',
+              message: 'Continue',
+              schedule: once
+                ? { kind: 'once', at: startsAt }
+                : {
+                    kind: 'interval',
+                    startsAt,
+                    everySeconds: 300,
+                  },
+            },
+          },
+          null,
+        );
+        const delivered: Automation = {
+          ...saved,
+          enabled: once ? false : saved.enabled,
+          nextRunAt: once ? null : Date.parse(startsAt) + 300_000,
+          deliveries: 1,
+        };
+        let controlling!: Promise<Automation>;
+        await withCanvasMutex('canvas-inbox', async () => {
+          controlling = store.setAutomationEnabled(
+            'canvas-inbox',
+            'thread-a',
+            saved.id,
+            enabled,
+            null,
+          );
+          await store.finishAutomation('canvas-inbox', saved, delivered);
+        });
+        if (once) {
+          await expect(controlling).rejects.toMatchObject({ statusCode: 409 });
+          expect(
+            (await store.automations('canvas-inbox'))[0]?.automation,
+          ).toEqual(delivered);
+        } else {
+          expect(await controlling).toEqual({ ...delivered, enabled });
+        }
+      },
+    );
 
     it('saves Automation references under the Canvas mutex and preserves progress across a stale config edit', async () => {
       const store = await setup();

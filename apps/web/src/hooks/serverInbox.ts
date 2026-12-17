@@ -19,17 +19,47 @@ export function hasServerInbox(
 
 export async function refreshServerInbox(session: ChatSession): Promise<void> {
   if (!hasServerInbox(session)) return;
+  useChatStore.setState((state) => {
+    const thread = state.threadsById[session.threadId];
+    if (!thread || thread.serverInboxCanvasId === session.ownerCanvasId)
+      return state;
+    return {
+      threadsById: {
+        ...state.threadsById,
+        [session.threadId]: {
+          ...thread,
+          serverInboxCanvasId: session.ownerCanvasId,
+          serverInboxPollRevision: undefined,
+          serverInboxRevision: undefined,
+          queueControlToken:
+            thread.serverInboxCanvasId === undefined
+              ? (thread.queueControlToken ?? Symbol())
+              : Symbol(),
+        },
+      },
+    };
+  });
+  const before = useChatStore.getState().threadsById[session.threadId];
+  if (!before || before.isStopping) return;
+  const revision = before.serverInboxPollRevision;
+  const control = before.queueControlToken;
   const snapshot = await agentInboxApi.get(
     session.ownerCanvasId,
     session.threadId,
-    useChatStore.getState().threadsById[session.threadId]
-      ?.serverInboxPollRevision,
+    revision,
   );
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
-    if (!thread) return state;
+    if (
+      !thread ||
+      thread.serverInboxCanvasId !== session.ownerCanvasId ||
+      thread.queueControlToken !== control ||
+      thread.isStopping
+    )
+      return state;
     if (snapshot === null) {
       if (
+        revision !== thread.serverInboxPollRevision ||
         thread.isStreaming ||
         thread.serverInboxPollRevision === thread.serverInboxRevision
       )
@@ -45,6 +75,7 @@ export async function refreshServerInbox(session: ChatSession): Promise<void> {
         },
       };
     }
+    if (snapshot.revision < (thread.serverInboxPollRevision ?? 0)) return state;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const received = new Set(snapshot.messages.map((message) => message.id));
     const departed = thread.queuedTurns.some(

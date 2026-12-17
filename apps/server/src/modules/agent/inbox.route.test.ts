@@ -21,6 +21,7 @@ import { mountTestWorkspace } from '../storage/testing.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
 
 import type { MountedTestStorage } from '../storage/testing.js';
+import type { Automation } from '@huabu/shared';
 
 let mounted: MountedTestStorage;
 const agentInbox = agentThreadService.inbox;
@@ -264,12 +265,13 @@ describe('Inbox HTTP surface', () => {
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const save = agentInbox.store.saveAutomation.bind(agentInbox.store);
-      vi.spyOn(agentInbox.store, 'saveAutomation').mockImplementation(
+      const read = agentInbox.store.automations.bind(agentInbox.store);
+      vi.spyOn(agentInbox.store, 'automations').mockImplementationOnce(
         async (...args) => {
+          const snapshot = await read(...args);
           entered();
           await gate;
-          return save(...args);
+          return snapshot;
         },
       );
       const editing = server
@@ -286,6 +288,75 @@ describe('Inbox HTTP surface', () => {
       release();
       expect((await editing).statusCode).toBe(404);
       expect(await agentInbox.store.automations('canvas-inbox')).toEqual([]);
+    },
+  );
+
+  it.each([
+    { operation: 'pause', completed: false },
+    { operation: 'resume', completed: false },
+    { operation: 'resume', completed: true },
+  ])(
+    'preserves concurrent configuration edits during $operation (previously completed: $completed)',
+    async ({ operation, completed }) => {
+      const created = await server.inject({
+        method: 'POST',
+        url: `${automationBase}?canvasId=canvas-inbox`,
+        payload: { ...config, enabled: operation === 'pause' },
+      });
+      expect(created.statusCode).toBe(201);
+      const automation = created.json<Automation>();
+      const url = `${automationBase}/${automation.id}?canvasId=canvas-inbox`;
+      if (completed)
+        await agentInbox.store.finishAutomation('canvas-inbox', automation, {
+          ...automation,
+          enabled: false,
+          nextRunAt: null,
+          deliveries: 1,
+        });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const read = agentInbox.store.automations.bind(agentInbox.store);
+      vi.spyOn(agentInbox.store, 'automations').mockImplementationOnce(
+        async (...args) => {
+          const snapshot = await read(...args);
+          entered();
+          await gate;
+          return snapshot;
+        },
+      );
+      const controlling = server
+        .inject({ method: 'POST', url, payload: { operation } })
+        .then((response) => response);
+      await started;
+      const edited = await server.inject({
+        method: 'PUT',
+        url,
+        payload: {
+          ...config,
+          name: 'Edited name',
+          enabled: operation === 'pause',
+          config: {
+            ...config.config,
+            message: 'Edited message',
+            schedule: { kind: 'once', at: '2027-01-02T12:00:00Z' },
+          },
+        },
+      });
+      expect(edited.statusCode).toBe(200);
+      release();
+      const response = await controlling;
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({
+        ...edited.json<Automation>(),
+        enabled: operation === 'resume',
+      });
+      expect((await server.inject(url)).json()).toEqual(response.json());
     },
   );
 

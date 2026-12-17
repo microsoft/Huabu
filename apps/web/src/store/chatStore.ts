@@ -85,6 +85,9 @@ export interface ChatThreadState {
   historyLoaded: boolean;
   serverInboxRevision?: number;
   serverInboxPollRevision?: number;
+  serverInboxCanvasId?: string;
+  /** Ephemeral local pause/resume intent, including redundant controls. */
+  queueControlToken?: symbol;
   historyError?: string | null;
   /** Exclusive cursor for the next older server history page. */
   historyBefore: string | null;
@@ -1002,9 +1005,10 @@ export const useChatStore = create<ChatState>()(
 
       setQueuePaused: (threadId, paused) =>
         set((state) =>
-          threadOf(state, threadId).queuePaused === paused
-            ? state
-            : patchThread(state, threadId, { queuePaused: paused }),
+          patchThread(state, threadId, {
+            queuePaused: paused,
+            queueControlToken: Symbol(),
+          }),
         ),
 
       evictInactiveThreads: (maxKeep = MAX_CACHED_THREADS) =>
