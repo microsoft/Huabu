@@ -17,6 +17,7 @@ import {
   agentRequestSchema,
   createId,
   forkThreadBodySchema,
+  inboxParamsSchema,
   setChatThreadModelRequestSchema,
   setChatThreadReasoningEffortRequestSchema,
   stopThreadBodySchema,
@@ -30,7 +31,6 @@ import {
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import conversationOwnerRoutes from './conversation-owner.route.js';
 import conversationTitleRoutes from './conversation-title.route.js';
-import { agentInbox } from './inbox.service.js';
 import { InkAgentModeError } from './ink-response.js';
 import { ExternalAgentRealizationError } from '../agent/acp/external-agent-realization.js';
 import {
@@ -202,6 +202,25 @@ const agentRoutes: FastifyPluginAsync = async (
   fastify,
   _opts,
 ): Promise<void> => {
+  fastify.get('/messages/:threadId/:messageId', async (request, reply) => {
+    const params = inboxParamsSchema.safeParse(request.params);
+    const query = agentCanvasIdQuerySchema.safeParse(request.query);
+    if (!params.success || !params.data.messageId || !query.success)
+      return reply.code(400).send({ message: 'Invalid message lookup' });
+    const { threadId, messageId } = params.data;
+    const canvasId = query.data.canvasId ?? '';
+    if (canvasId)
+      await agentThreadService.inbox.authorizeTarget(canvasId, threadId);
+    else {
+      const record = await agenetes.record(canvasAcpNamespace(''), threadId);
+      if (record?.spec.kind === EXTERNAL_DRIVER_KIND) {
+        const agentletId = (record.spec.spec as { agentletId?: string })
+          .agentletId;
+        if (agentletId) await requireOwnAgentlet(agentletId);
+      }
+    }
+    return agentThreadService.messageStatus(canvasId, threadId, messageId);
+  });
   // A Space grant permits Built-In conversations, but never control of an
   // external thread using the deployment's machine credential. Resolve both
   // the Question binding and persisted driver before any mutation runs.
@@ -525,28 +544,12 @@ const agentRoutes: FastifyPluginAsync = async (
         message: 'A conversation is addressed through its query Space',
         code: 'SPACE_ACCESS_AMBIGUOUS',
       });
-    const canvasId =
-      parsedQuery.data.canvasId ??
-      (await agentInbox.resolveStopCanvas(threadId));
-    if (canvasId && !parsedBody.data.reason) {
-      await agentInbox.pauseForStop(canvasId, threadId);
-    }
-    const stopped = await agentThreadService.stopAndWait(
+    const stopped = await agentThreadService.stopConversation(
       threadId,
-      canvasId,
+      parsedQuery.data.canvasId,
       parsedBody.data.requestId,
       parsedBody.data.reason,
     );
-    if (
-      canvasId &&
-      parsedBody.data.requestId &&
-      stopped.request?.accepted === false
-    )
-      await agentInbox.cancelUnacceptedRequest(
-        canvasId,
-        threadId,
-        parsedBody.data.requestId,
-      );
     return reply.send(stopped);
   });
 
@@ -968,7 +971,7 @@ const agentRoutes: FastifyPluginAsync = async (
 
     let invocation;
     try {
-      invocation = await agentInbox.submit(
+      invocation = await agentThreadService.submit(
         {
           threadId: resolvedThreadId,
           requestId,
@@ -1029,7 +1032,7 @@ const agentRoutes: FastifyPluginAsync = async (
     }
     finishPreparation();
 
-    if (parsed.data.queueOnly && invocation.inboxReceipt) {
+    if (parsed.data.noWait && invocation.inboxReceipt) {
       return reply.code(202).send(invocation.inboxReceipt);
     }
 
@@ -1052,6 +1055,11 @@ const agentRoutes: FastifyPluginAsync = async (
         data: { threadId: resolvedThreadId, mode: effectiveMode },
       };
       writeSSE(reply.raw, metaEvent);
+      if (invocation.inboxReceipt)
+        writeSSE(reply.raw, {
+          type: AGENT_HOST_SSE_EVENTS.Received,
+          data: invocation.inboxReceipt,
+        });
     } catch (error) {
       await invocation.dispose(error);
       throw error;

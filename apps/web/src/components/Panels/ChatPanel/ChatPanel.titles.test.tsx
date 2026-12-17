@@ -907,7 +907,14 @@ describe('rendered conversation titles', () => {
   it('queues a submission instead of blocking it while history is not ready', async () => {
     vi.mocked(agentInboxApi.submit).mockImplementation(async (request) => {
       assert(request.requestId);
-      return { messageId: request.requestId, status: 'queued' };
+      assert(request.threadId);
+      return {
+        threadId: request.threadId,
+        messageId: request.requestId,
+        requestId: request.requestId,
+        received: true,
+        status: 'queued',
+      };
     });
     vi.mocked(agentInboxApi.get).mockResolvedValue({
       paused: false,

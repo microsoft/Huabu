@@ -25,6 +25,7 @@ export type AgentTurnAcceptance = AgentTurnAccepted | { requestId: string };
  * `turnKey`.
  */
 export interface TurnAcceptanceSink {
+  receive?: () => void;
   requestId: string;
   afterTurnStartSeq: number;
   accept: (accepted: AgentTurnAcceptance) => void;
@@ -85,25 +86,27 @@ export async function reconcileAgentTurnAfterReconnect(
   const key = turnKey(canvasId, threadId);
   const sink = turnAcceptanceSinks.get(key);
   if (!sink || activeTurnRequests.has(key)) return;
-  const response = await agentApi.stopThread(
+  const response = await agentApi.messageStatus(
     threadId,
     canvasId,
     sink.requestId,
   );
   if (turnAcceptanceSinks.get(key) !== sink) return;
-  if (response.request?.id !== sink.requestId) {
+  if (
+    response.requestId !== sink.requestId ||
+    response.messageId !== sink.requestId ||
+    response.threadId !== threadId
+  ) {
     throw new Error(
       'Agent request reconciliation returned no matching request',
     );
   }
-  // An accepted request is an ordinary turn: the queue follows it unless that
-  // turn's own failure paused it. One the server never received pauses the
-  // queue as it is rejected below.
-  if (response.request.accepted) {
+  if (response.received === true) {
     turnAcceptanceSinks.delete(key);
-    sink.accept({ requestId: sink.requestId });
-  } else {
-    rejectAgentTurnAcceptance(canvasId, threadId);
+    if (response.acceptance?.requestId === sink.requestId)
+      sink.accept(response.acceptance);
+    else if (response.turnAccepted) sink.accept({ requestId: sink.requestId });
+    else sink.receive?.();
   }
 }
 

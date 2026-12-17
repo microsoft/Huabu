@@ -21,6 +21,7 @@ function callbacks(): AgentStreamCallbacks {
   return {
     onEvent: vi.fn(),
     onAccepted: vi.fn(),
+    onReceived: vi.fn(),
     onError: vi.fn(),
     onComplete: vi.fn(),
   };
@@ -43,6 +44,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('keeps durable receipt separate from turn acceptance', async () => {
+  const receipt = {
+    threadId: 'thread-a',
+    messageId: 'message-a',
+    requestId: 'message-a',
+    received: true as const,
+    status: 'queued' as const,
+  };
+  respond([
+    { type: 'received', data: receipt },
+    { type: 'end', data: {} },
+  ]);
+  const receive = callbacks();
+  await agentApi.streamMessage('Hello', 'thread-a', 'operate', receive);
+  expect(receive.onReceived).toHaveBeenCalledWith(receipt);
+  expect(receive.onAccepted).not.toHaveBeenCalled();
 });
 
 it('times out only the short owner query after ten seconds and permits a later read', async () => {

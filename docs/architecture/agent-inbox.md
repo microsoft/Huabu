@@ -2,12 +2,14 @@
 
 Space-owned Chat, RFS prompts, and Scheduled Messages share one server-owned Inbox per conversation. The browser only prepares inputs and projects waiting messages; it never consumes server-owned messages. Conversations without an owning Space retain the transient browser queue. Interactive View submissions retain their existing direct execution-service entry point and share its turn lease.
 
+`AgentThreadService` is the unified Huabu conversation boundary and owns its injected Inbox capability. The internal native execution module remains separate; Inbox calls it directly, never recursively submitting to its own queue. Inbox and Automation do not import a thread-service singleton, and neither changes Agenetes or driver state machines.
+
 ```text
 Chat / RFS / Scheduled Message
              |
-       persistent Inbox
-             |
      AgentThreadService
+             |
+       internal Inbox
              |
       existing runtime
 ```
@@ -24,9 +26,11 @@ Ordinary consumption is FIFO, one message per turn, through the existing `AgentT
 
 If another direct caller acquires the native turn lease after an Inbox claim, the busy refusal returns that message to pending without pausing or ending its waiting stream; a later poll retries it. Browser admission waits behind an earlier direct send's preparation and unresolved acceptance, but does not wait for an already accepted turn to finish.
 
-Chat's existing `POST /api/agent` accepts `queueOnly: true` and returns HTTP 202 `{ messageId, status: "queued" }` after durable admission. `resumeInbox: true` also resumes consumption. The ordinary streaming form remains available and does not mistake enqueue for the canonical `accepted` turn-start event. Envelope/visual preparation can reject before enqueue; execution/model failures after admission are visible through the Inbox or stream rather than guaranteeing a synchronous HTTP rejection.
+Chat's existing `POST /api/agent` accepts `noWait: true` and returns HTTP 202 `{ threadId, messageId, requestId, received: true, status: "queued" }` after durable admission. `messageId` and the compatibility correlation alias `requestId` are equal. `received` is an immutable admission fact; `status` is a potentially stale admission snapshot, not an execution promise. Admission failures remain ordinary HTTP errors, never `{ received: false }`. A deliberate new Chat send resumes consumption unless `resumeInbox: false` is explicit, independently of response mode; retrying an existing identity does not resume a paused Inbox. The ordinary stream emits the same receipt as the host `received` event, independently of the canonical `accepted` turn-start event. Envelope/visual preparation can reject before enqueue; execution/model failures after admission are visible through the Inbox or stream rather than guaranteeing a synchronous HTTP rejection.
 
-RFS retains `POST /agent` creation and `POST /agent/:threadId/prompt` continuation. Continuations optionally send `X-Huabu-Agent-Queue-Only: true` for the same HTTP 202 Inbox receipt (`agent prompt --enqueue`). Otherwise they stream through eventual turn execution, including when admitted while busy. `--until-accepted` still waits for an actual turn-start receipt, not just enqueue, and can time out while a queued message remains durable; never blindly resend an unconfirmed submission.
+RFS retains `POST /agent` creation and `POST /agent/:threadId/prompt` continuation. Continuations optionally send `X-Huabu-No-Wait: true` for the same HTTP 202 Inbox receipt (`agent prompt --no-wait`). Otherwise they stream through eventual turn execution, including when admitted while busy. `--until-accepted` still waits for an actual turn-start receipt, not just enqueue, and can time out while a queued message remains durable; never blindly resend an unconfirmed submission.
+
+The CLI defaults to waiting for the answer stream to finish. `--no-wait` waits only for durable receipt; retained `--until-accepted` waits for native turn start and returns its real `turnStartSeq`. These flags are mutually exclusive and only change observation duration, not whether or how the server executes. The retired `--enqueue` flag is rejected, not a compatibility alias. No-wait neither waits for turn creation nor fabricates `turnStartSeq`.
 
 ## Stop, pause, removal, and Steer
 
@@ -79,6 +83,7 @@ Chat's base is `/api/agent/inbox/:threadId?canvasId=:canvasId`. RFS uses `/api/r
 | base                         | GET                | `{ paused, revision, messages }`; optional `revision` query returns JSON `null` when unchanged |
 | base                         | POST               | `{ operation: "pause" \| "resume" }`                                                           |
 | `/messages/:messageId`       | DELETE             | Remove a waiting message                                                                       |
+| `/messages/:messageId`       | GET                | Read delivery plus canonical execution status without changing the queue                       |
 | `/messages/:messageId/steer` | POST               | `{ outcome: "injected" \| "queued" \| "uncertain" }`                                           |
 | `/automations`               | GET / POST         | List / create this conversation's Automations                                                  |
 | `/automations/:automationId` | GET / PUT / DELETE | Read / replace configuration / cancel                                                          |
@@ -88,28 +93,34 @@ Chat's base is `/api/agent/inbox/:threadId?canvasId=:canvasId`. RFS uses `/api/r
 
 Inbox revisions change on admission, claim, pause/resume, promotion, status/error changes, removal, and recovery. Browser polls send their last projected revision, avoiding retransmission of unchanged captured attachment and grounding payloads; a separate history-observed revision preserves deferred history invalidation while a live stream is active. Reads without a revision retain the complete snapshot contract.
 
+Web reconnect uses `GET /api/agent/messages/:threadId/:messageId?canvasId=:canvasId`, with the same shared message-status contract as the Inbox-relative GET. Local Space-less conversations may omit `canvasId` and query canonical History only; restricted callers still name their owning Space. Known delivery returns `received: true`, with execution status projected from History and a real acceptance identity when retained. `turnAccepted: true` is positive canonical History evidence that this message started its own turn, not an inference from an Inbox delivery state; injected Steer may instead correlate to its parent turn. Missing records return `received: null, status: "unknown"`: absence or expired metadata never proves non-receipt. Passive reconnection never calls Stop, resumes consumption, cancels messages, or automatically resends uncertain input.
+
 ## Persistence and reliability
 
 The feature owns `agent_inboxes`, `agent_inbox_messages`, and `agent_automations` under the Space extension `huabu.agentexecution`. SQLite and PostgreSQL reuse their shared database connections with extension-owned cascading rows. Disk uses `.ext/huabu.agentexecution/state.sqlite`, not Agenetes' conversation database. Disk handles close after each operation, so Space renames do not retain a path-bound execution database handle. Deleting a Space removes its feature state. Exports omit this executable extension, and importing older/hand-made bundles discards it rather than replaying source messages or schedules against stale identities.
 
-Nonterminal persisted payloads, including pending, dispatching, accepted, uncertain, and failed messages, and still-deliverable Automation messages are artifact-sweep reference roots in both the initial scan and the synchronized second look. Paused Automations retain references until cancelled or completed. Inbox admission and Automation saves take the existing Canvas write mutex, so a new reference cannot appear between that second look and removal. Completed/cancelled retry identities do not retain artifacts.
+Inbox owns delivery through `accepted`, not execution completion. The native execution service keeps its turn lease until actual settlement and History owns the execution outcome, including errors and cancellation. Legacy `completed` Inbox rows migrate to `accepted`: they mean delivered/do not replay, never successful execution. Steer injection also ends delivery at accepted and records the existing turn's acceptance when available.
 
-These inputs also retain their target conversations, including history and pending review changes when no Agent node owns the Chat. Stale discovery excludes those targets; removal rechecks current executable inputs under a turn lease that also excludes the session-control leases held by Inbox admission and Automation saves. Completed/cancelled messages and completed Automations do not retain a conversation.
+Pending, dispatching, uncertain, and failed inputs and still-deliverable Automation messages are artifact-sweep reference roots in both the initial scan and the synchronized second look. After native acceptance, the complete canonical submission is durable in Tier 1; the existing conversation scanner reads uncovered `turn_start` records as well as folded History, so Inbox no longer retains a second input root. Accepted identities retain only their target conversation for the one-day delivery-identity retention window, not indefinitely when no later enqueue prunes the row. The existing native turn lease independently excludes active conversations from stale discovery and removal. Paused Automations retain references until cancelled or completed. Inbox admission and Automation saves take the existing Canvas write mutex, so a new reference cannot appear between that second look and removal. Cancelled retry identities do not retain artifacts.
 
-Cross-Space Move refuses Agents with nonterminal Inbox messages or any saved Automation, including paused or completed schedules, in either conversation scope. Remove waiting messages and cancel saved schedules before moving; executable state is not silently left behind or copied. Inbox and Automation admission share the existing session-control leases that Move excludes, closing the admission-versus-move race.
+These inputs and retained accepted identities also retain their target conversations, including History and pending review changes when no Agent node owns the Chat. Stale discovery excludes those targets; removal rechecks current references under a turn lease that also excludes the session-control leases held by Inbox admission and Automation saves. Cancelled messages and completed Automations do not retain a conversation.
+
+Cross-Space Move refuses Agents with undelivered Inbox messages or any saved Automation, including paused or completed schedules, in either conversation scope. Accepted delivery metadata does not block Move after execution settles; the native turn lease still excludes Move while execution is active. Remove waiting messages and cancel saved schedules before moving; executable state is not silently left behind or copied. Inbox and Automation admission share the existing session-control leases that Move excludes, closing the admission-versus-move race.
 
 This is single-Server Best Effort delivery, not a distributed queue or exactly-once protocol. Pending messages survive restart. Messages interrupted while dispatching become visibly `uncertain` and block ordinary FIFO progress until the user checks history and removes/resubmits as appropriate. Known accepted messages are not replayed. A genuine turn error or cancellation pauses the queue. There is no distributed lock, lease expiry, historical reconciliation engine, batching, latest-only policy, connector runner, cron, or generic workflow graph.
 
-Limits are 100 waiting/in-doubt/failed messages per conversation, 8 MiB per complete stored message, 100 Automations per Space, and interval cadence from 60 seconds to one year. The Automation limit is checked inside the serialized store write, allowing existing resources to be updated at capacity. Completed/cancelled admission identities are retained for at least one day after their terminal transition and pruned on subsequent enqueue, independently of their original creation time. Existing terminal rows without that timestamp retain a day from the schema upgrade. This bounds retry deduplication rather than promising indefinite idempotency.
+Limits are 100 waiting/in-doubt/failed messages per conversation, 8 MiB per complete stored message, 100 Automations per Space, and interval cadence from 60 seconds to one year. The Automation limit is checked inside the serialized store write, allowing existing resources to be updated at capacity. Accepted/cancelled admission identities are retained for at least one day after their delivery-terminal transition and pruned on subsequent enqueue, independently of their original creation time. Existing terminal rows without that timestamp retain a day from migration/recovery. This bounds retry deduplication rather than promising indefinite idempotency.
 
 ## Code entry points
 
-| File                                                                               | Responsibility                                                            |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [agent-inbox.ts](../../packages/shared/src/types/api/agent-inbox.ts)               | Shared Zod contracts                                                      |
-| [inbox-store.ts](../../apps/server/src/modules/agent/inbox-store.ts)               | Feature SQL tables, FIFO claims, recovery, conditional Automation updates |
-| [inbox.service.ts](../../apps/server/src/modules/agent/inbox.service.ts)           | Admission, consumption, Steer, identity restoration, scheduler            |
-| [automation.service.ts](../../apps/server/src/modules/agent/automation.service.ts) | Independent Scheduled Message producer and configuration lifecycle        |
-| [inbox.route.ts](../../apps/server/src/modules/agent/inbox.route.ts)               | Chat/RFS management endpoints                                             |
-| [serverInbox.ts](../../apps/web/src/hooks/serverInbox.ts)                          | Browser queue projection and history invalidation                         |
-| [rfs-cli.ts](../../packages/client-runtime/src/rfs-cli.ts)                         | CLI command declarations                                                  |
+| File                                                                                       | Responsibility                                                                  |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| [agent-inbox.ts](../../packages/shared/src/types/api/agent-inbox.ts)                       | Shared Zod contracts                                                            |
+| [agent-thread.service.ts](../../apps/server/src/modules/agent/agent-thread.service.ts)     | Unified submission, explicit Stop, read-only status, and owned Inbox capability |
+| [agent-thread-execution.ts](../../apps/server/src/modules/agent/agent-thread-execution.ts) | Native preparation, turn lease, execution, and acceptance                       |
+| [inbox-store.ts](../../apps/server/src/modules/agent/inbox-store.ts)                       | Feature SQL tables, FIFO claims, recovery, conditional Automation updates       |
+| [inbox.service.ts](../../apps/server/src/modules/agent/inbox.service.ts)                   | Admission, consumption, Steer, identity restoration, scheduler                  |
+| [automation.service.ts](../../apps/server/src/modules/agent/automation.service.ts)         | Independent Scheduled Message producer and configuration lifecycle              |
+| [inbox.route.ts](../../apps/server/src/modules/agent/inbox.route.ts)                       | Chat/RFS management endpoints                                                   |
+| [serverInbox.ts](../../apps/web/src/hooks/serverInbox.ts)                                  | Browser queue projection and history invalidation                               |
+| [rfs-cli.ts](../../packages/client-runtime/src/rfs-cli.ts)                                 | CLI command declarations                                                        |

@@ -449,7 +449,7 @@ export const agentRequestSchema = z
     threadId: z.string().min(1).optional(),
     requestId: z.string().min(1).max(128).optional(),
     /** Persist in the server Inbox and return a queue receipt without streaming. */
-    queueOnly: z.boolean().optional(),
+    noWait: z.boolean().optional(),
     /** A user send may explicitly lift a paused Inbox; automation never does. */
     resumeInbox: z.boolean().optional(),
     mode: z.enum(['ask', 'operate']).optional(),

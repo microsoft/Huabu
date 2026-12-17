@@ -9,6 +9,7 @@ import {
   agentBindingSchema,
   agentInitialPreferencesSchema,
   agentRequestSchema,
+  agentTurnAcceptedSchema,
   automationConfigSchema,
   automationSchema,
   chatEnvelopeSchema,
@@ -27,6 +28,7 @@ import {
 import type {
   Automation,
   AutomationConfig,
+  AgentTurnAccepted,
   InboxMessage,
   InboxSnapshot,
 } from '@huabu/shared';
@@ -47,13 +49,31 @@ export const persistedInvocationSchema = z.object({
   modelId: z.string().optional(),
   reasoningEffort: z.enum(REASONING_EFFORT_VALUES).nullable().optional(),
   request: agentRequestSchema.optional(),
+  acceptance: agentTurnAcceptedSchema.optional(),
 });
 export type PersistedInvocation = z.infer<typeof persistedInvocationSchema>;
+
+function requestInput(payload: PersistedInvocation): string {
+  const input = agentRequestSchema.parse(
+    payload.request ?? { content: payload.content },
+  );
+  delete input.noWait;
+  delete input.resumeInbox;
+  return JSON.stringify(input);
+}
+
 export interface StoredMessage {
   id: string;
   threadId: string;
   sequence: number;
-  status: string;
+  status:
+    | 'pending'
+    | 'dispatching'
+    | 'accepted'
+    | 'completed'
+    | 'cancelled'
+    | 'failed'
+    | 'uncertain';
   source: InboxMessage['source'];
   createdAt: number;
   payload: PersistedInvocation;
@@ -232,7 +252,17 @@ function decodeMessage(row: Record<string, unknown>): StoredMessage {
     id: String(row.id),
     threadId: String(row.thread_id),
     sequence: Number(row.sequence),
-    status: String(row.status),
+    status: z
+      .enum([
+        'pending',
+        'dispatching',
+        'accepted',
+        'completed',
+        'cancelled',
+        'failed',
+        'uncertain',
+      ])
+      .parse(row.status),
     source: z.enum(['chat', 'rfs', 'automation']).parse(row.source),
     createdAt: Number(row.created_at),
     payload,
@@ -268,7 +298,7 @@ export class InboxStore {
             previous.threadId !== payload.threadId ||
             previous.principalId !== payload.principalId ||
             previous.content !== payload.content ||
-            JSON.stringify(previous.request) !== JSON.stringify(payload.request)
+            requestInput(previous) !== requestInput(payload)
           )
             throw Object.assign(
               new Error(
@@ -308,7 +338,7 @@ export class InboxStore {
           ],
         );
         await s.query(
-          "DELETE FROM agent_inbox_messages WHERE extension_id=? AND status IN ('completed','cancelled') AND terminal_at<?",
+          "DELETE FROM agent_inbox_messages WHERE extension_id=? AND status IN ('accepted','completed','cancelled') AND terminal_at<?",
           [s.id, Date.now() - 86_400_000],
         );
         onInserted?.();
@@ -398,6 +428,7 @@ export class InboxStore {
     threadId: string,
     id: string,
   ): Promise<StoredMessage | null> {
+    if (!(await space(canvasId).extension(namespace, true))) return null;
     return withStore(canvasId, async (s) => {
       const rows = await s.query(
         'SELECT * FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND id=?',
@@ -412,10 +443,26 @@ export class InboxStore {
     id: string,
     status: string,
     error?: string,
+    acceptance?: AgentTurnAccepted,
   ): Promise<void> {
     await withStore(canvasId, async (s) => {
+      if (acceptance) {
+        const rows = await s.query(
+          'SELECT payload FROM agent_inbox_messages WHERE extension_id=? AND id=?',
+          [s.id, id],
+        );
+        if (rows[0]) {
+          const payload = persistedInvocationSchema.parse(
+            JSON.parse(String(rows[0].payload)),
+          );
+          await s.query(
+            "UPDATE agent_inbox_messages SET payload=? WHERE extension_id=? AND id=? AND status<>'cancelled'",
+            [JSON.stringify({ ...payload, acceptance }), s.id, id],
+          );
+        }
+      }
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET status=?,error=?,terminal_at=CASE WHEN ? IN ('completed','cancelled') THEN COALESCE(terminal_at,?) ELSE NULL END WHERE extension_id=? AND id=? AND status<>'cancelled' RETURNING thread_id",
+        "UPDATE agent_inbox_messages SET status=?,error=?,terminal_at=CASE WHEN ? IN ('accepted','completed','cancelled') THEN COALESCE(terminal_at,?) ELSE NULL END WHERE extension_id=? AND id=? AND status<>'cancelled' RETURNING thread_id",
         [status, error ?? null, status, Date.now(), s.id, id],
       );
       if (changed[0])
@@ -465,7 +512,7 @@ export class InboxStore {
   async recover(canvasId: string): Promise<string[]> {
     return withStore(canvasId, async (s) => {
       await s.query(
-        "UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id IN (SELECT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status IN ('dispatching','accepted'))",
+        "UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id IN (SELECT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status IN ('dispatching','completed'))",
         [s.id, s.id],
       );
       await s.query(
@@ -473,7 +520,7 @@ export class InboxStore {
         [s.id],
       );
       await s.query(
-        "UPDATE agent_inbox_messages SET status='completed',terminal_at=? WHERE extension_id=? AND status='accepted'",
+        "UPDATE agent_inbox_messages SET status='accepted',terminal_at=COALESCE(terminal_at,?) WHERE extension_id=? AND status IN ('accepted','completed')",
         [Date.now(), s.id],
       );
       const rows = await s.query(
@@ -608,17 +655,22 @@ export class InboxStore {
 
   async retainedPayloads(
     canvasId: string,
-  ): Promise<Array<PersistedInvocation | Automation>> {
+  ): Promise<Array<PersistedInvocation | Automation | { threadId: string }>> {
     if (!(await space(canvasId).extension(namespace, true))) return [];
     return withStore(canvasId, async (s) => {
       const messages = (
         await s.query(
-          "SELECT payload FROM agent_inbox_messages WHERE extension_id=? AND status NOT IN ('completed','cancelled')",
-          [s.id],
+          "SELECT payload,status FROM agent_inbox_messages WHERE extension_id=? AND status NOT IN ('completed','cancelled') AND (status<>'accepted' OR terminal_at IS NULL OR terminal_at>=?)",
+          [s.id, Date.now() - 86_400_000],
         )
-      ).map((row) =>
-        persistedInvocationSchema.parse(JSON.parse(String(row.payload))),
-      );
+      ).map((row) => {
+        const payload = persistedInvocationSchema.parse(
+          JSON.parse(String(row.payload)),
+        );
+        return row.status === 'accepted'
+          ? { threadId: payload.threadId }
+          : payload;
+      });
       const automations = (
         await s.query(
           'SELECT body FROM agent_automations WHERE extension_id=? AND next_run_at IS NOT NULL',
@@ -636,7 +688,7 @@ export class InboxStore {
     if (!(await space(canvasId).extension(namespace, true))) return false;
     return withStore(canvasId, async (s) => {
       const messages = await s.query(
-        "SELECT id FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status NOT IN ('completed','cancelled') LIMIT 1",
+        "SELECT id FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status NOT IN ('accepted','completed','cancelled') LIMIT 1",
         [s.id, threadId],
       );
       if (messages.length) return true;

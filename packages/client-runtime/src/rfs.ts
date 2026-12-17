@@ -383,7 +383,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
     usage?: string;
     service?: { id: string; folder: string };
     acceptedThread?: string;
-    queueOnly?: boolean;
+    noWait?: boolean;
     /** Send again while the Server answers that the target Agent is busy. */
     retryBusy?: boolean;
   }
@@ -416,7 +416,7 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
         duplex: request.duplex,
         redirect: 'manual',
         signal:
-          request.acceptedThread || request.queueOnly
+          request.acceptedThread || request.noWait
             ? AbortSignal.any([signal, AbortSignal.timeout(60000)])
             : signal,
       };
@@ -463,11 +463,11 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
       code = 1;
       return;
     }
-    if (request.queueOnly) {
+    if (request.noWait) {
       if (response.status !== 202) {
         await response.body?.cancel();
         throw new Error(
-          'Server did not confirm Inbox admission; inspect the Inbox/history before resubmitting',
+          'Server did not confirm receipt; inspect the Inbox/history before resubmitting',
         );
       }
       const receipt = inboxReceiptSchema.safeParse(await response.json());
@@ -561,21 +561,21 @@ export async function runRfs(args: string[], io: RfsIO = {}): Promise<number> {
       headers: {
         'Content-Type': source.contentType,
         ...(options.noStart ? { 'X-Huabu-Agent-Start': 'false' } : {}),
-        ...(options.queueOnly ? { 'X-Huabu-Agent-Queue-Only': 'true' } : {}),
+        ...(options.noWait ? { 'X-Huabu-No-Wait': 'true' } : {}),
         ...(acceptedThread ? { 'X-Huabu-Event-Mode': 'all' } : {}),
         // An Agent that is prompted learns from this whether its sender is
         // still reading the answer here or has already left.
         ...(path.startsWith('/agent')
           ? {
               'X-Huabu-Awaits-Answer':
-                acceptedThread || options.queueOnly ? 'false' : 'true',
+                acceptedThread || options.noWait ? 'false' : 'true',
             }
           : {}),
       },
       mutation: path !== '/query',
       correlate,
       acceptedThread,
-      queueOnly: options.queueOnly,
+      noWait: options.noWait,
       retryBusy,
     });
   }

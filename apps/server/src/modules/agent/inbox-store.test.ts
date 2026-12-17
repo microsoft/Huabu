@@ -75,6 +75,17 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect(
         await store.enqueue('canvas-inbox', 'a', payload('a'), 'chat'),
       ).toBe(false);
+      expect(
+        await store.enqueue(
+          'canvas-inbox',
+          'a',
+          {
+            ...payload('a'),
+            request: { content: 'a', noWait: true, resumeInbox: false },
+          },
+          'chat',
+        ),
+      ).toBe(false);
       await expect(
         store.enqueue('canvas-inbox', 'a', payload('different'), 'chat'),
       ).rejects.toThrow('identity');
@@ -116,7 +127,7 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect((await store.head('canvas-inbox', 'thread-a'))?.id).toBe('b');
     });
 
-    it.each(['completed', 'cancelled'])(
+    it.each(['accepted', 'completed', 'cancelled'])(
       'retains a long-paused request identity for a day after it becomes %s',
       async (status) => {
         const store = await setup();
@@ -141,6 +152,34 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
         expect(await store.get('canvas-inbox', 'thread-a', 'old')).toBeNull();
       },
     );
+
+    it('hands accepted input roots to History, retains the conversation, and recovers legacy delivery without replay', async () => {
+      const store = await setup();
+      await store.enqueue(
+        'canvas-inbox',
+        'delivered',
+        payload('delivered'),
+        'chat',
+      );
+      await store.state('canvas-inbox', 'delivered', 'completed');
+      await store.recover('canvas-inbox');
+      expect(
+        (await store.get('canvas-inbox', 'thread-a', 'delivered'))?.status,
+      ).toBe('accepted');
+      expect(await store.head('canvas-inbox', 'thread-a')).toBeNull();
+      expect(await store.hasExecutionState('canvas-inbox', 'thread-a')).toBe(
+        false,
+      );
+      expect(await store.retainedPayloads('canvas-inbox')).toEqual([
+        { threadId: 'thread-a' },
+      ]);
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(Date.now() + 86_400_001);
+      expect(
+        await store.get('canvas-inbox', 'thread-a', 'delivered'),
+      ).not.toBeNull();
+      expect(await store.retainedPayloads('canvas-inbox')).toEqual([]);
+    });
 
     it.skipIf(profile.structured.kind === 'postgres')(
       'upgrades existing terminal identities without expiring them at their old admission time',

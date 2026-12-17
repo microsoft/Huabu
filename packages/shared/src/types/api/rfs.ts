@@ -236,7 +236,7 @@ export const rfsAgentHeadersSchema = z
 export type RfsAgentHeaders = z.infer<typeof rfsAgentHeadersSchema>;
 
 export const rfsAgentPromptHeadersSchema = rfsAgentHeadersSchema.extend({
-  'x-huabu-agent-queue-only': z
+  'x-huabu-no-wait': z
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
     .optional(),

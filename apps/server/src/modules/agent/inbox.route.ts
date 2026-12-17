@@ -8,12 +8,13 @@ import {
   inboxQuerySchema,
 } from '@huabu/shared';
 
-import { agentInbox } from './inbox.service.js';
+import { agentThreadService } from './agent-thread.service.js';
 
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 
 export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
   return async (app) => {
+    const agentInbox = agentThreadService.inbox;
     function target(request: FastifyRequest) {
       const params = inboxParamsSchema.safeParse(request.params);
       const query = inboxQuerySchema.safeParse(request.query);
@@ -49,6 +50,16 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
     app.get(prefix, async (request) => {
       const t = target(request);
       return agentInbox.store.snapshot(t.canvasId, t.threadId, t.revision);
+    });
+    app.get(`${prefix}/messages/:messageId`, async (request, reply) => {
+      const t = target(request);
+      if (!t.messageId)
+        return reply.code(400).send({ message: 'Message id is required' });
+      return agentThreadService.messageStatus(
+        t.canvasId,
+        t.threadId,
+        t.messageId,
+      );
     });
     app.post(prefix, async (request, reply) => {
       const t = target(request);

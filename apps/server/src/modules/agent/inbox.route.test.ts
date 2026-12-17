@@ -5,11 +5,12 @@ import rateLimit from '@fastify/rate-limit';
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { agenetes } from './agenetes/drivers.js';
+import { createChatSubmission } from './agenetes/handle.js';
 import { agentThreadResolver } from './agent-thread-resolver.js';
 import { agentThreadService } from './agent-thread.service.js';
 import agentRoutes from './agent.route.js';
 import { inboxRoutes } from './inbox.route.js';
-import { agentInbox } from './inbox.service.js';
 import rfsRoutes from '../remote_fs/rfs.route.js';
 import { createApplicationRateLimitOptions } from '../security/rate-limit.js';
 import {
@@ -17,10 +18,12 @@ import {
   getWorkspaceRepository,
 } from '../storage/index.js';
 import { mountTestWorkspace } from '../storage/testing.js';
+import { canvasAcpNamespace } from '../workspace/paths.js';
 
 import type { MountedTestStorage } from '../storage/testing.js';
 
 let mounted: MountedTestStorage;
+const agentInbox = agentThreadService.inbox;
 const app = () => fastify();
 let server: ReturnType<typeof app>;
 const base = '/api/agent/inbox/thread-a?canvasId=canvas-inbox';
@@ -78,6 +81,130 @@ afterEach(async () => {
 });
 
 describe('Inbox HTTP surface', () => {
+  it('confirms receipt without resuming, cancelling, or stopping a waiting message', async () => {
+    await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
+    const stop = vi.spyOn(agentThreadService, 'stopConversation');
+    const submitted = await server.inject({
+      method: 'POST',
+      url: '/api/agent',
+      payload: {
+        threadId: 'thread-a',
+        canvasId: 'canvas-inbox',
+        requestId: 'read-only',
+        content: 'Wait here',
+        noWait: true,
+        resumeInbox: false,
+      },
+    });
+    expect(submitted.statusCode, submitted.body).toBe(202);
+    expect(submitted.json()).toMatchObject({
+      received: true,
+      threadId: 'thread-a',
+      messageId: 'read-only',
+    });
+    const before = await agentInbox.store.snapshot('canvas-inbox', 'thread-a');
+    for (const url of [
+      '/api/agent/messages/thread-a/read-only?canvasId=canvas-inbox',
+      '/api/rfs/canvas-inbox/agent/thread-a/inbox/messages/read-only',
+    ]) {
+      const read = await server.inject(url);
+      expect(read.statusCode, read.body).toBe(200);
+      expect(read.json()).toMatchObject({ received: true, status: 'queued' });
+    }
+    expect(await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).toEqual(
+      before,
+    );
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps absent message identities unknown, including Space-less conversations', async () => {
+    for (const query of ['?canvasId=canvas-inbox', '']) {
+      const response = await server.inject(
+        `/api/agent/messages/thread-a/absent${query}`,
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        received: null,
+        status: 'unknown',
+      });
+    }
+  });
+
+  it.each([
+    ['end_turn', 'completed'],
+    ['error', 'failed'],
+    ['cancelled', 'cancelled'],
+  ])(
+    'reads %s execution outcome from History without changing accepted delivery',
+    async (stopReason, status) => {
+      await server.inject({
+        method: 'POST',
+        url: '/api/agent',
+        payload: {
+          threadId: 'thread-a',
+          canvasId: 'canvas-inbox',
+          requestId: 'native-result',
+          content: 'Run this',
+          noWait: true,
+        },
+      });
+      const acceptance = {
+        threadId: 'thread-a',
+        requestId: 'native-result',
+        turnStartSeq: 7,
+      };
+      await agentInbox.store.state(
+        'canvas-inbox',
+        'native-result',
+        'accepted',
+        undefined,
+        acceptance,
+      );
+      const message = await agentInbox.store.get(
+        'canvas-inbox',
+        'thread-a',
+        'native-result',
+      );
+      if (!message) throw new Error('Missing admitted message');
+      const history = await agenetes.history(
+        canvasAcpNamespace('canvas-inbox'),
+        'thread-a',
+        {
+          withTail: true,
+        },
+      );
+      vi.spyOn(agenetes, 'history').mockResolvedValue({
+        ...history,
+        turns: [
+          {
+            request: createChatSubmission(message.payload.envelope),
+            transcript: [],
+            meta: { stopReason },
+          },
+        ],
+      });
+      const response = await server.inject(
+        '/api/agent/messages/thread-a/native-result?canvasId=canvas-inbox',
+      );
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({
+        received: true,
+        status,
+        acceptance,
+        turnAccepted: true,
+      });
+      expect(
+        (
+          await agentInbox.store.get(
+            'canvas-inbox',
+            'thread-a',
+            'native-result',
+          )
+        )?.status,
+      ).toBe('accepted');
+    },
+  );
+
   it.each([base, `${automationBase}?canvasId=canvas-inbox`])(
     'rate-limits %s before target authorization and storage reads',
     async (url) => {
@@ -156,7 +283,7 @@ describe('Inbox HTTP surface', () => {
         requestId: 'stale-steer',
         canvasId: 'canvas-inbox',
         content: 'Change course',
-        queueOnly: true,
+        noWait: true,
         agentBinding: { kind: 'internal' },
       },
     });
@@ -215,13 +342,16 @@ describe('Inbox HTTP surface', () => {
           requestId: 'chat-request',
           canvasId: 'canvas-inbox',
           content: 'Keep my context',
-          queueOnly: true,
+          noWait: true,
           agentBinding: { kind: 'internal' },
         },
       });
       expect(response.statusCode, response.body).toBe(202);
       expect(response.json()).toEqual({
+        threadId: 'thread-a',
         messageId: 'chat-request',
+        requestId: 'chat-request',
+        received: true,
         status: 'queued',
       });
       expect(
@@ -295,7 +425,7 @@ describe('Inbox HTTP surface', () => {
         requestId: 'large-request',
         canvasId: 'canvas-inbox',
         content: 'Rich context',
-        queueOnly: true,
+        noWait: true,
         agentBinding: { kind: 'internal' },
         attachments: [
           { type: 'text', source: 'upload', content: 'x'.repeat(256 * 1024) },
@@ -332,7 +462,7 @@ describe('Inbox HTTP surface', () => {
       url: '/api/rfs/canvas-inbox/agent/thread-a/prompt',
       headers: {
         'content-type': 'text/plain',
-        'x-huabu-agent-queue-only': 'true',
+        'x-huabu-no-wait': 'true',
       },
       payload: 'Follow up while busy',
     });
@@ -384,7 +514,7 @@ describe('Inbox HTTP surface', () => {
       url: '/api/rfs/canvas-inbox/agent/thread-a/prompt',
       headers: {
         'content-type': 'text/plain',
-        'x-huabu-agent-queue-only': 'true',
+        'x-huabu-no-wait': 'true',
       },
       payload: 'Already queued',
     });

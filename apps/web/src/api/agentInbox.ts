@@ -16,7 +16,7 @@ export const agentInboxApi = {
   submit: (request: AgentRequest) =>
     apiFetch<InboxReceipt>(routes.agent, {
       method: 'POST',
-      json: { ...request, queueOnly: true },
+      json: { ...request, noWait: true },
     }),
   get: (canvasId: string, threadId: string, revision?: number) =>
     apiFetch<InboxPollResponse>(
