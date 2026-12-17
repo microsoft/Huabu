@@ -228,7 +228,7 @@ async function assertValidWebSrc(
   strictAllLocal: boolean,
 ): Promise<void> {
   const candidate = resolvedSrc ?? (typeof rawSrc === 'string' ? rawSrc : '');
-  if (strictAllLocal && candidate.startsWith('data:')) {
+  if (candidate.startsWith('data:')) {
     const problem = agentDataSrcProblem(candidate);
     if (problem) throw new NodeSourceError(problem);
   }
@@ -255,7 +255,7 @@ async function assertValidWebSrc(
       `Web node src ${JSON.stringify(rawSrc)} must be an HTTPS URL, a data: URI, or an existing HTML/MHTML artifact key (.html, .htm, .mhtml)`,
     );
   }
-  if (strictAllLocal && ext !== '.mhtml') {
+  if (ext !== '.mhtml') {
     const problem = await agentPageProblem(
       space(canvasId).artifacts,
       candidate,

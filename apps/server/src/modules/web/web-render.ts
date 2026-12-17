@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import { WorkerJobError, WorkerLane } from './worker-lane.js';
 import { getLogger } from '../../utils/logger.js';
 
+import type { WorkerFailure } from './worker-lane.js';
+
 const log = getLogger('web-render');
 
 /**
@@ -22,7 +24,7 @@ const log = getLogger('web-render');
 
 export type WebRenderKind = 'reader' | 'preview';
 
-export type WebRenderFailure = 'too-large' | 'timeout' | 'failed';
+export type WebRenderFailure = 'too-large' | WorkerFailure;
 
 export class WebRenderError extends Error {
   readonly reason: WebRenderFailure;
@@ -45,9 +47,9 @@ const lane = new WorkerLane<{ kind: WebRenderKind; markdown: string }, string>(
 );
 
 /** Failure -> expiry time; insertion order doubles as eviction order. */
-const failures = new Map<string, { reason: WebRenderFailure; until: number }>();
+const failures = new Map<string, { reason: WorkerFailure; until: number }>();
 
-function rememberFailure(key: string, reason: WebRenderFailure): void {
+function rememberFailure(key: string, reason: WorkerFailure): void {
   failures.delete(key);
   failures.set(key, { reason, until: Date.now() + FAILURE_TTL_MS });
   if (failures.size > MAX_REMEMBERED_FAILURES) {
@@ -75,23 +77,30 @@ export async function renderWebMarkdown(
     );
   }
   const key = `${nodeKey}\0${createHash('sha1').update(markdown).digest('hex')}`;
-  const remembered = failures.get(key);
-  if (remembered) {
-    if (remembered.until > Date.now()) {
-      throw new WebRenderError(remembered.reason, 'Rendering failed earlier');
+  const remembered = (): WorkerJobError | undefined => {
+    const entry = failures.get(key);
+    if (!entry) return undefined;
+    if (entry.until > Date.now()) {
+      return new WorkerJobError(entry.reason, 'Rendering failed earlier');
     }
     failures.delete(key);
-  }
+    return undefined;
+  };
+  const earlier = remembered();
+  if (earlier) throw new WebRenderError(earlier.reason, earlier.message);
 
   try {
     return await lane.run(
       { kind, markdown },
       options.timeoutMs ?? RENDER_TIMEOUT_MS,
+      // Requests queued behind a failing render of the same content fail with
+      // it instead of each taking their own turn.
+      remembered,
     );
   } catch (error) {
     if (!(error instanceof WorkerJobError)) throw error;
     const failure = new WebRenderError(error.reason, error.message);
-    rememberFailure(key, failure.reason);
+    rememberFailure(key, error.reason);
     log.warn(
       { nodeKey, kind, reason: failure.reason, chars: markdown.length },
       'Web content rendering failed',

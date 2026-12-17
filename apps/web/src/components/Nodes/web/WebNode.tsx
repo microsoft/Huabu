@@ -110,6 +110,8 @@ export const WebNode = memo(
 
     useEffect(() => {
       if (ingestion?.status === 'pending') {
+        // A run in progress may repair the content, so its result is asked for.
+        failedRequestRef.current = null;
         setPreview(null);
         setPreviewError(null);
         setPreviewLoading(false);

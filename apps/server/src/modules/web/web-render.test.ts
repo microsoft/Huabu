@@ -80,15 +80,40 @@ describe('renderWebMarkdown', () => {
     ).resolves.toContain('edited');
   });
 
+  it('fails requests queued behind an identical failing render without running them', async () => {
+    const started = performance.now();
+    const results = await Promise.all(
+      ['reader', 'preview', 'reader', 'preview'].map((kind) =>
+        renderWebMarkdown(
+          'c/queued',
+          kind as 'reader' | 'preview',
+          PATHOLOGICAL,
+          {
+            timeoutMs: 300,
+          },
+        ).catch((e: unknown) => e as WebRenderError),
+      ),
+    );
+    expect(results.map((r) => (r as WebRenderError).reason)).toEqual([
+      'timeout',
+      'timeout',
+      'timeout',
+      'timeout',
+    ]);
+    // One timeout, not four.
+    expect(performance.now() - started).toBeLessThan(900);
+  });
+
   it('survives a parse that exhausts memory', async () => {
+    // 813 K characters: inside the size limit, and still exhausts the heap.
     const nested = Array.from(
-      { length: 20000 },
+      { length: 900 },
       (_, i) => `${' '.repeat(i * 2)}- x`,
     ).join('\n');
     const error = await renderWebMarkdown('c/oom', 'reader', nested, {
       timeoutMs: 20_000,
     }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(WebRenderError);
+    expect((error as WebRenderError).reason).toBe('failed');
 
     await expect(
       renderWebMarkdown('c/after-oom', 'reader', 'fine'),

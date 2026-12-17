@@ -31,6 +31,8 @@ interface Job<Res> {
   request: unknown;
   timeoutMs: number;
   timer?: NodeJS.Timeout;
+  /** Called when the job reaches the front; an error fails it unrun. */
+  precheck?: () => WorkerJobError | undefined;
   resolve: (result: Res) => void;
   reject: (error: WorkerJobError) => void;
 }
@@ -59,12 +61,21 @@ export class WorkerLane<Req, Res> {
     private readonly sourceUrl: URL,
   ) {}
 
-  run(request: Req, timeoutMs: number): Promise<Res> {
+  /**
+   * `precheck` runs when the job's turn comes, so a job that queued behind an
+   * identical failing one can be refused without being run.
+   */
+  run(
+    request: Req,
+    timeoutMs: number,
+    precheck?: () => WorkerJobError | undefined,
+  ): Promise<Res> {
     return new Promise<Res>((resolve, reject) => {
       this.queue.push({
         id: this.nextJobId++,
         request,
         timeoutMs,
+        precheck,
         resolve,
         reject,
       });
@@ -95,8 +106,6 @@ export class WorkerLane<Req, Res> {
           }
         : {}),
     });
-    // An idle worker must not keep the Server process alive.
-    spawned.unref();
     spawned.on('message', (reply: WorkerReply<Res>) => {
       const job = this.current;
       if (this.worker !== spawned || job?.id !== reply.id) return;
@@ -113,6 +122,9 @@ export class WorkerLane<Req, Res> {
     };
     spawned.on('error', lost);
     spawned.on('exit', (code) => lost(new Error(`exited with code ${code}`)));
+    // After the listeners: adding a `message` listener references the worker
+    // again. An idle worker must not keep the Server process alive.
+    spawned.unref();
     return spawned;
   }
 
@@ -128,6 +140,12 @@ export class WorkerLane<Req, Res> {
     if (this.current) return;
     const job = this.queue.shift();
     if (!job) return;
+    const refused = job.precheck?.();
+    if (refused) {
+      job.reject(refused);
+      this.pump();
+      return;
+    }
     this.current = job;
     const active = (this.worker ??= this.spawn());
     job.timer = setTimeout(() => {

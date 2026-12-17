@@ -29,17 +29,52 @@ const mib = (bytes: number): string =>
   `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MiB`;
 const kib = (bytes: number): string => `${Math.round(bytes / 1024)} KiB`;
 
-/** `data:` URI, up to the delimiter that ends it in HTML, CSS or JS source. */
-const DATA_URI_RE = /data:[\w.+-]+\/[\w.+-]+[^\s"'()<>,]*,[^\s"'()<>\\]*/gi;
+/** Longest `data:` header (media type and parameters) before its comma. */
+const MAX_DATA_HEADER = 256;
+/** Characters that end a `data:` URI in HTML, CSS or script source. */
+const DATA_URI_END = new Set(['"', "'", '`', '(', ')', '<', '>', '\\']);
 
 const RETRY_ADVICE =
-  'The write was refused and nothing changed. Upload each large image as its own file and reference it by that file name (<img src="artifact-….png" loading="lazy">), keep only small icons inline, put data in Data Nodes bound through interactiveView instead of embedding it, and show a part of the Space per page rather than all of it. Then upload the page again and resend this command.';
+  'The write was refused and nothing changed. Make the page smaller: resize or drop images, show a part of the Space per page rather than all of it, and put data in Data Nodes bound through interactiveView instead of embedding it. A static page (no interactiveView) may also reference large images as uploaded files by name (<img src="artifact-….png" loading="lazy">); an Interactive View can only show inline data: images. Then upload the page again and resend this command.';
 
-/** Total length of the `data:` URIs in `source`. */
+/**
+ * Total length of the `data:` URIs in `source`, in one pass.
+ *
+ * A URI ends at a quote, bracket, backtick or backslash, not at whitespace: a
+ * browser drops line breaks from a quoted `src`, so wrapped base64 is still
+ * one image.
+ */
 export function inlineDataBytes(source: string): number {
   let total = 0;
-  for (const match of source.matchAll(DATA_URI_RE)) total += match[0].length;
-  return total;
+  let from = 0;
+  for (;;) {
+    const start = source.indexOf('data:', from);
+    if (start === -1) return total;
+    from = start + 5;
+    // The header must reach a comma within a bounded distance, with no
+    // delimiter before it; otherwise this is not a data URI.
+    let comma = -1;
+    for (
+      let i = from;
+      i < source.length && i < from + MAX_DATA_HEADER;
+      i += 1
+    ) {
+      const c = source[i] as string;
+      if (c === ',') {
+        comma = i;
+        break;
+      }
+      // A header has no colon, so a later `data:` never lies inside this scan.
+      if (c === ':' || DATA_URI_END.has(c)) break;
+    }
+    if (comma === -1) continue;
+    let end = comma + 1;
+    while (end < source.length && !DATA_URI_END.has(source[end] as string)) {
+      end += 1;
+    }
+    total += end - start;
+    from = end;
+  }
 }
 
 /** A web page the Agent may not attach, as a message the Agent can act on; `null` when acceptable. */
@@ -67,6 +102,6 @@ export async function agentPageProblem(
 /** A `data:` URI used as a web node's `src`, as a message; `null` when acceptable. */
 export function agentDataSrcProblem(src: string): string | null {
   return src.length > MAX_AGENT_PAGE_INLINE_BYTES
-    ? `The data: src is ${kib(src.length)}, over the ${kib(MAX_AGENT_PAGE_INLINE_BYTES)} limit. Upload the page as an .html file and set src to the uploaded file name instead; ${RETRY_ADVICE}`
+    ? `The data: src is ${kib(src.length)}, over the ${kib(MAX_AGENT_PAGE_INLINE_BYTES)} limit. Upload the page as an .html file and set src to the uploaded file name instead. ${RETRY_ADVICE}`
     : null;
 }

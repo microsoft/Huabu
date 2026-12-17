@@ -106,6 +106,18 @@ describe('inlineDataBytes', () => {
     expect(inlineDataBytes(source)).toBe(uri.length * 3);
     expect(inlineDataBytes('<p>plain page</p>')).toBe(0);
   });
+
+  it('counts base64 wrapped across lines inside a quoted attribute', () => {
+    const wrapped = `data:image/png;base64,\n${'A'.repeat(76)}\n${'B'.repeat(76)}\n`;
+    expect(inlineDataBytes(`<img src="${wrapped}">`)).toBe(wrapped.length);
+  });
+
+  it('stays linear on text that only looks like the start of a data URI', () => {
+    const started = performance.now();
+    expect(inlineDataBytes('data:image/png;'.repeat(400_000))).toBe(0);
+    expect(inlineDataBytes('data:'.repeat(1_000_000))).toBe(0);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe('agent web pages — size limits', () => {
@@ -122,7 +134,7 @@ describe('agent web pages — size limits', () => {
     const message = (error as Error).message;
     expect(message).toContain('inline data');
     expect(message).toContain('nothing changed');
-    expect(message).toContain('own file');
+    expect(message).toContain('uploaded files');
     expect(getCanvasStore(CANVAS).read()?.state.nodes).toHaveLength(0);
   });
 
