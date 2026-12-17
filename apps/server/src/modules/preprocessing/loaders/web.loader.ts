@@ -21,15 +21,13 @@
 
 import { readFile } from 'node:fs/promises';
 
-import { Readability } from '@mozilla/readability';
-import { parseHTML } from 'linkedom';
-import TurndownService from 'turndown';
-
 import {
   isPublicNetworkOnly,
   outboundFetch,
   readBodyWithin,
 } from '../../security/outbound.js';
+import { Admission } from '../../web/admission.js';
+import { WorkerJobError, WorkerLane } from '../../web/worker-lane.js';
 
 import type { IDocumentLoader, LoadResult } from './loader.interface.js';
 
@@ -78,7 +76,45 @@ const DEFAULT_ABORT_GRACE_MS = 5_000;
 /** Far above any real page, the HTML standard's single-page edition included. */
 const MAX_HTML_BYTES = 20 * 1024 * 1024;
 
+/** Longer than any page should need; a parse past it is stopped. */
+const HTML_SNAPSHOT_TIMEOUT_MS = 30_000;
+/**
+ * Pages in flight, from the fetch or read to the end of extraction. Each is
+ * held whole (up to 20 MiB), so the number that may hold one is bounded before
+ * any is loaded; the rest wait without a payload. The lane's queue is sized to
+ * hold every admitted page, so it never refuses one.
+ */
+const MAX_PAGES_IN_FLIGHT = 8;
+const pageAdmission = new Admission(MAX_PAGES_IN_FLIGHT);
+
 const REMOTE_URL_RE = /^https?:\/\//i;
+
+const snapshotLane = new WorkerLane<
+  { rawHtml: string; baseUrl?: string },
+  WebSnapshot
+>(
+  'web-html.worker',
+  new URL('./web-html.worker.ts', import.meta.url),
+  MAX_PAGES_IN_FLIGHT,
+);
+
+/** Run {@link htmlToSnapshot} in a worker thread so a heavy page cannot stall the Server. */
+async function snapshotHtml(
+  rawHtml: string,
+  baseUrl?: string,
+): Promise<WebSnapshot> {
+  try {
+    return await snapshotLane.run(
+      { rawHtml, baseUrl },
+      HTML_SNAPSHOT_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (error instanceof WorkerJobError) {
+      throw new Error(`Reading the page failed: ${error.message}`);
+    }
+    throw error;
+  }
+}
 
 // ===================================
 // Loader Implementation
@@ -149,126 +185,6 @@ function safeGetHostname(url: string): string | undefined {
   }
 }
 
-function absoluteUrl(maybeRelative: string, baseUrl: string): string {
-  try {
-    return new URL(maybeRelative, baseUrl).toString();
-  } catch {
-    return maybeRelative;
-  }
-}
-
-function pickMetaContent(
-  doc: Document,
-  selectors: string[],
-): string | undefined {
-  for (const selector of selectors) {
-    const el = doc.querySelector(selector);
-    const value = el?.getAttribute('content')?.trim();
-    if (value) return value;
-  }
-  return undefined;
-}
-
-function pickFavicon(doc: Document, baseUrl?: string): string | undefined {
-  const link =
-    doc.querySelector('link[rel="icon"]') ??
-    doc.querySelector('link[rel="shortcut icon"]') ??
-    doc.querySelector('link[rel="apple-touch-icon"]');
-  const href = link?.getAttribute('href')?.trim();
-  if (!href) return undefined;
-  return baseUrl ? absoluteUrl(href, baseUrl) : href;
-}
-
-let turndownInstance: TurndownService | null = null;
-function getTurndown(): TurndownService {
-  if (turndownInstance) return turndownInstance;
-  const td = new TurndownService({
-    headingStyle: 'atx',
-    codeBlockStyle: 'fenced',
-    bulletListMarker: '-',
-    emDelimiter: '_',
-  });
-  // Drop noisy nodes that Readability sometimes leaves behind.
-  td.remove(['script', 'style', 'noscript', 'iframe']);
-  turndownInstance = td;
-  return td;
-}
-
-/**
- * Run Readability + turndown over raw HTML and return a normalized snapshot.
- *
- * `baseUrl` is used to resolve relative `<img>` / favicon URLs into absolute
- * ones so the markdown / metadata is portable.
- */
-function htmlToSnapshot(rawHtml: string, baseUrl?: string): WebSnapshot {
-  // linkedom's `parseHTML` gives us a DOM that Readability understands.
-  // We pass the URL hint so Readability can resolve in-article links.
-  const { document } = parseHTML(rawHtml);
-
-  // Pull head metadata BEFORE Readability runs — Readability strips most of
-  // the original `<head>`.
-  const metaTitle =
-    pickMetaContent(document, [
-      'meta[property="og:title"]',
-      'meta[name="twitter:title"]',
-    ]) ?? document.querySelector('title')?.textContent?.trim();
-  const metaImage = pickMetaContent(document, [
-    'meta[property="og:image"]',
-    'meta[name="twitter:image"]',
-    'meta[name="twitter:image:src"]',
-  ]);
-  const metaSiteName = pickMetaContent(document, [
-    'meta[property="og:site_name"]',
-    'meta[name="application-name"]',
-  ]);
-  const favicon = pickFavicon(document, baseUrl);
-
-  // Readability mutates the document; clone it via re-parse to keep the
-  // original around for fallback querying below.
-  const readabilityDoc = parseHTML(rawHtml).document;
-  const reader = new Readability(readabilityDoc as unknown as Document, {
-    charThreshold: 200,
-  });
-  const article = reader.parse();
-
-  const articleHtml = article?.content?.trim() ?? '';
-  const articleTitle = article?.title?.trim() || metaTitle || undefined;
-
-  let markdown = '';
-  if (articleHtml) {
-    markdown = getTurndown().turndown(articleHtml).trim();
-  } else {
-    // Readability failed (very short pages, login walls, etc.) — fall back
-    // to body innerText so we still persist *something* useful.
-    const body = document.querySelector('body');
-    const text = body?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-    markdown = text;
-  }
-
-  // Resolve relative image URLs inside the markdown to absolute so the
-  // node renders correctly outside the original site.
-  if (baseUrl) {
-    markdown = markdown.replace(
-      /(!\[[^\]]*\]\()([^)\s]+)/g,
-      (_match, prefix: string, url: string) =>
-        `${prefix}${absoluteUrl(url, baseUrl)}`,
-    );
-  }
-
-  const metadata: WebSnapshot['metadata'] = {};
-  if (metaImage) {
-    metadata.image = baseUrl ? absoluteUrl(metaImage, baseUrl) : metaImage;
-  }
-  if (favicon) metadata.favicon = favicon;
-  if (metaSiteName) metadata.siteName = metaSiteName;
-
-  return {
-    content: markdown,
-    title: articleTitle,
-    metadata,
-  };
-}
-
 /**
  * Get a normalized web snapshot for ingestion.
  *
@@ -278,7 +194,17 @@ function htmlToSnapshot(rawHtml: string, baseUrl?: string): WebSnapshot {
  *
  * Pre-fetched content can be supplied via `params.content` to skip I/O.
  */
-export async function getWebSnapshot(params: {
+export function getWebSnapshot(params: {
+  uri: string;
+  content?: string;
+  title?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<WebSnapshot> {
+  // Taken before the page is fetched or read, so a waiting node holds no HTML.
+  return pageAdmission.run(() => loadWebSnapshot(params));
+}
+
+async function loadWebSnapshot(params: {
   uri: string;
   content?: string;
   title?: string;
@@ -329,7 +255,7 @@ export async function getWebSnapshot(params: {
     throw new Error(`Empty HTML content for ${params.uri}`);
   }
 
-  const snapshot = htmlToSnapshot(rawHtml, baseUrl);
+  const snapshot = await snapshotHtml(rawHtml, baseUrl);
 
   // Merge any caller-supplied metadata into the extracted snapshot, letting
   // extracted values fill in fields the caller did not provide.
