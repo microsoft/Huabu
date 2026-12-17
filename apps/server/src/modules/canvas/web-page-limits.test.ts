@@ -204,4 +204,12 @@ describe('agent web pages — size limits', () => {
       expect(out.results.every((r) => r.applied)).toBe(true);
     }
   });
+
+  it('checks a batch naming many heavy pages and refuses it', async () => {
+    const html = pageWithInlineImages(14, 46_000);
+    const keys = Array.from({ length: 12 }, (_, i) => `artifact-b${i}.html`);
+    for (const key of keys) await putArtifact(key, html);
+    const commands = keys.map((key) => createPage(key)[0]!);
+    await expect(agentExecute(commands)).rejects.toThrow(NodeSourceError);
+  });
 });

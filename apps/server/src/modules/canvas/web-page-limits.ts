@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { Admission } from '../web/admission.js';
+
 import type { BlobScope } from '../storage/ports/blob.js';
 
 /**
@@ -28,6 +30,9 @@ export const MAX_AGENT_PAGE_INLINE_BYTES = 512 * 1024;
 const mib = (bytes: number): string =>
   `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MiB`;
 const kib = (bytes: number): string => `${Math.round(bytes / 1024)} KiB`;
+
+/** Pages scanned at once; a batch can name many, each read whole (up to 8 MiB). */
+const scans = new Admission(4);
 
 /** Longest `data:` header (media type and parameters) before its comma. */
 const MAX_DATA_HEADER = 256;
@@ -92,11 +97,13 @@ export async function agentPageProblem(
   }
   // Only a page larger than the inline budget can exceed it.
   if (info.size <= MAX_AGENT_PAGE_INLINE_BYTES) return null;
-  const read = await artifacts.open(key);
-  if (!read) return null;
-  const chunks: Buffer[] = [];
-  for await (const chunk of read.body) chunks.push(chunk as Buffer);
-  const inline = inlineDataBytes(Buffer.concat(chunks).toString('latin1'));
+  const inline = await scans.run(async () => {
+    const read = await artifacts.open(key);
+    if (!read) return 0;
+    const chunks: Buffer[] = [];
+    for await (const chunk of read.body) chunks.push(chunk as Buffer);
+    return inlineDataBytes(Buffer.concat(chunks).toString('latin1'));
+  });
   return inline > MAX_AGENT_PAGE_INLINE_BYTES
     ? `Page ${key} embeds ${kib(inline)} of inline data: images or fonts, over the ${kib(MAX_AGENT_PAGE_INLINE_BYTES)} limit. ${RETRY_ADVICE}`
     : null;
