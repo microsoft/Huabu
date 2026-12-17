@@ -20,7 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
 </p>
 
-Huabu is an infinite canvas where you and your AI agents work side by side, with your notes, files, conversations, and results together in one Space.
+Huabu keeps your notes, files, conversations, and your agents' results together in one Space.
 
 **Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
 

@@ -20,7 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
 </p>
 
-Huabu 是一块无限画布，你和你的 AI agent 在上面并肩工作，笔记、文件、对话和成果都放在同一个 Space 里。
+Huabu 把你的笔记、文件、对话和 agent 的成果放在同一个 Space 里。
 
 **自带 agent。** 接入你已经在用的 agent。它们保留各自的模型、工具和权限。
 
