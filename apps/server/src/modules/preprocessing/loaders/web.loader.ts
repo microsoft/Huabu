@@ -79,6 +79,8 @@ const MAX_HTML_BYTES = 20 * 1024 * 1024;
 const HTML_SNAPSHOT_TIMEOUT_MS = 30_000;
 /** Pages waiting for the worker, each held whole (up to 20 MiB) meanwhile. */
 const MAX_QUEUED_SNAPSHOTS = 8;
+const SNAPSHOT_BUSY_RETRY_MS = 1_000;
+const SNAPSHOT_BUSY_WAIT_MS = 5 * 60_000;
 
 const REMOTE_URL_RE = /^https?:\/\//i;
 
@@ -96,16 +98,21 @@ async function snapshotHtml(
   rawHtml: string,
   baseUrl?: string,
 ): Promise<WebSnapshot> {
-  try {
-    return await snapshotLane.run(
-      { rawHtml, baseUrl },
-      HTML_SNAPSHOT_TIMEOUT_MS,
-    );
-  } catch (error) {
-    if (error instanceof WorkerJobError) {
-      throw new Error(`Reading the page failed: ${error.message}`);
+  // A full queue means other pages are being read, not that this one is bad:
+  // wait for room instead of failing the extraction.
+  for (let waited = 0; ; waited += SNAPSHOT_BUSY_RETRY_MS) {
+    try {
+      return await snapshotLane.run(
+        { rawHtml, baseUrl },
+        HTML_SNAPSHOT_TIMEOUT_MS,
+      );
+    } catch (error) {
+      if (!(error instanceof WorkerJobError)) throw error;
+      if (error.reason !== 'busy' || waited >= SNAPSHOT_BUSY_WAIT_MS) {
+        throw new Error(`Reading the page failed: ${error.message}`);
+      }
+      await sleep(SNAPSHOT_BUSY_RETRY_MS);
     }
-    throw error;
   }
 }
 
