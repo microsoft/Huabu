@@ -38,6 +38,7 @@ import type {
   ChatHistoryResponse,
   ContextTokensResponse,
   ForkThreadResponse,
+  StopThreadBody,
   StopThreadResponse,
 } from '@huabu/shared';
 
@@ -310,7 +311,7 @@ export const agentApi = {
     threadId: string,
     canvasId?: string,
     requestId?: string,
-    reason?: 'steer',
+    reason?: StopThreadBody['reason'],
   ): Promise<StopThreadResponse> => {
     return await apiFetch<StopThreadResponse>(
       routes.agentStop(threadId, canvasId),

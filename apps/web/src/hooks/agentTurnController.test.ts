@@ -1663,6 +1663,7 @@ describe('queued composer turns', () => {
         session.threadId,
         session.ownerCanvasId,
         requestId,
+        'reconcile',
       );
       const thread = useChatStore.getState().threadsById[session.threadId];
       if (accepted) {
@@ -1820,6 +1821,7 @@ describe('queued composer turns', () => {
         session.threadId,
         session.ownerCanvasId,
         requestId,
+        'reconcile',
       );
       expect(onAccepted).toHaveBeenCalledTimes(accepted ? 1 : 0);
       expect(onAcceptanceRejected).toHaveBeenCalledTimes(accepted ? 0 : 1);
@@ -2222,6 +2224,7 @@ describe('queued composer turns', () => {
         session.threadId,
         session.ownerCanvasId,
         mocks.stream.mock.calls[0][4].requestId,
+        'reconcile',
       );
       // Confirmed as received, it is an ordinary turn: the queue is not left
       // paused behind it.

@@ -357,6 +357,105 @@ describe('Inbox HTTP surface', () => {
       ).toHaveLength(1);
   });
 
+  it.each([
+    { accepted: true, paused: false },
+    { accepted: true, paused: true },
+    { accepted: false, paused: false },
+  ])(
+    'reconciles an older request without pausing successful work (accepted=$accepted, paused=$paused)',
+    async ({ accepted, paused }) => {
+      vi.spyOn(agentThreadService, 'stopAndWait').mockResolvedValue({
+        stopped: false,
+        acceptance: null,
+        request: { id: 'older-request', accepted },
+      });
+      if (paused)
+        await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
+      for (const id of accepted
+        ? ['following']
+        : ['older-request', 'following']) {
+        const admitted = await server.inject({
+          method: 'POST',
+          url: '/api/agent',
+          payload: {
+            threadId: 'thread-a',
+            canvasId: 'canvas-inbox',
+            requestId: id,
+            content: id,
+            queueOnly: true,
+            agentBinding: { kind: 'internal' },
+          },
+        });
+        expect(admitted.statusCode, admitted.body).toBe(202);
+      }
+      const response = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+        payload: { requestId: 'older-request', reason: 'reconcile' },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().request).toEqual({
+        id: 'older-request',
+        accepted,
+      });
+      const snapshot = await agentInbox.store.snapshot(
+        'canvas-inbox',
+        'thread-a',
+      );
+      expect(snapshot.paused).toBe(paused || !accepted);
+      expect(snapshot.messages.map((message) => message.content)).toEqual([
+        'following',
+      ]);
+      const explicit = await server.inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+        payload: {},
+      });
+      expect(explicit.statusCode, explicit.body).toBe(200);
+      expect(
+        (await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(true);
+    },
+  );
+
+  it('does not re-pause a later Resume while rejecting an old request during reconciliation', async () => {
+    await agentInbox.store.pause('canvas-inbox', 'thread-a', true);
+    let enter = () => {};
+    let release = () => {};
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(agentThreadService, 'stopAndWait').mockImplementationOnce(
+      async () => {
+        enter();
+        await gate;
+        return {
+          stopped: false,
+          acceptance: null,
+          request: { id: 'older-request', accepted: false },
+        };
+      },
+    );
+    const reconciling = server
+      .inject({
+        method: 'POST',
+        url: '/api/agent/stop/thread-a?canvasId=canvas-inbox',
+        payload: { requestId: 'older-request', reason: 'reconcile' },
+      })
+      .then((response) => response);
+    await entered;
+    await agentInbox.store.pause('canvas-inbox', 'thread-a', false);
+    release();
+    const response = await reconciling;
+    expect(response.statusCode, response.body).toBe(200);
+    expect(
+      (await agentInbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+    ).toBe(false);
+  });
+
   it('rejects an unqualified Stop before mutating a Space Inbox when unnamed preparation shares its thread', async () => {
     const admitted = await server.inject({
       method: 'POST',

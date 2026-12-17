@@ -89,6 +89,7 @@ export async function reconcileAgentTurnAfterReconnect(
     threadId,
     canvasId,
     sink.requestId,
+    'reconcile',
   );
   if (turnAcceptanceSinks.get(key) !== sink) return;
   if (response.request?.id !== sink.requestId) {

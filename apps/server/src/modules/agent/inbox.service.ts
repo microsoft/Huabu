@@ -496,6 +496,30 @@ export class AgentInboxService {
     return candidates.values().next().value;
   }
 
+  async reconcileRequest(
+    canvasId: string | undefined,
+    threadId: string,
+    requestId: string,
+  ) {
+    const control = canvasId
+      ? this.store.beginPauseControl(canvasId, threadId)
+      : undefined;
+    try {
+      const response = await agentThreadService.stopAndWait(
+        threadId,
+        canvasId,
+        requestId,
+      );
+      if (canvasId && response.request?.accepted === false) {
+        await control?.pause(true);
+        await this.cancelUnacceptedRequest(canvasId, threadId, requestId);
+      }
+      return response;
+    } finally {
+      control?.release();
+    }
+  }
+
   async remove(canvasId: string, threadId: string, id: string) {
     await this.store.cancel(canvasId, threadId, id);
     this.finishObserver(canvasId, id, new Error('Queued message was removed'));

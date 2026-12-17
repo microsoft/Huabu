@@ -528,6 +528,14 @@ const agentRoutes: FastifyPluginAsync = async (
     const canvasId =
       parsedQuery.data.canvasId ??
       (await agentInbox.resolveStopCanvas(threadId));
+    if (parsedBody.data.reason === 'reconcile')
+      return reply.send(
+        await agentInbox.reconcileRequest(
+          canvasId,
+          threadId,
+          parsedBody.data.requestId,
+        ),
+      );
     if (canvasId && !parsedBody.data.reason) {
       await agentInbox.pauseForStop(canvasId, threadId);
     }
