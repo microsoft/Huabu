@@ -266,7 +266,6 @@ async function follow(
   clear: () => void,
 ): Promise<void> {
   let last: SpaceDispatchView | undefined;
-  let queued = false;
   let swapping = false;
   for (let attempt = 0; attempt <= WATCH_RETRIES; attempt++) {
     try {
@@ -280,12 +279,6 @@ async function follow(
           // The node is made before the worker's turn starts: swap the card in the step it arrives.
           swapping = true;
           void waitForNode(canvasId, view.outcome.nodeId).then(clear);
-        }
-        if (view.phase === 'waiting' && !queued) {
-          // Nothing more will appear here: the message waits for the worker's current step.
-          queued = true;
-          clear();
-          toast(i18n.t('spaceAssistant.queued'), { tone: 'info' });
         }
         say(phaseText(view.phase) ?? i18n.t('spaceAssistant.arranging'));
       });
@@ -308,8 +301,6 @@ async function follow(
       );
     } else if (last.degraded === 'worker_unavailable') {
       toast(i18n.t('spaceAssistant.workerUnavailable'), { tone: 'info' });
-    } else if (last.degraded === 'worker_busy') {
-      toast(i18n.t('spaceAssistant.workerBusy'), { tone: 'info' });
     } else if (last.degraded) {
       toast(
         i18n.t('spaceAssistant.degraded', {
@@ -318,9 +309,13 @@ async function follow(
         { tone: 'info' },
       );
     } else if (last.outcome.kind === 'to_worker') {
-      toast(i18n.t('spaceAssistant.handedTo', { title: last.outcome.title }), {
-        tone: 'info',
-      });
+      // `next_turn`: the message is in the worker's Inbox behind its running step.
+      toast(
+        last.outcome.delivery === 'next_turn'
+          ? i18n.t('spaceAssistant.queued')
+          : i18n.t('spaceAssistant.handedTo', { title: last.outcome.title }),
+        { tone: 'info' },
+      );
     }
     return;
   }

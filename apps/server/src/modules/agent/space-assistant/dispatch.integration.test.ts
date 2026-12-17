@@ -11,10 +11,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const world = vi.hoisted(() => ({
   nodes: [] as Array<{ id: string; data: { threadId: string } }>,
+  /** The messages the Inbox holds, one per request id. */
   turns: [] as Array<{ threadId: string; requestId: string }>,
   creates: 0,
-  /** Make the next invoke hang, as if the Server stopped while it ran. */
-  hangNextInvoke: false,
+  /** Make the next submit hang, as if the Server stopped while it ran. */
+  hangNextSubmit: false,
 }));
 
 vi.mock('../../storage/index.js', async () => {
@@ -47,14 +48,7 @@ vi.mock('./router-pool.js', () => ({ routerPool: {} }));
 vi.mock('./router-session.js', () => ({
   RouterError: class RouterError extends Error {},
 }));
-vi.mock('../acp/steer.js', () => ({
-  steerThread: vi.fn(),
-  SteerUnconfirmedError: class SteerUnconfirmedError extends Error {},
-}));
 vi.mock('../agenetes/drivers.js', () => ({ agenetes: { get: () => ({}) } }));
-vi.mock('../ink-response.js', () => ({
-  InkAgentModeError: class InkAgentModeError extends Error {},
-}));
 vi.mock('../conversation/envelope.js', () => ({
   buildChatEnvelope: async () => ({ user: { text: '' } }),
 }));
@@ -77,7 +71,6 @@ vi.mock('../agent-node.service.js', () => ({
   },
 }));
 vi.mock('../agent-thread.service.js', () => {
-  class AgentThreadBusyError extends Error {}
   const target = (threadId: string) => {
     const node = world.nodes.find((n) => n.data.threadId === threadId);
     return node
@@ -90,27 +83,40 @@ vi.mock('../agent-thread.service.js', () => {
       : null;
   };
   return {
-    AgentThreadBusyError,
     agentThreadService: {
-      hasAcceptedRequest: async (_c: string, threadId: string, id: string) =>
-        world.turns.some((t) => t.threadId === threadId && t.requestId === id),
+      messageStatus: async (_c: string, threadId: string, id: string) =>
+        world.turns.some((t) => t.threadId === threadId && t.requestId === id)
+          ? { status: 'queued' }
+          : { status: 'unknown' },
       resolveFixedTarget: async (_c: string, threadId: string) =>
         target(threadId),
       resolveTarget: async (_c: string, threadId: string) => target(threadId),
+      resolveBinding: async () => ({ kind: 'internal' }),
       isActive: () => false,
-      invoke: async (options: { threadId: string; requestId: string }) => {
-        if (world.hangNextInvoke) {
-          world.hangNextInvoke = false;
+      // The Inbox: one message per request id, a repeat changes nothing.
+      submit: async (options: { threadId: string; requestId: string }) => {
+        if (world.hangNextSubmit) {
+          world.hangNextSubmit = false;
           return new Promise(() => undefined);
         }
-        world.turns.push({
-          threadId: options.threadId,
-          requestId: options.requestId,
-        });
-        return {
-          acceptance: Promise.resolve({ threadId: options.threadId }),
-          events: (async function* () {})(),
-        };
+        if (
+          !world.turns.some(
+            (t) =>
+              t.threadId === options.threadId &&
+              t.requestId === options.requestId,
+          )
+        )
+          world.turns.push({
+            threadId: options.threadId,
+            requestId: options.requestId,
+          });
+        return {};
+      },
+      inbox: {
+        store: {
+          snapshot: async () => ({ paused: false, revision: 0, messages: [] }),
+        },
+        steer: async () => ({ outcome: 'queued' }),
       },
     },
   };
@@ -175,12 +181,12 @@ beforeEach(() => {
   world.nodes = [];
   world.turns = [];
   world.creates = 0;
-  world.hangNextInvoke = false;
+  world.hangNextSubmit = false;
 });
 
 describe('a dispatch across a restart', () => {
-  it('makes one node and one turn when the Server stops after making the node', async () => {
-    world.hangNextInvoke = true;
+  it('makes one node and one Inbox message when the Server stops after making the node', async () => {
+    world.hangNextSubmit = true;
     const first = boot({ action: 'new_worker', worker: null });
     await first.submit(body('r1'));
     await until(first, (v) => v.phase === 'delivering');
@@ -197,10 +203,10 @@ describe('a dispatch across a restart', () => {
     expect(view.outcome?.nodeId).toBe(world.nodes[0]?.id);
   });
 
-  it('starts no second turn when the Server stops after the turn began', async () => {
+  it('queues no second message when the Server stops after the message was queued', async () => {
     const first = boot({ action: 'new_worker', worker: null });
     const real = dispatchStore.update;
-    // The turn is accepted, but the Server dies before it can write "done".
+    // The message is queued, but the Server dies before it can write "done".
     const spy = vi
       .spyOn(dispatchStore, 'update')
       .mockImplementation(async (id, patch, now) => {
@@ -220,7 +226,7 @@ describe('a dispatch across a restart', () => {
     expect(world.turns).toHaveLength(1);
   });
 
-  it('sends a hand-over once even when the Server stops after the turn began', async () => {
+  it('queues a hand-over once even when the Server stops after the message was queued', async () => {
     world.nodes.push({ id: 'node-w', data: { threadId: 'thread-w' } });
     const first = boot({ action: 'to_worker', worker: 'w1' });
     const real = dispatchStore.update;

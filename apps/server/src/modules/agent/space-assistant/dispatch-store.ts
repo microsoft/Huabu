@@ -98,12 +98,8 @@ const dispatchRecordSchema = z.strictObject({
   attempts: z.number().int().nonnegative(),
   /** Earliest time the next attempt may start. */
   notBefore: z.number().optional(),
-  /** The target was busy with a turn that could not take the message, so it waited. */
+  /** An earlier message to the same worker had not reached its Inbox yet, so this one held back. */
   waited: z.boolean().optional(),
-  /** How many times it waited; the wait between looks grows with it. */
-  waits: z.number().int().nonnegative().optional(),
-  /** A steer was about to be sent: if the Server stopped, it may have landed. */
-  steerIntent: z.boolean().optional(),
   decision: spaceDispatchDecisionSchema.optional(),
   degraded: z.enum(SPACE_DISPATCH_DEGRADED_REASONS).optional(),
   outcome: spaceDispatchOutcomeSchema.optional(),

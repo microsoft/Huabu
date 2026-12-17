@@ -291,7 +291,9 @@ function decodeMessage(row: Record<string, unknown>): StoredMessage {
         'uncertain',
       ])
       .parse(row.status),
-    source: z.enum(['chat', 'rfs', 'automation']).parse(row.source),
+    source: z
+      .enum(['chat', 'rfs', 'automation', 'space-assistant'])
+      .parse(row.source),
     createdAt: Number(row.created_at),
     payload,
     ...(typeof row.error === 'string' ? { error: row.error } : {}),

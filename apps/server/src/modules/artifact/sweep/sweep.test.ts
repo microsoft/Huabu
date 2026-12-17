@@ -31,10 +31,10 @@ import {
   findStaleConversations,
   removeStaleConversation,
 } from '../../agent/conversation/stale-conversations.js';
+import { InboxStore } from '../../agent/inbox-store.js';
 import { feedDispatchMentions } from '../../agent/space-assistant/dispatch-mentions.js';
 import { dispatchStore } from '../../agent/space-assistant/dispatch-store.js';
 import { routerThreadIdFor } from '../../agent/space-assistant/router-thread-id.js';
-import { InboxStore } from '../../agent/inbox-store.js';
 import {
   acquireAgentSessionControl,
   acquireAgentTurn,
@@ -1520,6 +1520,23 @@ forEachProductProfile((profile, label) => {
         await space(canvasId).artifacts.put(
           queuedFile,
           Buffer.from(queuedFile),
+        );
+      });
+
+      it('keeps what the dispatch queue and a worker Inbox each name, in one pass', async () => {
+        await dispatch();
+        await enqueueArtifactReference('pending');
+
+        await sweep(15);
+
+        expect(await names(canvasId, 'artifacts')).toEqual(
+          expect.arrayContaining([queuedFile, FILE.orphan]),
+        );
+        expect(await names(canvasId, 'held')).not.toEqual(
+          expect.arrayContaining([queuedFile]),
+        );
+        expect(await names(canvasId, 'held')).not.toEqual(
+          expect.arrayContaining([FILE.orphan]),
         );
       });
 

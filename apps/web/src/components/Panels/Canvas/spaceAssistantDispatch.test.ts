@@ -368,25 +368,27 @@ describe('sendToSpaceAssistant', () => {
     });
   });
 
-  it('lets the card go when the message is queued behind a running step', async () => {
-    let report: (v: SpaceDispatchView) => void = () => undefined;
-    let finish: () => void = () => undefined;
+  it("says a hand-over queued behind the worker's running step is queued", async () => {
     mocks.watch.mockImplementation(
-      (_i: string, _c: string, on: (v: SpaceDispatchView) => void) =>
-        new Promise<void>((resolve) => {
-          report = on;
-          finish = resolve;
-        }),
+      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
+        on(
+          view('done', {
+            outcome: {
+              kind: 'to_worker',
+              nodeId: 'n',
+              threadId: 't',
+              title: 'Chart',
+              delivery: 'next_turn',
+            },
+          }),
+        );
+      },
     );
     await send();
-    report(view('waiting'));
-    expect(cards()).toHaveLength(0);
+    await settle();
     expect(mocks.toast).toHaveBeenCalledWith('spaceAssistant.queued', {
       tone: 'info',
     });
-    report(view('waiting'));
-    expect(mocks.toast).toHaveBeenCalledTimes(1);
-    finish();
   });
 
   it('swaps the card in the step the node arrives, before the dispatch settles', async () => {
@@ -457,31 +459,6 @@ describe('sendToSpaceAssistant', () => {
         tone: 'info',
       },
     );
-  });
-
-  it('says the stayed-busy Agent was replaced, not that the assistant was unavailable', async () => {
-    mocks.watch.mockImplementation(
-      async (_i: string, _c: string, on: (v: SpaceDispatchView) => void) => {
-        on(
-          view('done', {
-            degraded: 'worker_busy',
-            outcome: {
-              kind: 'new_worker',
-              nodeId: 'n',
-              threadId: 't',
-              title: '',
-            },
-          }),
-        );
-      },
-    );
-    await send();
-    mocks.canvas.nodes = [{ id: 'n' }];
-    for (const listener of mocks.listeners) listener();
-    await settle();
-    expect(mocks.toast).toHaveBeenCalledWith('spaceAssistant.workerBusy', {
-      tone: 'info',
-    });
   });
 
   it('warns when a steered message may not have reached the Agent', async () => {

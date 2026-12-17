@@ -2157,7 +2157,6 @@
     "starting": "Starting assistant…",
     "compacting": "Tidying up…",
     "slow": "Taking a while…",
-    "workerBusy": "That Agent stayed busy, so a new one was started.",
     "maybeNotDelivered": "May not have reached {{title}}; check it and send again if needed.",
     "workerUnavailable": "That Agent cannot take this, so a new one was started.",
     "queued": "Queued until the running Agent finishes its step.",

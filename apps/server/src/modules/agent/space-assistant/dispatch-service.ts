@@ -25,7 +25,7 @@ import { createId } from '@huabu/shared';
 import {
   deliverNewWorker,
   deliverToWorker,
-  DeliveryLater,
+  NotDeliveredError,
   WorkerGoneError,
 } from './dispatch-delivery.js';
 import { dispatchStore } from './dispatch-store.js';
@@ -47,7 +47,6 @@ import {
   acquireWorkspaceOperationLease,
   getWorkspaceHandle,
 } from '../../workspace.js';
-import { SteerUnconfirmedError } from '../acp/steer.js';
 
 import type { DispatchKey, DispatchRecord } from './dispatch-store.js';
 import type { SpaceWorker } from './worker-table.js';
@@ -76,11 +75,9 @@ interface DecisionSlot {
 const ROUTER_WAIT_LIMIT_MS = 120_000;
 /** Failed deliveries tried before the dispatch is reported failed. */
 const MAX_ATTEMPTS = 5;
-/** How long a message waits for a worker that cannot take it mid-turn. */
-const WAIT_FOR_WORKER_MS = 15 * 60_000;
+/** How long a message holds back for an earlier one to the same worker; past it, it goes on. */
+const WAIT_FOR_EARLIER_MS = 15 * 60_000;
 const LATER_MS = 2_000;
-/** The wait between looks for a worker that is busy grows to this. */
-const LATER_MAX_MS = 30_000;
 const MAX_PARALLEL = 8;
 const CAPACITY_RETRY_MS = 1_000;
 /** How often a dispatch of a Workspace that is not active is looked for. */
@@ -733,57 +730,10 @@ export class SpaceDispatchService {
   private async deliver(record: DispatchRecord): Promise<void> {
     this.live.delete(idOf(record));
     try {
-      if (record.steerIntent && record.decision?.workerThreadId) {
-        // The Server stopped with a steer on its way out: it may have landed,
-        // and a steered message cannot be looked up afterwards. Sending it
-        // again could repeat it, so it is not sent again; the page is told it
-        // may not have arrived.
-        await this.settle(record, {
-          unconfirmed: true,
-          kind: 'to_worker',
-          nodeId: record.decision.nodeId ?? '',
-          threadId: record.decision.workerThreadId,
-          title: record.decision.title || 'Agent',
-          delivery: 'steered',
-        });
-        return;
-      }
-      // Whether this attempt noted a steer that it has not since cleared.
-      let intentOpen = false;
-      let outcome: SpaceDispatchOutcome;
-      try {
-        outcome =
-          record.decision?.action === 'to_worker'
-            ? await this.deps.deliverToWorker(record, {
-                beforeSteer: async () => {
-                  await this.deps.store.update(record, {
-                    steerIntent: true,
-                  });
-                  intentOpen = true;
-                },
-                steerRefused: async () => {
-                  await this.deps.store.update(record, {
-                    steerIntent: false,
-                  });
-                  intentOpen = false;
-                },
-              })
-            : await this.deps.deliverNewWorker(record);
-      } catch (error) {
-        // After the steer was noted, any other failure may have come after the
-        // agent took the message, and the note would make a retry count it as
-        // delivered. It fails in the open instead.
-        if (
-          intentOpen &&
-          !(error instanceof SteerUnconfirmedError) &&
-          !(error instanceof WorkerGoneError)
-        )
-          throw new SteerUnconfirmedError(
-            record.decision?.workerThreadId ?? '',
-            error,
-          );
-        throw error;
-      }
+      const outcome =
+        record.decision?.action === 'to_worker'
+          ? await this.deps.deliverToWorker(record)
+          : await this.deps.deliverNewWorker(record);
       await this.settle(record, outcome);
     } catch (error) {
       await this.deliveryFailed(record, error);
@@ -846,23 +796,8 @@ export class SpaceDispatchService {
       return;
     }
     const now = this.deps.now();
-    if (error instanceof DeliveryLater) {
-      if (now - record.createdAt > WAIT_FOR_WORKER_MS) {
-        // A step that runs this long will not free the worker soon: do not lose the message.
-        await this.startNewInstead(record, 'worker_busy');
-        return;
-      }
-      const waits = (record.waits ?? 0) + 1;
-      const waiting = await this.deps.store.update(record, {
-        waited: true,
-        waits,
-        notBefore: now + Math.min(LATER_MS * 1.5 ** (waits - 1), LATER_MAX_MS),
-      });
-      if (waiting) this.publish(waiting);
-      return;
-    }
-    if (error instanceof SteerUnconfirmedError) {
-      // The worker may have taken the message; sending it again could repeat it.
+    if (error instanceof NotDeliveredError) {
+      // The worker's Inbox gave the message up (removed, cancelled or failed); sending it again would not change that.
       await this.fail(record, error);
       return;
     }
@@ -890,7 +825,6 @@ export class SpaceDispatchService {
       decision: newWorkerDecision(''),
       degraded: reason,
       waited: false,
-      steerIntent: false,
     });
     if (next) {
       this.publish(next);
@@ -925,8 +859,8 @@ function blockedByEarlier(
   const target = targetThread(record);
   return (
     record.stage === 'decided' &&
-    // Not for ever: one that waited as long as a busy worker is let through.
-    now - record.createdAt <= WAIT_FOR_WORKER_MS &&
+    // Not for ever: one that waited this long is let through.
+    now - record.createdAt <= WAIT_FOR_EARLIER_MS &&
     target !== null &&
     earlier.some(
       (other) =>

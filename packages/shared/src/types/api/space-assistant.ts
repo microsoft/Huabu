@@ -105,7 +105,7 @@ export const SPACE_DISPATCH_PHASES = [
   'compacting',
   'thinking',
   'delivering',
-  /** Decided, and queued behind a worker's running turn. */
+  /** Decided, and held back until an earlier message to the same worker reaches its Inbox. */
   'waiting',
   'done',
   'failed',
@@ -122,8 +122,6 @@ export const SPACE_DISPATCH_DEGRADED_REASONS = [
   'not_configured',
   /** The worker the router chose is gone or cannot take this message; a new one was started. */
   'worker_unavailable',
-  /** The worker stayed busy for as long as a message waits; a new one was started. */
-  'worker_busy',
 ] as const;
 export type SpaceDispatchDegradedReason =
   (typeof SPACE_DISPATCH_DEGRADED_REASONS)[number];
