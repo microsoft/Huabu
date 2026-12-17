@@ -206,13 +206,17 @@
         background: #000;
         box-shadow: var(--shadow);
       }
-      .video-frame video,
-      .video-frame img {
+      .video-frame video {
         width: 100%;
         aspect-ratio: 16 / 9;
         display: block;
         object-fit: cover;
         background: #000;
+      }
+      .video-frame img {
+        width: 100%;
+        height: auto;
+        display: block;
       }
       .video-frame video:fullscreen,
       .video-frame video:-webkit-full-screen {
@@ -583,11 +587,11 @@
         <article class="demo" id="follow-up">
           <figure class="video-frame">
             <img
-              src="media/point.jpg"
-              width="1250"
-              height="703"
+              src="media/point.webp"
+              width="2560"
+              height="1128"
               loading="lazy"
-              alt="Comment boxes attached to a highlighted passage of a note, a marked area of an image and a PDF paragraph."
+              alt="Six kinds of content, a note, an image, a PDF, a code file, a web page and an AI reply, each with a comment box addressed to an agent."
             />
           </figure>
           <div>

@@ -133,7 +133,7 @@ for (const asset of [
   'media/progress.jpg',
   'media/progress.en.vtt',
   'media/sketch.jpg',
-  'media/point.jpg',
+  'media/point.webp',
 ]) {
   if (!(await exists(path.join(distDir, asset))))
     failures.push(`Missing landing page asset: ${asset}`);
