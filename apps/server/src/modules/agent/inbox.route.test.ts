@@ -205,7 +205,14 @@ describe('Inbox HTTP surface', () => {
     },
   );
 
-  it.each([base, `${automationBase}?canvasId=canvas-inbox`])(
+  it.each([
+    base,
+    `${automationBase}?canvasId=canvas-inbox`,
+    '/api/agent/messages/thread-a/message-a?canvasId=canvas-inbox',
+    '/api/agent/messages/thread-a/message-a',
+    '/api/agent/inbox/thread-a/messages/message-a?canvasId=canvas-inbox',
+    '/api/rfs/canvas-inbox/agent/thread-a/inbox/messages/message-a',
+  ])(
     'rate-limits %s before target authorization and storage reads',
     async (url) => {
       const limited = app();
@@ -214,17 +221,25 @@ describe('Inbox HTTP surface', () => {
         createApplicationRateLimitOptions({ max: 1 }),
       );
       await limited.register(inboxRoutes(), { prefix: '/api/agent' });
+      await limited.register(agentRoutes, { prefix: '/api/agent' });
+      await limited.register(inboxRoutes('/:canvasId/agent/:threadId/inbox'), {
+        prefix: '/api/rfs',
+      });
       try {
-        expect((await limited.inject(base)).statusCode).toBe(200);
+        expect((await limited.inject(url)).statusCode).toBe(200);
         const authorize = vi.spyOn(agentInbox, 'authorizeTarget');
         const snapshot = vi.spyOn(agentInbox.store, 'snapshot');
         const automations = vi.spyOn(agentInbox.store, 'automations');
+        const status = vi.spyOn(agentThreadService, 'messageStatus');
+        const record = vi.spyOn(agenetes, 'record');
         const response = await limited.inject(url);
         expect(response.statusCode).toBe(429);
         expect(response.json()).toMatchObject({ code: 'RATE_LIMITED' });
         expect(authorize).not.toHaveBeenCalled();
         expect(snapshot).not.toHaveBeenCalled();
         expect(automations).not.toHaveBeenCalled();
+        expect(status).not.toHaveBeenCalled();
+        expect(record).not.toHaveBeenCalled();
       } finally {
         await limited.close();
       }
