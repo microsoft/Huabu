@@ -130,6 +130,7 @@ function scanWorkspace(): void {
   state.scanned = false;
   state.index.reset([]);
   delete state.incomplete;
+  state.entryNames = [];
   const ws = getWorkspacePath();
   if (!existsSync(ws)) {
     state.scanned = true;
