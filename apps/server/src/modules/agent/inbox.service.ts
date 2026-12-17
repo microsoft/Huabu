@@ -34,8 +34,8 @@ import { getWorkspaceHandle, getWorkspaceDirectory } from '../workspace.js';
 import type {
   AgentThreadInvocation,
   AgentThreadInvocationOptions,
-  AgentThreadExecutionService,
-} from './agent-thread-execution.js';
+  AgentThreadService,
+} from './agent-thread.service.js';
 import type { PersistedInvocation, StoredMessage } from './inbox-store.js';
 import type { IdentityService } from '../identity/service.js';
 import type {
@@ -89,7 +89,7 @@ interface Observer {
 }
 
 export class AgentInboxService {
-  constructor(readonly execution: AgentThreadExecutionService) {}
+  constructor(readonly execution: AgentThreadService) {}
 
   readonly store = new InboxStore();
   readonly automations = new AgentAutomationService(this);

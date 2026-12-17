@@ -2,7 +2,7 @@
 
 Space-owned Chat, RFS prompts, and Scheduled Messages share one server-owned Inbox per conversation. The browser only prepares inputs and projects waiting messages; it never consumes server-owned messages. Conversations without an owning Space retain the transient browser queue. Interactive View submissions retain their existing direct execution-service entry point and share its turn lease.
 
-`AgentThreadService` is the unified Huabu conversation boundary and owns its injected Inbox capability. The internal native execution module remains separate; Inbox calls it directly, never recursively submitting to its own queue. Inbox and Automation do not import a thread-service singleton, and neither changes Agenetes or driver state machines.
+`AgentThreadService` is the unified Huabu conversation boundary and owns its injected Inbox capability. Inbox calls the existing native invocation path directly, never recursively submitting to its own queue. Inbox and Automation do not import a thread-service singleton, and neither changes Agenetes or driver state machines.
 
 ```text
 Chat / RFS / Scheduled Message
@@ -101,7 +101,7 @@ Web reconnect uses `GET /api/agent/messages/:threadId/:messageId?canvasId=:canva
 
 The feature owns `agent_inboxes`, `agent_inbox_messages`, and `agent_automations` under the Space extension `huabu.agentexecution`. SQLite and PostgreSQL reuse their shared database connections with extension-owned cascading rows. Disk uses `.ext/huabu.agentexecution/state.sqlite`, not Agenetes' conversation database. Disk handles close after each operation, so Space renames do not retain a path-bound execution database handle. Deleting a Space removes its feature state. Exports omit this executable extension, and importing older/hand-made bundles discards it rather than replaying source messages or schedules against stale identities.
 
-Inbox owns delivery through `accepted`, not execution completion. The native execution service keeps its turn lease until actual settlement and History owns the execution outcome, including errors and cancellation. Legacy `completed` Inbox rows migrate to `accepted`: they mean delivered/do not replay, never successful execution. Steer injection also ends delivery at accepted and records the existing turn's acceptance when available.
+Inbox owns delivery through `accepted`, not execution completion. Native execution keeps its turn lease until actual settlement and History owns the execution outcome, including errors and cancellation. Legacy `completed` Inbox rows migrate to `accepted`: they mean delivered/do not replay, never successful execution. Steer injection also ends delivery at accepted and records the existing turn's acceptance when available.
 
 Pending, dispatching, uncertain, and failed inputs and still-deliverable Automation messages are artifact-sweep reference roots in both the initial scan and the synchronized second look. After native acceptance, the complete canonical submission is durable in Tier 1; the existing conversation scanner reads uncovered `turn_start` records as well as folded History, so Inbox no longer retains a second input root. Accepted identities retain only their target conversation for the one-day delivery-identity retention window, not indefinitely when no later enqueue prunes the row. The existing native turn lease independently excludes active conversations from stale discovery and removal. Paused Automations retain references until cancelled or completed. Inbox admission and Automation saves take the existing Canvas write mutex, so a new reference cannot appear between that second look and removal. Cancelled retry identities do not retain artifacts.
 
@@ -115,14 +115,13 @@ Limits are 100 waiting/in-doubt/failed messages per conversation, 8 MiB per comp
 
 ## Code entry points
 
-| File                                                                                       | Responsibility                                                                  |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
-| [agent-inbox.ts](../../packages/shared/src/types/api/agent-inbox.ts)                       | Shared Zod contracts                                                            |
-| [agent-thread.service.ts](../../apps/server/src/modules/agent/agent-thread.service.ts)     | Unified submission, explicit Stop, read-only status, and owned Inbox capability |
-| [agent-thread-execution.ts](../../apps/server/src/modules/agent/agent-thread-execution.ts) | Native preparation, turn lease, execution, and acceptance                       |
-| [inbox-store.ts](../../apps/server/src/modules/agent/inbox-store.ts)                       | Feature SQL tables, FIFO claims, recovery, conditional Automation updates       |
-| [inbox.service.ts](../../apps/server/src/modules/agent/inbox.service.ts)                   | Admission, consumption, Steer, identity restoration, scheduler                  |
-| [automation.service.ts](../../apps/server/src/modules/agent/automation.service.ts)         | Independent Scheduled Message producer and configuration lifecycle              |
-| [inbox.route.ts](../../apps/server/src/modules/agent/inbox.route.ts)                       | Chat/RFS management endpoints                                                   |
-| [serverInbox.ts](../../apps/web/src/hooks/serverInbox.ts)                                  | Browser queue projection and history invalidation                               |
-| [rfs-cli.ts](../../packages/client-runtime/src/rfs-cli.ts)                                 | CLI command declarations                                                        |
+| File                                                                                   | Responsibility                                                                  |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| [agent-inbox.ts](../../packages/shared/src/types/api/agent-inbox.ts)                   | Shared Zod contracts                                                            |
+| [agent-thread.service.ts](../../apps/server/src/modules/agent/agent-thread.service.ts) | Unified submission, explicit Stop, read-only status, and owned Inbox capability |
+| [inbox-store.ts](../../apps/server/src/modules/agent/inbox-store.ts)                   | Feature SQL tables, FIFO claims, recovery, conditional Automation updates       |
+| [inbox.service.ts](../../apps/server/src/modules/agent/inbox.service.ts)               | Admission, consumption, Steer, identity restoration, scheduler                  |
+| [automation.service.ts](../../apps/server/src/modules/agent/automation.service.ts)     | Independent Scheduled Message producer and configuration lifecycle              |
+| [inbox.route.ts](../../apps/server/src/modules/agent/inbox.route.ts)                   | Chat/RFS management endpoints                                                   |
+| [serverInbox.ts](../../apps/web/src/hooks/serverInbox.ts)                              | Browser queue projection and history invalidation                               |
+| [rfs-cli.ts](../../packages/client-runtime/src/rfs-cli.ts)                             | CLI command declarations                                                        |
