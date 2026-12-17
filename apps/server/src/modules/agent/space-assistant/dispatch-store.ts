@@ -23,7 +23,7 @@ import { z } from 'zod';
 import {
   SPACE_DISPATCH_DEGRADED_REASONS,
   spaceAssistantTurnSchema,
-  spaceDispatchBodySchema,
+  spaceDispatchShapeSchema,
   spaceDispatchDecisionSchema,
   spaceDispatchOutcomeSchema,
   visibleCanvasGroundingSchema,
@@ -64,7 +64,7 @@ export type { DispatchKey };
  * The message as stored: the screenshot is not in it but in a blob, which
  * `grounding` names, beside what describes it.
  */
-const storedBodySchema = spaceDispatchBodySchema
+const storedBodySchema = spaceDispatchShapeSchema
   .omit({ turn: true })
   .extend({ turn: spaceAssistantTurnSchema.omit({ groundingVisual: true }) });
 

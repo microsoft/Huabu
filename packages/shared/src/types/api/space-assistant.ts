@@ -17,6 +17,7 @@ import {
   agentBindingSchema,
   agentChatContextSchema,
   agentInputKindSchema,
+  checkAgentRequestSemantics,
   quotedCommentSchema,
   visibleCanvasGroundingSchema,
 } from './agent.js';
@@ -78,8 +79,8 @@ export const spaceAssistantTurnSchema = z.strictObject({
 });
 export type SpaceAssistantTurn = z.infer<typeof spaceAssistantTurnSchema>;
 
-/** Body for `POST /api/space-assistant/dispatches`. */
-export const spaceDispatchBodySchema = z.strictObject({
+/** The shape of a dispatch, without the semantic checks; the stored form is derived from it. */
+export const spaceDispatchShapeSchema = z.strictObject({
   /** Idempotency key: the same id never starts a second dispatch. */
   requestId: idSchema,
   canvasId: idSchema,
@@ -97,6 +98,22 @@ export const spaceDispatchBodySchema = z.strictObject({
   /** The Agent that starts a new worker: the one the person has selected. */
   agentBinding: agentBindingSchema,
 });
+
+/**
+ * Body for `POST /api/space-assistant/dispatches`. The message must be one
+ * `POST /api/agent` would accept, since it is queued into a conversation's
+ * Inbox without passing that route.
+ */
+export const spaceDispatchBodySchema = spaceDispatchShapeSchema.superRefine(
+  (body, context) =>
+    checkAgentRequestSemantics(
+      { ...body.turn, canvasId: body.canvasId },
+      {
+        addIssue: (issue) =>
+          context.addIssue({ ...issue, path: ['turn', ...issue.path] }),
+      },
+    ),
+);
 export type SpaceDispatchBody = z.infer<typeof spaceDispatchBodySchema>;
 
 export const SPACE_DISPATCH_PHASES = [

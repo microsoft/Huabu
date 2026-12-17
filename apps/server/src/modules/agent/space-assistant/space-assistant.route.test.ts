@@ -134,6 +134,27 @@ describe('space assistant routes', () => {
     ['a body that does not fit', { ...validBody, extra: 1 }],
     ['no request id', { ...validBody, requestId: '' }],
     ['a missing Agent', { ...validBody, agentBinding: undefined }],
+    [
+      'an empty message',
+      { ...validBody, turn: { ...validBody.turn, content: '  ' } },
+    ],
+    [
+      'a selection request with nothing selected',
+      {
+        ...validBody,
+        turn: { content: '', inputKind: 'selection-intent' },
+      },
+    ],
+    [
+      'ink resources on a plain message',
+      {
+        ...validBody,
+        turn: {
+          ...validBody.turn,
+          inkResources: [{ id: 'sigil', sources: [] }],
+        },
+      },
+    ],
   ])('rejects %s', async (_name, payload) => {
     const server = await app();
     const response = await server.inject({
