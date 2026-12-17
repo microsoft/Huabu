@@ -1142,17 +1142,25 @@ export class AgentThreadService {
    * in-memory running or preparing Agent turn.
    */
   activeCanvasIds(threadId?: string): Set<string> {
+    return new Set(
+      [...this.activeCanvasScopes(threadId)].filter(
+        (id): id is string => id !== undefined,
+      ),
+    );
+  }
+
+  /** Include the unnamed scope when resolving ownership of a local Stop. */
+  activeCanvasScopes(threadId?: string): Set<string | undefined> {
     const workspaceId = getWorkspaceHandle()?.workspaceId;
-    const ids = new Set<string>();
+    const ids = new Set<string | undefined>();
     for (const invocation of this.activeInvocations.values()) {
       if (
         invocation.workspaceId === workspaceId &&
         (threadId === undefined || invocation.identity.threadId === threadId) &&
-        invocation.canvasId &&
         invocation.phase !== 'settled' &&
         !invocation.outcome
       ) {
-        ids.add(invocation.canvasId);
+        ids.add(invocation.canvasId || undefined);
       }
     }
     for (const preparations of this.pendingPreparations.values()) {
@@ -1161,10 +1169,9 @@ export class AgentThreadService {
           preparation.workspaceId === workspaceId &&
           (threadId === undefined ||
             preparation.identity.threadId === threadId) &&
-          preparation.canvasId &&
           !preparation.abortController.signal.aborted
         ) {
-          ids.add(preparation.canvasId);
+          ids.add(preparation.canvasId || undefined);
         }
       }
     }

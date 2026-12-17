@@ -2007,6 +2007,46 @@ it.each(['Space', 'Workspace'])(
   },
 );
 
+it('includes unnamed running turns in Stop scopes without treating them as Space cards', async () => {
+  let release = () => {};
+  const internalGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const h = createHarness({ target: null, agentTarget: null, internalGate });
+  const invocation = await h.service.invoke({
+    ...invocationOptions(),
+    canvasId: undefined,
+    requestBinding: { kind: 'internal' },
+    fixedTarget: null,
+    agentTarget: null,
+  });
+  const draining = invocation.events.next();
+  await invocation.acceptance;
+  const pending = h.service.beginPreparation('thread-a', 'canvas-a');
+  try {
+    expect(h.service.activeCanvasScopes('thread-a')).toEqual(
+      new Set([undefined, 'canvas-a']),
+    );
+    expect(h.service.activeCanvasIds()).toEqual(new Set(['canvas-a']));
+    expect(h.service.activeCanvasScopes('other-thread')).toEqual(new Set());
+    await expect(h.service.stopAndWait('thread-a')).resolves.toMatchObject({
+      stopped: false,
+    });
+    expect(invocation.signal.aborted).toBe(false);
+    expect(pending.signal.aborted).toBe(false);
+    pending.finish();
+    await expect(h.service.stopAndWait('thread-a')).resolves.toMatchObject({
+      stopped: true,
+    });
+    expect(invocation.signal.aborted).toBe(true);
+  } finally {
+    pending.finish();
+    release();
+    await draining;
+    await invocation.dispose();
+  }
+});
+
 it('uses the same ownerless admission identity as unnamed local realization', async () => {
   const h = createHarness({
     target: null,

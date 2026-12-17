@@ -477,7 +477,7 @@ export class AgentInboxService {
   }
 
   async resolveStopCanvas(threadId: string): Promise<string | undefined> {
-    const candidates = agentThreadService.activeCanvasIds(threadId);
+    const candidates = agentThreadService.activeCanvasScopes(threadId);
     for (const { canvasId } of await getStructuredStore().spaces().list()) {
       const { space } = await import('../storage/index.js');
       if (!(await space(canvasId).extension('huabu.agentexecution', true)))
