@@ -60,6 +60,43 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       return new InboxStore();
     }
 
+    it.each([true, false])(
+      'fences an older pause control even when a newer control keeps paused=%s',
+      async (paused) => {
+        const store = await setup();
+        await store.pause('canvas-inbox', 'thread-a', paused);
+        const before = await store.snapshot('canvas-inbox', 'thread-a');
+        const older = store.beginPauseControl('canvas-inbox', 'thread-a');
+        try {
+          await store.pause('canvas-inbox', 'thread-a', paused);
+          await older.pause(!paused);
+          const after = await store.snapshot('canvas-inbox', 'thread-a');
+          expect(after.paused).toBe(paused);
+          expect(after.revision).toBe(before.revision);
+        } finally {
+          older.release();
+        }
+      },
+    );
+
+    it('keeps pause control ordering local to its target conversation', async () => {
+      const store = await setup();
+      await store.pause('canvas-inbox', 'thread-a', true);
+      const control = store.beginPauseControl('canvas-inbox', 'thread-a');
+      try {
+        await store.pause('canvas-inbox', 'other-thread', true);
+        await control.pause(false);
+        expect((await store.snapshot('canvas-inbox', 'thread-a')).paused).toBe(
+          false,
+        );
+        expect(
+          (await store.snapshot('canvas-inbox', 'other-thread')).paused,
+        ).toBe(true);
+      } finally {
+        control.release();
+      }
+    });
+
     it('persists concurrent FIFO submissions, rejects identity reuse, and claims each message once', async () => {
       const store = await setup();
       await Promise.all(

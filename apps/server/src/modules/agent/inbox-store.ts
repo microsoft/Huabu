@@ -241,6 +241,11 @@ function decodeMessage(row: Record<string, unknown>): StoredMessage {
 }
 
 export class InboxStore {
+  private readonly pauseControls = new Map<
+    string,
+    { next: number; latest: number; users: number }
+  >();
+
   async enqueue(
     canvasId: string,
     id: string,
@@ -432,13 +437,50 @@ export class InboxStore {
     paused: boolean,
     signal?: AbortSignal,
   ): Promise<void> {
-    await withStore(canvasId, async (s) => {
-      signal?.throwIfAborted();
-      await s.query(
-        'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
-        [s.id, threadId, paused ? 1 : 0],
-      );
-    });
+    const control = this.beginPauseControl(canvasId, threadId);
+    try {
+      await control.pause(paused, signal);
+    } finally {
+      control.release();
+    }
+  }
+
+  /** Keep control intent order across asynchronous admission, not completion order. */
+  beginPauseControl(canvasId: string, threadId: string) {
+    const key = JSON.stringify([
+      getWorkspaceHandle()?.workspaceId,
+      canvasId,
+      threadId,
+    ]);
+    const state = this.pauseControls.get(key) ?? {
+      next: 0,
+      latest: 0,
+      users: 0,
+    };
+    const sequence = ++state.next;
+    state.users++;
+    this.pauseControls.set(key, state);
+    let released = false;
+    return {
+      pause: async (paused: boolean, signal?: AbortSignal): Promise<void> => {
+        if (released) throw new Error('Inbox pause control was released');
+        signal?.throwIfAborted();
+        state.latest = Math.max(state.latest, sequence);
+        await withStore(canvasId, async (s) => {
+          signal?.throwIfAborted();
+          if (state.latest !== sequence) return;
+          await s.query(
+            'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
+            [s.id, threadId, paused ? 1 : 0],
+          );
+        });
+      },
+      release: () => {
+        if (released) return;
+        released = true;
+        if (--state.users === 0) this.pauseControls.delete(key);
+      },
+    };
   }
 
   async promote(canvasId: string, threadId: string, id: string): Promise<void> {

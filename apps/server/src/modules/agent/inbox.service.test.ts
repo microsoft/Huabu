@@ -144,6 +144,105 @@ function execution(gate?: Promise<void>, fail = false, signal?: AbortSignal) {
 }
 
 describe('server Inbox consumer', () => {
+  it.each(['envelope', 'enqueue'])(
+    'does not let an older Chat admission awaiting %s undo a later Stop',
+    async (stage) => {
+      vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+      const invoke = execution();
+      const entered = deferred();
+      const release = deferred();
+      const input = options('older-admission');
+      if (stage === 'envelope') {
+        const envelope = input.envelope;
+        input.envelope = async () => {
+          entered.resolve();
+          await release.promise;
+          return typeof envelope === 'function' ? envelope() : envelope;
+        };
+      } else {
+        const enqueue = inbox.store.enqueue.bind(inbox.store);
+        vi.spyOn(inbox.store, 'enqueue').mockImplementationOnce(
+          async (...args) => {
+            entered.resolve();
+            await release.promise;
+            return enqueue(...args);
+          },
+        );
+      }
+      const admitting = inbox.submit(input, 'chat', {
+        content: input.content,
+        queueOnly: true,
+        resumeInbox: true,
+      });
+      await entered.promise;
+      await inbox.pauseForStop('canvas-inbox', 'thread-a');
+      release.resolve();
+      await admitting;
+      expect(
+        await inbox.store.snapshot('canvas-inbox', 'thread-a'),
+      ).toMatchObject({
+        paused: true,
+        messages: [{ id: 'older-admission', status: 'pending' }],
+      });
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['resume', 'send'])(
+    'does not let a cancelled admission pause a later deliberate %s',
+    async (operation) => {
+      vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+      const invoke = execution();
+      const entered = deferred();
+      const release = deferred();
+      const stopped = new AbortController();
+      const enqueue = inbox.store.enqueue.bind(inbox.store);
+      vi.spyOn(inbox.store, 'enqueue').mockImplementationOnce(
+        async (...args) => {
+          entered.resolve();
+          await release.promise;
+          return enqueue(...args);
+        },
+      );
+      const admitting = inbox.submit(
+        { ...options('cancelled-admission'), signal: stopped.signal },
+        'chat',
+        {
+          content: 'cancelled-admission',
+          queueOnly: true,
+          resumeInbox: true,
+        },
+      );
+      const rejected = expect(admitting).rejects.toThrow('Stopped admission');
+      await entered.promise;
+      await inbox.pauseForStop('canvas-inbox', 'thread-a');
+      stopped.abort(new Error('Stopped admission'));
+      if (operation === 'resume')
+        await inbox.store.pause('canvas-inbox', 'thread-a', false);
+      else
+        await inbox.submit(options('later-send'), 'chat', {
+          content: 'later-send',
+          queueOnly: true,
+          resumeInbox: true,
+        });
+      release.resolve();
+      await rejected;
+      expect(
+        (
+          await inbox.store.get(
+            'canvas-inbox',
+            'thread-a',
+            'cancelled-admission',
+          )
+        )?.status,
+      ).toBe('cancelled');
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
+      ).toBe(false);
+      expect(invoke).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(['chat', 'rfs', 'automation'] as const)(
     'rejects %s admission to another owner before changing their Inbox',
     async (source) => {
@@ -400,13 +499,12 @@ describe('server Inbox consumer', () => {
     execution();
     const paused = deferred();
     const release = deferred();
-    const pause = inbox.store.pause.bind(inbox.store);
-    vi.spyOn(inbox.store, 'pause').mockImplementation(async (...args) => {
-      await pause(...args);
-      if (!args[2]) {
-        paused.resolve();
-        await release.promise;
-      }
+    const enqueue = inbox.store.enqueue.bind(inbox.store);
+    vi.spyOn(inbox.store, 'enqueue').mockImplementationOnce(async (...args) => {
+      const inserted = await enqueue(...args);
+      paused.resolve();
+      await release.promise;
+      return inserted;
     });
     const submitting = inbox.submit(options('admission-race'), 'chat');
     await paused.promise;
