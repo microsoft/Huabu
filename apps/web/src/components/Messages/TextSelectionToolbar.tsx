@@ -6,8 +6,10 @@ import { useState } from 'react';
 import { cn } from '@/components/Common/cn';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { Popover } from '@/components/Common/Popover';
+import { usePressSettledIsNotMouse } from '@/hooks/useInputMode';
 import { copyToClipboard } from '@/utils/io/clipboard';
 import { releaseAnchor } from '@/utils/pointerAnchor';
+import { resolveDockBoundary } from '@/utils/selectionDock';
 
 import { FragmentSelectionActions } from './AIMessage/FragmentSelectionActions';
 import { SelectionCommentAction } from './SelectionCommentAction';
@@ -43,15 +45,21 @@ export function TextSelectionToolbar({
   onEditingChange?: (editing: boolean) => void;
 }) {
   const [editingComment, setEditingComment] = useState(false);
+  const docked = usePressSettledIsNotMouse();
+  const effectiveBoundary = docked ? resolveDockBoundary(boundary) : boundary;
   return (
     <Popover
       position={position}
-      referenceRect={releaseAnchor(selectionRect)}
+      referenceRect={docked ? undefined : releaseAnchor(selectionRect)}
+      dock={docked ? { avoidRect: selectionRect } : undefined}
       placement="bottom-start"
       offset={{ x: 0, y: 8 }}
-      boundary={boundary}
+      boundary={effectiveBoundary}
       onDismiss={onDismiss}
-      className="selection-context-toolbar border-0 bg-transparent p-0 shadow-none"
+      className={cn(
+        'selection-context-toolbar border-0 bg-transparent p-0 shadow-none',
+        docked && 'flex-nowrap items-center',
+      )}
     >
       <div
         role="presentation"
@@ -88,6 +96,7 @@ export function TextSelectionToolbar({
             <SelectionCommentAction
               canvasId={canvasId}
               threadId={threadId}
+              boundary={boundary}
               capture={() => quote}
               selectionRect={selectionRect}
               onDismiss={onDismiss}

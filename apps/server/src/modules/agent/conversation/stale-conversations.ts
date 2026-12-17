@@ -109,8 +109,10 @@ export async function findStaleConversations(
       continue;
     }
     if (used >= options.before) continue;
-    // One with a turn in progress will not be removed, so it is not stale.
-    const release = acquireAgentTurn(threadId, namespace);
+    // An active turn or admission prevents removal, so it is not stale.
+    const release = acquireAgentTurn(threadId, namespace, {
+      excludeControls: true,
+    });
     if (!release) continue;
     release();
     threads.set(threadId, stamp);
@@ -132,7 +134,7 @@ export async function removeStaleConversation(
   threadId: string,
   options: {
     readonly before: number;
-    /** Whether no node owns the conversation now. */
+    /** Whether no node or executable input retains the conversation now. */
     readonly stillUnowned: () => Promise<boolean>;
   },
 ): Promise<boolean> {
@@ -140,8 +142,10 @@ export async function removeStaleConversation(
   // copy of it elsewhere keeps these ids and must not lose anything here.
   const lease = acquireWorkspaceOperationLease();
   const namespace = canvasAcpNamespace(canvasId);
-  // Held for as long as the removal takes, so no turn starts meanwhile.
-  const release = acquireAgentTurn(threadId, namespace);
+  // Exclude turns and admission until retention is rechecked and removal ends.
+  const release = acquireAgentTurn(threadId, namespace, {
+    excludeControls: true,
+  });
   if (!release) {
     lease.release();
     return false;

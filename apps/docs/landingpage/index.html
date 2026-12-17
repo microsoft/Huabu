@@ -2485,6 +2485,43 @@
       }
     </style>
     <style>
+      #ways {
+        max-width: 880px;
+        margin: auto;
+        padding: 56px 5% 0;
+        color: var(--fg);
+      }
+      #ways h2 {
+        margin: 0 0 28px;
+        text-align: center;
+        font-size: clamp(26px, 3.4vw, 38px);
+      }
+      .ways-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 24px;
+      }
+      .ways-grid article {
+        padding: 24px;
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        background: var(--surface);
+        box-shadow: var(--shadow-sm);
+      }
+      .ways-grid h3 {
+        margin: 0 0 8px;
+        font-size: 21px;
+        letter-spacing: -0.025em;
+      }
+      .ways-grid p {
+        margin: 0 0 14px;
+        color: var(--fg-muted);
+        line-height: 1.55;
+      }
+      .ways-grid a {
+        color: var(--fg);
+        font-weight: 600;
+      }
       #overview,
       #examples,
       .examples-grid article {
@@ -2612,10 +2649,10 @@
         >
         <a
           class="nav-link primary"
-          href="https://github.com/microsoft/Huabu#building-from-source"
+          href="https://github.com/microsoft/Huabu/releases/latest"
           target="_blank"
           rel="noreferrer"
-          >Run from source</a
+          >Download</a
         >
       </div>
     </nav>
@@ -2631,10 +2668,10 @@
         <div class="hero-actions">
           <a
             class="button primary"
-            href="https://github.com/microsoft/Huabu#building-from-source"
+            href="https://github.com/microsoft/Huabu/releases/latest"
             target="_blank"
             rel="noreferrer"
-            >Run from source
+            >Download
             <svg
               class="arrow"
               viewBox="0 0 16 16"
@@ -2692,6 +2729,28 @@
         </video>
       </div>
     </header>
+
+    <section id="ways" aria-labelledby="ways-title">
+      <h2 id="ways-title">Two ways to use Huabu</h2>
+      <div class="ways-grid">
+        <article>
+          <h3>On this computer</h3>
+          <p>
+            Use the agents you already have. Install Huabu, follow the setup
+            guide, and pick an agent.
+          </p>
+          <a href="./docs/">Get started →</a>
+        </article>
+        <article>
+          <h3>On all your devices</h3>
+          <p>
+            Host Huabu on one machine and connect the agents on your other
+            devices.
+          </p>
+          <a href="./docs/server-and-devices/">Set up a server or devices →</a>
+        </article>
+      </div>
+    </section>
 
     <section id="examples" aria-labelledby="examples-title">
       <h2 id="examples-title">Huabu in Action</h2>
@@ -2876,26 +2935,23 @@
         <h2>
           Stop prompting into the void. <span>Start thinking on Huabu.</span>
         </h2>
-        <p>
-          Run Huabu from source as a desktop or web application. Desktop
-          installers are coming soon.
-        </p>
+        <p>Download the installer for Windows or macOS.</p>
         <div class="finale-actions">
           <a
             class="button primary"
+            href="https://github.com/microsoft/Huabu/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            >Download <span>↗</span></a
+          >
+          <a class="button" href="./docs/">Handbook <span>→</span></a>
+          <a
+            class="button"
             href="https://github.com/microsoft/Huabu"
             target="_blank"
             rel="noreferrer"
-            >View Huabu on GitHub <span>↗</span></a
+            >GitHub</a
           >
-          <a
-            class="button"
-            href="https://github.com/microsoft/Huabu#building-from-source"
-            target="_blank"
-            rel="noreferrer"
-            >Run from source</a
-          >
-          <a class="button" href="./docs/">Huabu Handbook <span>→</span></a>
         </div>
       </div>
     </footer>

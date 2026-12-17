@@ -84,6 +84,129 @@ async function call(
   return { code, stdout: stdout.bytes(), stderr: stderr.text() };
 }
 
+it('creates a Scheduled Message with the selected conversation as its target', async () => {
+  const env = await server(async (request, response) => {
+    expect(request.url).toBe('/rfs/space/agent/target/inbox/automations');
+    expect(request.method).toBe('POST');
+    const body = JSON.parse((await bytes(request)).toString());
+    expect(body.config.targetThreadId).toBe('target');
+    response.writeHead(201, { 'Content-Type': 'application/json' });
+    response.end('{"id":"automation-a"}');
+  });
+  const created = await call(
+    [
+      'agent',
+      'automation',
+      'create',
+      '--thread',
+      'target',
+      '--json',
+      JSON.stringify({
+        schemaVersion: 1,
+        type: 'scheduled-message',
+        enabled: true,
+        name: 'Check',
+        config: {
+          message: 'Check the PR',
+          schedule: { kind: 'once', at: '2027-01-01T12:00:00Z' },
+        },
+      }),
+    ],
+    env,
+  );
+  expect(created.code).toBe(0);
+  expect(JSON.parse(created.stdout.toString())).toEqual({ id: 'automation-a' });
+});
+
+it('uses the current conversation for Inbox controls and supports no-wait prompts', async () => {
+  const seen: string[] = [];
+  const env = await server(async (request, response) => {
+    seen.push(request.url ?? '');
+    response.setHeader('Content-Type', 'application/json');
+    if (request.url?.endsWith('/prompt')) {
+      expect(request.headers['x-huabu-no-wait']).toBe('true');
+      expect(request.headers['x-huabu-awaits-answer']).toBe('false');
+      expect((await bytes(request)).toString()).toBe('Follow up');
+      response.statusCode = 202;
+      response.end(
+        '{"threadId":"target","messageId":"message-a","requestId":"message-a","received":true,"status":"queued"}',
+      );
+    } else {
+      expect(JSON.parse((await bytes(request)).toString())).toEqual({
+        operation: 'pause',
+      });
+      response.end('{"paused":true,"revision":0,"messages":[]}');
+    }
+  });
+  expect((await call(['agent', 'inbox', '--pause'], env)).code).toBe(0);
+  const receipt = await call(
+    ['agent', 'prompt', '--no-wait', '--text', 'Follow up', 'target'],
+    env,
+  );
+  expect(receipt.code).toBe(0);
+  expect(JSON.parse(receipt.stdout.toString())).toEqual({
+    threadId: 'target',
+    messageId: 'message-a',
+    requestId: 'message-a',
+    received: true,
+    status: 'queued',
+  });
+  expect(seen).toEqual([
+    '/rfs/space/agent/host-thread/inbox',
+    '/rfs/space/agent/target/prompt',
+  ]);
+});
+
+it('does not mistake an older streaming response for an Inbox receipt', async () => {
+  const env = await server((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    response.end('event: done\ndata: {"message":"Done"}\n\n');
+  });
+
+  const result = await call(
+    ['agent', 'prompt', '--no-wait', '--text', 'Follow up', 'target'],
+    env,
+  );
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain('did not confirm receipt');
+});
+
+it.each([['--enqueue'], ['--no-wait', '--until-accepted']])(
+  'rejects retired or conflicting wait options before sending: %j',
+  async (...flags) => {
+    const request = vi.fn((_request, response: ServerResponse) =>
+      response.end('{}'),
+    );
+    const env = await server(request);
+    const result = await call(
+      ['agent', 'prompt', ...flags, '--text', 'Hello', 'target'],
+      env,
+    );
+    expect(result.code).toBe(1);
+    expect(request).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['agent', 'inbox', '--remove', ''],
+  ['agent', 'inbox', '--steer', ''],
+  ['agent', 'automation', 'list', ''],
+  ['agent', 'automation', 'create', '', '--json', '{"config":{}}'],
+  ['agent', 'automation', 'update', '', '--json', '{"config":{}}'],
+])(
+  'rejects empty resource IDs instead of changing the operation: %j',
+  async (...args) => {
+    const requests = vi.fn((_request, response: ServerResponse) =>
+      response.end('{}'),
+    );
+    const env = await server(requests);
+    const result = await call(args, env);
+    expect(result.code).toBe(1);
+    expect(result.stderr).not.toBe('');
+    expect(requests).not.toHaveBeenCalled();
+  },
+);
+
 function zip(
   entries: {
     name: string;
@@ -146,6 +269,9 @@ describe('optional raw RFS client', () => {
       expect(request.headers['x-huabu-awaits-answer']).toBe('false');
       expect((await bytes(request)).toString()).toBe('investigate only');
       response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(
+        'event: received\r\ndata: {"threadId":"thread-existing","messageId":"message-a","requestId":"message-a","received":true,"status":"queued"}\r\n\r\n',
+      );
       response.write(': threadId thread-existing\r\n\r\n');
       response.write('event: accepted\r\ndata: {"threadId":"thread-');
       await new Promise((resolve) => setImmediate(resolve));

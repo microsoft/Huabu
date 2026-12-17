@@ -20,6 +20,7 @@ import {
 import { AgentTurnFailedError, ApiError } from '@/api/_client';
 import { steerAcpThread } from '@/api/acp';
 import { agentApi } from '@/api/agent';
+import { agentInboxApi } from '@/api/agentInbox';
 import { toast } from '@/components/Common/Toast';
 import { i18n } from '@/i18n';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
@@ -89,6 +90,7 @@ import {
   resetQueueStateForTests,
   sendNotReady,
   setQueueTurnRunner,
+  setQueueSubmitter,
   settleAgentTurnQueue,
   waitForQueueChange,
 } from './agentTurnQueue';
@@ -116,6 +118,7 @@ import {
   beginSteering,
   awaitStopForSteer,
   beginSteerAttempt,
+  cancelSteerAttempts,
   claimSteerFromResponse,
   claimSteerFromStream,
   clearSteerEchoes,
@@ -126,6 +129,7 @@ import {
   streamShowedSteer,
   takeSteersAwaitingStop,
 } from './agentTurnSteer';
+import { hasServerInbox, refreshServerInbox } from './serverInbox';
 
 import type { AssistantSegment, ChatMessage } from '../store/chatTypes';
 import type { ChatSession } from '@/hooks/useChatSession';
@@ -758,6 +762,7 @@ export interface AgentTurnResult {
     | 'undelivered'
     | 'busy';
   accepted?: AgentTurnAcceptance;
+  received?: true;
   error?: Error;
   /** True only after a successful done event, never just a transport close. */
   completedNormally?: boolean;
@@ -991,6 +996,139 @@ function executeAgentTurn(
 }
 
 setQueueTurnRunner(executeAgentTurn);
+setQueueSubmitter(submitQueuedAgentTurn);
+
+const inboxSubmissions = new Map<string, Promise<void>>();
+
+export async function submitQueuedAgentTurn(
+  prepared: PreparedAgentTurn,
+  id: string,
+  resumeInbox = true,
+): Promise<void> {
+  const { session } = prepared;
+  const key = turnKey(session.ownerCanvasId, id);
+  const existing = inboxSubmissions.get(key);
+  if (existing) return existing;
+  const operation = (async () => {
+    const chat = useChatStore.getState();
+    const turn = selectThreadQueuedTurns(chat, session.threadId).find(
+      (item) => item.id === id,
+    );
+    if (!turn || turn.serverOwned) return;
+    chat.setQueuedTurnStatus(session.threadId, id, 'sending');
+    try {
+      const scope = conversationRequestScope(
+        session.conversationView,
+        session.canvasId,
+      );
+      if (
+        scope.canvasId !== session.ownerCanvasId ||
+        scope.canvasId !== prepared.sources.canvasId
+      )
+        throw new ConversationIntegrityError(
+          'Submission owner does not match its sources',
+        );
+      if (session.conversationView) {
+        await awaitConversationDraft(session.conversationView);
+        await validateConversationView(session.conversationView);
+      }
+      if (scope.includeCanvasSelection) {
+        await saveSpaceForSubmission(scope.canvasId);
+        await useCanvasStore.getState().flushCanvasEvents(scope.canvasId);
+      }
+      const external = prepared.agentBinding.kind === 'external';
+      const receipt = await agentInboxApi.submit({
+        requestId: id,
+        threadId: session.threadId,
+        canvasId: scope.canvasId,
+        content: prepared.content,
+        inputKind: prepared.inputKind,
+        mode: prepared.mode,
+        canvasContext: prepared.sources.canvasContext,
+        agentBinding: prepared.agentBinding,
+        attachments: prepared.attachments,
+        quotedComments: prepared.quotedComments,
+        invokedSkills: prepared.invokedSkills,
+        groundingVisual: prepared.groundingVisual,
+        inkResources: prepared.inkResources,
+        anchorNodeId: scope.anchorNodeId,
+        cwd: external ? conversationControlTarget(session).cwd : undefined,
+        initialPreferences: external
+          ? readDisplayedInitialPreferences(
+              session.ownerCanvasId,
+              session.threadId,
+              prepared.agentBinding.kind === 'external'
+                ? prepared.agentBinding.profileId
+                : '',
+            )
+          : undefined,
+        modelId: prepared.settings.modelId ?? undefined,
+        reasoningEffort: (prepared.settings.modelId !== null
+          ? prepared.settings.reasoningEffort
+          : (prepared.settings.reasoningEffort ??
+            undefined)) as AgentRequest['reasoningEffort'],
+        resumeInbox:
+          resumeInbox &&
+          !turn.steer &&
+          !useChatStore.getState().threadsById[session.threadId]?.queuePaused,
+      });
+      useChatStore.setState((state) => {
+        const thread = state.threadsById[session.threadId];
+        if (!thread) return state;
+        return {
+          threadsById: {
+            ...state.threadsById,
+            [session.threadId]: {
+              ...thread,
+              queuedTurns: thread.queuedTurns.map((item) =>
+                item.id === id
+                  ? {
+                      ...item,
+                      id: receipt.messageId,
+                      status: 'pending',
+                      serverOwned: true,
+                    }
+                  : item,
+              ),
+            },
+          },
+        };
+      });
+      await refreshServerInbox(session, true);
+    } catch (error) {
+      useChatStore.setState((state) => {
+        const thread = state.threadsById[session.threadId];
+        if (!thread) return state;
+        return {
+          threadsById: {
+            ...state.threadsById,
+            [session.threadId]: {
+              ...thread,
+              queuedTurns: thread.queuedTurns.map((item) =>
+                item.id === id
+                  ? {
+                      ...item,
+                      status: 'pending',
+                      steer: false,
+                      inboxError:
+                        error instanceof Error ? error.message : String(error),
+                    }
+                  : item,
+              ),
+            },
+          },
+        };
+      });
+      throw error;
+    }
+  })();
+  inboxSubmissions.set(key, operation);
+  try {
+    await operation;
+  } finally {
+    inboxSubmissions.delete(key);
+  }
+}
 
 export async function dispatchAgentTurn(
   input: PreparedAgentTurn,
@@ -1258,7 +1396,18 @@ async function executePreparedAgentTurn(
         console.error('Agent acceptance callback failed', error);
       }
     };
+    const receiveTurn = () => {
+      result.received = true;
+      if (ended) {
+        removeThreadMessage(threadId, userMessageId);
+        useChatStore.getState().setHistoryLoaded(threadId, false);
+        void refreshServerInbox(session).catch((error) =>
+          console.error('Failed to refresh received Agent message', error),
+        );
+      }
+    };
     const acceptanceSink: TurnAcceptanceSink = {
+      receive: receiveTurn,
       requestId,
       afterTurnStartSeq: latestAcceptanceSeq(acceptanceKey),
       accept: acceptTurn,
@@ -1324,6 +1473,16 @@ async function executePreparedAgentTurn(
         threadId,
         agentMode,
         {
+          onReceived: (receipt) => {
+            if (
+              receipt.threadId !== threadId ||
+              receipt.messageId !== requestId
+            )
+              throw new Error(
+                'Agent receipt does not match the submitted message',
+              );
+            receiveTurn();
+          },
           onAccepted: (accepted) => {
             observeAgentTurnAcceptance(requestScope.canvasId, accepted);
           },
@@ -1480,13 +1639,14 @@ async function executePreparedAgentTurn(
         clearHiddenIntentCalls(threadId);
         ended = true;
         const retainForReconciliation =
-          result.status === 'unknown' && !result.accepted;
+          result.status === 'unknown' && !result.accepted && !result.received;
         if (retainForReconciliation) markDelivery('confirming');
         else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
           deleteAcceptanceSink(acceptanceKey);
         setThreadLoading(threadId, false);
         releaseTurn();
-        if (result.accepted && result.connectionLost) {
+        if (result.received && !result.accepted) receiveTurn();
+        if ((result.accepted || result.received) && result.connectionLost) {
           // Reloading history rediscovers the still-running turn and resumes
           // its stream, the same path a page refresh takes.
           useChatStore.getState().setHistoryLoaded(threadId, false);
@@ -1605,9 +1765,40 @@ export async function steerAgentTurn(
   session: ChatSession,
   turnId: string,
 ): Promise<void> {
-  const { threadId, ownerCanvasId, conversationView } = session;
   // A second click while the first is being decided must not steer twice.
-  if (!beginSteerAttempt(turnId)) return;
+  const attempt = beginSteerAttempt(
+    turnId,
+    turnKey(session.ownerCanvasId, session.threadId),
+  );
+  if (!attempt) return;
+  if (hasServerInbox(session)) {
+    try {
+      const turn = selectThreadQueuedTurns(
+        useChatStore.getState(),
+        session.threadId,
+      ).find((item) => item.id === turnId);
+      if (!turn) return;
+      if (!turn.serverOwned)
+        await submitQueuedAgentTurn(turn.prepared, turnId, false);
+      if (attempt.aborted) return;
+      await agentInboxApi.steer(
+        session.ownerCanvasId,
+        session.threadId,
+        turnId,
+      );
+      await refreshServerInbox(session);
+    } catch (error) {
+      console.error('Inbox steer failed', error);
+      toast(error instanceof Error ? error.message : String(error), {
+        tone: 'danger',
+      });
+    } finally {
+      useChatStore.getState().clearQueuedTurnSteer(session.threadId, turnId);
+      endSteerAttempt(turnId);
+    }
+    return;
+  }
+  const { threadId, ownerCanvasId, conversationView } = session;
   // Nothing may go out as an ordinary turn while the steer is being decided.
   const release = holdAgentTurnQueue(session);
   try {
@@ -1642,6 +1833,7 @@ export async function steerAgentTurn(
         return;
       }
     }
+    if (attempt.aborted) return;
     beginSteering(threadId);
     useChatStore.getState().setQueuePaused(threadId, false);
     stopAgentTurn(session, { steerTurnId: turnId });
@@ -1656,6 +1848,10 @@ export function stopAgentTurn(
   options: { steerTurnId?: string } = {},
 ): void {
   const { threadId, ownerCanvasId, conversationView } = session;
+  if (!options.steerTurnId) {
+    for (const id of cancelSteerAttempts(turnKey(ownerCanvasId, threadId)))
+      useChatStore.getState().clearQueuedTurnSteer(threadId, id);
+  }
   // One Stop in flight per thread; the pending one decides the outcome.
   if (selectThreadTurnPhase(useChatStore.getState(), threadId) === 'stopping') {
     // A steer riding on that Stop shares its fate if it fails.

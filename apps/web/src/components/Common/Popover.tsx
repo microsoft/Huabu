@@ -28,6 +28,13 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import {
+  computeDockedPosition,
+  readVisualViewportBounds,
+  subscribeVisualViewport,
+  type PopoverDock,
+} from '@/utils/selectionDock';
+
 import { cn } from './cn';
 import { FLOATING_CHROME_PROPS } from './floatingChrome';
 
@@ -184,6 +191,13 @@ export type PopoverProps = Pick<
    */
   boundary?: Element | null;
 
+  /**
+   * Optional surface-docking mode for touch/pen toolbars and composers.
+   * Centers the panel horizontally within `boundary ∩ visualViewport` and
+   * docks it to the bottom edge (flipping to top when `avoidRect` collides).
+   */
+  dock?: PopoverDock;
+
   /** CSS z-index for the portal container. Defaults to `9999`. */
   zIndex?: number;
 
@@ -242,6 +256,7 @@ export const Popover: FC<PopoverProps> = ({
   anchor = 'top-left',
   viewportMargin = 12,
   boundary,
+  dock,
   zIndex = 9999,
   className,
   style,
@@ -252,6 +267,9 @@ export const Popover: FC<PopoverProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [clamped, setClamped] = useState<FloatingPosition | null>(null);
+  const [dockEdge, setDockEdge] = useState<'bottom' | 'top' | undefined>(
+    undefined,
+  );
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(
     null,
   );
@@ -279,10 +297,12 @@ export const Popover: FC<PopoverProps> = ({
   }, [contentElement, escapeLayer, reference, owner]);
   const positionReference = useMemo(
     () =>
-      referenceRect
-        ? { getBoundingClientRect: () => referenceRect }
-        : reference,
-    [reference, referenceRect],
+      dock
+        ? undefined
+        : referenceRect
+          ? { getBoundingClientRect: () => referenceRect }
+          : reference,
+    [dock, reference, referenceRect],
   );
   const floating = useFloating({
     open: Boolean(positionReference),
@@ -337,25 +357,15 @@ export const Popover: FC<PopoverProps> = ({
   const ox = offset?.x ?? 4;
   const oy = offset?.y ?? 4;
 
-  // Measure the panel and clamp it within the boundary (or viewport)
+  // Measure the panel and clamp or dock it within the boundary ∩ visualViewport
   const updateClampedPosition = useCallback(() => {
     if (positionReference) return;
     const el = containerRef.current;
     if (!el) return;
 
-    const boundaryRect = boundary?.getBoundingClientRect();
-    const bounds = {
-      left: Math.max(0, boundaryRect?.left ?? 0),
-      top: Math.max(0, boundaryRect?.top ?? 0),
-      right: Math.min(
-        window.innerWidth,
-        boundaryRect?.right ?? window.innerWidth,
-      ),
-      bottom: Math.min(
-        window.innerHeight,
-        boundaryRect?.bottom ?? window.innerHeight,
-      ),
-    };
+    const bounds = readVisualViewportBounds(boundary, {
+      includeSafeAreaBottom: Boolean(dock),
+    });
     el.style.setProperty(
       '--popover-available-width',
       `${Math.max(0, bounds.right - bounds.left - viewportMargin * 2)}px`,
@@ -365,6 +375,20 @@ export const Popover: FC<PopoverProps> = ({
       `${Math.max(0, bounds.bottom - bounds.top - viewportMargin * 2)}px`,
     );
     const panelRect = el.getBoundingClientRect();
+    if (dock) {
+      const next = computeDockedPosition({
+        bounds,
+        panelWidth: panelRect.width,
+        panelHeight: panelRect.height,
+        margin: viewportMargin,
+        dock,
+      });
+      setDockEdge(next.edge);
+      setClamped({ x: next.x, y: next.y });
+      return;
+    }
+
+    setDockEdge(undefined);
     const anchorRight = anchor === 'top-right' || anchor === 'bottom-right';
     const anchorBottom = anchor === 'bottom-left' || anchor === 'bottom-right';
     const rawX = anchorRight
@@ -389,6 +413,7 @@ export const Popover: FC<PopoverProps> = ({
     oy,
     viewportMargin,
     boundary,
+    dock,
     anchor,
     positionReference,
   ]);
@@ -397,18 +422,23 @@ export const Popover: FC<PopoverProps> = ({
     updateClampedPosition();
   }, [updateClampedPosition]);
 
-  // Re-clamp on window resize so the panel stays within bounds
+  // Re-clamp on window or visualViewport resize/scroll so the panel stays
+  // within bounds even when the mobile soft keyboard opens or pans.
   useEffect(() => {
-    if (positionReference) return;
+    if (positionReference) {
+      return subscribeVisualViewport(() => floating.update());
+    }
+    const stopVisualViewport = subscribeVisualViewport(updateClampedPosition);
     window.addEventListener('resize', updateClampedPosition);
-    if (boundary)
+    if (boundary || dock)
       window.addEventListener('scroll', updateClampedPosition, true);
     return () => {
+      stopVisualViewport();
       window.removeEventListener('resize', updateClampedPosition);
-      if (boundary)
+      if (boundary || dock)
         window.removeEventListener('scroll', updateClampedPosition, true);
     };
-  }, [boundary, positionReference, updateClampedPosition]);
+  }, [boundary, dock, floating, positionReference, updateClampedPosition]);
 
   // Re-clamp when the panel's own size changes (e.g. content switches from
   // a loading spinner to a longer list) so it doesn't overflow.
@@ -525,6 +555,7 @@ export const Popover: FC<PopoverProps> = ({
           assignRef(contentRef, node);
         }}
         {...FLOATING_CHROME_PROPS}
+        data-popover-dock={dock ? dockEdge : undefined}
         className={cn(
           POPOVER_SURFACE_CLASS,
           'fixed max-w-[var(--popover-available-width,calc(100vw-24px))] min-w-0',

@@ -4,6 +4,7 @@
 import { createId } from '@huabu/shared';
 
 import { ApiError } from '@/api/_client';
+import { agentInboxApi } from '@/api/agentInbox';
 import {
   selectThreadQueuedTurns,
   selectThreadSettings,
@@ -21,6 +22,7 @@ import {
   turnKey,
 } from './agentTurnRegistry';
 import { endSteering, isSteering } from './agentTurnSteer';
+import { hasServerInbox } from './serverInbox';
 
 import type {
   AgentTurnCallbacks,
@@ -39,6 +41,15 @@ type QueueTurnRunner = (
 ) => Promise<AgentTurnResult>;
 let runTurn: QueueTurnRunner = () =>
   Promise.reject(new Error('The Agent turn queue has no turn runner'));
+let submitTurn:
+  | ((prepared: PreparedAgentTurn, id: string) => Promise<void>)
+  | undefined;
+
+export function setQueueSubmitter(
+  submit: (prepared: PreparedAgentTurn, id: string) => Promise<void>,
+): void {
+  submitTurn = submit;
+}
 
 export function setQueueTurnRunner(runner: QueueTurnRunner): void {
   runTurn = runner;
@@ -172,6 +183,30 @@ export function settleAgentTurnQueue(
 }
 
 export function resumeAgentTurnQueue(session: ChatSession): void {
+  if (hasServerInbox(session)) {
+    const chat = useChatStore.getState();
+    chat.setQueuePaused(
+      session.threadId,
+      chat.threadsById[session.threadId]?.queuePaused ?? false,
+    );
+    const control =
+      useChatStore.getState().threadsById[session.threadId]?.queueControlToken;
+    void agentInboxApi
+      .control(session.ownerCanvasId, session.threadId, 'resume')
+      .then(
+        () => {
+          if (
+            useChatStore.getState().threadsById[session.threadId]
+              ?.queueControlToken !== control
+          )
+            return;
+          useChatStore.getState().setQueuePaused(session.threadId, false);
+          settleAgentTurnQueue(session);
+        },
+        (error: unknown) => reportQueueError(session.threadId, error),
+      );
+    return;
+  }
   useChatStore.getState().setQueuePaused(session.threadId, false);
   void drainAgentTurnQueue(session);
 }
@@ -187,6 +222,26 @@ async function drainAgentTurnQueue(
     while (true) {
       const chat = useChatStore.getState();
       const thread = chat.threadsById[threadId];
+      if (hasServerInbox(session) && submitTurn) {
+        const next = thread?.queuedTurns.find(
+          (turn) =>
+            !turn.serverOwned && turn.status === 'pending' && !turn.inboxError,
+        );
+        if (!next) return;
+        if (
+          sendNotReady(next.prepared.session) ||
+          thread.isPreparing ||
+          hasAcceptanceSink(key)
+        ) {
+          await waitForQueueChange(session);
+          continue;
+        }
+        const prepared = next.settingsPending
+          ? { ...next.prepared, settings: selectThreadSettings(chat, threadId) }
+          : next.prepared;
+        await submitTurn(prepared, next.id);
+        continue;
+      }
       const next = thread?.queuedTurns[0];
       if (!next || thread.queuePaused) return;
       if (next.status !== 'pending') {
@@ -195,6 +250,7 @@ async function drainAgentTurnQueue(
         chat.setQueuePaused(threadId, true);
         return;
       }
+
       if (
         sendNotReady(next.prepared.session) ||
         // A turn is in progress, including a direct send waiting to go first.
@@ -312,6 +368,16 @@ export function sendNotReady(session: ChatSession): boolean {
     !!useChatStore.getState().threadsById[session.threadId]?.historyError ||
     resolveConversationPreparation(session).pending
   );
+}
+
+function reportQueueError(threadId: string, error: unknown): void {
+  console.error('Server Inbox operation failed', error);
+  useChatStore.getState().addMessage(threadId, {
+    id: createId('status'),
+    role: 'status',
+    status: 'error',
+    detail: error instanceof Error ? error.message : String(error),
+  });
 }
 
 export function resetQueueStateForTests(): void {

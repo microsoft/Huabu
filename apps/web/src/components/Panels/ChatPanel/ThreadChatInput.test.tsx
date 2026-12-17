@@ -14,6 +14,9 @@ import { ThreadChatInput } from './ThreadChatInput';
 import type { ChatAttachment } from '@huabu/shared';
 import type * as ReactI18next from 'react-i18next';
 
+vi.mock('@/api/agentInbox', () => ({
+  agentInboxApi: { get: vi.fn(async () => ({ paused: false, messages: [] })) },
+}));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
   useTranslation: () => ({ t: (key: string) => key }),

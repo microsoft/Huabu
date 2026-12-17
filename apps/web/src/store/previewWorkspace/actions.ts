@@ -456,7 +456,8 @@ export function openPreviewUrl(
  * Inspect a device file in the reusable Preview slot without creating a node.
  * A `source` names the conversation the file was opened from: its tab is made
  * permanent first, so the file takes a slot beside it instead of replacing the
- * conversation the user is reading.
+ * conversation the user is reading. `canvasId: null` explicitly opens without
+ * an owning Space instead of inferring one from the active tab or Canvas.
  */
 export function openPreviewFile(
   file: {
@@ -464,7 +465,7 @@ export function openPreviewFile(
     path: string;
     deviceName?: string;
   },
-  source?: { canvasId?: string; threadId?: string; nodeId?: string },
+  source?: { canvasId?: string | null; threadId?: string; nodeId?: string },
 ): string {
   const preview = usePreviewWorkspaceStore.getState();
   const sourceTab = source
@@ -480,10 +481,12 @@ export function openPreviewFile(
       )
     : undefined;
   const canvasId =
-    source?.canvasId ||
-    sourceTab?.target.canvasId ||
-    resolveDefaultOwnerCanvasId(preview) ||
-    undefined;
+    source?.canvasId === null
+      ? undefined
+      : source?.canvasId ||
+        sourceTab?.target.canvasId ||
+        resolveDefaultOwnerCanvasId(preview) ||
+        undefined;
   const target = normalizePreviewTarget({
     kind: 'file',
     ...(canvasId ? { canvasId } : {}),

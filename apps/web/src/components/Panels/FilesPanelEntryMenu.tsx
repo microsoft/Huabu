@@ -34,6 +34,7 @@ type FilesPanelEntryMenuProps = {
   downloading?: boolean;
   /** Files only: open a reference card for this entry, adding one if needed. */
   onOpen?: () => void;
+  canOpen?: boolean;
   /** Files only: place a reference card for this entry in the Space. */
   onAdd?: () => void;
   /** Whether the Space can take a new reference card. */
@@ -51,6 +52,7 @@ export function FilesPanelEntryMenu({
   onDownload,
   downloading = false,
   onOpen,
+  canOpen = true,
   onAdd,
   canAdd = false,
   children,
@@ -180,6 +182,7 @@ export function FilesPanelEntryMenu({
             ) : null}
             {onOpen ? (
               <DropdownMenuItem
+                disabled={!canOpen}
                 onClick={() => {
                   setOpen(false);
                   onOpen();

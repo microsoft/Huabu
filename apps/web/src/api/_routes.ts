@@ -167,6 +167,10 @@ export const routes = {
 
   // ── Agent ─────────────────────────────────────────────────────────
   agent: '/agent',
+  agentMessage: (threadId: string, messageId: string, canvasId?: string) =>
+    `/agent/messages/${enc(threadId)}/${enc(messageId)}${canvasId ? `?canvasId=${enc(canvasId)}` : ''}`,
+  agentInbox: (canvasId: string, threadId: string, suffix = '') =>
+    `/agent/inbox/${enc(threadId)}${suffix}?canvasId=${enc(canvasId)}`,
   conversationTitles: '/agent/threads/titles/query',
   conversationTitle: (threadId: string, canvasId: string) =>
     `/agent/threads/${enc(threadId)}/title?canvasId=${enc(canvasId)}`,

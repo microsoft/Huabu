@@ -2,16 +2,25 @@
 // Licensed under the MIT license.
 
 import { CornerDownRight, X } from 'lucide-react';
-import { useCallback, useMemo, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { agentInboxApi } from '@/api/agentInbox';
 import { Button } from '@/components/Common/Button';
+import { toast } from '@/components/Common/Toast';
 import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   createAgentTurnUserMessage,
   resumeAgentTurnQueue,
   steerAgentTurn,
 } from '@/hooks/agentTurnController';
+import { hasServerInbox, refreshServerInbox } from '@/hooks/serverInbox';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadDraft,
@@ -49,6 +58,31 @@ export function ThreadChatInput({
   const session = useChatSession();
   const { threadId } = session;
   const { t } = useTranslation();
+  const [inboxError, setInboxError] = useState<string>();
+  useEffect(() => {
+    if (!hasServerInbox(session)) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        await refreshServerInbox(session);
+        if (active) setInboxError(undefined);
+      } catch (error) {
+        if (active)
+          setInboxError(error instanceof Error ? error.message : String(error));
+      } finally {
+        if (active)
+          timer = setTimeout(() => {
+            void refresh();
+          }, 1000);
+      }
+    };
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [session]);
   const busy = useChatStore(
     (state) => selectThreadTurnPhase(state, threadId) !== 'idle',
   );
@@ -101,6 +135,11 @@ export function ThreadChatInput({
 
   return (
     <>
+      {inboxError ? (
+        <div className="text-danger mb-2 text-xs" role="status">
+          {inboxError}
+        </div>
+      ) : null}
       {queuedMessages.length > 0 ? (
         <section
           className="mb-2 min-w-0 text-xs"
@@ -156,6 +195,11 @@ export function ThreadChatInput({
                     itself, on hover or focus. */}
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
+                  {turn.inboxError ? (
+                    <div className="text-danger text-xs" role="status">
+                      {turn.inboxError}
+                    </div>
+                  ) : null}
                   {/* A steer being delivered has nothing to offer: it cannot
                       be sent again, and taking it back is no longer possible. */}
                   {!turn.steer ? (
@@ -163,6 +207,7 @@ export function ThreadChatInput({
                       {/* One capsule: send it now, or take it out of the queue. */}
                       <div className="bg-surface ring-fg-default/10 flex items-center gap-1 rounded-lg px-1.5 py-px ring-1">
                         {turn.status === 'pending' &&
+                        !turn.inboxError &&
                         props.isStreaming &&
                         !stopping ? (
                           <Button
@@ -189,7 +234,23 @@ export function ThreadChatInput({
                           title={t('chat.removeFromQueue')}
                           disabled={turn.status !== 'pending'}
                           onClick={() => {
-                            removeQueuedTurn(threadId, turn.id);
+                            if (turn.serverOwned) {
+                              void agentInboxApi
+                                .remove(
+                                  session.ownerCanvasId,
+                                  threadId,
+                                  turn.id,
+                                )
+                                .then(() => refreshServerInbox(session))
+                                .catch((error: unknown) =>
+                                  toast(
+                                    error instanceof Error
+                                      ? error.message
+                                      : String(error),
+                                    { tone: 'danger' },
+                                  ),
+                                );
+                            } else removeQueuedTurn(threadId, turn.id);
                             props.onCommit?.();
                           }}
                         >

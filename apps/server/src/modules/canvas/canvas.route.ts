@@ -620,9 +620,15 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get<{ Reply: ApiResult<ListCanvasesResponse> }>(
     '/',
     async function (request, reply) {
+      const onUnavailable = (err: Error) =>
+        request.log.warn(
+          { errorType: err.name },
+          'Space catalogue is incomplete: some records could not be read',
+        );
       const readable = await readableSpaces(
         request,
-        await getStructuredStore().spaces().list(),
+        await getStructuredStore().spaces().list({ onUnavailable }),
+        onUnavailable,
       );
       // A readable Space under a parent the caller cannot see is listed as
       // a root of its own; the stored hierarchy is unchanged.
@@ -1942,11 +1948,13 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
             SAVE_STATE_EXPORT_IGNORE,
             HELD_ARTIFACTS_EXPORT_IGNORE,
             ...dispatchBlobs,
+            '.ext/huabu.agentexecution/**',
           ]
         : [
             ...HISTORY_EXPORT_IGNORE,
             HELD_ARTIFACTS_EXPORT_IGNORE,
             ...dispatchBlobs,
+            '.ext/huabu.agentexecution/**',
           ],
     });
 

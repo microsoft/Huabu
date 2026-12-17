@@ -1,17 +1,6 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-/**
- * Unified Agent Route
- *
- * Single SSE endpoint that handles all modes: chat, agent.
- * Replaces the separate chat.route.ts with a
- * unified API powered by pi-ai.
- *
- * POST /api/agent          — Start or continue an agent conversation
- * GET  /api/agent/history/:threadId — Load conversation history
- */
-
 import {
   MalformedTurnCursorError,
   StaleTurnCursorError,
@@ -28,11 +17,13 @@ import {
   agentRequestSchema,
   createId,
   forkThreadBodySchema,
+  inboxParamsSchema,
   setChatThreadModelRequestSchema,
   setChatThreadReasoningEffortRequestSchema,
   stopThreadBodySchema,
 } from '@huabu/shared';
 
+import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import {
   AgentNodeBindingError,
   agentNodeBinding,
@@ -61,7 +52,6 @@ import {
 import { buildHistoryFromTurns } from '../agent/conversation/transcript/history.js';
 import { getLLMModel } from '../agent/llm.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
-import { resolveProfileSnapshot } from './acp/profile-snapshot.js';
 import { getRequestIdentity } from '../identity/request.js';
 import { isRestrictedRequest } from '../security/space-access.js';
 import { canvasAcpNamespace } from '../workspace/paths.js';
@@ -212,6 +202,25 @@ const agentRoutes: FastifyPluginAsync = async (
   fastify,
   _opts,
 ): Promise<void> => {
+  fastify.get('/messages/:threadId/:messageId', async (request, reply) => {
+    const params = inboxParamsSchema.safeParse(request.params);
+    const query = agentCanvasIdQuerySchema.safeParse(request.query);
+    if (!params.success || !params.data.messageId || !query.success)
+      return reply.code(400).send({ message: 'Invalid message lookup' });
+    const { threadId, messageId } = params.data;
+    const canvasId = query.data.canvasId ?? '';
+    if (canvasId)
+      await agentThreadService.inbox.authorizeTarget(canvasId, threadId);
+    else {
+      const record = await agenetes.record(canvasAcpNamespace(''), threadId);
+      if (record?.spec.kind === EXTERNAL_DRIVER_KIND) {
+        const agentletId = (record.spec.spec as { agentletId?: string })
+          .agentletId;
+        if (agentletId) await requireOwnAgentlet(agentletId);
+      }
+    }
+    return agentThreadService.messageStatus(canvasId, threadId, messageId);
+  });
   // A Space grant permits Built-In conversations, but never control of an
   // external thread using the deployment's machine credential. Resolve both
   // the Question binding and persisted driver before any mutation runs.
@@ -535,14 +544,25 @@ const agentRoutes: FastifyPluginAsync = async (
         message: 'A conversation is addressed through its query Space',
         code: 'SPACE_ACCESS_AMBIGUOUS',
       });
-    return reply.send(
-      await agentThreadService.stopAndWait(
-        threadId,
-        parsedQuery.data.canvasId,
-        parsedBody.data.requestId,
-        parsedBody.data.reason,
-      ),
+    if (parsedBody.data.reason === 'reconcile') {
+      const canvasId =
+        parsedQuery.data.canvasId ??
+        (await agentThreadService.inbox.resolveStopCanvas(threadId));
+      return reply.send(
+        await agentThreadService.inbox.reconcileRequest(
+          canvasId,
+          threadId,
+          parsedBody.data.requestId,
+        ),
+      );
+    }
+    const stopped = await agentThreadService.stopConversation(
+      threadId,
+      parsedQuery.data.canvasId,
+      parsedBody.data.requestId,
+      parsedBody.data.reason,
     );
+    return reply.send(stopped);
   });
 
   /**
@@ -963,24 +983,28 @@ const agentRoutes: FastifyPluginAsync = async (
 
     let invocation;
     try {
-      invocation = await agentThreadService.invoke({
-        threadId: resolvedThreadId,
-        requestId,
-        canvasId,
-        content,
-        mode: effectiveMode,
-        envelope,
-        requestBinding: agentBinding,
-        requestedCwd: cwd,
-        requestedPreferences: initialPreferences,
-        agentTarget,
-        fixedTarget,
-        modelId,
-        reasoningEffort,
-        signal: preparation.signal,
-        logger: request.log,
-        debugPrompt,
-      });
+      invocation = await agentThreadService.submit(
+        {
+          threadId: resolvedThreadId,
+          requestId,
+          canvasId,
+          content,
+          mode: effectiveMode,
+          envelope,
+          requestBinding: agentBinding,
+          requestedCwd: cwd,
+          requestedPreferences: initialPreferences,
+          agentTarget,
+          fixedTarget,
+          modelId,
+          reasoningEffort,
+          signal: preparation.signal,
+          logger: request.log,
+          debugPrompt,
+        },
+        'chat',
+        parsed.data,
+      );
     } catch (error) {
       if (error instanceof AgentThreadBusyError) {
         return reply.code(409).send({
@@ -1020,6 +1044,10 @@ const agentRoutes: FastifyPluginAsync = async (
     }
     finishPreparation();
 
+    if (parsed.data.noWait && invocation.inboxReceipt) {
+      return reply.code(202).send(invocation.inboxReceipt);
+    }
+
     try {
       // SSE streaming
       reply.hijack();
@@ -1039,6 +1067,11 @@ const agentRoutes: FastifyPluginAsync = async (
         data: { threadId: resolvedThreadId, mode: effectiveMode },
       };
       writeSSE(reply.raw, metaEvent);
+      if (invocation.inboxReceipt)
+        writeSSE(reply.raw, {
+          type: AGENT_HOST_SSE_EVENTS.Received,
+          data: invocation.inboxReceipt,
+        });
     } catch (error) {
       await invocation.dispose(error);
       throw error;

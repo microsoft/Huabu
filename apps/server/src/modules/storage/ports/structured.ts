@@ -181,7 +181,10 @@ export interface SpaceRepository {
     parentSpaceId: string | null;
     parentEntryNodeId: string | null;
   }): Promise<boolean>;
-  list(): Promise<CanvasSummary[]>;
+  /** Only display callers may opt into a partial list; membership checks stay strict. */
+  list(options?: {
+    onUnavailable: (error: Error) => void;
+  }): Promise<CanvasSummary[]>;
   /**
    * The ids of the same ordinary Spaces {@link list} returns, in no promised
    * order, without reading or decoding any Space's contents. For callers that

@@ -12,7 +12,7 @@ Security vulnerabilities must not be reported through public GitHub issues. Foll
 
 ## Local development
 
-Install the prerequisites and dependencies described in [Building from source](README.md#building-from-source), then start the desktop development environment:
+Install the prerequisites and dependencies described in [Build from source](README.md#build-from-source), then start the desktop development environment:
 
 ```bash
 pnpm run dev:desktop

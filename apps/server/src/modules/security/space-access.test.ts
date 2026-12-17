@@ -14,6 +14,7 @@ import {
   setRequestIdentity,
 } from '../identity/request.js';
 import { UNRESTRICTED_ACCESS } from '../identity/service.js';
+import { markUnavailableSpaceRecord } from '../storage/ports/space-record-errors.js';
 
 import type { FastifyInstance } from 'fastify';
 
@@ -86,6 +87,63 @@ function host() {
 }
 
 describe('Space access', () => {
+  it.each(['settled', 'batch', 'single'] as const)(
+    'isolates only unavailable record errors in display listings (%s)',
+    async (mode) => {
+      const unavailable = new SyntaxError('unavailable');
+      markUnavailableSpaceRecord(unavailable);
+      let failure: Error = unavailable;
+      const app = Fastify();
+      apps.push(app);
+      app.addHook('onRequest', async (request) => {
+        const can = async (_level: unknown, resource: { id: string }) => {
+          if (resource.id === 'broken') throw failure;
+          return resource.id === 'allowed';
+        };
+        setRequestIdentity(request, {
+          principal: { principalId: 'viewer', kind: 'user' },
+          member: true,
+          owner: false,
+          access: {
+            can,
+            ...(mode !== 'single'
+              ? {
+                  canMany: async (level, resources) =>
+                    Promise.all(
+                      resources.map((resource) => can(level, resource)),
+                    ),
+                }
+              : {}),
+            ...(mode === 'settled'
+              ? {
+                  canManySettled: async (level, resources) =>
+                    Promise.allSettled(
+                      resources.map((resource) => can(level, resource)),
+                    ),
+                }
+              : {}),
+            claim: async () => {},
+            workspaces: async () => 'all',
+          },
+        });
+      });
+      const spaces = ['allowed', 'broken', 'denied'].map((canvasId) => ({
+        canvasId,
+      }));
+      app.get('/display', (request) =>
+        readableSpaces(request, spaces, () => {}),
+      );
+      app.get('/strict', (request) => readableSpaces(request, spaces));
+
+      expect((await app.inject('/display')).json()).toEqual([
+        { canvasId: 'allowed' },
+      ]);
+      expect((await app.inject('/strict')).statusCode).toBe(500);
+      failure = new Error('policy failure');
+      expect((await app.inject('/display')).statusCode).toBe(500);
+    },
+  );
+
   it('needs manage, not only write, on a route that declares it', async () => {
     const { app } = host();
     const remove = async (id: string) =>

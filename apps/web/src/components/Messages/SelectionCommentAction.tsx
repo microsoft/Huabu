@@ -67,9 +67,17 @@ function liveSelectionRect(): DOMRect | undefined {
   return rect.width > 0 || rect.height > 0 ? rect : undefined;
 }
 
+function cloneLiveRange(doc: Document): Range | undefined {
+  const selection = doc.getSelection();
+  return selection && selection.rangeCount === 1 && !selection.isCollapsed
+    ? selection.getRangeAt(0).cloneRange()
+    : undefined;
+}
+
 export function SelectionCommentAction({
   canvasId,
   threadId,
+  boundary,
   capture,
   selectionRect,
   onDismiss,
@@ -77,6 +85,7 @@ export function SelectionCommentAction({
 }: {
   canvasId: string;
   threadId?: string;
+  boundary?: HTMLElement | null;
   capture: () => Omit<QuotedComment, 'comment'> | null;
   /** Bounds of the selected passage; defaults to the live DOM selection. */
   selectionRect?: DOMRect;
@@ -92,6 +101,11 @@ export function SelectionCommentAction({
     range?: Range;
     rect?: DOMRect;
   } | null>(null);
+  const pendingTapSnapshotRef = useRef<{
+    quote: Omit<QuotedComment, 'comment'> | null;
+    passage?: DOMRect;
+    range?: Range;
+  } | null>(null);
   const staged = useRef(false);
   const dismiss = () => {
     setSnapshot(null);
@@ -100,6 +114,7 @@ export function SelectionCommentAction({
   };
   if (snapshot) {
     const props = {
+      boundary,
       selection: {
         text: snapshot.quote.quote,
         contextBefore: snapshot.quote.contextBefore,
@@ -156,6 +171,7 @@ export function SelectionCommentAction({
     ) : (
       <DocumentCommentEditor
         canvasId={canvasId}
+        boundary={boundary}
         quote={snapshot.quote}
         position={snapshot.position}
         range={snapshot.range}
@@ -170,22 +186,36 @@ export function SelectionCommentAction({
       size="sm"
       iconOnly
       title={t('messages.commentSelection')}
+      onPointerDown={(event) => {
+        if (event.pointerType === 'mouse') {
+          pendingTapSnapshotRef.current = null;
+          return;
+        }
+        // Snapshot the live selection on touch/pen press before the browser
+        // can blur or collapse the page selection prior to `click`.
+        pendingTapSnapshotRef.current = {
+          quote: capture(),
+          passage: selectionRect ?? liveSelectionRect(),
+          range: cloneLiveRange(event.currentTarget.ownerDocument),
+        };
+      }}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => {
-        const quote = capture();
+        const tapSnapshot = pendingTapSnapshotRef.current;
+        pendingTapSnapshotRef.current = null;
+        const quote = capture() ?? tapSnapshot?.quote ?? null;
         if (!quote) {
           toast(t('messages.commentSelectionUnavailable'), { tone: 'warning' });
           return;
         }
-        const passage = selectionRect ?? liveSelectionRect();
+        const passage =
+          selectionRect ?? liveSelectionRect() ?? tapSnapshot?.passage;
         const rect = passage ?? event.currentTarget.getBoundingClientRect();
         staged.current = false;
         // Taken now: focus moving into the form clears the page's selection.
-        const selection = event.currentTarget.ownerDocument.getSelection();
         const range =
-          selection && selection.rangeCount === 1 && !selection.isCollapsed
-            ? selection.getRangeAt(0).cloneRange()
-            : undefined;
+          cloneLiveRange(event.currentTarget.ownerDocument) ??
+          tapSnapshot?.range;
         setSnapshot({
           quote,
           position: { x: rect.left, y: rect.bottom },
@@ -210,6 +240,7 @@ export function SelectionCommentAction({
  */
 export function DocumentCommentEditor({
   canvasId,
+  boundary,
   quote,
   position,
   selectionRect,
@@ -217,6 +248,7 @@ export function DocumentCommentEditor({
   range,
 }: {
   canvasId: string;
+  boundary?: HTMLElement | null;
   quote: Omit<QuotedComment, 'comment'>;
   position: { x: number; y: number };
   /** The selected passage, kept marked while the form is open. */
@@ -571,6 +603,7 @@ export function DocumentCommentEditor({
 
   return (
     <FragmentCommentPopover
+      boundary={boundary}
       selection={{
         text: quote.quote,
         contextBefore: quote.contextBefore,
