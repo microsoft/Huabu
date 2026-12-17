@@ -620,3 +620,74 @@ it('looks up the Space default when the commented node changes to one without a 
   expect(current.destination?.nodeId).toBe('a');
   expect(current.loading).toBe(false);
 });
+
+function otherSpace(nodes: unknown[] | null) {
+  useSpaceDocumentStore.setState({
+    documents: nodes
+      ? {
+          'space-b': {
+            canvasId: 'space-b',
+            title: 'Design Space',
+            nodes,
+            edges: [],
+            version: 1,
+            basis: null,
+            contentPosition: null,
+            access: null,
+            isLoading: false,
+            notFound: false,
+          } as never,
+        }
+      : {},
+  });
+}
+const remoteAgent = {
+  id: 'remote-q',
+  type: 'question',
+  position: { x: 0, y: 0 },
+  data: { threadId: 'thread-remote', label: 'Remote Reviewer' },
+};
+
+async function sentToOtherSpace() {
+  withNote('thread-b');
+  otherSpace([remoteAgent]);
+  await act(async () => root.render(<Harness nodeId="note" />));
+  act(() =>
+    current.choose({
+      canvasId: 'space-b',
+      nodeId: 'remote-q',
+      threadId: 'thread-remote',
+    }),
+  );
+  act(() =>
+    current.rememberStaged('thread-remote', {
+      canvasId: 'space-b',
+      nodeId: 'remote-q',
+      threadId: 'thread-remote',
+    }),
+  );
+  await act(async () => root.render(<Harness nodeId="other" />));
+}
+
+it('keeps a node on a conversation in another Space that is still there', async () => {
+  await sentToOtherSpace();
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination).toMatchObject({
+    canvasId: 'space-b',
+    nodeId: 'remote-q',
+  });
+});
+
+it('passes over a conversation in another Space that was deleted there', async () => {
+  await sentToOtherSpace();
+  otherSpace([]);
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination).toEqual({ nodeId: 'b', threadId: 'thread-b' });
+});
+
+it('treats a conversation in a Space that is not loaded as still there', async () => {
+  await sentToOtherSpace();
+  otherSpace(null);
+  await act(async () => root.render(<Harness nodeId="note" />));
+  expect(current.destination).toMatchObject({ canvasId: 'space-b' });
+});

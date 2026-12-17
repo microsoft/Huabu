@@ -138,6 +138,35 @@ function normalizeRememberedForCanvas(
 }
 
 /**
+ * Whether a conversation in another Space may still be there: it is, or the
+ * Space is not loaded here and so cannot say it is not. A loaded Space that
+ * has no node for it, or whose node now holds another thread, or that is
+ * forking it, says it is gone.
+ */
+function otherSpaceMayHold(
+  destination: CommentDestination,
+  spaceId: string,
+): boolean {
+  const canvas = useCanvasStore.getState();
+  const doc = useSpaceDocumentStore.getState().documents[spaceId];
+  const nodes =
+    canvas.canvasId === spaceId
+      ? canvas.isLoading
+        ? null
+        : canvas.nodes
+      : doc && !doc.isLoading && !doc.notFound
+        ? doc.nodes
+        : null;
+  if (!nodes) return true;
+  const node = nodes.find((item) => item.id === destination.nodeId);
+  const view = node ? conversationViewForNode(node, spaceId) : null;
+  return (
+    view?.conversationOwner.threadId === destination.threadId &&
+    !canvas.pendingForkThreadIds[destination.threadId]
+  );
+}
+
+/**
  * The conversation a comment on `commentedNodeId` goes to before anything
  * about the Space as a whole is consulted: the one that node was last sent
  * to, else the one that last made or changed it. Either must have a node here
@@ -161,11 +190,12 @@ function destinationForNode(
   // One that is gone or still being forked is passed over to the next rule.
   if (
     sent &&
-    (sent.canvasId !== canvasId ||
-      conversations.some(
-        (item) =>
-          item.nodeId === sent.nodeId && item.threadId === sent.threadId,
-      ))
+    (sent.canvasId && sent.canvasId !== canvasId
+      ? otherSpaceMayHold(sent, sent.canvasId)
+      : conversations.some(
+          (item) =>
+            item.nodeId === sent.nodeId && item.threadId === sent.threadId,
+        ))
   )
     return sent;
   const node = nodes.find((item) => item.id === commentedNodeId);
