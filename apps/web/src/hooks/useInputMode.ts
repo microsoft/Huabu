@@ -175,20 +175,23 @@ const pressedPointers = new Set<number>();
 const PRESSES_ABANDONED_EVENT = 'huabu:presses-abandoned';
 
 /**
- * {@link useIsNotMouse}, except that a change made by a press is adopted only
- * after that press has ended.
+ * {@link useIsNotMouse}, except that while `active` is true a change made by a
+ * press is adopted only after that press has ended.
  *
  * The pointer mode flips on `pointerdown`. Chrome that is positioned by the
  * mode would then move between the press and its release, and a control that
- * was under the pointer no longer is: the click lands on nothing. Use this
- * for geometry the user may be pressing on; use `useIsNotMouse` for
- * everything else.
+ * was under the pointer no longer is: the click lands on nothing. Pass
+ * `active = false` while a floating surface is closed so it adopts the latest
+ * pointer immediately before opening, then settles transitions while open.
  */
-export function usePressSettledIsNotMouse(): boolean {
+export function usePressSettledIsNotMouse(active = true): boolean {
   const live = useIsNotMouse();
   const [settled, setSettled] = useState(live);
+  if (!active && settled !== live) {
+    setSettled(live);
+  }
   useEffect(() => {
-    if (settled === live) return;
+    if (!active || settled === live) return;
     let timer: number | undefined;
     // Wait for every pointer, not the first to lift: on a hybrid device a
     // finger can come up while the mouse that pressed the chrome is still
@@ -214,6 +217,6 @@ export function usePressSettledIsNotMouse(): boolean {
       window.removeEventListener('pointercancel', adopt, true);
       window.removeEventListener(PRESSES_ABANDONED_EVENT, adopt);
     };
-  }, [live, settled]);
+  }, [active, live, settled]);
   return settled;
 }
