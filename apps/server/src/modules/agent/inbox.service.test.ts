@@ -913,6 +913,179 @@ describe('server Inbox consumer', () => {
     ).toMatchObject([{ content: 'Original' }]);
   });
 
+  it.each([
+    ['pause', 'authorization'],
+    ['pause', 'admission'],
+    ['cancel', 'authorization'],
+    ['cancel', 'admission'],
+    ['edit', 'admission'],
+    ['reschedule', 'authorization'],
+  ] as const)(
+    'honors a later Automation %s while an earlier delivery awaits %s',
+    async (operation, waiting) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T14:00:00Z'));
+      await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      const config = {
+        schemaVersion: 1,
+        type: 'scheduled-message',
+        name: 'Scheduled',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'First',
+          schedule: {
+            kind: 'interval',
+            startsAt: '2026-12-16T14:00:00Z',
+            everySeconds: 300,
+          },
+        },
+      } as const;
+      await inbox.automations.save('canvas-inbox', config);
+      await inbox.automations.save('canvas-inbox', {
+        ...config,
+        config: { ...config.config, message: 'Second' },
+      });
+      const [first, later] = await inbox.store.automations('canvas-inbox');
+      if (!first || !later) throw new Error('Missing Automation fixtures');
+      const started = deferred();
+      const release = deferred();
+      if (waiting === 'authorization') {
+        const withAuthor = inbox.withAuthor.bind(inbox);
+        vi.spyOn(inbox, 'withAuthor').mockImplementationOnce(
+          async <T>(
+            principalId: string | null,
+            canvasId: string,
+            fn: () => Promise<T>,
+          ): Promise<T> => {
+            started.resolve();
+            await release.promise;
+            return withAuthor(principalId, canvasId, fn);
+          },
+        );
+      } else {
+        const submit = inbox.submit.bind(inbox);
+        vi.spyOn(inbox, 'submit').mockImplementationOnce(async (...args) => {
+          started.resolve();
+          await release.promise;
+          return submit(...args);
+        });
+      }
+      const ticking = inbox.automations.tickSpace('canvas-inbox', log);
+      await started.promise;
+      const resource = later.automation;
+      if (operation === 'pause')
+        await inbox.automations.control(
+          'canvas-inbox',
+          'thread-a',
+          resource.id,
+          false,
+        );
+      else if (operation === 'cancel')
+        await inbox.store.deleteAutomation('canvas-inbox', resource.id);
+      else
+        await inbox.automations.save(
+          'canvas-inbox',
+          {
+            ...resource,
+            config: {
+              ...resource.config,
+              ...(operation === 'edit'
+                ? { message: 'Edited' }
+                : {
+                    schedule: {
+                      kind: 'once',
+                      at: '2026-12-16T14:05:00Z',
+                    },
+                  }),
+            },
+          },
+          resource.id,
+        );
+      release.resolve();
+      await ticking;
+      await inbox.automations.tickSpace('canvas-inbox', log);
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages.map(
+          (message) => message.content,
+        ),
+      ).toEqual([
+        first.automation.config.message,
+        ...(operation === 'edit' ? ['Edited'] : []),
+      ]);
+      const current = (await inbox.store.automations('canvas-inbox')).find(
+        (item) => item.automation.id === resource.id,
+      )?.automation;
+      if (operation === 'cancel') expect(current).toBeUndefined();
+      else
+        expect(current).toMatchObject({
+          enabled: operation !== 'pause',
+          deliveries: operation === 'edit' ? 1 : 0,
+          lastError: null,
+          ...(operation === 'reschedule'
+            ? { nextRunAt: Date.parse('2026-12-16T14:05:00Z') }
+            : {}),
+        });
+    },
+  );
+
+  it.each(['pause', 'cancel'])(
+    'preserves already-in-progress delivery when its own Automation receives %s',
+    async (operation) => {
+      await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      const resource = await inbox.automations.save('canvas-inbox', {
+        schemaVersion: 1,
+        type: 'scheduled-message',
+        name: 'In progress',
+        enabled: true,
+        config: {
+          targetThreadId: 'thread-a',
+          message: 'Already in progress',
+          schedule: { kind: 'once', at: '2020-01-01T12:00:00Z' },
+        },
+      });
+      const started = deferred();
+      const release = deferred();
+      const submit = inbox.submit.bind(inbox);
+      vi.spyOn(inbox, 'submit').mockImplementationOnce(async (...args) => {
+        started.resolve();
+        await release.promise;
+        return submit(...args);
+      });
+      const ticking = inbox.automations.tickSpace('canvas-inbox', log);
+      await started.promise;
+      if (operation === 'pause')
+        await inbox.automations.control(
+          'canvas-inbox',
+          'thread-a',
+          resource.id,
+          false,
+        );
+      else await inbox.store.deleteAutomation('canvas-inbox', resource.id);
+      release.resolve();
+      await ticking;
+      await inbox.automations.tickSpace('canvas-inbox', log);
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+      ).toMatchObject([{ content: 'Already in progress' }]);
+      expect(
+        (await inbox.store.automations('canvas-inbox')).map(
+          (item) => item.automation,
+        ),
+      ).toEqual(
+        operation === 'cancel'
+          ? []
+          : [
+              expect.objectContaining({
+                enabled: false,
+                deliveries: 1,
+                nextRunAt: null,
+              }),
+            ],
+      );
+    },
+  );
+
   it('delivers an overdue one-shot once without unpausing its Inbox or allowing an inert resume', async () => {
     const invoke = execution();
     await inbox.store.pause('canvas-inbox', 'thread-a', true);

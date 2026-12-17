@@ -556,12 +556,14 @@ export class InboxStore {
 
   async automations(
     canvasId: string,
+    automationId?: string,
   ): Promise<Array<{ automation: Automation; principalId: string | null }>> {
     return withStore(canvasId, async (s) =>
       (
         await s.query(
-          'SELECT body,principal_id FROM agent_automations WHERE extension_id=?',
-          [s.id],
+          'SELECT body,principal_id FROM agent_automations WHERE extension_id=?' +
+            (automationId === undefined ? '' : ' AND id=?'),
+          [s.id, ...(automationId === undefined ? [] : [automationId])],
         )
       ).map((row) => ({
         automation: automationSchema.parse(JSON.parse(String(row.body))),

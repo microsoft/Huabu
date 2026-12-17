@@ -66,9 +66,11 @@ export class AgentAutomationService {
 
   async tickSpace(canvasId: string, logger: FastifyBaseLogger) {
     for (const {
-      automation,
-      principalId,
+      automation: { id },
     } of await this.inbox.store.automations(canvasId)) {
+      const current = (await this.inbox.store.automations(canvasId, id))[0];
+      if (!current) continue;
+      const { automation, principalId } = current;
       const now = Date.now();
       const dueAt = automation.nextRunAt;
       if (!automation.enabled || dueAt === null || dueAt > now) continue;
