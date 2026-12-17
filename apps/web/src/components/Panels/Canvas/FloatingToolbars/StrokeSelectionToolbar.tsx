@@ -358,6 +358,14 @@ export const StrokeSelectionToolbar = () => {
         };
       });
   }, [nodes, chatState, pendingForks, hasSelection, t]);
+  const sourceNodes = useMemo(
+    () =>
+      nodes.filter(
+        (node) =>
+          node.type !== 'question' && (node.selected || node.id in selection),
+      ),
+    [nodes, selection],
+  );
   const {
     destination,
     loading: loadingDestination,
@@ -371,6 +379,7 @@ export const StrokeSelectionToolbar = () => {
     selecting,
     selectionSession,
     spaceAssistant: spaceAssistantEnabled,
+    sourceNodes,
     conversations: conversations.map((conversation) => ({
       nodeId: conversation.nodeId,
       threadId: conversation.threadId,
