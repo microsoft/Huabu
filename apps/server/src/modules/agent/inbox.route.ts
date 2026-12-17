@@ -42,26 +42,32 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       };
     }
 
-    app.addHook('preHandler', async (request) => {
-      const { canvasId, threadId } = target(request);
-      await agentInbox.authorizeTarget(canvasId, threadId);
-    });
+    const authorized = {
+      preHandler: async (request: FastifyRequest) => {
+        const { canvasId, threadId } = target(request);
+        await agentInbox.authorizeTarget(canvasId, threadId);
+      },
+    };
 
-    app.get(prefix, async (request) => {
+    app.get(prefix, authorized, async (request) => {
       const t = target(request);
       return agentInbox.store.snapshot(t.canvasId, t.threadId, t.revision);
     });
-    app.get(`${prefix}/messages/:messageId`, async (request, reply) => {
-      const t = target(request);
-      if (!t.messageId)
-        return reply.code(400).send({ message: 'Message id is required' });
-      return agentThreadService.messageStatus(
-        t.canvasId,
-        t.threadId,
-        t.messageId,
-      );
-    });
-    app.post(prefix, async (request, reply) => {
+    app.get(
+      `${prefix}/messages/:messageId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        if (!t.messageId)
+          return reply.code(400).send({ message: 'Message id is required' });
+        return agentThreadService.messageStatus(
+          t.canvasId,
+          t.threadId,
+          t.messageId,
+        );
+      },
+    );
+    app.post(prefix, authorized, async (request, reply) => {
       const t = target(request);
       const body = inboxControlSchema.safeParse(request.body);
       if (!body.success)
@@ -75,13 +81,17 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         agentInbox.kick(t.canvasId, t.threadId, request.log);
       return agentInbox.store.snapshot(t.canvasId, t.threadId);
     });
-    app.delete(`${prefix}/messages/:messageId`, async (request, reply) => {
-      const t = target(request);
-      if (!t.messageId)
-        return reply.code(400).send({ message: 'Message id is required' });
-      await agentInbox.remove(t.canvasId, t.threadId, t.messageId);
-      return agentInbox.store.snapshot(t.canvasId, t.threadId);
-    });
+    app.delete(
+      `${prefix}/messages/:messageId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        if (!t.messageId)
+          return reply.code(400).send({ message: 'Message id is required' });
+        await agentInbox.remove(t.canvasId, t.threadId, t.messageId);
+        return agentInbox.store.snapshot(t.canvasId, t.threadId);
+      },
+    );
     app.post(`${prefix}/messages/:messageId/steer`, async (request, reply) => {
       const t = target(request);
       if (!t.messageId)
@@ -89,13 +99,13 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
       return agentInbox.steer(t.canvasId, t.threadId, t.messageId);
     });
     const automations = `${prefix}/automations`;
-    app.get(automations, async (request) => {
+    app.get(automations, authorized, async (request) => {
       const t = target(request);
       return (await agentInbox.store.automations(t.canvasId))
         .map((item) => item.automation)
         .filter((item) => item.config.targetThreadId === t.threadId);
     });
-    app.post(automations, async (request, reply) => {
+    app.post(automations, authorized, async (request, reply) => {
       const t = target(request);
       const body = automationConfigSchema.safeParse(request.body);
       if (!body.success || body.data.config.targetThreadId !== t.threadId)
@@ -106,75 +116,91 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         .code(201)
         .send(await agentInbox.automations.save(t.canvasId, body.data));
     });
-    app.get(`${automations}/:automationId`, async (request, reply) => {
-      const t = target(request);
-      const item = (await agentInbox.store.automations(t.canvasId)).find(
-        (item) =>
-          item.automation.id === t.automationId &&
-          item.automation.config.targetThreadId === t.threadId,
-      );
-      return item
-        ? item.automation
-        : reply.code(404).send({ message: 'Automation not found' });
-    });
-    app.put(`${automations}/:automationId`, async (request, reply) => {
-      const t = target(request);
-      const body = automationConfigSchema.safeParse(request.body);
-      if (!body.success || body.data.config.targetThreadId !== t.threadId)
-        return reply.code(400).send({
-          message: 'Invalid automation configuration or target conversation',
-        });
-      const existing = (await agentInbox.store.automations(t.canvasId)).find(
-        (item) =>
-          item.automation.id === t.automationId &&
-          item.automation.config.targetThreadId === t.threadId,
-      );
-      if (!existing)
-        return reply.code(404).send({ message: 'Automation not found' });
-      return reply
-        .type('application/json')
-        .send(
-          await agentInbox.automations.save(
-            t.canvasId,
-            body.data,
-            t.automationId,
-          ),
+    app.get(
+      `${automations}/:automationId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        const item = (await agentInbox.store.automations(t.canvasId)).find(
+          (item) =>
+            item.automation.id === t.automationId &&
+            item.automation.config.targetThreadId === t.threadId,
         );
-    });
-    app.delete(`${automations}/:automationId`, async (request, reply) => {
-      const t = target(request);
-      const existing = (await agentInbox.store.automations(t.canvasId)).find(
-        (item) =>
-          item.automation.id === t.automationId &&
-          item.automation.config.targetThreadId === t.threadId,
-      );
-      if (!existing)
-        return reply.code(404).send({ message: 'Automation not found' });
-      await agentInbox.store.deleteAutomation(
-        t.canvasId,
-        existing.automation.id,
-      );
-      return reply.code(204).send();
-    });
-    app.post(`${automations}/:automationId`, async (request, reply) => {
-      const t = target(request);
-      const body = inboxControlSchema.safeParse(request.body);
-      if (!body.success)
-        return reply.code(400).send({ message: 'Expected pause or resume' });
-      const existing = (await agentInbox.store.automations(t.canvasId)).find(
-        (item) =>
-          item.automation.id === t.automationId &&
-          item.automation.config.targetThreadId === t.threadId,
-      )?.automation;
-      if (!existing)
-        return reply.code(404).send({ message: 'Automation not found' });
-      return agentInbox.automations.control(
-        t.canvasId,
-        t.threadId,
-        existing.id,
-        body.data.operation === 'resume',
-      );
-    });
+        return item
+          ? item.automation
+          : reply.code(404).send({ message: 'Automation not found' });
+      },
+    );
+    app.put(
+      `${automations}/:automationId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        const body = automationConfigSchema.safeParse(request.body);
+        if (!body.success || body.data.config.targetThreadId !== t.threadId)
+          return reply.code(400).send({
+            message: 'Invalid automation configuration or target conversation',
+          });
+        const existing = (await agentInbox.store.automations(t.canvasId)).find(
+          (item) =>
+            item.automation.id === t.automationId &&
+            item.automation.config.targetThreadId === t.threadId,
+        );
+        if (!existing)
+          return reply.code(404).send({ message: 'Automation not found' });
+        return reply
+          .type('application/json')
+          .send(
+            await agentInbox.automations.save(
+              t.canvasId,
+              body.data,
+              t.automationId,
+            ),
+          );
+      },
+    );
+    app.delete(
+      `${automations}/:automationId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        const existing = (await agentInbox.store.automations(t.canvasId)).find(
+          (item) =>
+            item.automation.id === t.automationId &&
+            item.automation.config.targetThreadId === t.threadId,
+        );
+        if (!existing)
+          return reply.code(404).send({ message: 'Automation not found' });
+        await agentInbox.store.deleteAutomation(
+          t.canvasId,
+          existing.automation.id,
+        );
+        return reply.code(204).send();
+      },
+    );
+    app.post(
+      `${automations}/:automationId`,
+      authorized,
+      async (request, reply) => {
+        const t = target(request);
+        const body = inboxControlSchema.safeParse(request.body);
+        if (!body.success)
+          return reply.code(400).send({ message: 'Expected pause or resume' });
+        const existing = (await agentInbox.store.automations(t.canvasId)).find(
+          (item) =>
+            item.automation.id === t.automationId &&
+            item.automation.config.targetThreadId === t.threadId,
+        )?.automation;
+        if (!existing)
+          return reply.code(404).send({ message: 'Automation not found' });
+        return agentInbox.automations.control(
+          t.canvasId,
+          t.threadId,
+          existing.id,
+          body.data.operation === 'resume',
+        );
+      },
+    );
   };
 }
 

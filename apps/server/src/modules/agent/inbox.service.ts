@@ -592,10 +592,14 @@ export class AgentInboxService {
     const { signal } = controller;
     this.steering.set(key, controller);
     this.controllers.add(controller);
+    let authorized = false;
     let claimed = false;
     let mayHaveInjected = false;
     const settle = (error?: Error) => this.finishObserver(canvasId, id, error);
     try {
+      await this.authorizeTarget(canvasId, threadId);
+      authorized = true;
+      signal.throwIfAborted();
       const message = await this.store.get(canvasId, threadId, id);
       if (!message || message.status !== 'pending')
         throw Object.assign(new Error('Message is no longer waiting'), {
@@ -704,7 +708,7 @@ export class AgentInboxService {
     } finally {
       this.steering.delete(key);
       this.controllers.delete(controller);
-      this.kick(canvasId, threadId);
+      if (authorized) this.kick(canvasId, threadId);
     }
   }
 
