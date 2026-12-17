@@ -286,7 +286,7 @@ describe('sendToSpaceAssistant', () => {
               nodeId: 'n',
               threadId: 't',
               title: 'Chart',
-              delivery: 'next_turn',
+              delivery: 'new_turn',
             },
           }),
         );
