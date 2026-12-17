@@ -48,4 +48,21 @@ describe('WebLoader — page parsing off the event loop', () => {
     }
     expect(maxStall).toBeLessThan(250);
   }, 30_000);
+
+  it('extracts a burst of pages beyond the worker queue without failing any', async () => {
+    const files = Array.from({ length: 40 }, (_, i) => {
+      const file = join(dir, `page-${i}.html`);
+      writeFileSync(
+        file,
+        `<!doctype html><html><head><title>Page ${i}</title></head><body><article><p>${`Text of page ${i}. `.repeat(40)}</p></article></body></html>`,
+      );
+      return file;
+    });
+    const results = await Promise.all(
+      files.map((file) => new WebLoader().load(file)),
+    );
+    expect(results.map((r) => r.title)).toEqual(
+      files.map((_, i) => `Page ${i}`),
+    );
+  }, 60_000);
 });

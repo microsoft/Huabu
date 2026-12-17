@@ -26,6 +26,7 @@ import {
   outboundFetch,
   readBodyWithin,
 } from '../../security/outbound.js';
+import { Admission } from '../../web/admission.js';
 import { WorkerJobError, WorkerLane } from '../../web/worker-lane.js';
 
 import type { IDocumentLoader, LoadResult } from './loader.interface.js';
@@ -77,10 +78,14 @@ const MAX_HTML_BYTES = 20 * 1024 * 1024;
 
 /** Longer than any page should need; a parse past it is stopped. */
 const HTML_SNAPSHOT_TIMEOUT_MS = 30_000;
-/** Pages waiting for the worker, each held whole (up to 20 MiB) meanwhile. */
-const MAX_QUEUED_SNAPSHOTS = 8;
-const SNAPSHOT_BUSY_RETRY_MS = 1_000;
-const SNAPSHOT_BUSY_WAIT_MS = 5 * 60_000;
+/**
+ * Pages in flight, from the fetch or read to the end of extraction. Each is
+ * held whole (up to 20 MiB), so the number that may hold one is bounded before
+ * any is loaded; the rest wait without a payload. The lane's queue is sized to
+ * hold every admitted page, so it never refuses one.
+ */
+const MAX_PAGES_IN_FLIGHT = 8;
+const pageAdmission = new Admission(MAX_PAGES_IN_FLIGHT);
 
 const REMOTE_URL_RE = /^https?:\/\//i;
 
@@ -90,7 +95,7 @@ const snapshotLane = new WorkerLane<
 >(
   'web-html.worker',
   new URL('./web-html.worker.ts', import.meta.url),
-  MAX_QUEUED_SNAPSHOTS,
+  MAX_PAGES_IN_FLIGHT,
 );
 
 /** Run {@link htmlToSnapshot} in a worker thread so a heavy page cannot stall the Server. */
@@ -98,21 +103,16 @@ async function snapshotHtml(
   rawHtml: string,
   baseUrl?: string,
 ): Promise<WebSnapshot> {
-  // A full queue means other pages are being read, not that this one is bad:
-  // wait for room instead of failing the extraction.
-  for (let waited = 0; ; waited += SNAPSHOT_BUSY_RETRY_MS) {
-    try {
-      return await snapshotLane.run(
-        { rawHtml, baseUrl },
-        HTML_SNAPSHOT_TIMEOUT_MS,
-      );
-    } catch (error) {
-      if (!(error instanceof WorkerJobError)) throw error;
-      if (error.reason !== 'busy' || waited >= SNAPSHOT_BUSY_WAIT_MS) {
-        throw new Error(`Reading the page failed: ${error.message}`);
-      }
-      await sleep(SNAPSHOT_BUSY_RETRY_MS);
+  try {
+    return await snapshotLane.run(
+      { rawHtml, baseUrl },
+      HTML_SNAPSHOT_TIMEOUT_MS,
+    );
+  } catch (error) {
+    if (error instanceof WorkerJobError) {
+      throw new Error(`Reading the page failed: ${error.message}`);
     }
+    throw error;
   }
 }
 
@@ -194,7 +194,17 @@ function safeGetHostname(url: string): string | undefined {
  *
  * Pre-fetched content can be supplied via `params.content` to skip I/O.
  */
-export async function getWebSnapshot(params: {
+export function getWebSnapshot(params: {
+  uri: string;
+  content?: string;
+  title?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<WebSnapshot> {
+  // Taken before the page is fetched or read, so a waiting node holds no HTML.
+  return pageAdmission.run(() => loadWebSnapshot(params));
+}
+
+async function loadWebSnapshot(params: {
   uri: string;
   content?: string;
   title?: string;
