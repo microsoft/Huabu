@@ -99,13 +99,29 @@ export function clearSteerEchoes(threadId: string): void {
 }
 
 /** Queued messages whose steer is being decided, so a second click is a no-op. */
-const steerAttempts = new Set<string>();
+const steerAttempts = new Map<
+  string,
+  { scope: string; controller: AbortController }
+>();
 
-/** True when this attempt may proceed; false while one is already running. */
-export function beginSteerAttempt(turnId: string): boolean {
-  if (steerAttempts.has(turnId)) return false;
-  steerAttempts.add(turnId);
-  return true;
+/** A cancellable attempt; absent while one for this message is already running. */
+export function beginSteerAttempt(
+  turnId: string,
+  scope: string,
+): AbortSignal | undefined {
+  if (steerAttempts.has(turnId)) return;
+  const controller = new AbortController();
+  steerAttempts.set(turnId, { scope, controller });
+  return controller.signal;
+}
+export function cancelSteerAttempts(scope: string): string[] {
+  const cancelled: string[] = [];
+  for (const [turnId, attempt] of steerAttempts) {
+    if (attempt.scope !== scope) continue;
+    attempt.controller.abort();
+    cancelled.push(turnId);
+  }
+  return cancelled;
 }
 export function endSteerAttempt(turnId: string): void {
   steerAttempts.delete(turnId);

@@ -42,6 +42,8 @@ Steer names a waiting Inbox message and claims it before ordinary consumption ca
 
 Explicit Stop invalidates an in-flight Steer before persisting its pause. Steer rechecks cancellation after asynchronous target/control work and inside serialized pause writes, so a late fallback cannot resume the Inbox or launch a turn after Stop. An already confirmed injection remains consumed; an unconfirmed injection remains uncertain. Cancellation cleanup also preserves any later deliberate Resume.
 
+The browser also invalidates pending Steer attempts synchronously on explicit Stop, including attempts still saving Space state or awaiting durable admission. Admission for a Steer does not resume consumption, and the browser rechecks its attempt after admission before posting the Steer operation. A cancelled attempt leaves the complete captured message waiting without a late Steer, does not re-pause a later deliberate Resume, and permits a later deliberate Steer.
+
 An unconfirmed injection becomes `uncertain` and is never automatically resent. An interrupting Stop failure leaves the message pending and pauses consumption. Removing a pending, uncertain, or failed message affects only the Inbox, not the active turn.
 
 ## Automation
