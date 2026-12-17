@@ -233,6 +233,17 @@ function assertPageBytesWithinLimits(name: string, bytes: Buffer): void {
 
 const HTML_PAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.html', '.htm']);
 
+/** The artifact key an in-app `/api/…` address ends in, as preprocessing reads it. */
+function apiArtifactKey(address: string): string | null {
+  try {
+    const last = new URL(address, 'http://local').pathname.split('/').pop();
+    const key = last ? path.basename(decodeURIComponent(last)) : '';
+    return key && !key.startsWith('.') ? key : null;
+  } catch {
+    return null;
+  }
+}
+
 async function assertValidWebSrc(
   canvasId: string,
   rawSrc: unknown,
@@ -243,6 +254,15 @@ async function assertValidWebSrc(
   if (candidate.startsWith('data:')) {
     const problem = agentDataSrcProblem(candidate);
     if (problem) throw new NodeSourceError(problem);
+  }
+  if (candidate.startsWith('/api/')) {
+    // An in-app address of a stored page: preprocessing loads the artifact
+    // named by its last path segment, so the same limits apply to it.
+    const alias = apiArtifactKey(candidate);
+    if (alias && HTML_PAGE_EXTENSIONS.has(path.extname(alias).toLowerCase())) {
+      const problem = await agentPageProblem(space(canvasId).artifacts, alias);
+      if (problem) throw new NodeSourceError(problem);
+    }
   }
   if (
     !candidate ||

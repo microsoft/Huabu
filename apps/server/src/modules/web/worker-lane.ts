@@ -157,7 +157,19 @@ export class WorkerLane<Req, Res> {
       return;
     }
     this.current = job;
-    const active = (this.worker ??= this.spawn());
+    let active: Worker;
+    try {
+      active = this.worker ??= this.spawn();
+    } catch (error) {
+      this.finish(
+        job,
+        new WorkerJobError(
+          'failed',
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+      return;
+    }
     job.timer = setTimeout(() => {
       if (this.worker === active) this.worker = undefined;
       void active.terminate();

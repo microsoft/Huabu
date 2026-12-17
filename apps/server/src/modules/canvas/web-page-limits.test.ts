@@ -212,4 +212,18 @@ describe('agent web pages — size limits', () => {
     const commands = keys.map((key) => createPage(key)[0]!);
     await expect(agentExecute(commands)).rejects.toThrow(NodeSourceError);
   });
+
+  it('applies the limits to an /api/canvas artifact address too', async () => {
+    await putArtifact('artifact-alias.html', pageWithInlineImages());
+    await expect(
+      agentExecute(
+        createPage(`/api/canvas/${CANVAS}/artifact/artifact-alias.html`),
+      ),
+    ).rejects.toThrow(NodeSourceError);
+    await putArtifact('artifact-fine.html', '<h1>fine</h1>');
+    const out = await agentExecute(
+      createPage(`/api/canvas/${CANVAS}/artifact/artifact-fine.html`),
+    );
+    expect(out.results.every((r) => r.applied)).toBe(true);
+  });
 });
