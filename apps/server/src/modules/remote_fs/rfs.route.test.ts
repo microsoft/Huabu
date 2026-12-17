@@ -2219,36 +2219,6 @@ describe('POST /api/rfs/:canvasId/execute', () => {
     }
   });
 
-  it('refuses an HTML page too heavy for a node at upload, storing nothing', async () => {
-    createCanvas('c1');
-    const app = await buildApp();
-    try {
-      const image = `data:image/png;base64,${Buffer.alloc(46_000, 7).toString('base64')}`;
-      const heavy = `<html><body>${`<img src="${image}">`.repeat(12)}</body></html>`;
-      const refused = await app.inject({
-        method: 'POST',
-        url: '/rfs/c1/upload/map.html',
-        headers: { 'content-type': 'text/html' },
-        payload: Buffer.from(heavy),
-      });
-      expect(refused.statusCode).toBe(400);
-      expect(refused.json<{ code: string; message: string }>().code).toBe(
-        'validation_failed',
-      );
-      expect(await space('c1').artifacts.list()).toEqual([]);
-
-      const ok = await app.inject({
-        method: 'POST',
-        url: '/rfs/c1/upload/small.html',
-        headers: { 'content-type': 'text/html' },
-        payload: Buffer.from('<h1>small</h1>'),
-      });
-      expect(ok.statusCode).toBe(201);
-    } finally {
-      await app.close();
-    }
-  });
-
   it('creates an audio node from an uploaded file', async () => {
     createCanvas('c1');
     const app = await buildApp();

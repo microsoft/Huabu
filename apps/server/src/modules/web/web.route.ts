@@ -7,7 +7,7 @@ import {
   webLookupQuerySchema,
 } from '@huabu/shared';
 
-import { WebRenderError, renderWebMarkdown } from './web-render.js';
+import { WebRenderError, renderReaderHtml } from './web-render.js';
 import { space } from '../storage/index.js';
 
 import type {
@@ -54,24 +54,9 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
         }
       })();
 
-      const content = (source.content ?? '').trim();
-      // The card shows the rest of the preview without the body text, so a
-      // body that cannot be rendered is left out instead of failing the card.
-      const contentHtml = content
-        ? await renderWebMarkdown(
-            `${canvasId}/${nodeId}`,
-            'preview',
-            content,
-          ).catch((error: unknown) => {
-            if (error instanceof WebRenderError) return undefined;
-            throw error;
-          })
-        : undefined;
-
       const payload: WebPreviewResponse = {
         url: uri,
         label: (source.label ?? '').trim() || undefined,
-        contentHtml,
         summary:
           typeof meta.summary === 'string' && meta.summary.trim()
             ? meta.summary.trim()
@@ -131,11 +116,7 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
 
       let html: string;
       try {
-        html = await renderWebMarkdown(
-          `${canvasId}/${nodeId}`,
-          'reader',
-          markdown,
-        );
+        html = await renderReaderHtml(`${canvasId}/${nodeId}`, markdown);
       } catch (error) {
         if (error instanceof WebRenderError) {
           if (error.reason === 'busy') {

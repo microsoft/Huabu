@@ -11,7 +11,7 @@ import type { WorkerFailure } from './worker-lane.js';
 const log = getLogger('web-render');
 
 /**
- * Markdown -> sanitized HTML for the Web node's reader and compact preview.
+ * Markdown -> sanitized HTML for the Web node's reader view.
  *
  * `marked` backtracks super-linearly on some inputs (4 KB of `[a](` takes about
  * a second, 12 KB about 30 s, and it grows cubically), and a page converted to
@@ -21,8 +21,6 @@ const log = getLogger('web-render');
  * for a while, so a client asking again gets the failure straight away
  * instead of another round of parsing.
  */
-
-export type WebRenderKind = 'reader' | 'preview';
 
 export type WebRenderFailure = 'too-large' | WorkerFailure;
 
@@ -43,7 +41,7 @@ const MAX_QUEUED_RENDERS = 32;
 const FAILURE_TTL_MS = 5 * 60_000;
 const MAX_REMEMBERED_FAILURES = 500;
 
-const lane = new WorkerLane<{ kind: WebRenderKind; markdown: string }, string>(
+const lane = new WorkerLane<string, string>(
   'web-render.worker',
   new URL('./web-render.worker.ts', import.meta.url),
   MAX_QUEUED_RENDERS,
@@ -70,12 +68,10 @@ function rememberFailure(
  * Render a node's Markdown off the event loop.
  *
  * `nodeKey` identifies the node (`canvasId/nodeId`); a failure is remembered
- * against it and the content hash (for either kind, since both parse the same
- * Markdown), so edited content is tried again.
+ * against it and the content hash so edited content is tried again.
  */
-export async function renderWebMarkdown(
+export async function renderReaderHtml(
   nodeKey: string,
-  kind: WebRenderKind,
   markdown: string,
   options: { timeoutMs?: number } = {},
 ): Promise<string> {
@@ -100,7 +96,7 @@ export async function renderWebMarkdown(
 
   try {
     return await lane.run(
-      { kind, markdown },
+      markdown,
       options.timeoutMs ?? RENDER_TIMEOUT_MS,
       // Requests queued behind a failing render of the same content fail with
       // it instead of each taking their own turn.
@@ -113,7 +109,7 @@ export async function renderWebMarkdown(
     if (error.reason === 'busy') throw failure;
     rememberFailure(key, error.reason);
     log.warn(
-      { nodeKey, kind, reason: failure.reason, chars: markdown.length },
+      { nodeKey, reason: failure.reason, chars: markdown.length },
       'Web content rendering failed',
     );
     throw failure;

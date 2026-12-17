@@ -170,7 +170,7 @@ describe('GET /api/web/reader and /api/web/preview', () => {
     });
   }
 
-  it('renders a normal page', async () => {
+  it('renders a normal page and reads the preview from metadata', async () => {
     writeWebNode('n-ok', '# Hello\n\nbody');
     const app = await buildApp();
     try {
@@ -186,7 +186,8 @@ describe('GET /api/web/reader and /api/web/preview', () => {
         url: '/web/preview?canvasId=c-render&nodeId=n-ok',
       });
       expect(preview.statusCode).toBe(200);
-      expect(preview.json().contentHtml).toContain('<h1>Hello</h1>');
+      expect(preview.json().label).toBe('Page');
+      expect(preview.json()).not.toHaveProperty('contentHtml');
     } finally {
       await app.close();
     }
@@ -209,62 +210,24 @@ describe('GET /api/web/reader and /api/web/preview', () => {
       expect(page.statusCode).toBe(200);
       expect(performance.now() - started).toBeLessThan(500);
 
-      const reader = await pending;
-      expect(reader.statusCode).toBe(422);
+      expect((await pending).statusCode).toBe(422);
 
-      // The preview card survives without its body text, and asking again
-      // does not parse the page again.
+      // Asking again does not parse the page again, and the preview never
+      // parses it at all.
       const again = performance.now();
-      const preview = await app.inject({
-        method: 'GET',
-        url: '/web/preview?canvasId=c-render&nodeId=n-bad',
-      });
       const repeat = await app.inject({
         method: 'GET',
         url: '/web/reader?canvasId=c-render&nodeId=n-bad',
       });
-      expect(preview.statusCode).toBe(200);
-      expect(preview.json().label).toBe('Page');
-      expect(preview.json().contentHtml).toBeUndefined();
+      const preview = await app.inject({
+        method: 'GET',
+        url: '/web/preview?canvasId=c-render&nodeId=n-bad',
+      });
       expect(repeat.statusCode).toBe(422);
+      expect(preview.statusCode).toBe(200);
       expect(performance.now() - again).toBeLessThan(500);
     } finally {
       await app.close();
     }
   }, 30_000);
-});
-
-describe('GET /api/web/reader and /api/web/preview — a page with many inline images', () => {
-  it('answers at once for the ~2 MB Markdown such a page produces', async () => {
-    const image = `![n](data:image/png;base64,${Buffer.alloc(46_000, 7).toString('base64')})`;
-    const content = Array.from({ length: 37 }, () => image).join('\n\n');
-    expect(content.length).toBeGreaterThan(2_000_000);
-    createCanvas('c-inline');
-    getCanvasStore('c-inline').writeNode('n-inline', {
-      nodeId: 'n-inline',
-      type: 'web',
-      label: 'Map',
-      content,
-      src: 'art_map.html',
-    });
-
-    const app = await buildApp();
-    try {
-      const started = performance.now();
-      const reader = await app.inject({
-        method: 'GET',
-        url: '/web/reader?canvasId=c-inline&nodeId=n-inline',
-      });
-      const preview = await app.inject({
-        method: 'GET',
-        url: '/web/preview?canvasId=c-inline&nodeId=n-inline',
-      });
-      expect(reader.statusCode).toBe(422);
-      expect(preview.statusCode).toBe(200);
-      expect(preview.json().contentHtml).toBeUndefined();
-      expect(performance.now() - started).toBeLessThan(1000);
-    } finally {
-      await app.close();
-    }
-  });
 });

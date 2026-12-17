@@ -155,7 +155,6 @@ import {
 import { CanvasWritePolicyError } from '../canvas/canvas-write-policy.js';
 import { NodeCoverError } from '../canvas/import-node-src.js';
 import { executeSpaceQuery, SpaceQueryError } from '../canvas/space-query.js';
-import { agentPageBytesProblem } from '../canvas/web-page-limits.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { getRequestIdentity } from '../identity/request.js';
 import {
@@ -1336,14 +1335,6 @@ const rfsRoutes: FastifyPluginAsync = async (app) => {
 
       const rawExt = path.extname(base).toLowerCase();
       const ext = /^\.[a-z0-9]{1,16}$/.test(rawExt) ? rawExt : '';
-      // A page too heavy to attach to a node is refused here, before it is
-      // stored, so it never becomes a file nothing refers to.
-      if (ext === '.html' || ext === '.htm') {
-        const problem = agentPageBytesProblem(base, body);
-        if (problem) {
-          return reply.code(400).send(rfsError(problem, 'validation_failed'));
-        }
-      }
       const id = `${createId('artifact')}${ext}`;
 
       let missingSpace = false;

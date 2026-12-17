@@ -106,7 +106,6 @@ describe('a prototype page with a 1 MB inline script', () => {
       );
       expect(reader.statusCode).toBe(200);
       expect(preview.statusCode).toBe(200);
-      expect(preview.json().contentHtml).toBeTruthy();
       expect(performance.now() - started).toBeLessThan(2000);
     } finally {
       await app.close();

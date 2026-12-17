@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 /**
- * Worker-thread entry point for Markdown -> sanitized HTML rendering.
+ * Worker-thread entry point for the reader view's Markdown -> sanitized HTML.
  *
  * `marked` backtracks super-linearly on some inputs (a few KB of `[a](` takes
  * seconds, tens of KB takes hours), so the Server never runs it on its own
@@ -14,8 +14,6 @@ import { marked } from 'marked';
 import sanitizeHtml from 'sanitize-html';
 
 import { serveWorkerJobs } from './worker-protocol.js';
-
-import type { WebRenderKind } from './web-render.js';
 
 function toReaderHtml(markdown: string): string {
   const rawHtml = marked.parse(markdown) as string;
@@ -100,57 +98,4 @@ function toReaderHtml(markdown: string): string {
   return clean;
 }
 
-/**
- * Convert markdown to sanitized HTML for compact node preview.
- * Strips links (replaced with plain text) and images entirely.
- */
-function toPreviewHtml(markdown: string): string {
-  const rawHtml = marked.parse(markdown) as string;
-
-  const clean = sanitizeHtml(rawHtml, {
-    allowedTags: [
-      'p',
-      'br',
-      'hr',
-      'h1',
-      'h2',
-      'h3',
-      'h4',
-      'h5',
-      'h6',
-      'blockquote',
-      'pre',
-      'code',
-      'ul',
-      'ol',
-      'li',
-      'strong',
-      'em',
-      'del',
-      'table',
-      'thead',
-      'tbody',
-      'tr',
-      'th',
-      'td',
-      'div',
-      'span',
-    ],
-    allowedAttributes: {
-      code: ['class'],
-      th: ['colspan', 'rowspan'],
-      td: ['colspan', 'rowspan'],
-    },
-  });
-
-  return clean;
-}
-
-const RENDERERS: Record<WebRenderKind, (markdown: string) => string> = {
-  reader: toReaderHtml,
-  preview: toPreviewHtml,
-};
-
-serveWorkerJobs((job: { kind: WebRenderKind; markdown: string }) =>
-  RENDERERS[job.kind](job.markdown),
-);
+serveWorkerJobs(toReaderHtml);

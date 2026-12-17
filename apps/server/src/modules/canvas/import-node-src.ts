@@ -39,11 +39,6 @@ import {
 } from '@huabu/shared';
 
 import { assertCurrentCanvasNodeTypes } from './canvas-write-policy.js';
-import {
-  agentDataSrcProblem,
-  agentPageBytesProblem,
-  agentPageProblem,
-} from './web-page-limits.js';
 import { getLogger } from '../../utils/logger.js';
 import {
   safeResolve,
@@ -225,25 +220,6 @@ export async function reclaimStagedUploads(
   );
 }
 
-/** Refuse a page the Agent may not store before any of its bytes are written. */
-function assertPageBytesWithinLimits(name: string, bytes: Buffer): void {
-  const problem = agentPageBytesProblem(name, bytes);
-  if (problem) throw new NodeSourceError(problem);
-}
-
-const HTML_PAGE_EXTENSIONS: ReadonlySet<string> = new Set(['.html', '.htm']);
-
-/** The artifact key an in-app `/api/…` address ends in, as preprocessing reads it. */
-function apiArtifactKey(address: string): string | null {
-  try {
-    const last = new URL(address, 'http://local').pathname.split('/').pop();
-    const key = last ? path.basename(decodeURIComponent(last)) : '';
-    return key && !key.startsWith('.') ? key : null;
-  } catch {
-    return null;
-  }
-}
-
 async function assertValidWebSrc(
   canvasId: string,
   rawSrc: unknown,
@@ -251,19 +227,6 @@ async function assertValidWebSrc(
   strictAllLocal: boolean,
 ): Promise<void> {
   const candidate = resolvedSrc ?? (typeof rawSrc === 'string' ? rawSrc : '');
-  if (candidate.startsWith('data:')) {
-    const problem = agentDataSrcProblem(candidate);
-    if (problem) throw new NodeSourceError(problem);
-  }
-  if (candidate.startsWith('/api/')) {
-    // An in-app address of a stored page: preprocessing loads the artifact
-    // named by its last path segment, so the same limits apply to it.
-    const alias = apiArtifactKey(candidate);
-    if (alias && HTML_PAGE_EXTENSIONS.has(path.extname(alias).toLowerCase())) {
-      const problem = await agentPageProblem(space(canvasId).artifacts, alias);
-      if (problem) throw new NodeSourceError(problem);
-    }
-  }
   if (
     !candidate ||
     candidate.startsWith('data:') ||
@@ -286,13 +249,6 @@ async function assertValidWebSrc(
     throw new NodeSourceError(
       `Web node src ${JSON.stringify(rawSrc)} must be an HTTPS URL, a data: URI, or an existing HTML/MHTML artifact key (.html, .htm, .mhtml)`,
     );
-  }
-  if (ext !== '.mhtml') {
-    const problem = await agentPageProblem(
-      space(canvasId).artifacts,
-      candidate,
-    );
-    if (problem) throw new NodeSourceError(problem);
   }
 }
 
@@ -351,9 +307,7 @@ export async function importForeignNodeSources(
             data?.['src'],
             mode.allowRemoteDownload,
             mode.allowedLocalExtensions,
-            // Reclaimed once the whole batch is accepted, so a refused batch
-            // can be corrected and sent again.
-            stagedCoverUploads,
+            undefined,
             stagedCoverUploads,
           );
           if (node.nodeType === 'web') {
@@ -393,9 +347,7 @@ export async function importForeignNodeSources(
             entry.patch?.['src'],
             mode.allowRemoteDownload,
             mode.allowedLocalExtensions,
-            // Reclaimed once the whole batch is accepted, so a refused batch
-            // can be corrected and sent again.
-            stagedCoverUploads,
+            undefined,
             stagedCoverUploads,
           );
           if (targetType === 'web' && entry.patch?.['src'] !== undefined) {
@@ -629,9 +581,6 @@ async function resolveImportedSrc(
         }
         const bytes = await handle.uploads.read(uploadName);
         if (!bytes) return null;
-        if (allowedLocalExtensions && HTML_PAGE_EXTENSIONS.has(localExt)) {
-          assertPageBytesWithinLimits(uploadName, bytes);
-        }
         const ext = path.extname(uploadName) || '.bin';
         const key = `${createId('artifact')}${ext}`;
         await handle.artifacts.put(key, bytes);
@@ -690,7 +639,6 @@ async function resolveImportedSrc(
     resolvedPhysicalRel,
     deferredUploads,
     keptUploads,
-    Boolean(allowedLocalExtensions) && HTML_PAGE_EXTENSIONS.has(localExt),
   );
 }
 
@@ -705,14 +653,12 @@ async function copyToArtifact(
   resolvedRel: string,
   deferredUploads?: string[],
   keptUploads?: readonly string[],
-  agentPage = false,
 ): Promise<string | null> {
   try {
     const ext = path.extname(absPath) || '.bin';
     const id = createId('artifact');
     const key = `${id}${ext}`;
     const buffer = await readFile(absPath);
-    if (agentPage) assertPageBytesWithinLimits(path.basename(absPath), buffer);
     await space(canvasId).artifacts.put(key, buffer);
 
     // Move semantics: reclaim RFS scratch uploads once they are safely
@@ -721,9 +667,7 @@ async function copyToArtifact(
     const normalized = resolvedRel.split(path.sep).join('/');
     if (!normalized.startsWith(UPLOAD_DIR_NAME + '/')) return key;
     // A caller that may still reject the batch reclaims the upload itself.
-    if (deferredUploads) {
-      if (!deferredUploads.includes(absPath)) deferredUploads.push(absPath);
-    }
+    if (deferredUploads) deferredUploads.push(absPath);
     // Already owed to a cover in this batch: its owner decides when it goes.
     else if (!keptUploads?.includes(absPath)) {
       try {
@@ -734,7 +678,6 @@ async function copyToArtifact(
     }
     return key;
   } catch (err) {
-    if (err instanceof NodeSourceError) throw err;
     log.warn(
       { err, absPath },
       'Failed to import local node src into artifacts',
