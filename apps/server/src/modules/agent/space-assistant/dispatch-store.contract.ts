@@ -178,6 +178,19 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       ]);
     });
 
+    it('keeps admission order for dispatches admitted in the same millisecond', async () => {
+      vi.spyOn(Date, 'now').mockReturnValue(5_000);
+      // Request ids that sort against admission order.
+      for (const id of ['z', 'm', 'a'])
+        await dispatchStore.add(body(id), context());
+      vi.restoreAllMocks();
+      expect((await dispatchStore.open()).map((r) => r.requestId)).toEqual([
+        'z',
+        'm',
+        'a',
+      ]);
+    });
+
     it('does not list a dispatch of another Workspace', async () => {
       await dispatchStore.add(body('mine'), context());
       await dispatchStore.add(body('theirs'), {

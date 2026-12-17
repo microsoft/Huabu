@@ -251,6 +251,15 @@ describe('PreviewCommentEditor with the Space Assistant', () => {
     expect(useChatStore.getState().addQuotedComment).not.toHaveBeenCalled();
   });
 
+  it('does not send a form kept across a visit change, even to the assistant', async () => {
+    mocks.target.scopeValid = false;
+    await render();
+    await act(async () => items()[0]?.click());
+    act(() => mocks.popover?.onAdd('add a deposit column'));
+    expect(mocks.send).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
   it('is turned off again by choosing a conversation', async () => {
     await render();
     await act(async () => items()[0]?.click());

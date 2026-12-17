@@ -12,7 +12,9 @@
  * The message always goes through the conversation's server Inbox
  * ([agent-inbox.md](../../../../../../docs/architecture/agent-inbox.md)): it
  * waits behind what the Inbox already holds, a Stop that paused the
- * conversation keeps it waiting, and a steer claims it before it is injected.
+ * conversation keeps it waiting. It is never steered into a running turn: a
+ * steer would overtake the messages already queued and may interrupt the
+ * worker, which a message nobody addressed to this worker must not do.
  * The dispatch is delivered once the Inbox holds the message; the Inbox owns
  * everything after that.
  */
@@ -149,7 +151,18 @@ async function enqueue(
         logger: log,
       },
       'space-assistant',
-      { content: turn.content, noWait: true },
+      // The whole request, as POST /api/agent would carry it: a selection or a
+      // quoted comment has no text, and the Inbox checks it like any request.
+      {
+        content: turn.content,
+        inputKind: turn.inputKind,
+        canvasContext: turn.canvasContext,
+        quotedComments: turn.quotedComments,
+        groundingVisual: turn.groundingVisual,
+        inkResources: turn.inkResources,
+        canvasId,
+        noWait: true,
+      },
     );
   } catch (error) {
     // This worker cannot take this message from this sender, ever: another one must.
@@ -220,24 +233,11 @@ export async function deliverNewWorker(
   };
 }
 
-/** Whether the message is plain text a running turn can take as a steer. */
-function steerable(record: DispatchRecord): boolean {
-  const { turn } = record.body;
-  return Boolean(
-    turn.content.trim() &&
-    !record.grounding &&
-    !turn.inkResources?.length &&
-    !turn.quotedComments?.length &&
-    !turn.canvasContext?.selectedNodes.length,
-  );
-}
-
 /**
  * Hand the message to an existing worker by queueing it in the worker's
- * Inbox, behind what is already there. A text-only message for a worker that
- * is running a turn and whose Inbox is not paused is then steered into that
- * turn by the Inbox, which claims it first; anything else waits for its turn.
- * A reclaimed external worker is woken by that turn.
+ * Inbox, behind what is already there, where it waits for the running turn
+ * and for a Stop's pause to be lifted. A reclaimed external worker is woken by
+ * that turn.
  */
 export async function deliverToWorker(
   record: DispatchRecord,
@@ -285,26 +285,6 @@ export async function deliverToWorker(
     before.messages.some((message) => message.id !== requestId);
 
   const { unconfirmed } = await enqueue(record, threadId, modeFor(binding));
-  if (unconfirmed) return outcome('steered', true);
-
-  // Only a worker that is running a turn can take a steer, and a Stop that
-  // paused the conversation is not undone by a message.
-  if (
-    !before.paused &&
-    !asleep &&
-    steerable(record) &&
-    agentThreadService.isActive(threadId, canvasId)
-  ) {
-    // The Inbox claims the message before it injects it. One it could not
-    // confirm stays in doubt and is never resent; a refusal leaves it waiting.
-    const { outcome: steered } = await agentThreadService.inbox.steer(
-      canvasId,
-      threadId,
-      requestId,
-    );
-    if (steered === 'injected') return outcome('steered');
-    if (steered === 'uncertain') return outcome('steered', true);
-    return outcome('next_turn');
-  }
+  if (unconfirmed) return outcome('next_turn', true);
   return outcome(asleep ? 'woken' : behind ? 'next_turn' : 'new_turn');
 }

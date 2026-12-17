@@ -145,7 +145,6 @@ export type SpaceDispatchDegradedReason =
 
 /** How a message reached an existing worker. */
 export const SPACE_DISPATCH_DELIVERIES = [
-  'steered',
   'next_turn',
   'new_turn',
   'woken',
@@ -160,7 +159,7 @@ export const spaceDispatchOutcomeSchema = z.strictObject({
   title: z.string(),
   /** Set for `to_worker`. */
   delivery: z.enum(SPACE_DISPATCH_DELIVERIES).optional(),
-  /** The Server stopped while the message was being steered in: it may not have reached the worker. */
+  /** The worker's Inbox holds the message in doubt after a stop mid-delivery: it may not have reached the worker. */
   unconfirmed: z.boolean().optional(),
 });
 export type SpaceDispatchOutcome = z.infer<typeof spaceDispatchOutcomeSchema>;

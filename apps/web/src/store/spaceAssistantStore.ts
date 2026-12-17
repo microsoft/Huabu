@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { useEffect } from 'react';
 import { create } from 'zustand';
 
 import { getSpaceAssistantSettings } from '@/api/spaceAssistant';
@@ -35,3 +36,15 @@ export const useSpaceAssistantStore = create<SpaceAssistantState>((set) => ({
   },
   setEnabled: (enabled) => set({ enabled, loaded: true }),
 }));
+
+/**
+ * Whether the Space Assistant is on. Reads the setting once per page when
+ * nothing else has, so a surface opened directly (a Studio page, a preview)
+ * does not wait for Settings or a Canvas to load it.
+ */
+export function useSpaceAssistantEnabled(): boolean {
+  useEffect(() => {
+    void useSpaceAssistantStore.getState().load();
+  }, []);
+  return useSpaceAssistantStore((state) => state.enabled);
+}

@@ -3,8 +3,8 @@
 
 /**
  * A hand-over to an existing worker, against the real server Inbox: it queues
- * behind what the Inbox holds, a Stop's pause is not lifted, and a steer claims
- * the message before it is injected.
+ * behind what the Inbox holds, a Stop's pause is not lifted, and it is never steered
+ * into a running turn.
  */
 
 import fastify from 'fastify';
@@ -198,7 +198,9 @@ describe('a hand-over through the worker Inbox', () => {
 
     // More than text, so it is not steered into the running turn.
     const outcome = await deliverToWorker(
-      record({ canvasContext: { selectedNodes: [{ id: 'n' } as never] } }),
+      record({
+        canvasContext: { selectedNodes: [{ id: 'n', type: 'note' } as never] },
+      }),
     );
     expect(outcome.delivery).toBe('next_turn');
     expect(await waiting()).toEqual(['user-1', 'user-2', 'assistant-1']);
@@ -235,47 +237,46 @@ describe('a hand-over through the worker Inbox', () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
   });
 
-  it('does not steer into a turn while a Stop keeps the conversation paused', async () => {
-    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
-    await inbox.pauseForStop('canvas-inbox', 'thread-a');
-    expect((await deliverToWorker(record())).delivery).toBe('next_turn');
-    expect(steering.control).not.toHaveBeenCalled();
-    expect(await waiting()).toEqual(['assistant-1']);
-  });
-
-  it('claims the message before injecting it into the running turn', async () => {
+  it('never steers into, or interrupts, a worker that is running a turn', async () => {
     vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
     const invoke = runs();
-    const lease = { record: vi.fn(), release: vi.fn() };
-    steering.begin.mockReturnValue(lease);
-    const statusWhenInjected: unknown[] = [];
-    steering.control.mockImplementation(async () => {
-      statusWhenInjected.push(
-        (await inbox.store.get('canvas-inbox', 'thread-a', 'assistant-1'))
-          ?.status,
-      );
-      return { ok: true };
+    await agentThreadService.submit(earlier('user-1'), 'chat', {
+      content: 'user-1',
+      noWait: true,
     });
-
     const outcome = await deliverToWorker(record());
-    expect(outcome.delivery).toBe('steered');
-    // Claimed (dispatching), so ordinary consumption could not take it first.
-    expect(statusWhenInjected).toEqual(['dispatching']);
-    expect(lease.record).toHaveBeenCalledWith({
-      type: 'user_steer',
-      data: { content: 'add a column' },
-    });
+    expect(outcome.delivery).toBe('next_turn');
+    expect(steering.control).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
-    expect(await waiting()).toEqual([]);
+    // Behind the earlier message, not ahead of it.
+    expect(await waiting()).toEqual(['user-1', 'assistant-1']);
+  });
+
+  it('admits a selection that carries no text', async () => {
+    vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
+    await deliverToWorker(
+      record({
+        inputKind: 'selection-intent',
+        content: '',
+        canvasContext: {
+          selectedNodes: [{ id: 'n', type: 'note', content: 'x' } as never],
+        },
+      }),
+    );
+    expect(await waiting()).toEqual(['assistant-1']);
   });
 
   it('sends nothing twice when the dispatch runs again', async () => {
     vi.spyOn(agentThreadService, 'isActive').mockReturnValue(true);
     await deliverToWorker(
-      record({ canvasContext: { selectedNodes: [{ id: 'n' } as never] } }),
+      record({
+        canvasContext: { selectedNodes: [{ id: 'n', type: 'note' } as never] },
+      }),
     );
     await deliverToWorker(
-      record({ canvasContext: { selectedNodes: [{ id: 'n' } as never] } }),
+      record({
+        canvasContext: { selectedNodes: [{ id: 'n', type: 'note' } as never] },
+      }),
     );
     expect(await waiting()).toEqual(['assistant-1']);
   });

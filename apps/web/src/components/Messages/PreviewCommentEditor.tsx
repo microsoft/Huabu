@@ -24,7 +24,7 @@ import {
 } from '@/hooks/useCommentDestination';
 import { getDefaultAgentBinding } from '@/store/acpProfilesStore';
 import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
-import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useSpaceAssistantEnabled } from '@/store/spaceAssistantStore';
 import { useSpaceCanWrite } from '@/store/spaceDocumentStore';
 
 import { FragmentCommentPopover } from './AIMessage/FragmentCommentPopover';
@@ -60,9 +60,7 @@ export function PreviewCommentEditor({
   // The Space Assistant is a destination for a Space the person can write to;
   // a preview with none has no Space to send to.
   const spaceAssistantOffered =
-    useSpaceAssistantStore((state) => state.enabled) &&
-    !!capture.source.canvasId &&
-    canWrite;
+    useSpaceAssistantEnabled() && !!capture.source.canvasId && canWrite;
   const [toSpace, setToSpace] = useState(false);
   // A comment is on its way to the Space Assistant: the form is not edited meanwhile.
   const [sending, setSending] = useState(false);
@@ -117,6 +115,11 @@ export function PreviewCommentEditor({
       : capture.source;
   /** Send the comment to the Space Assistant, which picks or starts the Agent. */
   const sendSpace = (comment: string) => {
+    // A form kept across a Space or Workspace visit change must not send its quote.
+    if (!target.scopeValid) {
+      setStagingError(true);
+      return;
+    }
     let agentBinding;
     try {
       agentBinding = getDefaultAgentBinding();
@@ -365,10 +368,10 @@ export function PreviewCommentEditor({
           {t('messages.commentTemporaryDestination')}
         </p>
       ) : null}
-      {!spaceChosen &&
-      (stagingError ||
-        !target.scopeValid ||
-        (target.destination && !target.available)) ? (
+      {!target.scopeValid ||
+      (stagingError && spaceChosen) ||
+      (!spaceChosen &&
+        (stagingError || (target.destination && !target.available))) ? (
         <p role="alert" className="text-danger text-xs">
           {t('messages.commentDestinationUnavailable')}
         </p>

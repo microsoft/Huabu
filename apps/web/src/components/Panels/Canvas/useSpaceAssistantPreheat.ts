@@ -4,7 +4,7 @@
 import { useEffect } from 'react';
 
 import { preheatSpaceAssistant } from '@/api/spaceAssistant';
-import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useSpaceAssistantEnabled } from '@/store/spaceAssistantStore';
 
 /**
  * Start the Space's router when the Space is opened or switched to, so the
@@ -12,10 +12,7 @@ import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
  * Server for nothing more than the setting once, while the Space Assistant is off.
  */
 export function useSpaceAssistantPreheat(canvasId: string | null): void {
-  const enabled = useSpaceAssistantStore((state) => state.enabled);
-  useEffect(() => {
-    void useSpaceAssistantStore.getState().load();
-  }, []);
+  const enabled = useSpaceAssistantEnabled();
   useEffect(() => {
     if (!enabled || !canvasId) return;
     // Best effort: a router that cannot start only means the first message waits for one.

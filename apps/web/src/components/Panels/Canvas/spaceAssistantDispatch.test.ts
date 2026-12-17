@@ -286,7 +286,7 @@ describe('sendToSpaceAssistant', () => {
               nodeId: 'n',
               threadId: 't',
               title: 'Chart',
-              delivery: 'steered',
+              delivery: 'next_turn',
             },
           }),
         );
@@ -471,7 +471,7 @@ describe('sendToSpaceAssistant', () => {
               nodeId: 'n',
               threadId: 't',
               title: 'Pricing',
-              delivery: 'steered',
+              delivery: 'next_turn',
               unconfirmed: true,
             },
           }),

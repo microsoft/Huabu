@@ -290,6 +290,9 @@ async function pruneWorkspace(workspace: string, now: number): Promise<void> {
     await prune(workspace, canvasId, now);
 }
 
+/** When the last dispatch of this process was admitted, so the next one is strictly later. */
+let lastAdmitted = 0;
+
 export const dispatchStore = {
   /**
    * Accept a dispatch. When the request id is already known in its Space the
@@ -303,8 +306,9 @@ export const dispatchStore = {
       owner: string | null;
       routerProfileId: string | null;
     },
-    now = Date.now(),
+    at?: number,
   ): Promise<{ record: DispatchRecord; created: boolean }> {
+    const now = at ?? Date.now();
     const key = {
       workspaceId: context.workspaceId,
       canvasId: body.canvasId,
@@ -318,6 +322,9 @@ export const dispatchStore = {
       return { record: existing, created: false };
     }
     const { groundingVisual, ...turn } = body.turn;
+    // Admission order is `created_at` order, so two in one millisecond still differ.
+    const admitted =
+      at === undefined ? (lastAdmitted = Math.max(now, lastAdmitted + 1)) : now;
     const record: DispatchRecord = {
       requestId: body.requestId,
       canvasId: body.canvasId,
@@ -326,7 +333,7 @@ export const dispatchStore = {
       body: { ...body, turn },
       routerProfileId: context.routerProfileId,
       stage: 'queued',
-      createdAt: now,
+      createdAt: admitted,
       updatedAt: now,
       attempts: 0,
     };

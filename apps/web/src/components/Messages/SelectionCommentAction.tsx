@@ -33,7 +33,7 @@ import {
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useSpaceAssistantEnabled } from '@/store/spaceAssistantStore';
 import {
   addSpaceNode,
   useSpaceCanWrite,
@@ -270,7 +270,7 @@ export function DocumentCommentEditor({
   const [error, setError] = useState(false);
   // The Space Assistant is a destination for a Space the person can write to.
   const spaceAssistantOffered =
-    useSpaceAssistantStore((state) => state.enabled) && !!canvasId && canWrite;
+    useSpaceAssistantEnabled() && !!canvasId && canWrite;
   const [toSpace, setToSpace] = useState(false);
   // A comment is on its way to the Space Assistant: the form is not edited meanwhile.
   const [sending, setSending] = useState(false);
@@ -508,6 +508,11 @@ export function DocumentCommentEditor({
     comment: string,
     staging: Omit<QuotedComment, 'comment'>,
   ): boolean {
+    // A form kept across a Space or Workspace visit change must not send its quote.
+    if (!target.isCurrent()) {
+      rejectDestination();
+      return false;
+    }
     let agentBinding;
     try {
       agentBinding = getDefaultAgentBinding();
@@ -717,7 +722,7 @@ export function DocumentCommentEditor({
           return profiles.refresh();
         }}
       />
-      {!spaceChosen && (unavailable || error) ? (
+      {(!spaceChosen && (unavailable || error)) || !target.scopeValid ? (
         <p role="alert" className="text-danger text-xs">
           {t('messages.commentDestinationUnavailable')}
         </p>

@@ -116,7 +116,6 @@ vi.mock('../agent-thread.service.js', () => {
         store: {
           snapshot: async () => ({ paused: false, revision: 0, messages: [] }),
         },
-        steer: async () => ({ outcome: 'queued' }),
       },
     },
   };

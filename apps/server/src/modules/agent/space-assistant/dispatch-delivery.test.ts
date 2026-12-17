@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
       resolveBinding: vi.fn(),
       isActive: vi.fn(),
       submit: vi.fn(),
-      inbox: { store: { snapshot: vi.fn() }, steer: vi.fn() },
+      inbox: { store: { snapshot: vi.fn() } },
     },
     create: vi.fn(),
     execute: vi.fn(),
@@ -104,7 +104,6 @@ beforeEach(() => {
     revision: 0,
     messages: [],
   });
-  mocks.thread.inbox.steer.mockResolvedValue({ outcome: 'queued' });
   mocks.live.mockReturnValue({});
   mocks.canvas.state = { nodes: [], edges: [] };
 });
@@ -154,6 +153,21 @@ describe('deliverToWorker', () => {
     },
   );
 
+  it('hands the Inbox the whole request, so a selection with no text is admitted', async () => {
+    const selecting = record();
+    selecting.body.turn = {
+      content: '',
+      inputKind: 'selection-intent',
+      canvasContext: { selectedNodes: [{ id: 'n', type: 'note' } as never] },
+    };
+    await deliverToWorker(selecting);
+    expect(submitted()?.[2]).toMatchObject({
+      inputKind: 'selection-intent',
+      canvasId: 'space-1',
+      canvasContext: { selectedNodes: [{ id: 'n' }] },
+    });
+  });
+
   it('reports a message the Inbox holds in doubt, and never sends it again', async () => {
     mocks.thread.messageStatus.mockResolvedValue({ status: 'uncertain' });
     const outcome = await deliverToWorker(record());
@@ -178,48 +192,6 @@ describe('deliverToWorker', () => {
       messages: [{ id: 'someone-else' }],
     });
     expect((await deliverToWorker(record())).delivery).toBe('next_turn');
-    expect(mocks.thread.inbox.steer).not.toHaveBeenCalled();
-  });
-
-  it('asks the Inbox to steer a text-only message into a running turn, which claims it first', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    mocks.thread.inbox.steer.mockResolvedValue({ outcome: 'injected' });
-    const outcome = await deliverToWorker(record());
-    expect(outcome.delivery).toBe('steered');
-    expect(mocks.thread.inbox.steer).toHaveBeenCalledWith(
-      'space-1',
-      'thread-w',
-      'req-1',
-    );
-    // The message is in the Inbox before anything claims it.
-    expect(mocks.thread.submit.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.thread.inbox.steer.mock.invocationCallOrder[0]!,
-    );
-  });
-
-  it('leaves the message queued when the Inbox did not inject it', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    expect((await deliverToWorker(record())).delivery).toBe('next_turn');
-  });
-
-  it('reports an injection the Inbox could not confirm', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    mocks.thread.inbox.steer.mockResolvedValue({ outcome: 'uncertain' });
-    expect(await deliverToWorker(record())).toMatchObject({
-      delivery: 'steered',
-      unconfirmed: true,
-    });
-  });
-
-  it('does not steer while a Stop keeps the conversation paused', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    mocks.thread.inbox.store.snapshot.mockResolvedValue({
-      paused: true,
-      revision: 1,
-      messages: [],
-    });
-    expect((await deliverToWorker(record())).delivery).toBe('next_turn');
-    expect(mocks.thread.inbox.steer).not.toHaveBeenCalled();
   });
 
   it('asks for another worker when the sender may not use the device of this one, instead of failing', async () => {
@@ -233,30 +205,11 @@ describe('deliverToWorker', () => {
     );
   });
 
-  it('never steers a message that carries more than text', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    const withContext = record();
-    withContext.body.turn.canvasContext = {
-      selectedNodes: [{ id: 'n', type: 'note' } as never],
-    };
-    expect((await deliverToWorker(withContext)).delivery).toBe('next_turn');
-    expect(mocks.thread.inbox.steer).not.toHaveBeenCalled();
-  });
-
-  it('never steers a message that quotes comments', async () => {
-    mocks.thread.isActive.mockReturnValue(true);
-    const quoting = record();
-    quoting.body.turn.quotedComments = [{ id: 'c' } as never];
-    await deliverToWorker(quoting);
-    expect(mocks.thread.inbox.steer).not.toHaveBeenCalled();
-  });
-
-  it('says it woke a worker whose process was reclaimed, and does not steer it', async () => {
+  it('says it woke a worker whose process was reclaimed', async () => {
     mocks.live.mockReturnValue(undefined);
     mocks.thread.isActive.mockReturnValue(true);
     const outcome = await deliverToWorker(record());
     expect(outcome.delivery).toBe('woken');
-    expect(mocks.thread.inbox.steer).not.toHaveBeenCalled();
   });
 
   it('reaches a node the person made by hand, which is not fixed to an Agent', async () => {
