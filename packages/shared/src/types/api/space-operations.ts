@@ -625,9 +625,11 @@ export const inspectNodesQueryParamsSchema = z
       ),
     labelPattern: z
       .string()
-      .max(200)
+      .max(100)
       .optional()
-      .describe('Regular expression matched against the node label.'),
+      .describe(
+        'Regular expression matched against the node label. Backreferences and nested quantifiers are rejected.',
+      ),
     inRect: z
       .object({
         x: z.number(),

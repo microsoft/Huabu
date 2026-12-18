@@ -54,6 +54,8 @@ export interface CanvasDirEntry {
 interface DirIndexState {
   readonly index: NameIndex<CanvasDirEntry>;
   scanned: boolean;
+  /** Every entry name the last scan saw in the Workspace root, Space or not. */
+  entryNames: string[];
   /** A partial scan can locate known Spaces but cannot prove absence. */
   incomplete?: Error;
 }
@@ -68,6 +70,7 @@ function dirState(): DirIndexState {
     state = {
       index: new NameIndex<CanvasDirEntry>(),
       scanned: false,
+      entryNames: [],
     };
     states.set(workspacePath, state);
   }
@@ -127,6 +130,7 @@ function scanWorkspace(): void {
   state.scanned = false;
   state.index.reset([]);
   delete state.incomplete;
+  state.entryNames = [];
   const ws = getWorkspacePath();
   if (!existsSync(ws)) {
     state.scanned = true;
@@ -135,7 +139,9 @@ function scanWorkspace(): void {
 
   /** Stable id → the directory that already claimed it, for duplicate detection. */
   const duplicateOf = new Map<string, string>();
-  for (const entry of readdirSync(ws)) {
+  const entries = readdirSync(ws);
+  state.entryNames = entries;
+  for (const entry of entries) {
     if (entry.startsWith('.')) continue;
     const full = path.join(ws, entry);
     try {
@@ -300,12 +306,15 @@ export function suggestCanvasDir(
 ): string {
   ensureScanned();
   const base = toSafeFilename(title, fallback);
-  return dedupeName(
-    base,
-    dirState()
+  // Names the Space index does not know are taken too: a folder the user keeps
+  // in the Workspace root (or a leftover import) must never be replaced by a
+  // new Space that happens to share its name.
+  return dedupeName(base, [
+    ...dirState()
       .index.list()
       .map((entry) => entry.filename),
-  );
+    ...dirState().entryNames,
+  ]);
 }
 
 export function registerCanvasDir(
