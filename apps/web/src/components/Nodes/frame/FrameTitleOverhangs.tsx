@@ -6,13 +6,14 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { frameVisualMetricsForSize } from './frameDesign';
-import { FrameHeader, useFrameTitleInfo } from './FrameHeader';
+import { FrameHeader } from './FrameHeader';
 import {
   getFrameHeaderMetrics,
   getFrameTitleMetrics,
   getFrameTitleScale,
 } from './frameHeaderMetrics';
 import { useFrameRegionVisible } from './FrameZoomContext';
+import { useFrameTitleInfo } from './useFrameTitleInfo';
 import { FAR_TITLE_TYPOGRAPHY } from '../design/farZoomDesign';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 

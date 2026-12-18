@@ -28,10 +28,11 @@ import { canStartEditing } from '@/store/canvasPresence/editLock';
 import useCanvasStore from '@/store/canvasStore.ts';
 
 import { FRAME_DESIGN_CONFIG, frameVisualMetricsForSize } from './frameDesign';
-import { FrameZoomHeader, useFrameTitleInfo } from './FrameHeader.tsx';
+import { FrameZoomHeader } from './FrameHeader.tsx';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics.ts';
 import { FrameRegionOverlay } from './FrameRegionLabel';
 import { shouldPreserveFrameAspectRatio } from './frameResizePolicy.ts';
+import { useFrameTitleInfo } from './useFrameTitleInfo';
 
 import type { CanvasFrameNodeData } from '@/components/Nodes/types.ts';
 import type { Node, NodeProps } from '@xyflow/react';
