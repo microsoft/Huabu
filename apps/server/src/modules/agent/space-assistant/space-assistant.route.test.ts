@@ -49,6 +49,7 @@ import { WorkspaceActivationInProgressError } from '../../workspace.js';
 import type { SpaceDispatchView } from '@huabu/shared';
 
 const validBody = {
+  workspaceId: 'w1',
   requestId: 'req-1',
   canvasId: 'space-1',
   turn: { content: 'hello' },
@@ -133,6 +134,7 @@ describe('space assistant routes', () => {
   it.each([
     ['a body that does not fit', { ...validBody, extra: 1 }],
     ['no request id', { ...validBody, requestId: '' }],
+    ['no Workspace', { ...validBody, workspaceId: undefined }],
     ['a missing Agent', { ...validBody, agentBinding: undefined }],
     [
       'an empty message',

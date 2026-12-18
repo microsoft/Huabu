@@ -63,6 +63,7 @@ export class RouterPool {
   /** Routers being stopped, by key: a new one for the same key waits for it, as both use one thread. */
   private readonly stopping = new Map<string, Promise<void>>();
   private sweeper: NodeJS.Timeout | undefined;
+  private closed = false;
 
   constructor(
     private readonly config: RouterPoolConfig = DEFAULT_ROUTER_POOL_CONFIG,
@@ -77,6 +78,7 @@ export class RouterPool {
     profileId: string,
     onStarting?: () => void,
   ): Promise<SpaceRouter> {
+    this.assertOpen();
     this.armSweeper();
     const key = routerKey(spaceId);
     // A router that just failed to start is not tried for every message: an
@@ -95,6 +97,7 @@ export class RouterPool {
     await this.stopping.get(key);
     // Everything below is for the Workspace this call began in.
     const sameWorkspace = () => {
+      this.assertOpen();
       if (routerKey(spaceId) !== key)
         throw new RouterError(
           'router_unavailable',
@@ -127,6 +130,7 @@ export class RouterPool {
       entry.lastUsed = Date.now();
       if (entry.ready) onStarting?.();
       await entry.ready;
+      sameWorkspace();
       return entry.router;
     }
     // Reclaiming takes a moment; look again afterwards, since others may have taken the slot.
@@ -144,6 +148,7 @@ export class RouterPool {
     if (taken) {
       taken.lastUsed = Date.now();
       await taken.ready;
+      sameWorkspace();
       return taken.router;
     }
     const { maxLive: _maxLive, idleMs: _idleMs, ...routerConfig } = this.config;
@@ -178,6 +183,7 @@ export class RouterPool {
     this.entries.set(key, created);
     onStarting?.();
     await created.ready;
+    sameWorkspace();
     return router;
   }
 
@@ -209,7 +215,12 @@ export class RouterPool {
     const entry = this.entries.get(key);
     if (!entry) return;
     this.entries.delete(key);
-    const stopped = entry.router.stop().catch(() => undefined);
+    // A pending Profile lookup can still create a reserved session. Close it
+    // only after startup settles, even when shutdown overtakes preheat.
+    const stopped = (async () => {
+      await entry.ready?.catch(() => undefined);
+      await entry.router.stop();
+    })();
     this.stopping.set(key, stopped);
     try {
       await stopped;
@@ -218,10 +229,19 @@ export class RouterPool {
     }
   }
 
+  private assertOpen(): void {
+    if (this.closed)
+      throw new RouterError('router_unavailable', 'Router pool is closed');
+  }
+
   async stopAll(): Promise<void> {
+    this.closed = true;
     if (this.sweeper) clearInterval(this.sweeper);
     this.sweeper = undefined;
-    await Promise.all([...this.entries.keys()].map((id) => this.evict(id)));
+    await Promise.all([
+      ...this.stopping.values(),
+      ...[...this.entries.keys()].map((id) => this.evict(id)),
+    ]);
   }
 
   /** Oldest router that is neither starting nor busy. */

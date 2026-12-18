@@ -26,7 +26,7 @@ import { getWorkspaceHandle } from '../../workspace.js';
 
 import type { StorageProfile } from '../../storage/profile.js';
 import type { MountedTestStorage } from '../../storage/testing.js';
-import type { SpaceDispatchBody } from '@huabu/shared';
+import type { SpaceDispatchPayload } from '@huabu/shared';
 
 const PNG = `data:image/png;base64,${Buffer.from('not really a png').toString('base64')}`;
 
@@ -80,8 +80,8 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
     });
     const body = (
       requestId: string,
-      overrides: Partial<SpaceDispatchBody> = {},
-    ): SpaceDispatchBody => ({
+      overrides: Partial<SpaceDispatchPayload> = {},
+    ): SpaceDispatchPayload => ({
       requestId,
       canvasId,
       turn: {
@@ -201,6 +201,18 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
         'mine',
       ]);
       expect(await dispatchStore.stored()).toHaveLength(1);
+      expect(
+        await dispatchStore.get({
+          ...key('mine'),
+          workspaceId: 'another-workspace',
+        }),
+      ).toBeUndefined();
+      expect(
+        await dispatchStore.get({
+          ...key('theirs'),
+          workspaceId: 'another-workspace',
+        }),
+      ).toMatchObject({ workspaceId: 'another-workspace' });
     });
 
     it('changes one dispatch and leaves the others as they were', async () => {

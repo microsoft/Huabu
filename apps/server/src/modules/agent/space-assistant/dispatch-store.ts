@@ -42,7 +42,7 @@ import {
   getWorkspaceHandle,
 } from '../../workspace.js';
 
-import type { SpaceDispatchBody } from '@huabu/shared';
+import type { SpaceDispatchPayload } from '@huabu/shared';
 
 const log = getLogger('space-dispatch-store');
 
@@ -310,7 +310,7 @@ export const dispatchStore = {
    * second one.
    */
   async add(
-    body: SpaceDispatchBody,
+    body: SpaceDispatchPayload,
     context: {
       workspaceId: string;
       owner: string | null;
@@ -419,10 +419,7 @@ export const dispatchStore = {
   },
 
   async get(key: DispatchKey): Promise<DispatchRecord | undefined> {
-    const row = await ledger().read({
-      ...key,
-      workspaceId: workspaceId(),
-    });
+    const row = await ledger().read(key);
     return row && parse(row);
   },
 
@@ -447,8 +444,8 @@ export const dispatchStore = {
   },
 
   /** The message as it was sent, with its screenshot back in it. */
-  async fullBody(record: DispatchRecord): Promise<SpaceDispatchBody> {
-    if (!record.grounding) return record.body as SpaceDispatchBody;
+  async fullBody(record: DispatchRecord): Promise<SpaceDispatchPayload> {
+    if (!record.grounding) return record.body;
     const bytes = await readDispatchScreenshot(record);
     return {
       ...record.body,

@@ -99,13 +99,19 @@ export const spaceDispatchShapeSchema = z.strictObject({
   agentBinding: agentBindingSchema,
 });
 
+export type SpaceDispatchPayload = z.infer<typeof spaceDispatchShapeSchema>;
+
 /**
  * Body for `POST /api/space-assistant/dispatches`. The message must be one
  * `POST /api/agent` would accept, since it is queued into a conversation's
  * Inbox without passing that route.
  */
-export const spaceDispatchBodySchema = spaceDispatchShapeSchema.superRefine(
-  (body, context) =>
+export const spaceDispatchBodySchema = spaceDispatchShapeSchema
+  .extend({
+    /** Admission precondition only; the queue already owns its Workspace key. */
+    workspaceId: idSchema,
+  })
+  .superRefine((body, context) =>
     checkAgentRequestSemantics(
       { ...body.turn, canvasId: body.canvasId },
       {
@@ -113,7 +119,7 @@ export const spaceDispatchBodySchema = spaceDispatchShapeSchema.superRefine(
           context.addIssue({ ...issue, path: ['turn', ...issue.path] }),
       },
     ),
-);
+  );
 export type SpaceDispatchBody = z.infer<typeof spaceDispatchBodySchema>;
 
 export const SPACE_DISPATCH_PHASES = [

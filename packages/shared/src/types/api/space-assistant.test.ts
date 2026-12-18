@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { spaceDispatchBodySchema } from './space-assistant.js';
 
 const body = (turn: Record<string, unknown>) => ({
+  workspaceId: 'w1',
   requestId: 'req-1',
   canvasId: 'space-1',
   turn,

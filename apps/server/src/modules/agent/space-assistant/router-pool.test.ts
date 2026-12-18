@@ -107,6 +107,27 @@ afterEach(async () => {
 });
 
 describe('RouterPool', () => {
+  it('drains pending startup and rejects new sessions during shutdown', async () => {
+    const pool = newPool();
+    let resume!: () => void;
+    fake.startGate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const preheat = pool.ensure('a', 'claude');
+    await vi.waitFor(() => expect(fake.instances).toHaveLength(1));
+    const closing = pool.stopAll();
+    await expect(pool.ensure('b', 'claude')).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    expect(fake.events).toEqual(['start']);
+    resume();
+    await expect(preheat).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    await closing;
+    expect(fake.events).toEqual(['start', 'stopped']);
+  });
+
   it('keeps one router per Space', async () => {
     const pool = newPool();
     const a = await pool.ensure('a', 'claude');

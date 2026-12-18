@@ -78,19 +78,28 @@ import { renderInkOcrRaster } from '../../canvas/snapshot-nodes.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 
 import type { SpaceWorker, readSpaceWorkers } from './worker-table.js';
-import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
+import type {
+  SpaceDispatchBody,
+  SpaceDispatchPayload,
+  SpaceDispatchView,
+} from '@huabu/shared';
 import type { CanvasNode } from '@huabu/shared/canvas-engine';
 
-const body = (
+const payload = (
   requestId: string,
   content = 'make a chart',
-): SpaceDispatchBody => ({
+): SpaceDispatchPayload => ({
   requestId,
   canvasId: 'space-1',
   turn: { content },
   placement: { x: 0, y: 0 },
   sourceNodeIds: [],
   agentBinding: { kind: 'internal' },
+});
+
+const body = (requestId: string, content?: string): SpaceDispatchBody => ({
+  ...payload(requestId, content),
+  workspaceId: ws.id,
 });
 
 /** A dispatch of the Space every test sends to. */
@@ -848,11 +857,12 @@ describe('SpaceDispatchService', () => {
   it('does not show one Workspace the workers another has, nor hold it behind them', async () => {
     const { service, deps } = setup();
     // A dispatch of another Workspace that holds the same Space and worker ids.
-    await dispatchStore.add(
-      { ...body('foreign'), canvasId: 'space-1' },
-      { workspaceId: 'w-other', owner: null, routerProfileId: 'claude' },
-    );
-    await dispatchStore.update(key('foreign'), {
+    const { record } = await dispatchStore.add(payload('foreign'), {
+      workspaceId: 'w-other',
+      owner: null,
+      routerProfileId: 'claude',
+    });
+    await dispatchStore.update(record, {
       stage: 'decided',
       decision: {
         action: 'new_worker',
@@ -883,7 +893,7 @@ describe('SpaceDispatchService', () => {
 
   it('looks again for a message held behind an earlier one that another sender owns', async () => {
     const { service, deps, advance } = setup();
-    await dispatchStore.add(body('theirs'), {
+    await dispatchStore.add(payload('theirs'), {
       workspaceId: 'w1',
       owner: 'b'.repeat(32),
       routerProfileId: 'claude',
@@ -898,7 +908,7 @@ describe('SpaceDispatchService', () => {
         threadId: null,
       },
     });
-    await dispatchStore.add(body('mine'), {
+    await dispatchStore.add(payload('mine'), {
       workspaceId: 'w1',
       owner: null,
       routerProfileId: 'claude',
@@ -926,7 +936,7 @@ describe('SpaceDispatchService', () => {
   it('does not hold a message behind an earlier one for ever', async () => {
     const { service, deps, advance } = setup();
     // An earlier message of a sender who is not here, for the same worker.
-    await dispatchStore.add(body('theirs'), {
+    await dispatchStore.add(payload('theirs'), {
       workspaceId: 'w1',
       owner: 'b'.repeat(32),
       routerProfileId: 'claude',
@@ -939,7 +949,7 @@ describe('SpaceDispatchService', () => {
       threadId: null,
     };
     await dispatchStore.update(key('theirs'), { stage: 'decided', decision });
-    await dispatchStore.add(body('mine'), {
+    await dispatchStore.add(payload('mine'), {
       workspaceId: 'w1',
       owner: null,
       routerProfileId: 'claude',
@@ -1009,6 +1019,15 @@ describe('SpaceDispatchService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('rejects a copied Space before looking up a retry in the wrong Workspace', async () => {
+    const { service } = setup();
+    const request = body('r1');
+    ws.id = 'w2';
+    await expect(service.submit(request)).rejects.toThrow('Workspace changed');
+    expect(await dispatchStore.open()).toEqual([]);
+    expect(ws.leases).toBe(0);
   });
 
   it('refuses a message while a Workspace switch is pending, queuing nothing', async () => {
@@ -1088,7 +1107,7 @@ describe('SpaceDispatchService', () => {
     await service.submit(body('r1'));
     // The same ids already exist in the other Workspace.
     await dispatchStore.add(
-      body('r1'),
+      payload('r1'),
       { workspaceId: 'w2', owner: null, routerProfileId: null },
       1,
     );
@@ -1118,7 +1137,7 @@ describe('SpaceDispatchService', () => {
       createdAt: number,
     ) => {
       await dispatchStore.add(
-        { ...body(requestId), canvasId },
+        { ...payload(requestId), canvasId },
         { workspaceId: 'w1', owner: null, routerProfileId: null },
         createdAt,
       );

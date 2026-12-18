@@ -129,6 +129,7 @@ import { dispatchStore } from './dispatch-store.js';
 import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
 
 const body = (requestId: string): SpaceDispatchBody => ({
+  workspaceId: 'w1',
   requestId,
   canvasId: 'space-1',
   turn: { content: 'make a chart' },

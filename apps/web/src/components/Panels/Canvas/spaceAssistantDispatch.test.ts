@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   watch: vi.fn(),
   toast: vi.fn(),
   save: vi.fn(),
+  workspace: { workspaceId: 'w1', isSyncing: false },
   canvas: { canvasId: 'space-1', nodes: [] as Array<{ id: string }> },
   listeners: new Set<() => void>(),
 }));
@@ -19,6 +20,9 @@ vi.mock('@/api/spaceAssistant', () => ({
 vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));
 vi.mock('@/store/spaceDocumentStore', () => ({
   saveSpaceForSubmission: mocks.save,
+}));
+vi.mock('@/store/workspaceStore', () => ({
+  useWorkspaceStore: { getState: () => mocks.workspace },
 }));
 vi.mock('@/i18n', () => ({
   i18n: {
@@ -69,6 +73,7 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.canvas = { canvasId: 'space-1', nodes: [] };
+  mocks.workspace = { workspaceId: 'w1', isSyncing: false };
   mocks.listeners.clear();
   useImportPlaceholderStore.setState({ placeholders: [] });
   mocks.save.mockResolvedValue(undefined);
@@ -123,10 +128,24 @@ describe('sendToSpaceAssistant', () => {
     void second;
   });
 
+  it('does not send a saved selection to a copied Space after switching Workspaces', async () => {
+    mocks.save.mockImplementationOnce(async () => {
+      mocks.workspace.workspaceId = 'w2';
+    });
+    expect(await send()).toBe(false);
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('spaceHierarchy.workspaceChanged'),
+      { tone: 'danger' },
+    );
+  });
+
   it('sends one request that carries the placement, sources and Agent', async () => {
     await send();
     const body = mocks.submit.mock.calls[0]?.[0];
     expect(body).toMatchObject({
+      workspaceId: 'w1',
       canvasId: 'space-1',
       turn: { content: 'make a chart' },
       sourceNodeIds: ['n1'],

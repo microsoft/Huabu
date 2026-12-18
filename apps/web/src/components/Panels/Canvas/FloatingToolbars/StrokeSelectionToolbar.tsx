@@ -73,6 +73,7 @@ import { useInkSigilStore } from '@/store/inkSigilStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
 import { usePreviewWorkspaceStore } from '@/store/previewWorkspace/store';
 import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import './NodeToolbar.css';
 
@@ -137,6 +138,7 @@ type InkSubmissionAttempt = InkSubmissionBase &
     | {
         session?: undefined;
         space: {
+          workspaceId: string | null;
           source: { x: number; y: number; width: number; height: number };
           nodeIds: string[];
           /** The same for every try of this submission, so a lost answer does not make a second dispatch. */
@@ -728,6 +730,7 @@ export const StrokeSelectionToolbar = () => {
               sources: capturedSources,
               inkResources: selectedSigils.references,
               space: {
+                workspaceId: useWorkspaceStore.getState().workspaceId,
                 requestId: createId('request'),
                 source: sourceBounds,
                 nodeIds: [
@@ -833,6 +836,10 @@ export const StrokeSelectionToolbar = () => {
       }
 
       if (attempt.space) {
+        if (
+          attempt.space.workspaceId !== useWorkspaceStore.getState().workspaceId
+        )
+          throw new Error(t('spaceHierarchy.workspaceChanged'));
         const accepted = await sendToSpaceAssistant({
           canvasId: canvas.canvasId,
           turn: {

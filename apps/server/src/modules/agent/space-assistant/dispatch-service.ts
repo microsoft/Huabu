@@ -95,8 +95,8 @@ export class SpaceAssistantDisabledError extends Error {
 
 /** The request id was used for a different Space or Workspace. */
 export class DispatchConflictError extends Error {
-  constructor() {
-    super('This request id belongs to another dispatch');
+  constructor(message = 'This request id belongs to another dispatch') {
+    super(message);
     this.name = 'DispatchConflictError';
   }
 }
@@ -276,13 +276,19 @@ export class SpaceDispatchService {
    * Accept a dispatch. The same request id answers with the dispatch it
    * already started, so a page may retry freely.
    */
-  async submit(body: SpaceDispatchBody): Promise<SpaceDispatchView> {
+  async submit({
+    workspaceId,
+    ...body
+  }: SpaceDispatchBody): Promise<SpaceDispatchView> {
     // The Workspace this message is sent in and held still from before the
     // first await: a switch while the settings are read must not queue it in
     // another Workspace, or queue it and then refuse it as someone else's.
-    const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
     const lease = acquireWorkspaceOperationLease();
     try {
+      if (workspaceId !== getWorkspaceHandle()?.workspaceId)
+        throw new DispatchConflictError(
+          'The Workspace changed before submission',
+        );
       const settings = await getSpaceAssistantSettings();
       if (!settings.enabled) throw new SpaceAssistantDisabledError();
       const existing = await this.deps.store.get({ ...body, workspaceId });

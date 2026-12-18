@@ -21,6 +21,7 @@ import {
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
 import { saveSpaceForSubmission } from '@/store/spaceDocumentStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 import { getMountedCanvasViewportCenter } from '@/utils/canvasViewport';
 
 import type {
@@ -170,6 +171,11 @@ export async function sendToSpaceAssistant(
   send: SpaceAssistantSend,
 ): Promise<boolean> {
   const { canvasId } = send;
+  const { workspaceId, isSyncing } = useWorkspaceStore.getState();
+  if (!workspaceId || isSyncing) {
+    toast(i18n.t('spaceHierarchy.workspaceChanged'), { tone: 'danger' });
+    return false;
+  }
   const requestId = send.requestId ?? createId('request');
   const cardId = `${IMPORT_PLACEHOLDER_ID_PREFIX}space-${requestId}`;
   const size = getNodeDefaultSize('question');
@@ -221,6 +227,7 @@ export async function sendToSpaceAssistant(
   };
 
   const body: SpaceDispatchBody = {
+    workspaceId,
     requestId,
     canvasId,
     turn: withSelectionText(canvasId, send.turn),
@@ -233,6 +240,9 @@ export async function sendToSpaceAssistant(
     // As an ordinary turn does: what the message is about, drawn strokes
     // included, is read from storage by the Server, so it must be saved first.
     await saveSpaceForSubmission(canvasId);
+    const current = useWorkspaceStore.getState();
+    if (current.workspaceId !== workspaceId || current.isSyncing)
+      throw new Error(i18n.t('spaceHierarchy.workspaceChanged'));
     await submitSpaceDispatch(body);
   } catch (error) {
     clear();

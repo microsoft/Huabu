@@ -52,6 +52,8 @@ Each dispatch records its Workspace and its sender and runs inside that Workspac
 
 ## Routers
 
+Server shutdown closes the pool to new requests and waits for pending starts before closing their reserved sessions, including sessions still resolving a Profile when shutdown began.
+
 One router per Space ([router-session.ts](../../apps/server/src/modules/agent/space-assistant/router-session.ts)): an external-agent conversation in the Space's own ACP namespace, started as a reserved, idle-exempt agentlet session so it takes no `maxAgents` capacity (`launchPolicy.reserved`, `idleTimeoutSecs: 0`) and with the harness's own session options set through `sessionNewMeta`: only `Read`, `Grep` and `Glob`, no user or project settings, no prompt suggestions, and the router's system prompt ([router-prompt.ts](../../apps/server/src/modules/agent/space-assistant/router-prompt.ts)) in place of the harness's. This keeps a request's context near 4k tokens.
 
 - Every request carries everything the router needs; its history is never relied on.
@@ -69,6 +71,8 @@ The artifact sweep ([canvas-storage.md §3.4](./canvas-storage.md#34-artifact-sw
 Two choices here depart from how the storage docs describe the extension substrate, and are accepted. The table is the Workspace's, not a Space's, but the only sanctioned way to a SQL backend's connection is a Space's extension, so a read of the Workspace goes through any Space that has the namespace (found once, kept, and looked for again if that Space goes), and a write creates the namespace of the Space it is for; reads never create one, so they take no write lock. And `backends/sql/dispatch-ledger.ts` imports the Disk path helper directly, because the ledger is the one owner whose Disk form is a SQLite file of the same table rather than a different store; the other files in `sql/` stay dialect-neutral.
 
 ## Settings and wire contracts
+
+`POST /api/space-assistant/dispatches` requires the originating `workspaceId`. The page checks it across screenshot capture and saving; the Server checks it under the Workspace lease before looking up a retry or queuing anything (`409 dispatch_conflict` on mismatch). It is an admission constraint, not a way to select a Workspace. The stored message shape stays unchanged; recovery reads the exact Workspace, Space and request key on the queue record.
 
 `GET/PUT /api/space-assistant/settings` (`{ enabled, routerProfileId? }`, personal record `space-assistant`, default off). All wire schemas are in [space-assistant.ts](../../packages/shared/src/types/api/space-assistant.ts). Authorization is the ordinary Space guard on `canvasId`; a dispatch is read only through the Space it belongs to.
 

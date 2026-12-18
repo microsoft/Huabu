@@ -34,6 +34,7 @@ import {
   usePreviewWorkspaceStore,
 } from '@/store/previewWorkspace/store';
 import { useSpaceAssistantStore } from '@/store/spaceAssistantStore';
+import { useWorkspaceStore } from '@/store/workspaceStore';
 
 import { StrokeSelectionToolbar } from './StrokeSelectionToolbar';
 
@@ -2682,6 +2683,41 @@ describe('StrokeSelectionToolbar Ink submission', () => {
     });
     afterEach(() => {
       useSpaceAssistantStore.setState({ enabled: false, loaded: true });
+    });
+
+    it('does not forward a mixed selection when the Workspace changes during capture', async () => {
+      const previous = useWorkspaceStore.getState().workspaceId;
+      useWorkspaceStore.setState({ workspaceId: 'w1' });
+      try {
+        useCanvasStore.getState()._setStateRaw({
+          nodes: [
+            {
+              id: 'sketch-1',
+              type: 'sketch',
+              selected: true,
+              position: { x: 0, y: 0 },
+              data: {},
+            },
+            {
+              id: 'note-1',
+              type: 'note',
+              selected: true,
+              position: { x: 120, y: 0 },
+              data: {},
+            },
+          ],
+        });
+        mocks.blobToDataUrl.mockImplementationOnce(async () => {
+          useWorkspaceStore.setState({ workspaceId: 'w2' });
+          return 'data:image/png;base64,cG5n';
+        });
+        const button = await renderToolbar();
+        await act(async () => button.click());
+        expect(mocks.blobToDataUrl).toHaveBeenCalledOnce();
+        expect(mocks.sendToSpace).not.toHaveBeenCalled();
+      } finally {
+        useWorkspaceStore.setState({ workspaceId: previous });
+      }
     });
 
     it('sends the selection without making a conversation, then clears it', async () => {
