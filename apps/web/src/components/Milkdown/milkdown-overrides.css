@@ -248,6 +248,26 @@
   margin-top: 0.5rem;
 }
 
+/* Lists already scale the inherited font size. Keep Note overrides authoritative. */
+.milkdown .ProseMirror :where(li) h1 {
+  font-size: 1.715em;
+}
+.milkdown .ProseMirror :where(li) h2 {
+  font-size: 1.375em;
+}
+.milkdown .ProseMirror :where(li) h3 {
+  font-size: 1.2em;
+}
+.milkdown .ProseMirror :where(li) h4 {
+  font-size: 1.085em;
+}
+.milkdown .ProseMirror :where(li) h5 {
+  font-size: 1em;
+}
+.milkdown .ProseMirror :where(li) h6 {
+  font-size: 0.915em;
+}
+
 /* Limit node typography to canvas Notes and their offscreen measurer. */
 .huabu-note-content-host .ProseMirror h1 {
   font-size: var(--node-title-size);
@@ -378,6 +398,14 @@
   padding: 0.5rem 0.625rem;
   font-size: calc(0.8125rem * var(--preview-text-scale, 1));
   line-height: 1.5;
+}
+
+/* Crepe fences use CodeMirror, not pre; preserve its inherited typography. */
+.milkdown .ProseMirror .milkdown-code-block .cm-editor {
+  font-size: calc(1em * var(--preview-text-scale, 1));
+}
+.milkdown .ProseMirror :where(li) .milkdown-code-block .cm-editor {
+  font-size: 1em;
 }
 
 /* Table borders. Crepe mixes `--crepe-color-outline` with 80%

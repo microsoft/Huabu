@@ -28,6 +28,8 @@ The implementation originated in the [Unified Preview Workspace proposal](../pro
 
 ## 1. Ownership boundaries
 
+Note and Markdown preview text sizing applies once to list-contained headings and rendered fenced-code editors, including nested lists. Fenced code retains CodeMirror's default font family and line-height ratio; resetting the preview scale restores its original typography.
+
 Large canvas Note, PDF, and Web nodes also support an inline reading layer, independently of Preview Workspace tabs. The activation thresholds and selection rules live in [canvas-zoom-rendering.md](./canvas-zoom-rendering.md). Canvas PDF reading reuses the virtualized page pipeline without preview search/capture/header controls; canvas Web reading shows a remote page as the same extracted reader the expanded preview falls back to, and never loads the site itself; a page stored in the Space is framed live. Inline reading never opens a tab or claims Preview Workspace keyboard shortcuts.
 
 Preview Workspace owns presentation topology: open tabs, tab order, active tabs, groups, split ratio, transient inspection state, and runtime requests addressed to a tab.
