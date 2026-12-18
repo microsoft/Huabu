@@ -72,12 +72,14 @@ import {
   SpaceNotFoundError,
 } from './dispatch-service.js';
 import { resetDispatchStorage } from './dispatch-storage.test-support.js';
-import { dispatchStore } from './dispatch-store.js';
+import { dispatchStore, type DispatchRecord } from './dispatch-store.js';
 import { RouterError } from './router-session.js';
+import { renderInkOcrRaster } from '../../canvas/snapshot-nodes.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 
-import type { SpaceWorker } from './worker-table.js';
+import type { SpaceWorker, readSpaceWorkers } from './worker-table.js';
 import type { SpaceDispatchBody, SpaceDispatchView } from '@huabu/shared';
+import type { CanvasNode } from '@huabu/shared/canvas-engine';
 
 const body = (
   requestId: string,
@@ -109,7 +111,10 @@ function setup(overrides: Record<string, unknown> = {}) {
   let clock = Date.now();
   const deps = {
     store: dispatchStore,
-    readWorkers: vi.fn(async () => [worker] as SpaceWorker[] | null),
+    readWorkers: vi.fn<typeof readSpaceWorkers>(async () => ({
+      workers: [worker],
+      nodes: [],
+    })),
     canWrite: vi.fn(async () => true),
     decide: vi.fn(),
     deliverNewWorker: vi.fn(
@@ -174,6 +179,155 @@ beforeEach(() => {
 });
 
 describe('SpaceDispatchService', () => {
+  const sketch: CanvasNode = {
+    id: 'sk',
+    type: 'sketch',
+    position: { x: 0, y: 0 },
+    style: { width: 120, height: 120 },
+    data: {
+      type: 'sketch',
+      initialSize: { width: 120, height: 120 },
+      strokes: [
+        {
+          id: 'selected',
+          points: [
+            [10, 10],
+            [20, 50],
+            [40, 15],
+          ],
+          color: 'black',
+          size: 4,
+        },
+        {
+          id: 'other',
+          points: [
+            [80, 80],
+            [100, 110],
+          ],
+          color: 'black',
+          size: 4,
+        },
+      ],
+    },
+  };
+  const ink = (strokeIds = ['selected']): SpaceDispatchBody => ({
+    ...body('r1'),
+    turn: {
+      content: '',
+      inputKind: 'ink-intent',
+      canvasContext: {
+        selectedNodes: [{ id: 'sk', type: 'sketch', strokeIds }],
+      },
+    },
+  });
+  const strokeSubsets = [{ nodeId: 'sk', strokeIds: ['selected'] }];
+  function withCrop(request: SpaceDispatchBody, png: Buffer) {
+    request.turn.canvasContext?.selectedNodes?.push({
+      id: 'note',
+      type: 'note',
+    });
+    request.turn.groundingVisual = {
+      kind: 'visible-canvas',
+      dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+      viewport: {
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 120,
+        devicePixelRatio: 1,
+        zoom: 1,
+      },
+      crop: { x: 0, y: 0, width: 120, height: 120 },
+      selectedNodeIds: ['note'],
+      strokeSubsets,
+    };
+  }
+
+  it.each([false, true])(
+    'routes selected strokes with only their own optional crop (mixed: %s)',
+    async (mixed) => {
+      let delivered: SpaceDispatchBody['turn'] | undefined;
+      const { service, deps } = setup({
+        deliverToWorker: async (record: DispatchRecord) => {
+          delivered = (await dispatchStore.fullBody(record)).turn;
+          return {
+            kind: 'to_worker',
+            nodeId: 'node-w',
+            threadId: 'thread-w',
+            title: 'Chart',
+            delivery: 'new_turn',
+          };
+        },
+      });
+      deps.readWorkers.mockResolvedValue({
+        workers: [worker],
+        nodes: [sketch],
+      });
+      const request = ink();
+      const selected = await renderInkOcrRaster([sketch], strokeSubsets);
+      const expected = [selected.png.toString('base64')];
+      if (mixed) {
+        const crop = await renderInkOcrRaster(
+          [sketch],
+          [{ nodeId: 'sk', strokeIds: ['other'] }],
+        );
+        expected.push(crop.png.toString('base64'));
+        withCrop(request, crop.png);
+      }
+      deps.decide.mockResolvedValue({
+        spaceId: 'space-1',
+        action: 'to_worker',
+        worker: 'w1',
+        title: '',
+      });
+      await service.submit(request);
+      expect((await settled(service, 'r1')).outcome?.kind).toBe('to_worker');
+      expect(deps.decide.mock.calls[0][2].images).toEqual(
+        expected.map((data) => ({
+          type: 'image',
+          mimeType: 'image/png',
+          data,
+        })),
+      );
+      expect(delivered).toEqual(request.turn);
+    },
+  );
+
+  it('does not route on incomplete strokes', async () => {
+    const { service, deps } = setup();
+    deps.readWorkers.mockResolvedValue({ workers: [worker], nodes: [sketch] });
+    await service.submit(ink(['selected', 'missing']));
+    expect((await settled(service, 'r1')).degraded).toBe('router_unavailable');
+    expect(deps.decide).not.toHaveBeenCalled();
+  });
+
+  it('does not forward a small crop claiming excessive pixel dimensions', async () => {
+    const { service, deps } = setup();
+    deps.readWorkers.mockResolvedValue({ workers: [worker], nodes: [sketch] });
+    const request = ink();
+    const { png } = await renderInkOcrRaster([sketch], strokeSubsets);
+    png.writeUInt32BE(1_000_000_000, 16);
+    withCrop(request, png);
+    await service.submit(request);
+    expect((await settled(service, 'r1')).degraded).toBe('router_unavailable');
+    expect(deps.decide).not.toHaveBeenCalled();
+  });
+
+  it('uses a new worker rather than retrying without vision', async () => {
+    const { service, deps } = setup();
+    deps.readWorkers.mockResolvedValue({ workers: [worker], nodes: [sketch] });
+    deps.decide.mockRejectedValue(
+      new RouterError('router_unavailable', 'ACP image input unsupported'),
+    );
+    await service.submit(ink());
+    expect(await settled(service, 'r1')).toMatchObject({
+      degraded: 'router_unavailable',
+      outcome: { kind: 'new_worker' },
+    });
+    expect(deps.decide).toHaveBeenCalledTimes(1);
+    expect(deps.decide.mock.calls[0][2].images).toHaveLength(1);
+  });
+
   it('starts the worker the router chose and records the outcome', async () => {
     const { service, deps } = setup();
     deps.decide.mockResolvedValue({
@@ -512,7 +666,7 @@ describe('SpaceDispatchService', () => {
     let whileDelivering = -1;
     deps.readWorkers.mockImplementation(async () => {
       whileReading = ws.leases;
-      return [];
+      return { workers: [], nodes: [] };
     });
     deps.decide.mockImplementation(async () => {
       whileThinking = ws.leases;

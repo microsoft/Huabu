@@ -16,6 +16,7 @@ const script = vi.hoisted(() => ({
     delayMs?: number;
   }>,
   prompts: [] as string[],
+  rendered: [] as unknown[],
   closed: [] as string[],
   created: [] as unknown[],
   /** What the Profile says it runs on. */
@@ -45,8 +46,12 @@ vi.mock('../agenetes/drivers.js', () => ({
     create: async (spec: unknown) => {
       script.created.push(spec);
       return {
-        async *run(input: { content: string }, ctx: { signal: AbortSignal }) {
+        async *run(
+          input: { content: string; rendered: unknown },
+          ctx: { signal: AbortSignal },
+        ) {
           script.prompts.push(input.content);
+          script.rendered.push(input.rendered);
           const turn = script.turns.shift() ?? { events: [] };
           for (const event of turn.events) {
             if (ctx.signal.aborted) return;
@@ -105,12 +110,37 @@ async function started(overrides: Partial<typeof config> = {}) {
 beforeEach(() => {
   script.turns = [];
   script.prompts = [];
+  script.rendered = [];
   script.closed = [];
   script.created = [];
   script.profile = { agentletId: 'a', executionRevision: 1 };
 });
 
 describe('SpaceRouter', () => {
+  it('sends images as native parts only on the turn they belong to', async () => {
+    const router = await started();
+    const images = ['aW5r', 'Y3JvcA=='].map((data) => ({
+      type: 'image' as const,
+      mimeType: 'image/png',
+      data,
+    }));
+    script.turns.push(
+      { events: [text(decision())] },
+      { events: [text(decision())] },
+    );
+    await router.decide('look', [], { ...options(), images });
+    await router.decide('hello', [], options());
+    expect(script.rendered[1]).toEqual([
+      {
+        type: 'parts',
+        parts: [{ type: 'text', text: script.prompts[1] }, ...images],
+      },
+    ]);
+    expect(script.rendered[2]).toEqual([
+      { type: 'text', text: script.prompts[2] },
+    ]);
+  });
+
   it('starts a session with only read-only tools and no host context', async () => {
     await started();
     const spec = script.created[0] as {

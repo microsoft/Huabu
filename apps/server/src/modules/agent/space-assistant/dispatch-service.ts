@@ -29,9 +29,10 @@ import {
   WorkerGoneError,
 } from './dispatch-delivery.js';
 import { dispatchStore } from './dispatch-store.js';
+import { routerImages, type RouterImage } from './router-images.js';
 import { routerPool } from './router-pool.js';
 import { MAX_WORKERS_SHOWN, workerIndex } from './router-prompt.js';
-import { RouterError } from './router-session.js';
+import { RouterError, type RouterOptions } from './router-session.js';
 import {
   getSpaceAssistantSettings,
   resolveRouterProfileId,
@@ -162,16 +163,13 @@ type Decision = NonNullable<DispatchRecord['decision']>;
 
 interface Dependencies {
   store: Pick<typeof dispatchStore, 'add' | 'update' | 'get' | 'open'>;
-  readWorkers: (canvasId: string) => Promise<SpaceWorker[] | null>;
+  readWorkers: typeof readSpaceWorkers;
   /** Whether the sender may write to the Space now, not when they sent the message. */
   canWrite: (canvasId: string) => Promise<boolean>;
   decide: (
     record: DispatchRecord,
     workers: readonly SpaceWorker[],
-    options: {
-      signal: AbortSignal;
-      onPhase: (phase: SpaceDispatchPhase) => void;
-    },
+    options: RouterOptions,
   ) => Promise<RouterDecision>;
   deliverNewWorker: typeof deliverNewWorker;
   deliverToWorker: typeof deliverToWorker;
@@ -194,7 +192,7 @@ const defaultDependencies: Dependencies = {
       record.routerProfileId,
       routerMessage(record.body.turn),
       workers,
-      { signal: options.signal, onPhase: options.onPhase },
+      options,
     );
   },
   deliverNewWorker,
@@ -548,14 +546,38 @@ export class SpaceDispatchService {
           // The sender may have lost the Space since they sent it: nothing is done for them then.
           if (!(await this.deps.canWrite(current.canvasId)))
             return { failed: new SpaceAccessLostError() };
-          const workers = await this.workersFor(current);
-          return workers
-            ? { workers }
-            : { failed: new SpaceNotFoundError(current.canvasId) };
+          const snapshot = await this.deps.readWorkers(current.canvasId);
+          if (!snapshot)
+            return { failed: new SpaceNotFoundError(current.canvasId) };
+          const workers = await this.workersFor(current, snapshot.workers);
+          if (
+            !current.routerProfileId ||
+            current.body.turn.inputKind !== 'ink-intent'
+          )
+            return { workers };
+          try {
+            return {
+              workers,
+              images: await routerImages(current, snapshot.nodes),
+            };
+          } catch (error) {
+            log.warn(
+              { requestId: current.requestId, error },
+              'Router could not prepare the selected Ink',
+            );
+            return {
+              fallback: {
+                decision: newWorkerDecision(''),
+                degraded: 'router_unavailable' as const,
+              },
+            };
+          }
         });
         if (!read) return;
         if (read.failed) return void (await this.fail(record, read.failed));
-        const asked = await this.askRouter(current, read.workers);
+        const asked =
+          read.fallback ??
+          (await this.askRouter(current, read.workers, read.images));
         const decided = await this.inWorkspace(current, () =>
           this.recordDecision(current, asked),
         );
@@ -653,12 +675,11 @@ export class SpaceDispatchService {
     );
   }
 
-  /** The Space's workers as the router is told of them, or null when the Space is gone. */
+  /** Include workers reserved by earlier decisions but not yet on the canvas. */
   private async workersFor(
     record: DispatchRecord,
-  ): Promise<SpaceWorker[] | null> {
-    const existing = await this.deps.readWorkers(record.canvasId);
-    if (!existing) return null;
+    existing: SpaceWorker[],
+  ): Promise<SpaceWorker[]> {
     return [
       ...existing,
       ...(await this.pendingWorkers(record)).filter(
@@ -671,6 +692,7 @@ export class SpaceDispatchService {
   private async askRouter(
     record: DispatchRecord,
     workers: readonly SpaceWorker[],
+    images?: RouterImage[],
   ): Promise<{
     decision: Decision;
     degraded: SpaceDispatchDegradedReason | undefined;
@@ -682,6 +704,7 @@ export class SpaceDispatchService {
     try {
       chosen = await deadline(
         this.deps.decide(record, workers, {
+          images,
           signal: controller.signal,
           onPhase: (phase) => this.setLive(record, phase),
         }),

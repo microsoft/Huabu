@@ -7,12 +7,7 @@ import { MAX_WORKERS_SHOWN } from './router-prompt.js';
 import { space } from '../../storage/index.js';
 
 import type { RouterWorker } from '@huabu/shared';
-
-interface StoredNode {
-  id: string;
-  type?: string;
-  data?: Record<string, unknown>;
-}
+import type { CanvasNode } from '@huabu/shared/canvas-engine';
 
 /** An Agent Node of the Space that can receive a message. */
 export interface SpaceWorker extends RouterWorker {
@@ -27,10 +22,11 @@ export interface SpaceWorker extends RouterWorker {
  */
 export async function readSpaceWorkers(
   canvasId: string,
-): Promise<SpaceWorker[] | null> {
+): Promise<{ workers: SpaceWorker[]; nodes: CanvasNode[] } | null> {
   const canvas = await space(canvasId).read();
   if (!canvas) return null;
-  const agents = (canvas.state.nodes as StoredNode[])
+  const nodes = canvas.state.nodes as CanvasNode[];
+  const agents = nodes
     .filter(
       (node) =>
         node.type === 'question' &&
@@ -42,7 +38,7 @@ export async function readSpaceWorkers(
   const records = await space(canvasId).nodes.readMany(
     agents.map((node) => node.id),
   );
-  return agents.map((node) => {
+  const workers = agents.map((node) => {
     const label = records.get(node.id)?.record.label;
     return {
       nodeId: node.id,
@@ -51,4 +47,5 @@ export async function readSpaceWorkers(
       status: getQuestionNodeStatus(node.data),
     };
   });
+  return { workers, nodes };
 }

@@ -16,7 +16,7 @@ import { RouterError, SpaceRouter } from './router-session.js';
 import { getLogger } from '../../../utils/logger.js';
 import { getWorkspaceHandle } from '../../workspace.js';
 
-import type { RouterConfig, RouterPhase } from './router-session.js';
+import type { RouterConfig, RouterOptions } from './router-session.js';
 import type { RouterDecision, RouterWorker } from '@huabu/shared';
 
 const log = getLogger('space-router-pool');
@@ -187,10 +187,7 @@ export class RouterPool {
     profileId: string,
     message: string,
     workers: readonly RouterWorker[],
-    options: {
-      signal: AbortSignal;
-      onPhase?: (phase: RouterPhase | 'starting') => void;
-    },
+    options: RouterOptions,
   ): Promise<RouterDecision> {
     const key = routerKey(spaceId);
     const router = await this.ensure(spaceId, profileId, () =>

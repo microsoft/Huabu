@@ -39,6 +39,7 @@ import {
 import { agenetes, EXTERNAL_DRIVER_KIND } from '../agenetes/drivers.js';
 import { requireSelectableAgentProfile } from '../selectable-agent-profile.js';
 
+import type { RouterImage } from './router-images.js';
 import type { AcpCreateSpec, AcpTurnCtx } from '@agenetes/acp-driver';
 import type {
   RouterDecision,
@@ -73,8 +74,12 @@ export interface RouterConfig {
   compactAtTokens: number;
 }
 
-/** What a router is doing, for the page's progress line. */
-export type RouterPhase = 'compacting' | 'thinking';
+/** Per-request inputs, never reused for warm-up or compaction. */
+export interface RouterOptions {
+  signal: AbortSignal;
+  onPhase?: (phase: 'starting' | 'compacting' | 'thinking') => void;
+  images?: RouterImage[];
+}
 
 interface Turn {
   text: string;
@@ -236,7 +241,7 @@ export class SpaceRouter {
   decide(
     message: string,
     workers: readonly RouterWorker[],
-    options: { signal: AbortSignal; onPhase?: (phase: RouterPhase) => void },
+    options: RouterOptions,
   ): Promise<RouterDecision> {
     this.pending += 1;
     // A request that arrives while a compaction is queued or running waits for it.
@@ -254,7 +259,7 @@ export class SpaceRouter {
   private async serve(
     message: string,
     workers: readonly RouterWorker[],
-    options: { signal: AbortSignal; onPhase?: (phase: RouterPhase) => void },
+    options: RouterOptions,
   ): Promise<RouterDecision> {
     const handle = this.handle;
     if (!handle || this.unhealthy) {
@@ -269,6 +274,7 @@ export class SpaceRouter {
       renderRouterRequest(this.spaceId, message, workers),
       this.config.turnTimeoutMs,
       options.signal,
+      options.images,
     );
     if (turn.failure) {
       // A turn that was only cancelled and ended when told to leaves a session
@@ -323,6 +329,7 @@ export class SpaceRouter {
     prompt: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    images: RouterImage[] = [],
   ): Promise<Turn> {
     const result: Turn = { text: '', usedTokens: null };
     const controller = new AbortController();
@@ -357,7 +364,14 @@ export class SpaceRouter {
           {
             type: 'huabu.space-router',
             content: prompt,
-            rendered: [{ type: 'text', text: prompt }],
+            rendered: images.length
+              ? [
+                  {
+                    type: 'parts',
+                    parts: [{ type: 'text', text: prompt }, ...images],
+                  },
+                ]
+              : [{ type: 'text', text: prompt }],
           },
           ctx,
         )) {

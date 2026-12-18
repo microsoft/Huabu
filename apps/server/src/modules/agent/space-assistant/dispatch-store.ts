@@ -151,6 +151,16 @@ const blobName = (requestId: string): string =>
 
 const PNG_PREFIX = 'data:image/png;base64,';
 
+export async function readDispatchScreenshot(record: DispatchRecord) {
+  if (!record.grounding || record.grounding.blob !== blobName(record.requestId))
+    throw new Error('Invalid dispatch screenshot reference');
+  const bytes = await space(record.canvasId).uploads.read(
+    record.grounding.blob,
+  );
+  if (!bytes) throw new Error('The screenshot of a dispatch is missing');
+  return bytes;
+}
+
 /** The screenshot blobs a dispatch owns: the one it carries and one it has yet to delete. */
 const blobsOf = (record: DispatchRecord): string[] => [
   ...(record.grounding ? [record.grounding.blob] : []),
@@ -439,10 +449,7 @@ export const dispatchStore = {
   /** The message as it was sent, with its screenshot back in it. */
   async fullBody(record: DispatchRecord): Promise<SpaceDispatchBody> {
     if (!record.grounding) return record.body as SpaceDispatchBody;
-    const bytes = await space(record.canvasId).uploads.read(
-      record.grounding.blob,
-    );
-    if (!bytes) throw new Error('The screenshot of a dispatch is missing');
+    const bytes = await readDispatchScreenshot(record);
     return {
       ...record.body,
       turn: {

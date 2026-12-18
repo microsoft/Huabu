@@ -144,13 +144,15 @@ function boot(decision: {
 }) {
   return new SpaceDispatchService({
     store: dispatchStore,
-    readWorkers: async () =>
-      world.nodes.map((n) => ({
+    readWorkers: async () => ({
+      nodes: [],
+      workers: world.nodes.map((n) => ({
         nodeId: n.id,
         threadId: n.data.threadId,
         title: 'Chart',
         status: 'idle' as const,
       })),
+    }),
     canWrite: async () => true,
     decide: async () => ({
       spaceId: 'space-1',
