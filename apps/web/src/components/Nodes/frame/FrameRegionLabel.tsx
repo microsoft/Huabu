@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 import { useInternalNode, useStore, ViewportPortal } from '@xyflow/react';
-import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 
 import { getNodeSize } from '@huabu/shared/canvas-engine';
 
@@ -251,28 +251,6 @@ export function FrameRegionLabel({
           {countBadge()}
         </div>
       )}
-    </div>
-  );
-}
-
-/** Header lifecycle stays mounted; only a visible replacement hides it. */
-export function FrameZoomHeader({
-  id,
-  children,
-}: {
-  id: string;
-  children: ReactNode;
-}) {
-  const visible = useFrameRegionVisible(id);
-  return (
-    <div
-      data-frame-header=""
-      className="pointer-events-none absolute inset-0"
-      inert={visible || undefined}
-      aria-hidden={visible || undefined}
-      style={{ visibility: visible ? 'hidden' : undefined }}
-    >
-      {children}
     </div>
   );
 }

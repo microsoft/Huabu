@@ -38,6 +38,7 @@ import { Loading } from '@/components/Common/Loading';
 import { AudioNode } from '@/components/Nodes/audio/AudioNode';
 import { DataNode } from '@/components/Nodes/data/DataNode';
 import { FileReferenceNode } from '@/components/Nodes/fileReference/FileReferenceNode';
+import { FrameTitleOverhangs } from '@/components/Nodes/frame/FrameTitleOverhangs';
 import {
   FrameZoomController,
   FrameZoomProvider,
@@ -1543,6 +1544,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
             elevateNodesOnSelect={false}
           >
             <FrameZoomController scopeKey={canvasId} />
+            <FrameTitleOverhangs />
             <StructuredDropOverlay />
             <CanvasGestures
               wrapperRef={wrapperRef}
