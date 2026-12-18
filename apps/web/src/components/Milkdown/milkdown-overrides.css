@@ -248,6 +248,26 @@
   margin-top: 0.5rem;
 }
 
+/* List headings already inherit the preview scale from their list item. */
+.milkdown .ProseMirror :where(li) h1 {
+  font-size: 1.715em;
+}
+.milkdown .ProseMirror :where(li) h2 {
+  font-size: 1.375em;
+}
+.milkdown .ProseMirror :where(li) h3 {
+  font-size: 1.2em;
+}
+.milkdown .ProseMirror :where(li) h4 {
+  font-size: 1.085em;
+}
+.milkdown .ProseMirror :where(li) h5 {
+  font-size: 1em;
+}
+.milkdown .ProseMirror :where(li) h6 {
+  font-size: 0.915em;
+}
+
 /* Limit node typography to canvas Notes and their offscreen measurer. */
 .huabu-note-content-host .ProseMirror h1 {
   font-size: var(--node-title-size);
