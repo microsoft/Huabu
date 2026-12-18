@@ -39,17 +39,20 @@ vi.mock('./AIMessage', () => ({
     isStreaming,
     enableComments,
     endStatus,
+    renderMermaid,
   }: {
     messageId: string;
     isStreaming: boolean;
     enableComments: boolean;
     endStatus?: string;
+    renderMermaid: boolean;
   }) => (
     <div
       data-assistant={messageId}
       data-streaming={isStreaming}
       data-comments={enableComments}
       data-end-status={endStatus}
+      data-mermaid={renderMermaid}
     />
   ),
 }));
@@ -896,6 +899,13 @@ describe('manual virtual chat', () => {
         .querySelector('[data-assistant]')
         ?.getAttribute('data-streaming'),
     ).not.toBe('true');
+    expect(
+      container.querySelector('[data-assistant]')?.getAttribute('data-mermaid'),
+    ).toBe('false');
+    render({ isLoading: false });
+    expect(
+      container.querySelector('[data-assistant]')?.getAttribute('data-mermaid'),
+    ).toBe('true');
     render({
       messages: [{ id: 'send', role: 'user', content: 'Next' }],
       isLoading: true,

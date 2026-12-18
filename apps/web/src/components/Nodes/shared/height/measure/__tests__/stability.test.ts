@@ -40,6 +40,20 @@ describe('awaitStableHeight', () => {
 });
 
 describe('imagesReadyForMeasurement', () => {
+  it('does not certify a diagram before its asynchronous rendering finishes', async () => {
+    const root = document.createElement('div');
+    root.innerHTML = '<div data-mermaid-pending="true"></div>';
+    expect(imagesReadyForMeasurement(root)).toBe(false);
+    expect(
+      await awaitStableHeight({
+        sample: () => 120,
+        imagesSettled: () => imagesReadyForMeasurement(root),
+        deadlineMs: 0,
+      }),
+    ).toEqual({ height: 120, provisional: true });
+    root.firstElementChild?.removeAttribute('data-mermaid-pending');
+    expect(imagesReadyForMeasurement(root)).toBe(true);
+  });
   it('is true for a subtree with no images', () => {
     expect(imagesReadyForMeasurement(document.createElement('div'))).toBe(true);
   });

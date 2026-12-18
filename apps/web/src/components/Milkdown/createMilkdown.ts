@@ -83,6 +83,7 @@ import {
   createMentionTrigger,
   type MilkdownMentionHost,
 } from './mentionTrigger';
+import { createMermaidCodeBlocks } from './mermaidCodeBlock';
 import {
   findQuotation,
   IMAGE_CLOSE,
@@ -222,6 +223,8 @@ export interface MilkdownFactoryOptions {
   noteImages?: { canvasId?: string; sizes?: NoteImageSizes };
   /** Render only this document: no image resources or navigable links. */
   singleFile?: boolean;
+  /** Defer Mermaid rendering while an assistant message is unfinished. */
+  renderMermaid?: boolean;
   /**
    * Upload a pasted or dropped image file and resolve to the bare
    * artifact key to persist (e.g. `art_abc.png`). When omitted, image
@@ -637,6 +640,7 @@ export interface MilkdownInstance {
    * undo history is preserved.
    */
   setMarkdown(markdown: string): void;
+  setMermaidEnabled(enabled: boolean): void;
   setNoteImageSizes(canvasId?: string, sizes?: NoteImageSizes): void;
   /** Toggle the editor between editable and read-only. */
   setReadonly(readonly: boolean): void;
@@ -2287,6 +2291,7 @@ export async function createMilkdown(
     options.onLinkClick,
   );
   let ariaLabel = initialAriaLabel;
+  const mermaid = createMermaidCodeBlocks(options.renderMermaid ?? true);
 
   // Normalize LaTeX-style math delimiters (`\[…\]`, `\(…\)`)
   // emitted by AI assistants into the `$$…$$` / `$…$` form that
@@ -2341,7 +2346,7 @@ export async function createMilkdown(
   crepe.editor
     .config(configureLatexCodeFences)
     .use(latexCodeBlockSchema)
-    .use(readonlyCodeBlockView);
+    .use(readonlyCodeBlockView(mermaid, options.singleFile ?? false));
 
   // ProseMirror owns the textbox DOM and can replace it during Crepe's async
   // setup (notably across React StrictMode's setup/cleanup replay). Put the
@@ -3063,6 +3068,7 @@ export async function createMilkdown(
     setMarkdown: (markdown: string) => {
       crepe.editor.action(replaceAll(normalizeMathDelimiters(markdown)));
     },
+    setMermaidEnabled: (enabled) => mermaid.setEnabled(enabled),
     setNoteImageSizes: (canvasId, sizes) => {
       if (canvasId === noteCanvasId && sizes === noteImageSizes) return;
       noteCanvasId = canvasId;
@@ -4143,6 +4149,7 @@ export async function createMilkdown(
     },
 
     destroy: async () => {
+      mermaid.destroy();
       listeners.clear();
       linkEditListener = null;
       mention?.setHost(null);
