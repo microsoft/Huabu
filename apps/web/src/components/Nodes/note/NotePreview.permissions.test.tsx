@@ -87,6 +87,53 @@ it('a viewer receives a non-editable note and cannot emit content or provenance 
   expect(onDataChange).not.toHaveBeenCalled();
 });
 
+it('resizes only the focused preview without editing the note', () => {
+  const onDataChange = vi.fn();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() =>
+    root?.render(
+      <>
+        <NotePreview
+          data={{ content: 'First' }}
+          readOnly
+          onDataChange={onDataChange}
+        />
+        <NotePreview data={{ content: 'Second' }} readOnly />
+      </>,
+    ),
+  );
+  const [first, second] = container.querySelectorAll<HTMLElement>(
+    '[data-search-renderer]',
+  );
+  const press = (key: string, modifiers: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key,
+      ...modifiers,
+    });
+    act(() => {
+      first.querySelector('[data-editor-editable]')?.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  const scale = () => first.style.getPropertyValue('--preview-text-scale');
+  expect(press('+', {})).toBe(false);
+  expect(press('=', { ctrlKey: true, altKey: true })).toBe(false);
+  expect(press('+', { ctrlKey: true, shiftKey: true })).toBe(true);
+  expect(scale()).toBe('1.1');
+  expect(second.style.getPropertyValue('--preview-text-scale')).toBe('');
+  for (let i = 0; i < 15; i++) press('=', { metaKey: true });
+  expect(scale()).toBe('2');
+  for (let i = 0; i < 15; i++) press('-', { ctrlKey: true });
+  expect(scale()).toBe('0.7');
+  expect(press('0', { metaKey: true })).toBe(true);
+  expect(scale()).toBe('');
+  expect(onDataChange).not.toHaveBeenCalled();
+});
+
 it.each([
   {
     id: undefined,
