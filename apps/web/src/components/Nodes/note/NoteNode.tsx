@@ -287,7 +287,8 @@ export const NoteNode = memo(
           !node ||
           autoHeightKey(node) !== measurementKey ||
           Math.abs(host.clientWidth - autoHeightContentWidth(node)) > 0.5 ||
-          !host.querySelector('.ProseMirror')
+          !host.querySelector('.ProseMirror') ||
+          host.querySelector('[data-mermaid-pending]')
         )
           return;
         const contentH = readNoteIntrinsicHeight(host);
@@ -329,7 +330,12 @@ export const NoteNode = memo(
         syncChildObservation();
         measure();
       });
-      mo.observe(host, { childList: true, subtree: true });
+      mo.observe(host, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-mermaid-pending'],
+      });
 
       return () => {
         cancelAnimationFrame(raf1);
