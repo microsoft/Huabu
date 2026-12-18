@@ -1855,6 +1855,7 @@
   },
   "toolbar": {
     "inkAgentPicker": {
+      "otherSpaceConversations": "其他 Space 的会话",
       "chooseSession": "选择会话",
       "chooseConversation": "选择会话",
       "loadingConversation": "正在加载会话…",
@@ -2148,5 +2149,21 @@
     "keepEditing": "继续编辑",
     "discardChanges": "放弃修改",
     "emptyValue": "空 JSON"
+  },
+  "spaceAssistant": {
+    "hint": "自动分派",
+    "name": "Space 助手",
+    "arranging": "正在安排…",
+    "starting": "正在唤起助手…",
+    "compacting": "正在整理…",
+    "slow": "安排较慢…",
+    "maybeNotDelivered": "可能没有送达 {{title}}，请查看，必要时再发一次。",
+    "workerUnavailable": "原来的 Agent 不能接收，已新建一个。",
+    "queued": "已排队，等它做完当前这一步。",
+    "handedTo": "已交给 {{title}}",
+    "locate": "定位",
+    "degraded": "助手不可用，已交给 {{agent}}。",
+    "failed": "发送失败：{{message}}",
+    "settingsHint": "把话发给整个 Space，由它选择或新建合适的 Agent。"
   }
 }

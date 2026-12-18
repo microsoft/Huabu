@@ -235,6 +235,16 @@ async function waitForAgentConnection(
  * until the agent dies or the agentlet is re-forked. Omitting namespace creates
  * an exact unqualified legacy channel, distinct from every qualified one.
  */
+/** Process policy of a long-lived, host-owned session that differs from the runtime default. */
+export interface AcpLaunchPolicy {
+  /** Overrides the runtime idle timeout for this thread; 0 never suspends it. */
+  readonly idleTimeoutSecs?: number;
+  /** Does not count toward the device's agent limit and is not refused at it. */
+  readonly reserved?: boolean;
+  /** `_meta` of the ACP session lifecycle requests. */
+  readonly sessionNewMeta?: Readonly<Record<string, unknown>>;
+}
+
 export async function ensureAgentForThread(
   agentletId: string,
   threadId: string,
@@ -245,6 +255,10 @@ export async function ensureAgentForThread(
   workloadType: WorkloadType = 'Deployment',
   namespace?: Namespace,
   sessionPreferences?: HarnessSessionPreferences,
+  /** Options that do not apply to every spawn; new ones go here, not in another positional parameter. */
+  options?: {
+    launchPolicy?: Pick<AcpLaunchPolicy, 'reserved' | 'sessionNewMeta'>;
+  },
 ): Promise<{
   agentletId: string;
   sessionId: string;
@@ -282,6 +296,7 @@ export async function ensureAgentForThread(
         workloadType,
         namespace,
         clonedPreferences,
+        options?.launchPolicy,
       );
     } finally {
       if (spawnOperations.get(key)?.token === token)
@@ -303,6 +318,9 @@ async function ensureAgentForThreadInner(
   workloadType: WorkloadType,
   namespace: Namespace | undefined,
   sessionPreferences: HarnessSessionPreferences | undefined,
+  launchPolicy:
+    | Pick<AcpLaunchPolicy, 'reserved' | 'sessionNewMeta'>
+    | undefined,
 ): Promise<{
   agentletId: string;
   sessionId: string;
@@ -378,6 +396,7 @@ async function ensureAgentForThreadInner(
             ? threadIdentityKey({ threadId, namespace })
             : threadId,
           workloadType,
+          ...(launchPolicy?.reserved ? { reserved: true } : {}),
           ...(existingSessionId ? { sessionId: existingSessionId } : {}),
           sessionSpec: {
             ...(recipe.launch
@@ -391,6 +410,9 @@ async function ensureAgentForThreadInner(
             cwd: recipe.cwd,
             autoRestart: recipe.autoRestart,
             idleTimeoutSecs,
+            ...(launchPolicy?.sessionNewMeta
+              ? { sessionNewMeta: { ...launchPolicy.sessionNewMeta } }
+              : {}),
             env: spawnEnv,
           },
         });

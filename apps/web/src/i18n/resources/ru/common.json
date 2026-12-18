@@ -1949,6 +1949,7 @@
   },
   "toolbar": {
     "inkAgentPicker": {
+      "otherSpaceConversations": "Беседы в других Пространствах",
       "chooseSession": "Выбрать сеанс агента",
       "chooseConversation": "Выбрать беседу",
       "loadingConversation": "Загрузка беседы…",
@@ -2244,5 +2245,21 @@
     "keepEditing": "Продолжить редактирование",
     "discardChanges": "Отбросить изменения",
     "emptyValue": "Пустой JSON"
+  },
+  "spaceAssistant": {
+    "hint": "Авто",
+    "name": "Помощник Space",
+    "arranging": "Распределяю…",
+    "starting": "Запускаю помощника…",
+    "compacting": "Сжимаю контекст…",
+    "slow": "Это занимает время…",
+    "maybeNotDelivered": "Сообщение могло не дойти до {{title}}; проверьте и при необходимости отправьте снова.",
+    "workerUnavailable": "Тот агент не может это принять, запущен новый.",
+    "queued": "В очереди: агент завершит текущий шаг.",
+    "handedTo": "Передано: {{title}}",
+    "locate": "Показать",
+    "degraded": "Помощник недоступен. Отправлено: {{agent}}.",
+    "failed": "Не удалось отправить: {{message}}",
+    "settingsHint": "Отправьте сообщение всему Space, и помощник выберет или запустит подходящего агента."
   }
 }

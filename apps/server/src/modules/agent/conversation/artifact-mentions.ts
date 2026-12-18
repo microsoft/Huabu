@@ -24,6 +24,7 @@ import {
   readEventRecordsStrict,
 } from '../agenetes/conversation-stores.js';
 import { chatEnvelopeFromSubmission } from '../agenetes/handle.js';
+import { isSpaceRouterThread } from '../space-assistant/router-thread-id.js';
 
 import type { MentionScanner } from '../../artifact/sweep/mentions.js';
 import type { EventLogRecord } from '@agenetes/agenetes';
@@ -137,6 +138,7 @@ export async function conversationStamps(
   for (const record of await conversationThreadStore.list(namespace)) {
     options.signal?.throwIfAborted();
     const threadId = record.spec.threadId;
+    if (isSpaceRouterThread(threadId)) continue;
     stamps.set(threadId, await conversationStamp(namespace, threadId));
   }
   return stamps;
@@ -178,6 +180,9 @@ export async function feedConversationMentions(
   const read = new Map<string, string>();
   for (const record of await conversationThreadStore.list(namespace)) {
     const threadId = record.spec.threadId;
+    // A router's conversation is not read by anyone and every request of it
+    // carries its whole input, so what it names does not keep a file in use.
+    if (isSpaceRouterThread(threadId)) continue;
     if (skip?.has(threadId) || (only && !only.has(threadId))) continue;
     read.set(threadId, await conversationStamp(namespace, threadId));
     // Nothing left to learn, but a damaged log is still to be told of.

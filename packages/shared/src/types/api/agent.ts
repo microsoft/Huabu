@@ -440,6 +440,168 @@ export const quotedCommentSchema = z.object({
 });
 export type QuotedComment = z.infer<typeof quotedCommentSchema>;
 
+/** The parts of a request the semantic checks read: an Agent request, and a Space Assistant dispatch's turn with its Space. */
+export interface AgentRequestSemanticsInput {
+  inputKind?: AgentInputKind;
+  content: string;
+  quotedComments?: QuotedComment[];
+  canvasContext?: z.infer<typeof agentChatContextSchema>;
+  canvasId?: string;
+  groundingVisual?: z.infer<typeof visibleCanvasGroundingSchema>;
+  inkResources?: z.infer<typeof inkResourceReferencesSchema>;
+}
+
+/**
+ * What a message needs to be a valid Agent request: text unless it is a drawn
+ * or selection request, and a selection, grounding and Sigils that agree.
+ * Shared by `POST /api/agent` and the Space Assistant's dispatches, which put
+ * the same message into a conversation's Inbox.
+ */
+export function checkAgentRequestSemantics(
+  request: AgentRequestSemanticsInput,
+  context: {
+    addIssue(issue: {
+      code: 'custom';
+      path: PropertyKey[];
+      message: string;
+    }): void;
+  },
+): void {
+  if (request.inputKind === 'selection-intent') {
+    const nodes = request.canvasContext?.selectedNodes ?? [];
+    if (
+      !request.canvasId ||
+      !nodes.some((node) => node.type !== 'question') ||
+      hasPartialSketchSelection(nodes)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['canvasContext'],
+        message:
+          'Selection requests require a Canvas and selected nodes without partial Ink',
+      });
+    }
+    if (request.inkResources?.length || request.groundingVisual) {
+      context.addIssue({
+        code: 'custom',
+        path: ['inputKind'],
+        message: 'Ink resources and grounding require an Ink request',
+      });
+    }
+    return;
+  }
+  if (request.inputKind !== 'ink-intent') {
+    if (request.inkResources?.length) {
+      context.addIssue({
+        code: 'custom',
+        path: ['inkResources'],
+        message: 'Resource Sigils are only valid for Ink requests',
+      });
+    }
+    if (request.groundingVisual) {
+      context.addIssue({
+        code: 'custom',
+        path: ['groundingVisual'],
+        message: 'Visible Canvas grounding is only valid for Ink requests',
+      });
+    }
+    if (
+      !request.content.trim() &&
+      !request.quotedComments?.some((item) => item.comment.trim())
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['content'],
+        message: 'Message content is required',
+      });
+    }
+    return;
+  }
+  if (
+    !request.canvasId ||
+    !hasPartialSketchSelection(request.canvasContext?.selectedNodes ?? [])
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['canvasContext'],
+      message: 'Ink requests require a Canvas and selected Sketch strokes',
+    });
+  }
+  const operands = selectedGroundingOperands(
+    request.canvasContext?.selectedNodes ?? [],
+  );
+  if (
+    (operands.ordinaryNodeIds.length > 0 || request.inkResources?.length) &&
+    !request.groundingVisual
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['groundingVisual'],
+      message: 'Mixed Ink requests require visible Canvas grounding',
+    });
+  }
+  const selectedStrokes = new Map(
+    operands.strokeSubsets.map((subset) => [
+      subset.nodeId,
+      new Set(subset.strokeIds),
+    ]),
+  );
+  const boundStrokes = new Set<string>();
+  for (const [index, reference] of (request.inkResources ?? []).entries()) {
+    if (
+      reference.sources.some(
+        (source) => !selectedStrokes.get(source.nodeId)?.has(source.strokeId),
+      )
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['inkResources', index, 'sources'],
+        message:
+          'Every Sigil source stroke must belong to the submitted Ink selection',
+      });
+    }
+    for (const source of reference.sources) {
+      if (boundStrokes.has(source.strokeId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['inkResources', index, 'sources'],
+          message: 'A stroke cannot belong to multiple resource Sigils',
+        });
+      }
+      boundStrokes.add(source.strokeId);
+    }
+  }
+  if (request.groundingVisual) {
+    const groundingStrokes = new Map(
+      request.groundingVisual.strokeSubsets.map((subset) => [
+        subset.nodeId,
+        subset.strokeIds,
+      ]),
+    );
+    const strokesMatch =
+      groundingStrokes.size === operands.strokeSubsets.length &&
+      operands.strokeSubsets.every((subset) =>
+        sameStringSet(
+          subset.strokeIds,
+          groundingStrokes.get(subset.nodeId) ?? [],
+        ),
+      );
+    if (
+      !sameStringSet(
+        operands.ordinaryNodeIds,
+        request.groundingVisual.selectedNodeIds,
+      ) ||
+      !strokesMatch
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['groundingVisual'],
+        message: 'Visible Canvas grounding does not match the selection',
+      });
+    }
+  }
+}
+
 /** Body for `POST /api/agent`. */
 export const agentRequestSchema = z
   .object({
@@ -518,141 +680,7 @@ export const agentRequestSchema = z
     modelId: z.string().min(1).optional(),
     reasoningEffort: z.enum(REASONING_EFFORT_VALUES).nullable().optional(),
   })
-  .superRefine((request, context) => {
-    if (request.inputKind === 'selection-intent') {
-      const nodes = request.canvasContext?.selectedNodes ?? [];
-      if (
-        !request.canvasId ||
-        !nodes.some((node) => node.type !== 'question') ||
-        hasPartialSketchSelection(nodes)
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['canvasContext'],
-          message:
-            'Selection requests require a Canvas and selected nodes without partial Ink',
-        });
-      }
-      if (request.inkResources?.length || request.groundingVisual) {
-        context.addIssue({
-          code: 'custom',
-          path: ['inputKind'],
-          message: 'Ink resources and grounding require an Ink request',
-        });
-      }
-      return;
-    }
-    if (request.inputKind !== 'ink-intent') {
-      if (request.inkResources?.length) {
-        context.addIssue({
-          code: 'custom',
-          path: ['inkResources'],
-          message: 'Resource Sigils are only valid for Ink requests',
-        });
-      }
-      if (request.groundingVisual) {
-        context.addIssue({
-          code: 'custom',
-          path: ['groundingVisual'],
-          message: 'Visible Canvas grounding is only valid for Ink requests',
-        });
-      }
-      if (
-        !request.content.trim() &&
-        !request.quotedComments?.some((item) => item.comment.trim())
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['content'],
-          message: 'Message content is required',
-        });
-      }
-      return;
-    }
-    if (
-      !request.canvasId ||
-      !hasPartialSketchSelection(request.canvasContext?.selectedNodes ?? [])
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['canvasContext'],
-        message: 'Ink requests require a Canvas and selected Sketch strokes',
-      });
-    }
-    const operands = selectedGroundingOperands(
-      request.canvasContext?.selectedNodes ?? [],
-    );
-    if (
-      (operands.ordinaryNodeIds.length > 0 || request.inkResources?.length) &&
-      !request.groundingVisual
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['groundingVisual'],
-        message: 'Mixed Ink requests require visible Canvas grounding',
-      });
-    }
-    const selectedStrokes = new Map(
-      operands.strokeSubsets.map((subset) => [
-        subset.nodeId,
-        new Set(subset.strokeIds),
-      ]),
-    );
-    const boundStrokes = new Set<string>();
-    for (const [index, reference] of (request.inkResources ?? []).entries()) {
-      if (
-        reference.sources.some(
-          (source) => !selectedStrokes.get(source.nodeId)?.has(source.strokeId),
-        )
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['inkResources', index, 'sources'],
-          message:
-            'Every Sigil source stroke must belong to the submitted Ink selection',
-        });
-      }
-      for (const source of reference.sources) {
-        if (boundStrokes.has(source.strokeId)) {
-          context.addIssue({
-            code: 'custom',
-            path: ['inkResources', index, 'sources'],
-            message: 'A stroke cannot belong to multiple resource Sigils',
-          });
-        }
-        boundStrokes.add(source.strokeId);
-      }
-    }
-    if (request.groundingVisual) {
-      const groundingStrokes = new Map(
-        request.groundingVisual.strokeSubsets.map((subset) => [
-          subset.nodeId,
-          subset.strokeIds,
-        ]),
-      );
-      const strokesMatch =
-        groundingStrokes.size === operands.strokeSubsets.length &&
-        operands.strokeSubsets.every((subset) =>
-          sameStringSet(
-            subset.strokeIds,
-            groundingStrokes.get(subset.nodeId) ?? [],
-          ),
-        );
-      if (
-        !sameStringSet(
-          operands.ordinaryNodeIds,
-          request.groundingVisual.selectedNodeIds,
-        ) ||
-        !strokesMatch
-      ) {
-        context.addIssue({
-          code: 'custom',
-          path: ['groundingVisual'],
-          message: 'Visible Canvas grounding does not match the selection',
-        });
-      }
-    }
-  });
+  .superRefine(checkAgentRequestSemantics);
 export type AgentRequest = z.infer<typeof agentRequestSchema>;
 
 /** Querystring for `GET /api/agent/history` and `/api/agent/context-tokens`. */

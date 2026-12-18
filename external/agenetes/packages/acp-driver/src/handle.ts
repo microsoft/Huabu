@@ -68,6 +68,7 @@ import { acpUpdateToStreamEvent } from './translator.js';
 import type { AcpTurnOverlay } from './overlay.js';
 import type { AcpSessionEntry } from './session-registry.js';
 import type { AcpSessionLogger } from './session.js';
+import type { AcpLaunchPolicy } from './spawn-orchestrator.js';
 import type {
   AgentStateSnapshot,
   AgentInput,
@@ -176,6 +177,11 @@ export interface AcpSpec {
    * session advertises.
    */
   readonly initialSelections?: Readonly<Record<string, string>>;
+  /**
+   * Process policy of a long-lived, host-owned session (a router, for example)
+   * that differs from the runtime default.
+   */
+  readonly launchPolicy?: AcpLaunchPolicy;
   /** External binding (alias + profileId) for the thread. */
   readonly binding: { readonly alias: string; readonly profileId: string };
   /** Frozen Profile configuration identity; absent legacy revisions mean zero. */
@@ -398,6 +404,9 @@ export class AcpAgentHandle<
         ...(spec.spec.initialSelections
           ? { initialSelections: { ...spec.spec.initialSelections } }
           : {}),
+        ...(spec.spec.launchPolicy
+          ? { launchPolicy: structuredClone(spec.spec.launchPolicy) }
+          : {}),
       }),
     };
     this.requestedAgentletId = resolveAcpAgentletId(spec);
@@ -516,7 +525,10 @@ export class AcpAgentHandle<
         agentletId,
       },
     );
-    const idleTimeoutSecs = await this.runtimePolicy.getIdleTimeoutSecs();
+    const launchPolicy = this.spec.spec.launchPolicy;
+    const idleTimeoutSecs =
+      launchPolicy?.idleTimeoutSecs ??
+      (await this.runtimePolicy.getIdleTimeoutSecs());
     // close may have finished while a host-owned port was still pending.
     if (this.closing) throw new Error('ACP handle is closed');
     return ensureAcpSession({
@@ -535,6 +547,12 @@ export class AcpAgentHandle<
       }),
       ...(this.spec.spec.initialSelections !== undefined && {
         initialSelections: this.spec.spec.initialSelections,
+      }),
+      ...(launchPolicy?.reserved !== undefined && {
+        reserved: launchPolicy.reserved,
+      }),
+      ...(launchPolicy?.sessionNewMeta !== undefined && {
+        sessionNewMeta: launchPolicy.sessionNewMeta,
       }),
       repairFromClosedEntry,
       idleTimeoutSecs,

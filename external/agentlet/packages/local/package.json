@@ -14,7 +14,7 @@
     "build": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\" && tsc",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "vitest run --root ../.. packages/protocol/tests/filesystem.test.ts packages/local/tests/fs-proxy.test.ts packages/local/tests/device-credentials.test.ts packages/local/tests/credential-vault.test.ts packages/local/tests/device-auth.test.ts packages/local/tests/reconnect.test.ts"
+    "test": "vitest run --root ../.. packages/protocol/tests/filesystem.test.ts packages/local/tests/fs-proxy.test.ts packages/local/tests/device-credentials.test.ts packages/local/tests/credential-vault.test.ts packages/local/tests/device-auth.test.ts packages/local/tests/reconnect.test.ts packages/local/tests/reserved-spawn.test.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^0.22.1",

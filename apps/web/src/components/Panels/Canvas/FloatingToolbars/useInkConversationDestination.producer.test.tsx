@@ -44,6 +44,7 @@ function Harness({
     hasSelection: true,
     selecting: false,
     selectionSession,
+    spaceAssistant: false,
     conversations: candidates,
     sourceNodes,
   });

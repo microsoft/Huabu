@@ -16,6 +16,7 @@
  *
  *   storage/disk/
  *     workspaces.json          the *structured* store's membership registry
+ *     space-dispatches.sqlite  the Space Assistant's dispatch queue (`dispatch-ledger.ts`)
  *     blobs/<workspaceId>/…    the *blob* store's Space byte roots
  *
  * That separation is not cosmetic. The blob store deletes whole directories —
@@ -51,6 +52,18 @@ export function diskDataDir(dataDir: string = getDataDir()): string {
 }
 
 export const WORKSPACE_REGISTRY_FILENAME = 'workspaces.json';
+const SPACE_DISPATCHES_FILENAME = 'space-dispatches.sqlite';
+
+/**
+ * The Space Assistant's dispatch queue on Disk: one SQLite file for the Server,
+ * keyed by Workspace and Space. It is not in a Workspace folder: a person may
+ * copy or move that, and messages on their way do not travel with it.
+ */
+export function diskSpaceDispatchesPath(
+  dataDir: string = getDataDir(),
+): string {
+  return path.join(diskDataDir(dataDir), SPACE_DISPATCHES_FILENAME);
+}
 
 /** Structured store: the `workspaceId -> workspacePath` discovery index. */
 export function workspaceRegistryPath(dataDir: string = getDataDir()): string {
@@ -106,6 +119,7 @@ const SERVER_RECORD_FILES: Readonly<Record<ServerRecordName, string>> = {
   'agent-profiles': path.join('agent-profiles', 'registry.json'),
   'user-agent-profiles': path.join('user-agent-profiles', 'registry.json'),
   admission: 'people-admission.json',
+  'space-assistant': 'space-assistant.json',
 };
 
 /** The directory holding every person's server records. */

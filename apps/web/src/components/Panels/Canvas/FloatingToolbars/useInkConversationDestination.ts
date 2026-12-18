@@ -12,6 +12,8 @@ import type { RecentCanvasConversationResponse } from '@huabu/shared';
 export type InkDestination =
   | { kind: 'unresolved' }
   | { kind: 'new'; choice?: AgentChoice }
+  /** The Space Assistant: the Server picks or starts the worker. */
+  | { kind: 'space' }
   | { kind: 'continue'; nodeId: string; threadId: string };
 
 interface ConversationCandidate {
@@ -25,6 +27,8 @@ interface DestinationDraft {
   canvasId: string;
   selectionSession: object | null;
   retry: number;
+  /** Whether the Space Assistant was on when the destination was chosen. */
+  spaceAssistant: boolean;
   destination: InkDestination;
   loading: boolean;
   refreshing: boolean;
@@ -65,7 +69,9 @@ function producerDestination(
 function resolveDefaultDestination(
   conversation: RecentCanvasConversationResponse['conversation'],
   candidates: readonly ConversationCandidate[],
+  spaceAssistant: boolean,
 ): InkDestination {
+  if (spaceAssistant) return { kind: 'space' };
   const compatible = candidates.filter((candidate) => candidate.inkCompatible);
   const available = compatible.filter(
     (candidate) => candidate.available && candidate.threadId,
@@ -96,6 +102,7 @@ export function useInkConversationDestination({
   selecting,
   selectionSession,
   conversations,
+  spaceAssistant,
   sourceNodes,
 }: {
   canvasId: string;
@@ -103,6 +110,8 @@ export function useInkConversationDestination({
   selecting: boolean;
   selectionSession: object | null;
   conversations: readonly ConversationCandidate[];
+  /** The Space Assistant is on, so it is the default destination. */
+  spaceAssistant: boolean;
   /** The nodes the selection takes from, whose own conversation is the default. */
   sourceNodes: readonly { data?: unknown }[];
 }) {
@@ -156,10 +165,11 @@ export function useInkConversationDestination({
       previous?.canvasId === canvasId &&
       previous.selectionSession === selectionSession &&
       previous.retry === retry &&
+      previous.spaceAssistant === spaceAssistant &&
       !previous.refreshing
     )
       return;
-    const scope = { canvasId, selectionSession, retry };
+    const scope = { canvasId, selectionSession, retry, spaceAssistant };
     // The selection's own conversation needs no lookup of the Space's recent
     // one, so a failed lookup cannot take it away.
     const own = producerDestination(
@@ -184,13 +194,27 @@ export function useInkConversationDestination({
     const localDestination = resolveDefaultDestination(
       null,
       candidatesRef.current,
+      spaceAssistant,
     );
     const destination = prefetched
       ? resolveDefaultDestination(
           prefetched.conversation,
           candidatesRef.current,
+          spaceAssistant,
         )
       : localDestination;
+    if (destination.kind === 'space') {
+      // The assistant needs no conversation: a slow or failing lookup of the
+      // recent one must not hold the send back or replace this destination.
+      updateDraft({
+        ...scope,
+        destination,
+        loading: false,
+        refreshing: false,
+        error: null,
+      });
+      return;
+    }
     updateDraft({
       ...scope,
       destination,
@@ -203,7 +227,11 @@ export function useInkConversationDestination({
         if (request !== generation.current || controller.signal.aborted) return;
         const candidates = candidatesRef.current;
         prefetchedRecentRef.current = { canvasId, conversation };
-        const destination = resolveDefaultDestination(conversation, candidates);
+        const destination = resolveDefaultDestination(
+          conversation,
+          candidates,
+          spaceAssistant,
+        );
         updateDraft({
           ...scope,
           destination,
@@ -226,7 +254,15 @@ export function useInkConversationDestination({
     return () => {
       controller.abort();
     };
-  }, [hasSelection, selecting, selectionSession, canvasId, retry, updateDraft]);
+  }, [
+    hasSelection,
+    selecting,
+    selectionSession,
+    canvasId,
+    retry,
+    spaceAssistant,
+    updateDraft,
+  ]);
 
   const choose = useCallback(
     (destination: InkDestination) => {
@@ -236,13 +272,14 @@ export function useInkConversationDestination({
         canvasId,
         selectionSession,
         retry,
+        spaceAssistant,
         destination,
         loading: false,
         refreshing: false,
         error: null,
       });
     },
-    [canvasId, selectionSession, retry, updateDraft],
+    [canvasId, selectionSession, retry, spaceAssistant, updateDraft],
   );
   const retryDefault = useCallback(() => setRetry((value) => value + 1), []);
   const active = hasSelection && !selecting;

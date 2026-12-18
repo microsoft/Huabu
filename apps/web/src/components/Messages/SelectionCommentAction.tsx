@@ -10,13 +10,20 @@ import { toast } from '@/components/Common/Toast';
 import { createQuestionNode } from '@/components/Nodes/question/questionCompose';
 import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
+import {
+  retainedRequestId,
+  sendToSpaceAssistant,
+} from '@/components/Panels/Canvas/spaceAssistantDispatch';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useOptionalChatSession } from '@/hooks/useChatSession';
 import {
   commentDestinationTitle,
   useCommentDestination,
 } from '@/hooks/useCommentDestination';
-import { rememberConversationAgentBinding } from '@/store/acpProfilesStore';
+import {
+  getDefaultAgentBinding,
+  rememberConversationAgentBinding,
+} from '@/store/acpProfilesStore';
 import useCanvasStore from '@/store/canvasStore';
 import { selectThreadLastAction, useChatStore } from '@/store/chatStore';
 import {
@@ -26,6 +33,7 @@ import {
 import { createConversation } from '@/store/conversationPreparation';
 import { usePanelStore } from '@/store/panelStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { useSpaceAssistantEnabled } from '@/store/spaceAssistantStore';
 import {
   addSpaceNode,
   useSpaceCanWrite,
@@ -260,6 +268,15 @@ export function DocumentCommentEditor({
   const canWrite = useSpaceCanWrite(canvasId || null);
   const nodes = useSpaceNodes(canvasId || null);
   const [error, setError] = useState(false);
+  // The Space Assistant is a destination for a Space the person can write to.
+  const spaceAssistantOffered =
+    useSpaceAssistantEnabled() && !!canvasId && canWrite;
+  const [toSpace, setToSpace] = useState(false);
+  // A comment is on its way to the Space Assistant: the form is not edited meanwhile.
+  const [sending, setSending] = useState(false);
+  // Kept for a comment sent again after an answer was lost.
+  const spaceRequest = useRef<{ key: string; id: string } | null>(null);
+  const spaceChosen = toSpace && spaceAssistantOffered;
   const conversations: InkAgentConversationOption[] = target.candidates.flatMap(
     (item) => {
       const node = nodes.find((entry) => entry.id === item.nodeId);
@@ -486,6 +503,55 @@ export function DocumentCommentEditor({
     };
   }
 
+  /** Send the comment to the Space Assistant, which picks or starts the Agent. */
+  function commitSpace(
+    comment: string,
+    staging: Omit<QuotedComment, 'comment'>,
+  ): boolean {
+    // A form kept across a Space or Workspace visit change must not send its quote.
+    if (!target.isCurrent()) {
+      rejectDestination();
+      return false;
+    }
+    let agentBinding;
+    try {
+      agentBinding = getDefaultAgentBinding();
+    } catch (failure) {
+      toast(failure instanceof Error ? failure.message : String(failure), {
+        tone: 'danger',
+      });
+      return false;
+    }
+    const quoted = normalizeQuoteForDestination(canvasId, staging);
+    const source = quoted.source;
+    // The form stays until the Server has the message, so a comment it did not
+    // take is still there to send again.
+    spaceRequest.current = retainedRequestId(
+      spaceRequest.current,
+      JSON.stringify([canvasId, quoted, comment]),
+    );
+    setSending(true);
+    void sendToSpaceAssistant({
+      canvasId,
+      requestId: spaceRequest.current.id,
+      turn: {
+        inputKind: 'text',
+        content: '',
+        quotedComments: [{ ...quoted, comment }],
+      },
+      sourceNodeIds:
+        source && 'nodeId' in source && source.nodeId ? [source.nodeId] : [],
+      agentBinding,
+    }).then((accepted) => {
+      if (accepted) onDismiss();
+      else {
+        staged.current = false;
+        setSending(false);
+      }
+    });
+    return true;
+  }
+
   function commitStage(
     comment: string,
     staging: Omit<QuotedComment, 'comment'>,
@@ -532,11 +598,15 @@ export function DocumentCommentEditor({
 
   const stage = (comment: string) => {
     if (!comment.trim() || staged.current) return;
-    staged.current = commitStage(comment, quote);
+    staged.current = spaceChosen
+      ? commitSpace(comment, quote)
+      : commitStage(comment, quote);
   };
   const send = (comment: string) => {
     if (!comment.trim() || staged.current) return;
-    staged.current = commitSend(comment, quote);
+    staged.current = spaceChosen
+      ? commitSpace(comment, quote)
+      : commitSend(comment, quote);
   };
 
   return (
@@ -553,8 +623,11 @@ export function DocumentCommentEditor({
       onDismiss={onDismiss}
       onAdd={stage}
       onSend={send}
+      sendOnly={spaceChosen}
+      busy={sending}
       addDisabled={
-        target.loading || unavailable || (!target.destination && !newChoice)
+        !spaceChosen &&
+        (target.loading || unavailable || (!target.destination && !newChoice))
       }
     >
       {target.temporary ? (
@@ -579,7 +652,13 @@ export function DocumentCommentEditor({
         otherSpacesLoading={target.otherSpacesLoading}
         hideNewConversation={!canvasId}
         unresolved={
-          target.loading || unavailable || (!target.destination && !newChoice)
+          !spaceChosen &&
+          (target.loading || unavailable || (!target.destination && !newChoice))
+        }
+        spaceAssistant={
+          spaceAssistantOffered
+            ? { selected: spaceChosen, onSelect: () => setToSpace(true) }
+            : undefined
         }
         loading={target.loading}
         builtInModes={['operate', 'ask']}
@@ -595,7 +674,7 @@ export function DocumentCommentEditor({
         menuOffset={{ x: -22, y: 30 }}
         menuClassName="w-80 max-w-[calc(100vw-24px)]"
         unavailableReason={
-          issue || unavailable || error
+          !spaceChosen && (issue || unavailable || error)
             ? {
                 kind: 'unavailable',
                 message: issue
@@ -605,11 +684,13 @@ export function DocumentCommentEditor({
             : undefined
         }
         onNewConversation={(next) => {
+          setToSpace(false);
           target.choose(null);
           setNewChoice(next);
           setError(false);
         }}
         onContinueConversation={(nodeId) => {
+          setToSpace(false);
           const item = target.candidates.find(
             (entry) => entry.nodeId === nodeId,
           );
@@ -621,6 +702,7 @@ export function DocumentCommentEditor({
         }}
         onToggleOtherSpaces={target.toggleOtherSpaces}
         onContinueOtherSpaceConversation={(otherCanvasId, nodeId) => {
+          setToSpace(false);
           const item = target.otherSpaceCandidates.find(
             (entry) =>
               entry.canvasId === otherCanvasId && entry.nodeId === nodeId,
@@ -640,7 +722,7 @@ export function DocumentCommentEditor({
           return profiles.refresh();
         }}
       />
-      {unavailable || error ? (
+      {(!spaceChosen && (unavailable || error)) || !target.scopeValid ? (
         <p role="alert" className="text-danger text-xs">
           {t('messages.commentDestinationUnavailable')}
         </p>

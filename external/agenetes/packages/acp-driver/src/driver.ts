@@ -58,6 +58,14 @@ export const acpSpecSchema = agentSpecSchema.extend({
     .strict()
     .optional(),
   initialSelections: z.record(z.string(), z.string()).optional(),
+  launchPolicy: z
+    .object({
+      idleTimeoutSecs: z.number().int().nonnegative().optional(),
+      reserved: z.boolean().optional(),
+      sessionNewMeta: z.record(z.string(), z.unknown()).optional(),
+    })
+    .strict()
+    .optional(),
   binding: z.object({
     alias: z.string(),
     profileId: z.string(),
