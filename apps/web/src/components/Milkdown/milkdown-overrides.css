@@ -248,7 +248,7 @@
   margin-top: 0.5rem;
 }
 
-/* Lists already scale the inherited font size. Keep Note overrides authoritative. */
+/* List headings already inherit the preview scale from their list item. */
 .milkdown .ProseMirror :where(li) h1 {
   font-size: 1.715em;
 }
