@@ -2,14 +2,27 @@
 // Licensed under the MIT license.
 
 import { useStore } from '@xyflow/react';
+import { useTranslation } from 'react-i18next';
+
+import {
+  classifySpaceInstructionFrame,
+  directAgentNodeIdsForFrame,
+} from '@huabu/shared';
+import { frameAccentToken } from '@huabu/shared/canvas-engine';
+
+import useCanvasStore from '@/store/canvasStore';
 
 import { FRAME_DESIGN_CONFIG } from './frameDesign';
-import { getFrameAccentMarkerColor } from './frameHeaderMetrics';
+import {
+  getFrameAccentMarkerColor,
+  getFrameTitleMetrics,
+  getFrameTitleScale,
+} from './frameHeaderMetrics';
 import { useFrameRegionVisible } from './FrameZoomContext';
 import { InstructionFrameBadge } from './InstructionFrameBadge';
-import { FAR_TITLE_TYPOGRAPHY } from '../design/farZoomDesign';
 
 import type { FrameHeaderMetrics } from './frameHeaderMetrics';
+import type { CanvasFrameNodeData } from '@/components/Nodes/types';
 import type { SpaceInstructionFrameKind } from '@huabu/shared';
 import type { ReactNode } from 'react';
 
@@ -19,6 +32,24 @@ interface FrameHeaderProps {
   instructionKind?: SpaceInstructionFrameKind | null;
   directAgentCount?: number;
   children: ReactNode;
+}
+
+export function useFrameTitleInfo(id: string, data?: CanvasFrameNodeData) {
+  const { t } = useTranslation();
+  const label =
+    (typeof data?.label === 'string' ? data.label.trim() : '') ||
+    t('layers.filterLabels.frame');
+  const accent = frameAccentToken(data?.style?.accent);
+  const instructionKind = classifySpaceInstructionFrame(
+    data?.label,
+    data?.labelSource,
+  );
+  const directAgentCount = useCanvasStore((state) =>
+    instructionKind === 'prompt'
+      ? directAgentNodeIdsForFrame(state.nodes, state.edges, id).size
+      : 0,
+  );
+  return { label, accent, instructionKind, directAgentCount };
 }
 
 export function FrameHeader({
@@ -71,47 +102,27 @@ export function FrameZoomHeader({
   id,
   frameWidth,
   headerInset,
-  maxTitleScale = Number.POSITIVE_INFINITY,
+  nested = false,
   ...props
 }: FrameHeaderProps & {
   id: string;
   frameWidth: number;
   headerInset: number;
-  maxTitleScale?: number;
+  nested?: boolean;
 }) {
   const { metrics } = props;
   const visible = useFrameRegionVisible(id);
   const titleScale = useStore((state) =>
     visible
       ? 1
-      : Math.max(
-          1,
-          Math.min(
-            maxTitleScale,
-            FAR_TITLE_TYPOGRAPHY.labelFont /
-              (metrics.fontSize * state.transform[2]),
-          ),
-        ),
+      : getFrameTitleScale(metrics, headerInset, state.transform[2], nested),
   );
-
-  let titleMetrics = metrics;
-  if (titleScale > 1) {
-    const { edgeInset, minWidth } = FRAME_DESIGN_CONFIG.header;
-    const fontSize = metrics.fontSize * titleScale;
-    const height = metrics.height * titleScale;
-    const extraTitleWidth = 3 * (fontSize - metrics.fontSize);
-    const left = Math.min(
-      metrics.left,
-      Math.max(edgeInset, frameWidth - minWidth - extraTitleWidth),
-    );
-    titleMetrics = {
-      left,
-      top: Math.min(metrics.top, headerInset - height),
-      height,
-      fontSize,
-      maxWidth: Math.max(0, frameWidth - left - edgeInset),
-    };
-  }
+  const titleMetrics = getFrameTitleMetrics(
+    metrics,
+    frameWidth,
+    headerInset,
+    titleScale,
+  );
 
   return (
     <div

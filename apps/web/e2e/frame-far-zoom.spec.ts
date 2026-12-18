@@ -27,6 +27,7 @@ async function mountFrames(
     narrowChildCount = 1,
     regionTitle = '研究资料与工作笔记',
     contentSize = { width: 400, height: 320 },
+    contentY = 64,
     innerSize = { width: 800, height: 600 },
     structure = false,
     accent = 'teal',
@@ -34,6 +35,7 @@ async function mountFrames(
     questionFont = 24,
     initialZoom = 0.3,
     conversation = false,
+    onlyRenderVisibleElements = false,
   } = {},
 ) {
   const writes: string[] = [];
@@ -57,6 +59,7 @@ async function mountFrames(
       narrowChildCount,
       regionTitle,
       contentSize,
+      contentY,
       innerSize,
       structure,
       accent,
@@ -64,6 +67,7 @@ async function mountFrames(
       questionFont,
       initialZoom,
       conversation,
+      onlyRenderVisibleElements,
     }) => {
       const reactPath = '/node_modules/.vite/deps/react.js';
       const domPath = '/node_modules/.vite/deps/react-dom_client.js';
@@ -76,6 +80,8 @@ async function mountFrames(
       const questionPath = '/src/components/Nodes/question/QuestionNode.tsx';
       const edgePath = '/src/components/Panels/Canvas/edges/LabelledEdge.tsx';
       const zoomPath = '/src/components/Nodes/frame/FrameZoomContext.tsx';
+      const overhangPath =
+        '/src/components/Nodes/frame/FrameTitleOverhangs.tsx';
       const cssPath = '/node_modules/@xyflow/react/dist/style.css';
       await import(cssPath);
       const { createElement: h } = (await import(reactPath))
@@ -95,6 +101,9 @@ async function mountFrames(
       const { QuestionNode } = await import(questionPath);
       const { LabelledEdge } = await import(edgePath);
       const { FrameZoomProvider, FrameZoomController } = await import(zoomPath);
+      const FrameTitleOverhangs = onlyRenderVisibleElements
+        ? (await import(overhangPath)).FrameTitleOverhangs
+        : null;
       const flowPath = performance
         .getEntriesByType('resource')
         .map((entry) => entry.name)
@@ -160,7 +169,7 @@ async function mountFrames(
                 contentSize.width,
                 contentSize.height,
                 20,
-                64,
+                contentY,
                 'outer',
               ),
               makeNode('office', 'office', 200, 200, 600, 300, 'outer'),
@@ -266,7 +275,7 @@ async function mountFrames(
               defaultViewport: { x: 60, y: 60, zoom: initialZoom },
               minZoom: 0.02,
               maxZoom: 2,
-              onlyRenderVisibleElements: false,
+              onlyRenderVisibleElements,
               zIndexMode: 'manual',
               elevateNodesOnSelect: false,
               onInit: (rf: FlowModule.ReactFlowInstance) => {
@@ -284,6 +293,7 @@ async function mountFrames(
               },
             },
             h(FrameZoomController),
+            FrameTitleOverhangs && h(FrameTitleOverhangs),
           ),
         );
       }
@@ -296,6 +306,7 @@ async function mountFrames(
       narrowChildCount,
       regionTitle,
       contentSize,
+      contentY,
       innerSize,
       structure,
       accent,
@@ -303,6 +314,7 @@ async function mountFrames(
       questionFont,
       initialZoom,
       conversation,
+      onlyRenderVisibleElements,
     },
   );
   await expect(
@@ -404,6 +416,84 @@ test('keeps the Frame title readable before region takeover', async ({
   await expect(owner).toHaveCount(0);
   await expect(headerTitle).toBeVisible();
   await expect(headerTitle).toHaveCSS('font-size', '24px');
+  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
+    audit.snapshot,
+  );
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
+});
+
+test('clears an authored Manual Frame child below its enlarged title', async ({
+  page,
+}) => {
+  await mountFrames(page, { regionTitle: 'Project notes', contentY: 50 });
+  await zoomTo(page, 0.2);
+  const title = frameTitle(page, 'outer');
+  const child = shell(page, 'note');
+  await expect(title).toBeVisible();
+  await expect(child.locator('[data-study-title]')).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [titleBox, childBox] = await Promise.all([
+        title.boundingBox(),
+        child.boundingBox(),
+      ]);
+      return titleBox && childBox
+        ? titleBox.y + titleBox.height - childBox.y
+        : Infinity;
+    })
+    .toBeLessThanOrEqual(0.5);
+  expect(
+    await page.evaluate(
+      () => window.frameZoomFixture.rf.getNode('note')?.position.y,
+    ),
+  ).toBe(50);
+});
+
+test('retains an empty Frame title while its body is below the viewport', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { onlyRenderVisibleElements: true });
+  await zoomTo(page, 0.05);
+  const body = page.locator(
+    '#frame-zoom-fixture .react-flow__node[data-id="empty"]',
+  );
+  const title = frameTitle(page, 'empty');
+  const overhang = page
+    .locator('#frame-zoom-fixture [data-frame-title-overhang]')
+    .getByText('empty', { exact: true });
+  await expect(body).toBeInViewport();
+  await expect(title).toBeInViewport();
+
+  const panBelowViewport = (offset: number) =>
+    page.evaluate(async (offset) => {
+      const canvas = document.querySelector('#frame-zoom-fixture');
+      if (!canvas) throw new Error('Missing Frame fixture');
+      const { bottom } = canvas.getBoundingClientRect();
+      await window.frameZoomFixture.rf.setViewport({
+        x: 60,
+        y: bottom + offset,
+        zoom: 0.05,
+      });
+    }, offset);
+  await panBelowViewport(2);
+  await expect(body).toHaveCount(0);
+  await expect(title).toHaveCount(0);
+  await expect(overhang).toBeInViewport();
+  await panBelowViewport(30);
+  await expect(body).toHaveCount(0);
+  await expect(overhang).toHaveCount(0);
+
+  await zoomTo(page, 0.05);
+  await expect(body).toBeInViewport();
+  await expect(overhang).toHaveCount(0);
+  await expect(title).toHaveCount(1);
+  await expect(title).toBeInViewport();
+  await title.click();
+  await expect(title).toBeEditable();
+  await title.fill('Temporary title');
+  await title.press('Escape');
+  await expect(title).toHaveValue('empty');
   expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
     audit.snapshot,
   );

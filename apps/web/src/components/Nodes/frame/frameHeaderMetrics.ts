@@ -5,6 +5,7 @@ import { resolveAccentCss } from '@/utils/accentColor';
 
 import { FRAME_DESIGN_CONFIG } from './frameDesign';
 import { isWhiteAccent } from '../design/accentTokens';
+import { FAR_TITLE_TYPOGRAPHY } from '../design/farZoomDesign';
 
 export interface FrameHeaderMetrics {
   left: number;
@@ -12,6 +13,45 @@ export interface FrameHeaderMetrics {
   height: number;
   fontSize: number;
   maxWidth: number;
+}
+
+export function getFrameTitleScale(
+  metrics: FrameHeaderMetrics,
+  headerInset: number,
+  zoom: number,
+  nested = false,
+): number {
+  if (headerInset < metrics.height) return 1;
+  const scale = Math.max(
+    1,
+    FAR_TITLE_TYPOGRAPHY.labelFont / (metrics.fontSize * zoom),
+  );
+  return nested ? Math.min(scale, headerInset / metrics.height) : scale;
+}
+
+export function getFrameTitleMetrics(
+  metrics: FrameHeaderMetrics,
+  frameWidth: number,
+  headerInset: number,
+  scale: number,
+): FrameHeaderMetrics {
+  if (scale === 1) return metrics;
+
+  const { edgeInset, minWidth } = FRAME_DESIGN_CONFIG.header;
+  const fontSize = metrics.fontSize * scale;
+  const height = metrics.height * scale;
+  const extraTitleWidth = 3 * (fontSize - metrics.fontSize);
+  const left = Math.min(
+    metrics.left,
+    Math.max(edgeInset, frameWidth - minWidth - extraTitleWidth),
+  );
+  return {
+    left,
+    top: Math.min(metrics.top, headerInset - height),
+    height,
+    fontSize,
+    maxWidth: Math.max(0, frameWidth - left - edgeInset),
+  };
 }
 
 export function getFrameAccentMarkerColor(accent: string | null): string {

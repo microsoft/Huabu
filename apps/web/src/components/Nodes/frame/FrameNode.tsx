@@ -4,18 +4,16 @@
 import { useInternalNode } from '@xyflow/react';
 import clsx from 'clsx';
 import { Columns3, Grid2x2, Move, Rows3, Ungroup } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
 import {
   FRAME_GRID_MAX_COUNT,
   FRAME_GRID_MIN_COUNT,
-  classifySpaceInstructionFrame,
-  directAgentNodeIdsForFrame,
   type FrameLayoutMode,
 } from '@huabu/shared';
-import { clampGridCount, frameAccentToken } from '@huabu/shared/canvas-engine';
+import { clampGridCount } from '@huabu/shared/canvas-engine';
 
 import { Button } from '@/components/Common/Button';
 import {
@@ -30,7 +28,7 @@ import { canStartEditing } from '@/store/canvasPresence/editLock';
 import useCanvasStore from '@/store/canvasStore.ts';
 
 import { FRAME_DESIGN_CONFIG, frameVisualMetricsForSize } from './frameDesign';
-import { FrameZoomHeader } from './FrameHeader.tsx';
+import { FrameZoomHeader, useFrameTitleInfo } from './FrameHeader.tsx';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics.ts';
 import { FrameRegionOverlay } from './FrameRegionLabel';
 import { shouldPreserveFrameAspectRatio } from './frameResizePolicy.ts';
@@ -79,40 +77,42 @@ export const FrameNode = memo(
     const flushFrameResizeScale = useCanvasStore(
       (state) => state.flushFrameResizeScale,
     );
-    const { childCount, hasMediaChild, contentInsetX } = useCanvasStore(
-      useShallow((state) => {
-        let childCount = 0;
-        let hasMediaChild = false;
-        let contentInsetX = Number.POSITIVE_INFINITY;
+    const { childCount, hasMediaChild, contentInsetX, childClearance } =
+      useCanvasStore(
+        useShallow((state) => {
+          let childCount = 0;
+          let hasMediaChild = false;
+          let contentInsetX = Number.POSITIVE_INFINITY;
+          let childClearance: number =
+            FRAME_DESIGN_CONFIG.header.fallbackInsetY;
 
-        for (const node of state.nodes) {
-          if (node.parentId !== id) continue;
-          childCount += 1;
-          hasMediaChild ||=
-            node.type === 'image' ||
-            node.type === 'video' ||
-            node.type === 'text' ||
-            node.type === 'question' ||
-            node.type === 'spacePreview';
-          contentInsetX = Math.min(contentInsetX, node.position.x);
-        }
+          for (const node of state.nodes) {
+            if (node.parentId !== id) continue;
+            childCount += 1;
+            hasMediaChild ||=
+              node.type === 'image' ||
+              node.type === 'video' ||
+              node.type === 'text' ||
+              node.type === 'question' ||
+              node.type === 'spacePreview';
+            contentInsetX = Math.min(contentInsetX, node.position.x);
+            if (!node.hidden && Number.isFinite(node.position.y)) {
+              childClearance = Math.min(childClearance, node.position.y);
+            }
+          }
 
-        return {
-          childCount,
-          hasMediaChild,
-          contentInsetX: Number.isFinite(contentInsetX) ? contentInsetX : null,
-        };
-      }),
-    );
-    const instructionFrameKind = classifySpaceInstructionFrame(
-      data.label,
-      data.labelSource,
-    );
-    const directAgentCount = useCanvasStore((state) =>
-      instructionFrameKind === 'prompt'
-        ? directAgentNodeIdsForFrame(state.nodes, state.edges, id).size
-        : 0,
-    );
+          return {
+            childCount,
+            hasMediaChild,
+            contentInsetX: Number.isFinite(contentInsetX)
+              ? contentInsetX
+              : null,
+            childClearance,
+          };
+        }),
+      );
+    const { label, accent, instructionKind, directAgentCount } =
+      useFrameTitleInfo(id, data);
 
     const layoutMode: FrameLayoutMode = data.layoutMode ?? 'free';
     const isContentMissing = data.contentMissing === true;
@@ -319,11 +319,6 @@ export const FrameNode = memo(
       </DropdownMenu>
     );
 
-    const label = useMemo(() => {
-      const raw = typeof data.label === 'string' ? data.label : '';
-      const trimmed = raw.trim();
-      return trimmed.length > 0 ? trimmed : t('layers.filterLabels.frame');
-    }, [data.label, t]);
     const [isEditingLabel, setIsEditingLabel] = useState(false);
     const [draftLabel, setDraftLabel] = useState(label);
     const labelInputRef = useRef<HTMLInputElement>(null);
@@ -403,21 +398,20 @@ export const FrameNode = memo(
       clearFrameResizeSnapshot();
     }, [flushFrameResizeScale, clearFrameResizeSnapshot]);
 
-    const frameAccent = frameAccentToken(data.style?.accent);
-    const headerInset = Math.min(responsiveMetrics.headerInset, nodeHeight);
+    const headerInset = Math.min(
+      responsiveMetrics.headerInset,
+      nodeHeight,
+      childClearance,
+    );
     const frameHeader = (
       <FrameZoomHeader
         id={id}
         metrics={headerMetrics}
         frameWidth={nodeWidth}
         headerInset={headerInset}
-        maxTitleScale={
-          internalNode?.parentId
-            ? headerInset / headerMetrics.height
-            : undefined
-        }
-        accent={frameAccent}
-        instructionKind={instructionFrameKind}
+        nested={Boolean(internalNode?.parentId)}
+        accent={accent}
+        instructionKind={instructionKind}
         directAgentCount={directAgentCount}
       >
         <span className="invisible col-start-1 row-start-1 min-w-0 truncate font-semibold whitespace-pre">
@@ -515,7 +509,7 @@ export const FrameNode = memo(
               id={id}
               title={label}
               childCount={childCount}
-              accent={frameAccent}
+              accent={accent}
               headerMetrics={headerMetrics}
             />
           </div>
