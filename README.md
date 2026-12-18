@@ -20,9 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
 </p>
 
-Huabu is a desktop and web app for working with several AI agents in one shared Space.
-
-**Bring your own agents.** Connect the agents you already use. They keep their own models, tools, and permissions.
+Huabu is available on desktop and web. Connect the agents you already use and keep their models, tools, and permissions.
 
 ## Huabu in Action
 

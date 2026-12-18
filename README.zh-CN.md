@@ -20,9 +20,7 @@
 	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
 </p>
 
-Huabu 是一个桌面和网页应用，让你在同一个 Space 里和多个 AI agent 一起工作。
-
-**自带 agent。** 接入你已经在用的 agent。它们保留各自的模型、工具和权限。
+Huabu 支持桌面端和网页版。接入你在用的 agent，保留各自的模型、工具和权限。
 
 ## Huabu 实际效果
 
