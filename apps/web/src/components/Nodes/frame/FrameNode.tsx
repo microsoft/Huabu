@@ -30,9 +30,9 @@ import { canStartEditing } from '@/store/canvasPresence/editLock';
 import useCanvasStore from '@/store/canvasStore.ts';
 
 import { FRAME_DESIGN_CONFIG, frameVisualMetricsForSize } from './frameDesign';
-import { FrameHeader } from './FrameHeader.tsx';
+import { FrameZoomHeader } from './FrameHeader.tsx';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics.ts';
-import { FrameRegionOverlay, FrameZoomHeader } from './FrameRegionLabel';
+import { FrameRegionOverlay } from './FrameRegionLabel';
 import { shouldPreserveFrameAspectRatio } from './frameResizePolicy.ts';
 
 import type { CanvasFrameNodeData } from '@/components/Nodes/types.ts';
@@ -404,9 +404,18 @@ export const FrameNode = memo(
     }, [flushFrameResizeScale, clearFrameResizeSnapshot]);
 
     const frameAccent = frameAccentToken(data.style?.accent);
+    const headerInset = Math.min(responsiveMetrics.headerInset, nodeHeight);
     const frameHeader = (
-      <FrameHeader
+      <FrameZoomHeader
+        id={id}
         metrics={headerMetrics}
+        frameWidth={nodeWidth}
+        headerInset={headerInset}
+        maxTitleScale={
+          internalNode?.parentId
+            ? headerInset / headerMetrics.height
+            : undefined
+        }
         accent={frameAccent}
         instructionKind={instructionFrameKind}
         directAgentCount={directAgentCount}
@@ -431,7 +440,7 @@ export const FrameNode = memo(
           )}
           style={{
             fontSize: 'inherit',
-            lineHeight: `${headerMetrics.height}px`,
+            lineHeight: 'inherit',
           }}
           onChange={(e) => {
             if (!isEditingLabel) return;
@@ -461,7 +470,7 @@ export const FrameNode = memo(
             }
           }}
         />
-      </FrameHeader>
+      </FrameZoomHeader>
     );
 
     return (
@@ -501,7 +510,7 @@ export const FrameNode = memo(
           <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative h-full w-full">
-            <FrameZoomHeader id={id}>{frameHeader}</FrameZoomHeader>
+            {frameHeader}
             <FrameRegionOverlay
               id={id}
               title={label}

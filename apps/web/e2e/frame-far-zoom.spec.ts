@@ -331,11 +331,85 @@ const shell = (page: Page, id: string) =>
     .first();
 const region = (page: Page, id: string) =>
   page.locator(`#frame-zoom-fixture [data-frame-region-owner="${id}"]`);
+const frameTitle = (page: Page, id: string) =>
+  page.locator(
+    `#frame-zoom-fixture .react-flow__node[data-id="${id}"] [data-frame-header] input`,
+  );
 async function zoomTo(page: Page, zoom: number) {
   await page.evaluate(async (zoom) => {
     await window.frameZoomFixture.rf.setViewport({ x: 60, y: 60, zoom });
   }, zoom);
 }
+
+test('keeps the Frame title readable before region takeover', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { regionTitle: 'Project notes' });
+  const headerTitle = frameTitle(page, 'outer');
+  const emptyTitle = frameTitle(page, 'empty');
+  const owner = region(page, 'outer');
+  const child = shell(page, 'note');
+
+  for (const zoom of [0.2, 0.15]) {
+    await zoomTo(page, zoom);
+    await expect(owner).toHaveCount(0);
+    await expect(child.locator('[data-study-title]')).toBeVisible();
+    await expect(child.locator('[data-study-label]')).toHaveCSS('opacity', '1');
+    for (const title of [headerTitle, emptyTitle]) {
+      await expect(title).toBeVisible();
+      await expect
+        .poll(() =>
+          title.evaluate((input) => {
+            let scaleY = 1;
+            for (let el: Element | null = input; el; el = el.parentElement) {
+              const { transform } = getComputedStyle(el);
+              if (transform === 'none') continue;
+              const matrix = new DOMMatrixReadOnly(transform);
+              scaleY *= Math.hypot(matrix.m21, matrix.m22);
+            }
+            const screenFont =
+              parseFloat(getComputedStyle(input).fontSize) * scaleY;
+            return Math.round(screenFont * 100) / 100;
+          }),
+        )
+        .toBeGreaterThanOrEqual(12);
+    }
+    await expect
+      .poll(async () => {
+        const [titleBox, childBox] = await Promise.all([
+          headerTitle.boundingBox(),
+          child.boundingBox(),
+        ]);
+        return titleBox && childBox
+          ? titleBox.y + titleBox.height - childBox.y
+          : Infinity;
+      })
+      .toBeLessThanOrEqual(0.5);
+  }
+
+  await headerTitle.click();
+  await expect(headerTitle).toBeEditable();
+  await headerTitle.fill('Temporary title');
+  await headerTitle.press('Escape');
+  await expect(headerTitle).toHaveValue('Project notes');
+  await expect(headerTitle).not.toBeEditable();
+
+  await zoomTo(page, 0.09);
+  await expect(owner.locator('[data-frame-region-title]')).toHaveText(
+    'Project notes',
+  );
+  await expect(headerTitle).toBeHidden();
+
+  await zoomTo(page, 1);
+  await expect(owner).toHaveCount(0);
+  await expect(headerTitle).toBeVisible();
+  await expect(headerTitle).toHaveCSS('font-size', '24px');
+  expect(await page.evaluate(() => window.frameZoomFixture.snapshot())).toEqual(
+    audit.snapshot,
+  );
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
+});
 
 test('neutral Frame count uses the existing opaque hover surface in both themes', async ({
   page,
@@ -1396,6 +1470,20 @@ test('visible outer Frame owns nested labels; too-small regions release descenda
   page,
 }) => {
   const audit = await mountFrames(page, { nested: true });
+  await zoomTo(page, 0.15);
+  const outerTitle = frameTitle(page, 'outer');
+  const innerTitle = frameTitle(page, 'inner');
+  await expect(outerTitle).toBeVisible();
+  await expect(innerTitle).toBeVisible();
+  await expect
+    .poll(async () => {
+      const [outer, inner] = await Promise.all([
+        outerTitle.boundingBox(),
+        innerTitle.boundingBox(),
+      ]);
+      return outer && inner ? outer.y + outer.height - inner.y : Infinity;
+    })
+    .toBeLessThanOrEqual(0.5);
   await zoomTo(page, 0.099);
   await expect(region(page, 'inner')).toBeVisible();
   await expect(region(page, 'outer')).toHaveCount(0);
