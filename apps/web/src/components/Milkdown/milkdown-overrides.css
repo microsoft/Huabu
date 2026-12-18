@@ -942,6 +942,11 @@
   padding: 6px 12px 10px;
 }
 
+/* Fences inside list items already inherit the preview scale. */
+.milkdown .milkdown-code-block .cm-editor:not(.ProseMirror li *) {
+  font-size: calc(1em * var(--preview-text-scale, 1));
+}
+
 /* Tighten the CodeMirror surface so its gutter and editor track the
    outer container instead of re-asserting their stock theme colors
    (which would visually create a darker band along the left edge).
