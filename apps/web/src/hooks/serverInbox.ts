@@ -18,6 +18,7 @@ import {
 
 import type { ChatSession } from './useChatSession';
 import type { QueuedAgentTurn } from '@/store/chatStore';
+import type { InboxSnapshot } from '@huabu/shared';
 
 export function hasServerInbox(
   session: Pick<ChatSession, 'ownerCanvasId'>,
@@ -33,7 +34,7 @@ export async function removeInboxTurn(session: ChatSession, id: string) {
 export async function refreshServerInbox(
   session: ChatSession,
   forceFullSnapshot = false,
-): Promise<void> {
+): Promise<InboxSnapshot | undefined> {
   if (!hasServerInbox(session)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
@@ -68,6 +69,7 @@ export async function refreshServerInbox(
     session.threadId,
     revision,
   );
+  let applied: InboxSnapshot | undefined;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
     if (
@@ -97,6 +99,7 @@ export async function refreshServerInbox(
       };
     }
     if (snapshot.revision < (thread.serverInboxPollRevision ?? 0)) return state;
+    applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const received = new Set(snapshot.messages.map((message) => message.id));
     const departed = thread.queuedTurns.some(
@@ -175,4 +178,5 @@ export async function refreshServerInbox(
       },
     };
   });
+  return applied;
 }

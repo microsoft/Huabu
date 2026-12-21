@@ -5,6 +5,7 @@ import { createId } from '@huabu/shared';
 
 import { ApiError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
+import { i18n } from '@/i18n';
 import {
   selectThreadQueuedTurns,
   selectThreadSettings,
@@ -225,16 +226,27 @@ export async function retryHistoryThroughInbox(
     before.serverInboxCanvasId !== ownerCanvasId
   )
     return true;
-  if (before.serverInboxPollRevision === undefined)
-    await refreshServerInbox(session);
+  // History may be newer than the last poll. The UI projection also omits
+  // active requests, so only the full response can prove absence.
+  const snapshot = await refreshServerInbox(session, true);
   const current = useChatStore.getState().threadsById[threadId];
   if (
+    !snapshot ||
     current?.serverInboxCanvasId !== ownerCanvasId ||
-    current.serverInboxPollRevision === undefined ||
+    current.serverInboxPollRevision !== snapshot.revision ||
     current.isStopping
   )
-    return true;
-  if (!current.queuedTurns.some((turn) => turn.id === requestId)) return false;
+    throw new Error(i18n.t('chat.historyRefreshFailed'));
+  const message = snapshot.messages.find((item) => item.id === requestId);
+  if (!message) return false;
+  if (
+    message.threadId !== threadId ||
+    !current.queuedTurns.some(
+      (turn) =>
+        turn.id === requestId && turn.retryableInboxFailure && turn.inboxError,
+    )
+  )
+    throw new Error(message.error || i18n.t('chat.historyRefreshFailed'));
   await retryQueuedTurn(session, requestId);
   return true;
 }

@@ -6,6 +6,7 @@ import { useCallback } from 'react';
 import { createId } from '@huabu/shared';
 
 import { toast } from '@/components/Common/Toast';
+import { i18n } from '@/i18n';
 import {
   selectThreadIsLoading,
   selectThreadTurnPhase,
@@ -266,18 +267,24 @@ export function useAgentStream(
       mode: AgentMode,
     ) => {
       try {
-        if (message.failedInboxCanvasId && message.requestId) {
-          if (message.failedInboxCanvasId === session.ownerCanvasId)
-            await retryQueuedTurn(session, message.requestId);
+        if (
+          message.failedInboxCanvasId &&
+          message.failedInboxCanvasId !== session.ownerCanvasId
+        )
           return;
-        }
         if (
           message.historyTurnId &&
           message.delivery === 'undelivered' &&
-          message.requestId &&
-          (await retryHistoryThroughInbox(session, message.requestId))
-        )
+          message.requestId
+        ) {
+          if (await retryHistoryThroughInbox(session, message.requestId))
+            return;
+          if (message.failedInboxCanvasId)
+            throw new Error(i18n.t('chat.historyRefreshFailed'));
+        } else if (message.failedInboxCanvasId && message.requestId) {
+          await retryQueuedTurn(session, message.requestId);
           return;
+        }
         const prepared = prepareAgentTurnRetry(session, message, mode);
         await dispatchAgentTurn(prepared, {
           canDispatch,
