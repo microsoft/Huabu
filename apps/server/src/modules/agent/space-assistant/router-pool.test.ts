@@ -48,7 +48,6 @@ vi.mock('./router-session.js', () => {
       fake.events.push('start');
       await fake.startGate;
       if (this.startFails) {
-        this.stopped = true;
         throw new Error('cannot start');
       }
     }
@@ -313,7 +312,7 @@ describe('RouterPool', () => {
     await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
       reason: 'router_unavailable',
     });
-    expect(isLive('a')).toBe(false);
+    await vi.waitFor(() => expect(isLive('a')).toBe(false));
     fake.nextStartFails = false;
     await pool.ensure('a', 'claude');
     expect(isLive('a')).toBe(true);
@@ -325,6 +324,7 @@ describe('RouterPool', () => {
     await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
       reason: 'router_unavailable',
     });
+
     fake.nextStartFails = false;
     const started = fake.instances.length;
     await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
@@ -335,6 +335,25 @@ describe('RouterPool', () => {
     // Another Space is not held back by it.
     await pool.ensure('b', 'claude');
     expect(isLive('b')).toBe(true);
+  });
+
+  it('reports startup failure before late cleanup, but drains it on shutdown', async () => {
+    const pool = newPool();
+    fake.nextStartFails = true;
+    let resume!: () => void;
+    fake.stopGate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    try {
+      await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
+        reason: 'router_unavailable',
+      });
+      expect(fake.events).toEqual(['start']);
+    } finally {
+      resume();
+      await pool.stopAll();
+    }
+    expect(fake.events).toEqual(['start', 'stopped']);
   });
 
   it('reports starting while a router comes up', async () => {

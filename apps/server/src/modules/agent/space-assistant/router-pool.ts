@@ -163,7 +163,9 @@ export class RouterPool {
       (error: unknown) => {
         // The cause is kept: an agentlet too old for the launch options says so here.
         log.warn({ error, spaceId }, 'Space router could not start');
-        if (this.entries.get(key) === created) this.entries.delete(key);
+        // Reclaim even a late ACP start without extending the caller's deadline.
+        // Replacement and shutdown both wait for the tracked eviction.
+        if (this.entries.get(key) === created) void this.evict(key);
         this.failedUntil.set(
           key,
           Date.now() + this.config.startFailureBackoffMs,

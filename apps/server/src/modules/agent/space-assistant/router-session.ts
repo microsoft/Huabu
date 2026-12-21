@@ -12,7 +12,7 @@
  * is cut off leaves the session in an unknown state, so the router marks
  * itself unhealthy and the pool replaces it rather than reusing it.
  *
- * Lifecycle: `start()` creates the session and warms it; requests run one at
+ * Lifecycle: `start()` connects without a turn; requests run one at
  * a time; `stop()` closes the session.
  */
 
@@ -27,7 +27,6 @@ import {
   extractJsonObject,
   renderRouterRequest,
   ROUTER_SYSTEM_PROMPT,
-  ROUTER_WARMUP_MESSAGE,
 } from './router-prompt.js';
 import { routerThreadIdFor } from './router-thread-id.js';
 import { getLogger } from '../../../utils/logger.js';
@@ -74,7 +73,7 @@ export interface RouterConfig {
   compactAtTokens: number;
 }
 
-/** Per-request inputs, never reused for warm-up or compaction. */
+/** Per-request inputs, never reused for compaction. */
 export interface RouterOptions {
   signal: AbortSignal;
   onPhase?: (phase: 'starting' | 'compacting' | 'thinking') => void;
@@ -93,6 +92,7 @@ interface Turn {
 
 /** How long a cancelled turn has to end before the session is given up on. */
 const CANCEL_GRACE_MS = 3_000;
+const START_TIMEOUT_MS = 60_000;
 /**
  * The thread a Space's router uses. A replacement with the same Profile,
  * prompt and session options reuses its record instead of adding another; a
@@ -108,6 +108,8 @@ function routerThreadId(
   const digest = createHash('sha256')
     .update(
       JSON.stringify([
+        // Never resume a router whose history includes a synthetic first turn.
+        'session-only-v1',
         profileId,
         execution.agentletId,
         execution.executionRevision,
@@ -168,7 +170,7 @@ export class SpaceRouter {
     return !this.unhealthy && this.handle !== null;
   }
 
-  /** Create the session and send the warm-up request. */
+  /** Prepare the reserved session without submitting or recording a turn. */
   async start(): Promise<void> {
     const { profileId } = this.config;
     const selected = await requireSelectableAgentProfile(profileId);
@@ -191,6 +193,8 @@ export class SpaceRouter {
         profileExecutionRevision: profile.executionRevision,
         cwd: profile.workingDirPath,
         recipe: recipeFromProfileSnapshot(profile, selected.alias),
+        // An absent field is repaired with the chat assistant's bootstrap on restart.
+        initialPreamble: [],
         launchPolicy: {
           // Held by the pool, not by the agentlet's idle timeout or its limit.
           idleTimeoutSecs: 0,
@@ -200,27 +204,32 @@ export class SpaceRouter {
       },
     };
     const handle = await agenetes.create(spec);
-    const warm = await this.runTurn(
-      handle,
-      renderRouterRequest(this.spaceId, ROUTER_WARMUP_MESSAGE, []),
-      this.config.turnTimeoutMs * 4,
-    );
-    if (warm.failure) {
-      await this.release();
-      throw warm.failure;
+    if (!handle.prepare)
+      throw new RouterError(
+        'router_unavailable',
+        'ACP preparation is unavailable',
+      );
+    const ctx: AcpTurnCtx = { overlay: emptyAcpOverlay(), logger: log };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        handle.prepare(ctx),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(new RouterError('timeout', 'Router startup timed out')),
+            START_TIMEOUT_MS,
+          );
+        }),
+      ]);
+      this.handle = handle;
+    } finally {
+      clearTimeout(timer);
     }
-    this.handle = handle;
-    // A session that picked up an earlier conversation of this Space may already be large.
-    this.noteUsage(warm.usedTokens);
   }
 
   async stop(): Promise<void> {
     this.handle = null;
-    await this.release();
-  }
-
-  /** Close the session the way every conversation is closed, so no live handle or subscription stays behind. */
-  private async release(): Promise<void> {
     // Never started far enough to have a thread: nothing to close.
     if (!this.threadId) return;
     await agenetes

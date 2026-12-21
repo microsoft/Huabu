@@ -30,9 +30,6 @@ export const ROUTER_SYSTEM_PROMPT = [
 /** The most workers a router is shown; the rest are not candidates. */
 export const MAX_WORKERS_SHOWN = 20;
 
-/** The warm-up request that primes a new session. */
-export const ROUTER_WARMUP_MESSAGE = 'Make an image of a red apple.';
-
 function escapeText(text: string): string {
   return text
     .replaceAll('&', '&amp;')
@@ -64,6 +61,8 @@ export function renderRouterRequest(
     )
     .join('\n');
   return [
+    // Not every ACP harness honors session/new's systemPrompt.
+    ROUTER_SYSTEM_PROMPT,
     `<request space="${escapeText(spaceId)}">`,
     `<workers>\n${list || '(none)'}\n</workers>`,
     `<message>${escapeText(message)}</message>`,

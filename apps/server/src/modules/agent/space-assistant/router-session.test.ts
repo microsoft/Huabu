@@ -1,6 +1,8 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { createHash } from 'node:crypto';
+
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Event = { type: string; data: Record<string, unknown> };
@@ -19,6 +21,7 @@ const script = vi.hoisted(() => ({
   rendered: [] as unknown[],
   closed: [] as string[],
   created: [] as unknown[],
+  prepare: vi.fn(async () => {}),
   /** What the Profile says it runs on. */
   profile: { agentletId: 'a', executionRevision: 1 },
 }));
@@ -46,6 +49,7 @@ vi.mock('../agenetes/drivers.js', () => ({
     create: async (spec: unknown) => {
       script.created.push(spec);
       return {
+        prepare: script.prepare,
         async *run(
           input: { content: string; rendered: unknown },
           ctx: { signal: AbortSignal },
@@ -72,6 +76,7 @@ vi.mock('../agenetes/drivers.js', () => ({
   },
 }));
 
+import { ROUTER_SYSTEM_PROMPT } from './router-prompt.js';
 import { RouterError, SpaceRouter } from './router-session.js';
 
 const decision = (extra: Record<string, unknown> = {}) =>
@@ -101,7 +106,6 @@ const config = {
 const options = () => ({ signal: new AbortController().signal });
 
 async function started(overrides: Partial<typeof config> = {}) {
-  script.turns.push({ events: [text(decision()), usage(500)] }); // warm-up
   const router = new SpaceRouter('space-1', { ...config, ...overrides });
   await router.start();
   return router;
@@ -113,6 +117,7 @@ beforeEach(() => {
   script.rendered = [];
   script.closed = [];
   script.created = [];
+  script.prepare.mockReset();
   script.profile = { agentletId: 'a', executionRevision: 1 };
 });
 
@@ -130,19 +135,24 @@ describe('SpaceRouter', () => {
     );
     await router.decide('look', [], { ...options(), images });
     await router.decide('hello', [], options());
-    expect(script.rendered[1]).toEqual([
+    expect(script.prompts[0]).toContain(ROUTER_SYSTEM_PROMPT);
+    expect(script.prompts[0]).toContain('<message>look</message>');
+    expect(script.rendered[0]).toEqual([
       {
         type: 'parts',
-        parts: [{ type: 'text', text: script.prompts[1] }, ...images],
+        parts: [{ type: 'text', text: script.prompts[0] }, ...images],
       },
     ]);
-    expect(script.rendered[2]).toEqual([
-      { type: 'text', text: script.prompts[2] },
+    expect(script.rendered[1]).toEqual([
+      { type: 'text', text: script.prompts[1] },
     ]);
   });
 
   it('starts a session with only read-only tools and no host context', async () => {
     await started();
+    expect(script.prepare).toHaveBeenCalledOnce();
+    expect(script.prompts).toEqual([]);
+    expect(script.created[0]).toMatchObject({ spec: { initialPreamble: [] } });
     const spec = script.created[0] as {
       spec: { launchPolicy: Record<string, unknown> };
     };
@@ -169,10 +179,29 @@ describe('SpaceRouter', () => {
     expect(new Set(ids).size).toBe(3);
   });
 
+  it('never reopens the synthetic-turn thread for the same profile and session metadata', async () => {
+    await started();
+    const spec = script.created[0] as {
+      threadId: string;
+      spec: { launchPolicy: { sessionNewMeta: unknown } };
+    };
+    const legacy = createHash('sha256')
+      .update(
+        JSON.stringify([
+          config.profileId,
+          script.profile.agentletId,
+          script.profile.executionRevision,
+          spec.spec.launchPolicy.sessionNewMeta,
+        ]),
+      )
+      .digest('hex')
+      .slice(0, 12);
+    expect(spec.threadId).not.toBe(`space-router-${legacy}`);
+  });
+
   it('keeps one thread for one setup, and a thread of its own for another Profile', async () => {
     await started();
     await started();
-    script.turns.push({ events: [text(decision()), usage(500)] });
     await new SpaceRouter('space-1', { ...config, profileId: 'other' }).start();
     const ids = script.created.map(
       (spec) => (spec as { threadId: string }).threadId,
@@ -322,10 +351,9 @@ describe('SpaceRouter', () => {
       onPhase: (phase) => phases.push(phase),
     });
     expect(script.prompts).toEqual([
-      expect.stringContaining('red apple'),
-      expect.stringContaining('one'),
+      expect.stringContaining('<message>one</message>'),
       '/compact',
-      expect.stringContaining('two'),
+      expect.stringContaining('<message>two</message>'),
     ]);
     expect(phases[0]).toBe('compacting');
     expect(router.healthy).toBe(true);
@@ -350,19 +378,26 @@ describe('SpaceRouter', () => {
     expect(router.healthy).toBe(true);
   });
 
-  it('compacts at once a session that started out large', async () => {
-    script.turns.push({ events: [text(decision()), usage(5000)] }); // warm-up
-    script.turns.push({ events: [usage(300)] }); // the compaction
-    script.turns.push({ events: [text(decision())] });
-    const router = new SpaceRouter('space-1', config);
-    await router.start();
-    const phases: string[] = [];
-    await router.decide('x', [], {
-      ...options(),
-      onPhase: (phase) => phases.push(phase),
-    });
-    expect(script.prompts[1]).toBe('/compact');
-    expect(phases[0]).toBe('compacting');
+  it('times out preparation after 60 s and never adopts a late session', async () => {
+    vi.useFakeTimers();
+    try {
+      let resume!: () => void;
+      script.prepare.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          resume = resolve;
+        }),
+      );
+      const router = new SpaceRouter('space-1', config);
+      const pending = router.start().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await pending).toMatchObject({ reason: 'timeout' });
+      resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(router.healthy).toBe(false);
+      expect(script.prompts).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('is replaced when compaction fails', async () => {
