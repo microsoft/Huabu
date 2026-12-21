@@ -195,7 +195,7 @@
 
 .milkdown .ProseMirror p {
   /* 14px base, matching the legacy `.bn-default-styles`. */
-  font-size: 0.875rem;
+  font-size: calc(0.875rem * var(--preview-text-scale, 1));
   line-height: 1.5;
   padding: 0.125rem 0; /* 2px y, replaces Crepe's 4px */
   /* Keep normal words intact but let unbreakable strings (long URLs)
@@ -218,34 +218,54 @@
   padding: 2px 0;
 }
 .milkdown .ProseMirror h1 {
-  font-size: 1.715em;
+  font-size: calc(1.715em * var(--preview-text-scale, 1));
   line-height: 1.3;
   margin-top: 0.75rem;
 }
 .milkdown .ProseMirror h2 {
-  font-size: 1.375em; /* ≈ 19.2px */
+  font-size: calc(1.375em * var(--preview-text-scale, 1)); /* ≈ 19.2px */
   line-height: 1.3;
   margin-top: 0.625rem;
 }
 .milkdown .ProseMirror h3 {
-  font-size: 1.2em; /* ≈ 16.8px */
+  font-size: calc(1.2em * var(--preview-text-scale, 1)); /* ≈ 16.8px */
   line-height: 1.35;
   margin-top: 0.5rem;
 }
 .milkdown .ProseMirror h4 {
-  font-size: 1.085em; /* ≈ 15.2px */
+  font-size: calc(1.085em * var(--preview-text-scale, 1)); /* ≈ 15.2px */
   line-height: 1.4;
   margin-top: 0.5rem;
 }
 .milkdown .ProseMirror h5 {
-  font-size: 1em; /* ≈ 14px */
+  font-size: calc(1em * var(--preview-text-scale, 1)); /* ≈ 14px */
   line-height: 1.4;
   margin-top: 0.5rem;
 }
 .milkdown .ProseMirror h6 {
-  font-size: 0.915em; /* ≈ 12.8px */
+  font-size: calc(0.915em * var(--preview-text-scale, 1)); /* ≈ 12.8px */
   line-height: 1.4;
   margin-top: 0.5rem;
+}
+
+/* List headings already inherit the preview scale from their list item. */
+.milkdown .ProseMirror :where(li) h1 {
+  font-size: 1.715em;
+}
+.milkdown .ProseMirror :where(li) h2 {
+  font-size: 1.375em;
+}
+.milkdown .ProseMirror :where(li) h3 {
+  font-size: 1.2em;
+}
+.milkdown .ProseMirror :where(li) h4 {
+  font-size: 1.085em;
+}
+.milkdown .ProseMirror :where(li) h5 {
+  font-size: 1em;
+}
+.milkdown .ProseMirror :where(li) h6 {
+  font-size: 0.915em;
 }
 
 /* Limit node typography to canvas Notes and their offscreen measurer. */
@@ -300,7 +320,7 @@
 /* Compact list density to match surrounding chat / note typography. */
 .milkdown .ProseMirror ul li,
 .milkdown .ProseMirror ol li {
-  font-size: 0.875rem;
+  font-size: calc(0.875rem * var(--preview-text-scale, 1));
   line-height: 1.5;
 }
 
@@ -376,8 +396,16 @@
   max-width: 100%;
   overflow-x: auto;
   padding: 0.5rem 0.625rem;
-  font-size: 0.8125rem;
+  font-size: calc(0.8125rem * var(--preview-text-scale, 1));
   line-height: 1.5;
+}
+
+/* Crepe fences use CodeMirror, not pre; preserve its inherited typography. */
+.milkdown .ProseMirror .milkdown-code-block .cm-editor {
+  font-size: calc(1em * var(--preview-text-scale, 1));
+}
+.milkdown .ProseMirror :where(li) .milkdown-code-block .cm-editor {
+  font-size: 1em;
 }
 
 /* Table borders. Crepe mixes `--crepe-color-outline` with 80%
@@ -905,6 +933,37 @@
     padding 0.15s ease;
 }
 
+.milkdown .huabu-mermaid-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.milkdown .huabu-mermaid-source > .milkdown-code-block {
+  margin: 0;
+}
+
+.milkdown .huabu-mermaid-source .tools {
+  display: none;
+}
+
+.milkdown .huabu-mermaid-diagram img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.milkdown .huabu-mermaid-status {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.huabu-note-content-host .huabu-mermaid-controls {
+  display: none;
+}
+
 /* Editing mode — the CodeMirror host is visible. Promote the block to
    a bordered card so the line-numbered editor reads as a discrete
    editable surface, not stray text. */
@@ -912,6 +971,11 @@
   background: var(--bg-surface);
   border-color: var(--edge-default);
   padding: 6px 12px 10px;
+}
+
+/* Fences inside list items already inherit the preview scale. */
+.milkdown .milkdown-code-block .cm-editor:not(.ProseMirror li *) {
+  font-size: calc(1em * var(--preview-text-scale, 1));
 }
 
 /* Tighten the CodeMirror surface so its gutter and editor track the

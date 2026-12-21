@@ -176,10 +176,7 @@ export function inboxRoutes(prefix = '/inbox/:threadId'): FastifyPluginAsync {
         );
         if (!existing)
           return reply.code(404).send({ message: 'Automation not found' });
-        await agentInbox.store.deleteAutomation(
-          t.canvasId,
-          existing.automation.id,
-        );
+        await agentInbox.automations.remove(t.canvasId, existing.automation.id);
         return reply.code(204).send();
       },
     );

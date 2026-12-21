@@ -41,6 +41,7 @@ interface AIMessageProps {
   messageId: string;
   segments: AssistantSegment[];
   isStreaming?: boolean;
+  renderMermaid?: boolean;
   endStatus?: ActivityEndStatus;
   hideActions?: boolean;
   enableComments?: boolean;
@@ -190,6 +191,7 @@ export const AIMessage = memo(function AIMessage({
   messageId,
   segments,
   isStreaming,
+  renderMermaid = true,
   endStatus,
   hideActions,
   enableComments = false,
@@ -325,6 +327,12 @@ export const AIMessage = memo(function AIMessage({
               <div className="min-w-0 leading-relaxed">
                 <MilkdownMessageCard
                   content={seg.text}
+                  renderMermaid={
+                    renderMermaid &&
+                    !isStreaming &&
+                    !terminalStatus &&
+                    !isAwaitingPermission
+                  }
                   threadId={threadId}
                   messageId={messageId}
                   segmentIndex={idx}

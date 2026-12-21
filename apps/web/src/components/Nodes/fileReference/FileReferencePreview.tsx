@@ -28,6 +28,7 @@ import {
   usePreviewCanWrite,
 } from '@/components/Nodes/PreviewSpaceContext';
 import { usePreviewScrollMemory } from '@/hooks/usePreviewScrollMemory';
+import { usePreviewTextSize } from '@/hooks/usePreviewTextSize';
 import { usePanelStore } from '@/store/panelStore';
 import { usePreviewSearchStore } from '@/store/previewSearchStore';
 import { isPdfDevicePath } from '@/utils/deviceFile';
@@ -114,6 +115,7 @@ export function FileReferencePreview({
   const surfaceRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   usePreviewScrollMemory(scrollContainerRef, isPdf ? undefined : scrollViewKey);
+  const textSizeProps = usePreviewTextSize();
   const canvasId = usePreviewCanvasId();
   const canWrite = usePreviewCanWrite();
   const isStudio = usePanelStore((s) => s.isStudio);
@@ -459,6 +461,7 @@ export function FileReferencePreview({
       ) : null}
       <div
         ref={scrollContainerRef}
+        {...textSizeProps}
         className={
           reading
             ? 'min-h-0 flex-1 overflow-auto p-4'
@@ -512,7 +515,7 @@ export function FileReferencePreview({
                         className="border-edge-default border-t px-3 py-2"
                       >
                         {frontmatter.trim().length > 0 ? (
-                          <pre className="text-fg-default overflow-x-auto font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+                          <pre className="text-fg-default overflow-x-auto font-mono text-[calc(0.75rem*var(--preview-text-scale,1))] leading-relaxed break-words whitespace-pre-wrap">
                             <code>{frontmatter}</code>
                           </pre>
                         ) : (

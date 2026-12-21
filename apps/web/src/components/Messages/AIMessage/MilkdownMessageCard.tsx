@@ -22,6 +22,7 @@ import type { NodeOrigin } from '@huabu/shared';
 
 interface MilkdownMessageCardProps {
   content: string;
+  renderMermaid?: boolean;
   /**
    * Thread id passed down by the parent message component. Threaded
    * through props (rather than re-read from `useChatStore` inside this
@@ -99,6 +100,7 @@ export function buildImageDragPayload(
 
 export const MilkdownMessageCard = memo(function MilkdownMessageCard({
   content,
+  renderMermaid = true,
   threadId,
   messageId,
   enableComments = false,
@@ -134,6 +136,7 @@ export const MilkdownMessageCard = memo(function MilkdownMessageCard({
     <>
       <MilkdownPreview
         markdown={content}
+        renderMermaid={renderMermaid}
         canvasId={canvasId ?? undefined}
         onLinkClick={handleLinkClick}
         linkActivation="plain"

@@ -16,10 +16,12 @@ import {
   REASONING_EFFORT_VALUES,
 } from '@huabu/shared';
 
-import { safeJoin } from '../../utils/fs.js';
 import { createKeyedMutex } from '../../utils/keyed-mutex.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
-import { space } from '../storage/index.js';
+import {
+  agentExecutionDatabase,
+  getStructuredStore,
+} from '../storage/index.js';
 import {
   acquireWorkspaceOperationLease,
   getWorkspaceHandle,
@@ -81,8 +83,21 @@ export interface StoredMessage {
 }
 
 const serialize = createKeyedMutex();
-const postgresSchemas = new WeakSet<Pool>();
-const namespace = 'huabu.agentexecution';
+const initialized = new WeakSet<Pool | DatabaseSync>();
+
+function scopeKey(canvasId: string) {
+  const workspace = getWorkspaceHandle();
+  if (!workspace) throw new Error('Inbox requires a Workspace');
+  return JSON.stringify([workspace.workspaceId, canvasId]);
+}
+
+function decodeScope(key: unknown) {
+  const [workspaceId, canvasId] = z
+    .tuple([z.string(), z.string()])
+    .parse(JSON.parse(String(key)));
+  return { workspaceId, canvasId };
+}
+
 function lastAutomationRun(
   automation: Automation | undefined,
 ): number | undefined {
@@ -111,17 +126,17 @@ function nextAutomationRun(
   return start + (Math.floor((lastRunAt - start) / interval) + 1) * interval;
 }
 
-const schema = (foreignKey: string) => `
-  CREATE TABLE IF NOT EXISTS agent_inboxes (
-    extension_id INTEGER NOT NULL ${foreignKey},
+const schema = `
+  CREATE TABLE IF NOT EXISTS server_agent_inboxes (
+    scope_key TEXT NOT NULL,
     thread_id TEXT NOT NULL,
     paused INTEGER NOT NULL DEFAULT 0,
     next_sequence BIGINT NOT NULL DEFAULT 1,
     revision BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (extension_id, thread_id)
+    PRIMARY KEY (scope_key, thread_id)
   );
-  CREATE TABLE IF NOT EXISTS agent_inbox_messages (
-    extension_id INTEGER NOT NULL ${foreignKey},
+  CREATE TABLE IF NOT EXISTS server_agent_inbox_messages (
+    scope_key TEXT NOT NULL,
     id TEXT NOT NULL,
     thread_id TEXT NOT NULL,
     sequence BIGINT NOT NULL,
@@ -131,30 +146,86 @@ const schema = (foreignKey: string) => `
     terminal_at BIGINT,
     payload TEXT NOT NULL,
     error TEXT,
-    PRIMARY KEY (extension_id, id),
-    UNIQUE (extension_id, thread_id, sequence)
+    PRIMARY KEY (scope_key, id),
+    UNIQUE (scope_key, thread_id, sequence)
   );
-  CREATE INDEX IF NOT EXISTS agent_inbox_pending
-    ON agent_inbox_messages(extension_id, thread_id, status, sequence);
-  CREATE TABLE IF NOT EXISTS agent_automations (
-    extension_id INTEGER NOT NULL ${foreignKey},
+  CREATE INDEX IF NOT EXISTS server_agent_inbox_pending
+    ON server_agent_inbox_messages(scope_key, thread_id, status, sequence);
+  CREATE TABLE IF NOT EXISTS server_agent_automations (
+    scope_key TEXT NOT NULL,
     id TEXT NOT NULL,
     principal_id TEXT,
     enabled INTEGER NOT NULL,
     next_run_at BIGINT,
     body TEXT NOT NULL,
-    PRIMARY KEY (extension_id, id)
+    PRIMARY KEY (scope_key, id)
   );
-  CREATE INDEX IF NOT EXISTS agent_automations_due
-    ON agent_automations(extension_id, enabled, next_run_at);
+  CREATE INDEX IF NOT EXISTS server_agent_automations_due
+    ON server_agent_automations(enabled, next_run_at, scope_key);
 `;
 
-interface Session {
-  id: number;
+interface Database {
   query(
     sql: string,
     values?: Array<string | number | null>,
   ): Promise<Record<string, unknown>[]>;
+}
+
+interface Session extends Database {
+  id: string;
+}
+
+async function withDatabase<T>(
+  key: string,
+  action: (db: Database) => Promise<T>,
+): Promise<T> {
+  const db = agentExecutionDatabase();
+  if (db instanceof DatabaseSync) {
+    // Only Disk owns its connection. A savepoint across awaits on the shared
+    // SQLite connection could capture unrelated Space transactions.
+    const dedicated = getStructuredStore().kind === 'disk';
+    return serialize('execution-sqlite', async () => {
+      if (!initialized.has(db)) {
+        db.exec(schema);
+        initialized.add(db);
+      }
+      if (dedicated) db.exec('SAVEPOINT agent_execution');
+      try {
+        const result = await action({
+          query: async (sql, values = []) => db.prepare(sql).all(...values),
+        });
+        if (dedicated) db.exec('RELEASE agent_execution');
+        return result;
+      } catch (error) {
+        if (dedicated)
+          db.exec('ROLLBACK TO agent_execution; RELEASE agent_execution');
+        throw error;
+      }
+    });
+  }
+  if (!initialized.has(db)) {
+    await serialize('execution-schema', async () => {
+      if (initialized.has(db)) return;
+      await db.query(schema);
+      initialized.add(db);
+    });
+  }
+  return serialize(key, async () => {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await action({
+        query: (sql, values = []) => queryPostgres(client, sql, values),
+      });
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
 }
 
 async function withStore<T>(
@@ -164,94 +235,8 @@ async function withStore<T>(
 ): Promise<T> {
   const lease = acquireWorkspaceOperationLease();
   try {
-    const run = () =>
-      serialize(
-        JSON.stringify([getWorkspaceHandle()?.workspaceId, canvasId]),
-        async () => {
-          const substrate = await space(canvasId).extension(namespace);
-          if (!substrate) throw new Error('Inbox Space no longer exists');
-          if (substrate.kind === 'postgres') {
-            await serialize('agent-inbox-postgres-schema', async () => {
-              if (postgresSchemas.has(substrate.database)) return;
-              await substrate.database.query(
-                schema(
-                  'REFERENCES space_extensions(extension_id) ON DELETE CASCADE',
-                ),
-              );
-              await substrate.database.query(
-                'ALTER TABLE agent_inbox_messages ADD COLUMN IF NOT EXISTS terminal_at BIGINT',
-              );
-              await substrate.database.query(
-                "UPDATE agent_inbox_messages SET terminal_at=$1 WHERE terminal_at IS NULL AND status IN ('completed','cancelled')",
-                [Date.now()],
-              );
-              postgresSchemas.add(substrate.database);
-            });
-            const client = await substrate.database.connect();
-            try {
-              await client.query('BEGIN');
-              const result = await action({
-                id: substrate.extensionId,
-                query: (sql, values = []) => queryPostgres(client, sql, values),
-              });
-              await client.query('COMMIT');
-              return result;
-            } catch (error) {
-              await client.query('ROLLBACK');
-              throw error;
-            } finally {
-              client.release();
-            }
-          }
-          const disk = substrate.kind === 'disk';
-          const db = disk
-            ? new DatabaseSync(safeJoin(substrate.directory, 'state.sqlite'))
-            : substrate.database;
-          try {
-            if (disk)
-              db.exec(
-                'PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000',
-              );
-            db.exec(
-              schema(
-                disk
-                  ? ''
-                  : 'REFERENCES space_extensions(extension_id) ON DELETE CASCADE',
-              ),
-            );
-            if (
-              !db
-                .prepare('PRAGMA table_info(agent_inbox_messages)')
-                .all()
-                .some((column) => column.name === 'terminal_at')
-            ) {
-              db.exec(
-                'ALTER TABLE agent_inbox_messages ADD COLUMN terminal_at BIGINT',
-              );
-              // Older terminal rows have no completion time; retain them from upgrade.
-              db.prepare(
-                "UPDATE agent_inbox_messages SET terminal_at=? WHERE status IN ('completed','cancelled')",
-              ).run(Date.now());
-            }
-            if (disk) db.exec('SAVEPOINT agent_execution');
-            try {
-              const result = await action({
-                id: disk ? 0 : substrate.extensionId,
-                query: async (sql, values = []) =>
-                  db.prepare(sql).all(...values),
-              });
-              if (disk) db.exec('RELEASE agent_execution');
-              return result;
-            } catch (error) {
-              if (disk)
-                db.exec('ROLLBACK TO agent_execution; RELEASE agent_execution');
-              throw error;
-            }
-          } finally {
-            if (disk) db.close();
-          }
-        },
-      );
+    const id = scopeKey(canvasId);
+    const run = () => withDatabase(id, (db) => action({ ...db, id }));
     return await (lockCanvas ? withCanvasMutex(canvasId, run) : run());
   } finally {
     lease.release();
@@ -322,7 +307,7 @@ export class InboxStore {
       canvasId,
       async (s) => {
         const existing = await s.query(
-          'SELECT payload FROM agent_inbox_messages WHERE extension_id=? AND id=?',
+          'SELECT payload FROM server_agent_inbox_messages WHERE scope_key=? AND id=?',
           [s.id, id],
         );
         if (existing.length) {
@@ -344,7 +329,7 @@ export class InboxStore {
           return false;
         }
         const count = await s.query(
-          "SELECT COUNT(*) AS count FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed')",
+          "SELECT COUNT(*) AS count FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed')",
           [s.id, payload.threadId],
         );
         if (Number(count[0]?.count) >= 100)
@@ -352,15 +337,15 @@ export class InboxStore {
             statusCode: 409,
           });
         await s.query(
-          'INSERT INTO agent_inboxes(extension_id,thread_id) VALUES (?,?) ON CONFLICT DO NOTHING',
+          'INSERT INTO server_agent_inboxes(scope_key,thread_id) VALUES (?,?) ON CONFLICT DO NOTHING',
           [s.id, payload.threadId],
         );
         const rows = await s.query(
-          'UPDATE agent_inboxes SET next_sequence=next_sequence+1,revision=revision+1 WHERE extension_id=? AND thread_id=? RETURNING next_sequence',
+          'UPDATE server_agent_inboxes SET next_sequence=next_sequence+1,revision=revision+1 WHERE scope_key=? AND thread_id=? RETURNING next_sequence',
           [s.id, payload.threadId],
         );
         await s.query(
-          'INSERT INTO agent_inbox_messages(extension_id,id,thread_id,sequence,status,source,created_at,payload) VALUES (?,?,?,?,?,?,?,?)',
+          'INSERT INTO server_agent_inbox_messages(scope_key,id,thread_id,sequence,status,source,created_at,payload) VALUES (?,?,?,?,?,?,?,?)',
           [
             s.id,
             id,
@@ -373,7 +358,7 @@ export class InboxStore {
           ],
         );
         await s.query(
-          "DELETE FROM agent_inbox_messages WHERE extension_id=? AND status IN ('accepted','completed','cancelled') AND terminal_at<?",
+          "DELETE FROM server_agent_inbox_messages WHERE scope_key=? AND status IN ('accepted','completed','cancelled') AND terminal_at<?",
           [s.id, Date.now() - 86_400_000],
         );
         onInserted?.();
@@ -396,7 +381,7 @@ export class InboxStore {
   ): Promise<InboxSnapshot | null> {
     return withStore(canvasId, async (s) => {
       const state = await s.query(
-        'SELECT paused,revision FROM agent_inboxes WHERE extension_id=? AND thread_id=?',
+        'SELECT paused,revision FROM server_agent_inboxes WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
       if (
@@ -405,7 +390,7 @@ export class InboxStore {
       )
         return null;
       const rows = await s.query(
-        "SELECT * FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence",
+        "SELECT * FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence",
         [s.id, threadId],
       );
       return {
@@ -434,24 +419,24 @@ export class InboxStore {
   ): Promise<StoredMessage | null> {
     return withStore(canvasId, async (s) => {
       const state = await s.query(
-        'SELECT paused FROM agent_inboxes WHERE extension_id=? AND thread_id=?',
+        'SELECT paused FROM server_agent_inboxes WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
       if (Number(state[0]?.paused ?? 0)) return null;
       const rows = await s.query(
-        "SELECT * FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence LIMIT 1",
+        "SELECT * FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status IN ('pending','dispatching','uncertain','failed') ORDER BY sequence LIMIT 1",
         [s.id, threadId],
       );
       if (!rows[0]) return null;
       const message = decodeMessage(rows[0]);
       if (message.status !== 'pending') return null;
       const claimed = await s.query(
-        "UPDATE agent_inbox_messages SET status='dispatching' WHERE extension_id=? AND id=? AND status='pending' RETURNING id",
+        "UPDATE server_agent_inbox_messages SET status='dispatching' WHERE scope_key=? AND id=? AND status='pending' RETURNING id",
         [s.id, message.id],
       );
       if (claimed.length)
         await s.query(
-          'UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id=?',
+          'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
           [s.id, threadId],
         );
       return claimed.length ? message : null;
@@ -463,10 +448,9 @@ export class InboxStore {
     threadId: string,
     id: string,
   ): Promise<StoredMessage | null> {
-    if (!(await space(canvasId).extension(namespace, true))) return null;
     return withStore(canvasId, async (s) => {
       const rows = await s.query(
-        'SELECT * FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND id=?',
+        'SELECT * FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND id=?',
         [s.id, threadId, id],
       );
       return rows[0] ? decodeMessage(rows[0]) : null;
@@ -483,7 +467,7 @@ export class InboxStore {
     await withStore(canvasId, async (s) => {
       if (acceptance) {
         const rows = await s.query(
-          'SELECT payload FROM agent_inbox_messages WHERE extension_id=? AND id=?',
+          'SELECT payload FROM server_agent_inbox_messages WHERE scope_key=? AND id=?',
           [s.id, id],
         );
         if (rows[0]) {
@@ -491,18 +475,18 @@ export class InboxStore {
             JSON.parse(String(rows[0].payload)),
           );
           await s.query(
-            "UPDATE agent_inbox_messages SET payload=? WHERE extension_id=? AND id=? AND status<>'cancelled'",
+            "UPDATE server_agent_inbox_messages SET payload=? WHERE scope_key=? AND id=? AND status<>'cancelled'",
             [JSON.stringify({ ...payload, acceptance }), s.id, id],
           );
         }
       }
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET status=?,error=?,terminal_at=CASE WHEN ? IN ('accepted','completed','cancelled') THEN COALESCE(terminal_at,?) ELSE NULL END WHERE extension_id=? AND id=? AND status<>'cancelled' RETURNING thread_id",
+        "UPDATE server_agent_inbox_messages SET status=?,error=?,terminal_at=CASE WHEN ? IN ('accepted','completed','cancelled') THEN COALESCE(terminal_at,?) ELSE NULL END WHERE scope_key=? AND id=? AND status<>'cancelled' RETURNING thread_id",
         [status, error ?? null, status, Date.now(), s.id, id],
       );
       if (changed[0])
         await s.query(
-          'UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id=?',
+          'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
           [s.id, String(changed[0].thread_id)],
         );
     });
@@ -547,7 +531,7 @@ export class InboxStore {
           signal?.throwIfAborted();
           if (state.latest !== sequence) return;
           await s.query(
-            'INSERT INTO agent_inboxes(extension_id,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(extension_id,thread_id) DO UPDATE SET paused=excluded.paused,revision=agent_inboxes.revision+1 WHERE agent_inboxes.paused<>excluded.paused',
+            'INSERT INTO server_agent_inboxes(scope_key,thread_id,paused,revision) VALUES (?,?,?,1) ON CONFLICT(scope_key,thread_id) DO UPDATE SET paused=excluded.paused,revision=server_agent_inboxes.revision+1 WHERE server_agent_inboxes.paused<>excluded.paused',
             [s.id, threadId, paused ? 1 : 0],
           );
         });
@@ -563,11 +547,11 @@ export class InboxStore {
   async promote(canvasId: string, threadId: string, id: string): Promise<void> {
     await withStore(canvasId, async (s) => {
       const rows = await s.query(
-        'SELECT MIN(sequence) AS first FROM agent_inbox_messages WHERE extension_id=? AND thread_id=?',
+        'SELECT MIN(sequence) AS first FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET sequence=?,status='dispatching' WHERE extension_id=? AND thread_id=? AND id=? AND status='pending' RETURNING id",
+        "UPDATE server_agent_inbox_messages SET sequence=?,status='dispatching' WHERE scope_key=? AND thread_id=? AND id=? AND status='pending' RETURNING id",
         [Number(rows[0]?.first ?? 0) - 1, s.id, threadId, id],
       );
       if (!changed.length)
@@ -575,49 +559,103 @@ export class InboxStore {
           statusCode: 409,
         });
       await s.query(
-        'UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id=?',
+        'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
     });
   }
 
-  async recover(canvasId: string): Promise<string[]> {
-    return withStore(canvasId, async (s) => {
+  async recover() {
+    return withDatabase('recovery', async (s) => {
       await s.query(
-        "UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id IN (SELECT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status IN ('dispatching','completed'))",
-        [s.id, s.id],
+        "UPDATE server_agent_inboxes SET revision=revision+1 WHERE (scope_key,thread_id) IN (SELECT scope_key,thread_id FROM server_agent_inbox_messages WHERE status IN ('dispatching','completed'))",
       );
       await s.query(
-        "UPDATE agent_inbox_messages SET status='uncertain',error='Server stopped during dispatch; confirm delivery before resubmitting' WHERE extension_id=? AND status='dispatching'",
-        [s.id],
+        "UPDATE server_agent_inbox_messages SET status='uncertain',error='Server stopped during dispatch; confirm delivery before resubmitting' WHERE status='dispatching'",
       );
       await s.query(
-        "UPDATE agent_inbox_messages SET status='accepted',terminal_at=COALESCE(terminal_at,?) WHERE extension_id=? AND status IN ('accepted','completed')",
-        [Date.now(), s.id],
+        "UPDATE server_agent_inbox_messages SET status='accepted',terminal_at=COALESCE(terminal_at,?) WHERE status='completed'",
+        [Date.now()],
       );
       const rows = await s.query(
-        "SELECT DISTINCT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status IN ('pending','uncertain','failed')",
-        [s.id],
+        `SELECT m.scope_key,m.thread_id,m.id FROM server_agent_inbox_messages m
+         JOIN server_agent_inboxes i USING(scope_key,thread_id)
+         WHERE i.paused=0 AND m.status='pending' AND NOT EXISTS (
+           SELECT 1 FROM server_agent_inbox_messages earlier
+           WHERE earlier.scope_key=m.scope_key AND earlier.thread_id=m.thread_id
+           AND earlier.sequence<m.sequence AND earlier.status IN ('pending','failed','uncertain'))`,
       );
-      return rows.map((row) => String(row.thread_id));
+      return rows.map((row) => ({
+        ...decodeScope(row.scope_key),
+        threadId: String(row.thread_id),
+        id: String(row.id),
+      }));
     });
   }
 
-  async pendingThreads(canvasId: string): Promise<string[]> {
-    return withStore(canvasId, async (s) =>
-      (
+  async waitingSpaces(threadId: string) {
+    const workspaceId = getWorkspaceHandle()?.workspaceId;
+    return withDatabase('waiting', async (s) => {
+      const rows = await s.query(
+        "SELECT DISTINCT scope_key FROM server_agent_inbox_messages WHERE thread_id=? AND status IN ('pending','dispatching','failed','uncertain')",
+        [threadId],
+      );
+      return rows
+        .map((row) => decodeScope(row.scope_key))
+        .filter((scope) => scope.workspaceId === workspaceId)
+        .map((scope) => scope.canvasId);
+    });
+  }
+
+  async failRecovered(
+    target: {
+      workspaceId: string;
+      canvasId: string;
+      threadId: string;
+      id: string;
+    },
+    error: string,
+  ) {
+    const key = JSON.stringify([target.workspaceId, target.canvasId]);
+    await withDatabase(key, async (s) => {
+      const changed = await s.query(
+        "UPDATE server_agent_inbox_messages SET status='failed',error=? WHERE scope_key=? AND id=? AND status='pending' RETURNING id",
+        [error, key, target.id],
+      );
+      if (changed.length)
         await s.query(
-          "SELECT DISTINCT thread_id FROM agent_inbox_messages WHERE extension_id=? AND status='pending'",
-          [s.id],
-        )
-      ).map((row) => String(row.thread_id)),
-    );
+          'UPDATE server_agent_inboxes SET revision=revision+1,paused=1 WHERE scope_key=? AND thread_id=?',
+          [key, target.threadId],
+        );
+    });
+  }
+
+  async nextDeadline() {
+    return withDatabase('schedule', async (s) => {
+      const [row] = await s.query(
+        'SELECT next_run_at FROM server_agent_automations WHERE enabled=1 AND next_run_at IS NOT NULL ORDER BY next_run_at LIMIT 1',
+      );
+      return row ? Number(row.next_run_at) : null;
+    });
+  }
+
+  async dueAutomations(now: number) {
+    return withDatabase('schedule', async (s) => {
+      const rows = await s.query(
+        'SELECT scope_key,body FROM server_agent_automations WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at',
+        [now],
+      );
+      return rows.map((row) => ({
+        ...decodeScope(row.scope_key),
+        automation: automationSchema.parse(JSON.parse(String(row.body))),
+      }));
+    });
   }
 
   async cancel(canvasId: string, threadId: string, id: string): Promise<void> {
     await withStore(canvasId, async (s) => {
       const changed = await s.query(
-        "UPDATE agent_inbox_messages SET status='cancelled',terminal_at=? WHERE extension_id=? AND thread_id=? AND id=? AND status IN ('pending','uncertain','failed') RETURNING id",
+        "UPDATE server_agent_inbox_messages SET status='cancelled',terminal_at=? WHERE scope_key=? AND thread_id=? AND id=? AND status IN ('pending','uncertain','failed') RETURNING id",
         [Date.now(), s.id, threadId, id],
       );
       if (!changed.length)
@@ -625,7 +663,7 @@ export class InboxStore {
           statusCode: 409,
         });
       await s.query(
-        'UPDATE agent_inboxes SET revision=revision+1 WHERE extension_id=? AND thread_id=?',
+        'UPDATE server_agent_inboxes SET revision=revision+1 WHERE scope_key=? AND thread_id=?',
         [s.id, threadId],
       );
     });
@@ -638,7 +676,7 @@ export class InboxStore {
     return withStore(canvasId, async (s) =>
       (
         await s.query(
-          'SELECT body,principal_id FROM agent_automations WHERE extension_id=?' +
+          'SELECT body,principal_id FROM server_agent_automations WHERE scope_key=?' +
             (automationId === undefined ? '' : ' AND id=?'),
           [s.id, ...(automationId === undefined ? [] : [automationId])],
         )
@@ -667,7 +705,7 @@ export class InboxStore {
           config: input.config,
         });
         const rows = await s.query(
-          'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+          'SELECT body FROM server_agent_automations WHERE scope_key=? AND id=?',
           [s.id, input.id],
         );
         const previous = rows[0]
@@ -700,7 +738,7 @@ export class InboxStore {
           lastError: null,
         };
         const count = await s.query(
-          'SELECT COUNT(*) AS count FROM agent_automations WHERE extension_id=? AND id<>?',
+          'SELECT COUNT(*) AS count FROM server_agent_automations WHERE scope_key=? AND id<>?',
           [s.id, automation.id],
         );
         if (Number(count[0]?.count) >= 100)
@@ -711,7 +749,7 @@ export class InboxStore {
             },
           );
         await s.query(
-          'INSERT INTO agent_automations(extension_id,id,principal_id,enabled,next_run_at,body) VALUES (?,?,?,?,?,?) ON CONFLICT(extension_id,id) DO UPDATE SET principal_id=excluded.principal_id,enabled=excluded.enabled,next_run_at=excluded.next_run_at,body=excluded.body',
+          'INSERT INTO server_agent_automations(scope_key,id,principal_id,enabled,next_run_at,body) VALUES (?,?,?,?,?,?) ON CONFLICT(scope_key,id) DO UPDATE SET principal_id=excluded.principal_id,enabled=excluded.enabled,next_run_at=excluded.next_run_at,body=excluded.body',
           [
             s.id,
             automation.id,
@@ -738,7 +776,7 @@ export class InboxStore {
       canvasId,
       async (s) => {
         const rows = await s.query(
-          'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+          'SELECT body FROM server_agent_automations WHERE scope_key=? AND id=?',
           [s.id, id],
         );
         const current = rows[0]
@@ -757,7 +795,7 @@ export class InboxStore {
           );
         const updated: Automation = { ...current, enabled, lastError: null };
         await s.query(
-          'UPDATE agent_automations SET principal_id=?,enabled=?,body=? WHERE extension_id=? AND id=?',
+          'UPDATE server_agent_automations SET principal_id=?,enabled=?,body=? WHERE scope_key=? AND id=?',
           [
             principalId,
             enabled ? 1 : 0,
@@ -775,11 +813,10 @@ export class InboxStore {
   async retainedPayloads(
     canvasId: string,
   ): Promise<Array<PersistedInvocation | Automation | { threadId: string }>> {
-    if (!(await space(canvasId).extension(namespace, true))) return [];
     return withStore(canvasId, async (s) => {
       const messages = (
         await s.query(
-          "SELECT payload,status FROM agent_inbox_messages WHERE extension_id=? AND status NOT IN ('completed','cancelled') AND (status<>'accepted' OR terminal_at IS NULL OR terminal_at>=?)",
+          "SELECT payload,status FROM server_agent_inbox_messages WHERE scope_key=? AND status NOT IN ('completed','cancelled') AND (status<>'accepted' OR terminal_at IS NULL OR terminal_at>=?)",
           [s.id, Date.now() - 86_400_000],
         )
       ).map((row) => {
@@ -792,7 +829,7 @@ export class InboxStore {
       });
       const automations = (
         await s.query(
-          'SELECT body FROM agent_automations WHERE extension_id=? AND next_run_at IS NOT NULL',
+          'SELECT body FROM server_agent_automations WHERE scope_key=? AND next_run_at IS NOT NULL',
           [s.id],
         )
       ).map((row) => automationSchema.parse(JSON.parse(String(row.body))));
@@ -804,16 +841,15 @@ export class InboxStore {
     canvasId: string,
     threadId: string,
   ): Promise<boolean> {
-    if (!(await space(canvasId).extension(namespace, true))) return false;
     return withStore(canvasId, async (s) => {
       const messages = await s.query(
-        "SELECT id FROM agent_inbox_messages WHERE extension_id=? AND thread_id=? AND status NOT IN ('accepted','completed','cancelled') LIMIT 1",
+        "SELECT id FROM server_agent_inbox_messages WHERE scope_key=? AND thread_id=? AND status NOT IN ('accepted','completed','cancelled') LIMIT 1",
         [s.id, threadId],
       );
       if (messages.length) return true;
       return (
         await s.query(
-          'SELECT body FROM agent_automations WHERE extension_id=?',
+          'SELECT body FROM server_agent_automations WHERE scope_key=?',
           [s.id],
         )
       ).some(
@@ -827,7 +863,7 @@ export class InboxStore {
   async deleteAutomation(canvasId: string, id: string): Promise<void> {
     await withStore(canvasId, async (s) => {
       await s.query(
-        'DELETE FROM agent_automations WHERE extension_id=? AND id=?',
+        'DELETE FROM server_agent_automations WHERE scope_key=? AND id=?',
         [s.id, id],
       );
     });
@@ -837,10 +873,14 @@ export class InboxStore {
     canvasId: string,
     previous: Automation,
     next: Automation,
+    workspaceId = getWorkspaceHandle()?.workspaceId,
   ): Promise<void> {
-    await withStore(canvasId, async (s) => {
+    if (!workspaceId) throw new Error('Automation requires a Workspace');
+    const id = JSON.stringify([workspaceId, canvasId]);
+    await withDatabase(id, async (db) => {
+      const s = { ...db, id };
       const rows = await s.query(
-        'SELECT body FROM agent_automations WHERE extension_id=? AND id=?',
+        'SELECT body FROM server_agent_automations WHERE scope_key=? AND id=?',
         [s.id, previous.id],
       );
       if (!rows[0]) return;
@@ -876,7 +916,7 @@ export class InboxStore {
         enabled: current.enabled && (!sameSchedule || next.enabled),
       };
       await s.query(
-        'UPDATE agent_automations SET enabled=?,next_run_at=?,body=? WHERE extension_id=? AND id=?',
+        'UPDATE server_agent_automations SET enabled=?,next_run_at=?,body=? WHERE scope_key=? AND id=?',
         [
           updated.enabled ? 1 : 0,
           updated.nextRunAt,

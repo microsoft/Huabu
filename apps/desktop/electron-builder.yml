@@ -58,6 +58,13 @@ extraResources:
   # runtime fails in the installed app.
   - from: ../server/dist-bundle/workspace-prepare.worker.js
     to: server/workspace-prepare.worker.js
+  # Worker threads that render Web node Markdown and parse page HTML off the
+  # Server's event loop (`WorkerLane` in apps/server/src/modules/web/
+  # worker-lane.ts); looked up beside server.js, like the worker above.
+  - from: ../server/dist-bundle/web-render.worker.js
+    to: server/web-render.worker.js
+  - from: ../server/dist-bundle/web-html.worker.js
+    to: server/web-html.worker.js
   # @resvg/resvg-wasm — loaded on demand by the `rasterize_node` agent
   # tool from the bundled server module's file URL (bundle layout
   # fallback). Missing this file is non-fatal at boot but the tool
