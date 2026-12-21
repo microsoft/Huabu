@@ -7,10 +7,7 @@
 
 <h3 align="center">你和你的 agent，在这里一起思考。</h3>
 
-- **接入自己的 Agent** — 用你已经熟悉的 Agent。
-- **空间思考** — 把资料、对话和 Agent 的成果摆在一起，在对比和关联中发现新思路。
-- **进度一目了然** — 一眼掌握多个 Agent 的工作进展。
-- **草绘想法，标注细节** — 画出想法，标出细节，不必反复描述上下文。
+<p align="center">把你的笔记、文件和想法放进来，按你的方式摆放，让 agent 在此基础上探索、连接和延展。</p>
 
 <p align="center">
 	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>下载</strong></a> ·
@@ -23,9 +20,13 @@
 	<img src="assets/huabu-collaboration.svg" alt="一位蓝色的人和三个彩色的 agent，在共享的 Space 里一起整理相互连接的素材" width="800" />
 </p>
 
+Huabu 支持桌面端和网页版。接入你在用的 agent，保留各自的模型、工具和权限。
+
+## Huabu 实际效果
+
 <table>
   <tr>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">在画布上跟踪任务</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">进度一目了然</a></th>
     <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">画出你的想法</a></th>
     <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">指着任何细节提问</a></th>
   </tr>

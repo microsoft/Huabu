@@ -175,41 +175,28 @@
       }
 
       .hero {
-        padding: 104px 32px 0;
+        padding: 128px 32px 0;
         text-align: center;
       }
-      h1 {
+      .hero-copy {
         max-width: 920px;
-        margin: 0 auto 28px;
+        margin: 0 auto;
+      }
+      h1 {
+        margin: 0;
         font-size: 64px;
         font-weight: 650;
         line-height: 1.08;
         letter-spacing: -0.035em;
         text-wrap: balance;
       }
-      .hero .button {
-        padding: 12px 32px;
-        font-size: 16px;
-        font-weight: 600;
-      }
-      .highlights {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 32px;
-        max-width: 1120px;
-        margin: 48px auto 0;
-        text-align: left;
-      }
-      .highlights dt {
-        font-size: 20px;
-        font-weight: 650;
-        letter-spacing: -0.02em;
-      }
-      .highlights dd {
-        margin: 4px 0 0;
+      .lede {
+        max-width: 620px;
+        margin: 24px auto 32px;
         color: var(--fg-muted);
+        font-size: 21px;
         line-height: 1.5;
-        text-wrap: pretty;
+        text-wrap: balance;
       }
       .video-frame {
         position: relative;
@@ -244,7 +231,7 @@
       }
       .hero-figure {
         max-width: 1120px;
-        margin: 40px auto 0;
+        margin: 72px auto 0;
       }
       .hero-figure .video-frame {
         border-radius: 16px;
@@ -352,19 +339,7 @@
         text-decoration: underline;
       }
 
-      @media (max-width: 1120px) {
-        .highlights {
-          gap: 20px;
-        }
-        .highlights dt {
-          font-size: 16px;
-        }
-      }
-
       @media (max-width: 900px) {
-        .highlights {
-          grid-template-columns: repeat(2, 1fr);
-        }
         h1 {
           font-size: 48px;
         }
@@ -393,18 +368,16 @@
           display: none;
         }
         .hero {
-          padding: 80px 20px 0;
+          padding: 96px 20px 0;
         }
         h1 {
           font-size: 38px;
         }
-        .highlights {
-          grid-template-columns: 1fr;
-          gap: 16px;
-          margin-top: 32px;
+        .lede {
+          font-size: 17px;
         }
         .hero-figure {
-          margin-top: 32px;
+          margin-top: 48px;
         }
         .hero-figure .video-frame {
           border-radius: 10px;
@@ -466,37 +439,23 @@
     </nav>
 
     <header class="hero" id="top">
-      <h1>Where you and your agents think together.</h1>
-      <a
-        class="button primary"
-        href="https://github.com/microsoft/Huabu/releases/latest"
-        target="_blank"
-        rel="noreferrer"
-        >Download Huabu</a
-      >
-      <dl class="highlights">
-        <div>
-          <dt>Bring your own agents</dt>
-          <dd>
-            Connect your usual agents, with their tools and models intact.
-          </dd>
+      <div class="hero-copy">
+        <h1>Where you and your agents think together.</h1>
+        <p class="lede">
+          Bring in your notes, files, and ideas. Arrange them your way. Let your
+          agents explore, connect, and build on what's there.
+        </p>
+        <div class="actions">
+          <a
+            class="button primary"
+            href="https://github.com/microsoft/Huabu/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+            >Download</a
+          >
+          <a class="button" href="#why">Why Huabu</a>
         </div>
-        <div>
-          <dt>Think spatially</dt>
-          <dd>
-            Compare sources, chats, and agent results side by side to spot new
-            connections.
-          </dd>
-        </div>
-        <div>
-          <dt>See progress at a glance</dt>
-          <dd>See what each agent is working on.</dd>
-        </div>
-        <div>
-          <dt>Sketch ideas, mark details</dt>
-          <dd>Show what you mean without explaining the context again.</dd>
-        </div>
-      </dl>
+      </div>
       <div class="hero-figure" id="overview">
         <figure class="video-frame">
           <video
@@ -553,8 +512,11 @@
             </video>
           </figure>
           <div>
-            <h2 id="progress-title">Follow a task on the canvas.</h2>
-            <p>Each agent posts updates right next to its work.</p>
+            <h2 id="progress-title">See progress at a glance.</h2>
+            <p>
+              Every agent reports on the canvas, next to the work it's doing. No
+              scrolling back through chat to find where things stand.
+            </p>
           </div>
         </article>
         <article class="demo" id="ink-sketch">

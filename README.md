@@ -7,10 +7,7 @@
 
 <h3 align="center">Where you and your agents think together.</h3>
 
-- **Bring your own agents** — Connect your usual agents, with their tools and models intact.
-- **Think spatially** — Compare sources, chats, and agent results side by side to spot new connections.
-- **See progress at a glance** — See what each agent is working on.
-- **Sketch ideas, mark details** — Show what you mean without explaining the context again.
+<p align="center">Bring in your notes, files, and ideas. Arrange them your way. Let your agents explore, connect, and build on what's there.</p>
 
 <p align="center">
 	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>Download</strong></a> ·
@@ -23,9 +20,13 @@
 	<img src="assets/huabu-collaboration.svg" alt="A blue human and three colorful agents organizing connected materials together in a shared Space" width="800" />
 </p>
 
+Huabu is available on desktop and web. Connect the agents you already use and keep their models, tools, and permissions.
+
+## Huabu in Action
+
 <table>
   <tr>
-    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">Follow a task on the canvas</a></th>
+    <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#agent-progress">See progress at a glance</a></th>
     <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#ink-sketch">Sketch what you mean</a></th>
     <th width="33.33%"><a href="https://microsoft.github.io/Huabu/#follow-up">Point at any detail</a></th>
   </tr>
