@@ -22,7 +22,7 @@ import {
   turnKey,
 } from './agentTurnRegistry';
 import { endSteering, isSteering } from './agentTurnSteer';
-import { hasServerInbox } from './serverInbox';
+import { hasServerInbox, refreshServerInbox } from './serverInbox';
 
 import type {
   AgentTurnCallbacks,
@@ -209,6 +209,34 @@ export function resumeAgentTurnQueue(session: ChatSession): void {
   }
   useChatStore.getState().setQueuePaused(session.threadId, false);
   void drainAgentTurnQueue(session);
+}
+
+/** Only a confirmed absence permits a history retry outside the Inbox. */
+export async function retryHistoryThroughInbox(
+  session: ChatSession,
+  requestId: string,
+): Promise<boolean> {
+  if (!hasServerInbox(session)) return false;
+  const { threadId, ownerCanvasId } = session;
+  const before = useChatStore.getState().threadsById[threadId];
+  if (!before || before.isStopping) return true;
+  if (
+    before.serverInboxCanvasId &&
+    before.serverInboxCanvasId !== ownerCanvasId
+  )
+    return true;
+  if (before.serverInboxPollRevision === undefined)
+    await refreshServerInbox(session);
+  const current = useChatStore.getState().threadsById[threadId];
+  if (
+    current?.serverInboxCanvasId !== ownerCanvasId ||
+    current.serverInboxPollRevision === undefined ||
+    current.isStopping
+  )
+    return true;
+  if (!current.queuedTurns.some((turn) => turn.id === requestId)) return false;
+  await retryQueuedTurn(session, requestId);
+  return true;
 }
 
 export async function retryQueuedTurn(

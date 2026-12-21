@@ -31,7 +31,7 @@ import {
   steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
-import { retryQueuedTurn } from './agentTurnQueue';
+import { retryHistoryThroughInbox, retryQueuedTurn } from './agentTurnQueue';
 
 import type { ChatSession } from './useChatSession';
 import type { ChatMessage } from '@/store/chatTypes';
@@ -271,6 +271,13 @@ export function useAgentStream(
             await retryQueuedTurn(session, message.requestId);
           return;
         }
+        if (
+          message.historyTurnId &&
+          message.delivery === 'undelivered' &&
+          message.requestId &&
+          (await retryHistoryThroughInbox(session, message.requestId))
+        )
+          return;
         const prepared = prepareAgentTurnRetry(session, message, mode);
         await dispatchAgentTurn(prepared, {
           canDispatch,

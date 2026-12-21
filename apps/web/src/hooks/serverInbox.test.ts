@@ -19,7 +19,7 @@ import {
   stopAgentTurn,
   resetAgentTurnAcceptanceObserversForTests,
 } from './agentTurnController';
-import { retryQueuedTurn } from './agentTurnQueue';
+import { retryHistoryThroughInbox, retryQueuedTurn } from './agentTurnQueue';
 import {
   deleteAcceptanceSink,
   deleteActiveRequest,
@@ -126,6 +126,33 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it('requires a scoped Inbox answer before retrying a history failure', async () => {
+    useChatStore.getState().addMessage(session.threadId, {
+      id: 't:0',
+      historyTurnId: 't',
+      role: 'user',
+      requestId: 'r',
+      content: 'same',
+      delivery: 'undelivered',
+    });
+    mocks.get.mockRejectedValueOnce(new Error('Offline'));
+    await expect(retryHistoryThroughInbox(session, 'r')).rejects.toThrow(
+      'Offline',
+    );
+    expect(mocks.remove).not.toHaveBeenCalled();
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 5,
+      messages: [{ ...remote('r'), status: 'failed', error: 'Unavailable' }],
+    });
+    mocks.remove.mockRejectedValueOnce(new Error('Removal failed'));
+    await expect(retryHistoryThroughInbox(session, 'r')).rejects.toThrow(
+      'Removal failed',
+    );
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(await retryHistoryThroughInbox(session, 'other')).toBe(false);
+  });
+
   it.each(['history', 'inbox'])(
     'keeps one removable failure after a reload with %s first',
     async (first) => {
