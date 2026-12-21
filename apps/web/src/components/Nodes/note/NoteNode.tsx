@@ -609,6 +609,7 @@ export const NoteNode = memo(
                 */}
                 {hydrated ? (
                   <MilkdownPreview
+                    mermaidMode="render-only"
                     noteImageSizes={noteImageSizes ?? null}
                     linkActivation="modifier"
                     onLinkClick={handleCardLinkClick}

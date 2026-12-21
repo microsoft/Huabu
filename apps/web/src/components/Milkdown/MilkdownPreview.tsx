@@ -48,6 +48,7 @@ import {
   type GetTouchDragPayload,
 } from './TouchBlockDragHandle';
 
+import type { MermaidPresentationMode } from './mermaidCodeBlock';
 import type { MilkdownBlockDragEvent, MilkdownLinkActivation } from './types';
 import type { NoteImageSizes } from '@huabu/shared';
 
@@ -69,6 +70,7 @@ export interface MilkdownPreviewProps {
   /** Disable resources and navigation outside this document. */
   singleFile?: boolean;
   renderMermaid?: boolean;
+  mermaidMode?: MermaidPresentationMode;
   onLoadError?: (error: Error) => void;
   /**
    * Show Crepe's block drag handle and call `onBlockDragStart` when the
@@ -138,6 +140,7 @@ export function MilkdownPreview(
     noteImageSizes,
     singleFile = false,
     renderMermaid = true,
+    mermaidMode = 'interactive',
     onLoadError,
     enableBlockDrag = false,
     onBlockDragStart,
@@ -234,6 +237,7 @@ export function MilkdownPreview(
         editable: editableRef.current,
         singleFile,
         renderMermaid: renderMermaidRef.current,
+        mermaidMode,
         ariaLabel: ariaLabelRef.current,
         // Disable Crepe's edit-time chrome (Toolbar / LinkTooltip /
         // Table reorder handles) when the surface is drag-only. See
@@ -302,7 +306,13 @@ export function MilkdownPreview(
       if (instance) void instance.destroy();
     };
     // Re-mount when drag mode toggles (rare, expected).
-  }, [enableBlockDrag, linkActivation, hasLinkCallback, singleFile]);
+  }, [
+    enableBlockDrag,
+    linkActivation,
+    hasLinkCallback,
+    singleFile,
+    mermaidMode,
+  ]);
 
   useEffect(() => {
     instanceRef.current?.setReadonly(!nativeDragEditable);

@@ -39,6 +39,7 @@ async function mount(
     editable?: boolean;
     previewMode?: boolean;
     renderMermaid?: boolean;
+    mermaidMode?: 'interactive' | 'render-only';
     singleFile?: boolean;
   } = {},
 ) {
@@ -186,6 +187,28 @@ describe('Mermaid code-block presentation', () => {
     expect(renderMermaid).toHaveBeenCalledOnce();
     await click('Show diagram');
     expect(renderMermaid).toHaveBeenCalledTimes(2);
+  });
+
+  it('recovers a render-only card from invalid to valid saved source without remounting', async () => {
+    vi.mocked(renderMermaid).mockRejectedValueOnce(new Error('Invalid syntax'));
+    const editor = await mount({
+      editable: false,
+      mermaidMode: 'render-only',
+    });
+    const block = host.querySelector('.huabu-mermaid-block');
+    expect(host.textContent).toContain('Diagram unavailable. Source is shown.');
+    await act(async () =>
+      editor.setMarkdown(markdown('flowchart LR\n B --> C')),
+    );
+    expect(host.querySelector('.huabu-mermaid-block')).toBe(block);
+    expect(renderMermaid).toHaveBeenCalledTimes(2);
+    expect(
+      host.querySelector<HTMLElement>('.huabu-mermaid-source')?.hidden,
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLElement>('.huabu-mermaid-diagram')?.hidden,
+    ).toBe(false);
+    expect(host.querySelector('[data-mermaid-pending]')).toBeNull();
   });
 
   it('ignores stale results after source replacement or editor destruction', async () => {

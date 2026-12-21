@@ -146,6 +146,7 @@ async function buildHost(): Promise<Host> {
     root: content,
     initialMarkdown: '',
     editable: false,
+    mermaidMode: 'render-only',
     previewMode: false,
     toolbarMode: 'none',
     noteImages: {},

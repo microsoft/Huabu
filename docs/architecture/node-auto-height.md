@@ -90,6 +90,8 @@ Mermaid NodeViews mark asynchronous work with `data-mermaid-pending` before load
 
 Height layout version 21 invalidates offscreen hints that could have inherited another Note's Mermaid source/error state before document isolation.
 
+Render-only mounted cards reset Mermaid fallback presentation when saved source changes, allowing corrected diagrams to render without a toolbar or remount. Interactive readers and editors retain their explicit source mode until toggled back. Height layout version 22 invalidates mounted hints that could have settled on source height after such a correction.
+
 An offscreen editor build or measurement failure emits a `[height] offscreen note measurement failed; retrying` console warning with the node id, measurement key, attempt number, retry delay, and original error, then retries with capped exponential backoff. The singleton host clears a rejected build promise before the retry, so one transient chunk-load or Milkdown mount failure cannot strand every later agent-created note at the policy minimum for the rest of the app session. A successful measurement is not considered complete until the live node carries its current hint; if a proposal is silently dropped before that write, prewarming uses the same backoff path instead of suppressing that node for the rest of the session. The confirmation window starts only after interaction suspension settles, so a legitimately held proposal is never reported or re-measured as a failure.
 
 Measurement reads `.ProseMirror` rather than the host, whose `scrollHeight` Crepe's absolutely positioned block handle inflates. `.ProseMirror` is `display: flow-root` so a leading child's margin cannot collapse out of the box being measured.

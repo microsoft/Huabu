@@ -83,7 +83,10 @@ import {
   createMentionTrigger,
   type MilkdownMentionHost,
 } from './mentionTrigger';
-import { createMermaidCodeBlocks } from './mermaidCodeBlock';
+import {
+  createMermaidCodeBlocks,
+  type MermaidPresentationMode,
+} from './mermaidCodeBlock';
 import {
   findQuotation,
   IMAGE_CLOSE,
@@ -225,6 +228,8 @@ export interface MilkdownFactoryOptions {
   singleFile?: boolean;
   /** Defer Mermaid rendering while an assistant message is unfinished. */
   renderMermaid?: boolean;
+  /** Render-only cards recover diagram presentation after saved source changes. */
+  mermaidMode?: MermaidPresentationMode;
   /**
    * Upload a pasted or dropped image file and resolve to the bare
    * artifact key to persist (e.g. `art_abc.png`). When omitted, image
@@ -2291,7 +2296,10 @@ export async function createMilkdown(
     options.onLinkClick,
   );
   let ariaLabel = initialAriaLabel;
-  const mermaid = createMermaidCodeBlocks(options.renderMermaid ?? true);
+  const mermaid = createMermaidCodeBlocks(
+    options.renderMermaid ?? true,
+    options.mermaidMode,
+  );
 
   // Normalize LaTeX-style math delimiters (`\[…\]`, `\(…\)`)
   // emitted by AI assistants into the `$$…$$` / `$…$` form that

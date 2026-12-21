@@ -17,6 +17,7 @@ declare global {
     mermaidFixture: {
       renderChat(content: string, streaming: boolean): void;
       renderNote(content: string, canvas?: boolean): Promise<void>;
+      updateNote(content: string): void;
       noteMarkdown(): string;
       measure(
         content: string,
@@ -169,8 +170,13 @@ async function mount(
             root: note,
             initialMarkdown: content,
             editable: !canvas,
+            mermaidMode: canvas ? 'render-only' : 'interactive',
             toolbarMode: 'none',
           });
+        },
+        updateNote(content) {
+          if (!editor) throw new Error('Note is not mounted');
+          editor.setMarkdown(content);
         },
         noteMarkdown() {
           if (!editor) throw new Error('Note is not mounted');
@@ -370,6 +376,28 @@ test('offscreen measurement resets a failed diagram before the next Note', async
     ).toHaveCount(1);
   }
   await expect(page.locator('[data-mermaid-pending]')).toHaveCount(0);
+});
+
+test('a mounted render-only Note recovers when saved Mermaid source is corrected', async ({
+  page,
+}) => {
+  await mount(page);
+  await page.evaluate(
+    (content) => window.mermaidFixture.renderNote(content, true),
+    markdown('not a diagram'),
+  );
+  const host = page.locator('#mermaid-note');
+  await expect(host.getByRole('status')).toHaveText(
+    'Diagram unavailable. Source is shown.',
+  );
+  await expect(host.locator('.huabu-mermaid-controls')).toBeHidden();
+  await page.evaluate(
+    (content) => window.mermaidFixture.updateNote(content),
+    markdown(),
+  );
+  await expect(host.locator('.huabu-mermaid-diagram img')).toBeVisible();
+  await expect(host.locator('.huabu-mermaid-source')).toBeHidden();
+  await expect(host.locator('[data-mermaid-pending]')).toHaveCount(0);
 });
 
 test('diagram directives cannot enable HTML labels or executable links', async ({

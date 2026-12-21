@@ -12,7 +12,12 @@ import { readMermaidPalette, renderMermaid } from './mermaidRenderer';
 
 import type { NodeView, NodeViewConstructor } from '@milkdown/prose/view';
 
-export function createMermaidCodeBlocks(initiallyEnabled: boolean) {
+export type MermaidPresentationMode = 'interactive' | 'render-only';
+
+export function createMermaidCodeBlocks(
+  initiallyEnabled: boolean,
+  mode: MermaidPresentationMode = 'interactive',
+) {
   let enabled = initiallyEnabled;
   const refreshers = new Set<() => void>();
   const themeObserver = new MutationObserver(() => {
@@ -182,6 +187,7 @@ export function createMermaidCodeBlocks(initiallyEnabled: boolean) {
           const changed = next.textContent !== node.textContent;
           node = next;
           if (changed) {
+            if (mode === 'render-only') sourceMode = false;
             renderedKey = '';
             generation++;
             diagram.replaceChildren();
