@@ -98,12 +98,19 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
+  const handoffs = useChatStore((state) => {
+    const thread = state.threadsById[threadId];
+    return thread?.serverInboxCanvasId === session.ownerCanvasId
+      ? thread?.steerHandoffs
+      : undefined;
+  });
   // History can arrive ahead of the Inbox poll. Match identities, never text.
   const shownAbove = useChatStore(
     useShallow((state) => {
       const thread = state.threadsById[threadId];
       const ids = new Set<string>();
-      if (!thread?.queuedTurns.length) return ids;
+      if (!thread || (!thread.queuedTurns.length && !handoffs?.length))
+        return ids;
       for (const message of thread.messages) {
         if (message.role !== 'user') continue;
         if (message.queuedTurnId) ids.add(message.queuedTurnId);
@@ -118,7 +125,7 @@ export function ThreadChatInput({
     }),
   );
   const queuedMessages = useMemo(() => {
-    return queuedTurns
+    return (handoffs ? [...handoffs, ...queuedTurns] : queuedTurns)
       .filter(
         (turn) =>
           (turn.inboxError && !turn.retryableInboxFailure) ||
@@ -129,7 +136,7 @@ export function ThreadChatInput({
         ...turn,
         message: createAgentTurnUserMessage(turn.prepared),
       }));
-  }, [queuedTurns, shownAbove]);
+  }, [handoffs, queuedTurns, shownAbove]);
   const paused = useChatStore(
     (state) => state.threadsById[threadId]?.queuePaused ?? false,
   );
@@ -162,7 +169,7 @@ export function ThreadChatInput({
           className="mb-2 min-w-0 text-xs"
           aria-label={t('chat.queuedMessages')}
         >
-          {paused ? (
+          {paused && queuedTurns.length > 0 ? (
             <div className="mb-1 flex items-center justify-between gap-2">
               <span className="text-fg-muted" role="status">
                 {t('chat.queuePaused', { count: queuedMessages.length })}

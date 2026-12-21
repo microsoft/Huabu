@@ -579,6 +579,53 @@ describe('manual virtual chat', () => {
     );
   });
 
+  it.each([false, true])(
+    'carries following across Steer hydration unless the reader scrolls up (scroll: %s)',
+    (scroll) => {
+      render();
+      const sent: ChatMessage[] = [
+        ...messages,
+        { id: 'a', role: 'user', content: 'A' },
+      ];
+      render({ messages: sent });
+      render({ messages: sent, steerRequestId: 'b' });
+      render({
+        messages: sent,
+        steerRequestId: 'b',
+        isHistoryReady: false,
+        isHistoryLoading: true,
+      });
+      if (scroll)
+        act(() => {
+          container
+            .querySelector('[data-chat-thread-root]')
+            ?.dispatchEvent(
+              new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+            );
+        });
+      const hydrated: ChatMessage[] = [
+        ...sent,
+        {
+          id: 'b:0',
+          role: 'user',
+          content: 'B',
+          historyTurnId: 'b',
+          historyTurnActive: true,
+          requestId: 'b',
+        },
+      ];
+      render({ messages: hydrated });
+      virtual.jump.mockClear();
+      render({
+        messages: [
+          ...hydrated,
+          { id: 'answer', role: 'assistant', segments: [] },
+        ],
+      });
+      expect(virtual.jump).toHaveBeenCalledTimes(scroll ? 0 : 1);
+    },
+  );
+
   it('does not enable follow for an active turn arriving through hydration', () => {
     render({ messages: [], isHistoryLoading: true, isHistoryReady: false });
     const hydrated: ChatMessage[] = [

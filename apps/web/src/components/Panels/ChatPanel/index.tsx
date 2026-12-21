@@ -348,6 +348,16 @@ export const ChatPanel = ({
   const historyPages = useChatStore(
     (state) => state.threadsById[threadId]?.historyPages,
   );
+  const steerRequestId = useChatStore((state) => {
+    const thread = state.threadsById[threadId];
+    if (!ownerCanvasId || !thread) return;
+    const turn =
+      thread.steerHandoffs?.[0] ??
+      thread.queuedTurns.find((item) => item.steer);
+    return turn?.prepared.session.ownerCanvasId === ownerCanvasId
+      ? turn.id
+      : undefined;
+  });
   const pendingPermission = useMemo(
     () => findPendingPermissionRequest(messages),
     [messages],
@@ -1178,6 +1188,7 @@ export const ChatPanel = ({
             />
           )}
           <MessageList
+            steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
             messages={messages}
             historyPages={historyPages}

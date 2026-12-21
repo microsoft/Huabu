@@ -5,7 +5,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { agentInboxApi } from '@/api/agentInbox';
 import * as turnController from '@/hooks/agentTurnController';
+import { refreshServerInbox } from '@/hooks/serverInbox';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { selectThreadDraft, useChatStore } from '@/store/chatStore';
 
@@ -15,7 +17,10 @@ import type { ChatAttachment } from '@huabu/shared';
 import type * as ReactI18next from 'react-i18next';
 
 vi.mock('@/api/agentInbox', () => ({
-  agentInboxApi: { get: vi.fn(async () => ({ paused: false, messages: [] })) },
+  agentInboxApi: {
+    get: vi.fn(async () => ({ paused: false, messages: [] })),
+    steer: vi.fn(async () => ({ outcome: 'queued' })),
+  },
 }));
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
@@ -370,6 +375,85 @@ describe('ThreadChatInput', () => {
         '[aria-label="chat.removeFromQueue"], [title="chat.removeFromQueue"]',
       ),
     ).not.toBeNull();
+  });
+
+  it('keeps a departed Steer read-only until its own history arrives', async () => {
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput
+            onSubmit={vi.fn()}
+            onStop={vi.fn()}
+            mode="operate"
+            isStreaming
+          />
+        </ChatSessionProvider>,
+      ),
+    );
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 4,
+      paused: false,
+      messages: [
+        {
+          id: 'b',
+          threadId: session.threadId,
+          source: 'chat',
+          status: 'pending',
+          sequence: 1,
+          createdAt: 1,
+          content: 'Same text',
+        },
+      ],
+    });
+    await act(async () => {
+      await refreshServerInbox(session);
+    });
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 8,
+      paused: false,
+      messages: [],
+    });
+    await act(async () => {
+      chat.promoteQueuedTurnToSteer(session.threadId, 'b');
+      await turnController.steerAgentTurn(session, 'b');
+    });
+    expect(
+      useChatStore.getState().threadsById[session.threadId].queuedTurns,
+    ).toEqual([]);
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
+    expect(container.querySelector('li button')).toBeNull();
+    const user = {
+      id: 'a:0',
+      historyTurnId: 'a',
+      role: 'user' as const,
+      requestId: 'a',
+      content: 'Same text',
+    };
+    act(() => {
+      chat.setMessages(session.threadId, [user]);
+      chat.setHistoryLoaded(session.threadId, true);
+    });
+    expect(container.textContent).toContain('Same text');
+    act(() => {
+      chat.setMessages(session.threadId, [
+        user,
+        { ...user, id: 'b:0', historyTurnId: 'b', requestId: 'b' },
+      ]);
+      chat.setHistoryLoaded(session.threadId, true);
+    });
+    expect(container.textContent).not.toContain('Same text');
+    expect(agentInboxApi.steer).toHaveBeenCalledOnce();
   });
 
   it('updates its thread draft without rerendering its parent', () => {

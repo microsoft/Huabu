@@ -1024,6 +1024,53 @@ describe('server-owned Inbox UI', () => {
     expect(mocks.stream).not.toHaveBeenCalled();
   });
 
+  it.each(['injected', 'uncertain', 'queued'])(
+    'only bridges an interrupted Steer, not an injected or uncertain one (%s)',
+    async (outcome) => {
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(session.threadId, true);
+      mocks.get.mockResolvedValueOnce({
+        revision: 4,
+        paused: false,
+        messages: [remote('b')],
+      });
+      await refreshServerInbox(session);
+      chat.promoteQueuedTurnToSteer(session.threadId, 'b');
+      mocks.steer.mockResolvedValueOnce({ outcome });
+      mocks.get.mockResolvedValueOnce({
+        revision: 5,
+        paused: false,
+        messages: [{ ...remote('b'), status: 'dispatching' }],
+      });
+      await steerAgentTurn(session, 'b');
+      mocks.get.mockResolvedValueOnce({
+        revision: 8,
+        paused: false,
+        messages: [],
+      });
+      await refreshServerInbox(session);
+      const thread = () =>
+        useChatStore.getState().threadsById[session.threadId];
+      expect(thread().steerHandoffs?.map((turn) => turn.id) ?? []).toEqual(
+        outcome === 'queued' ? ['b'] : [],
+      );
+      expect(thread().queuedTurns).toEqual([]);
+      expect(mocks.submit).not.toHaveBeenCalled();
+      mocks.get.mockResolvedValueOnce({
+        revision: 9,
+        paused: true,
+        messages: [{ ...remote('b'), status: 'failed', error: 'Rejected' }],
+      });
+      await refreshServerInbox(session);
+      expect(thread().steerHandoffs).toBeUndefined();
+      expect(thread().queuedTurns[0]).toMatchObject({
+        retryableInboxFailure: true,
+        id: 'b',
+      });
+      expect(thread().queuedTurns[0].steer).not.toBe(true);
+    },
+  );
+
   it('restores a removable queued row after a rejected server Steer even when polling is unchanged', async () => {
     useChatStore.getState().setDraft(session.threadId, 'Draft');
     mocks.get.mockResolvedValueOnce({

@@ -15,6 +15,23 @@ export interface ChatHistoryPage {
 export const MAX_HISTORY_PAGES = 5;
 export const HISTORY_PAGE_TURNS = 3;
 
+export function pendingSteerHandoffs(
+  turns: readonly QueuedAgentTurn[] | undefined,
+  messages: readonly ChatMessage[],
+): QueuedAgentTurn[] | undefined {
+  if (!turns?.length) return;
+  const pending = turns.filter(
+    (turn) =>
+      !messages.some(
+        (message) =>
+          message.role === 'user' &&
+          message.historyTurnId &&
+          message.requestId === turn.id,
+      ),
+  );
+  return pending.length ? pending : undefined;
+}
+
 export function isProtectedHistoryMessage(message: ChatMessage): boolean {
   return (
     !message.historyTurnId ||

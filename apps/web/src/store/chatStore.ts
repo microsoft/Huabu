@@ -14,6 +14,7 @@ import {
   historyMessageIds,
   isProtectedHistoryMessage,
   keepUnsentMessages,
+  pendingSteerHandoffs,
   trimHistoryPages,
 } from './chatHistoryCache';
 import { preserveLoadedToolDetails } from './chatToolDetails';
@@ -88,6 +89,8 @@ export interface ChatThreadState {
   serverInboxRevision?: number;
   serverInboxPollRevision?: number;
   serverInboxCanvasId?: string;
+  /** Display only: departed Steers awaiting their matching history rows. */
+  steerHandoffs?: QueuedAgentTurn[];
   /** Ephemeral local pause/resume intent, including redundant controls. */
   queueControlToken?: symbol;
   historyError?: string | null;
@@ -656,9 +659,19 @@ export const useChatStore = create<ChatState>()(
 
       setHistoryLoaded: (threadId, loaded) =>
         set((state) => {
-          if (threadOf(state, threadId).historyLoaded === loaded) return {};
+          const thread = threadOf(state, threadId);
+          const handoffs = thread.steerHandoffs;
+          const remaining = loaded
+            ? pendingSteerHandoffs(handoffs, thread.messages)
+            : handoffs;
+          if (
+            thread.historyLoaded === loaded &&
+            remaining?.length === handoffs?.length
+          )
+            return {};
           return patchThread(state, threadId, {
             historyLoaded: loaded,
+            steerHandoffs: remaining,
             ...(!loaded
               ? {
                   historyRevision:
@@ -980,6 +993,9 @@ export const useChatStore = create<ChatState>()(
       clearQueuedTurnSteer: (threadId, id) =>
         set((state) =>
           patchThread(state, threadId, {
+            steerHandoffs: threadOf(state, threadId).steerHandoffs?.filter(
+              (turn) => turn.id !== id,
+            ),
             queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
               turn.id === id && turn.steer ? { ...turn, steer: false } : turn,
             ),

@@ -1825,20 +1825,26 @@ export async function steerAgentTurn(
   );
   if (!attempt) return;
   if (hasServerInbox(session)) {
+    const turn = selectThreadQueuedTurns(
+      useChatStore.getState(),
+      session.threadId,
+    ).find(
+      (item) =>
+        item.id === turnId &&
+        item.prepared.session.ownerCanvasId === session.ownerCanvasId,
+    );
+    let queued = false;
     try {
-      const turn = selectThreadQueuedTurns(
-        useChatStore.getState(),
-        session.threadId,
-      ).find((item) => item.id === turnId);
       if (!turn) return;
       if (!turn.serverOwned)
         await submitQueuedAgentTurn(turn.prepared, turnId, false);
       if (attempt.aborted) return;
-      await agentInboxApi.steer(
+      const result = await agentInboxApi.steer(
         session.ownerCanvasId,
         session.threadId,
         turnId,
       );
+      queued = result.outcome === 'queued' && !attempt.aborted;
       await refreshServerInbox(session);
     } catch (error) {
       console.error('Inbox steer failed', error);
@@ -1846,7 +1852,8 @@ export async function steerAgentTurn(
         tone: 'danger',
       });
     } finally {
-      useChatStore.getState().clearQueuedTurnSteer(session.threadId, turnId);
+      if (turn && !queued)
+        useChatStore.getState().clearQueuedTurnSteer(session.threadId, turnId);
       endSteerAttempt(turnId);
     }
     return;

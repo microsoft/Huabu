@@ -2,7 +2,10 @@
 // Licensed under the MIT license.
 
 import { agentInboxApi } from '@/api/agentInbox';
-import { reconcileInboxFailures } from '@/store/chatHistoryCache';
+import {
+  pendingSteerHandoffs,
+  reconcileInboxFailures,
+} from '@/store/chatHistoryCache';
 import {
   selectThreadBinding,
   selectThreadSettings,
@@ -46,6 +49,7 @@ export async function refreshServerInbox(
         [session.threadId]: {
           ...thread,
           serverInboxCanvasId: session.ownerCanvasId,
+          steerHandoffs: undefined,
           serverInboxPollRevision: undefined,
           serverInboxRevision: undefined,
           queueControlToken:
@@ -112,8 +116,23 @@ export async function refreshServerInbox(
     applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const received = new Set(snapshot.messages.map((message) => message.id));
-    const departed = thread.queuedTurns.some(
+    const departed = thread.queuedTurns.filter(
       (turn) => turn.serverOwned && !received.has(turn.id),
+    );
+    // A Steer may leave the Inbox before its history page arrives. Only keep
+    // its display row, never a turn the queue could dispatch a second time.
+    const steerHandoffs = pendingSteerHandoffs(
+      [
+        ...(thread.steerHandoffs ?? []).filter(
+          (turn) => !received.has(turn.id),
+        ),
+        ...departed.filter(
+          (turn) =>
+            turn.steer &&
+            turn.prepared.session.ownerCanvasId === session.ownerCanvasId,
+        ),
+      ],
+      thread.messages,
     );
     const changed =
       snapshot.revision > 0 && snapshot.revision !== thread.serverInboxRevision;
@@ -134,6 +153,10 @@ export async function refreshServerInbox(
         return {
           id: message.id,
           serverOwned: true,
+          steer:
+            previous?.steer &&
+            !snapshot.paused &&
+            (message.status === 'pending' || message.status === 'dispatching'),
           retryableInboxFailure:
             message.status === 'failed' &&
             message.source === 'chat' &&
@@ -174,6 +197,7 @@ export async function refreshServerInbox(
           messages,
           queuePaused: snapshot.paused,
           serverInboxPollRevision: snapshot.revision,
+          steerHandoffs,
           queuedTurns: [
             ...remote,
             ...local.filter((turn) => !received.has(turn.id)),
@@ -181,7 +205,7 @@ export async function refreshServerInbox(
           ...(!thread.isStreaming
             ? {
                 serverInboxRevision: snapshot.revision,
-                ...(departed || changed ? { historyLoaded: false } : {}),
+                ...(departed.length || changed ? { historyLoaded: false } : {}),
               }
             : {}),
         },

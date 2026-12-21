@@ -58,6 +58,7 @@ interface MessageListProps {
   stopping?: boolean;
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
+  steerRequestId?: string;
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
@@ -184,6 +185,7 @@ function VirtualMessageList({
   stopping = false,
   isHistoryLoading,
   isHistoryReady = true,
+  steerRequestId,
   hideAIActions,
   onRetry,
   onRemoveFailed,
@@ -280,6 +282,7 @@ function VirtualMessageList({
   );
   const bottomRequest = useRef(false);
   const following = useRef(false);
+  const followingSteer = useRef<string | undefined>(undefined);
   const atBottom = useRef(true);
   const latestUser = (() => {
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -459,6 +462,7 @@ function VirtualMessageList({
     setSoughtTurn(undefined);
     fillingLatest.current = false;
     following.current = false;
+    followingSteer.current = undefined;
     lastScrollTop.current = scroller?.scrollTop ?? 0;
     anchorCorrectionUntil.current = 0;
     allowHistoryLoad.current = true;
@@ -541,31 +545,47 @@ function VirtualMessageList({
     [ids, settlePosition],
   );
 
+  useLayoutEffect(
+    () => () => {
+      followingSteer.current = undefined;
+    },
+    [activationId, isActive],
+  );
+
   useLayoutEffect(() => {
     const newUser = latestUser?.id !== previousUserId.current;
     previousUserId.current = latestUser?.id;
     const wasReady = historyWasReady.current;
     historyWasReady.current = isHistoryReady && !isHistoryLoading;
-    if (
-      !isActive ||
-      !wasReady ||
-      !isHistoryReady ||
-      isHistoryLoading ||
-      search ||
-      localFind
-    )
+    if (!isActive || search || localFind) {
+      followingSteer.current = undefined;
       return;
+    }
+    // Hydration releases the live scroll anchor. Only the same Steer may
+    // resume following, and takeControl cancels that intent during the gap.
+    if (steerRequestId && following.current)
+      followingSteer.current = steerRequestId;
+    if (!historyWasReady.current) return;
+    const resumedSteer =
+      followingSteer.current &&
+      latestUser?.role === 'user' &&
+      latestUser.historyTurnId &&
+      latestUser.requestId === followingSteer.current;
+    if (resumedSteer || !steerRequestId) followingSteer.current = undefined;
+    if (!wasReady && !resumedSteer) return;
     if (
-      newUser &&
-      latestUser &&
-      (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
-      atBottom.current
+      resumedSteer ||
+      (newUser &&
+        latestUser &&
+        (!latestUser.historyTurnId || latestUser.historyTurnActive) &&
+        atBottom.current)
     )
       following.current = true;
     if (following.current) jump();
   }, [
     messages,
     latestUser,
+    steerRequestId,
     isActive,
     isHistoryReady,
     isHistoryLoading,
@@ -631,7 +651,7 @@ function VirtualMessageList({
         if (openTurn && hasOlderHistory) setSoughtTurn(openTurn);
       }
       onOpenPositionHandled?.(openPositionRequestNonce);
-    } else if (!ready.current) {
+    } else if (!ready.current && !following.current) {
       if (saved && !ids.includes(saved.messageId)) {
         jump();
       } else {

@@ -489,6 +489,11 @@ export function useChatHistory(
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
   );
+  // An in-flight read may have captured only the interrupted turn. Restart
+  // that read on departure even if history was already marked unloaded.
+  const departedSteerId = useChatStore(
+    (state) => state.threadsById[threadId]?.steerHandoffs?.at(-1)?.id,
+  );
   const addMessage = useChatStore((state) => state.addMessage);
   const historyError = useChatStore(
     (state) => state.threadsById[threadId]?.historyError ?? null,
@@ -706,6 +711,7 @@ export function useChatHistory(
     canvasId,
     historyError,
     isHistoryLoaded,
+    departedSteerId,
     isStreaming,
     needsOwnerRefresh,
     ownerHistoryKey,
