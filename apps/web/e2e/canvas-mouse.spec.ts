@@ -6,6 +6,7 @@ import { test, expect, type Page } from '@playwright/test';
 import {
   openNewCanvas,
   paneCenter,
+  readImagePixels,
   readViewportTransform,
   scaleOf,
   translateOf,
@@ -15,6 +16,7 @@ import {
 import type * as StoreModule from '../src/store/canvasStore';
 import type * as PanelModule from '../src/store/panelStore';
 import type * as PreviewModule from '../src/store/previewWorkspace/store';
+import type { AgentRequest } from '@huabu/shared';
 
 /**
  * Mouse-mode canvas behavior — the half of the touch/pen interaction work
@@ -1014,6 +1016,11 @@ test.describe('canvas mouse mode', () => {
   test('mixed Ink submits hidden current-LOD Canvas grounding', async ({
     page,
   }) => {
+    // Hold any replayed entrance at its first frame, independent of rasterization timing.
+    await page.addStyleTag({
+      content:
+        '[data-canvas-grounding-snapshot] { animation-play-state: paused; }',
+    });
     await pasteNote(page, 'First point\nSecond point\nThird comparison step');
     const noteNode = page.locator('.react-flow__node-note').first();
     const noteBox = await noteNode.boundingBox();
@@ -1088,28 +1095,28 @@ test.describe('canvas mouse mode', () => {
         await route.continue();
         return;
       }
-      const request = route.request().postDataJSON() as {
-        threadId: string;
-        canvasId: string;
-        groundingVisual?: {
-          kind: string;
-          dataUrl: string;
-          viewport: { zoom: number };
-          selectedNodeIds: string[];
-        };
-      };
-      expect(request.groundingVisual).toMatchObject({
+      const request = route.request().postDataJSON() as AgentRequest;
+      const grounding = request.groundingVisual;
+      if (!grounding) throw new Error('Missing Canvas grounding');
+      expect(grounding).toMatchObject({
         kind: 'visible-canvas',
         selectedNodeIds: [noteNodeId],
       });
-      expect(request.groundingVisual?.viewport.zoom).toBeCloseTo(
-        submissionZoom,
-        5,
-      );
-      expect(request.groundingVisual?.dataUrl).toMatch(
-        /^data:image\/png;base64,/,
-      );
-      expect(request.groundingVisual?.dataUrl.length).toBeLessThan(750_000);
+      const { crop, viewport, dataUrl } = grounding;
+      expect(viewport.zoom).toBeCloseTo(submissionZoom, 5);
+      expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+      expect(dataUrl.length).toBeLessThan(750_000);
+      const [noteCenter] = await readImagePixels(page, dataUrl, [
+        {
+          x:
+            (zoomedNoteBox.x + zoomedNoteBox.width / 2 - crop.x) *
+            viewport.devicePixelRatio,
+          y:
+            (zoomedNoteBox.y + zoomedNoteBox.height / 2 - crop.y) *
+            viewport.devicePixelRatio,
+        },
+      ]);
+      expect(noteCenter[3]).toBeGreaterThan(0);
       const frame = (type: string, data: unknown) =>
         `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
       await route.fulfill({
@@ -1125,7 +1132,7 @@ test.describe('canvas mouse mode', () => {
 
     const send = page.getByRole('button', { name: 'Send ink request' });
     await expect(send).toBeVisible();
-    await send.click();
+    await Promise.all([page.waitForResponse('**/api/agent'), send.click()]);
     await expect(page.locator('.react-flow__node-question')).toHaveCount(1);
     await expect(send).toHaveCount(0);
   });
