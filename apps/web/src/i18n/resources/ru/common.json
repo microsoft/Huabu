@@ -1592,6 +1592,7 @@
     "steerNowHint": "Отправить сейчас, прервав текущий ход (Enter)",
     "queuedMessages": "Сообщения в очереди",
     "queuePending": "В очереди",
+    "sendRejected": "Не удалось отправить: {{reason}}",
     "queuePaused": "Очередь приостановлена ({{count}})",
     "resumeQueue": "Возобновить очередь",
     "removeFromQueue": "Удалить из очереди",

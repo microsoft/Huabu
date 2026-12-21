@@ -211,6 +211,59 @@ export function resumeAgentTurnQueue(session: ChatSession): void {
   void drainAgentTurnQueue(session);
 }
 
+export async function retryQueuedTurn(
+  session: ChatSession,
+  id: string,
+): Promise<void> {
+  const { threadId, ownerCanvasId } = session;
+  const chat = useChatStore.getState();
+  const thread = chat.threadsById[threadId];
+  const turn = thread?.queuedTurns.find((item) => item.id === id);
+  if (
+    !turn?.inboxError ||
+    thread.isStopping ||
+    turn.prepared.session.ownerCanvasId !== ownerCanvasId
+  )
+    return;
+  if (!hasServerInbox(session)) {
+    resumeAgentTurnQueue(session);
+    return;
+  }
+  if (turn.serverOwned) {
+    // Only one successful removal can authorize replacing a failed request.
+    // An uncertain delivery is never eligible for this operation.
+    if (!turn.retryableInboxFailure) return;
+    await agentInboxApi.remove(ownerCanvasId, threadId, id);
+    const current = useChatStore.getState().threadsById[threadId];
+    if (current?.serverInboxCanvasId !== ownerCanvasId) return;
+    chat.removeQueuedTurn(threadId, id);
+    chat.setMessages(
+      threadId,
+      current.messages.filter(
+        (message) =>
+          message.role !== 'user' ||
+          message.failedInboxCanvasId !== ownerCanvasId ||
+          message.requestId !== id,
+      ),
+    );
+    const interrupted =
+      current.queueControlToken !== thread.queueControlToken ||
+      current.isStopping;
+    chat.enqueueTurn(threadId, {
+      id: createId('queued-turn'),
+      prepared: turn.prepared,
+      status: 'pending',
+      ...(interrupted ? { inboxError: turn.inboxError } : {}),
+    });
+    if (interrupted) return;
+  } else {
+    // Admission itself failed: keep its identity in case the receipt was lost.
+    chat.setQueuedTurnStatus(threadId, id, 'pending');
+  }
+  chat.setQueuePaused(threadId, false);
+  settleAgentTurnQueue(session);
+}
+
 async function drainAgentTurnQueue(
   session: Pick<ChatSession, 'threadId' | 'ownerCanvasId'>,
 ): Promise<void> {
@@ -263,9 +316,9 @@ async function drainAgentTurnQueue(
       }
       chat.setQueuedTurnStatus(threadId, next.id, 'sending');
       if (next.steer) endSteering(threadId);
-      const reject = () => {
+      const reject = (error?: string) => {
         const current = useChatStore.getState();
-        current.setQueuedTurnStatus(threadId, next.id, 'pending');
+        current.setQueuedTurnStatus(threadId, next.id, 'pending', error);
         // A steer that failed to go out is an ordinary queued row again, so
         // it can be removed or resumed instead of reading "Sending…".
         current.clearQueuedTurnSteer(threadId, next.id);
@@ -321,7 +374,7 @@ async function drainAgentTurnQueue(
               current.setQueuedTurnStatus(threadId, next.id, 'pending');
               continue;
             }
-            reject();
+            reject(result.error?.message);
             return;
           }
           // Older transports can complete without an acceptance envelope.
@@ -337,26 +390,14 @@ async function drainAgentTurnQueue(
           return;
         }
       } catch (error) {
-        reject();
+        reject(error instanceof Error ? error.message : String(error));
         console.error('Failed to send queued Agent turn', error);
-        useChatStore.getState().addMessage(threadId, {
-          id: createId('status'),
-          role: 'status',
-          status: 'error',
-          detail: error instanceof Error ? error.message : String(error),
-        });
         return;
       }
     }
   } catch (error) {
     useChatStore.getState().setQueuePaused(threadId, true);
     console.error('Failed to advance Agent queue', error);
-    useChatStore.getState().addMessage(threadId, {
-      id: createId('status'),
-      role: 'status',
-      status: 'error',
-      detail: error instanceof Error ? error.message : String(error),
-    });
   } finally {
     drainingQueues.delete(key);
   }

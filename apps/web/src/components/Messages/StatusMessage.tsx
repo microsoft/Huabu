@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { classifyAgentFailure } from './agentFailure';
@@ -13,11 +13,12 @@ interface StatusMessageProps {
   status: StatusType;
   detail?: string;
   onRetry?: () => void;
+  onRemove?: () => void;
 }
 
 /**
  * Tone only: the tinted strip and coloured text carry the state, so there is
- * no leading status icon. The retry icon is the sole control.
+ * no leading status icon.
  */
 const STATUS_CONFIG = {
   interrupted: {
@@ -36,6 +37,7 @@ export const StatusMessage = ({
   status,
   detail,
   onRetry,
+  onRemove,
 }: StatusMessageProps) => {
   const { t } = useTranslation();
   const config = STATUS_CONFIG[status];
@@ -65,6 +67,19 @@ export const StatusMessage = ({
             title={t('messages.retry')}
           >
             <RefreshCw />
+          </Button>
+        )}
+        {onRemove && (
+          <Button
+            variant="ghost"
+            tone={config.tone}
+            iconOnly
+            size="sm"
+            onClick={onRemove}
+            className="shrink-0"
+            title={t('chat.removeFromQueue')}
+          >
+            <X />
           </Button>
         )}
       </div>

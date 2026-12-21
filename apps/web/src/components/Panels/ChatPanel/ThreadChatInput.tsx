@@ -10,17 +10,23 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useShallow } from 'zustand/react/shallow';
 
-import { agentInboxApi } from '@/api/agentInbox';
 import { Button } from '@/components/Common/Button';
 import { toast } from '@/components/Common/Toast';
+import { StatusMessage } from '@/components/Messages/StatusMessage';
 import { UserMessage } from '@/components/Messages/UserMessage';
 import {
   createAgentTurnUserMessage,
   resumeAgentTurnQueue,
   steerAgentTurn,
 } from '@/hooks/agentTurnController';
-import { hasServerInbox, refreshServerInbox } from '@/hooks/serverInbox';
+import { retryQueuedTurn } from '@/hooks/agentTurnQueue';
+import {
+  hasServerInbox,
+  refreshServerInbox,
+  removeInboxTurn,
+} from '@/hooks/serverInbox';
 import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadDraft,
@@ -92,22 +98,33 @@ export function ThreadChatInput({
   const queuedTurns = useChatStore((state) =>
     selectThreadQueuedTurns(state, threadId),
   );
-  // A turn being sent is already in the conversation once it is prepared, and
-  // stays in the queue until the server accepts it. It is listed in one place.
-  // One sent back to pending keeps its row, and with it Resume and Remove.
-  const shownAbove = useChatStore((state) =>
-    (state.threadsById[threadId]?.messages ?? [])
-      .flatMap((message) =>
-        message.role === 'user' && message.queuedTurnId
-          ? [message.queuedTurnId]
-          : [],
-      )
-      .join('\n'),
+  // History can arrive ahead of the Inbox poll. Match identities, never text.
+  const shownAbove = useChatStore(
+    useShallow((state) => {
+      const thread = state.threadsById[threadId];
+      const ids = new Set<string>();
+      if (!thread?.queuedTurns.length) return ids;
+      for (const message of thread.messages) {
+        if (message.role !== 'user') continue;
+        if (message.queuedTurnId) ids.add(message.queuedTurnId);
+        if (
+          message.requestId &&
+          (message.historyTurnId ||
+            message.failedInboxCanvasId === session.ownerCanvasId)
+        )
+          ids.add(message.requestId);
+      }
+      return ids;
+    }),
   );
   const queuedMessages = useMemo(() => {
-    const above = new Set(shownAbove.split('\n'));
     return queuedTurns
-      .filter((turn) => turn.status === 'pending' || !above.has(turn.id))
+      .filter(
+        (turn) =>
+          (turn.inboxError && !turn.retryableInboxFailure) ||
+          (!turn.serverOwned && turn.status === 'pending') ||
+          !shownAbove.has(turn.id),
+      )
       .map((turn) => ({
         ...turn,
         message: createAgentTurnUserMessage(turn.prepared),
@@ -170,9 +187,7 @@ export function ThreadChatInput({
           {/* One heading for the whole list, not one status per message. */}
           {!paused &&
           !stopping &&
-          queuedMessages.some(
-            (turn) => turn.status === 'pending' && !turn.steer,
-          ) ? (
+          queuedMessages.some((turn) => !turn.steer && !turn.inboxError) ? (
             <div className="text-fg-muted flex items-center" role="status">
               {t('chat.queuePending')}
             </div>
@@ -183,7 +198,7 @@ export function ThreadChatInput({
                 {/* A steer being delivered reads as sending at once; it
                     stays here until the agent confirms, and goes back to an
                     ordinary queued row if it is not taken. */}
-                {turn.status !== 'pending' || turn.steer ? (
+                {turn.steer ? (
                   <div
                     className="text-fg-muted mb-1 flex min-h-6 items-center"
                     role="status"
@@ -196,9 +211,32 @@ export function ThreadChatInput({
                 <div className="group/queued-message relative min-w-0">
                   <UserMessage {...turn.message} isFirst />
                   {turn.inboxError ? (
-                    <div className="text-danger text-xs" role="status">
-                      {turn.inboxError}
-                    </div>
+                    <StatusMessage
+                      status="error"
+                      detail={
+                        turn.serverOwned && !turn.retryableInboxFailure
+                          ? turn.inboxError
+                          : t('chat.sendRejected', { reason: turn.inboxError })
+                      }
+                      onRetry={
+                        (turn.serverOwned && !turn.retryableInboxFailure) ||
+                        stopping ||
+                        props.disabled ||
+                        props.submitDisabled
+                          ? undefined
+                          : () => {
+                              void retryQueuedTurn(session, turn.id).catch(
+                                (error: unknown) =>
+                                  toast(
+                                    error instanceof Error
+                                      ? error.message
+                                      : String(error),
+                                    { tone: 'danger' },
+                                  ),
+                              );
+                            }
+                      }
+                    />
                   ) : null}
                   {/* A steer being delivered has nothing to offer: it cannot
                       be sent again, and taking it back is no longer possible. */}
@@ -235,21 +273,15 @@ export function ThreadChatInput({
                           disabled={turn.status !== 'pending'}
                           onClick={() => {
                             if (turn.serverOwned) {
-                              void agentInboxApi
-                                .remove(
-                                  session.ownerCanvasId,
-                                  threadId,
-                                  turn.id,
-                                )
-                                .then(() => refreshServerInbox(session))
-                                .catch((error: unknown) =>
+                              void removeInboxTurn(session, turn.id).catch(
+                                (error: unknown) =>
                                   toast(
                                     error instanceof Error
                                       ? error.message
                                       : String(error),
                                     { tone: 'danger' },
                                   ),
-                                );
+                              );
                             } else removeQueuedTurn(threadId, turn.id);
                             props.onCommit?.();
                           }}

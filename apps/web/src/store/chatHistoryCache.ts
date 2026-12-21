@@ -54,20 +54,18 @@ export function keepUnsentMessages(
       (after === undefined || result[anchor]?.historyTurnId !== after)
     )
       anchor -= 1;
-    // A send still being confirmed that history now follows with a newer turn
-    // saying the same thing is taken to be that turn: showing both would
-    // repeat the message for as long as its answer streams. Any other newer
-    // turn is someone else's, or an earlier one only now given its identity.
+    // Two independent submissions can have exactly the same content.
     if (
       message.role === 'user' &&
       message.delivery === 'confirming' &&
+      message.requestId &&
       result
         .slice(anchor + 1)
         .some(
           (later) =>
             later.role === 'user' &&
             later.historyTurnId &&
-            later.content === message.content,
+            later.requestId === message.requestId,
         )
     )
       continue;

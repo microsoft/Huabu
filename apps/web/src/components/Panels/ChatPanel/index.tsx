@@ -23,6 +23,7 @@ import { toast } from '@/components/Common/Toast';
 import { PermissionTray } from '@/components/Messages/AIMessage/PermissionCard';
 import { PreviewHeaderButton } from '@/components/Nodes/PreviewHeaderButton';
 import { readDisplayedInitialPreferences } from '@/hooks/acpSessionMetaCache';
+import { removeInboxTurn } from '@/hooks/serverInbox';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
 import { useAcpSessionMeta } from '@/hooks/useAcpSessionMeta';
 import { useAcpSlashCommands } from '@/hooks/useAcpSlashCommands';
@@ -841,16 +842,13 @@ export const ChatPanel = ({
       ? 'wait'
       : undefined;
   const holdQueue = notReady !== undefined;
-  const sendingWhenReady = useChatStore((state) => {
-    const thread = state.threadsById[threadId];
-    const last = thread?.messages.at(-1);
-    return !!thread?.isPreparing && last?.role === 'user';
-  });
-  // A send whose delivery is still being confirmed reads as one in flight.
-  const confirmingDelivery = useChatStore((state) => {
-    const last = state.threadsById[threadId]?.messages.at(-1);
-    return last?.role === 'user' && last.delivery === 'confirming';
-  });
+  // Space-less queues use the streaming POST themselves. While the head
+  // waits for acceptance, the previous transcript turn is not streaming.
+  const waitingForQueueHead = useChatStore(
+    (state) =>
+      !ownerCanvasId &&
+      state.threadsById[threadId]?.queuedTurns[0]?.status === 'sending',
+  );
   useEffect(
     () =>
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
@@ -1186,7 +1184,7 @@ export const ChatPanel = ({
             onRetryHistory={historyWindow?.retryHistory}
             activationId={activationId}
             threadId={threadId}
-            isLoading={isLoading || sendingWhenReady || confirmingDelivery}
+            isLoading={isLoading && !waitingForQueueHead}
             stopping={stopping}
             isHistoryLoading={
               !ownerUnavailable && !isHistoryLoaded && !historyError
@@ -1207,6 +1205,14 @@ export const ChatPanel = ({
             openPositionRequestNonce={openPositionRequest?.nonce}
             onOpenPositionHandled={onOpenPositionHandled}
             onRetry={handleRetry}
+            onRemoveFailed={(canvasId, id) => {
+              if (canvasId !== session.ownerCanvasId) return;
+              void removeInboxTurn(session, id).catch((error: unknown) =>
+                toast(error instanceof Error ? error.message : String(error), {
+                  tone: 'danger',
+                }),
+              );
+            }}
           />
 
           <div className="min-w-0 px-3 pb-2">

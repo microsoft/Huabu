@@ -72,6 +72,8 @@ export interface SelectedStrokeSubset {
 export type ChatHistoryItem =
   | {
       role: 'user';
+      /** Original Chat submission identity, absent on legacy turns. */
+      requestId?: string;
       content: string;
       quotedComments?: QuotedComment[];
       inputKind?: AgentInputKind;

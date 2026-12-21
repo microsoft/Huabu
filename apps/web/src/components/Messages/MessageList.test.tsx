@@ -889,6 +889,36 @@ describe('manual virtual chat', () => {
     expect(container.querySelector('[data-chat-opened-turn]')).toBeNull();
   });
 
+  it.each([false, true])(
+    'delays Sending until one second and waits for acceptance before Thinking, fast=%s',
+    (fast) => {
+      const user = {
+        id: 'optimistic',
+        role: 'user' as const,
+        content: 'Hello',
+      };
+      render({
+        isLoading: true,
+        messages: [{ ...user, sendingSince: Date.now() }],
+      });
+      act(() => vi.advanceTimersByTime(399));
+      expect(container.querySelector('[data-thinking]')).toBeNull();
+      expect(container.textContent).not.toContain('chat.queueSending');
+      if (!fast) {
+        act(() => vi.advanceTimersByTime(1));
+        expect(
+          container.querySelector('[data-chat-message-id="optimistic"]')
+            ?.textContent,
+        ).toContain('chat.queueSending');
+        expect(container.querySelector('[data-thinking]')).toBeNull();
+      }
+      render({ isLoading: true, messages: [user] });
+      expect(container.querySelector('[data-thinking]')).not.toBeNull();
+      expect(container.textContent).not.toContain('chat.queueSending');
+      expect(container.querySelectorAll('[data-user]')).toHaveLength(1);
+    },
+  );
+
   it('reads as stopped while a Stop is unconfirmed', () => {
     render({ isLoading: true, stopping: true });
     expect(

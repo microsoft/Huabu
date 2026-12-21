@@ -304,6 +304,7 @@ describe('buildHistoryFromTurns', () => {
     'restores quoted comments with user text %j from persisted submissions',
     (text) => {
       const envelope = makeEnvelope(text);
+      envelope.requestId = 'sent-request';
       envelope.user.quotedComments = [
         {
           quote: 'Original reply',
@@ -342,6 +343,7 @@ describe('buildHistoryFromTurns', () => {
       ]);
       expect(messages[0]).toMatchObject({
         role: 'user',
+        requestId: 'sent-request',
         content: text,
         quotedComments: envelope.user.quotedComments,
       });

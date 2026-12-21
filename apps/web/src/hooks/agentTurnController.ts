@@ -733,6 +733,7 @@ export interface PreparedAgentTurn extends AgentTurnInput {
 
 export interface AgentTurnCallbacks {
   queuedTurnId?: string;
+  retryOf?: Extract<ChatMessage, { role: 'user' }>;
   /**
    * The composer reported a transient state (Agent warm-up, a save in flight).
    * Show the message as sent and dispatch it once that state clears, rather
@@ -1006,7 +1007,7 @@ export async function submitQueuedAgentTurn(
   resumeInbox = true,
 ): Promise<void> {
   const { session } = prepared;
-  const key = turnKey(session.ownerCanvasId, id);
+  const key = `${turnKey(session.ownerCanvasId, session.threadId)}\0${id}`;
   const existing = inboxSubmissions.get(key);
   if (existing) return existing;
   const operation = (async () => {
@@ -1087,6 +1088,7 @@ export async function submitQueuedAgentTurn(
                       id: receipt.messageId,
                       status: 'pending',
                       serverOwned: true,
+                      inboxError: undefined,
                     }
                   : item,
               ),
@@ -1195,9 +1197,44 @@ async function executePreparedAgentTurn(
   let requestedPreferences: AgentRequest['initialPreferences'];
   let requestDispatched = false;
   let releasePreparation: ((attempted?: boolean) => void) | undefined;
-  // Set while a message is displayed ahead of dispatch; cleared once `run`
-  // adopts it as the turn's user message.
-  let shownMessage: Extract<ChatMessage, { role: 'user' }> | undefined;
+  const requestId = createId('request');
+  const userMessage = {
+    ...createAgentTurnUserMessage(prepared),
+    requestId,
+    queuedTurnId: callbacks.queuedTurnId,
+    sendingSince: Date.now(),
+  };
+  const userMessageId = userMessage.id;
+  let shown = false;
+  let adopted = false;
+  const showMessage = () => {
+    if (shown) return;
+    shown = true;
+    if (callbacks.retryOf) removeThreadMessage(threadId, callbacks.retryOf.id);
+    addMessage(threadId, userMessage);
+  };
+  const markDelivery = (
+    delivery?: 'confirming' | 'undelivered',
+    deliveryError?: string,
+    failedInboxCanvasId?: string,
+  ) =>
+    useChatStore.getState().updateMessage(threadId, userMessageId, (message) =>
+      message.role === 'user'
+        ? {
+            ...message,
+            delivery,
+            deliveryError,
+            failedInboxCanvasId,
+            sendingSince:
+              delivery === 'confirming' ? message.sendingSince : undefined,
+          }
+        : message,
+    );
+  const rejectMessage = (error: Error) => {
+    if (callbacks.queuedTurnId) {
+      if (shown) removeThreadMessage(threadId, userMessageId);
+    } else markDelivery('undelivered', error.message);
+  };
   const run = async (): Promise<void> => {
     // Per-thread guard: this thread's own loading flag, not any other
     // thread's. The user may already have a stream running in a
@@ -1259,11 +1296,9 @@ async function executePreparedAgentTurn(
     setPreparingCancel(acceptanceKey, () =>
       abortAgentStreamClaim(requestScope.canvasId, threadId),
     );
-    const requestId = createId('request');
     setActiveRequest(acceptanceKey, requestId);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    const userMessage = shownMessage ?? createAgentTurnUserMessage(prepared);
-    userMessage.queuedTurnId = callbacks.queuedTurnId;
+    if (!callbacks.queuedTurnId) showMessage();
     try {
       if (
         prepared.sources.canvasId !== requestScope.canvasId ||
@@ -1318,13 +1353,8 @@ async function executePreparedAgentTurn(
         return;
       }
       result.error = error instanceof Error ? error : new Error(String(error));
-      if (callbacks.queuedTurnId) addMessage(threadId, userMessage);
-      addMessage(threadId, {
-        id: createId('status'),
-        role: 'status',
-        status: 'error',
-        detail: result.error.message,
-      });
+      adopted = true;
+      rejectMessage(result.error);
       return;
     } finally {
       if (
@@ -1341,10 +1371,7 @@ async function executePreparedAgentTurn(
     setThreadLastAction(threadId, agentMode);
     callbacks.onStarted?.();
 
-    const userMessageId = userMessage.id;
-    // A message shown while waiting for readiness is already in the transcript.
-    if (shownMessage) shownMessage = undefined;
-    else addMessage(threadId, userMessage);
+    adopted = true;
 
     setThreadLoading(threadId, true);
 
@@ -1373,19 +1400,16 @@ async function executePreparedAgentTurn(
     // Set once this send has ended. A sink that outlives it belongs to a send
     // whose delivery is being confirmed.
     let ended = false;
-    /** Record on the sent message what is known of its delivery. */
-    const markDelivery = (delivery: 'confirming' | 'undelivered') =>
-      useChatStore
-        .getState()
-        .updateMessage(threadId, userMessageId, (message) =>
-          message.role === 'user' ? { ...message, delivery } : message,
-        );
     const acceptTurn = (accepted: AgentTurnAcceptance) => {
       if (result.accepted) return;
       result.accepted = accepted;
       // Confirmed after the send ended: history holds the turn, so the local
       // copy gives way to it.
       if (ended) removeThreadMessage(threadId, userMessageId);
+      else {
+        showMessage();
+        markDelivery();
+      }
       if (isComposingQuestion && !serverSettingsConfirmed) {
         serverSettingsConfirmed = true;
         useChatStore.getState().makeThreadMetadataEphemeral(threadId);
@@ -1399,9 +1423,16 @@ async function executePreparedAgentTurn(
     const receiveTurn = () => {
       result.received = true;
       if (ended) {
-        removeThreadMessage(threadId, userMessageId);
+        // A durable refusal still has a removable Inbox record. Keep the
+        // bubble until a full snapshot confirms which controls are safe.
+        if (
+          result.error instanceof AgentTurnFailedError &&
+          hasServerInbox(session)
+        ) {
+          markDelivery('confirming', undefined, session.ownerCanvasId);
+        } else removeThreadMessage(threadId, userMessageId);
         useChatStore.getState().setHistoryLoaded(threadId, false);
-        void refreshServerInbox(session).catch((error) =>
+        void refreshServerInbox(session, true).catch((error) =>
           console.error('Failed to refresh received Agent message', error),
         );
       }
@@ -1488,6 +1519,8 @@ async function executePreparedAgentTurn(
           },
           onEvent: (event: AgentStreamEvent) => {
             if (streamClaim.signal.aborted) return;
+            // Older transports may stream without an acceptance envelope.
+            if (event.type !== 'meta') showMessage();
             if (event.type === 'done') {
               result.completedNormally =
                 inkTurnOutcome(event.data.meta?.stopReason) === 'done';
@@ -1535,6 +1568,10 @@ async function executePreparedAgentTurn(
             if (result.accepted && result.connectionLost) return;
             // No answer either way: it is marked for confirmation as it ends.
             if (!result.accepted && result.status === 'unknown') return;
+            if (!result.accepted && !result.received) {
+              rejectMessage(err);
+              return;
+            }
             addMessage(threadId, {
               id: createId('status'),
               role: 'status',
@@ -1599,6 +1636,10 @@ async function executePreparedAgentTurn(
       // Sent without an answer either way: marked for confirmation as it ends.
       if (requestDispatched && !result.accepted && result.status === 'unknown')
         return;
+      if (!result.accepted && !result.received) {
+        rejectMessage(result.error);
+        return;
+      }
       addMessage(threadId, {
         id: createId('status'),
         role: 'status',
@@ -1640,8 +1681,10 @@ async function executePreparedAgentTurn(
         ended = true;
         const retainForReconciliation =
           result.status === 'unknown' && !result.accepted && !result.received;
-        if (retainForReconciliation) markDelivery('confirming');
-        else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
+        if (retainForReconciliation) {
+          showMessage();
+          markDelivery('confirming');
+        } else if (getAcceptanceSink(acceptanceKey) === acceptanceSink)
           deleteAcceptanceSink(acceptanceKey);
         setThreadLoading(threadId, false);
         releaseTurn();
@@ -1706,8 +1749,7 @@ async function executePreparedAgentTurn(
     };
     setPreparingCancel(key, cancel);
     useChatStore.getState().setThreadPreparing(threadId, true);
-    shownMessage = createAgentTurnUserMessage(prepared);
-    addMessage(threadId, shownMessage);
+    showMessage();
     try {
       while (!cancelled && sendNotReady(session)) {
         await waitForQueueChange(session);
@@ -1718,7 +1760,7 @@ async function executePreparedAgentTurn(
       }
     }
     if (cancelled) {
-      removeThreadMessage(threadId, shownMessage.id);
+      removeThreadMessage(threadId, userMessageId);
       return { status: 'stopped' };
     }
     if (callbacks.settingsPending) {
@@ -1733,18 +1775,21 @@ async function executePreparedAgentTurn(
   } finally {
     // The turn ended before adopting the message it showed early; the caller
     // restores the draft, so the transcript must not keep a second copy.
-    if (shownMessage) {
-      removeThreadMessage(threadId, shownMessage.id);
+    if (shown && !adopted) {
+      removeThreadMessage(threadId, userMessageId);
+      if (callbacks.retryOf) addMessage(threadId, callbacks.retryOf);
       useChatStore.getState().setThreadPreparing(threadId, false);
     }
+    if (
+      requestDispatched &&
+      !result.accepted &&
+      !result.received &&
+      (result.status === 'stopped' || result.status === 'completed')
+    )
+      markDelivery();
   }
 }
 
-/**
- * True while the thread cannot take a send: a mounted composer reports a
- * transient state, a control is pending, or a failed history load awaits the
- * user's retry (whether or not the panel that reported it is still mounted).
- */
 function removeThreadMessage(threadId: string, messageId: string): void {
   const chat = useChatStore.getState();
   chat.setMessages(

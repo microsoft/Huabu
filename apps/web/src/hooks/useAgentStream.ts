@@ -27,11 +27,11 @@ import {
   dispatchAgentTurn,
   prepareAgentTurn,
   prepareAgentTurnRetry,
-  resumeAgentTurnQueue,
   settleAgentTurnQueue,
   steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
+import { retryQueuedTurn } from './agentTurnQueue';
 
 import type { ChatSession } from './useChatSession';
 import type { ChatMessage } from '@/store/chatTypes';
@@ -246,7 +246,7 @@ export function useAgentStream(
           draftConsumed = false;
         if (
           !result.accepted &&
-          (result.status === 'rejected' ||
+          ((result.status === 'rejected' && !result.error) ||
             result.status === 'busy' ||
             result.status === 'stopped')
         )
@@ -266,34 +266,20 @@ export function useAgentStream(
       mode: AgentMode,
     ) => {
       try {
-        if (
-          message.queuedTurnId &&
-          selectThreadQueuedTurns(
-            useChatStore.getState(),
-            session.threadId,
-          ).some((turn) => turn.id === message.queuedTurnId)
-        ) {
-          resumeAgentTurnQueue(session);
+        if (message.failedInboxCanvasId && message.requestId) {
+          if (message.failedInboxCanvasId === session.ownerCanvasId)
+            await retryQueuedTurn(session, message.requestId);
           return;
         }
         const prepared = prepareAgentTurnRetry(session, message, mode);
         await dispatchAgentTurn(prepared, {
           canDispatch,
+          retryOf: message.delivery === 'undelivered' ? message : undefined,
           onStarted: () => {
             // The resend is the user's answer to the failure that paused the
             // queue. Only a retry that really starts lifts the pause (one
             // refused as busy leaves it); a failure of its own pauses it again.
             useChatStore.getState().setQueuePaused(session.threadId, false);
-            // It also takes the place of an attempt that was never delivered,
-            // which history would otherwise keep beside it.
-            if (message.delivery !== 'undelivered') return;
-            const chat = useChatStore.getState();
-            chat.setMessages(
-              session.threadId,
-              selectThreadMessages(chat, session.threadId).filter(
-                (candidate) => candidate.id !== message.id,
-              ),
-            );
           },
         });
       } catch (error) {

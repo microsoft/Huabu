@@ -14,8 +14,12 @@ import {
   stopAgentTurn,
   resetAgentTurnAcceptanceObserversForTests,
 } from './agentTurnController';
+import { retryQueuedTurn } from './agentTurnQueue';
 import {
   deleteAcceptanceSink,
+  deleteActiveRequest,
+  observeAgentTurnAcceptance,
+  setActiveRequest,
   setAcceptanceSink,
   turnKey,
 } from './agentTurnRegistry';
@@ -28,6 +32,7 @@ import type { InboxMessage, InboxSnapshot } from '@huabu/shared';
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   get: vi.fn(),
+  remove: vi.fn(),
   steer: vi.fn(),
   control: vi.fn(),
   stream: vi.fn(),
@@ -38,6 +43,7 @@ vi.mock('@/api/agentInbox', () => ({
   agentInboxApi: {
     submit: mocks.submit,
     get: mocks.get,
+    remove: mocks.remove,
     steer: mocks.steer,
     control: mocks.control,
   },
@@ -115,6 +121,94 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it.each(['failed', 'uncertain'] as const)(
+    'allows explicit replacement only for a failed delivery: %s',
+    async (status) => {
+      useChatStore.getState().setDraft(session.threadId, 'Draft');
+      useChatStore
+        .getState()
+        .addMessage(session.threadId, {
+          id: 'bubble',
+          role: 'user',
+          content: 'original',
+          requestId: 'original',
+          delivery: 'confirming',
+          failedInboxCanvasId: session.ownerCanvasId,
+        });
+      mocks.get.mockResolvedValueOnce({
+        paused: true,
+        revision: 2,
+        messages: [{ ...remote('original'), status, error: 'Unavailable' }],
+      });
+      await refreshServerInbox(session);
+      expect(mocks.submit).not.toHaveBeenCalled();
+      const messages = () =>
+        useChatStore.getState().threadsById[session.threadId].messages;
+      expect(messages()).toMatchObject(
+        status === 'failed'
+          ? [
+              {
+                id: 'bubble',
+                delivery: 'undelivered',
+                deliveryError: 'Unavailable',
+              },
+            ]
+          : [],
+      );
+      await retryQueuedTurn(session, 'original');
+      expect(messages()).toEqual([]);
+      if (status === 'uncertain') {
+        expect(mocks.remove).not.toHaveBeenCalled();
+        expect(mocks.submit).not.toHaveBeenCalled();
+        return;
+      }
+      expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(
+        session.ownerCanvasId,
+        session.threadId,
+        'original',
+      );
+      await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
+      expect(mocks.submit.mock.calls[0][0]).toMatchObject({
+        content: 'original',
+        requestId: expect.not.stringMatching(/^original$/),
+        resumeInbox: true,
+      });
+    },
+  );
+
+  it('excludes only the scoped direct request and fences a poll that crosses acceptance', async () => {
+    const key = turnKey(session.ownerCanvasId, session.threadId);
+    const chat = useChatStore.getState();
+    chat.setThreadLoading(session.threadId, true);
+    setActiveRequest(key, 'direct');
+    const snapshot = {
+      revision: 2,
+      paused: false,
+      messages: [
+        { ...remote('direct'), status: 'dispatching' },
+        { ...remote('next'), content: 'direct' },
+      ],
+    };
+    mocks.get.mockResolvedValue(snapshot);
+    const ids = () =>
+      useChatStore
+        .getState()
+        .threadsById[session.threadId].queuedTurns.map((turn) => turn.id);
+    await refreshServerInbox(session);
+    expect(ids()).toEqual(['next']);
+    const poll = refreshServerInbox(session);
+    observeAgentTurnAcceptance(session.ownerCanvasId, {
+      threadId: session.threadId,
+      requestId: 'direct',
+      turnStartSeq: 1,
+    });
+    deleteActiveRequest(key);
+    await poll;
+    expect(ids()).toEqual(['next']);
+    await refreshServerInbox({ ...session, ownerCanvasId: 'another-space' });
+    expect(ids()).toEqual(['direct', 'next']);
+  });
+
   it('does not restore removed messages or roll back pause and revision after a newer refresh', async () => {
     useChatStore.getState().setDraft(session.threadId, 'Draft');
     let release = () => {};

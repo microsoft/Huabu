@@ -61,6 +61,7 @@ interface MessageListProps {
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
+  onRemoveFailed?: (canvasId: string, id: string) => void;
   hasOlderHistory?: boolean;
   isLoadingOlderHistory?: boolean;
   olderHistoryError?: string;
@@ -119,6 +120,21 @@ const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
 
+function SendingStatus({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const [visible, setVisible] = useState(() => Date.now() - since >= 1000);
+  useEffect(() => {
+    if (visible) return;
+    const timer = setTimeout(() => setVisible(true), since + 1000 - Date.now());
+    return () => clearTimeout(timer);
+  }, [since, visible]);
+  return visible ? (
+    <div className="text-fg-muted mt-1 text-right text-xs" role="status">
+      {t('chat.queueSending')}
+    </div>
+  ) : null;
+}
+
 function StaticPlaceholder() {
   return (
     <Loading
@@ -170,6 +186,7 @@ function VirtualMessageList({
   isHistoryReady = true,
   hideAIActions,
   onRetry,
+  onRemoveFailed,
   hasOlderHistory,
   isLoadingOlderHistory,
   olderHistoryError,
@@ -1107,6 +1124,10 @@ function VirtualMessageList({
     return () => clearTimeout(timer);
   }, [markedIsShown, markedMessage]);
 
+  const last = messages.at(-1);
+  const awaitingAcceptance =
+    last?.role === 'user' &&
+    (last.sendingSince !== undefined || last.delivery !== undefined);
   const streamingAssistantId = (() => {
     if (!isLoading || stopping) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -1133,6 +1154,8 @@ function VirtualMessageList({
       );
     // The turn the list opened on is marked on the message that opens it.
     const opensMarkedTurn = message.role === 'user' && id === markedMessage;
+    const failedCanvas = message.role === 'user' && message.failedInboxCanvasId;
+    const failedRequest = message.role === 'user' && message.requestId;
     return (
       <div
         data-chat-message-id={id}
@@ -1154,11 +1177,23 @@ function VirtualMessageList({
               invokedSkills={message.invokedSkills}
               marked={opensMarkedTurn}
             />
+            {message.sendingSince !== undefined && !stopping ? (
+              <SendingStatus key={id} since={message.sendingSince} />
+            ) : null}
             {message.delivery === 'undelivered' ? (
               <StatusMessage
                 status="error"
-                detail={message.deliveryError || t('chat.sendNotDelivered')}
+                detail={
+                  message.deliveryError
+                    ? t('chat.sendRejected', { reason: message.deliveryError })
+                    : t('chat.sendNotDelivered')
+                }
                 onRetry={onRetry && (() => onRetry(message))}
+                onRemove={
+                  onRemoveFailed && failedCanvas && failedRequest
+                    ? () => onRemoveFailed(failedCanvas, failedRequest)
+                    : undefined
+                }
               />
             ) : null}
           </>
@@ -1343,7 +1378,10 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading && !stopping && !streamingAssistantId ? (
+        {isLoading &&
+        !stopping &&
+        !awaitingAcceptance &&
+        !streamingAssistantId ? (
           <div className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2">
               <ThinkingIndicator />

@@ -159,7 +159,7 @@ describe('ThreadChatInput', () => {
     ).toBe('2');
     expect(container.textContent).not.toContain('chat.queueMemoryOnly');
     const row = container.querySelector('li');
-    // The list has one heading; a message gets its own status only while sent.
+    // The list has one heading even while the follow-up awaits admission.
     expect(
       container.querySelector('section > [role="status"]')?.textContent,
     ).toBe('chat.queuePending');
@@ -181,13 +181,10 @@ describe('ThreadChatInput', () => {
       act(() =>
         chat.setQueuedTurnStatus(session.threadId, 'queued-1', turnStatus),
       );
-      const itemStatus = row?.querySelector('[role="status"]');
-      expect(itemStatus?.textContent ?? null).toBe(
-        turnStatus === 'sending' ? 'chat.queueSending' : null,
-      );
+      expect(row?.querySelector('[role="status"]')).toBeNull();
       expect(
-        container.querySelector('section > [role="status"]') === null,
-      ).toBe(turnStatus === 'sending');
+        container.querySelector('section > [role="status"]')?.textContent,
+      ).toBe('chat.queuePending');
       // Actions only while it waits.
       expect(removeButton()?.disabled).toBe(turnStatus !== 'pending');
     }

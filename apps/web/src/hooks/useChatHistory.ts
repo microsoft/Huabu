@@ -155,6 +155,7 @@ function historyItemsToMessages(
         historyTurnId: turnId,
         historyTurnActive,
         role: 'user',
+        ...(message.requestId && { requestId: message.requestId }),
         content: message.content || '',
         // The Agent never received it: shown like a send that did not go out.
         ...(message.notDelivered
@@ -906,7 +907,9 @@ export function useChatHistory(
           (localUser?.role === 'user' &&
             (lastTurn?.id === lastPersistedTurn ||
               persistedUser?.role !== 'user' ||
-              persistedUser.content !== localUser.content))
+              (localUser.requestId && persistedUser.requestId
+                ? persistedUser.requestId !== localUser.requestId
+                : persistedUser.content !== localUser.content)))
         ) {
           const delay = HISTORY_SETTLE_RETRY_MS[attempt];
           if (delay !== undefined) {
@@ -1062,6 +1065,8 @@ export function useChatHistory(
             onAccepted: (accepted) => {
               if (cancelled) return;
               observeAgentTurnAcceptance(ownerCanvasId, accepted);
+              if (accepted.threadId === ownerThreadId)
+                setIsLoading(ownerThreadId, true);
             },
             onEvent: (event: AgentStreamEvent) => {
               if (cancelled) return;

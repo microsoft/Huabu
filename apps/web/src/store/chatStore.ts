@@ -57,6 +57,8 @@ export interface QueuedAgentTurn {
   status: 'pending' | 'sending';
   /** Projection of the server Inbox, never consumed by the browser. */
   serverOwned?: boolean;
+  /** Only definitively failed Chat submissions can be replaced on Retry. */
+  retryableInboxFailure?: boolean;
   inboxError?: string;
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
@@ -329,6 +331,7 @@ export interface ChatState {
     threadId: string,
     id: string,
     status: QueuedAgentTurn['status'],
+    inboxError?: string,
   ) => void;
   setQueuePaused: (threadId: string, paused: boolean) => void;
 
@@ -994,11 +997,11 @@ export const useChatStore = create<ChatState>()(
           }),
         ),
 
-      setQueuedTurnStatus: (threadId, id, status) =>
+      setQueuedTurnStatus: (threadId, id, status, inboxError) =>
         set((state) =>
           patchThread(state, threadId, {
             queuedTurns: threadOf(state, threadId).queuedTurns.map((turn) =>
-              turn.id === id ? { ...turn, status } : turn,
+              turn.id === id ? { ...turn, status, inboxError } : turn,
             ),
           }),
         ),

@@ -1558,6 +1558,7 @@
     "steerNowHint": "Send now, interrupting the current turn (Enter)",
     "queuedMessages": "Queued messages",
     "queuePending": "Queued",
+    "sendRejected": "Failed to send: {{reason}}",
     "queuePaused": "Queue paused ({{count}})",
     "resumeQueue": "Resume queue",
     "removeFromQueue": "Remove from queue",
