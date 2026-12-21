@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { AgentTurnFailedError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
 import {
   keepUnsentMessages,
@@ -12,6 +13,7 @@ import {
 import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
 
 import {
+  dispatchAgentTurn,
   submitQueuedAgentTurn,
   settleAgentTurnQueue,
   resumeAgentTurnQueue,
@@ -361,6 +363,60 @@ describe('server-owned Inbox UI', () => {
       });
     },
   );
+
+  it('recovers a filtered direct failure on the next poll after the full refresh fails', async () => {
+    const current = () => useChatStore.getState().threadsById[session.threadId];
+    useChatStore.getState().setDraft(session.threadId, '');
+    mocks.stream.mockImplementationOnce(
+      async (_content, threadId, _mode, callbacks, { requestId }) => {
+        callbacks.onReceived({ threadId, messageId: requestId, requestId });
+        const failed = {
+          paused: true,
+          revision: 5,
+          messages: [
+            { ...remote(requestId), status: 'failed', error: 'Unavailable' },
+          ],
+        };
+        mocks.get.mockImplementation(async (_canvas, _thread, revision) =>
+          revision === failed.revision ? null : failed,
+        );
+        await refreshServerInbox(session);
+        mocks.get.mockRejectedValueOnce(new Error('Offline'));
+        callbacks.onError(new AgentTurnFailedError('Unavailable'));
+      },
+    );
+    await dispatchAgentTurn(prepared('Direct'));
+    expect(current()).toMatchObject({
+      serverInboxPollRevision: 5,
+      messages: [{ role: 'user', delivery: 'confirming' }],
+      queuedTurns: [],
+    });
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    await refreshServerInbox(session);
+    const requestId = mocks.stream.mock.calls[0][4].requestId;
+    expect(current().messages).toMatchObject([
+      {
+        role: 'user',
+        requestId,
+        delivery: 'undelivered',
+        failedInboxCanvasId: session.ownerCanvasId,
+        sendingSince: undefined,
+      },
+    ]);
+    expect(current().queuedTurns).toMatchObject([
+      { id: requestId, retryableInboxFailure: true },
+    ]);
+    await refreshServerInbox(session);
+    expect(mocks.get).toHaveBeenCalledTimes(4);
+    expect(mocks.get).toHaveBeenLastCalledWith(
+      session.ownerCanvasId,
+      session.threadId,
+      5,
+    );
+    expect(mocks.stream).toHaveBeenCalledOnce();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
 
   it('excludes only the scoped direct request and fences a poll that crosses acceptance', async () => {
     const key = turnKey(session.ownerCanvasId, session.threadId);

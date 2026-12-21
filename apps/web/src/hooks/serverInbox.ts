@@ -58,7 +58,17 @@ export async function refreshServerInbox(
   });
   const before = useChatStore.getState().threadsById[session.threadId];
   if (!before || before.isStopping) return;
-  const revision = forceFullSnapshot
+  // A poll can record the failure revision while filtering the active direct
+  // request. If its receipt refresh failed, the next regular poll needs the row.
+  const needsFullSnapshot =
+    forceFullSnapshot ||
+    before.messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.delivery === 'confirming' &&
+        message.failedInboxCanvasId === session.ownerCanvasId,
+    );
+  const revision = needsFullSnapshot
     ? undefined
     : before.serverInboxPollRevision;
   const control = before.queueControlToken;
