@@ -31,6 +31,7 @@ import { useChatSession } from '@/hooks/useChatSession';
 import {
   selectThreadDraft,
   selectThreadIsStopping,
+  selectThreadQueuePaused,
   selectThreadQueuedTurns,
   selectThreadTurnPhase,
   useChatStore,
@@ -137,8 +138,8 @@ export function ThreadChatInput({
         message: createAgentTurnUserMessage(turn.prepared),
       }));
   }, [handoffs, queuedTurns, shownAbove]);
-  const paused = useChatStore(
-    (state) => state.threadsById[threadId]?.queuePaused ?? false,
+  const paused = useChatStore((state) =>
+    selectThreadQueuePaused(state, threadId),
   );
   const removeQueuedTurn = useChatStore((state) => state.removeQueuedTurn);
   const promoteQueuedTurnToSteer = useChatStore(

@@ -273,7 +273,7 @@ export async function retryQueuedTurn(
     // Only one successful removal can authorize replacing a failed request.
     // An uncertain delivery is never eligible for this operation.
     if (!turn.retryableInboxFailure) return;
-    await agentInboxApi.remove(ownerCanvasId, threadId, id);
+    const removed = await agentInboxApi.remove(ownerCanvasId, threadId, id);
     const current = useChatStore.getState().threadsById[threadId];
     if (current?.serverInboxCanvasId !== ownerCanvasId) return;
     chat.removeQueuedTurn(threadId, id);
@@ -289,18 +289,24 @@ export async function retryQueuedTurn(
     const interrupted =
       current.queueControlToken !== thread.queueControlToken ||
       current.isStopping;
+    if (!interrupted) chat.setQueuePaused(threadId, false);
+    const control =
+      useChatStore.getState().threadsById[threadId].queueControlToken;
     chat.enqueueTurn(threadId, {
       id: createId('queued-turn'),
       prepared: turn.prepared,
       status: 'pending',
+      ...(!interrupted && control
+        ? { retryResume: { control, revision: removed.revision } }
+        : {}),
       ...(interrupted ? { inboxError: turn.inboxError } : {}),
     });
     if (interrupted) return;
   } else {
     // Admission itself failed: keep its identity in case the receipt was lost.
     chat.setQueuedTurnStatus(threadId, id, 'pending');
+    chat.setQueuePaused(threadId, false);
   }
-  chat.setQueuePaused(threadId, false);
   settleAgentTurnQueue(session);
 }
 

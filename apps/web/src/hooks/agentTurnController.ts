@@ -30,6 +30,7 @@ import {
   selectThreadIsLoading,
   selectThreadTurnPhase,
   selectThreadMessages,
+  selectThreadQueuePaused,
   selectThreadQueuedTurns,
   selectThreadSettings,
   useChatStore,
@@ -1071,7 +1072,11 @@ export async function submitQueuedAgentTurn(
         resumeInbox:
           resumeInbox &&
           !turn.steer &&
-          !useChatStore.getState().threadsById[session.threadId]?.queuePaused,
+          !selectThreadQueuePaused(
+            useChatStore.getState(),
+            session.threadId,
+            id,
+          ),
       });
       useChatStore.setState((state) => {
         const thread = state.threadsById[session.threadId];

@@ -10,7 +10,11 @@ import {
   reconcileInboxFailures,
   supersededFailedStarts,
 } from '@/store/chatHistoryCache';
-import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
+import {
+  selectThreadIsLoading,
+  selectThreadQueuePaused,
+  useChatStore,
+} from '@/store/chatStore';
 
 import {
   dispatchAgentTurn,
@@ -119,6 +123,7 @@ beforeEach(() => {
   resetAgentTurnAcceptanceObserversForTests();
   useChatStore.setState({ threadsById: {} });
   mocks.save.mockResolvedValue(undefined);
+  mocks.remove.mockResolvedValue({ paused: true, revision: 3, messages: [] });
   mocks.submit.mockImplementation(async (request) => ({
     messageId: request.requestId,
     status: 'queued',
@@ -361,6 +366,71 @@ describe('server-owned Inbox UI', () => {
         requestId: expect.not.stringMatching(/^original$/),
         resumeInbox: true,
       });
+    },
+  );
+
+  it.each([
+    { stop: false, revision: 3, resume: true },
+    { stop: true, revision: 3, resume: false },
+    { stop: false, revision: 4, resume: false },
+  ])(
+    'applies Retry only through the removal revision during save (stop: $stop, poll: $revision)',
+    async ({ stop, revision, resume }) => {
+      const { threadId } = session;
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(threadId, true);
+      mocks.get.mockResolvedValueOnce({
+        paused: true,
+        revision: 2,
+        messages: [
+          { ...remote('failed'), status: 'failed', error: 'Unavailable' },
+        ],
+      });
+      await refreshServerInbox(session);
+      let finishSave!: () => void;
+      mocks.save.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishSave = resolve;
+        }),
+      );
+      await retryQueuedTurn(session, 'failed');
+      await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+      if (stop) {
+        mocks.stop.mockResolvedValueOnce({ stopped: true });
+        stopAgentTurn(session);
+        await vi.waitFor(() =>
+          expect(useChatStore.getState().threadsById[threadId].isStopping).toBe(
+            false,
+          ),
+        );
+      }
+      mocks.get.mockResolvedValueOnce({ paused: true, revision, messages: [] });
+      await refreshServerInbox(session);
+      expect(mocks.submit).not.toHaveBeenCalled();
+      const pausedDuringSave = selectThreadQueuePaused(
+        useChatStore.getState(),
+        threadId,
+      );
+      mocks.get.mockImplementationOnce(async () => {
+        const request = mocks.submit.mock.calls[0][0];
+        return {
+          paused: !request.resumeInbox,
+          revision: revision + 1,
+          messages: request.resumeInbox ? [] : [remote(request.requestId)],
+        };
+      });
+      finishSave();
+      await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
+      expect(mocks.submit.mock.calls[0][0]).toMatchObject({
+        resumeInbox: resume,
+        requestId: expect.not.stringMatching(/^failed$/),
+      });
+      expect(mocks.remove).toHaveBeenCalledOnce();
+      expect(mocks.control).not.toHaveBeenCalled();
+      expect(pausedDuringSave).toBe(!resume);
+      const thread = useChatStore.getState().threadsById[threadId];
+      expect(thread.queuePaused).toBe(!resume);
+      expect(thread.queuedTurns).toHaveLength(resume ? 0 : 1);
     },
   );
 

@@ -60,6 +60,8 @@ export interface QueuedAgentTurn {
   serverOwned?: boolean;
   /** Only definitively failed Chat submissions can be replaced on Retry. */
   retryableInboxFailure?: boolean;
+  /** A failed row's removal still reports the pause that Retry will lift. */
+  retryResume?: { control: symbol; revision: number };
   inboxError?: string;
   /** Queued while a settings save was in flight; read them again at send. */
   settingsPending?: boolean;
@@ -1148,6 +1150,26 @@ export const selectThreadDraft = (state: ChatState, threadId: string): string =>
 
 export const selectThreadQueuedTurns = (state: ChatState, threadId: string) =>
   threadOf(state, threadId).queuedTurns;
+
+export function selectThreadQueuePaused(
+  state: ChatState,
+  threadId: string,
+  submissionId?: string,
+): boolean {
+  const thread = threadOf(state, threadId);
+  if (!thread.queuePaused) return false;
+  // The poll may see the deletion before the replacement finishes saving.
+  // Keep the snapshot intact; a later Stop changes the control token.
+  return !thread.queuedTurns.some(
+    (turn) =>
+      turn.retryResume &&
+      (submissionId === undefined || turn.id === submissionId) &&
+      !turn.serverOwned &&
+      !turn.inboxError &&
+      turn.retryResume.control === thread.queueControlToken &&
+      (thread.serverInboxPollRevision ?? 0) <= turn.retryResume.revision,
+  );
+}
 
 export const selectThreadExcludeCanvasSelection = (
   state: ChatState,
