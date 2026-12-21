@@ -12,8 +12,8 @@
  * a restart runs again and finds what already happened. The page only
  * watches, so closing it changes nothing.
  *
- * A router that cannot answer in time never blocks the message: the dispatch
- * is decided as "a new worker, on the person's own Agent" and says why.
+ * A router timeout fails the dispatch before a decision is made. Other
+ * routing failures fall back to a new worker on the person's own Agent.
  *
  * Work for one Workspace runs inside that Workspace's scope; a dispatch left
  * open by a restart is picked up when its Workspace next calls in (or at once
@@ -161,6 +161,10 @@ const idOf = (key: DispatchKey): string =>
   JSON.stringify([key.workspaceId, key.canvasId, key.requestId]);
 
 type Decision = NonNullable<DispatchRecord['decision']>;
+type RoutingResult = {
+  decision: Decision;
+  degraded?: SpaceDispatchDegradedReason;
+};
 
 interface Dependencies {
   store: Pick<typeof dispatchStore, 'add' | 'update' | 'get' | 'open'>;
@@ -241,7 +245,7 @@ function viewOf(
   };
 }
 
-/** Reject after `ms`, so a stuck router cannot hold a message. */
+/** Stop waiting at the overall deadline even if the router ignores cancellation. */
 function deadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const onAbort = () =>
@@ -582,6 +586,13 @@ export class SpaceDispatchService {
         const asked =
           read.fallback ??
           (await this.askRouter(current, read.workers, read.images));
+        if (!asked) {
+          await this.fail(
+            current,
+            new Error('Space Assistant timed out. Please send again.'),
+          );
+          return;
+        }
         const decided = await this.inWorkspace(current, () =>
           this.recordDecision(current, asked),
         );
@@ -692,15 +703,12 @@ export class SpaceDispatchService {
     ].slice(-MAX_WORKERS_SHOWN);
   }
 
-  /** Ask the router, or fall back to the person's own Agent; touches nothing of the Workspace. */
+  /** Only a timeout leaves the dispatch without a decision. */
   private async askRouter(
     record: DispatchRecord,
     workers: readonly SpaceWorker[],
     images?: RouterImage[],
-  ): Promise<{
-    decision: Decision;
-    degraded: SpaceDispatchDegradedReason | undefined;
-  }> {
+  ): Promise<RoutingResult | undefined> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), ROUTER_WAIT_LIMIT_MS);
     let degraded: SpaceDispatchDegradedReason | undefined;
@@ -710,7 +718,9 @@ export class SpaceDispatchService {
         this.deps.decide(record, workers, {
           images,
           signal: controller.signal,
-          onPhase: (phase) => this.setLive(record, phase),
+          onPhase: (phase) => {
+            if (!controller.signal.aborted) this.setLive(record, phase);
+          },
         }),
         controller.signal,
       );
@@ -724,6 +734,7 @@ export class SpaceDispatchService {
         { requestId: record.requestId, reason: degraded },
         'Router did not decide',
       );
+      if (degraded === 'timeout') return undefined;
     } finally {
       clearTimeout(timer);
       controller.abort();
@@ -743,7 +754,7 @@ export class SpaceDispatchService {
 
   private async recordDecision(
     record: DispatchRecord,
-    asked: { decision: Decision; degraded?: SpaceDispatchDegradedReason },
+    asked: RoutingResult,
   ): Promise<DispatchRecord> {
     const decided = await this.deps.store.update(record, {
       stage: 'decided',

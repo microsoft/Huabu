@@ -70,6 +70,7 @@ vi.mock('./router-session.js', () => {
 });
 
 import { RouterPool } from './router-pool.js';
+import { RouterError } from './router-session.js';
 
 const ws = vi.hoisted(() => ({ id: 'w1' }));
 vi.mock('../../workspace.js', () => ({
@@ -316,6 +317,17 @@ describe('RouterPool', () => {
     fake.nextStartFails = false;
     await pool.ensure('a', 'claude');
     expect(isLive('a')).toBe(true);
+  });
+
+  it('allows another start after a timed-out preheat instead of reporting unavailable', async () => {
+    const pool = newPool();
+    fake.startGate = Promise.reject(new RouterError('timeout', 'slow start'));
+    await expect(pool.ensure('a', 'claude')).rejects.toMatchObject({
+      reason: 'timeout',
+    });
+    fake.startGate = null;
+    await pool.ensure('a', 'claude');
+    expect(fake.events).toEqual(['start', 'stopped', 'start']);
   });
 
   it('does not make every message wait for a router that just failed to start', async () => {

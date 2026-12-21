@@ -397,7 +397,6 @@ describe('SpaceDispatchService', () => {
   });
 
   it.each([
-    ['timeout', new RouterError('timeout', 'slow')],
     ['tool_used', new RouterError('tool_used', 'tool')],
     ['pool_full', new RouterError('pool_full', 'full')],
     ['router_unavailable', new Error('boom')],
@@ -427,17 +426,72 @@ describe('SpaceDispatchService', () => {
     expect(view.phase).toBe('done');
   });
 
-  it('does not wait for a router that never answers', async () => {
+  it('fails a router timeout without delivery and only retries on a fresh send', async () => {
+    const { service, deps } = setup();
+    deps.decide
+      .mockRejectedValueOnce(new RouterError('timeout', 'slow'))
+      .mockResolvedValueOnce({
+        spaceId: 'space-1',
+        action: 'to_worker',
+        worker: 'w1',
+        title: '',
+      });
+    await service.submit(body('r1'));
+    const failed = await settled(service, 'r1');
+    expect(failed.phase).toBe('failed');
+    expect(failed.error).toMatch(/timed out/i);
+    expect(failed.outcome).toBeUndefined();
+    expect(failed.degraded).toBeUndefined();
+    expect((await dispatchStore.get(key('r1')))?.decision).toBeUndefined();
+    expect(await service.submit(body('r1'))).toEqual(failed);
+    expect(deps.deliverToWorker).not.toHaveBeenCalled();
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+    await service.submit(body('r2'));
+    expect((await settled(service, 'r2')).outcome?.threadId).toBe('thread-w');
+    expect(deps.decide).toHaveBeenCalledTimes(2);
+    expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+  });
+
+  it('keeps a timeout terminal even when the Workspace changed while waiting', async () => {
+    const { service, deps } = setup();
+    deps.decide.mockImplementation(async () => {
+      ws.id = 'other';
+      throw new RouterError('timeout', 'slow');
+    });
+    await service.submit(body('r1'));
+    await vi.waitFor(async () => {
+      expect((await dispatchStore.get(key('r1')))?.stage).toBe('failed');
+    });
+    ws.id = 'w1';
+    expect((await service.submit(body('r1'))).phase).toBe('failed');
+    expect(deps.decide).toHaveBeenCalledTimes(1);
+    expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+    expect(deps.deliverToWorker).not.toHaveBeenCalled();
+  });
+
+  it('ignores a late new-worker decision after the overall wait expires', async () => {
     vi.useFakeTimers();
     try {
       const { service, deps } = setup();
-      deps.decide.mockImplementation(() => new Promise(() => undefined));
+      deps.decide.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 121_000));
+        return {
+          spaceId: 'space-1',
+          action: 'new_worker',
+          worker: null,
+          title: 'Late',
+        };
+      });
       await service.submit(body('r1'));
-      await vi.advanceTimersByTimeAsync(121_000);
-      vi.useRealTimers();
-      const view = await settled(service, 'r1');
-      expect(view.degraded).toBe('timeout');
-      expect(view.phase).toBe('done');
+      await vi.advanceTimersByTimeAsync(120_000);
+      const failed = await service.get(key('r1'));
+      expect(failed?.phase).toBe('failed');
+      expect(deps.decide.mock.calls[0][2].signal.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(await service.get(key('r1'))).toEqual(failed);
+      expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+      expect(deps.deliverToWorker).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

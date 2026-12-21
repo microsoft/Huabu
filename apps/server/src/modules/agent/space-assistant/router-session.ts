@@ -8,9 +8,8 @@
  * It keeps a process warm so the answer costs one model round trip, not a
  * cold start. Every request carries all it needs, so the conversation's
  * history is never relied on; when it grows large it is compacted between
- * requests, and a request that arrives meanwhile waits. A turn that fails or
- * is cut off leaves the session in an unknown state, so the router marks
- * itself unhealthy and the pool replaces it rather than reusing it.
+ * requests, and a request that arrives meanwhile waits. A failed turn leaves
+ * the session unhealthy unless cancellation was confirmed.
  *
  * Lifecycle: `start()` connects without a turn; requests run one at
  * a time; `stop()` closes the session.
@@ -18,7 +17,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { emptyAcpOverlay } from '@agenetes/acp-driver';
+import { AcpServiceError, emptyAcpOverlay } from '@agenetes/acp-driver';
 import { getAgentProfileRegistry } from '@agenetes/agentlet-host';
 
 import { routerDecisionSchema } from '@huabu/shared';
@@ -147,7 +146,7 @@ export class SpaceRouter {
   private usedTokens = 0;
   /** A compaction is queued or running: a request arriving now waits for it. */
   private compactQueued = false;
-  private unhealthy = false;
+  private failure?: RouterError;
 
   private readonly namespace: ReturnType<typeof canvasAcpNamespace>;
   /** Set when `start` reads the Profile; the same Profile and options give the same one. */
@@ -167,7 +166,7 @@ export class SpaceRouter {
 
   /** False once a turn failed; the pool replaces the router. */
   get healthy(): boolean {
-    return !this.unhealthy && this.handle !== null;
+    return !this.failure && this.handle !== null;
   }
 
   /** Prepare the reserved session without submitting or recording a turn. */
@@ -223,6 +222,10 @@ export class SpaceRouter {
         }),
       ]);
       this.handle = handle;
+    } catch (error) {
+      if (error instanceof AcpServiceError && error.code === 'connect_timeout')
+        throw new RouterError('timeout', 'Router connection timed out');
+      throw error;
     } finally {
       clearTimeout(timer);
     }
@@ -244,8 +247,7 @@ export class SpaceRouter {
 
   /**
    * Answer one message. Requests queue and run one at a time. `signal` is the
-   * caller's deadline: when it fires the turn is cancelled and the router
-   * becomes unhealthy.
+   * caller's deadline: when it fires the turn is cancelled.
    */
   decide(
     message: string,
@@ -271,7 +273,9 @@ export class SpaceRouter {
     options: RouterOptions,
   ): Promise<RouterDecision> {
     const handle = this.handle;
-    if (!handle || this.unhealthy) {
+    // A queued request can have waited behind a compaction that timed out.
+    if (this.failure?.reason === 'timeout') throw this.failure;
+    if (!handle || this.failure) {
       throw new RouterError('router_unavailable', 'The router is not running');
     }
     // A caller that gave up while this waited its turn has nothing to wait for.
@@ -289,7 +293,7 @@ export class SpaceRouter {
       // A turn that was only cancelled and ended when told to leaves a session
       // that is as good as before: every request carries all it needs. Any
       // other failure leaves it in an unknown state.
-      if (!turn.cancelledCleanly) this.unhealthy = true;
+      if (!turn.cancelledCleanly) this.failure = turn.failure;
       throw turn.failure;
     }
     this.noteUsage(turn.usedTokens);
@@ -315,7 +319,7 @@ export class SpaceRouter {
     this.tail = this.tail.then(async () => {
       const handle = this.handle;
       try {
-        if (!handle || this.unhealthy) return;
+        if (!handle || this.failure) return;
         const turn = await this.runTurn(
           handle,
           '/compact',
@@ -323,7 +327,7 @@ export class SpaceRouter {
         );
         if (turn.failure) {
           log.warn({ error: turn.failure }, 'Router compaction failed');
-          this.unhealthy = true;
+          this.failure = turn.failure;
           return;
         }
         this.usedTokens = turn.usedTokens ?? 0;

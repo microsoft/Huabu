@@ -3,6 +3,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { AcpServiceError } from '@agenetes/acp-driver';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 type Event = { type: string; data: Record<string, unknown> };
@@ -26,7 +27,7 @@ const script = vi.hoisted(() => ({
   profile: { agentletId: 'a', executionRevision: 1 },
 }));
 
-vi.mock('@agenetes/acp-driver', () => ({ emptyAcpOverlay: () => ({}) }));
+vi.mock('../../workspace.js', () => ({ getWorkspaceHandle: () => null }));
 vi.mock('@agenetes/agentlet-host', () => ({
   getAgentProfileRegistry: () => ({ getProfile: async () => ({ id: 'p' }) }),
 }));
@@ -76,6 +77,7 @@ vi.mock('../agenetes/drivers.js', () => ({
   },
 }));
 
+import { DEFAULT_ROUTER_POOL_CONFIG } from './router-pool.js';
 import { ROUTER_SYSTEM_PROMPT } from './router-prompt.js';
 import { RouterError, SpaceRouter } from './router-session.js';
 
@@ -267,6 +269,39 @@ describe('SpaceRouter', () => {
     expect(failure.reason).toBe('invalid_decision');
   });
 
+  it('accepts a slow worker choice but discards a decision unfinished at 60 s', async () => {
+    vi.useFakeTimers();
+    try {
+      const router = await started(DEFAULT_ROUTER_POOL_CONFIG);
+      script.turns.push(
+        {
+          events: [
+            text(decision({ action: 'to_worker', worker: 'w1', title: '' })),
+          ],
+          delayMs: 20_000,
+        },
+        { events: [text(decision())], delayMs: 60_001 },
+      );
+      const first = router.decide(
+        'one',
+        [{ title: 'Chart', status: 'idle' }],
+        options(),
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+      await expect(first).resolves.toMatchObject({
+        action: 'to_worker',
+        worker: 'w1',
+      });
+      const late = expect(
+        router.decide('two', [], options()),
+      ).rejects.toMatchObject({ reason: 'timeout' });
+      await vi.advanceTimersByTimeAsync(60_001);
+      await late;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('cancels a turn that takes too long and keeps the session', async () => {
     const router = await started();
     script.turns.push({ events: [], hang: true });
@@ -395,6 +430,33 @@ describe('SpaceRouter', () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(router.healthy).toBe(false);
       expect(script.prompts).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves a connection timeout during preparation', async () => {
+    script.prepare.mockRejectedValueOnce(
+      new AcpServiceError('connect_timeout', 'slow handshake'),
+    );
+    await expect(started()).rejects.toMatchObject({ reason: 'timeout' });
+  });
+
+  it('propagates a compaction timeout to a request waiting behind it', async () => {
+    vi.useFakeTimers();
+    try {
+      const router = await started();
+      script.turns.push(
+        { events: [text(decision()), usage(1500)] },
+        { events: [], hang: true },
+      );
+      await router.decide('one', [], options());
+      const waiting = expect(
+        router.decide('two', [], options()),
+      ).rejects.toMatchObject({ reason: 'timeout' });
+      await vi.advanceTimersByTimeAsync(config.compactTimeoutMs);
+      await waiting;
+      expect(script.prompts).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }

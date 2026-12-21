@@ -33,7 +33,7 @@ export interface RouterPoolConfig extends Omit<RouterConfig, 'profileId'> {
 export const DEFAULT_ROUTER_POOL_CONFIG: RouterPoolConfig = {
   maxLive: 3,
   idleMs: 10 * 60_000,
-  turnTimeoutMs: 15_000,
+  turnTimeoutMs: 60_000,
   compactTimeoutMs: 90_000,
   compactAtTokens: 30_000,
   startFailureBackoffMs: 30_000,
@@ -166,6 +166,9 @@ export class RouterPool {
         // Reclaim even a late ACP start without extending the caller's deadline.
         // Replacement and shutdown both wait for the tracked eviction.
         if (this.entries.get(key) === created) void this.evict(key);
+        // A timed-out preheat must not turn the next send into an unavailable-router fallback.
+        if (error instanceof RouterError && error.reason === 'timeout')
+          throw error;
         this.failedUntil.set(
           key,
           Date.now() + this.config.startFailureBackoffMs,

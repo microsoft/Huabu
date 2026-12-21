@@ -40,6 +40,7 @@ import {
 import {
   acquireWorkspaceOperationLease,
   getWorkspaceHandle,
+  WorkspaceActivationInProgressError,
 } from '../../workspace.js';
 
 import type { SpaceDispatchPayload } from '@huabu/shared';
@@ -415,7 +416,22 @@ export const dispatchStore = {
       (await deleteBlobs(key.canvasId, [record.releasing])).size
     )
       await clearRelease(key, record.releasing);
-    if (!isOpen(record.stage)) await prune(workspace, key.canvasId, now);
+    // A router timeout can settle after a Workspace switch. The ledger is
+    // keyed by Workspace, but blob cleanup must wait for that Workspace.
+    if (!isOpen(record.stage) && workspace === workspaceId()) {
+      let lease: ReturnType<typeof acquireWorkspaceOperationLease>;
+      try {
+        lease = acquireWorkspaceOperationLease();
+      } catch (error) {
+        if (error instanceof WorkspaceActivationInProgressError) return record;
+        throw error;
+      }
+      try {
+        await prune(workspace, key.canvasId, now);
+      } finally {
+        lease.release();
+      }
+    }
     return record;
   },
 
