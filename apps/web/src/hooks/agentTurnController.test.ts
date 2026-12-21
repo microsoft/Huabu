@@ -4104,6 +4104,29 @@ describe('shared Agent turn input', () => {
     );
   });
 
+  it('does not stage a failed direct quote for the next send', async () => {
+    const { sendQuotedCommentDirect } =
+      await import('@/components/Messages/quotedCommentNotification');
+    const quotedComment = {
+      quote: 'Original reply',
+      contextBefore: '',
+      contextAfter: '',
+      comment: 'Explain this.',
+    };
+    mocks.save.mockRejectedValueOnce(new Error('Save failed'));
+    await sendQuotedCommentDirect({ session, mode: 'operate', quotedComment });
+    const current = useChatStore.getState().threadsById[session.threadId];
+    expect(current.messages).toMatchObject([
+      {
+        role: 'user',
+        delivery: 'undelivered',
+        quotedComments: [quotedComment],
+      },
+    ]);
+    expect(current.pendingQuotedComments).toHaveLength(0);
+    expect(mocks.stream).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])(
     'keeps quoted submissions in the bubble instead of repopulating the draft, accepted=%s',
     async (accepted) => {

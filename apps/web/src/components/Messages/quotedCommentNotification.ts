@@ -414,7 +414,7 @@ export async function sendQuotedCommentDirect({
   });
   if (
     !result.accepted &&
-    (result.status === 'rejected' ||
+    ((result.status === 'rejected' && !result.error) ||
       result.status === 'busy' ||
       result.status === 'stopped')
   ) {
