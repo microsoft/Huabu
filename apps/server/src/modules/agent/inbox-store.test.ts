@@ -2,12 +2,10 @@
 // Licensed under the MIT license.
 
 import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { InboxStore } from './inbox-store.js';
-import { safeJoin } from '../../utils/fs.js';
 import { withCanvasMutex } from '../canvas/write-coordinator.js';
 import { getStructuredStore, space } from '../storage/index.js';
 import {
@@ -133,7 +131,7 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect(first?.id).toBe('a');
       expect(second).toBeNull();
       await mounted!.reopen();
-      await store.recover('canvas-inbox');
+      await store.recover();
       const recovered = await store.snapshot('canvas-inbox', 'thread-a');
       expect(recovered.messages.map((m) => m.status)).toEqual([
         'uncertain',
@@ -199,7 +197,7 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
         'chat',
       );
       await store.state('canvas-inbox', 'delivered', 'completed');
-      await store.recover('canvas-inbox');
+      await store.recover();
       expect(
         (await store.get('canvas-inbox', 'thread-a', 'delivered'))?.status,
       ).toBe('accepted');
@@ -218,40 +216,21 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       expect(await store.retainedPayloads('canvas-inbox')).toEqual([]);
     });
 
-    it.skipIf(profile.structured.kind === 'postgres')(
-      'upgrades existing terminal identities without expiring them at their old admission time',
-      async () => {
-        const store = await setup();
-        vi.useFakeTimers({ toFake: ['Date'] });
-        const admittedAt = Date.parse('2026-12-01T00:00:00Z');
-        vi.setSystemTime(admittedAt);
-        await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat');
-        await store.state('canvas-inbox', 'old', 'completed');
-        const substrate = await space('canvas-inbox').extension(
-          'huabu.agentexecution',
-        );
-        if (!substrate || substrate.kind === 'postgres')
-          throw new Error('Expected a SQLite test substrate');
-        const db =
-          substrate.kind === 'disk'
-            ? new DatabaseSync(safeJoin(substrate.directory, 'state.sqlite'))
-            : substrate.database;
-        try {
-          db.exec('ALTER TABLE agent_inbox_messages DROP COLUMN terminal_at');
-        } finally {
-          if (substrate.kind === 'disk') db.close();
-        }
-        await mounted!.reopen();
-        vi.setSystemTime(admittedAt + 2 * 86_400_000);
-        await store.enqueue('canvas-inbox', 'new', payload('new'), 'chat');
-        expect(
-          await store.enqueue('canvas-inbox', 'old', payload('old'), 'chat'),
-        ).toBe(false);
-        vi.setSystemTime(admittedAt + 3 * 86_400_000 + 1);
-        await store.enqueue('canvas-inbox', 'prune', payload('prune'), 'chat');
-        expect(await store.get('canvas-inbox', 'thread-a', 'old')).toBeNull();
-      },
-    );
+    it('does not install or consult Space execution storage', async () => {
+      const store = await setup();
+      await store.enqueue('canvas-inbox', 'new', payload('new'), 'chat');
+      expect(
+        await space('canvas-inbox').extension('huabu.agentexecution', true),
+      ).toBeNull();
+      await mounted!.reopen();
+      expect(await store.recover()).toContainEqual(
+        expect.objectContaining({
+          canvasId: 'canvas-inbox',
+          threadId: 'thread-a',
+          id: 'new',
+        }),
+      );
+    });
 
     it('preserves a concurrent pause while recording delivery and never resurrects cancellation', async () => {
       const store = await setup();
@@ -612,7 +591,7 @@ for (const profile of PRODUCT_STORAGE_PROFILES) {
       await changed();
       await store.head('canvas-inbox', 'thread-a');
       await changed();
-      await store.recover('canvas-inbox');
+      await store.recover();
       await changed();
       await store.state('canvas-inbox', 'a', 'pending');
       await changed();
