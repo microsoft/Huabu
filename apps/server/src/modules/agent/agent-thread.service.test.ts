@@ -275,6 +275,39 @@ function invocationOptions() {
 }
 
 describe('AgentThreadService', () => {
+  it('does not confirm external delivery at turn_start or wait for the answer after agent activity', async () => {
+    const h = createHarness({
+      acceptance: { threadId: 'thread-a', turnStartSeq: 1 },
+    });
+    vi.spyOn(h.service.inbox.store, 'get').mockResolvedValue(null);
+    let release!: () => void;
+    const startup = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    h.runExternal.mockImplementationOnce(async function* ({
+      onTurnStarted,
+    }): AsyncGenerator<AgentStreamEvent, void> {
+      onTurnStarted?.({ threadId: 'thread-a', turnStartSeq: 1 });
+      await startup;
+      yield { type: 'text_delta', data: { content: 'Working' } };
+      yield { type: 'done', data: { message: 'Done' } };
+    });
+    const turn = await h.service.invoke({
+      ...invocationOptions(),
+      requestId: 'request-a',
+    });
+    const first = turn.events.next();
+    await turn.acceptance;
+    const status = () =>
+      h.service.messageStatus('canvas-a', 'thread-a', 'request-a', 'delivery');
+    expect((await status()).status).toBe('dispatching');
+    release();
+    await first;
+    expect((await status()).status).toBe('accepted');
+    await turn.events.return();
+    await turn.dispose();
+  });
+
   it.each([true, false])(
     'reconciles an inactive request from durable history: accepted=%s',
     async (accepted) => {

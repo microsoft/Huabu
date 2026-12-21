@@ -15,8 +15,8 @@
  * conversation keeps it waiting. It is never steered into a running turn: a
  * steer would overtake the messages already queued and may interrupt the
  * worker, which a message nobody addressed to this worker must not do.
- * The dispatch is delivered once the Inbox holds the message; the Inbox owns
- * everything after that.
+ * Admission and worker startup are separate: a durable turn may still fail
+ * to acquire an external agent.
  */
 
 import {
@@ -82,21 +82,27 @@ function refusedForSender(error: unknown): boolean {
  * the message, queued or taken (`unconfirmed` when a stop left it in doubt,
  * which the Inbox never resends). A message it gave up is an error.
  */
-async function inboxState(
+export async function inboxState(
   canvasId: string,
   threadId: string,
   requestId: string,
-): Promise<{ unconfirmed: boolean } | undefined> {
+): Promise<{ unconfirmed: boolean; pending: boolean } | undefined> {
   const known = await agentThreadService.messageStatus(
     canvasId,
     threadId,
     requestId,
+    'delivery',
   );
   if (known.status === 'unknown') return undefined;
   if (known.status === 'failed' || known.status === 'cancelled')
     throw new NotDeliveredError(threadId, known.error ?? known.status);
-  return { unconfirmed: known.status === 'uncertain' };
+  return {
+    unconfirmed: known.status === 'uncertain',
+    pending: known.status === 'queued' || known.status === 'dispatching',
+  };
 }
+
+type Delivery = SpaceDispatchOutcome & { pending?: boolean };
 
 /**
  * Put the person's message into the Inbox of `threadId`, unless the Inbox
@@ -109,7 +115,7 @@ async function enqueue(
   record: DispatchRecord,
   threadId: string,
   mode: AgentMode,
-): Promise<{ unconfirmed: boolean }> {
+): Promise<{ unconfirmed: boolean; pending: boolean }> {
   const { canvasId, requestId } = record;
   const known = await inboxState(canvasId, threadId, requestId);
   if (known) return known;
@@ -187,7 +193,7 @@ async function enqueue(
     if (refusedForSender(error)) throw new WorkerGoneError(threadId);
     throw error;
   }
-  return { unconfirmed: false };
+  return { unconfirmed: false, pending: true };
 }
 
 /** Connect the sources the message was about to the new node, skipping edges already there. */
@@ -225,7 +231,7 @@ async function connectSources(
 /** Create the worker under the dispatch's reserved ids and send it the message. */
 export async function deliverNewWorker(
   record: DispatchRecord,
-): Promise<SpaceDispatchOutcome> {
+): Promise<Delivery> {
   const { decision, body } = record;
   if (!decision?.nodeId || !decision.threadId)
     throw new Error('A new worker has no reserved ids');
@@ -242,7 +248,7 @@ export async function deliverNewWorker(
   });
   await connectSources(record.canvasId, created.nodeId, body.sourceNodeIds);
   // Its first message takes the Inbox like every message of a Space's conversation (as an RFS-created Agent's does).
-  const { unconfirmed } = await enqueue(
+  const { unconfirmed, pending } = await enqueue(
     record,
     created.threadId,
     modeFor(binding),
@@ -252,6 +258,7 @@ export async function deliverNewWorker(
     nodeId: created.nodeId,
     threadId: created.threadId,
     title: decision.title,
+    ...(pending ? { pending } : {}),
     ...(unconfirmed ? { unconfirmed } : {}),
   };
 }
@@ -264,7 +271,7 @@ export async function deliverNewWorker(
  */
 export async function deliverToWorker(
   record: DispatchRecord,
-): Promise<SpaceDispatchOutcome> {
+): Promise<Delivery> {
   const threadId = record.decision?.workerThreadId;
   if (!threadId) throw new Error('A hand-over has no worker thread');
   const { canvasId, requestId } = record;
@@ -275,19 +282,21 @@ export async function deliverToWorker(
   const outcome = (
     delivery: SpaceDispatchDelivery,
     unconfirmed = false,
-  ): SpaceDispatchOutcome => ({
+    pending = false,
+  ): Delivery => ({
     kind: 'to_worker',
     nodeId: target?.nodeId ?? record.decision?.nodeId ?? '',
     threadId,
     title: record.decision?.title || 'Agent',
     delivery,
+    ...(pending ? { pending } : {}),
     ...(unconfirmed ? { unconfirmed } : {}),
   });
   if (!target) {
     // The worker may have taken this very message before its node was deleted:
     // it is then delivered, not undelivered.
     const known = await inboxState(canvasId, threadId, requestId);
-    if (known) return outcome('new_turn', known.unconfirmed);
+    if (known) return outcome('new_turn', known.unconfirmed, known.pending);
     throw new WorkerGoneError(threadId);
   }
   const binding: AgentBinding = target.agentBinding ?? record.body.agentBinding;
@@ -303,7 +312,15 @@ export async function deliverToWorker(
     agentThreadService.isActive(threadId, canvasId) ||
     before.messages.some((message) => message.id !== requestId);
 
-  const { unconfirmed } = await enqueue(record, threadId, modeFor(binding));
+  const { unconfirmed, pending } = await enqueue(
+    record,
+    threadId,
+    modeFor(binding),
+  );
   if (unconfirmed) return outcome('next_turn', true);
-  return outcome(asleep ? 'woken' : behind ? 'next_turn' : 'new_turn');
+  return outcome(
+    asleep ? 'woken' : behind ? 'next_turn' : 'new_turn',
+    false,
+    pending,
+  );
 }

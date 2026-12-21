@@ -98,10 +98,11 @@ const dispatchRecordSchema = z.strictObject({
   attempts: z.number().int().nonnegative(),
   /** Earliest time the next attempt may start. */
   notBefore: z.number().optional(),
-  /** An earlier message to the same worker had not reached its Inbox yet, so this one held back. */
+  /** Waiting behind another message, before or after Inbox admission. */
   waited: z.boolean().optional(),
   decision: spaceDispatchDecisionSchema.optional(),
   degraded: z.enum(SPACE_DISPATCH_DEGRADED_REASONS).optional(),
+  /** On a decided record, admission is complete and only the receipt is outstanding. */
   outcome: spaceDispatchOutcomeSchema.optional(),
   error: z.string().optional(),
 });

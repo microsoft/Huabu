@@ -4,7 +4,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { acpSessionRegistry, emptyAcpOverlay } from '@agenetes/acp-driver';
-import { STEER_ABORT_REASON } from '@agenetes/protocol';
+import {
+  NOT_STARTED_STOP_REASON,
+  STEER_ABORT_REASON,
+} from '@agenetes/protocol';
 import { threadIdentityKey } from '@agenetes/runtime';
 
 import { isCanvasIntent } from '@huabu/shared';
@@ -304,6 +307,8 @@ interface ActiveAgentInvocation {
   resolveTurnStarted: (state: TurnStartState) => void;
   phase: 'preparing' | 'dispatching' | 'executing' | 'stopping' | 'settled';
   outcome?: 'done' | 'error';
+  /** A durable turn_start can precede external agent placement. */
+  awaitingAgentEvent?: boolean;
   errorMessage?: string;
   /** Drop the node's waiting-for-approval mark once nothing is pending. */
   refreshApproval?: () => Promise<void>;
@@ -387,6 +392,7 @@ export class AgentThreadService {
     canvasId: string,
     threadId: string,
     messageId: string,
+    purpose?: 'delivery',
   ): Promise<AgentMessageStatus> {
     const message = canvasId
       ? await this.inbox.store.get(canvasId, threadId, messageId)
@@ -398,6 +404,15 @@ export class AgentThreadService {
         received: true,
         status: message.status === 'pending' ? 'queued' : 'dispatching',
       };
+    if (purpose === 'delivery') {
+      const active = this.currentInvocation(threadId, canvasId);
+      if (active?.requestId === messageId) {
+        if (active.awaitingAgentEvent)
+          return { ...identity, received: true, status: 'dispatching' };
+        if (active.turnStartState?.started)
+          return { ...identity, received: true, status: 'accepted' };
+      }
+    }
     const history = await agenetes.history(
       canvasAcpNamespace(canvasId),
       threadId,
@@ -412,10 +427,16 @@ export class AgentThreadService {
     );
     if (turn) {
       const reason = turn.meta?.stopReason;
+      const error = turn.transcript.find((entry) => entry.type === 'error');
+      // A fast execution failure can race the receipt check after the agent replied.
+      if (
+        purpose === 'delivery' &&
+        reason !== NOT_STARTED_STOP_REASON &&
+        turn.transcript.some((entry) => entry.type !== 'error')
+      )
+        return { ...identity, received: true, status: 'accepted' };
       const failed =
-        reason === 'error' ||
-        reason === 'not_started' ||
-        turn.transcript.some((entry) => entry.type === 'error');
+        reason === 'error' || reason === NOT_STARTED_STOP_REASON || !!error;
       return {
         ...identity,
         received: true,
@@ -433,6 +454,7 @@ export class AgentThreadService {
               ? 'cancelled'
               : 'completed',
         acceptance: message?.payload.acceptance,
+        ...(purpose === 'delivery' && error ? { error: error.data.error } : {}),
       };
     }
     if (!message) return { ...identity, received: null, status: 'unknown' };
@@ -1314,6 +1336,7 @@ export class AgentThreadService {
         return;
       }
       active.phase = 'dispatching';
+      active.awaitingAgentEvent = binding.kind === 'external';
       const stream = this.createDispatchStream(
         options,
         binding,
@@ -1322,6 +1345,8 @@ export class AgentThreadService {
       );
       try {
         for await (const event of stream) {
+          if (event.type !== AGENT_SSE_EVENTS.Error)
+            active.awaitingAgentEvent = false;
           if (event.type === AGENT_SSE_EVENTS.Done) {
             sawDone = true;
             active.outcome = 'done';

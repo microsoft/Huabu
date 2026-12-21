@@ -60,10 +60,15 @@ vi.mock('./dispatch-delivery.js', () => {
     WorkerGoneError,
     deliverNewWorker: vi.fn(),
     deliverToWorker: vi.fn(),
+    inboxState: vi.fn(),
   };
 });
 
-import { NotDeliveredError, WorkerGoneError } from './dispatch-delivery.js';
+import {
+  inboxState,
+  NotDeliveredError,
+  WorkerGoneError,
+} from './dispatch-delivery.js';
 import {
   DispatchConflictError,
   routerMessage,
@@ -624,6 +629,46 @@ describe('SpaceDispatchService', () => {
     const view = await settled(service, 'r1', (v) => v.phase === 'delivering');
     expect(view.outcome).toMatchObject({ kind: 'new_worker', title: 'Chart' });
     expect(view.outcome?.nodeId).toMatch(/^node-/);
+  });
+
+  it('releases the Workspace while waiting for startup and does not submit twice', async () => {
+    const send = vi.fn().mockResolvedValue({
+      kind: 'to_worker',
+      nodeId: 'node-w',
+      threadId: 'thread-w',
+      title: 'Chart',
+      pending: true,
+    });
+    const { service, deps, advance } = setup({ deliverToWorker: send });
+    deps.decide.mockResolvedValue({
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    });
+    vi.mocked(inboxState)
+      .mockReset()
+      .mockResolvedValue({ pending: true, unconfirmed: false });
+    await service.submit(body('r1'));
+    await vi.waitFor(async () =>
+      expect((await dispatchStore.open())[0]?.outcome?.threadId).toBe(
+        'thread-w',
+      ),
+    );
+    expect(ws.leases).toBe(0);
+    expect((await service.submit(body('r1'))).phase).toBe('delivering');
+    await vi.waitFor(() =>
+      expect(inboxState).toHaveBeenCalledWith('space-1', 'thread-w', 'r1'),
+    );
+    vi.mocked(inboxState).mockResolvedValueOnce({
+      pending: false,
+      unconfirmed: false,
+    });
+    advance(2000);
+    const view = await settled(service, 'r1');
+    expect(view.phase).toBe('done');
+    expect(send).toHaveBeenCalledOnce();
+    expect(deps.decide).toHaveBeenCalledOnce();
   });
 
   it('fails, and does not send again, a message the Inbox of the worker gave up', async () => {

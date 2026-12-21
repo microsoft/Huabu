@@ -13,6 +13,7 @@ const world = vi.hoisted(() => ({
   nodes: [] as Array<{ id: string; data: { threadId: string } }>,
   /** The messages the Inbox holds, one per request id. */
   turns: [] as Array<{ threadId: string; requestId: string }>,
+  status: 'accepted',
   creates: 0,
   /** Make the next submit hang, as if the Server stopped while it ran. */
   hangNextSubmit: false,
@@ -86,7 +87,13 @@ vi.mock('../agent-thread.service.js', () => {
     agentThreadService: {
       messageStatus: async (_c: string, threadId: string, id: string) =>
         world.turns.some((t) => t.threadId === threadId && t.requestId === id)
-          ? { status: 'queued' }
+          ? {
+              status: world.status,
+              error:
+                world.status === 'failed'
+                  ? 'External agent capacity is exhausted'
+                  : undefined,
+            }
           : { status: 'unknown' },
       resolveFixedTarget: async (_c: string, threadId: string) =>
         target(threadId),
@@ -182,11 +189,41 @@ beforeEach(() => {
   resetDispatchStorage();
   world.nodes = [];
   world.turns = [];
+  world.status = 'accepted';
   world.creates = 0;
   world.hangNextSubmit = false;
 });
 
 describe('a dispatch across a restart', () => {
+  it.each(['new_worker', 'to_worker'] as const)(
+    'keeps %s open while starting and reports a capacity failure without a second submission',
+    async (action) => {
+      if (action === 'to_worker')
+        world.nodes.push({ id: 'node-w', data: { threadId: 'thread-w' } });
+      const decision = {
+        action,
+        worker: action === 'new_worker' ? null : 'w1',
+      };
+      world.status = 'dispatching';
+      const first = boot(decision);
+      await first.submit(body('r1'));
+      await vi.waitFor(async () =>
+        expect((await dispatchStore.open())[0]?.outcome?.threadId).toBeTruthy(),
+      );
+      expect((await first.get('r1', 'space-1'))?.phase).toBe('delivering');
+      first.stop();
+      world.status = 'failed';
+      const second = boot(decision);
+      second.kick();
+      const view = await until(second, (v) => v.phase === 'failed');
+      expect(view.error).toContain('capacity is exhausted');
+      expect((await second.submit(body('r1'))).phase).toBe('failed');
+      expect(world.turns).toHaveLength(1);
+      expect(world.creates).toBe(action === 'new_worker' ? 1 : 0);
+      second.stop();
+    },
+  );
+
   it('makes one node and one Inbox message when the Server stops after making the node', async () => {
     world.hangNextSubmit = true;
     const first = boot({ action: 'new_worker', worker: null });

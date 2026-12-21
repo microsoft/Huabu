@@ -130,9 +130,13 @@ describe('deliverToWorker', () => {
     expect(mocks.thread.submit).not.toHaveBeenCalled();
   });
 
-  it("puts the message in the worker's Inbox without waiting for a turn, once per request id", async () => {
+  it('leaves an admitted message pending until the worker starts', async () => {
     const outcome = await deliverToWorker(record());
-    expect(outcome).toMatchObject({ kind: 'to_worker', delivery: 'new_turn' });
+    expect(outcome).toMatchObject({
+      kind: 'to_worker',
+      delivery: 'new_turn',
+      pending: true,
+    });
     expect(submitted()?.[0]).toMatchObject({
       threadId: 'thread-w',
       requestId: 'req-1',
@@ -148,7 +152,10 @@ describe('deliverToWorker', () => {
     'does not send again when the Inbox already has the request (%s)',
     async (status) => {
       mocks.thread.messageStatus.mockResolvedValue({ status });
-      await deliverToWorker(record());
+      const outcome = await deliverToWorker(record());
+      expect(!!outcome.pending).toBe(
+        status === 'queued' || status === 'dispatching',
+      );
       expect(mocks.thread.submit).not.toHaveBeenCalled();
     },
   );
@@ -316,6 +323,7 @@ describe('deliverNewWorker', () => {
     );
     expect(outcome).toEqual({
       kind: 'new_worker',
+      pending: true,
       nodeId: 'node-new',
       threadId: 'thread-new',
       title: 'Chart',

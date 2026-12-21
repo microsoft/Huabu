@@ -25,6 +25,7 @@ import { createId } from '@huabu/shared';
 import {
   deliverNewWorker,
   deliverToWorker,
+  inboxState,
   NotDeliveredError,
   WorkerGoneError,
 } from './dispatch-delivery.js';
@@ -80,7 +81,7 @@ const MAX_ATTEMPTS = 5;
 const WAIT_FOR_EARLIER_MS = 15 * 60_000;
 const LATER_MS = 2_000;
 const MAX_PARALLEL = 8;
-const CAPACITY_RETRY_MS = 1_000;
+const PUMP_RECHECK_MS = 1_000;
 /** How often a dispatch of a Workspace that is not active is looked for. */
 const INACTIVE_RETRY_MS = 30_000;
 /** How soon a queue that could not be read is read again. */
@@ -221,7 +222,7 @@ function viewOf(
   // A new worker's node is known from the decision on, so the page can swap its card in the step the node arrives.
   const decision = record.decision;
   const outcome =
-    record.outcome ??
+    (record.stage === 'done' ? record.outcome : undefined) ??
     (decision?.action === 'new_worker' && decision.nodeId && decision.threadId
       ? {
           kind: 'new_worker' as const,
@@ -268,6 +269,8 @@ export class SpaceDispatchService {
   private readonly watching = new Set<string>();
   /** The tail of each Space's decisions, so they run in order. */
   private readonly deciding = new Map<string, Promise<unknown>>();
+  /** Poll an admitted message without rewriting the ledger while its Inbox is paused. */
+  private readonly receiptChecks = new Map<string, number>();
   private stopped = false;
 
   constructor(private readonly deps: Dependencies = defaultDependencies) {}
@@ -404,6 +407,7 @@ export class SpaceDispatchService {
     for (const timer of this.backoffs) clearTimeout(timer);
     this.backoffs.clear();
     this.timers.clear();
+    this.receiptChecks.clear();
   }
 
   /** Whether the dispatch is of this Space, in the Workspace and for the person this call runs as. */
@@ -457,10 +461,15 @@ export class SpaceDispatchService {
         this.running.has(idOf(record))
       )
         continue;
-      if (record.notBefore && record.notBefore > now) {
-        next = Math.min(next, record.notBefore);
+      const due = Math.max(
+        record.notBefore ?? 0,
+        this.receiptChecks.get(idOf(record)) ?? 0,
+      );
+      if (due > now) {
+        next = Math.min(next, due);
         continue;
       }
+      this.receiptChecks.delete(idOf(record));
       // Messages for one worker reach it in the order they were sent.
       if (blockedByEarlier(record, open.slice(0, index), now)) {
         // Look again soon: the earlier message may belong to someone else's pump.
@@ -475,7 +484,7 @@ export class SpaceDispatchService {
       }
       if (this.running.size >= MAX_PARALLEL) {
         // Look again soon: a slot freed by another Workspace's work does not wake this one.
-        next = Math.min(next, now + CAPACITY_RETRY_MS);
+        next = Math.min(next, now + PUMP_RECHECK_MS);
         break;
       }
       this.running.add(idOf(record));
@@ -598,7 +607,7 @@ export class SpaceDispatchService {
         await this.inWorkspace(current, async () => {
           if (!(await this.deps.canWrite(current.canvasId)))
             return void (await this.fail(current, new SpaceAccessLostError()));
-          if (await this.waitsForEarlier(current)) return;
+          if (!current.outcome && (await this.waitsForEarlier(current))) return;
           await this.deliver(current);
         });
       }
@@ -759,10 +768,42 @@ export class SpaceDispatchService {
   private async deliver(record: DispatchRecord): Promise<void> {
     this.live.delete(idOf(record));
     try {
-      const outcome =
+      if (record.outcome) {
+        const state = await inboxState(
+          record.canvasId,
+          record.outcome.threadId,
+          record.requestId,
+        );
+        if (!state) throw new NotDeliveredError(record.outcome.threadId);
+        if (state.pending) {
+          this.receiptChecks.set(
+            idOf(record),
+            this.deps.now() + PUMP_RECHECK_MS,
+          );
+          return;
+        }
+        await this.settle(
+          record,
+          state.unconfirmed
+            ? { ...record.outcome, unconfirmed: true }
+            : record.outcome,
+        );
+        return;
+      }
+      const { pending, ...outcome } =
         record.decision?.action === 'to_worker'
           ? await this.deps.deliverToWorker(record)
           : await this.deps.deliverNewWorker(record);
+      if (pending) {
+        // Release the Workspace lease and pump slot while the Inbox waits or starts the worker.
+        const admitted = await this.deps.store.update(record, {
+          outcome,
+          waited: outcome.delivery === 'next_turn',
+        });
+        if (admitted && admitted.waited !== !!record.waited)
+          this.publish(admitted);
+        return;
+      }
       await this.settle(record, outcome);
     } catch (error) {
       await this.deliveryFailed(record, error);
@@ -888,6 +929,7 @@ function blockedByEarlier(
   const target = targetThread(record);
   return (
     record.stage === 'decided' &&
+    !record.outcome &&
     // Not for ever: one that waited this long is let through.
     now - record.createdAt <= WAIT_FOR_EARLIER_MS &&
     target !== null &&
@@ -896,6 +938,7 @@ function blockedByEarlier(
         other.workspaceId === record.workspaceId &&
         other.canvasId === record.canvasId &&
         other.stage === 'decided' &&
+        !other.outcome &&
         targetThread(other) === target,
     )
   );
