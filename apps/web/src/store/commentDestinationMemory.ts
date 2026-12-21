@@ -25,6 +25,8 @@ function emptyMemory() {
     scope: {},
     lastComment: null as StagedDestination | null,
     lastPreview: null as CommentDestination | null,
+    /** The conversation each commented node was last sent to, by `commentedNodeKey`. */
+    byNode: new Map<string, CommentDestination>(),
     previewSequence: 0,
     previewOrder: new Map<string, number>(),
   };
@@ -37,6 +39,11 @@ export function commentDestinationKey(destination: CommentDestination) {
   return destination.canvasId
     ? `${destination.canvasId}\0${destination.nodeId}\0${destination.threadId}`
     : `${destination.nodeId}\0${destination.threadId}`;
+}
+
+/** Key of a commented node in the memory: the node and the Space it is in. */
+export function commentedNodeKey(canvasId: string, nodeId: string) {
+  return `${canvasId}\0${nodeId}`;
 }
 
 export function isCommentScopeCurrent(canvasId: string, scope: object) {
@@ -60,6 +67,8 @@ export function rememberCommentDestination(
   scope: object,
   destination: CommentDestination | null,
   threadId: string,
+  /** The node the comment is about, when it is on one. */
+  commentedNodeId?: string,
 ) {
   if (!isCommentScopeCurrent(canvasId, scope)) return;
   const ownerCanvasId = destination?.canvasId || canvasId || undefined;
@@ -70,11 +79,20 @@ export function rememberCommentDestination(
         threadId: destination.threadId,
       }
     : null;
-  useCommentDestinationMemory.setState({
+  useCommentDestinationMemory.setState((memory) => ({
     lastComment: storedDestination
       ? { kind: 'agent', destination: storedDestination }
       : { kind: 'temporary', threadId },
-  });
+    // A comment staged into a temporary Chat leaves what the node was
+    // sent to before as it was.
+    byNode:
+      storedDestination && canvasId && commentedNodeId
+        ? new Map(memory.byNode).set(
+            commentedNodeKey(canvasId, commentedNodeId),
+            storedDestination,
+          )
+        : memory.byNode,
+  }));
 }
 
 /** Call only at user navigation/interaction boundaries, never on tab restore. */

@@ -107,6 +107,8 @@ export class AgentInboxService {
   private readonly waiting = new Map<string, Promise<void>>();
   private readonly workers = new Set<Promise<void>>();
   private readonly controllers = new Set<AbortController>();
+  private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly retryDelays = new Map<string, number>();
   private closed = false;
 
   configure(identity: IdentityService, logger: FastifyBaseLogger) {
@@ -287,7 +289,7 @@ export class AgentInboxService {
       this.wakeups.add(key);
       return;
     }
-    if (this.waiting.has(key)) return;
+    if (this.waiting.has(key) || this.retries.has(key)) return;
     this.wakeups.delete(key);
     this.draining.add(key);
     const scope = currentWorkspaceScope() ?? {
@@ -295,6 +297,7 @@ export class AgentInboxService {
       path: getWorkspaceDirectory(),
     };
     const worker = runInWorkspace(scope, async () => {
+      let failed = false;
       try {
         while (!this.closed && !this.steering.has(key)) {
           this.wakeups.delete(key);
@@ -316,13 +319,27 @@ export class AgentInboxService {
           }
         }
       } catch (error) {
+        failed = true;
         logger.error(
           { err: error, canvasId, threadId },
           'Inbox consumer failed',
         );
       } finally {
         this.draining.delete(key);
-        if (this.wakeups.delete(key)) this.kick(canvasId, threadId, logger);
+        const wake = this.wakeups.delete(key);
+        if (failed && !this.closed) {
+          const delay = this.retryDelays.get(key) ?? 1000;
+          this.retryDelays.set(key, Math.min(delay * 2, 30_000));
+          const timer = setTimeout(() => {
+            this.retries.delete(key);
+            this.kick(canvasId, threadId, logger);
+          }, delay);
+          timer.unref();
+          this.retries.set(key, timer);
+        } else {
+          this.retryDelays.delete(key);
+          if (wake) this.kick(canvasId, threadId, logger);
+        }
       }
     });
     this.workers.add(worker);
@@ -765,6 +782,9 @@ export class AgentInboxService {
     this.closed = true;
     this.waiting.clear();
     this.wakeups.clear();
+    for (const timer of this.retries.values()) clearTimeout(timer);
+    this.retries.clear();
+    this.retryDelays.clear();
     await this.automations.close();
     for (const controller of this.controllers)
       controller.abort(new Error('Server shutting down'));

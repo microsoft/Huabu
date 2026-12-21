@@ -22,6 +22,7 @@ export class AgentAutomationService {
   private running?: Promise<void>;
   private schedule?: () => Promise<void>;
   private generation = 0;
+  private retryDelay = 1000;
 
   async start(logger: FastifyBaseLogger) {
     // Never inherit the identity or Workspace of the request that edited a timer.
@@ -38,11 +39,21 @@ export class AgentAutomationService {
   }
 
   private async arm(logger: FastifyBaseLogger) {
-    if (this.running) return;
+    if (!this.schedule || this.running) return;
     const generation = ++this.generation;
     clearTimeout(this.timer);
-    const deadline = await this.inbox.store.nextDeadline();
-    if (generation !== this.generation || deadline === null) return;
+    let deadline: number | null;
+    try {
+      deadline = await this.inbox.store.nextDeadline();
+    } catch (err) {
+      if (generation !== this.generation) return;
+      logger.error({ err }, 'Automation deadline read failed; retrying');
+      this.retry(logger);
+      return;
+    }
+    if (generation !== this.generation) return;
+    this.retryDelay = 1000;
+    if (deadline === null) return;
     // Node turns longer delays into a 1 ms timeout.
     const delay = Math.min(2_147_483_647, Math.max(0, deadline - Date.now()));
     this.timer = setTimeout(() => {
@@ -55,13 +66,30 @@ export class AgentAutomationService {
   }
 
   private async fire(logger: FastifyBaseLogger) {
+    if (!this.schedule || this.running) return;
     this.running = this.deliverDue(logger);
     try {
       await this.running;
+    } catch (err) {
+      logger.error({ err }, 'Automation scheduler failed; retrying');
+      this.retry(logger);
+      return;
     } finally {
       this.running = undefined;
     }
     await this.schedule?.();
+  }
+
+  private retry(logger: FastifyBaseLogger) {
+    if (!this.schedule) return;
+    const generation = ++this.generation;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      if (generation !== this.generation) return;
+      void this.fire(logger);
+    }, this.retryDelay);
+    this.timer.unref();
+    this.retryDelay = Math.min(this.retryDelay * 2, 30_000);
   }
 
   private async deliverDue(logger: FastifyBaseLogger) {

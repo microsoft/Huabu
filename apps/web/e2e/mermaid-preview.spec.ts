@@ -313,7 +313,9 @@ test('offscreen height matches the mounted Note and theme changes redraw the ima
   ).toBeLessThanOrEqual(1);
   const previous = await image.getAttribute('src');
   await page.evaluate(() => document.documentElement.classList.add('dark'));
-  await expect.poll(() => image.getAttribute('src') !== previous).toBe(true);
+  await expect
+    .poll(async () => (await image.getAttribute('src')) !== previous)
+    .toBe(true);
   const foreground = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
@@ -333,6 +335,40 @@ test('offscreen height matches the mounted Note and theme changes redraw the ima
   await expect(
     page.locator('#mermaid-note .huabu-mermaid-controls'),
   ).toBeHidden();
+});
+
+test('offscreen measurement resets a failed diagram before the next Note', async ({
+  page,
+}) => {
+  await mount(page);
+  const invalid = await page.evaluate(
+    (content) => window.mermaidFixture.measure(content),
+    markdown('not a diagram'),
+  );
+  expect(invalid.provisional).toBe(false);
+  await page.evaluate(
+    (content) => window.mermaidFixture.renderNote(content, true),
+    markdown(),
+  );
+  await expect(
+    page.locator('#mermaid-note .huabu-mermaid-diagram img'),
+  ).toBeVisible();
+  for (const content of [markdown(), markdown()]) {
+    const measured = await page.evaluate(
+      (body) => window.mermaidFixture.measure(body),
+      content,
+    );
+    expect(measured.provisional).toBe(false);
+    expect(
+      Math.abs(
+        measured.height -
+          (await page.evaluate(() => window.mermaidFixture.visibleHeight())),
+      ),
+    ).toBeLessThanOrEqual(1);
+    await expect(
+      page.locator('[data-huabu-height-measurer] .huabu-mermaid-diagram img'),
+    ).toHaveCount(1);
+  }
   await expect(page.locator('[data-mermaid-pending]')).toHaveCount(0);
 });
 

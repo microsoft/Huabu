@@ -473,6 +473,75 @@ for (const input of ['mouse', 'finger'] as const) {
   });
 }
 
+for (const input of ['mouse', 'finger'] as const) {
+  test(`preview text scales list headings and rendered fences once (${input})`, async ({
+    page,
+  }) => {
+    await mount(page, 'light', input);
+    const markdown = [
+      ...Array.from({ length: 6 }, (_, index) => {
+        const heading = `${'#'.repeat(index + 1)} Heading ${index + 1}`;
+        return `- ${heading}\n\n1. ${heading}\n\n   - ${heading}`;
+      }),
+      '```text\nTop-level fence\n```',
+      '1. List item\n\n   ```text\n   Nested fence\n   ```',
+    ].join('\n\n');
+    await page.evaluate(
+      (content) => window.latexFixture.render(content, false),
+      markdown,
+    );
+    const host = page.locator('#latex-fixture');
+    await expect(host.locator('li :is(h1, h2, h3, h4, h5, h6)')).toHaveCount(
+      18,
+    );
+    await host.locator('.milkdown-code-block').last().scrollIntoViewIfNeeded();
+    await expect(host.locator('.cm-line')).toHaveText([
+      'Top-level fence',
+      'Nested fence',
+    ]);
+    const typography = () =>
+      host
+        .locator(
+          'li :is(h1, h2, h3, h4, h5, h6), .milkdown-code-block .cm-content',
+        )
+        .evaluateAll((elements) =>
+          elements.map((element) => {
+            const style = getComputedStyle(element);
+            return {
+              size: parseFloat(style.fontSize),
+              lineRatio:
+                parseFloat(style.lineHeight) / parseFloat(style.fontSize),
+              family: style.fontFamily,
+            };
+          }),
+        );
+    const baseline = await typography();
+    expect(baseline).toHaveLength(20);
+    for (const [index, multiplier] of [
+      1.715, 1.375, 1.2, 1.085, 1, 0.915,
+    ].entries()) {
+      for (let item = 0; item < 3; item++) {
+        expect(baseline[index * 3 + item].size).toBeCloseTo(14 * multiplier, 2);
+      }
+    }
+    expect(baseline[18].size).toBe(16);
+    expect(baseline[19].size).toBe(14);
+    for (const scale of [0.7, 2, 1]) {
+      await host.evaluate(
+        (element, value) =>
+          element.style.setProperty('--preview-text-scale', String(value)),
+        scale,
+      );
+      const scaled = await typography();
+      scaled.forEach((style, index) => {
+        expect(style.size).toBeCloseTo(baseline[index].size * scale, 2);
+        expect(style.lineRatio).toBeCloseTo(baseline[index].lineRatio, 2);
+        expect(style.family).toBe(baseline[index].family);
+      });
+    }
+  });
+}
+
 test('ordinary code stays literal and invalid explicit math can recover', async ({
   page,
 }) => {

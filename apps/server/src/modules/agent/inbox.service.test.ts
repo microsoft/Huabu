@@ -695,6 +695,70 @@ describe('server Inbox consumer', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(['recover', 'pause', 'close'])(
+    'backs off failed consumer reads and respects %s before retry',
+    async (action) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const invoke = execution();
+      const head = vi
+        .spyOn(inbox.store, 'head')
+        .mockRejectedValueOnce(new Error('Storage temporarily unavailable'))
+        .mockRejectedValueOnce(new Error('Storage still unavailable'));
+      const invocation = await inbox.submit(options('retry-read'), 'rfs');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(head).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(head).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(head).toHaveBeenCalledTimes(2);
+      if (action === 'pause')
+        await inbox.store.pause('canvas-inbox', 'thread-a', true);
+      if (action === 'close') await inbox.close();
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(head).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      if (action === 'recover') {
+        expect(await invocation.acceptance).toMatchObject({
+          threadId: 'thread-a',
+        });
+        expect(invoke).toHaveBeenCalledOnce();
+      } else {
+        expect(invoke).not.toHaveBeenCalled();
+        await invocation.dispose();
+      }
+    },
+  );
+
+  it.each(['dueAutomations', 'nextDeadline'] as const)(
+    'backs off scheduler %s failures and stops retrying after recovery or close',
+    async (method) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const read = vi
+        .spyOn(inbox.store, method)
+        .mockRejectedValueOnce(new Error('Storage temporarily unavailable'))
+        .mockRejectedValueOnce(new Error('Storage still unavailable'));
+      await inbox.start();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(999);
+      expect(read).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+      expect(vi.getTimerCount()).toBe(0);
+      read.mockRejectedValueOnce(new Error('Storage unavailable again'));
+      await inbox.automations.start(log);
+      expect(vi.getTimerCount()).toBe(1);
+      await inbox.close();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(read).toHaveBeenCalledTimes(4);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it('wakes once on lease release without a poll or another submission', async () => {
     const invoke = execution();
     const release = acquireAgentTurn(
