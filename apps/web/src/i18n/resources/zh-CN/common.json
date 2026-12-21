@@ -1563,6 +1563,7 @@
     "resumeQueue": "继续发送",
     "removeFromQueue": "从队列移除",
     "queueSending": "正在发送…",
+    "waitingForAI": "等待 AI 响应…",
     "sendNotDelivered": "发送失败，请检查网络后重试。",
     "send": "发送",
     "aiContentDisclaimer": "AI 生成的内容可能不准确。",

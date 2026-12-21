@@ -1563,6 +1563,7 @@
     "resumeQueue": "Resume queue",
     "removeFromQueue": "Remove from queue",
     "queueSending": "Sending...",
+    "waitingForAI": "Waiting for AI…",
     "sendNotDelivered": "The message was not sent. Check your connection and send it again.",
     "send": "Send",
     "aiContentDisclaimer": "AI Generated Content May Be Inaccurate.",

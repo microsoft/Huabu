@@ -121,7 +121,7 @@ const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
   'pl-3 pr-[max(0px,calc(0.75rem-var(--chat-scrollbar-width,0px)))]';
 
-function SendingStatus({ since }: { since: number }) {
+function WaitingForAIStatus({ since }: { since: number }) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(() => Date.now() - since >= 1000);
   useEffect(() => {
@@ -131,7 +131,7 @@ function SendingStatus({ since }: { since: number }) {
   }, [since, visible]);
   return visible ? (
     <span className="text-fg-muted inline-block text-sm" role="status">
-      {t('chat.queueSending')}
+      {t('chat.waitingForAI')}
     </span>
   ) : null;
 }
@@ -1400,7 +1400,7 @@ function VirtualMessageList({
           <div className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2 empty:hidden">
               {sendingSince !== undefined ? (
-                <SendingStatus key={last?.id} since={sendingSince} />
+                <WaitingForAIStatus key={last?.id} since={sendingSince} />
               ) : (
                 <ThinkingIndicator />
               )}

@@ -937,7 +937,7 @@ describe('manual virtual chat', () => {
   });
 
   it.each([false, true])(
-    'delays Sending until one second and waits for acceptance before Thinking, fast=%s',
+    'delays Waiting for AI until one second and switches to Thinking on acceptance, fast=%s',
     (fast) => {
       const user = {
         id: 'optimistic',
@@ -950,28 +950,28 @@ describe('manual virtual chat', () => {
       });
       act(() => vi.advanceTimersByTime(399));
       expect(container.querySelector('[data-thinking]')).toBeNull();
-      expect(container.textContent).not.toContain('chat.queueSending');
+      expect(container.textContent).not.toContain('chat.waitingForAI');
       let responseRow;
       if (!fast) {
         act(() => vi.advanceTimersByTime(1));
         expect(
           container.querySelector('[data-chat-message-id="optimistic"]')
             ?.textContent,
-        ).not.toContain('chat.queueSending');
-        const sending = container.querySelector('[role="status"]');
-        expect(sending?.textContent).toBe('chat.queueSending');
-        responseRow = sending?.parentElement;
+        ).not.toContain('chat.waitingForAI');
+        const waiting = container.querySelector('[role="status"]');
+        expect(waiting?.textContent).toBe('chat.waitingForAI');
+        responseRow = waiting?.parentElement;
         expect(container.querySelector('[data-thinking]')).toBeNull();
       }
       render({ isLoading: true, messages: [user] });
       const thinking = container.querySelector('[data-thinking]');
       expect(thinking).not.toBeNull();
       if (!fast) expect(thinking?.parentElement).toBe(responseRow);
-      expect(container.textContent).not.toContain('chat.queueSending');
+      expect(container.textContent).not.toContain('chat.waitingForAI');
       expect(container.querySelectorAll('[data-user]')).toHaveLength(1);
       render({ isLoading: true, messages: [user, messages[1]] });
       expect(container.querySelector('[data-thinking]')).toBeNull();
-      expect(container.textContent).not.toContain('chat.queueSending');
+      expect(container.textContent).not.toContain('chat.waitingForAI');
       expect(
         container
           .querySelector('[data-assistant]')
@@ -980,17 +980,17 @@ describe('manual virtual chat', () => {
     },
   );
 
-  it('shows delayed Sending during preparation and removes it when preparation fails', () => {
+  it('shows delayed Waiting for AI during preparation and removes it when preparation fails', () => {
     const user = { id: 'preparing', role: 'user' as const, content: 'Hello' };
     render({
       messages: [
         { ...user, delivery: 'confirming', sendingSince: Date.now() - 1200 },
       ],
     });
-    expect(container.textContent).toContain('chat.queueSending');
+    expect(container.textContent).toContain('chat.waitingForAI');
     expect(container.querySelector('[data-thinking]')).toBeNull();
     render({ messages: [{ ...user, delivery: 'undelivered' }] });
-    expect(container.textContent).not.toContain('chat.queueSending');
+    expect(container.textContent).not.toContain('chat.waitingForAI');
     expect(
       container.querySelector(
         '[data-chat-message-id="preparing"] [data-status]',
