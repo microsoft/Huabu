@@ -48,6 +48,7 @@ import {
   type GetTouchDragPayload,
 } from './TouchBlockDragHandle';
 
+import type { MermaidPresentationMode } from './mermaidCodeBlock';
 import type { MilkdownBlockDragEvent, MilkdownLinkActivation } from './types';
 import type { NoteImageSizes } from '@huabu/shared';
 
@@ -68,6 +69,8 @@ export interface MilkdownPreviewProps {
   noteImageSizes?: NoteImageSizes | null;
   /** Disable resources and navigation outside this document. */
   singleFile?: boolean;
+  renderMermaid?: boolean;
+  mermaidMode?: MermaidPresentationMode;
   onLoadError?: (error: Error) => void;
   /**
    * Show Crepe's block drag handle and call `onBlockDragStart` when the
@@ -136,6 +139,8 @@ export function MilkdownPreview(
     canvasId,
     noteImageSizes,
     singleFile = false,
+    renderMermaid = true,
+    mermaidMode = 'interactive',
     onLoadError,
     enableBlockDrag = false,
     onBlockDragStart,
@@ -158,6 +163,11 @@ export function MilkdownPreview(
 
   const containerRef = useRef<HTMLDivElement>(null);
   const instanceRef = useRef<MilkdownInstance | null>(null);
+  const renderMermaidRef = useRef(renderMermaid);
+  renderMermaidRef.current = renderMermaid;
+  useEffect(() => {
+    instanceRef.current?.setMermaidEnabled(renderMermaid);
+  }, [renderMermaid]);
   useSearchSource(containerRef, markdown, 'markdown', instanceRef);
   const lastSyncedRef = useRef<string>(normalizeMarkdown(markdown));
   const pendingMarkdownRef = useRef<string | null>(null);
@@ -226,6 +236,8 @@ export function MilkdownPreview(
         // the wrapper's capture handlers below.
         editable: editableRef.current,
         singleFile,
+        renderMermaid: renderMermaidRef.current,
+        mermaidMode,
         ariaLabel: ariaLabelRef.current,
         // Disable Crepe's edit-time chrome (Toolbar / LinkTooltip /
         // Table reorder handles) when the surface is drag-only. See
@@ -261,6 +273,7 @@ export function MilkdownPreview(
           imageSizesRef.current ?? undefined,
         );
       instance.setReadonly(!editableRef.current);
+      instance.setMermaidEnabled(renderMermaidRef.current);
       instanceRef.current = instance;
       setTouchInstance(instance);
       mountRoot.setAttribute(MILKDOWN_READY_ATTRIBUTE, '');
@@ -293,7 +306,13 @@ export function MilkdownPreview(
       if (instance) void instance.destroy();
     };
     // Re-mount when drag mode toggles (rare, expected).
-  }, [enableBlockDrag, linkActivation, hasLinkCallback, singleFile]);
+  }, [
+    enableBlockDrag,
+    linkActivation,
+    hasLinkCallback,
+    singleFile,
+    mermaidMode,
+  ]);
 
   useEffect(() => {
     instanceRef.current?.setReadonly(!nativeDragEditable);
@@ -477,6 +496,14 @@ export function MilkdownPreview(
       // Focused anchors keep native keyboard activation; the shared click
       // handler still validates and routes the resulting detail=0 click.
       if (e.key === 'Enter' && e.target instanceof HTMLAnchorElement) {
+        e.stopPropagation();
+        return;
+      }
+      if (
+        (e.key === 'Enter' || e.key === ' ') &&
+        e.target instanceof HTMLButtonElement &&
+        e.target.closest('[data-mermaid-controls]')
+      ) {
         e.stopPropagation();
         return;
       }

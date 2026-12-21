@@ -810,6 +810,10 @@
     }
   },
   "editor": {
+    "mermaidPreview": "显示图表",
+    "mermaidSource": "显示源码",
+    "mermaidDiagram": "Mermaid 图表",
+    "mermaidError": "无法显示图表，已保留源码。",
     "readOnlyContent": "只读内容",
     "dragParagraphToCanvas": "将段落拖到画布空白处",
     "touchParagraphHint": "点选段落，再将抓手拖到画布空白处，即可摘录副本。",

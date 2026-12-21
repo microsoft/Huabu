@@ -810,6 +810,10 @@
     }
   },
   "editor": {
+    "mermaidPreview": "Show diagram",
+    "mermaidSource": "Show source",
+    "mermaidDiagram": "Mermaid diagram",
+    "mermaidError": "Diagram unavailable. Source is shown.",
     "readOnlyContent": "Read-only content",
     "dragParagraphToCanvas": "Drag paragraph to empty canvas",
     "touchParagraphHint": "Tap a paragraph, then drag its grip to empty canvas to copy it.",

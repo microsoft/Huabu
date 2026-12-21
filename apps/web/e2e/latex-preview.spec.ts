@@ -4,6 +4,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import type * as MessageModule from '../src/components/Messages/AIMessage';
+import type * as ListModule from '../src/components/Messages/MessageList';
 import type * as SessionModule from '../src/hooks/useChatSession';
 import type * as ToolModule from '../src/store/toolStore';
 import type * as ReactModule from 'react';
@@ -20,7 +21,12 @@ changes but relies on task-level evaluation to establish their value.}
 However, execution traces alone do not establish whether a proposed
 change improves efficiency without compromising task performance.`;
 
-async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
+async function mount(
+  page: Page,
+  theme: string,
+  input: 'mouse' | 'finger',
+  surface: 'card' | 'list' = 'card',
+) {
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.addInitScript(() => performance.setResourceTimingBufferSize(2000));
   await page.route(
@@ -48,9 +54,11 @@ async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
     }),
   );
   await page.goto('/playground/chat-performance?messages=2');
-  await expect(page.locator('textarea[name="agent-message"]')).toBeVisible();
+  await expect(page.locator('textarea[name="agent-message"]')).toBeVisible({
+    timeout: 30_000,
+  });
   await page.evaluate(
-    async ({ theme, input }) => {
+    async ({ theme, input, surface }) => {
       const loaded = (suffix: string) => {
         const resource = performance
           .getEntriesByType('resource')
@@ -62,6 +70,7 @@ async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
         { default: React },
         { default: ReactDOM },
         { AIMessage },
+        { MessageList },
         { ChatSessionProvider },
         { useToolStore },
       ] = await Promise.all([
@@ -73,6 +82,9 @@ async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
         }>,
         import(loaded('/Messages/AIMessage/index.tsx')) as Promise<
           typeof MessageModule
+        >,
+        import(loaded('/Messages/MessageList.tsx')) as Promise<
+          typeof ListModule
         >,
         import(loaded('/useChatSession.ts')) as Promise<typeof SessionModule>,
         import(loaded('/store/toolStore.ts')) as Promise<typeof ToolModule>,
@@ -96,6 +108,14 @@ async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
         maxHeight: 'calc(100vh - 32px)',
         overflowY: 'auto',
       });
+      if (surface === 'list') {
+        Object.assign(host.style, {
+          height: '480px',
+          display: 'flex',
+          flexDirection: 'column',
+          overflowY: 'hidden',
+        });
+      }
       document.body.append(host);
       const root = ReactDOM.createRoot(host);
       window.latexFixture = {
@@ -111,19 +131,48 @@ async function mount(page: Page, theme: string, input: 'mouse' | 'finger') {
                   conversationView: null,
                 },
               },
-              React.createElement(AIMessage, {
-                messageId: 'latex-answer',
-                segments: [{ kind: 'text', text: content }],
-                isStreaming: streaming,
-              }),
+              surface === 'card'
+                ? React.createElement(AIMessage, {
+                    messageId: 'latex-answer',
+                    segments: [{ kind: 'text', text: content }],
+                    isStreaming: streaming,
+                  })
+                : React.createElement(MessageList, {
+                    threadId: 'latex-test',
+                    viewKey: 'latex-test',
+                    messages: content
+                      ? [
+                          {
+                            id: 'latex-user',
+                            role: 'user',
+                            content: 'Stream the requested content.',
+                          },
+                          {
+                            id: 'latex-answer',
+                            role: 'assistant',
+                            segments: [{ kind: 'text', text: content }],
+                          },
+                        ]
+                      : [],
+                    isLoading: streaming,
+                    isActive: true,
+                    isHistoryReady: true,
+                  }),
             ),
           );
         },
       };
-      window.latexFixture.render('Before source.', true);
+      window.latexFixture.render(
+        surface === 'list' ? '' : 'Before source.',
+        surface === 'card',
+      );
     },
-    { theme, input },
+    { theme, input, surface },
   );
+  if (surface === 'list')
+    await expect(
+      page.locator('#latex-fixture [data-chat-thread-root]'),
+    ).toBeVisible();
 }
 
 for (const theme of ['light', 'dark']) {
@@ -269,6 +318,159 @@ for (const theme of ['light', 'dark']) {
       });
     });
   }
+}
+
+for (const input of ['mouse', 'finger'] as const) {
+  test.describe(`streaming ${input}`, () => {
+    test.use({ hasTouch: input === 'finger' });
+    test('preserves code views and follows output without fighting the reader', async ({
+      page,
+    }) => {
+      await mount(page, 'light', input, 'list');
+      const source = (count: number) =>
+        `Before source.\n\n\`\`\`text\n${Array.from(
+          { length: count },
+          (_, i) => `const line_${i} = "streamed payload ${i}";`,
+        ).join('\n')}`;
+      await page.evaluate(
+        (content) => window.latexFixture.render(content, true),
+        source(3),
+      );
+      const host = page.locator('#latex-fixture');
+      const scroller = host.locator('[data-chat-thread-root]');
+      await expect(host.locator('.cm-content')).toBeVisible();
+      const observation = await host.evaluate(
+        async (host, chunks) => {
+          const code = host.querySelector('.milkdown-code-block');
+          const cm = host.querySelector('.cm-editor');
+          const scroller = host.querySelector<HTMLElement>(
+            '[data-chat-thread-root]',
+          );
+          if (!code || !cm || !scroller)
+            throw new Error('Missing streaming code view');
+          let frames = 0;
+          let backwardRequest = 0;
+          let missingFrames = 0;
+          let placeholderFrames = 0;
+          let removals = 0;
+          let inputEvents = 0;
+          let frame = 0;
+          const descriptor = Object.getOwnPropertyDescriptor(
+            Element.prototype,
+            'scrollTop',
+          );
+          const getScrollTop = descriptor?.get;
+          const setScrollTop = descriptor?.set;
+          if (!getScrollTop || !setScrollTop)
+            throw new Error('Missing native scrollTop accessors');
+          // Separate explicit scroll requests from native height clamping.
+          Object.defineProperty(scroller, 'scrollTop', {
+            configurable: true,
+            get: () => getScrollTop.call(scroller),
+            set: (value: number) => {
+              backwardRequest = Math.max(
+                backwardRequest,
+                getScrollTop.call(scroller) - value,
+              );
+              setScrollTop.call(scroller, value);
+            },
+          });
+          const sample = () => {
+            frames++;
+            if (
+              host.querySelector('.milkdown-code-block') !== code ||
+              host.querySelector('.cm-editor') !== cm
+            )
+              missingFrames++;
+            if (host.querySelector('.milkdown-code-block-placeholder'))
+              placeholderFrames++;
+            frame = requestAnimationFrame(sample);
+          };
+          const observer = new MutationObserver((records) => {
+            for (const record of records) {
+              for (const removed of record.removedNodes) {
+                if (removed.contains(code) || removed.contains(cm)) removals++;
+              }
+            }
+          });
+          const onInput = () => inputEvents++;
+          const inputTypes = ['pointerdown', 'wheel', 'touchstart', 'keydown'];
+          for (const type of inputTypes)
+            host.addEventListener(type, onInput, true);
+          observer.observe(host, { subtree: true, childList: true });
+          sample();
+          try {
+            for (const content of chunks) {
+              window.latexFixture.render(content, true);
+              await new Promise((resolve) => setTimeout(resolve, 65));
+            }
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          } finally {
+            cancelAnimationFrame(frame);
+            Reflect.deleteProperty(scroller, 'scrollTop');
+            observer.disconnect();
+            for (const type of inputTypes)
+              host.removeEventListener(type, onInput, true);
+          }
+          return {
+            missingFrames,
+            placeholderFrames,
+            removals,
+            inputEvents,
+            backwardRequest,
+            frames,
+          };
+        },
+        Array.from({ length: 60 }, (_, i) => source(i + 4)),
+      );
+      expect(observation.frames).toBeGreaterThan(60);
+      expect(observation.inputEvents).toBe(0);
+      expect(observation.missingFrames).toBe(0);
+      expect(observation.placeholderFrames).toBe(0);
+      expect(observation.removals).toBe(0);
+      expect(observation.backwardRequest).toBeLessThanOrEqual(1);
+      await expect(host.locator('.cm-line').last()).toHaveText(
+        'const line_62 = "streamed payload 62";',
+      );
+      await expect
+        .poll(() =>
+          scroller.evaluate(
+            (element) =>
+              element.scrollHeight - element.scrollTop - element.clientHeight,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      const bottom = await scroller.evaluate((element) => element.scrollTop);
+      await scroller.hover();
+      await page.mouse.wheel(0, -300);
+      await expect
+        .poll(() => scroller.evaluate((element) => element.scrollTop))
+        .toBeLessThan(bottom - 100);
+      const readingTop = await scroller.evaluate(
+        (element) => element.scrollTop,
+      );
+      const readingMovement = await scroller.evaluate(
+        async (element, { content, top }) => {
+          let movement = 0;
+          let frame = 0;
+          const sample = () => {
+            movement = Math.max(movement, Math.abs(element.scrollTop - top));
+            frame = requestAnimationFrame(sample);
+          };
+          sample();
+          try {
+            window.latexFixture.render(content, true);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+          } finally {
+            cancelAnimationFrame(frame);
+          }
+          return movement;
+        },
+        { content: source(66), top: readingTop },
+      );
+      expect(readingMovement).toBeLessThanOrEqual(2);
+    });
+  });
 }
 
 for (const input of ['mouse', 'finger'] as const) {

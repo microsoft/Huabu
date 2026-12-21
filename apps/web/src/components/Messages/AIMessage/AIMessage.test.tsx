@@ -52,12 +52,18 @@ vi.mock('./MilkdownMessageCard', () => ({
     content,
     segmentIndex,
     enableComments,
+    renderMermaid,
   }: {
     content: string;
     segmentIndex: number;
     enableComments: boolean;
+    renderMermaid: boolean;
   }) => (
-    <div data-prose-index={segmentIndex} data-comments={enableComments}>
+    <div
+      data-prose-index={segmentIndex}
+      data-comments={enableComments}
+      data-mermaid={renderMermaid}
+    >
       {content}
     </div>
   ),
@@ -141,6 +147,27 @@ afterEach(() => {
 });
 
 describe('assistant activity presentation', () => {
+  it.each([
+    [{ isStreaming: false }, true],
+    [{ isStreaming: true }, false],
+    [{ isStreaming: false, renderMermaid: false }, false],
+    [{ isStreaming: false, endStatus: 'interrupted' }, false],
+    [{ isStreaming: false, endStatus: 'error' }, false],
+  ] satisfies [Partial<ComponentProps<typeof AIMessage>>, boolean][])(
+    'renders diagrams only for completed messages: %j',
+    (props, enabled) => {
+      render(
+        [{ kind: 'text', text: '```mermaid\nflowchart LR\nA --> B\n```' }],
+        props,
+      );
+      expect(
+        container
+          .querySelector('[data-prose-index]')
+          ?.getAttribute('data-mermaid'),
+      ).toBe(String(enabled));
+    },
+  );
+
   it('loads when a tool row is expanded and hydrates sibling tools without resetting their disclosure state', async () => {
     const full = ['a', 'b'].map((id) => ({
       ...tool(id),
@@ -819,6 +846,11 @@ describe('assistant activity presentation', () => {
     expect(
       container.querySelector('button[aria-label="messages.copyMessage"]'),
     ).toBeNull();
+    expect(
+      container
+        .querySelector('[data-prose-index]')
+        ?.getAttribute('data-mermaid'),
+    ).toBe('false');
   });
 
   it('keeps comments disabled when the containing chat disables them', () => {

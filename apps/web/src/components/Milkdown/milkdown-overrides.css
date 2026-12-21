@@ -933,6 +933,37 @@
     padding 0.15s ease;
 }
 
+.milkdown .huabu-mermaid-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.milkdown .huabu-mermaid-source > .milkdown-code-block {
+  margin: 0;
+}
+
+.milkdown .huabu-mermaid-source .tools {
+  display: none;
+}
+
+.milkdown .huabu-mermaid-diagram img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+.milkdown .huabu-mermaid-status {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.huabu-note-content-host .huabu-mermaid-controls {
+  display: none;
+}
+
 /* Editing mode — the CodeMirror host is visible. Promote the block to
    a bordered card so the line-numbered editor reads as a discrete
    editable surface, not stray text. */

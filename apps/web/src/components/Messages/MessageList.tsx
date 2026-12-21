@@ -1147,8 +1147,8 @@ function VirtualMessageList({
   const last = messages.at(-1);
   const sendingSince = last?.role === 'user' ? last.sendingSince : undefined;
   const showThinking = isLoading && !(last?.role === 'user' && last.delivery);
-  const streamingAssistantId = (() => {
-    if (!isLoading || stopping) return undefined;
+  const pendingAssistantId = (() => {
+    if (!isLoading) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
       if (message?.role === 'user') return undefined;
@@ -1156,6 +1156,7 @@ function VirtualMessageList({
     }
     return undefined;
   })();
+  const streamingAssistantId = stopping ? undefined : pendingAssistantId;
   const renderMessage = (_index: number, id: string) => {
     const message = byId.get(id);
     const next = byId.get(ids[_index - first + 1] ?? '');
@@ -1218,6 +1219,7 @@ function VirtualMessageList({
             messageId={id}
             segments={message.segments}
             isStreaming={id === streamingAssistantId}
+            renderMermaid={id !== pendingAssistantId}
             endStatus={next?.role === 'status' ? next.status : undefined}
             hideActions={hideAIActions}
             enableComments={isActive}

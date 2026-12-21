@@ -5,6 +5,7 @@ import { nodeViewCtx, remarkPluginsCtx } from '@milkdown/core';
 import { codeBlockSchema } from '@milkdown/preset-commonmark';
 import { $view } from '@milkdown/utils';
 
+import type { MermaidCodeBlocks } from './mermaidCodeBlock';
 import type { Ctx } from '@milkdown/ctx';
 
 interface MarkdownNode {
@@ -79,24 +80,31 @@ export const latexCodeBlockSchema = codeBlockSchema.extendSchema(
   },
 );
 
-export const readonlyCodeBlockView = $view(codeBlockSchema.node, (ctx) => {
-  const original = ctx
-    .get(nodeViewCtx)
-    .find(([id]) => id === 'code_block')?.[1];
-  if (!original) throw new Error('Crepe code block view is not registered');
-  return (...args) => {
-    const [node, view] = args;
-    const block = original(...args);
-    const update = block.update?.bind(block);
-    if (!update) return block;
-    let text = node.textContent;
-    block.update = (next, ...decorations) => {
-      // Crepe's readonly CodeMirror change filter rejects programmatic updates.
-      if (!view.editable && next.textContent !== text) return false;
-      const accepted = update(next, ...decorations);
-      if (accepted) text = next.textContent;
-      return accepted;
+export const readonlyCodeBlockView = (
+  mermaid: MermaidCodeBlocks,
+  singleFile: boolean,
+) =>
+  $view(codeBlockSchema.node, (ctx) => {
+    const original = ctx
+      .get(nodeViewCtx)
+      .find(([id]) => id === 'code_block')?.[1];
+    if (!original) throw new Error('Crepe code block view is not registered');
+    return (...args) => {
+      const [node] = args;
+      if (
+        !singleFile &&
+        String(node.attrs.language).toLowerCase() === 'mermaid'
+      ) {
+        return mermaid.wrap(original, ...args);
+      }
+      const block = original(...args);
+      const update = block.update?.bind(block);
+      if (!update || singleFile) return block;
+      block.update = (next, ...decorations) => {
+        if (String(next.attrs.language).toLowerCase() === 'mermaid')
+          return false;
+        return update(next, ...decorations);
+      };
+      return block;
     };
-    return block;
-  };
-});
+  });

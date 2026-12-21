@@ -10,14 +10,14 @@
 <p align="center">把你的笔记、文件和想法放进来，按你的方式摆放，让 agent 在此基础上探索、连接和延展。</p>
 
 <p align="center">
-	<img src="assets/huabu-collaboration.svg" alt="一位蓝色的人和三个彩色的 agent，在共享的 Space 里一起整理相互连接的素材" width="800" />
-</p>
-
-<p align="center">
 	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>下载</strong></a> ·
 	<a href="https://microsoft.github.io/Huabu/docs/">用户手册</a> ·
 	<a href="https://microsoft.github.io/Huabu/#overview">演示</a> ·
 	<a href="https://github.com/microsoft/Huabu/issues">反馈</a>
+</p>
+
+<p align="center">
+	<img src="assets/huabu-collaboration.svg" alt="一位蓝色的人和三个彩色的 agent，在共享的 Space 里一起整理相互连接的素材" width="800" />
 </p>
 
 Huabu 支持桌面端和网页版。接入你在用的 agent，保留各自的模型、工具和权限。

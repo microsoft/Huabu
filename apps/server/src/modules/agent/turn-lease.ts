@@ -80,6 +80,11 @@ export function acquireAgentSessionControl(
   return release;
 }
 
+export function currentTurnRelease(threadId: string, namespace?: Namespace) {
+  return activeThreads.get(threadIdentityKey({ threadId, namespace }))
+    ?.released;
+}
+
 /**
  * Wait until the current turn releases, resolving immediately when idle.
  *
@@ -93,9 +98,7 @@ export async function waitForAgentTurnRelease(
   timeoutMs = 5000,
   namespace?: Namespace,
 ): Promise<void> {
-  const released = activeThreads.get(
-    threadIdentityKey({ threadId, namespace }),
-  )?.released;
+  const released = currentTurnRelease(threadId, namespace);
   if (!released) return;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
