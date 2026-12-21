@@ -725,7 +725,7 @@ describe('Inbox HTTP surface', () => {
       ).toBe(200);
       expect((await server.inject(base)).json().messages).toEqual([]);
       await mounted.reopen();
-      expect(await agentInbox.store.recover('canvas-inbox')).toEqual([]);
+      expect(await agentInbox.store.recover()).toEqual([]);
     },
   );
 

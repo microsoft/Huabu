@@ -10,7 +10,6 @@ import {
   agentThreadService,
   AgentThreadBusyError,
 } from './agent-thread.service.js';
-import { InboxStore } from './inbox-store.js';
 import { AgentInboxService } from './inbox.service.js';
 import { acquireAgentTurn } from './turn-lease.js';
 import * as credentials from '../identity/agent-credentials.js';
@@ -386,7 +385,14 @@ describe('server Inbox consumer', () => {
 
   it('retries a native busy refusal without pausing or ending the waiting stream', async () => {
     const invoke = execution();
-    invoke.mockRejectedValueOnce(new AgentThreadBusyError('thread-a'));
+    let release: (() => void) | null = null;
+    invoke.mockImplementationOnce(async () => {
+      release = acquireAgentTurn(
+        'thread-a',
+        canvasAcpNamespace('canvas-inbox'),
+      );
+      throw new AgentThreadBusyError('thread-a');
+    });
     const invocation = await inbox.submit(options('busy-claim'), 'rfs');
     let accepted = false;
     void invocation.acceptance.then(() => {
@@ -403,7 +409,7 @@ describe('server Inbox consumer', () => {
     expect(
       (await inbox.store.snapshot('canvas-inbox', 'thread-a')).paused,
     ).toBe(false);
-    inbox.kick('canvas-inbox', 'thread-a', log);
+    release!();
     expect(await invocation.acceptance).toMatchObject({ threadId: 'thread-a' });
     expect(await invocation.events.next()).toMatchObject({
       value: { type: 'done' },
@@ -552,7 +558,7 @@ describe('server Inbox consumer', () => {
       release?.();
     }
   });
-  it('registers a streaming observer before a poll can claim the admitted row', async () => {
+  it('registers a streaming observer before a consumer can claim the admitted row', async () => {
     execution();
     const paused = deferred();
     const release = deferred();
@@ -627,14 +633,10 @@ describe('server Inbox consumer', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('retries failed recovery and does not reclassify a live dispatch on later polls', async () => {
+  it('recovers once and does not reclassify a live dispatch', async () => {
     const gate = deferred();
     const invoke = execution(gate.promise);
-    const original = InboxStore.prototype.recover;
-    const recover = vi
-      .spyOn(inbox.store, 'recover')
-      .mockRejectedValueOnce(new Error('Storage temporarily unavailable'))
-      .mockImplementation((canvasId) => original.call(inbox.store, canvasId));
+    const recover = vi.spyOn(inbox.store, 'recover');
     await inbox.store.enqueue(
       'canvas-inbox',
       'retry-recovery',
@@ -664,9 +666,6 @@ describe('server Inbox consumer', () => {
     await inbox.store.head('canvas-inbox', 'thread-a');
     await inbox.start();
     expect(recover).toHaveBeenCalledTimes(1);
-    await vi.waitFor(() => expect(recover).toHaveBeenCalledTimes(2), {
-      timeout: 2500,
-    });
     expect(
       (await inbox.store.get('canvas-inbox', 'thread-a', 'retry-recovery'))
         ?.status,
@@ -674,8 +673,7 @@ describe('server Inbox consumer', () => {
     await inbox.store.state('canvas-inbox', 'retry-recovery', 'pending');
     inbox.kick('canvas-inbox', 'thread-a', log);
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledOnce());
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    expect(recover).toHaveBeenCalledTimes(2);
+    expect(recover).toHaveBeenCalledOnce();
     expect(
       (await inbox.store.get('canvas-inbox', 'thread-a', 'retry-recovery'))
         ?.status,
@@ -683,48 +681,104 @@ describe('server Inbox consumer', () => {
     gate.resolve();
   });
 
-  it('continues polling healthy Spaces when a sibling record is unavailable', async () => {
-    execution();
+  it('never enumerates Workspaces or Spaces and arms no idle timer', async () => {
+    vi.useFakeTimers();
     const repository = getStructuredStore().spaces();
     const prototype: typeof repository = Object.getPrototypeOf(repository);
-    const list = repository.list.bind(repository);
-    const listing = vi
-      .spyOn(prototype, 'list')
-      .mockImplementation(async (options) => {
-        if (!options) throw new Error('Unreadable sibling');
-        options.onUnavailable(new Error('Unreadable sibling'));
-        return list();
-      });
-    const tick = vi.spyOn(inbox.automations, 'tickSpace');
-    await inbox.store.pause('canvas-inbox', 'thread-a', true);
+    const listing = vi.spyOn(prototype, 'list');
+    const deadline = vi.spyOn(inbox.store, 'nextDeadline');
     await inbox.start();
-    expect(listing).toHaveBeenCalledWith({
-      onUnavailable: expect.any(Function),
-    });
-    expect(tick).toHaveBeenCalledWith('canvas-inbox', log);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getWorkspaceRepository().list).not.toHaveBeenCalled();
+    expect(listing).not.toHaveBeenCalled();
+    expect(deadline).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('continues polling healthy Workspaces when a sibling manifest is unavailable', async () => {
-    const repository = getWorkspaceRepository();
-    const healthy = getWorkspaceHandle();
-    if (!healthy) throw new Error('Missing test Workspace');
-    vi.mocked(repository.list).mockImplementation(async (_ids, options) => {
-      if (!options) throw new Error('Malformed Workspace manifest');
-      options.onUnavailable(
-        new Error('Malformed Workspace manifest'),
-        'damaged-workspace',
-      );
-      return [healthy];
+  it('wakes once on lease release without a poll or another submission', async () => {
+    const invoke = execution();
+    const release = acquireAgentTurn(
+      'thread-a',
+      canvasAcpNamespace('canvas-inbox'),
+    )!;
+    const invocation = await inbox.submit(options('waiting'), 'rfs');
+    inbox.kick('canvas-inbox', 'thread-a');
+    expect(invoke).not.toHaveBeenCalled();
+    release();
+    await invocation.acceptance;
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it('does not lose an admission while an empty consumer is exiting', async () => {
+    const invoke = execution();
+    const empty = deferred();
+    vi.spyOn(inbox.store, 'head').mockImplementationOnce(async () => {
+      await empty.promise;
+      return null;
     });
-    const warn = vi.spyOn(log, 'warn');
-    const tick = vi.spyOn(inbox.automations, 'tickSpace');
+    inbox.kick('canvas-inbox', 'thread-a');
+    const invocation = await inbox.submit(options('late'), 'rfs');
+    empty.resolve();
+    expect(await invocation.acceptance).toMatchObject({ threadId: 'thread-a' });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
+  it('fails a waiting message if its Workspace disappears before release', async () => {
+    const invoke = execution();
+    const release = acquireAgentTurn(
+      'thread-a',
+      canvasAcpNamespace('canvas-inbox'),
+    )!;
+    const invocation = await inbox.submit(options('unregistered'), 'rfs');
+    vi.spyOn(getWorkspaceRepository(), 'get').mockResolvedValue(null);
+    release();
+    await expect(invocation.events.next()).rejects.toThrow(
+      'Workspace is unavailable',
+    );
+    expect(
+      (await inbox.store.get('canvas-inbox', 'thread-a', 'unregistered'))
+        ?.status,
+    ).toBe('failed');
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('reschedules one timer on edits and disarms it after a one-shot', async () => {
+    await openWorkspace(getWorkspaceHandle()!);
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    execution();
     await inbox.store.pause('canvas-inbox', 'thread-a', true);
     await inbox.start();
-    expect(tick).toHaveBeenCalledWith('canvas-inbox', log);
-    expect(warn).toHaveBeenCalledWith(
-      { errorType: 'Error', workspaceId: 'damaged-workspace' },
-      'Workspace catalogue is incomplete during Inbox polling',
+    const config = {
+      schemaVersion: 1,
+      type: 'scheduled-message',
+      name: 'once',
+      enabled: true,
+      config: {
+        targetThreadId: 'thread-a',
+        message: 'Reminder',
+        schedule: {
+          kind: 'once',
+          at: new Date(Date.now() + 10000).toISOString(),
+        },
+      },
+    } as const;
+    const saved = await inbox.automations.save('canvas-inbox', config);
+    expect(vi.getTimerCount()).toBe(1);
+    await inbox.automations.control(
+      'canvas-inbox',
+      'thread-a',
+      saved.id,
+      false,
     );
+    expect(vi.getTimerCount()).toBe(0);
+    await inbox.automations.control('canvas-inbox', 'thread-a', saved.id, true);
+    await vi.advanceTimersByTimeAsync(10000);
+    await vi.waitFor(async () =>
+      expect(
+        (await inbox.store.snapshot('canvas-inbox', 'thread-a')).messages,
+      ).toHaveLength(1),
+    );
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('preserves the reply destination by falling back to full-envelope execution for Agent messages', async () => {
@@ -1009,7 +1063,7 @@ describe('server Inbox consumer', () => {
     },
   );
 
-  it('uses only one store read per poll for 100 paused or future Automations', async () => {
+  it('does not load paused or future Automation bodies at startup', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-12-16T14:00:00Z'));
     for (let index = 0; index < 100; index++)
@@ -1030,8 +1084,8 @@ describe('server Inbox consumer', () => {
       });
     const reads = vi.spyOn(inbox.store, 'automations');
     const submit = vi.spyOn(inbox, 'submit');
-    await inbox.automations.tickSpace('canvas-inbox', log);
-    expect(reads).toHaveBeenCalledExactlyOnceWith('canvas-inbox');
+    await inbox.start();
+    expect(reads).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
   });
 

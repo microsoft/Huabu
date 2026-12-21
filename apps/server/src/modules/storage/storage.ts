@@ -23,7 +23,10 @@
  * through it.
  */
 
+import { mkdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { DEFAULT_SPACE_TITLE, stripLegacyPortalTopology } from '@huabu/shared';
 import { seedNodeOrder } from '@huabu/shared/canvas-engine';
@@ -43,6 +46,7 @@ import { publishImageArtifact } from './backends/blob/artifact-image-sizes.js';
 import { DiskBlobStore } from './backends/disk/blob-store.js';
 import { resolveCanvasDeletionTarget } from './backends/disk/canvas-dirs.js';
 import {
+  diskDataDir,
   diskSpaceBlobRoot,
   workspaceRegistryPath,
 } from './backends/disk/data-dir.js';
@@ -383,6 +387,23 @@ export function createStorage(profile: StorageProfile): Storage {
 // ─── Process-wide holder ────────────────────────────────────────────────────
 
 let current: Storage | null = null;
+let diskExecution: DatabaseSync | undefined;
+
+/** Server-owned execution state is independent of any mounted Space. */
+export function agentExecutionDatabase() {
+  const store = getStructuredStore();
+  if (store instanceof PostgresStructuredStore)
+    return store.context.connection();
+  if (store instanceof SqliteStructuredStore) return store.context.database();
+  if (store.kind !== 'disk') throw new Error('Unsupported execution storage');
+  if (!diskExecution) {
+    const root = diskDataDir();
+    mkdirSync(root, { recursive: true });
+    diskExecution = new DatabaseSync(join(root, 'agent-execution.sqlite'));
+  }
+  return diskExecution;
+}
+
 let workspaces: WorkspaceRepository | null = null;
 // Keep successful preparation and coalesce first opens of the same Disk
 // folder. A failure is removed so repaired/offline folders can be retried.
@@ -755,6 +776,8 @@ export function getStorage(): Storage {
  * whether anything ever reached for storage.
  */
 export async function closeStorage(): Promise<void> {
+  diskExecution?.close();
+  diskExecution = undefined;
   const storage = current;
   const closeConnections = releaseConnections();
   current = null;

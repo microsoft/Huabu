@@ -13,6 +13,7 @@ import { InboxStore } from './inbox-store.js';
 import {
   acquireAgentSessionControl,
   AgentThreadBusyError,
+  currentTurnRelease,
 } from './turn-lease.js';
 import { requireOwnAgentlet } from '../identity/agent-credentials.js';
 import {
@@ -102,13 +103,10 @@ export class AgentInboxService {
   >();
   private identity?: IdentityService;
   private logger?: FastifyBaseLogger;
-  private timer?: ReturnType<typeof setInterval>;
-  private poll?: Promise<void>;
+  private readonly wakeups = new Set<string>();
+  private readonly waiting = new Map<string, Promise<void>>();
   private readonly workers = new Set<Promise<void>>();
   private readonly controllers = new Set<AbortController>();
-  private readonly recovered = new Set<string>();
-  private readonly recoveries = new Map<string, Promise<void>>();
-  private ticking = false;
   private closed = false;
 
   configure(identity: IdentityService, logger: FastifyBaseLogger) {
@@ -285,7 +283,12 @@ export class AgentInboxService {
   kick(canvasId: string, threadId: string, logger = this.logger) {
     if (!logger || this.closed) return;
     const key = this.key(canvasId, threadId);
-    if (this.draining.has(key) || this.steering.has(key)) return;
+    if (this.draining.has(key) || this.steering.has(key)) {
+      this.wakeups.add(key);
+      return;
+    }
+    if (this.waiting.has(key)) return;
+    this.wakeups.delete(key);
     this.draining.add(key);
     const scope = currentWorkspaceScope() ?? {
       handle: getWorkspaceHandle()!,
@@ -293,17 +296,24 @@ export class AgentInboxService {
     };
     const worker = runInWorkspace(scope, async () => {
       try {
-        await this.ensureRecovered(canvasId);
         while (!this.closed && !this.steering.has(key)) {
+          this.wakeups.delete(key);
+          if (this.waitForRelease(canvasId, threadId, key, logger)) break;
           if (this.execution.isActive(threadId, canvasId)) break;
           const message = await this.store.head(canvasId, threadId);
           if (!message) break;
           if (this.steering.has(key)) {
             await this.store.state(canvasId, message.id, 'pending');
+            this.wakeups.add(key);
             break;
           }
 
-          if ((await this.runMessage(message, logger)) === 'busy') break;
+          if ((await this.runMessage(message, logger)) === 'busy') {
+            // The competing lease may already have released during rollback.
+            if (!this.waitForRelease(canvasId, threadId, key, logger))
+              this.wakeups.add(key);
+            break;
+          }
         }
       } catch (error) {
         logger.error(
@@ -312,26 +322,31 @@ export class AgentInboxService {
         );
       } finally {
         this.draining.delete(key);
+        if (this.wakeups.delete(key)) this.kick(canvasId, threadId, logger);
       }
     });
     this.workers.add(worker);
     void worker.finally(() => this.workers.delete(worker));
   }
 
-  private async ensureRecovered(canvasId: string): Promise<void> {
-    const key = this.key(canvasId, 'recovery');
-    if (this.recovered.has(key)) return;
-    let recovery = this.recoveries.get(key);
-    if (!recovery) {
-      recovery = this.store
-        .recover(canvasId)
-        .then(() => {
-          this.recovered.add(key);
-        })
-        .finally(() => this.recoveries.delete(key));
-      this.recoveries.set(key, recovery);
-    }
-    await recovery;
+  private waitForRelease(
+    canvasId: string,
+    threadId: string,
+    key: string,
+    logger: FastifyBaseLogger,
+  ) {
+    const release = currentTurnRelease(threadId, {
+      name: canvasId,
+      ownerId: getWorkspaceHandle()?.workspaceId,
+    });
+    if (!release) return false;
+    this.waiting.set(key, release);
+    void release.then(() => {
+      if (this.waiting.get(key) !== release) return;
+      this.waiting.delete(key);
+      this.kick(canvasId, threadId, logger);
+    });
+    return true;
   }
 
   async withAuthor<T>(
@@ -372,6 +387,12 @@ export class AgentInboxService {
     let retry = false;
     let invocationSignal: AbortSignal | undefined;
     const run = async () => {
+      signal.throwIfAborted();
+      const workspaceId = getWorkspaceHandle()?.workspaceId;
+      if (!workspaceId || !(await getWorkspaceRepository().get(workspaceId)))
+        throw new Error('Inbox Workspace is unavailable');
+      if (!(await getStructuredStore().space(payload.canvasId).read()))
+        throw new Error('Inbox Space is unavailable');
       signal.throwIfAborted();
       const access = callerAccess();
       if (
@@ -496,13 +517,8 @@ export class AgentInboxService {
 
   async resolveStopCanvas(threadId: string): Promise<string | undefined> {
     const candidates = this.execution.activeCanvasScopes(threadId);
-    for (const { canvasId } of await getStructuredStore().spaces().list()) {
-      const { space } = await import('../storage/index.js');
-      if (!(await space(canvasId).extension('huabu.agentexecution', true)))
-        continue;
-      if ((await this.store.snapshot(canvasId, threadId)).messages.length)
-        candidates.add(canvasId);
-    }
+    for (const canvasId of await this.store.waitingSpaces(threadId))
+      candidates.add(canvasId);
     if (candidates.size > 1)
       throw Object.assign(
         new Error('A conversation is addressed through its query Space'),
@@ -541,6 +557,7 @@ export class AgentInboxService {
   async remove(canvasId: string, threadId: string, id: string) {
     await this.store.cancel(canvasId, threadId, id);
     this.finishObserver(canvasId, id, new Error('Queued message was removed'));
+    this.kick(canvasId, threadId);
   }
 
   async cancelUnacceptedRequest(
@@ -710,25 +727,45 @@ export class AgentInboxService {
     } finally {
       this.steering.delete(key);
       this.controllers.delete(controller);
-      if (authorized) this.kick(canvasId, threadId);
+      if (authorized || this.wakeups.has(key)) this.kick(canvasId, threadId);
     }
   }
 
   async start() {
     this.closed = false;
-    this.recovered.clear();
-    this.poll = this.tick();
-    await this.poll;
-    this.timer = setInterval(() => {
-      if (!this.ticking) this.poll = this.tick();
-    }, 1000);
-    this.timer.unref();
+    const logger = this.logger;
+    if (!logger) throw new Error('Inbox must be configured before startup');
+    for (const target of await this.store.recover()) {
+      try {
+        const scope = await this.openTarget(target.workspaceId);
+        runInWorkspace(scope, () =>
+          this.kick(target.canvasId, target.threadId, logger),
+        );
+      } catch (error) {
+        logger.error(
+          { err: error, ...target },
+          'Inbox recovery target unavailable',
+        );
+        await this.store.failRecovered(
+          target,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+    await this.automations.start(logger);
+  }
+
+  async openTarget(workspaceId: string) {
+    const workspace = await getWorkspaceRepository().get(workspaceId);
+    if (!workspace) throw new Error('Inbox Workspace is unavailable');
+    return openWorkspace(workspace);
   }
 
   async close() {
     this.closed = true;
-    if (this.timer) clearInterval(this.timer);
-    await this.poll;
+    this.waiting.clear();
+    this.wakeups.clear();
+    await this.automations.close();
     for (const controller of this.controllers)
       controller.abort(new Error('Server shutting down'));
     await Promise.all(this.workers);
@@ -742,70 +779,5 @@ export class AgentInboxService {
     }
     this.observers.clear();
     this.contexts.clear();
-  }
-
-  private async tick() {
-    const logger = this.logger;
-    if (this.ticking || this.closed || !logger) return;
-    this.ticking = true;
-    try {
-      for (const workspace of await getWorkspaceRepository().list(undefined, {
-        onUnavailable: (error, workspaceId) =>
-          logger.warn(
-            { errorType: error.name, workspaceId },
-            'Workspace catalogue is incomplete during Inbox polling',
-          ),
-      })) {
-        if (this.closed) break;
-        try {
-          const scope = await openWorkspace(workspace);
-          await runInWorkspace(scope, async () => {
-            for (const item of await getStructuredStore()
-              .spaces()
-              .list({
-                onUnavailable: (error) =>
-                  logger.warn(
-                    { errorType: error.name },
-                    'Space catalogue is incomplete during Inbox polling',
-                  ),
-              })) {
-              const canvasId = item.canvasId;
-              if (this.closed) break;
-              try {
-                // Read-only discovery must not install execution storage into every Space.
-                const { space } = await import('../storage/index.js');
-                if (
-                  !(await space(canvasId).extension(
-                    'huabu.agentexecution',
-                    true,
-                  ))
-                )
-                  continue;
-                await this.ensureRecovered(canvasId);
-                for (const threadId of await this.store.pendingThreads(
-                  canvasId,
-                ))
-                  this.kick(canvasId, threadId);
-                await this.automations.tickSpace(canvasId, logger);
-              } catch (error) {
-                logger.error(
-                  { err: error, canvasId },
-                  'Space Inbox polling failed',
-                );
-              }
-            }
-          });
-        } catch (error) {
-          logger.error(
-            { err: error, workspaceId: workspace.workspaceId },
-            'Workspace Inbox polling failed',
-          );
-        }
-      }
-    } catch (error) {
-      logger.error({ err: error }, 'Automation discovery failed');
-    } finally {
-      this.ticking = false;
-    }
   }
 }
