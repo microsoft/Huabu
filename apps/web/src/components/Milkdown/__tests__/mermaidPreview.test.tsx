@@ -79,6 +79,32 @@ afterEach(async () => {
 });
 
 describe('Mermaid code-block presentation', () => {
+  it.each([true, false])(
+    'switches renderer categories as a fence language changes (editable=%s)',
+    async (editable) => {
+      const editor = await mount({
+        editable,
+        previewMode: true,
+        renderMermaid: false,
+      });
+      await act(async () => editor.setMarkdown('```mer\n```'));
+      expect(host.querySelector('.huabu-mermaid-block')).toBeNull();
+      await act(async () => editor.setMarkdown('```mermaid\n```'));
+      const block = host.querySelector('.huabu-mermaid-block');
+      expect(block).not.toBeNull();
+      await act(async () => editor.setMarkdown(markdown()));
+      expect(host.querySelector('.huabu-mermaid-block')).toBe(block);
+      expect(renderMermaid).not.toHaveBeenCalled();
+      await act(async () => editor.setMermaidEnabled(true));
+      expect(renderMermaid).toHaveBeenCalledWith(source, expect.anything());
+      await act(async () =>
+        editor.setMarkdown(`\`\`\`text\n${source}\n\`\`\``),
+      );
+      expect(host.querySelector('.huabu-mermaid-block')).toBeNull();
+      expect(editor.getMarkdown()).toContain(`\`\`\`text\n${source}`);
+    },
+  );
+
   it('does not render streaming source and renders the final body when enabled', async () => {
     const editor = await mount({ renderMermaid: false, previewMode: true });
     await act(async () => {
@@ -214,6 +240,10 @@ describe('Mermaid code-block presentation', () => {
 
   it('does not enable Mermaid in the restricted single-file renderer', async () => {
     const editor = await mount({ singleFile: true });
+    const block = host.querySelector('.milkdown-code-block');
+    await act(async () => editor.setMarkdown(`\`\`\`mer\n${source}\n\`\`\``));
+    await act(async () => editor.setMarkdown(markdown()));
+    expect(host.querySelector('.milkdown-code-block')).toBe(block);
     expect(renderMermaid).not.toHaveBeenCalled();
     expect(host.querySelector('.huabu-mermaid-block')).toBeNull();
     expect(editor.getMarkdown()).toContain(source);

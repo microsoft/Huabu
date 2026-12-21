@@ -199,6 +199,15 @@ for (const theme of ['light', 'dark']) {
           if (/\/(mermaid\.js|mermaid\/dist\/)/.test(request.url()))
             engineRequests.push(request.url());
         });
+        await page.evaluate(() =>
+          window.mermaidFixture.renderChat('```mer', true),
+        );
+        await expect(host.locator('.cm-content')).toBeVisible();
+        await expect(host.locator('.huabu-mermaid-block')).toHaveCount(0);
+        await page.evaluate(() =>
+          window.mermaidFixture.renderChat('```mermaid', true),
+        );
+        await expect(host.locator('.huabu-mermaid-block')).toHaveCount(1);
         await page.evaluate(
           (content) => window.mermaidFixture.renderChat(content, true),
           markdown(),

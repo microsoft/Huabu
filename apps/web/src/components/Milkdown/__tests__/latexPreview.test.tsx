@@ -38,6 +38,27 @@ afterEach(async () => {
 });
 
 describe('LaTeX source fences versus explicit math', () => {
+  it.each([true, false])(
+    'updates code and display math in place (editable=%s)',
+    async (editable) => {
+      for (const fence of ['text', 'latex', '$$']) {
+        const markdown = (body: string) =>
+          fence === '$$'
+            ? `$$\n${body}\n$$`
+            : `\`\`\`${fence}\n${body}\n\`\`\``;
+        const instance = await mount(markdown('x'), true, editable);
+        const root = roots.at(-1);
+        const block = root?.querySelector('.milkdown-code-block');
+        expect(block).not.toBeNull();
+        for (const body of ['x + y', 'x + y + z']) {
+          instance.setMarkdown(markdown(body));
+          expect(root?.querySelector('.milkdown-code-block')).toBe(block);
+          expect(block?.textContent).toContain(body);
+        }
+      }
+    },
+  );
+
   it.each([
     { previewMode: true, editable: true },
     { previewMode: true, editable: false },
