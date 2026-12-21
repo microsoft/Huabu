@@ -9,7 +9,7 @@
 
 - **Bring your own agents** — Connect your usual agents, with their tools and models intact.
 - **Think spatially** — Compare sources, chats, and agent results side by side to spot new connections.
-- **See progress at a glance** — Track multiple agents without switching between chats.
+- **See progress at a glance** — See what each agent is working on.
 - **Sketch ideas, mark details** — Show what you mean without explaining the context again.
 
 <p align="center">
