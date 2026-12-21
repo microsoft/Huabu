@@ -221,6 +221,8 @@ export async function retryHistoryThroughInbox(
   const { threadId, ownerCanvasId } = session;
   const before = useChatStore.getState().threadsById[threadId];
   if (!before || before.isStopping) return true;
+  if (before.retryHandoffs?.some((retry) => retry.replaces === requestId))
+    return true;
   if (
     before.serverInboxCanvasId &&
     before.serverInboxCanvasId !== ownerCanvasId
@@ -237,6 +239,8 @@ export async function retryHistoryThroughInbox(
     current.isStopping
   )
     throw new Error(i18n.t('chat.historyRefreshFailed'));
+  if (current.retryHandoffs?.some((retry) => retry.replaces === requestId))
+    return true;
   const message = snapshot.messages.find((item) => item.id === requestId);
   if (!message) return false;
   if (
@@ -276,7 +280,6 @@ export async function retryQueuedTurn(
     const removed = await agentInboxApi.remove(ownerCanvasId, threadId, id);
     const current = useChatStore.getState().threadsById[threadId];
     if (current?.serverInboxCanvasId !== ownerCanvasId) return;
-    chat.removeQueuedTurn(threadId, id);
     chat.setMessages(
       threadId,
       current.messages.filter(
@@ -292,15 +295,19 @@ export async function retryQueuedTurn(
     if (!interrupted) chat.setQueuePaused(threadId, false);
     const control =
       useChatStore.getState().threadsById[threadId].queueControlToken;
-    chat.enqueueTurn(threadId, {
-      id: createId('queued-turn'),
-      prepared: turn.prepared,
-      status: 'pending',
-      ...(!interrupted && control
-        ? { retryResume: { control, revision: removed.revision } }
-        : {}),
-      ...(interrupted ? { inboxError: turn.inboxError } : {}),
-    });
+    chat.enqueueTurn(
+      threadId,
+      {
+        id: createId('queued-turn'),
+        prepared: turn.prepared,
+        status: 'pending',
+        ...(!interrupted && control
+          ? { retryResume: { control, revision: removed.revision } }
+          : {}),
+        ...(interrupted ? { inboxError: turn.inboxError } : {}),
+      },
+      { retryOf: id },
+    );
     if (interrupted) return;
   } else {
     // Admission itself failed: keep its identity in case the receipt was lost.

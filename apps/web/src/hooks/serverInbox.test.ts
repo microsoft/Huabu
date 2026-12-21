@@ -216,6 +216,72 @@ describe('server-owned Inbox UI', () => {
     });
   });
 
+  it('blocks a rehydrated failure while its retry saves and hands off, but allows a failed replacement to retry', async () => {
+    const { threadId } = session;
+    const chat = useChatStore.getState();
+    const current = () => useChatStore.getState().threadsById[threadId];
+    const failed = (id: string) => ({
+      ...remote(id),
+      status: 'failed' as const,
+      error: 'Unavailable',
+    });
+    const original = {
+      id: 't:0',
+      historyTurnId: 't',
+      role: 'user' as const,
+      content: 'same',
+      requestId: 'r',
+      delivery: 'undelivered' as const,
+    };
+    chat.setMessages(threadId, [original]);
+    chat.setHistoryLoaded(threadId, true);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [failed('r')],
+    });
+    const save = Promise.withResolvers<void>();
+    mocks.save.mockReturnValueOnce(save.promise);
+    await retryHistoryThroughInbox(session, 'r');
+    await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledOnce());
+    const replacement = current().queuedTurns[0].id;
+    mocks.get.mockResolvedValue({ paused: true, revision: 3, messages: [] });
+    await refreshServerInbox(session);
+    chat.setMessages(threadId, [original]);
+    chat.setHistoryLoaded(threadId, true);
+    const blocked = await retryHistoryThroughInbox(session, 'r');
+    save.resolve();
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
+    expect(blocked).toBe(true);
+    expect(
+      supersededFailedStarts(current().messages, current().retryHandoffs),
+    ).toEqual(new Set(['t:0']));
+    expect(await retryHistoryThroughInbox(session, 'r')).toBe(true);
+    expect(await retryHistoryThroughInbox(session, 'other')).toBe(false);
+    mocks.get.mockResolvedValue({
+      paused: true,
+      revision: 5,
+      messages: [failed(replacement)],
+    });
+    chat.setMessages(threadId, [
+      original,
+      {
+        ...original,
+        id: 'new:0',
+        historyTurnId: 'new',
+        requestId: replacement,
+      },
+    ]);
+    chat.setHistoryLoaded(threadId, true);
+    await refreshServerInbox(session);
+    expect(
+      supersededFailedStarts(current().messages, current().retryHandoffs),
+    ).toEqual(new Set(['t:0']));
+    expect(await retryHistoryThroughInbox(session, replacement)).toBe(true);
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(2));
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+  });
+
   it('does not treat a discarded retry snapshot as an empty Inbox', async () => {
     useChatStore.getState().setDraft(session.threadId, 'Draft');
     mocks.get.mockResolvedValueOnce({

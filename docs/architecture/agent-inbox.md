@@ -123,6 +123,8 @@ Chat shows a direct submission immediately. After one second without acceptance,
 
 During preparation, history refreshes retain the optimistic bubble until a persisted request with the same identity replaces it. If a `not_started` history item also has a failed Chat Inbox record, the single history bubble owns Retry and Remove regardless of which response arrived first. Retry waits for a scoped Inbox snapshot before treating a history failure as absent from the queue; a failed lookup never authorizes a replacement. A transport that streams without an acceptance event clears the waiting indicator when output starts without fabricating a durable acknowledgement.
 
+After a successful failed-item deletion, the thread tracks the original and replacement request IDs through save, queue admission and history hydration. A reloaded failure cannot expose another Retry or start a second replacement during this handoff. Explicit removal releases the link. Once the replacement appears in history, normal transcript supersession applies and a failed replacement has its own Retry.
+
 ## Persistence and reliability
 
 The Server owns `server_agent_inboxes`, `server_agent_inbox_messages`, and `server_agent_automations`. The scope key encodes `[workspaceId, canvasId]`; a thread identifies its queue within that scope. SQLite and PostgreSQL reuse the shared connection or pool. Disk uses `<dataDir>/storage/disk/agent-execution.sqlite`. History remains Space-owned. The old `huabu.agentexecution` extension is neither read nor migrated: existing queues and schedules do not carry over. Execution state does not travel in Space bundles.

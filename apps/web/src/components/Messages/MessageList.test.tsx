@@ -143,13 +143,14 @@ function render(props: Partial<React.ComponentProps<typeof MessageList>> = {}) {
   act(() => vi.advanceTimersByTime(600));
 }
 
-describe('automatic viewport fill', () => {
-  beforeEach(() => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(private callback: ResizeObserverCallback) {}
-        observe(target: Element) {
+function mockResizeObserver() {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const resize = () =>
           this.callback(
             [
               {
@@ -162,11 +163,23 @@ describe('automatic viewport fill', () => {
             ],
             this,
           );
-        }
-        disconnect() {}
-        unobserve() {}
-      },
-    );
+        observers.set(target, resize);
+        resize();
+      }
+      disconnect() {
+        observers.clear();
+      }
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+    },
+  );
+  return observers;
+}
+
+describe('automatic viewport fill', () => {
+  beforeEach(() => {
+    mockResizeObserver();
   });
 
   function measure() {
@@ -551,6 +564,52 @@ describe('manual virtual chat', () => {
     });
     expect(virtual.jump).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    'keeps delayed waiting visible only while following (scroll up: %s)',
+    (scrollUp) => {
+      const observers = mockResizeObserver();
+      render();
+      const scroller = container.querySelector<HTMLElement>(
+        '[data-chat-thread-root]',
+      );
+      if (!scroller) throw new Error('Missing chat scroller');
+      const status = () => container.querySelector('[role="status"]');
+      Object.defineProperty(scroller, 'scrollHeight', {
+        get: () => (status() ? 1040 : 1000),
+      });
+      scroller.scrollTop = 500;
+      render({
+        messages: [
+          ...messages,
+          {
+            id: 'send',
+            role: 'user',
+            content: 'Next',
+            sendingSince: Date.now(),
+          },
+        ],
+        isLoading: true,
+      });
+      if (scrollUp) {
+        act(() => {
+          scroller.dispatchEvent(
+            new WheelEvent('wheel', { bubbles: true, deltaY: -100 }),
+          );
+        });
+        scroller.scrollTop = 300;
+      }
+      const before = scroller.scrollTop;
+      act(() => vi.advanceTimersByTime(400));
+      expect(status()).not.toBeNull();
+      act(() => {
+        for (const [element, resize] of observers)
+          if (element !== scroller && element.contains(status())) resize();
+        vi.advanceTimersByTime(100);
+      });
+      expect(scroller.scrollTop).toBe(scrollUp ? before : 1040);
+    },
+  );
 
   it('does not follow a new local send while reading history', () => {
     render();

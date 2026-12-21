@@ -348,6 +348,12 @@ export const ChatPanel = ({
   const historyPages = useChatStore(
     (state) => state.threadsById[threadId]?.historyPages,
   );
+  const retryHandoffs = useChatStore((state) => {
+    const thread = state.threadsById[threadId];
+    return thread?.serverInboxCanvasId === ownerCanvasId
+      ? thread?.retryHandoffs
+      : undefined;
+  });
   const steerRequestId = useChatStore((state) => {
     const thread = state.threadsById[threadId];
     if (!ownerCanvasId || !thread) return;
@@ -1188,6 +1194,7 @@ export const ChatPanel = ({
             />
           )}
           <MessageList
+            retryHandoffs={retryHandoffs}
             steerRequestId={steerRequestId}
             onLatestVisibleChange={setIsLatestVisible}
             messages={messages}

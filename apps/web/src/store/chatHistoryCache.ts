@@ -15,10 +15,15 @@ export interface ChatHistoryPage {
 export const MAX_HISTORY_PAGES = 5;
 export const HISTORY_PAGE_TURNS = 3;
 
-export function pendingSteerHandoffs(
-  turns: readonly QueuedAgentTurn[] | undefined,
+export interface RetryHandoff {
+  id: string;
+  replaces: string;
+}
+
+export function pendingHistoryHandoffs<T extends { id: string }>(
+  turns: readonly T[] | undefined,
   messages: readonly ChatMessage[],
-): QueuedAgentTurn[] | undefined {
+): T[] | undefined {
   if (!turns?.length) return;
   const pending = turns.filter(
     (turn) =>
@@ -146,17 +151,18 @@ export function keepUnsentMessages(
  */
 export function supersededFailedStarts(
   messages: readonly ChatMessage[],
+  retries?: readonly RetryHandoff[],
 ): Set<string> {
   const ids = new Set<string>();
   let later = false;
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index];
     if (
-      later &&
       message?.role === 'user' &&
       message.delivery === 'undelivered' &&
-      !message.failedInboxCanvasId &&
-      message.historyTurnId
+      message.historyTurnId &&
+      ((later && !message.failedInboxCanvasId) ||
+        retries?.some((retry) => retry.replaces === message.requestId))
     )
       ids.add(message.id);
     // Only a later send replaces it: a status row after it, such as a failed

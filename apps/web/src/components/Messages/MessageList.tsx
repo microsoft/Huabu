@@ -36,7 +36,7 @@ import { UserMessage } from './UserMessage';
 import '@/components/Common/scrollbar.css';
 
 import type { MessageListPreferredPosition } from './messageListScroll';
-import type { ChatHistoryPage } from '@/store/chatHistoryCache';
+import type { ChatHistoryPage, RetryHandoff } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { CanvasSearchSource } from '@huabu/shared';
 import type {
@@ -59,6 +59,7 @@ interface MessageListProps {
   isHistoryLoading?: boolean;
   isHistoryReady?: boolean;
   steerRequestId?: string;
+  retryHandoffs?: readonly RetryHandoff[];
   hideAIActions?: boolean;
   /** Resend the user message the failed row belongs to. */
   onRetry?: (message: Extract<ChatMessage, { role: 'user' }>) => void;
@@ -186,6 +187,7 @@ function VirtualMessageList({
   isHistoryLoading,
   isHistoryReady = true,
   steerRequestId,
+  retryHandoffs,
   hideAIActions,
   onRetry,
   onRemoveFailed,
@@ -207,6 +209,7 @@ function VirtualMessageList({
 }: MessageListProps) {
   const { t } = useTranslation();
   const list = useRef<VirtuosoHandle>(null);
+  const responseRow = useRef<HTMLDivElement>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [listHeight, setListHeight] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
@@ -217,8 +220,8 @@ function VirtualMessageList({
     [messages],
   );
   const superseded = useMemo(
-    () => supersededFailedStarts(messages),
-    [messages],
+    () => supersededFailedStarts(messages, retryHandoffs),
+    [messages, retryHandoffs],
   );
   const currentMessages = useRef(byId);
   currentMessages.current = byId;
@@ -781,12 +784,15 @@ function VirtualMessageList({
         heights.current.set(id, row.getBoundingClientRect().height);
       observer.observe(row);
     });
+    if (responseRow.current) observer.observe(responseRow.current);
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [
     scroller,
     ids,
     range,
+    stopping,
+    isLoading,
     isActive,
     settlePosition,
     byId,
@@ -1399,7 +1405,7 @@ function VirtualMessageList({
         {!stopping &&
         !streamingAssistantId &&
         (sendingSince !== undefined || showThinking) ? (
-          <div className={CONTENT_INSET}>
+          <div ref={responseRow} className={CONTENT_INSET}>
             <div className="ml-1 px-4 py-2 empty:hidden">
               {sendingSince !== undefined ? (
                 <WaitingForAIStatus key={last?.id} since={sendingSince} />

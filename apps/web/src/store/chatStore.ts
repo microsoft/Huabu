@@ -14,12 +14,12 @@ import {
   historyMessageIds,
   isProtectedHistoryMessage,
   keepUnsentMessages,
-  pendingSteerHandoffs,
+  pendingHistoryHandoffs,
   trimHistoryPages,
 } from './chatHistoryCache';
 import { preserveLoadedToolDetails } from './chatToolDetails';
 
-import type { ChatHistoryPage } from './chatHistoryCache';
+import type { ChatHistoryPage, RetryHandoff } from './chatHistoryCache';
 import type { ChatMessage } from './chatTypes';
 import type { PreparedAgentTurn } from '@/hooks/agentTurnController';
 import type {
@@ -93,6 +93,8 @@ export interface ChatThreadState {
   serverInboxCanvasId?: string;
   /** Display only: departed Steers awaiting their matching history rows. */
   steerHandoffs?: QueuedAgentTurn[];
+  /** Keep failed history actions superseded across save, admission and history reload. */
+  retryHandoffs?: RetryHandoff[];
   /** Ephemeral local pause/resume intent, including redundant controls. */
   queueControlToken?: symbol;
   historyError?: string | null;
@@ -323,7 +325,7 @@ export interface ChatState {
   enqueueTurn: (
     threadId: string,
     turn: QueuedAgentTurn,
-    options?: { front?: boolean },
+    options?: { front?: boolean; retryOf?: string },
   ) => void;
   removeQueuedTurn: (threadId: string, id: string) => void;
   /** Move a pending queued turn to the head and mark it as a steer. */
@@ -664,16 +666,21 @@ export const useChatStore = create<ChatState>()(
           const thread = threadOf(state, threadId);
           const handoffs = thread.steerHandoffs;
           const remaining = loaded
-            ? pendingSteerHandoffs(handoffs, thread.messages)
+            ? pendingHistoryHandoffs(handoffs, thread.messages)
             : handoffs;
+          const retries = loaded
+            ? pendingHistoryHandoffs(thread.retryHandoffs, thread.messages)
+            : thread.retryHandoffs;
           if (
             thread.historyLoaded === loaded &&
-            remaining?.length === handoffs?.length
+            remaining?.length === handoffs?.length &&
+            retries?.length === thread.retryHandoffs?.length
           )
             return {};
           return patchThread(state, threadId, {
             historyLoaded: loaded,
             steerHandoffs: remaining,
+            retryHandoffs: retries,
             ...(!loaded
               ? {
                   historyRevision:
@@ -964,7 +971,24 @@ export const useChatStore = create<ChatState>()(
 
       enqueueTurn: (threadId, turn, options) =>
         set((state) => {
-          const queued = threadOf(state, threadId).queuedTurns;
+          const thread = threadOf(state, threadId);
+          const queued = thread.queuedTurns;
+          const replaces = options?.retryOf;
+          if (replaces) {
+            const retries = thread.retryHandoffs ?? [];
+            return patchThread(state, threadId, {
+              queuedTurns: [
+                ...queued.filter((item) => item.id !== replaces),
+                turn,
+              ],
+              retryHandoffs: [
+                ...retries.map((retry) =>
+                  retry.id === replaces ? { ...retry, id: turn.id } : retry,
+                ),
+                { id: turn.id, replaces },
+              ],
+            });
+          }
           return patchThread(state, threadId, {
             queuedTurns: options?.front ? [turn, ...queued] : [...queued, turn],
           });
@@ -973,6 +997,9 @@ export const useChatStore = create<ChatState>()(
       removeQueuedTurn: (threadId, id) =>
         set((state) =>
           patchThread(state, threadId, {
+            retryHandoffs: threadOf(state, threadId).retryHandoffs?.filter(
+              (retry) => retry.id !== id,
+            ),
             queuedTurns: threadOf(state, threadId).queuedTurns.filter(
               (turn) => turn.id !== id,
             ),

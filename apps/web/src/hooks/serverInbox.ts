@@ -3,7 +3,7 @@
 
 import { agentInboxApi } from '@/api/agentInbox';
 import {
-  pendingSteerHandoffs,
+  pendingHistoryHandoffs,
   reconcileInboxFailures,
 } from '@/store/chatHistoryCache';
 import {
@@ -31,6 +31,13 @@ export function hasServerInbox(
 
 export async function removeInboxTurn(session: ChatSession, id: string) {
   await agentInboxApi.remove(session.ownerCanvasId, session.threadId, id);
+  const chat = useChatStore.getState();
+  const thread = chat.threadsById[session.threadId];
+  if (
+    thread?.serverInboxCanvasId === session.ownerCanvasId &&
+    thread.retryHandoffs?.some((retry) => retry.id === id)
+  )
+    chat.removeQueuedTurn(session.threadId, id);
   await refreshServerInbox(session, true);
 }
 
@@ -50,6 +57,7 @@ export async function refreshServerInbox(
           ...thread,
           serverInboxCanvasId: session.ownerCanvasId,
           steerHandoffs: undefined,
+          retryHandoffs: undefined,
           serverInboxPollRevision: undefined,
           serverInboxRevision: undefined,
           queueControlToken:
@@ -121,7 +129,7 @@ export async function refreshServerInbox(
     );
     // A Steer may leave the Inbox before its history page arrives. Only keep
     // its display row, never a turn the queue could dispatch a second time.
-    const steerHandoffs = pendingSteerHandoffs(
+    const steerHandoffs = pendingHistoryHandoffs(
       [
         ...(thread.steerHandoffs ?? []).filter(
           (turn) => !received.has(turn.id),
