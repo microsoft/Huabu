@@ -129,9 +129,9 @@ function SendingStatus({ since }: { since: number }) {
     return () => clearTimeout(timer);
   }, [since, visible]);
   return visible ? (
-    <div className="text-fg-muted mt-1 text-right text-xs" role="status">
+    <span className="text-fg-muted inline-block text-sm" role="status">
       {t('chat.queueSending')}
-    </div>
+    </span>
   ) : null;
 }
 
@@ -1125,9 +1125,8 @@ function VirtualMessageList({
   }, [markedIsShown, markedMessage]);
 
   const last = messages.at(-1);
-  const awaitingAcceptance =
-    last?.role === 'user' &&
-    (last.sendingSince !== undefined || last.delivery !== undefined);
+  const sendingSince = last?.role === 'user' ? last.sendingSince : undefined;
+  const showThinking = isLoading && !(last?.role === 'user' && last.delivery);
   const streamingAssistantId = (() => {
     if (!isLoading || stopping) return undefined;
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -1177,9 +1176,6 @@ function VirtualMessageList({
               invokedSkills={message.invokedSkills}
               marked={opensMarkedTurn}
             />
-            {message.sendingSince !== undefined && !stopping ? (
-              <SendingStatus key={id} since={message.sendingSince} />
-            ) : null}
             {message.delivery === 'undelivered' ? (
               <StatusMessage
                 status="error"
@@ -1378,13 +1374,16 @@ function VirtualMessageList({
             itemContent={renderMessage}
           />
         ) : null}
-        {isLoading &&
-        !stopping &&
-        !awaitingAcceptance &&
-        !streamingAssistantId ? (
+        {!stopping &&
+        !streamingAssistantId &&
+        (sendingSince !== undefined || showThinking) ? (
           <div className={CONTENT_INSET}>
-            <div className="ml-1 px-4 py-2">
-              <ThinkingIndicator />
+            <div className="ml-1 px-4 py-2 empty:hidden">
+              {sendingSince !== undefined ? (
+                <SendingStatus key={last?.id} since={sendingSince} />
+              ) : (
+                <ThinkingIndicator />
+              )}
             </div>
           </div>
         ) : null}

@@ -649,6 +649,14 @@ describe('assistant activity presentation', () => {
     },
   );
 
+  it('replaces the thinking indicator with the first visible streamed text', () => {
+    render([{ kind: 'text', text: '  ' }]);
+    expect(container.querySelector('[data-thinking-indicator]')).not.toBeNull();
+    render([{ kind: 'text', text: 'First words' }]);
+    expect(container.textContent).toContain('First words');
+    expect(container.querySelector('[data-thinking-indicator]')).toBeNull();
+  });
+
   it('keeps a live indicator for a singleton or empty thinking placeholder', () => {
     render([tool('a')]);
     expect(container.querySelector('[data-assistant-activity]')).toBeNull();

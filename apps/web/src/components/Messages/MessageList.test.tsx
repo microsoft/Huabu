@@ -904,20 +904,52 @@ describe('manual virtual chat', () => {
       act(() => vi.advanceTimersByTime(399));
       expect(container.querySelector('[data-thinking]')).toBeNull();
       expect(container.textContent).not.toContain('chat.queueSending');
+      let responseRow;
       if (!fast) {
         act(() => vi.advanceTimersByTime(1));
         expect(
           container.querySelector('[data-chat-message-id="optimistic"]')
             ?.textContent,
-        ).toContain('chat.queueSending');
+        ).not.toContain('chat.queueSending');
+        const sending = container.querySelector('[role="status"]');
+        expect(sending?.textContent).toBe('chat.queueSending');
+        responseRow = sending?.parentElement;
         expect(container.querySelector('[data-thinking]')).toBeNull();
       }
       render({ isLoading: true, messages: [user] });
-      expect(container.querySelector('[data-thinking]')).not.toBeNull();
+      const thinking = container.querySelector('[data-thinking]');
+      expect(thinking).not.toBeNull();
+      if (!fast) expect(thinking?.parentElement).toBe(responseRow);
       expect(container.textContent).not.toContain('chat.queueSending');
       expect(container.querySelectorAll('[data-user]')).toHaveLength(1);
+      render({ isLoading: true, messages: [user, messages[1]] });
+      expect(container.querySelector('[data-thinking]')).toBeNull();
+      expect(container.textContent).not.toContain('chat.queueSending');
+      expect(
+        container
+          .querySelector('[data-assistant]')
+          ?.getAttribute('data-streaming'),
+      ).toBe('true');
     },
   );
+
+  it('shows delayed Sending during preparation and removes it when preparation fails', () => {
+    const user = { id: 'preparing', role: 'user' as const, content: 'Hello' };
+    render({
+      messages: [
+        { ...user, delivery: 'confirming', sendingSince: Date.now() - 1200 },
+      ],
+    });
+    expect(container.textContent).toContain('chat.queueSending');
+    expect(container.querySelector('[data-thinking]')).toBeNull();
+    render({ messages: [{ ...user, delivery: 'undelivered' }] });
+    expect(container.textContent).not.toContain('chat.queueSending');
+    expect(
+      container.querySelector(
+        '[data-chat-message-id="preparing"] [data-status]',
+      ),
+    ).not.toBeNull();
+  });
 
   it('reads as stopped while a Stop is unconfirmed', () => {
     render({ isLoading: true, stopping: true });
@@ -965,7 +997,7 @@ describe('manual virtual chat', () => {
     ).toBe('false');
     const thinking = container.querySelector('[data-thinking]');
     expect(thinking).not.toBeNull();
-    expect(thinking?.parentElement?.className).toBe('ml-1 px-4 py-2');
+    expect(thinking?.parentElement?.className).toContain('ml-1 px-4 py-2');
     expect(thinking?.parentElement?.parentElement?.className).toContain('pl-3');
     expect(thinking?.parentElement?.parentElement?.className).toContain(
       '--chat-scrollbar-width',
