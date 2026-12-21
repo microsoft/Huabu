@@ -151,7 +151,7 @@ it.each(['file', 'image'] as const)(
           expect(parts.slice(0, 2)).toEqual(
             ['missing.png', 'broken.png'].map((filename) => ({
               type: 'text',
-              text: `<attachment type="file" name="attachment" url="/api/canvas/readable/artifact/${filename}" />`,
+              text: `<attachment type="file" name="attachment" url="/api/canvas/readable/artifact/${filename}" error="read_failed" />`,
             })),
           );
           expect(parts[2]).toMatchObject({
@@ -159,9 +159,11 @@ it.each(['file', 'image'] as const)(
             text: expect.stringContaining('usable-content'),
           });
         } else {
-          // Ordinary unavailable image blobs keep their existing skip
-          // behavior; the usable image is still delivered.
           expect(parts).toEqual([
+            ...Array.from({ length: 2 }, () => ({
+              type: 'text',
+              text: expect.stringContaining('Image unavailable'),
+            })),
             {
               type: 'image',
               data: Buffer.from('usable-content').toString('base64'),

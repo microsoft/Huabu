@@ -85,8 +85,8 @@ async function measureNow(
   request: OffscreenMeasureRequest,
 ): Promise<StableHeight> {
   const host = await ensureHost();
-  // Unmount old images before changing the Space their resolver reads.
-  if (activeCanvasId !== request.canvasId) host.instance.setMarkdown('');
+  // Recreate NodeViews so another Note cannot inherit source/error state.
+  host.instance.setMarkdown('');
   activeCanvasId = request.canvasId;
   const { noteImageSizes = getNoteImageSizes(activeCanvasId) } = request;
   host.instance.setNoteImageSizes(activeCanvasId, noteImageSizes ?? undefined);
@@ -146,6 +146,7 @@ async function buildHost(): Promise<Host> {
     root: content,
     initialMarkdown: '',
     editable: false,
+    mermaidMode: 'render-only',
     previewMode: false,
     toolbarMode: 'none',
     noteImages: {},

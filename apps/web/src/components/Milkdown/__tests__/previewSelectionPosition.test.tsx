@@ -22,6 +22,7 @@ vi.mock('../createMilkdown', () => ({
     return {
       setAriaLabel: vi.fn(),
       setReadonly: vi.fn(),
+      setMermaidEnabled: vi.fn(),
       destroy: vi.fn(),
       getSelectionClientRect: mocks.getSelectionClientRect,
       getTextSelection: mocks.getTextSelection,
