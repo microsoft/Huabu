@@ -579,6 +579,24 @@ export class AcpAgentHandle<
     );
   }
 
+  private async readySession(
+    logger: AcpSessionLogger,
+  ): Promise<AcpSessionEntry> {
+    const entry = await this.ensureSession(logger);
+    // A fresh session may still be applying remembered mode/model settings.
+    await awaitSelectionReplay(entry);
+    return entry;
+  }
+
+  /** Connect without consuming the preamble, replaying text or calling session/prompt. */
+  async prepare({ logger }: AcpTurnCtx): Promise<void> {
+    if (this.spec.workloadType !== 'Deployment')
+      throw new Error('Only ACP Deployments can be prepared');
+    const entry = await this.readySession(logger);
+    if (this.closing) throw new Error('ACP handle is closed');
+    reportEntryState(entry);
+  }
+
   async *run(
     submission: TSubmission | null,
     ctx: AcpTurnCtx,
@@ -609,16 +627,7 @@ export class AcpAgentHandle<
     // eviction, initialize + session/new, and listener registration; a
     // hard failure (unbound profile / bridge down) throws here, surfacing
     // on the generator's first `next()` exactly as before.
-    const entry = await this.ensureSession(logger);
-
-    // If this call is what opened the session, it also kicked off the replay
-    // of the thread's remembered mode / model / config knobs. Prompting
-    // before that lands runs the turn under whatever defaults the agent
-    // booted with — precisely what the replay exists to prevent — so let it
-    // finish first. Bounded inside, so an unresponsive agent delays this
-    // turn rather than hanging it.
-    await awaitSelectionReplay(entry);
-
+    const entry = await this.readySession(logger);
     if (this.closing) throw new Error('ACP handle is closed');
     if (signal?.aborted) return;
 

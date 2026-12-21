@@ -115,6 +115,28 @@ describe('ACP durable history recovery', () => {
     acpSessionRegistry.remove('machine-a', spec.threadId, spec.namespace);
   });
 
+  it('prepares a Deployment and restores selections without consuming its first turn', async () => {
+    const { entry, prompt } = sessionEntry();
+    sessionMocks.ensureAcpSession.mockResolvedValue(entry);
+    const handle = new AcpAgentHandle(
+      { ...spec, spec: { ...spec.spec, initialPreamble: ['SYSTEM'] } },
+      durableContext(async () => ({ allowed: true, estimatedSize: 0 }), []),
+    );
+    const ctx = { overlay: emptyAcpOverlay(), logger };
+    await handle.prepare(ctx);
+    expect(sessionMocks.awaitSelectionReplay).toHaveBeenCalledWith(entry);
+    expect(sessionMocks.reportEntryState).toHaveBeenCalledWith(entry);
+    expect(prompt).not.toHaveBeenCalled();
+    for await (const event of handle.run(submission, ctx)) {
+      expect(event.type).not.toBe('error');
+    }
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(prompt.mock.calls[0]?.[1]).toEqual([
+      { type: 'text', text: 'SYSTEM' },
+      { type: 'text', text: 'current request' },
+    ]);
+  });
+
   it.each(['Deployment', 'Job'] as const)(
     'resolves %s runtime context without replaying saved environment',
     async (workloadType) => {
