@@ -7,6 +7,8 @@ import {
   SPACE_ASSISTANT_SSE_EVENTS,
   spaceAssistantSettingsSchema,
   spaceDispatchBodySchema,
+  spaceDispatchParamsSchema,
+  spaceDispatchQuerySchema,
 } from '@huabu/shared';
 
 import {
@@ -31,8 +33,6 @@ import type {
 } from '@huabu/shared';
 import type { FastifyPluginAsync } from 'fastify';
 
-const dispatchParamsSchema = z.object({ requestId: z.string().min(1) });
-const canvasQuerySchema = z.object({ canvasId: z.string().min(1) });
 const preheatBodySchema = z.strictObject({ canvasId: z.string().min(1) });
 
 const TERMINAL = new Set(['done', 'failed']);
@@ -113,14 +113,14 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
   app.get<{ Reply: ApiResult<SpaceDispatchView> }>(
     '/dispatches/:requestId',
     async (request, reply) => {
-      const params = dispatchParamsSchema.safeParse(request.params);
-      const query = canvasQuerySchema.safeParse(request.query);
+      const params = spaceDispatchParamsSchema.safeParse(request.params);
+      const query = spaceDispatchQuerySchema.safeParse(request.query);
       if (!params.success || !query.success)
         return reply.code(400).send({ message: 'Invalid request' });
-      const view = await spaceDispatchService.get(
-        params.data.requestId,
-        query.data.canvasId,
-      );
+      const view = await spaceDispatchService.get({
+        ...params.data,
+        ...query.data,
+      });
       if (!view) return reply.code(404).send({ message: 'Dispatch not found' });
       return view;
     },
@@ -128,23 +128,22 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
 
   // Progress of one dispatch: its current view, then each change, until it settles.
   app.get('/dispatches/:requestId/events', async (request, reply) => {
-    const params = dispatchParamsSchema.safeParse(request.params);
-    const query = canvasQuerySchema.safeParse(request.query);
+    const params = spaceDispatchParamsSchema.safeParse(request.params);
+    const query = spaceDispatchQuerySchema.safeParse(request.query);
     if (!params.success || !query.success)
       return reply.code(400).send({ message: 'Invalid request' });
-    const { requestId } = params.data;
+    const key = { ...params.data, ...query.data };
     // Listen before reading the current view, so a change in between is not lost.
     const early: SpaceDispatchView[] = [];
     const stream: { live?: (view: SpaceDispatchView) => void } = {};
-    const stop = spaceDispatchService.subscribe(
-      { canvasId: query.data.canvasId, requestId },
-      (view) => (stream.live ? stream.live(view) : early.push(view)),
+    const stop = spaceDispatchService.subscribe(key, (view) =>
+      stream.live ? stream.live(view) : early.push(view),
     );
     // A client that leaves while the dispatch is looked up must not leave the listener behind.
     request.raw.once('close', stop);
     let first: SpaceDispatchView | undefined;
     try {
-      first = await spaceDispatchService.get(requestId, query.data.canvasId);
+      first = await spaceDispatchService.get(key);
     } catch (error) {
       stop();
       throw error;

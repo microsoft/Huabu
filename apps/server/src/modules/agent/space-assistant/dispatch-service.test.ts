@@ -173,7 +173,7 @@ async function settled(
     v.phase === 'done' || v.phase === 'failed',
 ): Promise<SpaceDispatchView> {
   for (let i = 0; i < 200; i++) {
-    const view = await service.get(requestId, 'space-1');
+    const view = await service.get({ ...key(requestId), workspaceId: ws.id });
     if (view && want(view)) return view;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
@@ -574,17 +574,19 @@ describe('SpaceDispatchService', () => {
     await service.submit(body('r1'));
     await settled(service, 'r1');
     // An id is the page's choice within its Space: another Space's is another dispatch.
-    expect(await service.get('r1', 'space-2')).toBeUndefined();
+    expect(
+      await service.get({ ...key('r1'), canvasId: 'space-2' }),
+    ).toBeUndefined();
     // Another Workspace holds its own dispatches: this id is not in it.
     ws.id = 'w2';
-    expect(await service.get('r1', 'space-1')).toBeUndefined();
+    expect(await service.get(key('r1'))).toBeUndefined();
     ws.id = 'w1';
     // The same id from another person is refused, not answered.
     ws.owner = 'someone-else';
     await expect(service.submit(body('r1'))).rejects.toBeInstanceOf(
       DispatchConflictError,
     );
-    expect(await service.get('r1', 'space-1')).toBeUndefined();
+    expect(await service.get(key('r1'))).toBeUndefined();
   });
 
   it('runs a dispatch only as the person who sent it', async () => {
@@ -781,7 +783,7 @@ describe('SpaceDispatchService', () => {
     await service.submit(body('r1'));
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(deps.decide).not.toHaveBeenCalled();
-    expect((await service.get('r1', 'space-1'))?.phase).toBe('queued');
+    expect((await service.get(key('r1')))?.phase).toBe('queued');
     ws.leaseRefused = false;
     advance(5_000);
     service.kick();
@@ -1132,8 +1134,9 @@ describe('SpaceDispatchService', () => {
     // The other Workspace's dispatch runs and settles though this id is running in the first.
     const view = await settled(service, 'r1');
     expect(view.phase).toBe('done');
+    expect(await service.get(key('r1'))).toBeUndefined();
     ws.id = 'w1';
-    expect((await service.get('r1', 'space-1'))?.phase).not.toBe('done');
+    expect((await service.get(key('r1')))?.phase).not.toBe('done');
     // And the first Workspace's listener did not hear the other's outcome.
     expect(heard).not.toContain('done');
   });

@@ -101,6 +101,16 @@ export const spaceDispatchShapeSchema = z.strictObject({
 
 export type SpaceDispatchPayload = z.infer<typeof spaceDispatchShapeSchema>;
 
+export const spaceDispatchParamsSchema = spaceDispatchShapeSchema.pick({
+  requestId: true,
+});
+export type SpaceDispatchParams = z.infer<typeof spaceDispatchParamsSchema>;
+export const spaceDispatchQuerySchema = z.strictObject({
+  workspaceId: idSchema,
+  canvasId: idSchema,
+});
+export type SpaceDispatchQuery = z.infer<typeof spaceDispatchQuerySchema>;
+
 /**
  * Body for `POST /api/space-assistant/dispatches`. The message must be one
  * `POST /api/agent` would accept, since it is queued into a conversation's

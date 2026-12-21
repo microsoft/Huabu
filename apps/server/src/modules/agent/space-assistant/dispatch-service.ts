@@ -325,31 +325,20 @@ export class SpaceDispatchService {
   }
 
   /** The current view of a dispatch of this Space, or `undefined` when there is none. */
-  async get(
-    requestId: string,
-    canvasId: string,
-  ): Promise<SpaceDispatchView | undefined> {
-    const record = await this.deps.store.get({
-      canvasId,
-      requestId,
-      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
-    });
+  async get(key: DispatchKey): Promise<SpaceDispatchView | undefined> {
+    if (key.workspaceId !== getWorkspaceHandle()?.workspaceId) return undefined;
+    const record = await this.deps.store.get(key);
+    if (!record || !this.ownedHere(record, key.canvasId)) return undefined;
     this.kick();
-    return record && this.ownedHere(record, canvasId)
-      ? this.view(record)
-      : undefined;
+    return this.view(record);
   }
 
   /** Be told each time the dispatch's view changes. Returns how to stop. */
   subscribe(
-    key: Pick<DispatchKey, 'canvasId' | 'requestId'>,
+    key: DispatchKey,
     listener: (view: SpaceDispatchView) => void,
   ): () => void {
-    // The Workspace of the caller, so another Workspace's dispatch of the same ids is not heard.
-    const id = idOf({
-      ...key,
-      workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
-    });
+    const id = idOf(key);
     const set = this.listeners.get(id) ?? new Set();
     set.add(listener);
     this.listeners.set(id, set);

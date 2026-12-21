@@ -128,6 +128,27 @@ describe('RouterPool', () => {
     expect(fake.events).toEqual(['start', 'stopped']);
   });
 
+  it('drains an eviction without starting its waiting replacements on shutdown', async () => {
+    const pool = newPool();
+    await pool.ensure('a', 'claude');
+    let resume!: () => void;
+    fake.stopGate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const replacements = Promise.allSettled([
+      pool.ensure('a', 'other'),
+      pool.ensure('a', 'claude'),
+    ]);
+    const closing = pool.stopAll();
+    resume();
+    await closing;
+    expect(await replacements).toMatchObject([
+      { status: 'rejected', reason: { reason: 'router_unavailable' } },
+      { status: 'rejected', reason: { reason: 'router_unavailable' } },
+    ]);
+    expect(fake.events).toEqual(['start', 'stopped']);
+  });
+
   it('keeps one router per Space', async () => {
     const pool = newPool();
     const a = await pool.ensure('a', 'claude');
@@ -182,13 +203,13 @@ describe('RouterPool', () => {
     expect(first?.stopped).toBe(true);
   });
 
-  it('does not close a router that is deciding for another Profile', async () => {
+  it('neither reuses nor closes a busy router for another Profile', async () => {
     const pool = newPool();
     const working = pool.decide('a', 'claude', 'x', [], options);
     await vi.waitFor(() => expect(fake.instances[0]?.busy).toBe(true));
-    const other = await pool.ensure('a', 'other');
-    // It is used as it is; replacing it would cut the message it is deciding.
-    expect(other).toBe(fake.instances[0]);
+    await expect(pool.ensure('a', 'other')).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
     expect(fake.instances).toHaveLength(1);
     expect(fake.instances[0]?.stopped).toBe(false);
     fake.instances[0]?.release?.();
@@ -260,11 +281,30 @@ describe('RouterPool', () => {
     if (first) first.healthy = false;
     fake.events.length = 0;
     const replacement = pool.ensure('a', 'claude');
+    const concurrent = pool.ensure('a', 'claude');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.events).toEqual([]);
     open();
-    await replacement;
+    expect(await concurrent).toBe(await replacement);
     expect(fake.events).toEqual(['stopped', 'start']);
+  });
+
+  it('rechecks the Profile claimed while another Space was closing', async () => {
+    const pool = newPool({ maxLive: 1 });
+    await pool.ensure('b', 'other');
+    let resume!: () => void;
+    fake.stopGate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const waiting = pool.ensure('a', 'claude');
+    const working = pool.decide('a', 'other', 'x', [], options);
+    await vi.waitFor(() => expect(fake.instances[1]?.busy).toBe(true));
+    resume();
+    await expect(waiting).rejects.toMatchObject({
+      reason: 'router_unavailable',
+    });
+    fake.instances[1]?.release?.();
+    await working;
   });
 
   it('forgets a router that failed to start, as the reason the caller sees', async () => {

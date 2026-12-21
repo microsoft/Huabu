@@ -93,8 +93,6 @@ export class RouterPool {
         'router_unavailable',
         'The router could not start a moment ago',
       );
-    // The old router's close must not land after the new one has started.
-    await this.stopping.get(key);
     // Everything below is for the Workspace this call began in.
     const sameWorkspace = () => {
       this.assertOpen();
@@ -104,37 +102,43 @@ export class RouterPool {
           'The Workspace changed while the router was being prepared',
         );
     };
-    sameWorkspace();
-    let entry = this.entries.get(key);
-    const differs = entry !== undefined && entry.profileId !== profileId;
-    // One that is still starting is judged once it has started, not before.
-    if (entry && (differs || (!entry.ready && !entry.router.healthy))) {
-      if (entry.ready) {
-        await entry.ready.catch(() => undefined);
-        sameWorkspace();
-        if (this.entries.get(key) !== entry)
-          return this.ensure(spaceId, profileId, onStarting);
-      }
-      // A router that is deciding is not closed under its message for another
-      // person's Profile: it is used as it is, and replaced when it is idle.
-      if (
-        !entry.router.healthy ||
-        (entry.profileId !== profileId && !entry.router.busy)
-      ) {
-        await this.evict(key);
-        sameWorkspace();
-        entry = undefined;
-      }
-    }
-    if (entry) {
-      entry.lastUsed = Date.now();
-      if (entry.ready) onStarting?.();
-      await entry.ready;
+    // After any wait, recheck both the closing thread and the current Profile
+    // before claiming a slot. Another caller may have replaced either.
+    for (;;) {
       sameWorkspace();
-      return entry.router;
-    }
-    // Reclaiming takes a moment; look again afterwards, since others may have taken the slot.
-    while (this.entries.size >= this.config.maxLive) {
+      const closing = this.stopping.get(key);
+      if (closing) {
+        await closing;
+        continue;
+      }
+      const entry = this.entries.get(key);
+      if (entry) {
+        if (entry.profileId !== profileId) {
+          if (entry.ready) {
+            await entry.ready.catch(() => undefined);
+            continue;
+          }
+          if (entry.router.busy)
+            throw new RouterError(
+              'router_unavailable',
+              'The router is busy with a different Profile',
+            );
+          await this.evict(key);
+          continue;
+        }
+        if (entry.ready) {
+          onStarting?.();
+          await entry.ready;
+          continue;
+        }
+        if (!entry.router.healthy) {
+          await this.evict(key);
+          continue;
+        }
+        entry.lastUsed = Date.now();
+        return entry.router;
+      }
+      if (this.entries.size < this.config.maxLive) break;
       const victim = this.leastRecentlyUsedIdle();
       if (!victim)
         throw new RouterError(
@@ -142,14 +146,6 @@ export class RouterPool {
           'Every router is busy and the pool is full',
         );
       await this.evict(victim);
-    }
-    sameWorkspace();
-    const taken = this.entries.get(key);
-    if (taken) {
-      taken.lastUsed = Date.now();
-      await taken.ready;
-      sameWorkspace();
-      return taken.router;
     }
     const { maxLive: _maxLive, idleMs: _idleMs, ...routerConfig } = this.config;
     const router = new SpaceRouter(spaceId, { ...routerConfig, profileId });
@@ -200,10 +196,16 @@ export class RouterPool {
       options.onPhase?.('starting'),
     );
     const entry = this.entries.get(key);
+    if (
+      routerKey(spaceId) !== key ||
+      entry?.router !== router ||
+      entry.profileId !== profileId
+    )
+      throw new RouterError('router_unavailable', 'The router was replaced');
     try {
       return await router.decide(message, workers, options);
     } finally {
-      if (entry) entry.lastUsed = Date.now();
+      entry.lastUsed = Date.now();
       // A failed turn leaves the session unusable; replace it for the next message.
       if (!router.healthy && this.entries.get(key)?.router === router)
         void this.evict(key);

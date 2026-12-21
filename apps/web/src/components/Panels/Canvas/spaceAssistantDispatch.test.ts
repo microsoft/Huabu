@@ -153,7 +153,22 @@ describe('sendToSpaceAssistant', () => {
       placement: { x: expect.any(Number), y: expect.any(Number) },
     });
     expect(body.requestId).toMatch(/^request-/);
+    expect(mocks.watch).toHaveBeenCalledWith(
+      body.requestId,
+      { canvasId: 'space-1', workspaceId: 'w1' },
+      expect.any(Function),
+    );
     expect(body.placement).toEqual({ x: cards()[0]?.x, y: cards()[0]?.y });
+  });
+
+  it('does not reconnect into another Workspace after the submission returns', async () => {
+    mocks.submit.mockImplementationOnce(async () => {
+      mocks.workspace.workspaceId = 'w2';
+      return view('queued');
+    });
+    expect(await send()).toBe(true);
+    expect(mocks.watch).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(0);
   });
 
   it('sends the words of the selected notes for the router, which the selection context lacks', async () => {

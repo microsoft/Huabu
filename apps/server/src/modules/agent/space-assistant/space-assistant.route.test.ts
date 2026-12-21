@@ -192,17 +192,28 @@ describe('space assistant routes', () => {
   it('answers a dispatch only for the Space it was asked about', async () => {
     const server = await app();
     mocks.service.get.mockImplementation(
-      async (_id: string, canvasId: string) =>
-        canvasId === 'space-1' ? view('done') : undefined,
+      async ({
+        canvasId,
+        workspaceId,
+      }: Pick<typeof validBody, 'canvasId' | 'workspaceId'>) =>
+        canvasId === 'space-1' && workspaceId === 'w1'
+          ? view('done')
+          : undefined,
     );
     const ok = await server.inject(
-      '/api/space-assistant/dispatches/req-1?canvasId=space-1',
+      '/api/space-assistant/dispatches/req-1?canvasId=space-1&workspaceId=w1',
     );
     expect(ok.statusCode).toBe(200);
     const other = await server.inject(
-      '/api/space-assistant/dispatches/req-1?canvasId=space-2',
+      '/api/space-assistant/dispatches/req-1?canvasId=space-2&workspaceId=w1',
     );
     expect(other.statusCode).toBe(404);
+    for (const suffix of ['', '/events']) {
+      const response = await server.inject(
+        `/api/space-assistant/dispatches/req-1${suffix}?canvasId=space-1`,
+      );
+      expect(response.statusCode).toBe(400);
+    }
     expect(
       (await server.inject('/api/space-assistant/dispatches/req-1')).statusCode,
     ).toBe(400);
@@ -245,8 +256,14 @@ describe('space assistant routes', () => {
     );
     mocks.service.get.mockResolvedValue(view('thinking'));
     const response = await server.inject(
-      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1',
+      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1&workspaceId=w1',
     );
+    const key = { workspaceId: 'w1', canvasId: 'space-1', requestId: 'req-1' };
+    expect(mocks.service.subscribe).toHaveBeenCalledWith(
+      key,
+      expect.any(Function),
+    );
+    expect(mocks.service.get).toHaveBeenCalledWith(key);
     const phases = response.body
       .split('\n\n')
       .filter(Boolean)
@@ -260,7 +277,7 @@ describe('space assistant routes', () => {
     mocks.service.subscribe.mockReturnValue(unsubscribe);
     mocks.service.get.mockRejectedValue(new Error('storage down'));
     const response = await server.inject(
-      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1',
+      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1&workspaceId=w1',
     );
     expect(response.statusCode).toBe(500);
     expect(unsubscribe).toHaveBeenCalled();
@@ -276,7 +293,7 @@ describe('space assistant routes', () => {
       },
     );
     const response = await server.inject(
-      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1',
+      '/api/space-assistant/dispatches/req-1/events?canvasId=space-1&workspaceId=w1',
     );
     expect(response.headers['content-type']).toBe('text/event-stream');
     const events = response.body

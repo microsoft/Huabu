@@ -178,7 +178,7 @@ async function until(
   want: (view: SpaceDispatchView) => boolean,
 ): Promise<SpaceDispatchView> {
   for (let i = 0; i < 300; i++) {
-    const view = await service.get('r1', 'space-1');
+    const view = await service.get(body('r1'));
     if (view && want(view)) return view;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -210,7 +210,7 @@ describe('a dispatch across a restart', () => {
       await vi.waitFor(async () =>
         expect((await dispatchStore.open())[0]?.outcome?.threadId).toBeTruthy(),
       );
-      expect((await first.get('r1', 'space-1'))?.phase).toBe('delivering');
+      expect((await first.get(body('r1')))?.phase).toBe('delivering');
       first.stop();
       world.status = 'failed';
       const second = boot(decision);

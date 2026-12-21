@@ -24,8 +24,12 @@ export const routes = {
   agentDefaults: '/agent/defaults',
   spaceAssistantSettings: '/space-assistant/settings',
   spaceAssistantDispatches: '/space-assistant/dispatches',
-  spaceAssistantDispatchEvents: (requestId: string, canvasId: string) =>
-    `/space-assistant/dispatches/${enc(requestId)}/events?canvasId=${enc(canvasId)}`,
+  spaceAssistantDispatchEvents: (
+    requestId: string,
+    canvasId: string,
+    workspaceId: string,
+  ) =>
+    `/space-assistant/dispatches/${enc(requestId)}/events?canvasId=${enc(canvasId)}&workspaceId=${enc(workspaceId)}`,
   spaceAssistantPreheat: '/space-assistant/preheat',
   agentConversationOwner: (canvasId: string, threadId: string) =>
     `/agent/owner/${enc(threadId)}?canvasId=${enc(canvasId)}`,

@@ -28,6 +28,7 @@ import type {
   AgentBinding,
   SpaceAssistantTurn,
   SpaceDispatchBody,
+  SpaceDispatchQuery,
 } from '@huabu/shared';
 import type { NestableNode } from '@huabu/shared/canvas-engine';
 
@@ -256,7 +257,7 @@ export async function sendToSpaceAssistant(
   }
   void follow(
     requestId,
-    canvasId,
+    { canvasId, workspaceId },
     send.agentBinding,
     (text) => {
       // Once the card says it is slow, only a different reason replaces that.
@@ -270,16 +271,23 @@ export async function sendToSpaceAssistant(
 /** Follow the dispatch and show its progress, then hand over to the node. */
 async function follow(
   requestId: string,
-  canvasId: string,
+  query: SpaceDispatchQuery,
   binding: AgentBinding,
   say: (status: string) => void,
   clear: () => void,
 ): Promise<void> {
+  const { canvasId, workspaceId } = query;
+  const stillHere = () => {
+    const current = useWorkspaceStore.getState();
+    return current.workspaceId === workspaceId && !current.isSyncing;
+  };
   let last: SpaceDispatchView | undefined;
   let swapping = false;
   for (let attempt = 0; attempt <= WATCH_RETRIES; attempt++) {
     try {
-      await watchSpaceDispatch(requestId, canvasId, (view) => {
+      if (!stillHere()) return clear();
+      await watchSpaceDispatch(requestId, query, (view) => {
+        if (!stillHere()) return;
         last = view;
         if (
           view.outcome?.kind === 'new_worker' &&
@@ -298,10 +306,12 @@ async function follow(
     }
     await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
   }
+  if (!stillHere()) return clear();
   if (last?.phase === 'done' && last.outcome) {
     if (last.outcome.kind === 'new_worker')
       await waitForNode(canvasId, last.outcome.nodeId);
     clear();
+    if (!stillHere()) return;
     if (last.outcome.unconfirmed) {
       toast(
         i18n.t('spaceAssistant.maybeNotDelivered', {

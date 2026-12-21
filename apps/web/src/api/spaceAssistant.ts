@@ -8,6 +8,7 @@ import { readSSEStream } from './_sse';
 import type {
   SpaceAssistantSettings,
   SpaceDispatchBody,
+  SpaceDispatchQuery,
   SpaceDispatchView,
 } from '@huabu/shared';
 
@@ -54,12 +55,14 @@ export function preheatSpaceAssistant(canvasId: string): Promise<void> {
 /** Follow a dispatch until it settles, calling `onView` for each change. */
 export async function watchSpaceDispatch(
   requestId: string,
-  canvasId: string,
+  { canvasId, workspaceId }: SpaceDispatchQuery,
   onView: (view: SpaceDispatchView) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(
-    apiUrl(routes.spaceAssistantDispatchEvents(requestId, canvasId)),
+    apiUrl(
+      routes.spaceAssistantDispatchEvents(requestId, canvasId, workspaceId),
+    ),
     { signal, cache: 'no-store' },
   );
   if (!response.ok)
