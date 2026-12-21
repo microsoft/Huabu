@@ -1202,6 +1202,7 @@ async function executePreparedAgentTurn(
     ...createAgentTurnUserMessage(prepared),
     requestId,
     queuedTurnId: callbacks.queuedTurnId,
+    delivery: 'confirming' as const,
     sendingSince: Date.now(),
   };
   const userMessageId = userMessage.id;
@@ -1378,6 +1379,7 @@ async function executePreparedAgentTurn(
     const assistantId = createId('message');
     const streamContext = { threadId, assistantId, userMessageId };
     let eventContext: StreamEventContext | undefined;
+    let receivedOutput = false;
 
     // Guard: ensure only one of onError / catch adds an error status
     let errorHandled = false;
@@ -1520,7 +1522,13 @@ async function executePreparedAgentTurn(
           onEvent: (event: AgentStreamEvent) => {
             if (streamClaim.signal.aborted) return;
             // Older transports may stream without an acceptance envelope.
-            if (event.type !== 'meta') showMessage();
+            if (!receivedOutput && event.type !== 'meta') {
+              receivedOutput = true;
+              if (!result.accepted) {
+                showMessage();
+                markDelivery();
+              }
+            }
             if (event.type === 'done') {
               result.completedNormally =
                 inkTurnOutcome(event.data.meta?.stopReason) === 'done';

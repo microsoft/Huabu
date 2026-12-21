@@ -11,6 +11,7 @@ import { ThreadChatInput } from '@/components/Panels/ChatPanel/ThreadChatInput';
 import { ChatSessionProvider } from '@/hooks/useChatSession';
 import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import useCanvasStore from '@/store/canvasStore';
+import { keepUnsentMessages } from '@/store/chatHistoryCache';
 import {
   selectThreadExcludeCanvasSelection,
   selectThreadIsLoading,
@@ -4435,8 +4436,15 @@ describe('shared Agent turn input', () => {
       expect(current.pendingQuotedComments).toHaveLength(1);
     });
 
-    it('retains the exact retry snapshot when preparation rejects before transport', async () => {
-      mocks.save.mockRejectedValueOnce(new Error('Save conflict'));
+    it('retains the exact retry snapshot across a history refresh during a failed save', async () => {
+      mocks.save.mockImplementationOnce(async () => {
+        const chat = useChatStore.getState();
+        chat.setMessages(
+          session.threadId,
+          keepUnsentMessages(selectThreadMessages(chat, session.threadId), []),
+        );
+        throw new Error('Save conflict');
+      });
       await act(async () => hook.startStream('Hello', 'operate'));
       const current = useChatStore.getState().threadsById[session.threadId];
       expect(current.draft).toBe('');
@@ -4449,6 +4457,39 @@ describe('shared Agent turn input', () => {
         },
       ]);
       expect(mocks.stream).not.toHaveBeenCalled();
+    });
+
+    it('stops showing Sending on a queued legacy stream before completion', async () => {
+      mocks.stream.mockImplementationOnce(
+        async (_content, threadId, _mode, callbacks: AgentStreamCallbacks) => {
+          callbacks.onEvent({
+            type: 'text_delta',
+            data: { content: 'Streaming' },
+          });
+          expect(
+            selectThreadMessages(useChatStore.getState(), threadId),
+          ).toMatchObject([
+            {
+              role: 'user',
+              queuedTurnId: 'legacy',
+              sendingSince: undefined,
+              delivery: undefined,
+            },
+            {
+              role: 'assistant',
+              segments: [{ kind: 'text', text: 'Streaming' }],
+            },
+          ]);
+          callbacks.onEvent({ type: 'done', data: { message: 'Done' } });
+          callbacks.onComplete();
+        },
+      );
+      await act(async () => {
+        const result = await dispatchAgentTurn(request(), {
+          queuedTurnId: 'legacy',
+        });
+        expect(result.status).toBe('completed');
+      });
     });
 
     it.each(['preflight', 'transport'])(

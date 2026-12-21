@@ -22,6 +22,7 @@ import { useAcpThreadChangesStore } from '@/store/acpThreadChangesStore';
 import {
   HISTORY_PAGE_TURNS,
   keepUnsentMessages,
+  reconcileInboxFailures,
   MAX_HISTORY_PAGES,
 } from '@/store/chatHistoryCache';
 import {
@@ -208,9 +209,22 @@ function historyTurnsToMessages(
   );
 }
 
-function applyInitialHistoryPage(response: AgentHistoryPageResponse): void {
-  const state = useChatStore.getState();
+function hydrateHistoryMessages(
+  response: AgentHistoryPageResponse,
+  canvasId: string,
+): ChatMessage[] {
   const messages = historyTurnsToMessages(response.turns);
+  const thread = useChatStore.getState().threadsById[response.threadId];
+  return thread?.serverInboxCanvasId === canvasId
+    ? reconcileInboxFailures(messages, thread.queuedTurns, canvasId)
+    : messages;
+}
+
+function applyInitialHistoryPage(
+  response: AgentHistoryPageResponse,
+  messages: ChatMessage[],
+): void {
+  const state = useChatStore.getState();
   state.setMessages(
     response.threadId,
     keepUnsentMessages(
@@ -341,7 +355,7 @@ function applyLatestHistoryWindow(
     useChatStore.getState(),
     window.response.threadId,
   );
-  const incoming = historyTurnsToMessages(window.response.turns);
+  const incoming = hydrateHistoryMessages(window.response, canvasId);
   const aliases = new Map<string, string>();
   const content = (message: ChatMessage) =>
     message.role === 'user'
@@ -410,7 +424,7 @@ function applyLatestHistoryWindow(
     );
     return;
   }
-  applyInitialHistoryPage(window.response);
+  applyInitialHistoryPage(window.response, incoming);
   useChatStore
     .getState()
     .setHistoryPages(window.response.threadId, window.pages);
@@ -743,7 +757,7 @@ export function useChatHistory(
         )
           return;
         const state = useChatStore.getState();
-        const messages = historyTurnsToMessages(response.turns);
+        const messages = hydrateHistoryMessages(response, ownerCanvasId);
         state.setHistoryPages(threadId, [
           {
             before: requestedBefore,
@@ -813,7 +827,7 @@ export function useChatHistory(
         .fetchHistoryPage(threadId, ownerCanvasId, page.limit, page.before)
         .then((response) => {
           if (!isCurrentPage()) return;
-          const messages = historyTurnsToMessages(response.turns);
+          const messages = hydrateHistoryMessages(response, ownerCanvasId);
           const ids = new Set(messages.map((message) => message.id));
           if (page.messageIds.some((id) => !ids.has(id))) {
             staleCursor.current = threadId;

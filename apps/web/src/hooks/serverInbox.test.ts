@@ -4,6 +4,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentInboxApi } from '@/api/agentInbox';
+import {
+  keepUnsentMessages,
+  reconcileInboxFailures,
+  supersededFailedStarts,
+} from '@/store/chatHistoryCache';
 import { selectThreadIsLoading, useChatStore } from '@/store/chatStore';
 
 import {
@@ -121,6 +126,70 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it.each(['history', 'inbox'])(
+    'keeps one removable failure after a reload with %s first',
+    async (first) => {
+      const chat = useChatStore.getState();
+      const { threadId, ownerCanvasId } = session;
+      const current = () => useChatStore.getState().threadsById[threadId];
+      chat.addMessage(threadId, {
+        id: 'original',
+        role: 'user',
+        requestId: 'r',
+        content: 'same',
+        delivery: 'undelivered',
+        failedInboxCanvasId: ownerCanvasId,
+      });
+      mocks.get.mockResolvedValueOnce({
+        paused: true,
+        revision: 5,
+        messages: [{ ...remote('r'), status: 'failed', error: 'Unavailable' }],
+      });
+      if (first === 'inbox') await refreshServerInbox(session);
+      const hydrated = reconcileInboxFailures(
+        [
+          {
+            id: 't:0',
+            historyTurnId: 't',
+            role: 'user',
+            requestId: 'r',
+            content: 'same',
+            delivery: 'undelivered',
+          },
+          {
+            id: 'other:0',
+            historyTurnId: 'other',
+            role: 'user',
+            requestId: 'other',
+            content: 'same',
+          },
+        ],
+        current().queuedTurns,
+        ownerCanvasId,
+      );
+      chat.setMessages(
+        threadId,
+        keepUnsentMessages(current().messages, hydrated),
+      );
+      if (first === 'history') await refreshServerInbox(session);
+      expect(current().messages).toMatchObject([
+        {
+          id: 't:0',
+          delivery: 'undelivered',
+          failedInboxCanvasId: ownerCanvasId,
+        },
+        { id: 'other:0' },
+      ]);
+      expect(supersededFailedStarts(current().messages).size).toBe(0);
+      mocks.remove.mockRejectedValueOnce(new Error('Removal failed'));
+      await expect(retryQueuedTurn(session, 'r')).rejects.toThrow(
+        'Removal failed',
+      );
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(current().queuedTurns).toHaveLength(1);
+    },
+  );
+
   it.each(['failed', 'uncertain'] as const)(
     'allows explicit replacement only for a failed delivery: %s',
     async (status) => {

@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import type { QueuedAgentTurn } from './chatStore';
 import type { ChatMessage } from './chatTypes';
 
 /** Page bodies live only in thread.messages; this directory survives eviction. */
@@ -25,23 +26,84 @@ export function isProtectedHistoryMessage(message: ChatMessage): boolean {
   );
 }
 
+/** Inbox and history load independently. Bind the failure controls whichever arrives last. */
+export function reconcileInboxFailures(
+  messages: ChatMessage[],
+  turns: readonly QueuedAgentTurn[],
+  ownerCanvasId: string,
+): ChatMessage[] {
+  const failures = new Map(
+    turns
+      .filter(
+        (turn) =>
+          turn.retryableInboxFailure &&
+          turn.prepared.session.ownerCanvasId === ownerCanvasId,
+      )
+      .map((turn) => [turn.id, turn]),
+  );
+  if (
+    !failures.size &&
+    !messages.some(
+      (message) =>
+        message.role === 'user' &&
+        message.failedInboxCanvasId === ownerCanvasId,
+    )
+  )
+    return messages;
+  return messages.flatMap((message): ChatMessage[] => {
+    if (message.role !== 'user' || !message.requestId) return [message];
+    const failure = failures.get(message.requestId);
+    if (
+      failure &&
+      (message.delivery === 'undelivered' ||
+        message.failedInboxCanvasId === ownerCanvasId)
+    ) {
+      return [
+        {
+          ...message,
+          failedInboxCanvasId: ownerCanvasId,
+          delivery: 'undelivered',
+          sendingSince: undefined,
+          deliveryError: failure.inboxError ?? message.deliveryError,
+        },
+      ];
+    }
+    if (message.failedInboxCanvasId !== ownerCanvasId) return [message];
+    return message.historyTurnId
+      ? [{ ...message, failedInboxCanvasId: undefined }]
+      : [];
+  });
+}
+
 /**
  * Carry the messages the page sent and has no turn for from `current` into
  * `next`, a transcript rebuilt from server history. Each keeps its place:
  * directly after the last persisted turn that preceded it, or first when that
- * turn is no longer loaded. One whose delivery is still being confirmed gives
- * way to a newer turn in history with the same content.
+ * turn is no longer loaded. A local attempt gives way to the history entry
+ * with its request ID, including a durable failure.
  */
 export function keepUnsentMessages(
   current: readonly ChatMessage[],
   next: ChatMessage[],
 ): ChatMessage[] {
   const present = new Set(next.map((message) => message.id));
+  const requests = new Set(
+    next.flatMap((message) =>
+      message.role === 'user' && message.historyTurnId && message.requestId
+        ? [message.requestId]
+        : [],
+    ),
+  );
   const kept: { after?: string; message: ChatMessage }[] = [];
   let lastTurn: string | undefined;
   for (const message of current) {
     if (message.historyTurnId) lastTurn = message.historyTurnId;
-    if (message.role === 'user' && message.delivery && !present.has(message.id))
+    if (
+      message.role === 'user' &&
+      message.delivery &&
+      !present.has(message.id) &&
+      !(message.requestId && requests.has(message.requestId))
+    )
       kept.push({ after: lastTurn, message });
   }
   if (kept.length === 0) return next;
@@ -54,21 +116,6 @@ export function keepUnsentMessages(
       (after === undefined || result[anchor]?.historyTurnId !== after)
     )
       anchor -= 1;
-    // Two independent submissions can have exactly the same content.
-    if (
-      message.role === 'user' &&
-      message.delivery === 'confirming' &&
-      message.requestId &&
-      result
-        .slice(anchor + 1)
-        .some(
-          (later) =>
-            later.role === 'user' &&
-            later.historyTurnId &&
-            later.requestId === message.requestId,
-        )
-    )
-      continue;
     result.splice(anchor + 1, 0, message);
   }
   return result;
@@ -91,6 +138,7 @@ export function supersededFailedStarts(
       later &&
       message?.role === 'user' &&
       message.delivery === 'undelivered' &&
+      !message.failedInboxCanvasId &&
       message.historyTurnId
     )
       ids.add(message.id);

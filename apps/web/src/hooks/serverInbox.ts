@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import { agentInboxApi } from '@/api/agentInbox';
+import { reconcileInboxFailures } from '@/store/chatHistoryCache';
 import {
   selectThreadBinding,
   selectThreadSettings,
@@ -147,32 +148,11 @@ export async function refreshServerInbox(
           },
         };
       });
-    const messages = thread.messages.some(
-      (message) =>
-        message.role === 'user' &&
-        message.failedInboxCanvasId === session.ownerCanvasId,
-    )
-      ? thread.messages.flatMap((message) => {
-          if (
-            message.role !== 'user' ||
-            message.failedInboxCanvasId !== session.ownerCanvasId
-          )
-            return [message];
-          const failed = remote.find(
-            (turn) =>
-              turn.id === message.requestId && turn.retryableInboxFailure,
-          );
-          if (!failed) return [];
-          return [
-            {
-              ...message,
-              delivery: 'undelivered' as const,
-              sendingSince: undefined,
-              deliveryError: failed.inboxError,
-            },
-          ];
-        })
-      : thread.messages;
+    const messages = reconcileInboxFailures(
+      thread.messages,
+      remote,
+      session.ownerCanvasId,
+    );
     return {
       threadsById: {
         ...state.threadsById,

@@ -844,11 +844,18 @@ export const ChatPanel = ({
   const holdQueue = notReady !== undefined;
   // Space-less queues use the streaming POST themselves. While the head
   // waits for acceptance, the previous transcript turn is not streaming.
-  const waitingForQueueHead = useChatStore(
-    (state) =>
-      !ownerCanvasId &&
-      state.threadsById[threadId]?.queuedTurns[0]?.status === 'sending',
-  );
+  const waitingForQueueHead = useChatStore((state) => {
+    if (ownerCanvasId) return false;
+    const thread = state.threadsById[threadId];
+    const head = thread?.queuedTurns[0];
+    return (
+      head?.status === 'sending' &&
+      !thread.messages.some(
+        (message) =>
+          message.role === 'user' && message.queuedTurnId === head.id,
+      )
+    );
+  });
   useEffect(
     () =>
       holdQueue ? holdAgentTurnQueue({ threadId, ownerCanvasId }) : undefined,
