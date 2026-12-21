@@ -2335,7 +2335,11 @@ export async function createMilkdown(
     },
     featureConfigs: {
       [Crepe.Feature.CodeMirror]: {
-        extensions: [CodeMirrorView.lineWrapping],
+        extensions: [
+          CodeMirrorView.lineWrapping,
+          // Preview scrolling belongs to its reader, not CodeMirror's cursor.
+          ...(previewMode ? [CodeMirrorView.scrollHandler.of(() => true)] : []),
+        ],
       },
       ...(placeholder
         ? { [Crepe.Feature.Placeholder]: { text: placeholder } }

@@ -90,7 +90,7 @@ export const readonlyCodeBlockView = (
       .find(([id]) => id === 'code_block')?.[1];
     if (!original) throw new Error('Crepe code block view is not registered');
     return (...args) => {
-      const [node, view] = args;
+      const [node] = args;
       if (
         !singleFile &&
         String(node.attrs.language).toLowerCase() === 'mermaid'
@@ -99,14 +99,11 @@ export const readonlyCodeBlockView = (
       }
       const block = original(...args);
       const update = block.update?.bind(block);
-      if (!update) return block;
-      let text = node.textContent;
+      if (!update || singleFile) return block;
       block.update = (next, ...decorations) => {
-        // Crepe's readonly CodeMirror change filter rejects programmatic updates.
-        if (!view.editable && next.textContent !== text) return false;
-        const accepted = update(next, ...decorations);
-        if (accepted) text = next.textContent;
-        return accepted;
+        if (String(next.attrs.language).toLowerCase() === 'mermaid')
+          return false;
+        return update(next, ...decorations);
       };
       return block;
     };
