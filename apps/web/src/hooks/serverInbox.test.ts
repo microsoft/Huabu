@@ -125,16 +125,14 @@ describe('server-owned Inbox UI', () => {
     'allows explicit replacement only for a failed delivery: %s',
     async (status) => {
       useChatStore.getState().setDraft(session.threadId, 'Draft');
-      useChatStore
-        .getState()
-        .addMessage(session.threadId, {
-          id: 'bubble',
-          role: 'user',
-          content: 'original',
-          requestId: 'original',
-          delivery: 'confirming',
-          failedInboxCanvasId: session.ownerCanvasId,
-        });
+      useChatStore.getState().addMessage(session.threadId, {
+        id: 'bubble',
+        role: 'user',
+        content: 'original',
+        requestId: 'original',
+        delivery: 'confirming',
+        failedInboxCanvasId: session.ownerCanvasId,
+      });
       mocks.get.mockResolvedValueOnce({
         paused: true,
         revision: 2,
