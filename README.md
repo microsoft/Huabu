@@ -10,14 +10,14 @@
 <p align="center">Bring in your notes, files, and ideas. Arrange them your way. Let your agents explore, connect, and build on what's there.</p>
 
 <p align="center">
-	<img src="assets/huabu-collaboration.svg" alt="A blue human and three colorful agents organizing connected materials together in a shared Space" width="800" />
-</p>
-
-<p align="center">
 	<a href="https://github.com/microsoft/Huabu/releases/latest"><strong>Download</strong></a> ·
 	<a href="https://microsoft.github.io/Huabu/docs/">User Handbook</a> ·
 	<a href="https://microsoft.github.io/Huabu/#overview">Demo</a> ·
 	<a href="https://github.com/microsoft/Huabu/issues">Feedback</a>
+</p>
+
+<p align="center">
+	<img src="assets/huabu-collaboration.svg" alt="A blue human and three colorful agents organizing connected materials together in a shared Space" width="800" />
 </p>
 
 Huabu is available on desktop and web. Connect the agents you already use and keep their models, tools, and permissions.
