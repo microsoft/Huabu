@@ -33,7 +33,7 @@ export interface RouterPoolConfig extends Omit<RouterConfig, 'profileId'> {
 export const DEFAULT_ROUTER_POOL_CONFIG: RouterPoolConfig = {
   maxLive: 3,
   idleMs: 10 * 60_000,
-  turnTimeoutMs: 60_000,
+  turnTimeoutMs: 180_000,
   compactTimeoutMs: 90_000,
   compactAtTokens: 30_000,
   startFailureBackoffMs: 30_000,

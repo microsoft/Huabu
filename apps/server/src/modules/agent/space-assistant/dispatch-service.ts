@@ -31,7 +31,7 @@ import {
 } from './dispatch-delivery.js';
 import { dispatchStore } from './dispatch-store.js';
 import { routerImages, type RouterImage } from './router-images.js';
-import { routerPool } from './router-pool.js';
+import { DEFAULT_ROUTER_POOL_CONFIG, routerPool } from './router-pool.js';
 import { MAX_WORKERS_SHOWN, workerIndex } from './router-prompt.js';
 import { RouterError, type RouterOptions } from './router-session.js';
 import {
@@ -69,12 +69,8 @@ interface DecisionSlot {
   release: () => void;
 }
 
-/**
- * The most a message waits for its decision: a router that must start, or
- * finish compacting, first, and then think. A turn that is only slow is cut
- * off sooner, by the router's own limit.
- */
-const ROUTER_WAIT_LIMIT_MS = 120_000;
+/** Time to reach the decision turn, including startup or compaction. */
+const ROUTER_READY_LIMIT_MS = 120_000;
 /** Failed deliveries tried before the dispatch is reported failed. */
 const MAX_ATTEMPTS = 5;
 /** How long a message holds back for an earlier one to the same worker; past it, it goes on. */
@@ -245,7 +241,7 @@ function viewOf(
   };
 }
 
-/** Stop waiting at the overall deadline even if the router ignores cancellation. */
+/** Stop waiting at the deadline even if the router ignores cancellation. */
 function deadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const onAbort = () =>
@@ -710,7 +706,9 @@ export class SpaceDispatchService {
     images?: RouterImage[],
   ): Promise<RoutingResult | undefined> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), ROUTER_WAIT_LIMIT_MS);
+    const abort = () => controller.abort();
+    let timer = setTimeout(abort, ROUTER_READY_LIMIT_MS);
+    let thinking = false;
     let degraded: SpaceDispatchDegradedReason | undefined;
     let chosen: RouterDecision | undefined;
     try {
@@ -719,7 +717,16 @@ export class SpaceDispatchService {
           images,
           signal: controller.signal,
           onPhase: (phase) => {
-            if (!controller.signal.aborted) this.setLive(record, phase);
+            if (controller.signal.aborted) return;
+            if (phase === 'thinking' && !thinking) {
+              thinking = true;
+              clearTimeout(timer);
+              timer = setTimeout(
+                abort,
+                DEFAULT_ROUTER_POOL_CONFIG.turnTimeoutMs,
+              );
+            }
+            this.setLive(record, phase);
           },
         }),
         controller.signal,

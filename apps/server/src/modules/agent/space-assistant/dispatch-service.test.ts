@@ -40,7 +40,6 @@ vi.mock('./settings.js', () => ({
   getSpaceAssistantSettings: async () => ({ enabled: settings.enabled }),
   resolveRouterProfileId: async () => settings.profile,
 }));
-vi.mock('./router-pool.js', () => ({ routerPool: {} }));
 vi.mock('./router-session.js', () => ({
   RouterError: class RouterError extends Error {
     constructor(
@@ -78,7 +77,7 @@ import {
 } from './dispatch-service.js';
 import { resetDispatchStorage } from './dispatch-storage.test-support.js';
 import { dispatchStore, type DispatchRecord } from './dispatch-store.js';
-import { RouterError } from './router-session.js';
+import { RouterError, type RouterOptions } from './router-session.js';
 import { renderInkOcrRaster } from '../../canvas/snapshot-nodes.js';
 import { withCanvasMutexes } from '../../canvas/write-coordinator.js';
 
@@ -470,32 +469,73 @@ describe('SpaceDispatchService', () => {
     expect(deps.deliverToWorker).not.toHaveBeenCalled();
   });
 
-  it('ignores a late new-worker decision after the overall wait expires', async () => {
+  it('gives a ready router a full decision turn after a long wait', async () => {
     vi.useFakeTimers();
     try {
       const { service, deps } = setup();
-      deps.decide.mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 121_000));
-        return {
-          spaceId: 'space-1',
-          action: 'new_worker',
-          worker: null,
-          title: 'Late',
-        };
-      });
+      deps.decide.mockImplementation(
+        async (_record, _workers, options: RouterOptions) => {
+          options.onPhase?.('starting');
+          await new Promise((resolve) => setTimeout(resolve, 119_999));
+          options.onPhase?.('thinking');
+          await new Promise((resolve) => setTimeout(resolve, 179_999));
+          return {
+            spaceId: 'space-1',
+            action: 'to_worker',
+            worker: 'w1',
+            title: '',
+          };
+        },
+      );
       await service.submit(body('r1'));
-      await vi.advanceTimersByTimeAsync(120_000);
-      const failed = await service.get(key('r1'));
-      expect(failed?.phase).toBe('failed');
-      expect(deps.decide.mock.calls[0][2].signal.aborted).toBe(true);
-      await vi.advanceTimersByTimeAsync(2_000);
-      expect(await service.get(key('r1'))).toEqual(failed);
+      await vi.advanceTimersByTimeAsync(119_999 + 179_999);
+      expect((await service.get(key('r1')))?.outcome?.threadId).toBe(
+        'thread-w',
+      );
+      expect(deps.deliverToWorker).toHaveBeenCalledTimes(1);
       expect(deps.deliverNewWorker).not.toHaveBeenCalled();
-      expect(deps.deliverToWorker).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
   });
+
+  it.each([
+    ['starting', 120_000],
+    ['thinking', 180_000],
+  ] as const)(
+    'ignores a late new-worker decision after %s times out',
+    async (phase, limit) => {
+      vi.useFakeTimers();
+      try {
+        const { service, deps } = setup();
+        deps.decide.mockImplementation(
+          async (_record, _workers, options: RouterOptions) => {
+            options.onPhase?.(phase);
+            await new Promise((resolve) => setTimeout(resolve, limit + 1));
+            return {
+              spaceId: 'space-1',
+              action: 'new_worker',
+              worker: null,
+              title: 'Late',
+            };
+          },
+        );
+        await service.submit(body('r1'));
+        await vi.advanceTimersByTimeAsync(limit - 1);
+        expect((await service.get(key('r1')))?.phase).toBe(phase);
+        await vi.advanceTimersByTimeAsync(1);
+        const failed = await service.get(key('r1'));
+        expect(failed?.phase).toBe('failed');
+        expect(deps.decide.mock.calls[0][2].signal.aborted).toBe(true);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(await service.get(key('r1'))).toEqual(failed);
+        expect(deps.deliverNewWorker).not.toHaveBeenCalled();
+        expect(deps.deliverToWorker).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('is idempotent by request id', async () => {
     const { service, deps } = setup();

@@ -45,7 +45,6 @@ vi.mock('./settings.js', () => ({
   getSpaceAssistantSettings: async () => ({ enabled: true }),
   resolveRouterProfileId: async () => 'claude',
 }));
-vi.mock('./router-pool.js', () => ({ routerPool: {} }));
 vi.mock('./router-session.js', () => ({
   RouterError: class RouterError extends Error {},
 }));

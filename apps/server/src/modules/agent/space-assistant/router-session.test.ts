@@ -269,7 +269,7 @@ describe('SpaceRouter', () => {
     expect(failure.reason).toBe('invalid_decision');
   });
 
-  it('accepts a slow worker choice but discards a decision unfinished at 60 s', async () => {
+  it('accepts a slow worker choice but discards a decision unfinished at 180 s', async () => {
     vi.useFakeTimers();
     try {
       const router = await started(DEFAULT_ROUTER_POOL_CONFIG);
@@ -278,16 +278,16 @@ describe('SpaceRouter', () => {
           events: [
             text(decision({ action: 'to_worker', worker: 'w1', title: '' })),
           ],
-          delayMs: 20_000,
+          delayMs: 179_999,
         },
-        { events: [text(decision())], delayMs: 60_001 },
+        { events: [text(decision())], delayMs: 180_001 },
       );
       const first = router.decide(
         'one',
         [{ title: 'Chart', status: 'idle' }],
         options(),
       );
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(179_999);
       await expect(first).resolves.toMatchObject({
         action: 'to_worker',
         worker: 'w1',
@@ -295,7 +295,7 @@ describe('SpaceRouter', () => {
       const late = expect(
         router.decide('two', [], options()),
       ).rejects.toMatchObject({ reason: 'timeout' });
-      await vi.advanceTimersByTimeAsync(60_001);
+      await vi.advanceTimersByTimeAsync(180_001);
       await late;
     } finally {
       vi.useRealTimers();
