@@ -150,11 +150,7 @@ export function FarZoomLabel({
             }}
           >
             {excerpt?.length ? (
-              <NoteExcerpt
-                rows={excerpt}
-                lines={descriptionLines}
-                imageHeight={descriptionLines * design.descriptionLine}
-              />
+              <NoteExcerpt rows={excerpt} lines={descriptionLines} />
             ) : (
               <FarZoomText text={description ?? ''} />
             )}

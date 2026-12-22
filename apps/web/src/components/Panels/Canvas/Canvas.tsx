@@ -511,7 +511,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     [frameZoom],
   );
   useEffect(() => {
-    const reconcile = () => {
+    const reconcile = (previouslyCovered?: ReadonlySet<string>) => {
       const next = frameZoom.getState();
       if (!next.suppressed.size) return;
       const ink = useGesturePreviewStore.getState();
@@ -519,6 +519,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
         useCanvasStore.getState().nodes,
         Object.keys(ink.sketchStrokeSelection),
         next,
+        previouslyCovered,
       );
       if (
         clearLasso &&
@@ -530,7 +531,8 @@ const CanvasContent: React.FC<CanvasProps> = ({
     };
     reconcile();
     return frameZoom.subscribe((next, previous) => {
-      if (next.suppressed !== previous.suppressed) reconcile();
+      if (next.suppressed !== previous.suppressed)
+        reconcile(previous.suppressed);
     });
   }, [frameZoom, onNodesChange]);
   const lastDropRef = useRef<{ key: string; at: number } | null>(null);
@@ -800,6 +802,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
   // active (the SketchOverlay owns all pointer input then) or while
   // box-selecting, where ReactFlow needs the default selection box.
   useSketchHoverRouting(wrapperRef, rfInstanceRef, {
+    getSuppressedNodes,
     enabled:
       pendingNodeType !== 'sketch' && tool !== 'lasso' && !isBoxSelecting,
   });
@@ -1713,7 +1716,10 @@ const CanvasContent: React.FC<CanvasProps> = ({
 
             {/* Sketch overlay inside ReactFlow so it shares stacking context with Panel */}
             {pendingNodeType === 'sketch' && (
-              <SketchOverlay rfInstance={rfInstanceRef.current} />
+              <SketchOverlay
+                rfInstance={rfInstanceRef.current}
+                getSuppressedNodes={getSuppressedNodes}
+              />
             )}
           </ReactFlow>
         </FrameZoomContext.Provider>

@@ -65,17 +65,16 @@ export function FrameZoomHeader({
     [needsCheck, title, screenFont],
   );
   const placement =
-    obstacles && needsCheck
-      ? placeOutsideHeading(readable, obstacles, textWidth ?? Infinity, zoom)
-      : !outer &&
-          readable.top < 0 &&
-          emptyHeight !== undefined &&
-          emptyHeight >= readable.height &&
-          readable.maxWidth >= 2 * readable.fontSize
-        ? {
-            ...readable,
-            top: Math.min(2 / zoom, (emptyHeight - readable.height) / 2),
-          }
+    readable.top < 0 &&
+    emptyHeight !== undefined &&
+    emptyHeight >= readable.height &&
+    readable.maxWidth >= 2 * readable.fontSize
+      ? {
+          ...readable,
+          top: Math.min(2 / zoom, (emptyHeight - readable.height) / 2),
+        }
+      : obstacles && needsCheck
+        ? placeOutsideHeading(readable, obstacles, textWidth ?? Infinity, zoom)
         : readable;
   const hidden =
     visible || suppressed || !placement || (!outer && placement.top < 0);

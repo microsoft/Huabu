@@ -126,12 +126,18 @@ export function markdownExcerptRows(
     mdastExtensions: [gfmFromMarkdown()],
   });
   const definitions = new Map<string, string>();
-  if (includeImages) {
-    for (const node of tree.children) {
-      if (node.type === 'definition')
-        definitions.set(node.identifier, node.url);
-    }
+  function collectDefinitions(node: MarkdownNode) {
+    if (
+      node.type === 'definition' &&
+      node.identifier &&
+      node.url &&
+      !definitions.has(node.identifier)
+    )
+      definitions.set(node.identifier, node.url);
+    if (BLOCK_CONTAINERS.has(node.type))
+      node.children?.forEach(collectDefinitions);
   }
+  if (includeImages) collectDefinitions(tree);
   function collect(node: MarkdownNode): MarkdownExcerptRow[] {
     if (node.type === 'code' || (node.type === 'heading' && !includeHeadings))
       return [];

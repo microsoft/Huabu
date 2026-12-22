@@ -7,6 +7,7 @@ import { frameVisualMetricsForSize } from './frameDesign';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics';
 import {
   farFrameRegionPresentation,
+  frameRevealZoom,
   frameSelectionChanges,
   frameRegionContentBox,
   FRAME_ZOOM_THRESHOLDS,
@@ -37,6 +38,36 @@ const AT_EXIT = FRAME_ZOOM_THRESHOLDS.exit;
 const RETAINED_ZOOM = AT_EXIT - 0.001;
 
 describe('Frame region takeover', () => {
+  it('stops at the exposed parent when an outer Frame is in its retention band', () => {
+    const nodes = [
+      node('outer', 'frame', 1000, 800),
+      node('inner', 'frame', 300, 300, 'outer'),
+      {
+        ...node('leaf', 'note', 400, 200, 'inner'),
+        domAttributes: { inert: true },
+      },
+    ];
+    const area = { width: 1600, height: 900 };
+    expect(frameRevealZoom(nodes, 'leaf', area)).toBeCloseTo(130 / 400 / 0.85);
+    expect(frameRevealZoom(nodes, 'inner', area)).toBe(0);
+  });
+
+  it('includes empty root Frames in outside heading collision checks', () => {
+    const empty = node('empty', 'frame', 500, 300);
+    const obstacle = {
+      ...node('note', 'note', 500, 100),
+      position: { x: 20, y: -40 },
+    };
+    const state = resolveFrameZoom([empty, obstacle], 0.2, undefined, {
+      width: 1600,
+      height: 900,
+    });
+    expect(state.stages.get('empty')).toBe('expanded');
+    expect(state.headingObstacles.get('empty')).toEqual([
+      { left: 0, right: 500 },
+    ]);
+  });
+
   it('selects the visible owner once for covered nodes and retained strokes', () => {
     const nodes = [
       node('root', 'frame', 900, 700),

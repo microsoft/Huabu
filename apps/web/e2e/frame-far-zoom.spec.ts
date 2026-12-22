@@ -96,7 +96,13 @@ async function mountFrames(
       const { TextNode } = await import(textPath);
       const { QuestionNode } = await import(questionPath);
       const { LabelledEdge } = await import(edgePath);
-      const { FrameZoomProvider, FrameZoomController } = await import(zoomPath);
+      const {
+        FrameZoomContext,
+        createFrameZoomStore,
+        useFrameHitTargets,
+        FrameZoomController,
+      } = await import(zoomPath);
+      const frameZoom = createFrameZoomStore();
       const marksPath =
         '/src/components/Panels/Canvas/attention/UnseenNodeMarks.tsx';
       const { UnseenNodeMarks } = await import(marksPath);
@@ -265,13 +271,14 @@ async function mountFrames(
       document.body.append(host);
       function Fixture() {
         const liveNodes = store((state) => state.nodes);
+        const targets = useFrameHitTargets(liveNodes, frameZoom);
         return h(
-          FrameZoomProvider,
-          null,
+          FrameZoomContext.Provider,
+          { value: frameZoom },
           h(
             ReactFlow,
             {
-              nodes: liveNodes,
+              nodes: targets,
               edges,
               nodeTypes: {
                 frame: FrameNode,
@@ -357,6 +364,33 @@ async function zoomTo(page: Page, zoom: number) {
     await window.frameZoomFixture.rf.setViewport({ x: 60, y: 60, zoom });
   }, zoom);
 }
+
+test('a link opens only the required ancestor levels and a second reveal keeps zoom', async ({
+  page,
+}) => {
+  await mountFrames(page, { nested: true, initialZoom: 0.08 });
+  const leaf = page.locator(
+    '#frame-zoom-fixture .react-flow__node[data-id="leaf"]',
+  );
+  await expect(leaf).toHaveAttribute('inert', '');
+  const reveal = () =>
+    page.evaluate(async () => {
+      const path = '/src/utils/canvasViewport.ts';
+      const { revealNodesOnCanvas } = await import(path);
+      const host = document.getElementById('frame-zoom-fixture');
+      if (!host) throw new Error('Missing canvas');
+      revealNodesOnCanvas(window.frameZoomFixture.rf, host, ['leaf'], 100);
+    });
+  await reveal();
+  await expect(leaf).not.toHaveAttribute('inert', '');
+  await expect(leaf).toBeInViewport();
+  const zoom = () => page.evaluate(() => window.frameZoomFixture.rf.getZoom());
+  await expect.poll(zoom).toBeCloseTo(130 / 200 / 0.85, 4);
+  await zoomTo(page, 1.2);
+  await reveal();
+  await expect(leaf).toBeInViewport();
+  expect(await zoom()).toBeCloseTo(1.2);
+});
 
 test('expanded frame headings scale above the readability floor', async ({
   page,
@@ -490,6 +524,44 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
       expect(body.y).toBeGreaterThanOrEqual(picture.y + picture.height - 1);
     }
   }
+  await page.route('**/artifact/tall.svg', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="480"><rect width="120" height="480" fill="teal"/></svg>',
+    }),
+  );
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: store } = (await import(path)) as typeof StoreModule;
+    store.setState({
+      nodes: store
+        .getState()
+        .nodes.map((node) =>
+          node.id === 'note'
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  content:
+                    '# Map\n\nIntro\n\n![Tall][pic]\n\n> [pic]: tall.svg',
+                },
+              }
+            : node,
+        ),
+    });
+  });
+  const excerpt = shell(page, 'note').locator('[data-study-description]');
+  const tall = excerpt.getByRole('img', { name: 'Tall' });
+  await expect
+    .poll(() => tall.evaluate((el) => (el as HTMLImageElement).naturalHeight))
+    .toBe(480);
+  const imageBox = await tall.boundingBox();
+  const clip = await excerpt.boundingBox();
+  if (!imageBox || !clip) throw new Error('Missing tall image');
+  expect(imageBox.width).toBeCloseTo(clip.width, 0);
+  expect(imageBox.height).toBeCloseTo(imageBox.width * 4, 0);
+  expect(imageBox.height).toBeGreaterThan(clip.height);
+  await expect(excerpt).toHaveCSS('overflow', 'hidden');
   expect(audit.writes).toEqual([]);
   expect(audit.errors).toEqual([]);
 });

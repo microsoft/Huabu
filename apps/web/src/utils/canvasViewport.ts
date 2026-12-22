@@ -7,6 +7,7 @@ import {
   type Viewport,
 } from '@xyflow/react';
 
+import { frameRevealZoom } from '@/components/Nodes/frame/frameZoom';
 import { MAX_ZOOM, MIN_ZOOM } from '@/config/canvas';
 
 type NodeBounds = {
@@ -243,14 +244,22 @@ export const revealNodesOnCanvas = (
     const area = getCanvasVisibleArea(canvasWrapper);
     if (area.width <= 0 || area.height <= 0) return;
     const currentViewport = rfInstance.getViewport();
+    const requiredZoom =
+      targets.length === 1 &&
+      rfInstance.getInternalNode(targets[0])?.domAttributes?.inert
+        ? Math.min(
+            MAX_ZOOM,
+            frameRevealZoom(rfInstance.getNodes(), targets[0], area),
+          )
+        : MIN_ZOOM;
     let nextViewport = revealBoundsInViewport(currentViewport, area, bounds);
-    if (currentViewport.zoom < minimumZoom) {
+    if (currentViewport.zoom < Math.max(minimumZoom, requiredZoom)) {
       const focusedViewport = getViewportForBounds(
         bounds,
         area.width,
         area.height,
-        MIN_ZOOM,
-        minimumZoom,
+        requiredZoom,
+        Math.max(minimumZoom, requiredZoom),
         0.15,
       );
       if (focusedViewport.zoom > currentViewport.zoom) {
@@ -263,7 +272,9 @@ export const revealNodesOnCanvas = (
     }
     if (nextViewport === currentViewport) return;
     void rfInstance.setViewport(nextViewport, {
-      duration,
+      duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? 0
+        : duration,
       interpolate: 'linear',
       ease: (progress) => (1 - Math.cos(Math.PI * progress)) / 2,
     });

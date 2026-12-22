@@ -11,6 +11,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import {
+  findSketchHits,
+  findSketchStrokeHits,
   findSketchStrokesInPolygon,
   getSketchStrokeSelectionBounds,
 } from '../sketchHitTest';
@@ -73,6 +75,27 @@ function rect(x1: number, y1: number, x2: number, y2: number) {
     { x: x1, y: y2 },
   ];
 }
+
+it('ignores covered and hidden ink without blocking visible ink under the same brush', () => {
+  const sketch = makeSketch({
+    id: 'visible',
+    position: { x: 0, y: 0 },
+    size: { width: 100, height: 100 },
+    strokes: [{ id: 'line', points: [[10, 10]] }],
+  });
+  setNodes([
+    sketch,
+    { ...sketch, id: 'covered' },
+    { ...sketch, id: 'hidden', hidden: true },
+  ]);
+  const suppressed = new Set(['covered']);
+  expect(findSketchStrokeHits(10, 10, 2, suppressed)).toEqual([
+    { nodeId: 'visible', strokeId: 'line' },
+  ]);
+  expect(findSketchHits(10, 10, 2, suppressed).topmost).toBe('visible');
+  suppressed.clear();
+  expect(findSketchStrokeHits(10, 10, 2, suppressed)).toHaveLength(2);
+});
 
 describe('findSketchStrokesInPolygon', () => {
   it('returns {} for a degenerate polygon', () => {

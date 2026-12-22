@@ -163,6 +163,7 @@ function walkSketchHits(
   flowY: number,
   hitRadius: number,
   onHit: (nodeId: string, strokeId: string) => HitWalkAction,
+  suppressed?: ReadonlySet<string>,
 ): void {
   // Resolve absolute positions once per walk so sketches nested inside
   // frames (whose `node.position` is parent-relative) still hit-test
@@ -170,7 +171,8 @@ function walkSketchHits(
   const { nodes, getAbs } = getSketchAbsResolver();
 
   for (const node of nodes) {
-    if (node.type !== 'sketch') continue;
+    if (node.type !== 'sketch' || node.hidden || suppressed?.has(node.id))
+      continue;
     const data = node.data as CanvasSketchNodeData;
     const strokes = data.strokes ?? [];
     if (strokes.length === 0) continue;
@@ -226,12 +228,19 @@ export function findSketchHits(
   flowX: number,
   flowY: number,
   hitRadius: number,
+  suppressed?: ReadonlySet<string>,
 ): SketchHitResult {
   const hits: string[] = [];
-  walkSketchHits(flowX, flowY, hitRadius, (nodeId) => {
-    hits.push(nodeId);
-    return 'next-node';
-  });
+  walkSketchHits(
+    flowX,
+    flowY,
+    hitRadius,
+    (nodeId) => {
+      hits.push(nodeId);
+      return 'next-node';
+    },
+    suppressed,
+  );
   return {
     hits,
     topmost: hits.length > 0 ? hits[hits.length - 1] : null,
@@ -250,12 +259,19 @@ export function findSketchStrokeHits(
   flowX: number,
   flowY: number,
   hitRadius: number,
+  suppressed: ReadonlySet<string>,
 ): SketchStrokeHit[] {
   const out: SketchStrokeHit[] = [];
-  walkSketchHits(flowX, flowY, hitRadius, (nodeId, strokeId) => {
-    out.push({ nodeId, strokeId });
-    return 'continue';
-  });
+  walkSketchHits(
+    flowX,
+    flowY,
+    hitRadius,
+    (nodeId, strokeId) => {
+      out.push({ nodeId, strokeId });
+      return 'continue';
+    },
+    suppressed,
+  );
   return out;
 }
 

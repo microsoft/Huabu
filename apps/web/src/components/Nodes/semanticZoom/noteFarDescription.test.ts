@@ -10,6 +10,17 @@ import { noteFarDescription, noteFarLabel } from './noteFarDescription';
 vi.mock('@huabu/shared/canvas-engine', { spy: true });
 
 describe('noteFarDescription', () => {
+  it('resolves nested image definitions in document order, including forward references', () => {
+    const label = noteFarLabel(
+      '![map][pic] ![plot][chart]\n\n> [pic]: map.png\n\n- [chart]: graph.png\n\n[pic]: later.png',
+      'Title',
+    );
+    expect(label.excerpt).toEqual([
+      { text: '', image: 'map.png', alt: 'map' },
+      { text: '', image: 'graph.png', alt: 'plot' },
+    ]);
+  });
+
   it('keeps linked images in order and alt text out of prose', () => {
     const label = noteFarLabel(
       '**Before [![diagram](map.png)](https://example.com) after** [![][pic]](next) `end`\n\n[pic]: chart.webp',

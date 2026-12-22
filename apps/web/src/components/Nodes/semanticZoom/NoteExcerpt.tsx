@@ -16,15 +16,7 @@ const headings = [
   NODE_TYPOGRAPHY.h6,
 ];
 
-function PreviewImage({
-  src,
-  alt,
-  maxHeight,
-}: {
-  src: string;
-  alt: string;
-  maxHeight: number;
-}) {
+function PreviewImage({ src, alt }: { src: string; alt: string }) {
   return (
     <img
       src={src}
@@ -33,8 +25,7 @@ function PreviewImage({
       decoding="async"
       draggable={false}
       referrerPolicy="no-referrer"
-      className="inline-block w-full object-contain align-top"
-      style={{ maxHeight }}
+      className="inline-block h-auto w-full align-top"
       onError={(event) => {
         event.currentTarget.style.display = 'none';
       }}
@@ -46,11 +37,9 @@ function PreviewImage({
 export const NoteExcerpt = memo(function NoteExcerpt({
   rows,
   lines,
-  imageHeight,
 }: {
   rows: readonly MarkdownExcerptRow[];
   lines: number;
-  imageHeight: number;
 }) {
   // One extra row lets the browser paint the overflow ellipsis.
   return rows
@@ -58,12 +47,7 @@ export const NoteExcerpt = memo(function NoteExcerpt({
     .map(({ text, image, alt, heading, marker, runs }, index) => {
       if (image)
         return (
-          <PreviewImage
-            key={`${index}:${image}`}
-            src={image}
-            alt={alt ?? ''}
-            maxHeight={imageHeight}
-          />
+          <PreviewImage key={`${index}:${image}`} src={image} alt={alt ?? ''} />
         );
       const metrics = heading && headings[heading - 1];
       const field =

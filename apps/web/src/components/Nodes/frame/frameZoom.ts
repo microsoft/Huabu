@@ -173,7 +173,41 @@ export function prepareFrameLayout(nodes: Node[]) {
     thresholds.set(frame.id, threshold);
     return threshold;
   }
-  return { byId, children, contentInsets, titleZoom };
+  function openZoom(frame: Node, viewport: { width: number; height: number }) {
+    const direct = children.get(frame.id);
+    if (!direct?.length) return 0;
+    const size = getNodeSize(frame);
+    const viewportZoom = Math.min(
+      viewport.width / size.width,
+      viewport.height / size.height,
+    );
+    return Math.min(viewportZoom * RETAIN, titleZoom(frame, direct));
+  }
+  return { byId, children, contentInsets, openZoom };
+}
+
+/** Only cross closed boundaries. Already exposed ancestors may be in the retention band. */
+export function frameRevealZoom(
+  nodes: Node[],
+  targetId: string,
+  viewport: { width: number; height: number },
+) {
+  const { byId, openZoom } = prepareFrameLayout(nodes);
+  let child = byId.get(targetId);
+  let zoom = 0;
+  const visited = new Set<string>();
+  while (
+    child?.parentId &&
+    child.domAttributes?.inert &&
+    !visited.has(child.id)
+  ) {
+    visited.add(child.id);
+    const parent = byId.get(child.parentId);
+    if (!parent || parent.type !== 'frame') break;
+    zoom = Math.max(zoom, openZoom(parent, viewport));
+    child = parent;
+  }
+  return zoom;
 }
 
 /** Replace covered selections with their visible owner, never individual hidden children. */
@@ -181,9 +215,14 @@ export function frameSelectionChanges(
   nodes: readonly Node[],
   strokeIds: readonly string[],
   { suppressed, regionByNode }: FrameZoomSnapshot,
+  previouslyCovered?: ReadonlySet<string>,
 ) {
+  // A link can select a hidden target before its camera animation opens every ancestor.
   const covered = nodes.filter(
-    (node) => node.selected && suppressed.has(node.id),
+    (node) =>
+      node.selected &&
+      suppressed.has(node.id) &&
+      !previouslyCovered?.has(node.id),
   );
   const hiddenInk = strokeIds.filter((id) => suppressed.has(id));
   const owners = new Set(
@@ -221,7 +260,7 @@ export function resolveFrameZoom(
   },
   layout = prepareFrameLayout(nodes),
 ): FrameZoomSnapshot {
-  const { byId, children, contentInsets, titleZoom } = layout;
+  const { byId, children, contentInsets, openZoom } = layout;
   const active = new Set<string>();
   const candidates = new Set<string>();
   const groupStages = new Map<string, FrameStage>();
@@ -246,17 +285,12 @@ export function resolveFrameZoom(
     // Visit only the exposed frontier, independent of document order.
     for (const frame of pending) {
       const id = frame.id;
-      const direct = children.get(id);
-      if (!direct || frame.hidden || frame.data.contentMissing) continue;
+      if (frame.hidden || frame.data.contentMissing) continue;
+      const direct = children.get(id) ?? [];
       const size = getNodeSize(frame);
-      const viewportZoom = Math.min(
-        viewport.width / size.width,
-        viewport.height / size.height,
-      );
       const wasOpen = previous.stages.get(id) === 'expanded';
       const retention = wasOpen ? RETAIN : 1;
-      const fitted = zoom >= viewportZoom * RETAIN * retention;
-      if (!fitted && zoom < titleZoom(frame, direct) * retention) {
+      if (zoom < openZoom(frame, viewport) * retention) {
         groupStages.set(id, 'overview');
         active.add(id);
         candidates.add(id);
