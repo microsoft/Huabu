@@ -118,6 +118,7 @@ export function ThreadChatInput({
         if (
           message.requestId &&
           (message.historyTurnId ||
+            message.receivedInboxCanvasId === session.ownerCanvasId ||
             message.failedInboxCanvasId === session.ownerCanvasId)
         )
           ids.add(message.requestId);

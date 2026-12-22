@@ -489,8 +489,8 @@ export function useChatHistory(
   const isHistoryLoaded = useChatStore((state) =>
     selectThreadHistoryLoaded(state, threadId),
   );
-  // An in-flight read may have captured only the interrupted turn. Restart
-  // that read on departure even if history was already marked unloaded.
+  // An in-flight read may predate the new turn. Restart it on departure
+  // even if history was already marked unloaded.
   const departedSteerId = useChatStore(
     (state) => state.threadsById[threadId]?.steerHandoffs?.at(-1)?.id,
   );
@@ -539,6 +539,15 @@ export function useChatHistory(
     effectiveConversationView?.conversationOwner.canvasId || canvasId;
   const ownerNodeId =
     effectiveConversationView?.conversationOwner.nodeId ?? null;
+  const receivedMessageId = useChatStore((state) => {
+    const thread = state.threadsById[threadId];
+    if (!ownerCanvasId || !thread || thread.historyLoaded) return;
+    return thread.messages.findLast(
+      (message) =>
+        message.role === 'user' &&
+        message.receivedInboxCanvasId === ownerCanvasId,
+    )?.id;
+  });
   useLayoutEffect(() => {
     if (!threadId || !ownerCanvasId) return;
     return useChatStore.getState().retainHistoryView(threadId, historyViewId);
@@ -712,6 +721,7 @@ export function useChatHistory(
     historyError,
     isHistoryLoaded,
     departedSteerId,
+    receivedMessageId,
     isStreaming,
     needsOwnerRefresh,
     ownerHistoryKey,

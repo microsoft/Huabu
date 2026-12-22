@@ -1427,18 +1427,26 @@ async function executePreparedAgentTurn(
         console.error('Agent acceptance callback failed', error);
       }
     };
-    const receiveTurn = () => {
+    const receiveTurn = (disconnected = false) => {
       result.received = true;
       if (ended) {
-        // A durable refusal still has a removable Inbox record. Keep the
-        // bubble until a full snapshot confirms which controls are safe.
-        if (
-          result.error instanceof AgentTurnFailedError &&
-          hasServerInbox(session)
-        ) {
-          markDelivery('confirming', undefined, session.ownerCanvasId);
-        } else removeThreadMessage(threadId, userMessageId);
-        useChatStore.getState().setHistoryLoaded(threadId, false);
+        const chat = useChatStore.getState();
+        if (disconnected && hasServerInbox(session)) {
+          // Let the first successful Inbox read invalidate history, not the outage.
+          chat.updateMessage(threadId, userMessageId, (message) =>
+            message.role === 'user'
+              ? { ...message, receivedInboxCanvasId: session.ownerCanvasId }
+              : message,
+          );
+        } else {
+          if (
+            result.error instanceof AgentTurnFailedError &&
+            hasServerInbox(session)
+          ) {
+            markDelivery('confirming', undefined, session.ownerCanvasId);
+          } else removeThreadMessage(threadId, userMessageId);
+          chat.setHistoryLoaded(threadId, false);
+        }
         void refreshServerInbox(session, true).catch((error) =>
           console.error('Failed to refresh received Agent message', error),
         );
@@ -1701,8 +1709,9 @@ async function executePreparedAgentTurn(
           deleteAcceptanceSink(acceptanceKey);
         setThreadLoading(threadId, false);
         releaseTurn();
-        if (result.received && !result.accepted) receiveTurn();
-        if ((result.accepted || result.received) && result.connectionLost) {
+        if (result.received && !result.accepted)
+          receiveTurn(result.connectionLost);
+        if (result.accepted && result.connectionLost) {
           // Reloading history rediscovers the still-running turn and resumes
           // its stream, the same path a page refresh takes.
           useChatStore.getState().setHistoryLoaded(threadId, false);

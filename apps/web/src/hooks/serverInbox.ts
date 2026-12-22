@@ -70,15 +70,19 @@ export async function refreshServerInbox(
   });
   const before = useChatStore.getState().threadsById[session.threadId];
   if (!before || before.isStopping) return;
-  // A poll can record the failure revision while filtering the active direct
-  // request. If its receipt refresh failed, the next regular poll needs the row.
+  // A poll can record a revision while filtering the active direct request.
+  // Recover that row even if the receipt refresh failed and nothing changed.
   const needsFullSnapshot =
     forceFullSnapshot ||
     before.messages.some(
       (message) =>
         message.role === 'user' &&
         message.delivery === 'confirming' &&
-        message.failedInboxCanvasId === session.ownerCanvasId,
+        (message.failedInboxCanvasId === session.ownerCanvasId ||
+          (message.receivedInboxCanvasId === session.ownerCanvasId &&
+            !before.queuedTurns.some(
+              (turn) => turn.serverOwned && turn.id === message.requestId,
+            ))),
     );
   const revision = needsFullSnapshot
     ? undefined
@@ -192,8 +196,33 @@ export async function refreshServerInbox(
           },
         };
       });
+    let awaitingHistory = false;
+    let transcript = thread.messages;
+    for (const message of thread.messages) {
+      if (
+        message.role !== 'user' ||
+        message.receivedInboxCanvasId !== session.ownerCanvasId
+      )
+        continue;
+      const row = snapshot.messages.find(
+        (item) => item.id === message.requestId,
+      );
+      if (row?.status === 'dispatching') continue;
+      if (row) {
+        transcript = transcript.filter((item) => item !== message);
+      } else {
+        // Absence isn't acceptance. keepUnsentMessages retains the bubble
+        // until history supplies a persisted turn with this request ID.
+        awaitingHistory = true;
+        transcript = transcript.map((item) =>
+          item === message
+            ? { ...message, receivedInboxCanvasId: undefined }
+            : item,
+        );
+      }
+    }
     const messages = reconcileInboxFailures(
-      thread.messages,
+      transcript,
       remote,
       session.ownerCanvasId,
     );
@@ -213,7 +242,9 @@ export async function refreshServerInbox(
           ...(!thread.isStreaming
             ? {
                 serverInboxRevision: snapshot.revision,
-                ...(departed.length || changed ? { historyLoaded: false } : {}),
+                ...(departed.length || changed || awaitingHistory
+                  ? { historyLoaded: false }
+                  : {}),
               }
             : {}),
         },

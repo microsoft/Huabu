@@ -60,6 +60,8 @@ export type ChatMessage =
       requestId?: string;
       /** Start of local preparation, until the Agent accepts the turn. */
       sendingSince?: number;
+      /** Receipt survived a disconnect; keep this bubble until Inbox or history takes over. */
+      receivedInboxCanvasId?: string;
       /** Durable refusal awaiting reconciliation, retry or explicit removal. */
       failedInboxCanvasId?: string;
       /** Local queue identity while a turn moves into the transcript. */

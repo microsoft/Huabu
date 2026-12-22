@@ -559,6 +559,105 @@ describe('server-owned Inbox UI', () => {
     },
   );
 
+  it.each(['dispatching', 'pending', 'absent'] as const)(
+    'keeps a received bubble through an offline refresh until scoped ownership is known (%s)',
+    async (status) => {
+      const { threadId, ownerCanvasId } = session;
+      const chat = useChatStore.getState();
+      chat.setHistoryLoaded(threadId, true);
+      const current = () => useChatStore.getState().threadsById[threadId];
+      mocks.stream.mockImplementationOnce(
+        async (_content, _thread, _mode, callbacks, { requestId }) => {
+          callbacks.onReceived({ threadId, messageId: requestId, requestId });
+          const row = {
+            ...remote(requestId),
+            content: 'Direct',
+            status: 'dispatching',
+          };
+          mocks.get.mockResolvedValueOnce({
+            paused: false,
+            revision: 5,
+            messages: [row],
+          });
+          await refreshServerInbox(session);
+          expect(current().queuedTurns).toHaveLength(0);
+          mocks.get.mockRejectedValueOnce(new TypeError('Offline'));
+          callbacks.onError(new TypeError('Disconnected'));
+        },
+      );
+      const result = await dispatchAgentTurn(prepared('Direct'));
+      const requestId = mocks.stream.mock.calls[0][4].requestId;
+      expect(result.accepted).toBeUndefined();
+      expect(current()).toMatchObject({
+        serverInboxPollRevision: 5,
+        historyLoaded: true,
+        messages: [{ role: 'user', requestId, delivery: 'confirming' }],
+        queuedTurns: [],
+      });
+      const revision = status === 'dispatching' ? 5 : 6;
+      mocks.get.mockImplementationOnce(async (_canvas, _thread, since) =>
+        since === revision
+          ? null
+          : {
+              paused: false,
+              revision,
+              messages:
+                status === 'absent'
+                  ? []
+                  : [{ ...remote(requestId), content: 'Direct', status }],
+            },
+      );
+      await refreshServerInbox(session);
+      expect(mocks.get).toHaveBeenLastCalledWith(
+        ownerCanvasId,
+        threadId,
+        undefined,
+      );
+      if (status === 'pending') {
+        expect(current().messages).toHaveLength(0);
+        expect(current().queuedTurns).toMatchObject([
+          { id: requestId, serverOwned: true },
+        ]);
+      } else {
+        if (status === 'dispatching') {
+          expect(current().messages).toMatchObject([
+            { requestId, delivery: 'confirming' },
+          ]);
+          chat.setHistoryLoaded(threadId, true);
+          mocks.get.mockResolvedValueOnce({
+            paused: false,
+            revision: 6,
+            messages: [],
+          });
+          await refreshServerInbox(session);
+          expect(mocks.get).toHaveBeenLastCalledWith(
+            ownerCanvasId,
+            threadId,
+            5,
+          );
+        }
+        expect(current().historyLoaded).toBe(false);
+        expect(current().queuedTurns).toHaveLength(0);
+        expect(current().messages).toMatchObject([
+          { requestId, delivery: 'confirming' },
+        ]);
+        const persisted = {
+          id: 'turn:0',
+          role: 'user' as const,
+          content: 'Direct',
+          historyTurnId: 'turn',
+          requestId,
+        };
+        expect(keepUnsentMessages(current().messages, [persisted])).toEqual([
+          persisted,
+        ]);
+      }
+      expect(mocks.stream).toHaveBeenCalledOnce();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(mocks.control).not.toHaveBeenCalled();
+    },
+  );
+
   it('recovers a filtered direct failure on the next poll after the full refresh fails', async () => {
     const current = () => useChatStore.getState().threadsById[session.threadId];
     useChatStore.getState().setDraft(session.threadId, '');

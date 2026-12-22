@@ -377,6 +377,57 @@ describe('ThreadChatInput', () => {
     ).not.toBeNull();
   });
 
+  it('hides only the dispatching echo owned by a disconnected bubble in this Space', async () => {
+    const session = {
+      threadId: 'thread-test',
+      canvasId: 'canvas-test',
+      ownerCanvasId: 'canvas-test',
+      conversationView: null,
+    };
+    const chat = useChatStore.getState();
+    chat.setHistoryLoaded(session.threadId, true);
+    const bubble = {
+      id: 'local',
+      role: 'user' as const,
+      content: 'Same text',
+      requestId: 'a',
+      delivery: 'confirming' as const,
+      receivedInboxCanvasId: session.ownerCanvasId,
+    };
+    chat.addMessage(session.threadId, bubble);
+    vi.mocked(agentInboxApi.get).mockResolvedValueOnce({
+      revision: 5,
+      paused: false,
+      messages: ['a', 'b'].map((id, sequence) => ({
+        id,
+        sequence,
+        threadId: session.threadId,
+        source: 'chat',
+        status: 'dispatching',
+        createdAt: 1,
+        content: bubble.content,
+      })),
+    });
+    await refreshServerInbox(session);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() =>
+      root?.render(
+        <ChatSessionProvider value={session}>
+          <ThreadChatInput onSubmit={vi.fn()} onStop={vi.fn()} mode="operate" />
+        </ChatSessionProvider>,
+      ),
+    );
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(1);
+    act(() =>
+      chat.setMessages(session.threadId, [
+        { ...bubble, receivedInboxCanvasId: 'other' },
+      ]),
+    );
+    expect(container.textContent?.match(/Same text/g)).toHaveLength(2);
+  });
+
   it('keeps a departed Steer read-only until its own history arrives', async () => {
     const session = {
       threadId: 'thread-test',
