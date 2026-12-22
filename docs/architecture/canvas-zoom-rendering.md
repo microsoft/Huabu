@@ -24,7 +24,7 @@ Shared PreviewCard summaries accept paragraphs and flat Markdown bullet or numbe
 
 Frame overviews prioritize the title over the optional count, then present visible child titles as a directory. Empty Frames prefer their interior when the header band is too short. Outside root headings still check for obstacles.
 
-Following a link to a covered node raises the viewport zoom only to the highest opening threshold on the covered ancestor path, bounded by the canvas zoom limit. Already visible branches keep their current zoom. No explicit expansion state is stored. Sketch hover and eraser hit testing skip covered nodes, and the eraser checks visibility again on release.
+Navigation raises zoom to the highest opening threshold across covered target paths, bounded by the canvas zoom limit. If multiple targets cannot fit at that zoom, focus the first covered target. Already visible branches keep their current zoom. No explicit expansion state is stored. Sketch hover and eraser hit testing skip covered nodes, and the eraser checks visibility again on release.
 
 Note previews use the first Markdown H1 as the title, falling back to the node label. `markdownExcerptRows` preserves remaining heading levels, paragraphs, list markers, strong text, inline code and Markdown images in order. Linked images retain their source and alternative text without becoming interactive. Images preserve their aspect ratio; the card clips the excerpt at its boundary rather than shrinking every image to fit the remaining space. The projection skips code blocks, captions and repeated title text. `noteFarDescription` still supplies flattened prose without headings or image labels.
 

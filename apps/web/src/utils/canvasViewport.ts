@@ -244,18 +244,30 @@ export const revealNodesOnCanvas = (
     const area = getCanvasVisibleArea(canvasWrapper);
     if (area.width <= 0 || area.height <= 0) return;
     const currentViewport = rfInstance.getViewport();
-    const requiredZoom =
-      targets.length === 1 &&
-      rfInstance.getInternalNode(targets[0])?.domAttributes?.inert
-        ? Math.min(
-            MAX_ZOOM,
-            frameRevealZoom(rfInstance.getNodes(), targets[0], area),
-          )
-        : MIN_ZOOM;
+    const covered = targets.filter(
+      (id) => rfInstance.getInternalNode(id)?.domAttributes?.inert,
+    );
+    const requiredZoom = covered.length
+      ? Math.min(
+          MAX_ZOOM,
+          Math.max(
+            MIN_ZOOM,
+            frameRevealZoom(rfInstance.getNodes(), covered, area),
+          ),
+        )
+      : MIN_ZOOM;
     let nextViewport = revealBoundsInViewport(currentViewport, area, bounds);
     if (currentViewport.zoom < Math.max(minimumZoom, requiredZoom)) {
+      // Widely separated edge endpoints can otherwise center the camera on empty space.
+      const focusFirst =
+        targets.length > 1 &&
+        covered.length > 0 &&
+        (bounds.width * requiredZoom > area.width ||
+          bounds.height * requiredZoom > area.height);
       const focusedViewport = getViewportForBounds(
-        bounds,
+        focusFirst
+          ? (getReliableNodeBounds(rfInstance, [covered[0]]) ?? bounds)
+          : bounds,
         area.width,
         area.height,
         requiredZoom,

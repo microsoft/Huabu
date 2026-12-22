@@ -534,20 +534,17 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
     const path = '/src/store/canvasStore.ts';
     const { default: store } = (await import(path)) as typeof StoreModule;
     store.setState({
-      nodes: store
-        .getState()
-        .nodes.map((node) =>
-          node.id === 'note'
-            ? {
-                ...node,
-                data: {
-                  ...node.data,
-                  content:
-                    '# Map\n\nIntro\n\n![Tall][pic]\n\n> [pic]: tall.svg',
-                },
-              }
-            : node,
-        ),
+      nodes: store.getState().nodes.map((node) =>
+        node.id === 'note'
+          ? {
+              ...node,
+              data: {
+                ...node.data,
+                content: '# Map\n\nIntro\n\n![Tall][pic]\n\n> [pic]: tall.svg',
+              },
+            }
+          : node,
+      ),
     });
   });
   const excerpt = shell(page, 'note').locator('[data-study-description]');

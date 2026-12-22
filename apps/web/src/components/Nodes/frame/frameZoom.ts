@@ -189,23 +189,25 @@ export function prepareFrameLayout(nodes: Node[]) {
 /** Only cross closed boundaries. Already exposed ancestors may be in the retention band. */
 export function frameRevealZoom(
   nodes: Node[],
-  targetId: string,
+  targetIds: readonly string[],
   viewport: { width: number; height: number },
 ) {
   const { byId, openZoom } = prepareFrameLayout(nodes);
-  let child = byId.get(targetId);
   let zoom = 0;
   const visited = new Set<string>();
-  while (
-    child?.parentId &&
-    child.domAttributes?.inert &&
-    !visited.has(child.id)
-  ) {
-    visited.add(child.id);
-    const parent = byId.get(child.parentId);
-    if (!parent || parent.type !== 'frame') break;
-    zoom = Math.max(zoom, openZoom(parent, viewport));
-    child = parent;
+  for (const id of targetIds) {
+    let child = byId.get(id);
+    while (
+      child?.parentId &&
+      child.domAttributes?.inert &&
+      !visited.has(child.id)
+    ) {
+      visited.add(child.id);
+      const parent = byId.get(child.parentId);
+      if (!parent || parent.type !== 'frame') break;
+      zoom = Math.max(zoom, openZoom(parent, viewport));
+      child = parent;
+    }
   }
   return zoom;
 }

@@ -48,8 +48,10 @@ describe('Frame region takeover', () => {
       },
     ];
     const area = { width: 1600, height: 900 };
-    expect(frameRevealZoom(nodes, 'leaf', area)).toBeCloseTo(130 / 400 / 0.85);
-    expect(frameRevealZoom(nodes, 'inner', area)).toBe(0);
+    expect(frameRevealZoom(nodes, ['inner', 'leaf'], area)).toBeCloseTo(
+      130 / 400 / 0.85,
+    );
+    expect(frameRevealZoom(nodes, ['inner'], area)).toBe(0);
   });
 
   it('includes empty root Frames in outside heading collision checks', () => {
