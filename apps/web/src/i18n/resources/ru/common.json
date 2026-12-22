@@ -1750,6 +1750,7 @@
     "commentDestinationFailed": "Не удалось загрузить последнюю беседу. Повторите попытку или выберите беседу.",
     "commentRetry": "Повторить",
     "commentStaged": "Комментарий добавлен в поле ввода беседы «{{title}}».",
+    "commentSendFailedStaged": "Комментарий не отправлен и возвращён в поле ввода чата.",
     "viewCommentInput": "Перейти к полю ввода",
     "commentSent": "Комментарий отправлен в беседу «{{title}}».",
     "viewCommentConversation": "Перейти к беседе",

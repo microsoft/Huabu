@@ -496,6 +496,52 @@ describe('ChatInput', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Control', true, false, false, false, 1],
+    ['Command', false, true, false, false, 1],
+    ['busy without queue', true, false, true, false, 0],
+    ['busy with queue', true, false, true, true, 1],
+  ])(
+    'submits an edited quote through the composer with %s+Enter',
+    (_label, ctrlKey, metaKey, isStreaming, queueSubmission, sends) => {
+      chatState.pendingQuotedComments = [
+        {
+          quote: 'Original reply',
+          contextBefore: '',
+          contextAfter: '',
+          comment: 'Explain.',
+        },
+      ];
+      const { onSubmit } = renderQuotedInput(
+        '',
+        isStreaming,
+        false,
+        queueSubmission,
+      );
+      act(() =>
+        container
+          ?.querySelector<HTMLButtonElement>(
+            '[aria-label="messages.editQuotedComment"]',
+          )
+          ?.click(),
+      );
+      act(() =>
+        container
+          ?.querySelector('textarea[name="quoted-comment"]')
+          ?.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: 'Enter',
+              bubbles: true,
+              cancelable: true,
+              ctrlKey,
+              metaKey,
+            }),
+          ),
+      );
+      expect(onSubmit).toHaveBeenCalledTimes(sends);
+    },
+  );
+
   it('shows a single-line quotation preview and the complete comment without modifying the textarea', () => {
     chatState.pendingQuotedComments = [
       {

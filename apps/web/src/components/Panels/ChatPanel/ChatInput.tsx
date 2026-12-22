@@ -537,6 +537,7 @@ export const ChatInput = ({
                     focusComposer();
                   }}
                   onKeyboardEditEnd={focusComposer}
+                  onKeyboardSend={() => formRef.current?.requestSubmit()}
                 />
               ))}
             </div>

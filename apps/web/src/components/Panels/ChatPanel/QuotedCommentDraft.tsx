@@ -20,6 +20,7 @@ export function QuotedCommentDraft({
   onChange,
   onRemove,
   onKeyboardEditEnd,
+  onKeyboardSend,
 }: {
   comment: QuotedComment;
   /** Identifies this draft's mark on the Canvas, to highlight it on hover. */
@@ -28,6 +29,7 @@ export function QuotedCommentDraft({
   onChange: (value: string) => void;
   onRemove: () => void;
   onKeyboardEditEnd: () => void;
+  onKeyboardSend: () => void;
 }) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
@@ -120,7 +122,11 @@ export function QuotedCommentDraft({
                   if (event.shiftKey) return;
                   event.preventDefault();
                   finishEditing();
-                  if (!invalid) onKeyboardEditEnd();
+                  if (!invalid) {
+                    if ((event.metaKey || event.ctrlKey) && !event.altKey)
+                      onKeyboardSend();
+                    else onKeyboardEditEnd();
+                  }
                 } else if (
                   event.key === 'Escape' &&
                   !event.nativeEvent.isComposing
