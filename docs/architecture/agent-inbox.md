@@ -123,7 +123,9 @@ Chat shows a direct submission immediately. After one second without acceptance,
 
 During preparation, history refreshes retain the optimistic bubble until a persisted request with the same identity replaces it. If a `not_started` history item also has a failed Chat Inbox record, the single history bubble owns Retry and Remove regardless of which response arrived first. Retry waits for a scoped Inbox snapshot before treating a history failure as absent from the queue; a failed lookup never authorizes a replacement. A transport that streams without an acceptance event clears the waiting indicator when output starts without fabricating a durable acknowledgement.
 
-After a successful failed-item deletion, the thread tracks the original and replacement request IDs through save, queue admission and history hydration. A reloaded failure cannot expose another Retry or start a second replacement during this handoff. Explicit removal releases the link. Once the replacement appears in history, normal transcript supersession applies and a failed replacement has its own Retry.
+If Remove succeeds but its follow-up refresh fails, the next manual Retry checks the refreshed history row rather than the ownership marker captured at click time. Only a scoped snapshot confirming absence and a matching undelivered row without Inbox ownership allow that retry.
+
+After a successful failed-item deletion for Retry, the thread tracks the original and replacement request IDs through save, queue admission and history hydration. A reloaded failure cannot expose another Retry or start a second replacement during this handoff. Explicit removal releases the link. Once the replacement appears in history, normal transcript supersession applies and a failed replacement has its own Retry.
 
 ## Persistence and reliability
 

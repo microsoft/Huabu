@@ -279,8 +279,20 @@ export function useAgentStream(
         ) {
           if (await retryHistoryThroughInbox(session, message.requestId))
             return;
-          if (message.failedInboxCanvasId)
-            throw new Error(i18n.t('chat.historyRefreshFailed'));
+          if (message.failedInboxCanvasId) {
+            // The scoped refresh may have cleared ownership after a successful Remove.
+            const current = selectThreadMessages(
+              useChatStore.getState(),
+              session.threadId,
+            ).find((item) => item.id === message.id);
+            if (
+              current?.role !== 'user' ||
+              current.requestId !== message.requestId ||
+              current.delivery !== 'undelivered' ||
+              current.failedInboxCanvasId
+            )
+              throw new Error(i18n.t('chat.historyRefreshFailed'));
+          }
         } else if (message.failedInboxCanvasId && message.requestId) {
           await retryQueuedTurn(session, message.requestId);
           return;

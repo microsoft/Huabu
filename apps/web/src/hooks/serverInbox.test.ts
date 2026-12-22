@@ -1,10 +1,13 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AgentTurnFailedError } from '@/api/_client';
 import { agentInboxApi } from '@/api/agentInbox';
+import useCanvasStore from '@/store/canvasStore';
 import {
   keepUnsentMessages,
   reconcileInboxFailures,
@@ -34,7 +37,8 @@ import {
   setAcceptanceSink,
   turnKey,
 } from './agentTurnRegistry';
-import { refreshServerInbox } from './serverInbox';
+import { refreshServerInbox, removeInboxTurn } from './serverInbox';
+import { useAgentStream } from './useAgentStream';
 
 import type { PreparedAgentTurn } from './agentTurnController';
 import type * as SpaceDocumentStore from '@/store/spaceDocumentStore';
@@ -133,6 +137,61 @@ beforeEach(() => {
 });
 
 describe('server-owned Inbox UI', () => {
+  it('retries once when the first click confirms removal after a failed refresh', async () => {
+    const { threadId } = session;
+    const chat = useChatStore.getState();
+    chat.addMessage(threadId, {
+      id: 't:0',
+      historyTurnId: 't',
+      role: 'user',
+      requestId: 'r',
+      content: 'Hello',
+      delivery: 'undelivered',
+    });
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [{ ...remote('r'), status: 'failed', error: 'Unavailable' }],
+    });
+    await refreshServerInbox(session);
+    mocks.get.mockRejectedValueOnce(new Error('Offline'));
+    await expect(removeInboxTurn(session, 'r')).rejects.toThrow('Offline');
+    const failed = useChatStore.getState().threadsById[threadId].messages[0];
+    if (failed.role !== 'user') throw new Error('Missing failed message');
+    expect(failed.failedInboxCanvasId).toBe(session.ownerCanvasId);
+    expect(mocks.stream).not.toHaveBeenCalled();
+
+    let retry!: ReturnType<typeof useAgentStream>['retryStream'];
+    function Harness() {
+      retry = useAgentStream(session).retryStream;
+      return null;
+    }
+    const root = createRoot(document.createElement('div'));
+    const { canvasId } = useCanvasStore.getState();
+    try {
+      useCanvasStore.getState()._setStateRaw({ canvasId: session.canvasId });
+      await act(async () => root.render(createElement(Harness)));
+      mocks.get.mockResolvedValueOnce({
+        paused: true,
+        revision: 3,
+        messages: [],
+      });
+      mocks.stream.mockImplementationOnce(async (_, id, _mode, callbacks) => {
+        callbacks.onAccepted({ threadId: id, turnStartSeq: 1 });
+        callbacks.onEvent({ type: 'done', data: { message: 'Done' } });
+        callbacks.onComplete();
+      });
+      await act(async () => retry(failed, 'operate'));
+      expect(mocks.stream).toHaveBeenCalledOnce();
+      expect(mocks.stream.mock.calls[0][0]).toBe('Hello');
+      expect(mocks.remove).toHaveBeenCalledOnce();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    } finally {
+      act(() => root.unmount());
+      useCanvasStore.getState()._setStateRaw({ canvasId });
+    }
+  });
+
   it('requires a scoped Inbox answer before retrying a history failure', async () => {
     useChatStore.getState().addMessage(session.threadId, {
       id: 't:0',
