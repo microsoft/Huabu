@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   watch: vi.fn(),
+  get: vi.fn(),
   toast: vi.fn(),
   save: vi.fn(),
   workspace: { workspaceId: 'w1', isSyncing: false },
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/spaceAssistant', () => ({
   submitSpaceDispatch: mocks.submit,
   watchSpaceDispatch: mocks.watch,
+  getSpaceDispatch: mocks.get,
 }));
 vi.mock('@/components/Common/Toast', () => ({ toast: mocks.toast }));
 vi.mock('@/store/spaceDocumentStore', () => ({
@@ -375,6 +377,58 @@ describe('sendToSpaceAssistant', () => {
       expect.stringContaining('disk full'),
       { tone: 'danger' },
     );
+  });
+
+  it('checks an admitted message without reopening the stream or resending, until receipt fails', async () => {
+    const admitted = view('waiting', { admitted: true });
+    mocks.watch.mockImplementationOnce(async (_id, _query, on) => on(admitted));
+    mocks.get.mockResolvedValue(admitted);
+    await send();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(cards()).toHaveLength(1);
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(mocks.get).toHaveBeenCalledWith(
+      mocks.submit.mock.calls[0]?.[0].requestId,
+      { canvasId: 'space-1', workspaceId: 'w1' },
+    );
+    mocks.get.mockResolvedValue(view('failed', { error: 'cancelled' }));
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(cards()).toHaveLength(0);
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('cancelled'),
+      { tone: 'danger' },
+    );
+    const checks = mocks.get.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.get).toHaveBeenCalledTimes(checks);
+    expect(mocks.watch).toHaveBeenCalledOnce();
+    expect(mocks.submit).toHaveBeenCalledOnce();
+  });
+
+  it('recovers a missed receipt by GET and stops checking after a Workspace switch', async () => {
+    const admitted = view('delivering', { admitted: true });
+    mocks.watch.mockImplementation(async (_id, _query, on) => on(admitted));
+    mocks.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(
+      view('done', {
+        outcome: {
+          kind: 'to_worker',
+          nodeId: 'n',
+          threadId: 't',
+          title: 'Chart',
+        },
+      }),
+    );
+    await send();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('Chart'), {
+      tone: 'info',
+    });
+    await send();
+    mocks.workspace.workspaceId = 'w2';
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(mocks.get).toHaveBeenCalledTimes(2);
+    expect(mocks.watch).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(0);
   });
 
   it('looks again when the stream drops, and does not lose the outcome', async () => {

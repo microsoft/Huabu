@@ -24,6 +24,12 @@ export const routes = {
   agentDefaults: '/agent/defaults',
   spaceAssistantSettings: '/space-assistant/settings',
   spaceAssistantDispatches: '/space-assistant/dispatches',
+  spaceAssistantDispatch: (
+    requestId: string,
+    canvasId: string,
+    workspaceId: string,
+  ) =>
+    `/space-assistant/dispatches/${enc(requestId)}?canvasId=${enc(canvasId)}&workspaceId=${enc(workspaceId)}`,
   spaceAssistantDispatchEvents: (
     requestId: string,
     canvasId: string,

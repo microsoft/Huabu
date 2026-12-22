@@ -94,7 +94,9 @@ export const dispatchStorageModule = {
   getDispatchLedger: () => ledger,
   space: spaceOf,
   getStructuredStore: () => ({
-    spaces: () => ({ listIds: async () => [...spaces] }),
+    space: (canvasId: string) => ({
+      read: async () => (spaces.has(canvasId) ? { canvasId } : null),
+    }),
   }),
 };
 

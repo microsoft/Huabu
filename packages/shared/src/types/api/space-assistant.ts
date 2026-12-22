@@ -196,6 +196,8 @@ export interface SpaceDispatchView {
   requestId: string;
   canvasId: string;
   phase: SpaceDispatchPhase;
+  /** The Inbox holds this message but has not confirmed pickup. Follow with status GETs. */
+  admitted?: boolean;
   outcome?: SpaceDispatchOutcome;
   /** Set when the default Agent took over from the router. */
   degraded?: SpaceDispatchDegradedReason;

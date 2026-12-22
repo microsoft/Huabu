@@ -52,7 +52,21 @@ export function preheatSpaceAssistant(canvasId: string): Promise<void> {
   });
 }
 
-/** Follow a dispatch until it settles, calling `onView` for each change. */
+export function getSpaceDispatch(
+  requestId: string,
+  { canvasId, workspaceId }: SpaceDispatchQuery,
+): Promise<SpaceDispatchView> {
+  return apiFetch(
+    routes.spaceAssistantDispatch(requestId, canvasId, workspaceId),
+    {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+      fallbackMessage: 'Unable to check the Space Assistant dispatch',
+    },
+  );
+}
+
+/** Follow a dispatch until Inbox admission or settlement. */
 export async function watchSpaceDispatch(
   requestId: string,
   { canvasId, workspaceId }: SpaceDispatchQuery,

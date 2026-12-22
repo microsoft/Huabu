@@ -11,7 +11,11 @@ import {
   getNodeDefaultSize,
 } from '@huabu/shared/canvas-engine';
 
-import { submitSpaceDispatch, watchSpaceDispatch } from '@/api/spaceAssistant';
+import {
+  getSpaceDispatch,
+  submitSpaceDispatch,
+  watchSpaceDispatch,
+} from '@/api/spaceAssistant';
 import { toast } from '@/components/Common/Toast';
 import { computeAdjacentNodePlacement } from '@/components/Nodes/nodePlacement';
 import { i18n } from '@/i18n';
@@ -283,28 +287,42 @@ async function follow(
   };
   let last: SpaceDispatchView | undefined;
   let swapping = false;
-  for (let attempt = 0; attempt <= WATCH_RETRIES; attempt++) {
-    try {
-      if (!stillHere()) return clear();
-      await watchSpaceDispatch(requestId, query, (view) => {
-        if (!stillHere()) return;
-        last = view;
-        if (
-          view.outcome?.kind === 'new_worker' &&
-          view.phase !== 'done' &&
-          !swapping
-        ) {
-          // The node is made before the worker's turn starts: swap the card in the step it arrives.
-          swapping = true;
-          void waitForNode(canvasId, view.outcome.nodeId).then(clear);
-        }
-        say(phaseText(view.phase) ?? i18n.t('spaceAssistant.arranging'));
-      });
-      if (last && (last.phase === 'done' || last.phase === 'failed')) break;
-    } catch {
-      // The stream dropped; the dispatch itself carries on, so look again.
+  const show = (view: SpaceDispatchView) => {
+    if (!stillHere()) return;
+    last = view;
+    if (
+      view.outcome?.kind === 'new_worker' &&
+      view.phase !== 'done' &&
+      !swapping
+    ) {
+      // The node is made before the worker's turn starts: swap the card in the step it arrives.
+      swapping = true;
+      void waitForNode(canvasId, view.outcome.nodeId).then(clear);
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+    say(phaseText(view.phase) ?? i18n.t('spaceAssistant.arranging'));
+  };
+  let failures = 0;
+  let delay = 1000;
+  while (stillHere()) {
+    try {
+      if (last?.admitted) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!stillHere()) return clear();
+        show(await getSpaceDispatch(requestId, query));
+        delay = Math.min(delay * 2, 5000);
+      } else {
+        await watchSpaceDispatch(requestId, query, show);
+      }
+      if (last?.phase === 'done' || last?.phase === 'failed') break;
+      if (last?.admitted) {
+        failures = 0;
+        continue;
+      }
+    } catch {
+      // The dispatch itself carries on. Retry only the observation.
+    }
+    if (++failures > WATCH_RETRIES) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000 * failures));
   }
   if (!stillHere()) return clear();
   if (last?.phase === 'done' && last.outcome) {

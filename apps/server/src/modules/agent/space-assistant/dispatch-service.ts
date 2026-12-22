@@ -63,12 +63,6 @@ import type {
 
 const log = getLogger('space-dispatch');
 
-/** A place in the line of one Space's decisions. */
-interface DecisionSlot {
-  wait: Promise<void>;
-  release: () => void;
-}
-
 /** Time to reach the decision turn, including startup or compaction. */
 const ROUTER_READY_LIMIT_MS = 120_000;
 /** Failed deliveries tried before the dispatch is reported failed. */
@@ -235,6 +229,7 @@ function viewOf(
     requestId: record.requestId,
     canvasId: record.canvasId,
     phase,
+    ...(record.stage === 'decided' && record.outcome ? { admitted: true } : {}),
     ...(outcome ? { outcome } : {}),
     ...(record.degraded ? { degraded: record.degraded } : {}),
     ...(record.error ? { error: record.error } : {}),
@@ -267,8 +262,6 @@ export class SpaceDispatchService {
   private readonly backoffs = new Set<NodeJS.Timeout>();
   /** Scopes that had open dispatches when last looked at, so one that is switched away from is watched until it is back. */
   private readonly watching = new Set<string>();
-  /** The tail of each Space's decisions, so they run in order. */
-  private readonly deciding = new Map<string, Promise<unknown>>();
   /** Poll an admitted message without rewriting the ledger while its Inbox is paused. */
   private readonly receiptChecks = new Map<string, number>();
   private stopped = false;
@@ -442,14 +435,21 @@ export class SpaceDispatchService {
         this.watching.add(scope);
       else this.watching.delete(scope);
     }
+    // The ledger is oldest first. Even a deferred or already running decision
+    // holds its Space's place, without occupying a runner for each follower.
+    const deciding = new Set<string>();
     for (const [index, record] of open.entries()) {
+      if (record.workspaceId !== workspaceId) continue;
+      if (record.stage === 'queued') {
+        if (deciding.has(record.canvasId)) {
+          // A different sender's pump may be making the earlier decision.
+          if (record.owner === owner) next = Math.min(next, now + LATER_MS);
+          continue;
+        }
+        deciding.add(record.canvasId);
+      }
       // Each runs as the person who sent it, in their Workspace.
-      if (
-        record.workspaceId !== workspaceId ||
-        record.owner !== owner ||
-        this.running.has(idOf(record))
-      )
-        continue;
+      if (record.owner !== owner || this.running.has(idOf(record))) continue;
       const due = Math.max(
         record.notBefore ?? 0,
         this.receiptChecks.get(idOf(record)) ?? 0,
@@ -478,10 +478,7 @@ export class SpaceDispatchService {
       }
       this.running.add(idOf(record));
       let failed = false;
-      void this.run(
-        record,
-        record.stage === 'queued' ? this.reserveDecision(record) : undefined,
-      )
+      void this.run(record)
         .catch((error: unknown) => {
           // The record stays as it is and is picked up again; nothing is lost.
           failed = true;
@@ -521,22 +518,7 @@ export class SpaceDispatchService {
     }
   }
 
-  private async run(
-    started: DispatchRecord,
-    slot?: DecisionSlot,
-  ): Promise<void> {
-    try {
-      await this.runWithin(started, slot);
-    } finally {
-      // Whatever became of it, the next decision of the Space may go.
-      slot?.release();
-    }
-  }
-
-  private async runWithin(
-    started: DispatchRecord,
-    slot?: DecisionSlot,
-  ): Promise<void> {
+  private async run(started: DispatchRecord): Promise<void> {
     const { requestId } = started;
     let record = await this.deps.store.get(started);
     if (!record) return;
@@ -544,7 +526,6 @@ export class SpaceDispatchService {
       if (record.stage === 'queued') {
         // Waiting for the router can take minutes and touches nothing of the
         // Workspace: it is held still only for the steps that read or write it.
-        await slot?.wait;
         const current: DispatchRecord = record;
         const read = await this.inWorkspace(current, async () => {
           // The sender may have lost the Space since they sent it: nothing is done for them then.
@@ -596,7 +577,7 @@ export class SpaceDispatchService {
         if (!decided) return;
         record = decided;
         // The next decision of the Space may see what this one chose.
-        slot?.release();
+        this.kickFor(record.workspaceId);
       }
       if (record.stage === 'decided') {
         const current: DispatchRecord = record;
@@ -640,28 +621,6 @@ export class SpaceDispatchService {
     } finally {
       lease.release();
     }
-  }
-
-  /**
-   * Take a place in the line of decisions of one Space, in the order the pump
-   * reaches the dispatches (their order in the queue). Decisions are made one at
-   * a time in that order, whatever each dispatch's own preparation costs: the
-   * second message must see the worker the first one just chose.
-   */
-  private reserveDecision(record: DispatchRecord): DecisionSlot {
-    const key = JSON.stringify([record.workspaceId, record.canvasId]);
-    const before: Promise<unknown> =
-      this.deciding.get(key) ?? Promise.resolve();
-    let release: () => void = () => undefined;
-    const done = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const tail = before.then(() => done);
-    this.deciding.set(key, tail);
-    void tail.then(() => {
-      if (this.deciding.get(key) === tail) this.deciding.delete(key);
-    });
-    return { wait: before.then(() => undefined), release };
   }
 
   /** New workers earlier dispatches decided on and have not made yet: they are workers already. */
@@ -807,8 +766,7 @@ export class SpaceDispatchService {
           outcome,
           waited: outcome.delivery === 'next_turn',
         });
-        if (admitted && admitted.waited !== !!record.waited)
-          this.publish(admitted);
+        if (admitted) this.publish(admitted);
         return;
       }
       await this.settle(record, outcome);

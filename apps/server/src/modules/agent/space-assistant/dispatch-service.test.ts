@@ -745,6 +745,8 @@ describe('SpaceDispatchService', () => {
     vi.mocked(inboxState)
       .mockReset()
       .mockResolvedValue({ pending: true, unconfirmed: false });
+    const views: SpaceDispatchView[] = [];
+    const stop = service.subscribe(key('r1'), (view) => views.push(view));
     await service.submit(body('r1'));
     await vi.waitFor(async () =>
       expect((await dispatchStore.open())[0]?.outcome?.threadId).toBe(
@@ -752,7 +754,12 @@ describe('SpaceDispatchService', () => {
       ),
     );
     expect(ws.leases).toBe(0);
-    expect((await service.submit(body('r1'))).phase).toBe('delivering');
+    stop();
+    expect(views.at(-1)).toMatchObject({ phase: 'delivering', admitted: true });
+    expect(await service.submit(body('r1'))).toMatchObject({
+      phase: 'delivering',
+      admitted: true,
+    });
     await vi.waitFor(() =>
       expect(inboxState).toHaveBeenCalledWith('space-1', 'thread-w', 'r1'),
     );
@@ -960,6 +967,83 @@ describe('SpaceDispatchService', () => {
     // The first message saw the Space's own worker only; the second saw the new one too.
     expect(seen[0]).toEqual(['Chart']);
     expect(seen[1]).toEqual(['Chart', 'Chart']);
+  });
+
+  it.each(['decide', 'fail'])(
+    'holds only the deferred Space until its first message can %s',
+    async (result) => {
+      const { service, deps, advance } = setup();
+      const order: string[] = [];
+      deps.decide.mockImplementation(async (record: DispatchRecord) => {
+        order.push(record.requestId);
+        if (result === 'fail' && record.requestId === 'first')
+          throw new RouterError('timeout', 'timeout');
+        return {
+          spaceId: record.canvasId,
+          action: 'to_worker',
+          worker: 'w1',
+          title: '',
+        };
+      });
+      const { record } = await dispatchStore.add(payload('first'), {
+        workspaceId: ws.id,
+        owner: null,
+        routerProfileId: 'claude',
+      });
+      await dispatchStore.update(record, { notBefore: deps.now() + 2000 });
+      await service.submit(body('second'));
+      await service.submit({ ...body('other'), canvasId: 'space-2' });
+      await vi.waitFor(async () =>
+        expect(
+          (await service.get({ ...key('other'), canvasId: 'space-2' }))?.phase,
+        ).toBe('done'),
+      );
+      expect(order).toEqual(['other']);
+      expect((await dispatchStore.get(key('second')))?.stage).toBe('queued');
+      advance(3000);
+      service.kick();
+      expect((await settled(service, 'second')).phase).toBe('done');
+      expect(order).toEqual(['other', 'first', 'second']);
+      expect((await settled(service, 'first')).phase).toBe(
+        result === 'fail' ? 'failed' : 'done',
+      );
+      service.stop();
+    },
+  );
+
+  it('keeps the next decision behind a running one that cannot save its answer', async () => {
+    const { service, deps, advance } = setup();
+    const answer = {
+      spaceId: 'space-1',
+      action: 'to_worker',
+      worker: 'w1',
+      title: '',
+    };
+    let release: () => void = () => undefined;
+    deps.decide.mockResolvedValue(answer).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(answer);
+        }),
+    );
+    await service.submit(body('first'));
+    await vi.waitFor(() => expect(deps.decide).toHaveBeenCalledOnce());
+    await service.submit(body('second'));
+    ws.leaseRefused = true;
+    release();
+    await vi.waitFor(async () =>
+      expect((await dispatchStore.get(key('first')))?.notBefore).toBeDefined(),
+    );
+    ws.leaseRefused = false;
+    advance(3000);
+    service.kick();
+    await settled(service, 'second');
+    expect(deps.decide.mock.calls.map(([record]) => record.requestId)).toEqual([
+      'first',
+      'first',
+      'second',
+    ]);
+    service.stop();
   });
 
   it("decides in the order the messages were sent, whatever each one's preparation costs", async () => {

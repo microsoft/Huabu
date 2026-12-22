@@ -126,7 +126,7 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  // Progress of one dispatch: its current view, then each change, until it settles.
+  // A paused Inbox may never resume. Release the stream at durable admission.
   app.get('/dispatches/:requestId/events', async (request, reply) => {
     const params = spaceDispatchParamsSchema.safeParse(request.params);
     const query = spaceDispatchQuerySchema.safeParse(request.query);
@@ -169,16 +169,17 @@ const spaceAssistantRoutes: FastifyPluginAsync = async (app) => {
       reply.raw.write(
         `event: ${SPACE_ASSISTANT_SSE_EVENTS.View}\ndata: ${JSON.stringify(view)}\n\n`,
       );
-      if (TERMINAL.has(view.phase)) finish();
+      if (view.admitted || TERMINAL.has(view.phase)) finish();
     };
     reply.raw.once('close', finish);
-    // What came in while reading, then the view read, unless a newer one settled it already.
+    // A receipt racing admission takes precedence over closing at admission.
     const last = early.at(-1);
-    const views =
-      last && !(TERMINAL.has(first.phase) && !TERMINAL.has(last.phase))
-        ? early
-        : [...early, first];
-    for (const view of views) send(view);
+    if (last && TERMINAL.has(last.phase)) send(last);
+    else if (TERMINAL.has(first.phase) || !last) send(first);
+    else {
+      for (const view of early) send(view);
+      if (first.admitted && !last.admitted) send(first);
+    }
     stream.live = send;
   });
 

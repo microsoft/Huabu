@@ -283,6 +283,30 @@ describe('space assistant routes', () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
+  it.each(['waiting', 'delivering'] as const)(
+    'ends the stream at admission while %s, not at receipt',
+    async (phase) => {
+      const server = await app();
+      const unsubscribe = vi.fn();
+      mocks.service.get.mockResolvedValue({ ...view(phase), admitted: true });
+      mocks.service.subscribe.mockImplementation(
+        (_key: unknown, listener: (v: SpaceDispatchView) => void) => {
+          const timer = setTimeout(() => listener(view('done')), 50);
+          return () => {
+            clearTimeout(timer);
+            unsubscribe();
+          };
+        },
+      );
+      const response = await server.inject(
+        '/api/space-assistant/dispatches/req-1/events?canvasId=space-1&workspaceId=w1',
+      );
+      expect(response.body).toContain('"admitted":true');
+      expect(response.body).not.toContain('"done"');
+      expect(unsubscribe).toHaveBeenCalled();
+    },
+  );
+
   it('streams the current view and ends once the dispatch settles', async () => {
     const server = await app();
     mocks.service.get.mockResolvedValue(view('thinking'));
