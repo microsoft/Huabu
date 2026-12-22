@@ -212,8 +212,40 @@ export function resumeAgentTurnQueue(session: ChatSession): void {
   void drainAgentTurnQueue(session);
 }
 
-/** Only a confirmed absence permits a history retry outside the Inbox. */
+// Cover the interval before enqueueTurn installs the replacement handoff,
+// including a DELETE that committed but whose response hasn't arrived yet.
+const retryReservations = new Set<string>();
+
+export async function withRetryReservation<T>(
+  session: ChatSession,
+  id: string,
+  retry: () => Promise<T>,
+): Promise<T | undefined> {
+  const key = `${turnKey(session.ownerCanvasId, session.threadId)}\0${id}`;
+  if (retryReservations.has(key)) return;
+  retryReservations.add(key);
+  try {
+    return await retry();
+  } finally {
+    retryReservations.delete(key);
+  }
+}
+
 export async function retryHistoryThroughInbox(
+  session: ChatSession,
+  requestId: string,
+  retryDirect?: () => Promise<void>,
+): Promise<boolean> {
+  const result = await withRetryReservation(session, requestId, async () => {
+    const handled = await reconcileHistoryRetry(session, requestId);
+    if (!handled) await retryDirect?.();
+    return handled;
+  });
+  return result ?? true;
+}
+
+/** Only a confirmed absence permits a history retry outside the Inbox. */
+async function reconcileHistoryRetry(
   session: ChatSession,
   requestId: string,
 ): Promise<boolean> {
@@ -251,11 +283,20 @@ export async function retryHistoryThroughInbox(
     )
   )
     throw new Error(message.error || i18n.t('chat.historyRefreshFailed'));
-  await retryQueuedTurn(session, requestId);
+  await replaceQueuedTurn(session, requestId);
   return true;
 }
 
-export async function retryQueuedTurn(
+export function retryQueuedTurn(
+  session: ChatSession,
+  id: string,
+): Promise<void> {
+  return withRetryReservation(session, id, () =>
+    replaceQueuedTurn(session, id),
+  );
+}
+
+async function replaceQueuedTurn(
   session: ChatSession,
   id: string,
 ): Promise<void> {

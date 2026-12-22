@@ -32,7 +32,11 @@ import {
   steerAgentTurn,
   stopAgentTurn,
 } from './agentTurnController';
-import { retryHistoryThroughInbox, retryQueuedTurn } from './agentTurnQueue';
+import {
+  retryHistoryThroughInbox,
+  retryQueuedTurn,
+  withRetryReservation,
+} from './agentTurnQueue';
 
 import type { ChatSession } from './useChatSession';
 import type { ChatMessage } from '@/store/chatTypes';
@@ -272,13 +276,7 @@ export function useAgentStream(
           message.failedInboxCanvasId !== session.ownerCanvasId
         )
           return;
-        if (
-          message.historyTurnId &&
-          message.delivery === 'undelivered' &&
-          message.requestId
-        ) {
-          if (await retryHistoryThroughInbox(session, message.requestId))
-            return;
+        const retryDirect = async () => {
           if (message.failedInboxCanvasId) {
             // The scoped refresh may have cleared ownership after a successful Remove.
             const current = selectThreadMessages(
@@ -293,21 +291,31 @@ export function useAgentStream(
             )
               throw new Error(i18n.t('chat.historyRefreshFailed'));
           }
+          const prepared = prepareAgentTurnRetry(session, message, mode);
+          await dispatchAgentTurn(prepared, {
+            canDispatch,
+            retryOf: message.delivery === 'undelivered' ? message : undefined,
+            onStarted: () => {
+              // A retry that actually starts lifts the failure pause.
+              useChatStore.getState().setQueuePaused(session.threadId, false);
+            },
+          });
+        };
+        if (
+          message.historyTurnId &&
+          message.delivery === 'undelivered' &&
+          message.requestId
+        ) {
+          await retryHistoryThroughInbox(
+            session,
+            message.requestId,
+            retryDirect,
+          );
         } else if (message.failedInboxCanvasId && message.requestId) {
           await retryQueuedTurn(session, message.requestId);
-          return;
-        }
-        const prepared = prepareAgentTurnRetry(session, message, mode);
-        await dispatchAgentTurn(prepared, {
-          canDispatch,
-          retryOf: message.delivery === 'undelivered' ? message : undefined,
-          onStarted: () => {
-            // The resend is the user's answer to the failure that paused the
-            // queue. Only a retry that really starts lifts the pause (one
-            // refused as busy leaves it); a failure of its own pauses it again.
-            useChatStore.getState().setQueuePaused(session.threadId, false);
-          },
-        });
+        } else if (message.requestId) {
+          await withRetryReservation(session, message.requestId, retryDirect);
+        } else await retryDirect();
       } catch (error) {
         toast(error instanceof Error ? error.message : String(error), {
           tone: 'danger',

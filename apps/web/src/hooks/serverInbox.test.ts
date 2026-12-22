@@ -275,6 +275,76 @@ describe('server-owned Inbox UI', () => {
     });
   });
 
+  it.each(['history', 'queue'])(
+    'reserves a %s retry across reads and a committed DELETE with a delayed response',
+    async (entry) => {
+      const failed = {
+        paused: true,
+        revision: 2,
+        messages: [
+          { ...remote('r'), status: 'failed' as const, error: 'Unavailable' },
+        ],
+      };
+      useChatStore.getState().setHistoryLoaded(session.threadId, true);
+      mocks.get.mockResolvedValueOnce(failed);
+      await refreshServerInbox(session);
+      const read = Promise.withResolvers<InboxSnapshot>();
+      const deleted = Promise.withResolvers<InboxSnapshot>();
+      const empty = { paused: true, revision: 3, messages: [] };
+      mocks.remove.mockReturnValueOnce(deleted.promise);
+      if (entry === 'history') mocks.get.mockReturnValueOnce(read.promise);
+      const first =
+        entry === 'history'
+          ? retryHistoryThroughInbox(session, 'r')
+          : retryQueuedTurn(session, 'r');
+      if (entry === 'history') {
+        await retryQueuedTurn(session, 'r');
+        expect(mocks.remove).not.toHaveBeenCalled();
+        read.resolve(failed);
+      }
+      await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce());
+      mocks.get.mockResolvedValue(empty);
+      await refreshServerInbox(session);
+      expect(await retryHistoryThroughInbox(session, 'r')).toBe(true);
+      expect(mocks.stream).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      deleted.resolve(empty);
+      await first;
+      expect(await retryHistoryThroughInbox(session, 'r')).toBe(true);
+      await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
+      expect(mocks.remove).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('keeps a direct fallback reserved until it finishes preparing', async () => {
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValue({ paused: false, revision: 1, messages: [] });
+    const save = Promise.withResolvers<void>();
+    const retry = vi.fn(() => save.promise);
+    const first = retryHistoryThroughInbox(session, 'r', retry);
+    await vi.waitFor(() => expect(retry).toHaveBeenCalledOnce());
+    await retryHistoryThroughInbox(session, 'r', retry);
+    expect(retry).toHaveBeenCalledOnce();
+    save.resolve();
+    await first;
+  });
+
+  it('releases a failed DELETE reservation for the next manual retry', async () => {
+    useChatStore.getState().setHistoryLoaded(session.threadId, true);
+    mocks.get.mockResolvedValueOnce({
+      paused: true,
+      revision: 2,
+      messages: [{ ...remote('r'), status: 'failed', error: 'Unavailable' }],
+    });
+    mocks.remove.mockRejectedValueOnce(new Error('Offline'));
+    await expect(retryHistoryThroughInbox(session, 'r')).rejects.toThrow(
+      'Offline',
+    );
+    await retryQueuedTurn(session, 'r');
+    expect(mocks.remove).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledOnce());
+  });
+
   it('blocks a rehydrated failure while its retry saves and hands off, but allows a failed replacement to retry', async () => {
     const { threadId } = session;
     const chat = useChatStore.getState();

@@ -2405,6 +2405,66 @@ describe('useChatHistory paging', () => {
 
 describe('useChatHistory reconnect', () => {
   it.each([
+    'match',
+    'other request',
+    'other Space',
+    'other thread',
+    'no identity',
+  ])(
+    'settles a retained receipt only for its own reconnect acceptance (%s)',
+    async (scope) => {
+      seedStore(false);
+      const chat = useChatStore.getState();
+      const bubble = {
+        id: 'local',
+        role: 'user' as const,
+        content: 'hi',
+        requestId: 'r',
+        delivery: 'confirming' as const,
+        sendingSince: 123,
+        receivedInboxCanvasId: scope === 'other Space' ? 'other' : CANVAS_ID,
+      };
+      chat.setMessages(THREAD_ID, [bubble]);
+      apiMocks.fetchHistoryPage.mockResolvedValue({
+        threadId: THREAD_ID,
+        turns: [],
+        hasMore: false,
+      });
+      const done = Promise.withResolvers<AgentStreamAttachResult>();
+      apiMocks.reconnectStream.mockReturnValueOnce(done.promise);
+      const loading = vi.fn();
+      await renderHarness(SESSION, loading);
+      const callbacks = apiMocks.reconnectStream.mock.calls[0][2];
+      const current = () =>
+        useChatStore.getState().threadsById[THREAD_ID].messages;
+      expect(current()).toEqual([bubble]);
+      expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
+      act(() =>
+        callbacks.onAccepted?.({
+          threadId: scope === 'other thread' ? 'other' : THREAD_ID,
+          turnStartSeq: 1,
+          requestId:
+            scope === 'no identity'
+              ? undefined
+              : scope === 'other request'
+                ? 'b'
+                : 'r',
+        }),
+      );
+      if (scope === 'match') {
+        expect(current()).toMatchObject([
+          { id: 'local', delivery: undefined, sendingSince: undefined },
+        ]);
+        expect(loading).toHaveBeenCalledWith(THREAD_ID, true);
+      } else {
+        expect(current()).toEqual([bubble]);
+        expect(loading).not.toHaveBeenCalledWith(THREAD_ID, true);
+      }
+      await act(async () => done.resolve({ status: 'aborted' }));
+    },
+  );
+
+  it.each([
     [
       {
         state: 'reported',

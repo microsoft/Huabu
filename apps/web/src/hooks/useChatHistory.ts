@@ -1093,10 +1093,36 @@ export function useChatHistory(
           ownerCanvasId,
           {
             onAccepted: (accepted) => {
-              if (cancelled) return;
+              if (cancelled || accepted.threadId !== ownerThreadId) return;
+              const chat = useChatStore.getState();
+              const thread = chat.threadsById[ownerThreadId];
+              if (
+                thread?.serverInboxCanvasId &&
+                thread.serverInboxCanvasId !== ownerCanvasId
+              )
+                return;
+              const waiting = thread?.messages.filter(
+                (message) =>
+                  message.role === 'user' && message.delivery === 'confirming',
+              );
+              if (waiting?.length) {
+                const user = waiting.find(
+                  (message) =>
+                    message.role === 'user' &&
+                    accepted.requestId &&
+                    message.requestId === accepted.requestId &&
+                    (message.receivedInboxCanvasId ??
+                      thread.serverInboxCanvasId) === ownerCanvasId,
+                );
+                if (!user) return;
+                chat.updateMessage(ownerThreadId, user.id, (message) => ({
+                  ...message,
+                  delivery: undefined,
+                  sendingSince: undefined,
+                }));
+              }
               observeAgentTurnAcceptance(ownerCanvasId, accepted);
-              if (accepted.threadId === ownerThreadId)
-                setIsLoading(ownerThreadId, true);
+              setIsLoading(ownerThreadId, true);
             },
             onEvent: (event: AgentStreamEvent) => {
               if (cancelled) return;
