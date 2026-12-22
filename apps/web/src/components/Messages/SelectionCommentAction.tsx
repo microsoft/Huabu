@@ -11,7 +11,10 @@ import { createQuestionNode } from '@/components/Nodes/question/questionCompose'
 import { adoptStagedConversation } from '@/components/Panels/Canvas/annotate/annotationMarkStore';
 import { InkAgentDestinationPicker } from '@/components/Panels/Canvas/FloatingToolbars/InkAgentDestinationPicker';
 import { useAcpProfiles } from '@/hooks/useAcpProfiles';
-import { useOptionalChatSession } from '@/hooks/useChatSession';
+import {
+  useOptionalChatComposeMode,
+  useOptionalChatSession,
+} from '@/hooks/useChatSession';
 import {
   commentDestinationTitle,
   useCommentDestination,
@@ -86,6 +89,7 @@ export function SelectionCommentAction({
 }) {
   const { t } = useTranslation();
   const chatSession = useOptionalChatSession();
+  const chatComposeMode = useOptionalChatComposeMode();
   const [snapshot, setSnapshot] = useState<{
     quote: Omit<QuotedComment, 'comment'>;
     position: { x: number; y: number };
@@ -147,10 +151,10 @@ export function SelectionCommentAction({
             chatSession && chatSession.threadId === threadId
               ? chatSession
               : resolveChatSessionForThread(canvasId, threadId);
-          const mode = selectThreadLastAction(
-            useChatStore.getState(),
-            threadId,
-          );
+          const mode =
+            chatSession?.threadId === threadId && chatComposeMode
+              ? chatComposeMode
+              : selectThreadLastAction(useChatStore.getState(), threadId);
           staged.current = true;
           dismiss();
           void sendQuotedCommentDirect({

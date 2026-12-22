@@ -367,6 +367,14 @@ export async function sendQuotedCommentDirect({
     restored = true;
     useChatStore.getState().addQuotedComment(session.threadId, cleanComment);
     if (destination) revealQuotedCommentDraft(destination);
+    else usePanelStore.getState().requestFocusChatInput(session.threadId);
+  };
+  const returnUnsent = () => {
+    if (restored) return;
+    restoreToInput();
+    // A destination's own notification already says where the comment went.
+    if (!destination)
+      toast(i18n.t('messages.commentSendFailedStaged'), { tone: 'warning' });
   };
 
   let prepared;
@@ -395,13 +403,16 @@ export async function sendQuotedCommentDirect({
   }
 
   const chat = useChatStore.getState();
-  if (mustQueueNewSend(session)) {
+  const queueTurn = () => {
     chat.enqueueTurn(session.threadId, {
       id: createId('queued-turn'),
       prepared,
       status: 'pending',
     });
     settleAgentTurnQueue(session);
+  };
+  if (mustQueueNewSend(session)) {
+    queueTurn();
     if (destination) revealSentQuotedComment(destination);
     return;
   }
@@ -410,14 +421,20 @@ export async function sendQuotedCommentDirect({
   if (destination) revealSentQuotedComment(destination);
   const result = await dispatchAgentTurn(prepared, {
     waitUntilReady: true,
-    onAcceptanceRejected: restoreToInput,
+    onAcceptanceRejected: returnUnsent,
   });
-  if (
-    !result.accepted &&
-    ((result.status === 'rejected' && !result.error) ||
-      result.status === 'busy' ||
-      result.status === 'stopped')
+  if (result.accepted) return;
+  if (result.status === 'busy') {
+    // Another turn claimed the thread while this one was getting ready.
+    queueTurn();
+  } else if (result.status === 'unknown' || result.status === 'undelivered') {
+    // The transcript keeps this message and offers the resend, even if a later
+    // answer says it never arrived.
+    restored = true;
+  } else if (
+    (result.status === 'rejected' && !result.error) ||
+    result.status === 'stopped'
   ) {
-    restoreToInput();
+    returnUnsent();
   }
 }

@@ -16,7 +16,7 @@
 
 import { createContext, useContext } from 'react';
 
-import type { AgentConversationView } from '@huabu/shared';
+import type { AgentConversationView, AgentMode } from '@huabu/shared';
 
 export interface ChatSession {
   /** The thread this renderer reads from and writes to. */
@@ -38,6 +38,12 @@ export interface ChatSession {
 const ChatSessionContext = createContext<ChatSession | null>(null);
 
 export const ChatSessionProvider = ChatSessionContext.Provider;
+
+/** The mode shown by the enclosing Chat composer, including Question replay. */
+const ChatComposeModeContext = createContext<AgentMode | null>(null);
+export const ChatComposeModeProvider = ChatComposeModeContext.Provider;
+export const useOptionalChatComposeMode = () =>
+  useContext(ChatComposeModeContext);
 
 /** Shared node renderers also appear outside Chat. */
 export const useOptionalChatSession = () => useContext(ChatSessionContext);
