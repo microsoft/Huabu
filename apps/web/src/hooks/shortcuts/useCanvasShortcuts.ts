@@ -62,6 +62,7 @@ export interface CanvasShortcutRefs {
 
 export interface UseCanvasShortcutsOptions {
   disabled?: boolean;
+  getSuppressedNodes?: () => ReadonlySet<string>;
 }
 
 export type { CanvasTool } from '@/store/toolStore';
@@ -104,7 +105,7 @@ export function useCanvasShortcuts(
   readTool: () => CanvasTool;
 } {
   const { rfInstanceRef, mousePositionRef } = refs;
-  const { disabled = false } = options;
+  const { disabled = false, getSuppressedNodes } = options;
 
   const frameSelectedNodes = useCanvasStore((s) => s.frameSelectedNodes);
   const copySelectedNodes = useCanvasStore((s) => s.copySelectedNodes);
@@ -553,9 +554,13 @@ export function useCanvasShortcuts(
           selectNodes,
           canvasId: currentCanvasId,
         } = useCanvasStore.getState();
+        const suppressed = getSuppressedNodes?.();
         selectNodes(
           cur
-            .filter((n) => !n.hidden && n.selectable !== false)
+            .filter(
+              (n) =>
+                !n.hidden && n.selectable !== false && !suppressed?.has(n.id),
+            )
             .map((n) => n.id),
           false,
         );
@@ -632,6 +637,7 @@ export function useCanvasShortcuts(
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [
     disabled,
+    getSuppressedNodes,
     frameSelectedNodes,
     copySelectedNodes,
     pasteNodes,

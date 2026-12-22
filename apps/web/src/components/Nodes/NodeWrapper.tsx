@@ -353,7 +353,7 @@ export const NodeWrapper = memo(
     }, [id, type]);
 
     const [hovered, setHovered] = useState(false);
-    const [editing, setEditing] = useState(false);
+    const [focused, setFocused] = useState(false);
 
     // Open the canvas's `nodes/` folder so the user can resolve a
     // duplicate-sidecar collision by hand (keep one file, delete the
@@ -420,9 +420,7 @@ export const NodeWrapper = memo(
     const keepsOverviewCard =
       type === 'pdf' || type === 'web' || type === 'video';
     const renderMode =
-      presentation.mode === 'minimal' &&
-      !(type === 'note' && editing) &&
-      !keepsOverviewCard
+      presentation.mode === 'minimal' && !keepsOverviewCard
         ? 'minimal'
         : 'full';
     const [nodeRoot, setNodeRoot] = useState<HTMLDivElement | null>(null);
@@ -826,7 +824,7 @@ export const NodeWrapper = memo(
 
             paintsCardChrome &&
               type !== 'spacePreview' &&
-              editing &&
+              focused &&
               'shadow-sm',
             paintsCardChrome &&
               type !== 'spacePreview' &&
@@ -910,8 +908,8 @@ export const NodeWrapper = memo(
           onDoubleClick={onDoubleClick}
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
-          onFocus={() => setEditing(true)}
-          onBlur={() => setEditing(false)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
         >
           {/*
             Keep the lightweight text inside the existing shell without

@@ -89,8 +89,25 @@ export interface MarkdownExcerptRow {
   text: string;
   heading?: number;
   image?: string;
+  alt?: string;
   marker?: string;
   runs?: { type: 'strong' | 'inlineCode' | 'text'; text: string }[];
+}
+
+// Links and emphasis can wrap both media and text. Split at the leaves so
+// strong text on either side of an image keeps its formatting.
+function* excerptInlines(
+  node: MarkdownNode,
+  strong = false,
+): Generator<MarkdownNode> {
+  if (node.children) {
+    for (const child of node.children)
+      yield* excerptInlines(child, strong || node.type === 'strong');
+  } else if (strong && node.type === 'text') {
+    yield { type: 'strong', children: [node] };
+  } else {
+    yield node;
+  }
 }
 
 /** Keep display-only structure in the same traversal as the plain excerpt. */
@@ -130,30 +147,27 @@ export function markdownExcerptRows(
     if (BLOCK_CONTAINERS.has(node.type)) {
       return (node.children ?? []).flatMap(collect);
     }
-    if (
-      includeImages &&
-      node.type === 'paragraph' &&
-      node.children?.some(
-        (child) => child.type === 'image' || child.type === 'imageReference',
-      )
-    ) {
+    if (includeImages && node.type === 'paragraph') {
       const rows: MarkdownExcerptRow[] = [];
       let children: MarkdownNode[] = [];
-      for (const child of node.children) {
+      for (const child of excerptInlines(node)) {
         if (child.type !== 'image' && child.type !== 'imageReference') {
           children.push(child);
           continue;
         }
         if (children.length)
-          rows.push(...collect({ type: 'paragraph', children }));
+          rows.push(...textRows({ type: 'paragraph', children }));
         children = [];
         const image = child.url ?? definitions.get(child.identifier ?? '');
-        if (image) rows.push({ text: '', image });
+        if (image) rows.push({ text: '', image, alt: child.alt ?? '' });
       }
       if (children.length)
-        rows.push(...collect({ type: 'paragraph', children }));
+        rows.push(...textRows({ type: 'paragraph', children }));
       return rows;
     }
+    return textRows(node);
+  }
+  function textRows(node: MarkdownNode): MarkdownExcerptRow[] {
     const text = plainText(node).replace(/\s+/g, ' ').trim();
     if (!text) return [];
     const row: MarkdownExcerptRow = { text };

@@ -442,7 +442,8 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
             ...node,
             data: {
               ...node.data,
-              content: '# Map\n\n![Map](map.svg)\n\nDetails',
+              content:
+                '# Map\n\n[![Route diagram](map.svg)](https://example.com)\n\nDetails',
             },
           }
         : node,
@@ -474,6 +475,7 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
         '12px',
       );
       const image = preview.locator('img');
+      await expect(image).toHaveAccessibleName('Route diagram');
       await expect(image).toBeInViewport();
       await expect
         .poll(() =>
@@ -553,6 +555,41 @@ test('a partial obstacle leaves the GenUI heading visible through the move insid
   );
 });
 
+test('a single-row overview drops the count before clipping a long title', async ({
+  page,
+}) => {
+  await mountFrames(page, {
+    narrow: true,
+    narrowHeight: 90,
+    initialZoom: 0.3,
+    regionTitle: 'A very long title which cannot fit in one row',
+  });
+  const owner = region(page, 'outer');
+  await expect(owner.locator('[data-frame-region-title]')).toBeVisible();
+  await expect(owner.locator('[data-frame-region-count]')).toHaveCount(0);
+});
+
+test('an empty nested Frame uses its interior when the header band is too small', async ({
+  page,
+}) => {
+  await mountFrames(page, { nested: true, initialZoom: 0.25 });
+  await page.evaluate(async () => {
+    const path = '/src/store/canvasStore.ts';
+    const { default: store } = (await import(path)) as typeof StoreModule;
+    store.setState({
+      nodes: store.getState().nodes.filter((n) => n.id !== 'leaf'),
+    });
+  });
+  const inner = shell(page, 'inner');
+  const input = inner.locator('[data-frame-header] input');
+  await expect(input).toBeVisible();
+  const box = await inner.boundingBox();
+  const title = await input.boundingBox();
+  if (!box || !title) throw new Error('Missing nested heading');
+  expect(title.y).toBeGreaterThanOrEqual(box.y);
+  expect(title.y + title.height).toBeLessThanOrEqual(box.y + box.height);
+});
+
 test('neutral Frame count uses muted text in both themes', async ({ page }) => {
   const audit = await mountFrames(page, {
     accent: 'white',
@@ -614,6 +651,20 @@ for (const [regionTitle, narrowChildCount] of [
       String(narrowChildCount),
     );
     const badge = label.locator('[data-frame-region-count]');
+    await expect(badge).toBeInViewport({ ratio: 1 });
+    expect(
+      await badge.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const block = el.parentElement?.getBoundingClientRect();
+        return (
+          !!block &&
+          box.top >= block.top &&
+          box.bottom <= block.bottom &&
+          box.left >= block.left &&
+          box.right <= block.right
+        );
+      }),
+    ).toBe(true);
     await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     if (narrowChildCount === 1) {
       const box = await badge.boundingBox();

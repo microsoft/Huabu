@@ -7,6 +7,7 @@ import { frameVisualMetricsForSize } from './frameDesign';
 import { getFrameHeaderMetrics } from './frameHeaderMetrics';
 import {
   farFrameRegionPresentation,
+  frameSelectionChanges,
   frameRegionContentBox,
   FRAME_ZOOM_THRESHOLDS,
   prepareFrameLayout,
@@ -36,6 +37,37 @@ const AT_EXIT = FRAME_ZOOM_THRESHOLDS.exit;
 const RETAINED_ZOOM = AT_EXIT - 0.001;
 
 describe('Frame region takeover', () => {
+  it('selects the visible owner once for covered nodes and retained strokes', () => {
+    const nodes = [
+      node('root', 'frame', 900, 700),
+      node('inner', 'frame', 400, 320, 'root'),
+      { ...node('note', 'note', 200, 180, 'inner'), selected: true },
+      node('ink', 'sketch', 200, 180, 'inner'),
+      { ...node('outside', 'note', 200, 180), selected: true },
+    ];
+    const state = resolveFrameZoom(nodes, 0.1, undefined, {
+      width: 1600,
+      height: 900,
+    });
+    expect(frameSelectionChanges(nodes, ['ink'], state)).toEqual({
+      changes: [
+        { type: 'select', id: 'note', selected: false },
+        { type: 'select', id: 'root', selected: true },
+      ],
+      clearLasso: true,
+    });
+    expect(
+      frameSelectionChanges(
+        nodes.filter((n) => !n.selected),
+        ['ink'],
+        state,
+      ),
+    ).toEqual({
+      changes: [{ type: 'select', id: 'root', selected: true }],
+      clearLasso: true,
+    });
+  });
+
   it('exposes neighboring branches together', () => {
     const nodes = [
       node('a', 'frame', 920, 400),

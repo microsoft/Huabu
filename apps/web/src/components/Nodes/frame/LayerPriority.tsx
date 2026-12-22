@@ -1,7 +1,10 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
+
+import { FONT_FAMILY_CSS } from '@/utils/node/nodeFontConfig';
+import { buildFontStr, measureSingleLine } from '@/utils/node/textMeasure';
 
 import { overviewTextBox } from './frameZoom';
 import { getAccentTokens, isWhiteAccent } from '../design/accentTokens';
@@ -57,14 +60,25 @@ export function LayerLabel({
   fontSize: number;
 }) {
   const lineHeight = fontSize + 4;
+  const titleWidth = useMemo(
+    () =>
+      measureSingleLine(
+        title,
+        buildFontStr(fontSize, FONT_FAMILY_CSS.default, '500', 'normal'),
+      ) ?? title.length * fontSize,
+    [title, fontSize],
+  );
   if (height < lineHeight || width < fontSize) return null;
   const { lines, availableWidth, verticalInset } = overviewTextBox(
     width,
     height,
     lineHeight,
   );
+  // Keep the title's full line budget. Omit the entire badge on tight fits.
+  const badgeWidth = 3 + Math.max(16, 6 + String(count).length * MIN_BODY_FONT);
   const showCount =
-    availableWidth >= 2 * fontSize + 4 + String(count).length * MIN_BODY_FONT;
+    availableWidth >= fontSize + badgeWidth &&
+    Math.ceil(titleWidth) + badgeWidth <= availableWidth * lines;
   const showDescription = description && lines > 1;
   const colors =
     accent && !isWhiteAccent(accent) ? getAccentTokens(accent) : null;

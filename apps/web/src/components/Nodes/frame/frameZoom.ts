@@ -176,6 +176,40 @@ export function prepareFrameLayout(nodes: Node[]) {
   return { byId, children, contentInsets, titleZoom };
 }
 
+/** Replace covered selections with their visible owner, never individual hidden children. */
+export function frameSelectionChanges(
+  nodes: readonly Node[],
+  strokeIds: readonly string[],
+  { suppressed, regionByNode }: FrameZoomSnapshot,
+) {
+  const covered = nodes.filter(
+    (node) => node.selected && suppressed.has(node.id),
+  );
+  const hiddenInk = strokeIds.filter((id) => suppressed.has(id));
+  const owners = new Set(
+    [...covered.map((node) => node.id), ...hiddenInk].map((id) =>
+      regionByNode.get(id),
+    ),
+  );
+  const changes = covered.map(({ id }) => ({
+    id,
+    type: 'select' as const,
+    selected: false,
+  }));
+  if (owners.size) {
+    for (const node of nodes) {
+      if (
+        owners.has(node.id) &&
+        !node.selected &&
+        !node.hidden &&
+        node.selectable !== false
+      )
+        changes.push({ id: node.id, type: 'select', selected: true });
+    }
+  }
+  return { changes, clearLasso: hiddenInk.length > 0 || covered.length > 0 };
+}
+
 /** Resolve the deepest readable regions, promoting unfit branches to a fitting ancestor. */
 export function resolveFrameZoom(
   nodes: Node[],

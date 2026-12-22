@@ -267,7 +267,12 @@ function Topic({ id, data }: NodeProps) {
       accent={accent}
       className="relative h-full w-full"
     >
-      <FrameZoomHeader id={id} title={String(data.label)} metrics={metrics}>
+      <FrameZoomHeader
+        id={id}
+        title={String(data.label)}
+        metrics={metrics}
+        emptyHeight={children.length === 0 ? fixtureSize(id).height : undefined}
+      >
         {(header) => (
           <FrameHeader metrics={header} accent={accent}>
             <span className="truncate font-semibold">{String(data.label)}</span>

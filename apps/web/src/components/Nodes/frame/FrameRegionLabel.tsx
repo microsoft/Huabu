@@ -33,11 +33,13 @@ export function FrameZoomHeader({
   id,
   title,
   metrics,
+  emptyHeight,
   children,
 }: {
   id: string;
   title: string;
   metrics: FrameHeaderMetrics;
+  emptyHeight?: number;
   children: (metrics: FrameHeaderMetrics) => ReactNode;
 }) {
   const visible = useFrameRegionVisible(id);
@@ -65,9 +67,18 @@ export function FrameZoomHeader({
   const placement =
     obstacles && needsCheck
       ? placeOutsideHeading(readable, obstacles, textWidth ?? Infinity, zoom)
-      : readable;
+      : !outer &&
+          readable.top < 0 &&
+          emptyHeight !== undefined &&
+          emptyHeight >= readable.height &&
+          readable.maxWidth >= 2 * readable.fontSize
+        ? {
+            ...readable,
+            top: Math.min(2 / zoom, (emptyHeight - readable.height) / 2),
+          }
+        : readable;
   const hidden =
-    visible || suppressed || !placement || (!outer && readable.top < 0);
+    visible || suppressed || !placement || (!outer && placement.top < 0);
   return (
     <div
       data-frame-header=""

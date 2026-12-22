@@ -10,6 +10,21 @@ import { noteFarDescription, noteFarLabel } from './noteFarDescription';
 vi.mock('@huabu/shared/canvas-engine', { spy: true });
 
 describe('noteFarDescription', () => {
+  it('keeps linked images in order and alt text out of prose', () => {
+    const label = noteFarLabel(
+      '**Before [![diagram](map.png)](https://example.com) after** [![][pic]](next) `end`\n\n[pic]: chart.webp',
+      'Title',
+    );
+    expect(label.description).toBe('Before after end');
+    expect(label.excerpt).toMatchObject([
+      { runs: [{ type: 'strong' }] },
+      { image: 'map.png', alt: 'diagram' },
+      { runs: [{ type: 'strong' }, { type: 'text' }] },
+      { image: 'chart.webp', alt: '' },
+      { text: 'end' },
+    ]);
+  });
+
   it('promotes only the first Markdown H1 and preserves subsequent heading levels', () => {
     const label = noteFarLabel(
       '```\n# Example\n```\n\n# **Original** title\n\n## Section\n\nText\n\n### Detail\n\n# Appendix',

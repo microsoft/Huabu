@@ -99,7 +99,9 @@ describe('useCanvasShortcuts catalog key lock', () => {
       mousePositionRef: { current: { x: 0, y: 0 } },
     };
     function Harness() {
-      const { tool } = useCanvasShortcuts(refs);
+      const { tool } = useCanvasShortcuts(refs, {
+        getSuppressedNodes: () => new Set(['covered']),
+      });
       return createElement('div', { 'data-tool': tool });
     }
     act(() => {
@@ -208,6 +210,7 @@ describe('useCanvasShortcuts catalog key lock', () => {
       { id: 'b', selected: true },
       { id: 'hidden', hidden: true },
       { id: 'fixed', selectable: false },
+      { id: 'covered' },
     ];
     useGesturePreviewStore.setState({
       sketchStrokeSelection: { sketch: ['stroke'] },

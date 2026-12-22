@@ -513,7 +513,12 @@ export const FrameNode = memo(
           <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative h-full w-full">
-            <FrameZoomHeader id={id} title={draftLabel} metrics={headerMetrics}>
+            <FrameZoomHeader
+              id={id}
+              title={draftLabel}
+              metrics={headerMetrics}
+              emptyHeight={childCount === 0 ? nodeHeight : undefined}
+            >
               {frameHeader}
             </FrameZoomHeader>
             <FrameRegionOverlay

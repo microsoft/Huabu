@@ -180,7 +180,7 @@ describe('Frame visual primitives', () => {
           <LayerLabel
             count={childCount}
             width={120}
-            height={82}
+            height={120}
             fontSize={14}
             title="Agent task orchestration IDE"
             zoom={0.1}

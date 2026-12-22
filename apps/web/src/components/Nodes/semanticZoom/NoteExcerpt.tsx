@@ -16,11 +16,19 @@ const headings = [
   NODE_TYPOGRAPHY.h6,
 ];
 
-function PreviewImage({ src, maxHeight }: { src: string; maxHeight: number }) {
+function PreviewImage({
+  src,
+  alt,
+  maxHeight,
+}: {
+  src: string;
+  alt: string;
+  maxHeight: number;
+}) {
   return (
     <img
       src={src}
-      alt=""
+      alt={alt}
       loading="lazy"
       decoding="async"
       draggable={false}
@@ -47,12 +55,13 @@ export const NoteExcerpt = memo(function NoteExcerpt({
   // One extra row lets the browser paint the overflow ellipsis.
   return rows
     .slice(0, lines + 1)
-    .map(({ text, image, heading, marker, runs }, index) => {
+    .map(({ text, image, alt, heading, marker, runs }, index) => {
       if (image)
         return (
           <PreviewImage
             key={`${index}:${image}`}
             src={image}
+            alt={alt ?? ''}
             maxHeight={imageHeight}
           />
         );

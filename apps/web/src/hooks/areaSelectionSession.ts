@@ -133,6 +133,15 @@ export function createAreaSelectionSession(
         edgeIds,
       );
       if (strokeLevel) {
+        if (
+          nodeIds.some((id) => isCovered?.(id)) ||
+          Object.keys(initialInk.sketchStrokeSelection).some((id) =>
+            isCovered?.(id),
+          )
+        ) {
+          useGesturePreviewStore.getState().clearSketchStrokeSelection();
+          return;
+        }
         useGesturePreviewStore.setState({
           sketchStrokeSelection: initialInk.sketchStrokeSelection,
           sketchSelectionPolygon: initialInk.sketchSelectionPolygon,

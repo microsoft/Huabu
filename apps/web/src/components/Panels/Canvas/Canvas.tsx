@@ -38,6 +38,7 @@ import { Loading } from '@/components/Common/Loading';
 import { AudioNode } from '@/components/Nodes/audio/AudioNode';
 import { DataNode } from '@/components/Nodes/data/DataNode';
 import { FileReferenceNode } from '@/components/Nodes/fileReference/FileReferenceNode';
+import { frameSelectionChanges } from '@/components/Nodes/frame/frameZoom';
 import {
   createFrameZoomStore,
   FrameZoomContext,
@@ -505,19 +506,33 @@ const CanvasContent: React.FC<CanvasProps> = ({
   const suppressNextPaneClickRef = useRef(false);
   const rfInstanceRef = useRef<ReactFlowInstance | null>(null);
   const [frameZoom] = useState(createFrameZoomStore);
-  useEffect(
-    () =>
-      frameZoom.subscribe((next, previous) => {
-        if (next.suppressed === previous.suppressed || !next.suppressed.size)
-          return;
-        const changes = useCanvasStore
-          .getState()
-          .nodes.filter((node) => node.selected && next.suppressed.has(node.id))
-          .map(({ id }) => ({ id, type: 'select' as const, selected: false }));
-        if (changes.length) onNodesChange(changes);
-      }),
-    [frameZoom, onNodesChange],
+  const getSuppressedNodes = useCallback(
+    () => frameZoom.getState().suppressed,
+    [frameZoom],
   );
+  useEffect(() => {
+    const reconcile = () => {
+      const next = frameZoom.getState();
+      if (!next.suppressed.size) return;
+      const ink = useGesturePreviewStore.getState();
+      const { changes, clearLasso } = frameSelectionChanges(
+        useCanvasStore.getState().nodes,
+        Object.keys(ink.sketchStrokeSelection),
+        next,
+      );
+      if (
+        clearLasso &&
+        (ink.sketchSelectionPolygon ||
+          Object.keys(ink.sketchStrokeSelection).length)
+      )
+        ink.clearSketchStrokeSelection();
+      if (changes.length) onNodesChange(changes);
+    };
+    reconcile();
+    return frameZoom.subscribe((next, previous) => {
+      if (next.suppressed !== previous.suppressed) reconcile();
+    });
+  }, [frameZoom, onNodesChange]);
   const lastDropRef = useRef<{ key: string; at: number } | null>(null);
   const mousePositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const {
@@ -543,6 +558,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     },
     {
       disabled: shortcutsDisabled,
+      getSuppressedNodes,
     },
   );
   const readToolPolicy = useCallback(() => {
