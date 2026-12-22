@@ -91,7 +91,7 @@ function spaceOf(canvasId: string) {
 
 /** What a test's `vi.mock('…/storage/index.js', …)` returns. */
 export const dispatchStorageModule = {
-  createDispatchLedger: () => ledger,
+  getDispatchLedger: () => ledger,
   space: spaceOf,
   getStructuredStore: () => ({
     spaces: () => ({ listIds: async () => [...spaces] }),

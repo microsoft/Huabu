@@ -31,7 +31,7 @@ import {
 
 import { getLogger } from '../../../utils/logger.js';
 import {
-  createDispatchLedger,
+  getDispatchLedger as ledger,
   getStructuredStore,
   space,
   type DispatchKey,
@@ -141,9 +141,6 @@ const parseAll = (rows: readonly DispatchRow[]): DispatchRecord[] =>
     const record = parse(row);
     return record ? [record] : [];
   });
-
-/** The ledger on the structured store in use. */
-const ledger = () => createDispatchLedger(getStructuredStore());
 
 const workspaceId = (): string => getWorkspaceHandle()?.workspaceId ?? '';
 
@@ -411,11 +408,6 @@ export const dispatchStore = {
     });
     const record = row && parse(row);
     if (!record) return undefined;
-    if (
-      record.releasing &&
-      (await deleteBlobs(key.canvasId, [record.releasing])).size
-    )
-      await clearRelease(key, record.releasing);
     // A router timeout can settle after a Workspace switch. The ledger is
     // keyed by Workspace, but blob cleanup must wait for that Workspace.
     if (!isOpen(record.stage) && workspace === workspaceId()) {

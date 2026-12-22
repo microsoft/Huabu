@@ -8,22 +8,28 @@
  * Postgres included, so one body answers for all the ledgers.
  */
 
+import { join } from 'node:path';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
+import { SpaceDispatchService } from './dispatch-service.js';
 import { dispatchStore, type DispatchKey } from './dispatch-store.js';
 import {
+  activateWorkspace,
+  createNamedWorkspace,
   createSpace,
   deleteSpace,
-  createDispatchLedger,
+  getDispatchLedger,
   getStorage,
   getStructuredStore,
   space,
 } from '../../storage/index.js';
 import { describeProfile, mountTestWorkspace } from '../../storage/testing.js';
-import { getWorkspaceHandle } from '../../workspace.js';
+import { getWorkspaceHandle, setWorkspacePath } from '../../workspace.js';
 
+import type { RouterOptions } from './router-session.js';
 import type { StorageProfile } from '../../storage/profile.js';
 import type { MountedTestStorage } from '../../storage/testing.js';
 import type { SpaceDispatchPayload } from '@huabu/shared';
@@ -213,6 +219,84 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
           workspaceId: 'another-workspace',
         }),
       ).toMatchObject({ workspaceId: 'another-workspace' });
+    });
+
+    it('settles a router timeout in the original Workspace without replay on return', async () => {
+      const first = getWorkspaceHandle();
+      if (!first) throw new Error('No Workspace');
+      const original = key('switch');
+      await dispatchStore.add(body('switch'), {
+        ...context(),
+        routerProfileId: 'test',
+      });
+      const decide = vi.fn(
+        (_record: unknown, _workers: unknown, options: RouterOptions) => {
+          options.onPhase?.('thinking');
+          return new Promise<never>((_, reject) => {
+            options.signal.addEventListener(
+              'abort',
+              () => reject(options.signal.reason),
+              { once: true },
+            );
+          });
+        },
+      );
+      const deliver = vi.fn();
+      const update = vi.fn(dispatchStore.update);
+      const open = vi.fn(dispatchStore.open);
+      const service = new SpaceDispatchService({
+        store: { ...dispatchStore, update, open },
+        readWorkers: async () => ({ workers: [], nodes: [] }),
+        canWrite: async () => true,
+        decide,
+        deliverNewWorker: deliver,
+        deliverToWorker: deliver,
+        now: Date.now,
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        service.kick();
+        await vi.waitFor(() => expect(decide).toHaveBeenCalledOnce());
+        if (profile.structured.kind === 'disk')
+          setWorkspacePath(join(mounted.workspacePath, 'second'));
+        else await activateWorkspace(await createNamedWorkspace('Second'));
+        const secondCanvasId = createId('canvas');
+        expect((await createSpace(secondCanvasId, 'Second')).ok).toBe(true);
+        const other = key('switch', secondCanvasId);
+        const { record } = await dispatchStore.add(
+          body('switch', { canvasId: secondCanvasId }),
+          context(),
+        );
+        await vi.advanceTimersByTimeAsync(180_000);
+        await vi.waitFor(() =>
+          expect(update.mock.settledResults[0]).toMatchObject({
+            type: 'fulfilled',
+            value: { ...original, stage: 'failed' },
+          }),
+        );
+        expect(await dispatchStore.get(other)).toEqual(record);
+        expect(await service.get(original)).toBeUndefined();
+        if (profile.structured.kind === 'disk')
+          setWorkspacePath(mounted.workspacePath);
+        else await activateWorkspace(first);
+        expect(await dispatchStore.get(original)).toMatchObject({
+          stage: 'failed',
+          error: expect.stringMatching(/timed out/i),
+        });
+        open.mockClear();
+        service.kick();
+        await vi.waitFor(() =>
+          expect(open.mock.settledResults[0]).toMatchObject({
+            type: 'fulfilled',
+            value: [],
+          }),
+        );
+        expect(decide).toHaveBeenCalledOnce();
+        expect(deliver).not.toHaveBeenCalled();
+      } finally {
+        service.stop();
+        vi.useRealTimers();
+      }
     });
 
     it('changes one dispatch and leaves the others as they were', async () => {
@@ -545,7 +629,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
 
     it('drops a stored dispatch it cannot read without losing the others, and still shows it to the sweep', async () => {
       await dispatchStore.add(body('r1'), context(), 100);
-      await createDispatchLedger(getStructuredStore()).insert({
+      await getDispatchLedger().insert({
         requestId: 'damaged',
         canvasId,
         workspaceId: context().workspaceId,

@@ -65,7 +65,6 @@ export type {
 
 // ─── Storage ports and composition ─────────────────────────────────────────
 
-export { createDispatchLedger } from './backends/sql/dispatch-ledger.js';
 export type {
   DispatchKey,
   DispatchLedger,
@@ -90,6 +89,7 @@ export {
   deleteSpace,
   deleteSpaceFromValidatedTreeAlreadyLocked,
   getBlobStore,
+  getDispatchLedger,
   getStorage,
   getStructuredStore,
   getWorkspaceRepository,
