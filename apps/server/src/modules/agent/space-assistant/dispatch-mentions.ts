@@ -21,6 +21,7 @@
 import { dispatchStore } from './dispatch-store.js';
 
 import type { MentionScanner } from '../../artifact/sweep/mentions.js';
+import type { SweepOptions } from '../../artifact/sweep/sweep.js';
 
 /**
  * Feed `scanner` every dispatch of the open Workspace, as stored, unparsed. Another
@@ -29,9 +30,10 @@ import type { MentionScanner } from '../../artifact/sweep/mentions.js';
  */
 export async function feedDispatchMentions(
   scanner: MentionScanner,
+  mode: SweepOptions['mode'],
   signal?: AbortSignal,
 ): Promise<void> {
-  for (const json of await dispatchStore.stored()) {
+  for (const json of await dispatchStore.stored(mode)) {
     signal?.throwIfAborted();
     scanner.feedText(json);
   }

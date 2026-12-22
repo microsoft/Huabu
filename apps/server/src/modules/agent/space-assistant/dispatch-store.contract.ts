@@ -371,9 +371,9 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       const stop = failingBlobDeletes();
       try {
         const done = await dispatchStore.update(key('r1'), { stage: 'done' });
-        // Not deleted, and still named: an export leaves it out, and it is not forgotten.
+        // Not deleted, and still named for a later cleanup attempt.
         expect(done?.releasing).toBe(blob);
-        expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([blob]);
+        expect((await dispatchStore.get(key('r1')))?.releasing).toBe(blob);
         expect(await space(canvasId).uploads.head(blob)).not.toBeNull();
       } finally {
         stop();
@@ -382,7 +382,6 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       await mounted.reopen();
       await dispatchStore.add(body('r2'), context());
       expect(await space(canvasId).uploads.head(blob)).toBeNull();
-      expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([]);
       expect((await dispatchStore.get(key('r1')))?.releasing).toBeUndefined();
     });
 
@@ -420,8 +419,9 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       try {
         await dispatchStore.add(body('next'), context());
         // Too old to keep, but its screenshot is still there and still named.
-        expect(await dispatchStore.get(key('old'))).toBeDefined();
-        expect(await dispatchStore.screenshotBlobs(canvasId)).toContain(blob);
+        expect((await dispatchStore.get(key('old')))?.grounding?.blob).toBe(
+          blob,
+        );
       } finally {
         stop();
       }
@@ -598,20 +598,6 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
       ).toBeNull();
     });
 
-    it('names the screenshots its dispatches own, and only those', async () => {
-      const { record } = await dispatchStore.add(
-        body('r1', { turn: { content: 'x', groundingVisual: grounding } }),
-        context(),
-      );
-      await space(canvasId).uploads.put(
-        'dispatch-mine.png',
-        Buffer.from('mine'),
-      );
-      expect(await dispatchStore.screenshotBlobs(canvasId)).toEqual([
-        record.grounding?.blob,
-      ]);
-    });
-
     it('is still there after the Server restarts, and is found with one query for the Workspace', async () => {
       await dispatchStore.add(body('r1'), context(), 100);
       await dispatchStore.add(
@@ -641,6 +627,7 @@ export function describeDispatchStoreContract(profile: StorageProfile): void {
         'r1',
       ]);
       expect(await dispatchStore.stored()).toContain('{ not json');
+      expect(await dispatchStore.stored('report')).toContain('{ not json');
     });
   });
 }

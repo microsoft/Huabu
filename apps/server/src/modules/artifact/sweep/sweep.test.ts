@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -10,8 +11,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createId } from '@huabu/shared';
 
@@ -39,8 +41,10 @@ import {
   acquireAgentSessionControl,
   acquireAgentTurn,
 } from '../../agent/turn-lease.js';
+import { diskSpaceDispatchesPath } from '../../storage/backends/disk/data-dir.js';
 import {
   SPACE_MEMORY_BLOB_NAME,
+  agentExecutionDatabase,
   createSpace,
   space,
 } from '../../storage/index.js';
@@ -1521,6 +1525,89 @@ forEachProductProfile((profile, label) => {
           queuedFile,
           Buffer.from(queuedFile),
         );
+      });
+
+      it.runIf(profile.structured.kind === 'disk')(
+        'does not create an absent dispatch ledger in report mode',
+        async () => {
+          vi.stubEnv(
+            'HUABU_DATA_DIR',
+            path.join(mounted.workspacePath, 'empty-data'),
+          );
+          try {
+            const file = diskSpaceDispatchesPath();
+            expect(existsSync(file)).toBe(false);
+            await sweep(15, 'report');
+            expect(existsSync(file)).toBe(false);
+          } finally {
+            vi.unstubAllEnvs();
+          }
+        },
+      );
+
+      it.runIf(profile.structured.kind === 'sqlite')(
+        'does not create a dispatch table in report mode',
+        async () => {
+          const db = agentExecutionDatabase();
+          if (!(db instanceof DatabaseSync)) throw new Error('Expected SQLite');
+          const table = db.prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name = 'huabu_space_dispatches'",
+          );
+          expect(table.get()).toBeUndefined();
+          await sweep(15, 'report');
+          expect(table.get()).toBeUndefined();
+        },
+      );
+
+      it('leaves expired dispatches and screenshots intact until a non-report pass', async () => {
+        const workspaceId = getWorkspaceHandle()?.workspaceId ?? '';
+        const key = { workspaceId, canvasId, requestId };
+        const old = Date.now() - 3 * DAY;
+        const image = Buffer.from('synthetic screenshot');
+        const { record } = await dispatchStore.add(
+          {
+            canvasId,
+            requestId,
+            placement: { x: 0, y: 0 },
+            sourceNodeIds: [],
+            agentBinding: { kind: 'internal' },
+            turn: {
+              content: 'look',
+              groundingVisual: {
+                kind: 'visible-canvas',
+                dataUrl: `data:image/png;base64,${image.toString('base64')}`,
+                viewport: {
+                  x: 0,
+                  y: 0,
+                  width: 800,
+                  height: 600,
+                  zoom: 1,
+                  devicePixelRatio: 1,
+                },
+                crop: { x: 0, y: 0, width: 100, height: 100 },
+                selectedNodeIds: ['n1'],
+                strokeSubsets: [{ nodeId: 'n1', strokeIds: ['s1'] }],
+              },
+            },
+          },
+          { workspaceId, owner: null, routerProfileId: null },
+          old,
+        );
+        const failed = await dispatchStore.update(
+          key,
+          { stage: 'failed' },
+          old,
+        );
+        expect(failed?.stage).toBe('failed');
+        const blob = record.grounding?.blob ?? '';
+        const uploads = space(canvasId).uploads;
+        expect(await uploads.read(blob)).toEqual(image);
+        await sweep(15, 'report');
+        expect(await dispatchStore.get(key)).toEqual(failed);
+        expect(await uploads.read(blob)).toEqual(image);
+        await sweep(15);
+        expect(await dispatchStore.get(key)).toBeUndefined();
+        expect(await uploads.head(blob)).toBeNull();
       });
 
       it('keeps what the dispatch queue and a worker Inbox each name, in one pass', async () => {

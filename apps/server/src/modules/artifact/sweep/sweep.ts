@@ -125,7 +125,11 @@ export interface SweepConversations {
    * conversation yet (the Space Assistant's dispatch queue): its attachments
    * and chosen context can name an artifact. Rejects when it cannot be read.
    */
-  queued(scanner: MentionScanner, signal?: AbortSignal): Promise<void>;
+  queued(
+    scanner: MentionScanner,
+    mode: SweepOptions['mode'],
+    signal?: AbortSignal,
+  ): Promise<void>;
   /**
    * Every conversation of one Space with its stamp, without reading what it
    * says. A stamp differs from an earlier one once anything was added.
@@ -811,7 +815,7 @@ async function feedWorkspaceAgain(
     signal,
   );
   await feedWorkspaceSettings(scanner, signal);
-  await conversations.queued(scanner, signal);
+  await conversations.queued(scanner, 'on', signal);
   return true;
 }
 
@@ -999,7 +1003,7 @@ export async function sweepWorkspace(
     if (read.stale.size > 0) stale.set(canvasId, read.stale);
   }
   await feedWorkspaceSettings(scanner, signal);
-  await conversations.queued(scanner, signal);
+  await conversations.queued(scanner, mode, signal);
   const followText = createTextFollower(found, scanner, longestName, signal);
   // Every read that can fail is done before anything is removed.
   await followText();

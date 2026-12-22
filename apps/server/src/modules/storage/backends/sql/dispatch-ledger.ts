@@ -27,7 +27,7 @@
  * The owner removes the rows of a Space that is gone (`listSpace`, `remove`).
  */
 
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -148,6 +148,40 @@ async function preparePostgres(pool: Pool): Promise<void> {
 
 type DispatchDatabase = DatabaseSync | Pool | 'disk';
 
+/** A report must not create the file, table or index, even on first use. */
+async function snapshot(
+  store: DispatchDatabase,
+  workspaceId: string,
+): Promise<string[]> {
+  if (store === 'disk') {
+    const file = diskSpaceDispatchesPath();
+    if (!statSync(file, { throwIfNoEntry: false })) return [];
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return await snapshot(db, workspaceId);
+    } finally {
+      db.close();
+    }
+  }
+  const sql = `SELECT record FROM ${TABLE} WHERE workspace_id = ?`;
+  if (store instanceof DatabaseSync) {
+    if (!store.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get(TABLE))
+      return [];
+    return store
+      .prepare(sql)
+      .all(workspaceId)
+      .map((row) => String(row.record));
+  }
+  const check = await store.query<{ relation: string | null }>(
+    'SELECT to_regclass($1) AS relation',
+    [TABLE],
+  );
+  if (!check.rows[0]?.relation) return [];
+  return (
+    await store.query<{ record: string }>(numbered(sql), [workspaceId])
+  ).rows.map((row) => row.record);
+}
+
 async function withEngine<T>(
   store: DispatchDatabase,
   work: (engine: Engine) => Promise<T>,
@@ -185,6 +219,8 @@ const MAX_TRIES = 20;
 /** The ledger on the structured store in use. */
 export function createDispatchLedger(store: DispatchDatabase) {
   return {
+    snapshot: (workspaceId: string) => snapshot(store, workspaceId),
+
     /** Add a row unless the key is already there; says which happened. */
     async insert(
       row: DispatchRow,

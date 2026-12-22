@@ -95,7 +95,7 @@ import { MAX_UPLOAD_BYTES } from '../../upload-limits.js';
 import { conversationEventLogStore } from '../agent/agenetes/conversation-stores.js';
 import { AgentNodeBindingError } from '../agent/agent-node-binding.js';
 import { readRecentCanvasConversation } from '../agent/recent-conversation.js';
-import { dispatchStore } from '../agent/space-assistant/dispatch-store.js';
+import { DISPATCH_SCREENSHOT_GLOB } from '../agent/space-assistant/dispatch-store.js';
 import { ARTIFACT_URL_REGEX } from '../artifact/utils.js';
 import {
   arrivedWithAgentCredential,
@@ -193,17 +193,6 @@ const SAVE_STATE_EXPORT_IGNORE = '.history/save/**';
  * for them either. Never exported.
  */
 const HELD_ARTIFACTS_EXPORT_IGNORE = '.held/**';
-
-/**
- * The scratch blobs Space Assistant messages on their way own (the screenshots
- * they carried), named by the queue's own records: a copy has no use for them,
- * and they show what a person was looking at. Never exported; a file of the
- * person's with a similar name is not one of them.
- */
-const spaceDispatchExportIgnore = async (canvasId: string) =>
-  (await dispatchStore.screenshotBlobs(canvasId)).map(
-    (name) => `.upload/${name}`,
-  );
 
 function toMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -1939,23 +1928,17 @@ const canvasRoutes: FastifyPluginAsync = async (fastify) => {
     // dot:true so hidden durable data such as `.artifacts/` is included.
     // Conversational history is opted out across both the legacy history tier
     // and the prompt logger's namespaced extension store.
-    const dispatchBlobs = await spaceDispatchExportIgnore(canvasId);
     archive.glob('**/*', {
       cwd: canvasDir,
       dot: true,
-      ignore: includeHistory
-        ? [
-            SAVE_STATE_EXPORT_IGNORE,
-            HELD_ARTIFACTS_EXPORT_IGNORE,
-            ...dispatchBlobs,
-            '.ext/huabu.agentexecution/**',
-          ]
-        : [
-            ...HISTORY_EXPORT_IGNORE,
-            HELD_ARTIFACTS_EXPORT_IGNORE,
-            ...dispatchBlobs,
-            '.ext/huabu.agentexecution/**',
-          ],
+      ignore: [
+        ...(includeHistory
+          ? [SAVE_STATE_EXPORT_IGNORE]
+          : HISTORY_EXPORT_IGNORE),
+        HELD_ARTIFACTS_EXPORT_IGNORE,
+        `.upload/${DISPATCH_SCREENSHOT_GLOB}`,
+        '.ext/huabu.agentexecution/**',
+      ],
     });
 
     void archive.finalize();

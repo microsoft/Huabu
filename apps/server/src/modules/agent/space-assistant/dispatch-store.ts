@@ -144,9 +144,12 @@ const parseAll = (rows: readonly DispatchRow[]): DispatchRecord[] =>
 
 const workspaceId = (): string => getWorkspaceHandle()?.workspaceId ?? '';
 
-/** The blob a dispatch's screenshot is in. Ids are arbitrary, so the name is their digest. */
+const screenshotName = (digest: string) => `dispatch-${digest}.png`;
+/** Match the reserved SHA-256 name even if the upload outlives its ledger row. */
+export const DISPATCH_SCREENSHOT_GLOB = screenshotName('[0-9a-f]'.repeat(64));
+
 const blobName = (requestId: string): string =>
-  `dispatch-${createHash('sha256').update(requestId).digest('hex')}.png`;
+  screenshotName(createHash('sha256').update(requestId).digest('hex'));
 
 const PNG_PREFIX = 'data:image/png;base64,';
 
@@ -442,14 +445,9 @@ export const dispatchStore = {
    * Not parsed: what a dispatch the queue no longer understands says is still
    * not for the artifact sweep to call unused.
    */
-  async stored(): Promise<string[]> {
+  async stored(mode: 'report' | 'on' = 'on'): Promise<string[]> {
+    if (mode === 'report') return ledger().snapshot(workspaceId());
     return (await workspaceRows(false)).map((row) => row.json);
-  },
-
-  /** The blobs in a Space's scratch area that dispatches own: what an export of the Space must leave out. */
-  async screenshotBlobs(canvasId: string): Promise<string[]> {
-    const rows = await ledger().listSpace(workspaceId(), canvasId);
-    return parseAll(rows).flatMap(blobsOf);
   },
 
   /** The message as it was sent, with its screenshot back in it. */

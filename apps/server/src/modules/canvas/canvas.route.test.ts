@@ -14,11 +14,13 @@ import {
 import { request as httpRequest, type ClientRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import multipart from '@fastify/multipart';
 import { ZipArchive } from 'archiver';
 import fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import yauzl from 'yauzl';
 
 import { editsPerCommand, encodeBasis, parseBasis } from '@huabu/shared';
 import { extractCanvasChanges } from '@huabu/shared/canvas-engine';
@@ -51,6 +53,7 @@ import canvasRoutes from './canvas.route.js';
 import { withCanvasMutex } from './write-coordinator.js';
 import { registerLocalTestIdentity } from '../../test-support/local-identity.js';
 import { dispatchStore } from '../agent/space-assistant/dispatch-store.js';
+import { diskSpaceDispatchesPath } from '../storage/backends/disk/data-dir.js';
 import { withSpaceDirHandlesReleased } from '../storage/backends/disk/space-dir-handles.js';
 import { stageDiskSpaceImport } from '../storage/backends/disk/space-import.js';
 import { createCanvas, deleteCanvas } from '../storage/compatibility/canvas.js';
@@ -1335,6 +1338,83 @@ describe('Disk-only capability refusals', () => {
       await app.close();
     }
   });
+
+  it.each(['', '?includeHistory=false'])(
+    'excludes dispatch screenshots even with damaged or missing records on export%s',
+    async (query) => {
+      const canvasId = 'canvas-export';
+      createCanvas(canvasId, 'Export');
+      const context = {
+        workspaceId: getWorkspaceHandle()?.workspaceId ?? '',
+        owner: null,
+        routerProfileId: null,
+      };
+      const add = (requestId: string) =>
+        dispatchStore.add(
+          {
+            requestId,
+            canvasId,
+            turn: { content: 'look', groundingVisual: grounding },
+            placement: { x: 0, y: 0 },
+            sourceNodeIds: [],
+            agentBinding: { kind: 'internal' },
+          },
+          context,
+        );
+      await add('normal');
+      await add('damaged');
+      const db = new DatabaseSync(diskSpaceDispatchesPath());
+      try {
+        const changed = db
+          .prepare(
+            `UPDATE huabu_space_dispatches SET record = json_set(record, '$.stage', 'unknown') WHERE workspace_id = ? AND canvas_id = ? AND request_id = 'damaged'`,
+          )
+          .run(context.workspaceId, canvasId);
+        expect(changed.changes).toBe(1);
+        db.exec(
+          `CREATE TRIGGER interrupt_dispatch BEFORE INSERT ON huabu_space_dispatches BEGIN SELECT RAISE(ABORT, 'interrupted insert'); END`,
+        );
+        await expect(add('interrupted')).rejects.toThrow('interrupted insert');
+      } finally {
+        db.exec('DROP TRIGGER IF EXISTS interrupt_dispatch');
+        db.close();
+      }
+      const uploads = space(canvasId).uploads;
+      expect(await uploads.list()).toHaveLength(3);
+      const keep = [
+        'attachment.png',
+        'dispatch-mine.png',
+        `dispatch-${'g'.repeat(64)}.png`,
+      ];
+      for (const name of keep) await uploads.put(name, Buffer.from(name));
+      const app = await buildApp();
+      try {
+        const exported = await app.inject({
+          method: 'GET',
+          url: `/canvas/${canvasId}/export${query}`,
+        });
+        expect(exported.statusCode).toBe(200);
+        const files = await new Promise<string[]>((resolve, reject) => {
+          yauzl.fromBuffer(exported.rawPayload, (error, zip) => {
+            if (error || !zip) return reject(error ?? new Error('Invalid ZIP'));
+            const entries: string[] = [];
+            zip.on('entry', (entry) => entries.push(entry.fileName));
+            zip.on('error', reject);
+            zip.on('end', () => resolve(entries));
+          });
+        });
+        expect(
+          files
+            .filter(
+              (name) => name.startsWith('.upload/') && !name.endsWith('/'),
+            )
+            .sort(),
+        ).toEqual(keep.map((name) => `.upload/${name}`).sort());
+      } finally {
+        await app.close();
+      }
+    },
+  );
 
   it('refuses an unsupported export during preflight using the same policy as download', async () => {
     createCanvas('c1', 'Tables Space');
