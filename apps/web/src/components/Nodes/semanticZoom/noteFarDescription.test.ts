@@ -5,11 +5,46 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { stripMarkdown } from '@huabu/shared/canvas-engine';
 
-import { noteFarDescription } from './noteFarDescription';
+import { noteFarDescription, noteFarLabel } from './noteFarDescription';
 
 vi.mock('@huabu/shared/canvas-engine', { spy: true });
 
 describe('noteFarDescription', () => {
+  it('promotes only the first Markdown H1 and preserves subsequent heading levels', () => {
+    const label = noteFarLabel(
+      '```\n# Example\n```\n\n# **Original** title\n\n## Section\n\nText\n\n### Detail\n\n# Appendix',
+      'File label',
+    );
+    expect(label.title).toBe('Original title');
+    expect(label.excerpt).toEqual([
+      { text: 'Section', heading: 2 },
+      { text: 'Text' },
+      { text: 'Detail', heading: 3 },
+      { text: 'Appendix', heading: 1 },
+    ]);
+    expect(label.description).toBe('Text');
+  });
+
+  it('uses a Setext H1 or falls back to the label without dropping H2', () => {
+    expect(noteFarLabel('Original\n===', 'File label').title).toBe('Original');
+    expect(noteFarLabel('Section\n---', 'File label')).toMatchObject({
+      title: 'File label',
+      excerpt: [{ text: 'Section', heading: 2 }],
+    });
+  });
+  it('keeps inline and reference images in order without treating code as media', () => {
+    const label = noteFarLabel(
+      'Intro ![map](map.png) after.\n\n![chart][ref]\n\n[ref]: chart.webp\n\n```\n![](code.png)\n```',
+      'Title',
+    );
+    expect(label.excerpt.map((row) => row.image ?? row.text)).toEqual([
+      'Intro',
+      'map.png',
+      'after.',
+      'chart.webp',
+    ]);
+    expect(label.description).toBe('Intro after.');
+  });
   it('does not reparse projected paragraphs when comparing them with the title', () => {
     vi.mocked(stripMarkdown).mockClear();
     const paragraphs = Array.from(

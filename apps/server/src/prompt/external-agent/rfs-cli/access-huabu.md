@@ -63,6 +63,8 @@ huabu-rfs upload --file ./diagram.png
 
 ## Mutate the Space safely
 
+Note previews use the first Markdown H1, falling back to `label`. Keep `label` short for Frame directories and consistent with the H1. Put essential details in `content`, never only in `label`. Place key points and representative images early.
+
 `huabu-rfs execute` accepts `{ "runId"?: string, "commands": [...] }` (plus optional CLI flags `--basis <token>` and `--operation-id <uuid>`). Run `huabu-rfs execute --help <COMMAND>` for one command's authoritative schema and example before constructing it. Confirm with the user before destructive, broad, or hard-to-reverse edits.
 
 - `CREATE_NODES` — create nodes (`note`/`text`/`question` take authored body in `data.content` without YAML frontmatter; `data` takes JSON in `data.content` plus optional `data.dataSchema` without secrets; media nodes take `data.src`; `position` required).

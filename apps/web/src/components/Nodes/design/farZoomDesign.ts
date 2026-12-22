@@ -1,6 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
+import { NODE_CONTENT_SPACING } from './nodeSpacing';
 import { NODE_TYPOGRAPHY } from './nodeTypography';
 
 export interface FarZoomDesign {
@@ -32,6 +33,38 @@ export const FAR_ZOOM_DESIGN = {
   descriptionGap: 2,
   descriptionMinLines: 2,
 } as const satisfies FarZoomDesign;
+
+export const MIN_TITLE_FONT = 14;
+export const MIN_BODY_FONT = 12;
+
+export function screenTitleFont(zoom: number) {
+  return Math.max(MIN_TITLE_FONT, NODE_TYPOGRAPHY.title.size * zoom);
+}
+
+export function notePreviewDesign(zoom: number) {
+  const inset = Math.max(
+    FAR_ZOOM_DESIGN.labelInset,
+    NODE_CONTENT_SPACING.padding * zoom,
+  );
+  const labelFont = screenTitleFont(zoom);
+  const descriptionFont = Math.max(
+    MIN_BODY_FONT,
+    NODE_TYPOGRAPHY.noteBody.size * zoom,
+  );
+  return {
+    ...FAR_ZOOM_DESIGN,
+    labelInset: inset,
+    labelInsetInline: inset,
+    labelFont,
+    labelLine: Math.ceil(labelFont * NODE_TYPOGRAPHY.title.lineHeight),
+    labelWeight: NODE_TYPOGRAPHY.title.weight,
+    descriptionFont,
+    descriptionLine: Math.ceil(
+      descriptionFont * NODE_TYPOGRAPHY.noteBody.lineHeight,
+    ),
+    descriptionMinLines: 1,
+  };
+}
 
 export function farLabelContentBox(
   width: number,

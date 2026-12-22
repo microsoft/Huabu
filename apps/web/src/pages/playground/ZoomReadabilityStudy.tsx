@@ -14,9 +14,9 @@ import { nodeBoundaryForAccent } from '@/components/Nodes/design/nodeBoundary';
 import { frameVisualMetricsForSize } from '@/components/Nodes/frame/frameDesign';
 import { FrameHeader } from '@/components/Nodes/frame/FrameHeader';
 import { getFrameHeaderMetrics } from '@/components/Nodes/frame/frameHeaderMetrics';
-import { FrameRegionLabel } from '@/components/Nodes/frame/FrameRegionLabel';
 import { frameRegionSurfaceStyle } from '@/components/Nodes/frame/frameRegionStyle';
 import { FrameSurface } from '@/components/Nodes/frame/FrameSurface';
+import { LayerLabel } from '@/components/Nodes/frame/LayerPriority';
 import { noteSurfaceStyle } from '@/components/Nodes/note/noteDesign';
 import { PreviewCard } from '@/components/Nodes/previewCard/PreviewCard';
 import { previewCardMetricsForSize } from '@/components/Nodes/previewCard/previewCardDesign';
@@ -364,13 +364,14 @@ function StudyFrame({
           className="pointer-events-none absolute inset-0 z-10"
           style={{ opacity: regionVisible ? 1 : 0 }}
         >
-          <FrameRegionLabel
+          <LayerLabel
             title={title}
-            childCount={dense ? 6 : 3}
+            count={dense ? 6 : 3}
             accent={ACCENT}
+            width={region.screenWidth}
+            height={region.screenHeight}
+            fontSize={region.fontSize}
             zoom={zoom}
-            layout={region}
-            headerMetrics={header}
           />
         </div>
       )}

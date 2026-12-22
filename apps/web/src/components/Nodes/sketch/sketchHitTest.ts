@@ -278,6 +278,7 @@ interface FlowPoint {
  */
 export function findSketchStrokesInPolygon(
   flowPolygon: readonly FlowPoint[],
+  isCovered?: (id: string) => boolean,
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (flowPolygon.length < 3) return out;
@@ -285,7 +286,12 @@ export function findSketchStrokesInPolygon(
   const { nodes, getAbs } = getSketchAbsResolver();
 
   for (const node of nodes) {
-    if (node.type !== 'sketch' || node.hidden || node.selectable === false)
+    if (
+      node.type !== 'sketch' ||
+      node.hidden ||
+      node.selectable === false ||
+      isCovered?.(node.id)
+    )
       continue;
     const data = node.data as CanvasSketchNodeData;
     const strokes = data.strokes ?? [];

@@ -34,6 +34,7 @@ interface Options {
 }
 
 interface Session {
+  captureTarget: Element;
   scopeKey: string | null;
   pointerId: number;
   frameId: string | null;
@@ -90,7 +91,7 @@ export function useCanvasMarquee(options: Options) {
       const session = sessionRef.current;
       if (!session) return;
       sessionRef.current = null;
-      const { wrapperRef, rfInstanceRef, onActiveChange } = optionsRef.current;
+      const { rfInstanceRef, onActiveChange } = optionsRef.current;
       // Navigation must not restore IDs from the previous canvas into the new one.
       const sameCanvas = session.scopeKey === optionsRef.current.scopeKey;
       if (sameCanvas && cancelled) {
@@ -138,9 +139,8 @@ export function useCanvasMarquee(options: Options) {
               session.locked &&
               useCanvasStore.getState().nodes.some((node) => node.selected),
       });
-      const wrapper = wrapperRef.current;
-      if (wrapper?.hasPointerCapture(session.pointerId))
-        wrapper.releasePointerCapture(session.pointerId);
+      if (session.captureTarget.hasPointerCapture(session.pointerId))
+        session.captureTarget.releasePointerCapture(session.pointerId);
       if (session.locked) {
         setActive(false);
         onActiveChange(false);
@@ -178,7 +178,13 @@ export function useCanvasMarquee(options: Options) {
         const cursor = { x: event.clientX, y: event.clientY };
         if (!beginCanvasGesture('marquee', event.pointerId, 'mouse', cursor))
           return 'pass';
+        // Keep both clicks on the same Frame even when the first press selects it.
+        const captureTarget =
+          target.frameId && event.target instanceof Element
+            ? event.target
+            : ctx.wrapper;
         sessionRef.current = {
+          captureTarget,
           scopeKey: optionsRef.current.scopeKey,
           pointerId: event.pointerId,
           frameId: target.frameId,
@@ -186,13 +192,18 @@ export function useCanvasMarquee(options: Options) {
             snapToGrid: false,
           }),
           cursor,
-          selection: createAreaSelectionSession(),
+          selection: createAreaSelectionSession(
+            false,
+            (id) =>
+              flowStore.getState().nodeLookup?.get(id)?.domAttributes?.inert ===
+              true,
+          ),
           nodesSelectionActive: flowStore.getState().nodesSelectionActive,
           toggle: event.metaKey || event.ctrlKey,
           locked: false,
         };
         suppressClick();
-        ctx.wrapper.setPointerCapture(event.pointerId);
+        captureTarget.setPointerCapture(event.pointerId);
         ctx.wrapper.focus({ preventScroll: true });
         // Cancel compatibility mousedown before XYFlow can select/drag the Frame.
         event.preventDefault();

@@ -51,6 +51,7 @@ vi.mock('@/hooks/useNodePresentation', () => ({
   useNodePresentation: () => ({ mode: mocks.mode, zoom: 1 }),
 }));
 vi.mock('./frame/FrameZoomContext', () => ({
+  useFrameRegionVisible: () => false,
   useFrameSuppressed: () => mocks.suppressed,
 }));
 vi.mock('react-i18next', () => ({
@@ -176,7 +177,7 @@ describe('NodeWrapper radius contract', () => {
           renderMark,
           fontSize: 42,
           forceCollapsed: suppressed,
-          suppressed: false,
+          suppressed,
         }),
         undefined,
       );

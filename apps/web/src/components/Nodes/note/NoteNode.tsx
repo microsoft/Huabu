@@ -20,6 +20,7 @@ import {
   autoHeightContentWidth,
 } from '@huabu/shared/canvas-engine';
 
+import { resolveArtifactUrl } from '@/api/artifact';
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
 import { Loading } from '@/components/Common/Loading';
@@ -56,7 +57,7 @@ import {
 } from './noteScroll';
 import { NoteTruncationOverlay } from './NoteTruncationOverlay';
 import { useAutoHeightInvariant } from './useAutoHeightInvariant';
-import { noteFarDescription } from '../semanticZoom/noteFarDescription';
+import { noteFarLabel } from '../semanticZoom/noteFarDescription';
 import {
   cancelMeasuredHeight,
   proposeMeasuredHeight,
@@ -258,10 +259,25 @@ export const NoteNode = memo(
       (typeof data.title === 'string' ? data.title : '') ||
       NODE_TYPE_LABEL.note ||
       'note';
-    const farLabel = useMemo(
-      () => ({ title, description: noteFarDescription(markdown, title) }),
-      [markdown, title],
-    );
+    const farLabel = useMemo(() => {
+      const label = noteFarLabel(markdown, title);
+      label.excerpt = label.excerpt.flatMap((row) => {
+        if (!row.image) return [row];
+        if (
+          !/^(?:https?:\/\/|blob:|data:image\/|\/api\/canvas\/|[\w.-]+\.[\w]+$)/i.test(
+            row.image,
+          )
+        )
+          return [];
+        return [
+          {
+            ...row,
+            image: resolveArtifactUrl(row.image, canvasId ?? undefined),
+          },
+        ];
+      });
+      return label;
+    }, [markdown, title, canvasId]);
 
     // Measurement is shared with the offscreen measurer via
     // `readNoteIntrinsicHeight`, so the two surfaces cannot answer

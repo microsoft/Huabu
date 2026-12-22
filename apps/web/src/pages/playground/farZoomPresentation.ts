@@ -54,7 +54,6 @@ export function farNodePresentation(
   const layout = resolveFarLabelLayout(
     Math.max(0, width - 2 * borderScreenInset),
     Math.max(0, height - 2 * borderScreenInset),
-    previous?.labelRetained,
   );
   const grouped = groupNameOpacity === 1;
   // Legacy group-name takeover remains exclusive to this playground.

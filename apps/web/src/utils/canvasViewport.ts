@@ -178,6 +178,7 @@ export const fitNodesOnCanvas = (
   nodeIds: string[],
   padding = 0.15,
   maxZoom = MAX_ZOOM,
+  duration = 0,
 ): Promise<boolean> => {
   const bounds = getReliableNodeBounds(rfInstance, nodeIds);
   if (!bounds) return Promise.resolve(false);
@@ -194,12 +195,18 @@ export const fitNodesOnCanvas = (
       maxZoom,
       padding,
     );
-    return rfInstance.setViewport({
+    const target = {
       ...viewport,
       x: viewport.x + area.x,
-    });
+    };
+    return duration
+      ? rfInstance.setViewport(target, { duration, interpolate: 'linear' })
+      : rfInstance.setViewport(target);
   }
-  return rfInstance.fitBounds(bounds, { padding });
+  return rfInstance.fitBounds(bounds, {
+    padding,
+    ...(duration && { duration, interpolate: 'linear' as const }),
+  });
 };
 
 export const fitCanvasContent = (

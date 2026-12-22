@@ -254,6 +254,9 @@ beforeEach(() => {
   frame = document.createElement('div');
   frame.className = 'react-flow__node react-flow__node-frame';
   frame.dataset.id = 'frame';
+  frame.setPointerCapture = vi.fn(wrapper.setPointerCapture);
+  frame.hasPointerCapture = wrapper.hasPointerCapture;
+  frame.releasePointerCapture = wrapper.releasePointerCapture;
   pane.append(frame);
   context = {
     wrapper,
@@ -327,6 +330,7 @@ describe('mouse rectangle owner', () => {
 
   it('does not select at down; below threshold click selects the Frame and suppresses native mousedown/click', () => {
     expect(dispatch('pointerdown').defaultPrevented).toBe(true);
+    expect(frame.setPointerCapture).toHaveBeenCalledWith(1);
     expect(selected()).toEqual(['old']);
     const nativeDown = new MouseEvent('mousedown', {
       bubbles: true,

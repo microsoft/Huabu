@@ -79,31 +79,43 @@ export const FrameNode = memo(
     const flushFrameResizeScale = useCanvasStore(
       (state) => state.flushFrameResizeScale,
     );
-    const { childCount, hasMediaChild, contentInsetX } = useCanvasStore(
-      useShallow((state) => {
-        let childCount = 0;
-        let hasMediaChild = false;
-        let contentInsetX = Number.POSITIVE_INFINITY;
+    const { childCount, hasMediaChild, contentInsetX, summary } =
+      useCanvasStore(
+        useShallow((state) => {
+          let childCount = 0;
+          const names: string[] = [];
+          let hasMediaChild = false;
+          let contentInsetX = Number.POSITIVE_INFINITY;
 
-        for (const node of state.nodes) {
-          if (node.parentId !== id) continue;
-          childCount += 1;
-          hasMediaChild ||=
-            node.type === 'image' ||
-            node.type === 'video' ||
-            node.type === 'text' ||
-            node.type === 'question' ||
-            node.type === 'spacePreview';
-          contentInsetX = Math.min(contentInsetX, node.position.x);
-        }
+          for (const node of state.nodes) {
+            if (node.parentId !== id) continue;
+            childCount += 1;
+            if (
+              !node.hidden &&
+              typeof node.data.label === 'string' &&
+              node.data.label.trim()
+            ) {
+              names.push(node.data.label.trim());
+            }
+            hasMediaChild ||=
+              node.type === 'image' ||
+              node.type === 'video' ||
+              node.type === 'text' ||
+              node.type === 'question' ||
+              node.type === 'spacePreview';
+            contentInsetX = Math.min(contentInsetX, node.position.x);
+          }
 
-        return {
-          childCount,
-          hasMediaChild,
-          contentInsetX: Number.isFinite(contentInsetX) ? contentInsetX : null,
-        };
-      }),
-    );
+          return {
+            childCount,
+            summary: names.join('\n'),
+            hasMediaChild,
+            contentInsetX: Number.isFinite(contentInsetX)
+              ? contentInsetX
+              : null,
+          };
+        }),
+      );
     const instructionFrameKind = classifySpaceInstructionFrame(
       data.label,
       data.labelSource,
@@ -404,9 +416,9 @@ export const FrameNode = memo(
     }, [flushFrameResizeScale, clearFrameResizeSnapshot]);
 
     const frameAccent = frameAccentToken(data.style?.accent);
-    const frameHeader = (
+    const frameHeader = (metrics: typeof headerMetrics) => (
       <FrameHeader
-        metrics={headerMetrics}
+        metrics={metrics}
         accent={frameAccent}
         instructionKind={instructionFrameKind}
         directAgentCount={directAgentCount}
@@ -431,7 +443,7 @@ export const FrameNode = memo(
           )}
           style={{
             fontSize: 'inherit',
-            lineHeight: `${headerMetrics.height}px`,
+            lineHeight: `${metrics.height}px`,
           }}
           onChange={(e) => {
             if (!isEditingLabel) return;
@@ -501,13 +513,15 @@ export const FrameNode = memo(
           <MissingFileBanner nodeId={id} name={data?.label} />
         ) : (
           <div className="relative h-full w-full">
-            <FrameZoomHeader id={id}>{frameHeader}</FrameZoomHeader>
+            <FrameZoomHeader id={id} title={draftLabel} metrics={headerMetrics}>
+              {frameHeader}
+            </FrameZoomHeader>
             <FrameRegionOverlay
               id={id}
               title={label}
               childCount={childCount}
+              summary={summary}
               accent={frameAccent}
-              headerMetrics={headerMetrics}
             />
           </div>
         )}

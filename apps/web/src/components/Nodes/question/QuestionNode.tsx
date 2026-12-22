@@ -386,7 +386,6 @@ export const QuestionNode = memo(
                   (s.progress ?? 0) === 0 ? null : (
                     <QuestionTakeoverMark
                       state={{ ...s, stage: 'collapsed' }}
-                      presentation={frameSuppressed ? 'dot' : 'avatar'}
                       status={badgeStatus ?? 'idle'}
                       isOpen={isChatAnchorActive}
                       agent={agentPresentation}

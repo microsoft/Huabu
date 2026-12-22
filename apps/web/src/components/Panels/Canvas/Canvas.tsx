@@ -39,8 +39,10 @@ import { AudioNode } from '@/components/Nodes/audio/AudioNode';
 import { DataNode } from '@/components/Nodes/data/DataNode';
 import { FileReferenceNode } from '@/components/Nodes/fileReference/FileReferenceNode';
 import {
+  createFrameZoomStore,
+  FrameZoomContext,
   FrameZoomController,
-  FrameZoomProvider,
+  useFrameHitTargets,
 } from '@/components/Nodes/frame/FrameZoomContext';
 import { ImageNode } from '@/components/Nodes/image/ImageNode';
 import {
@@ -96,7 +98,7 @@ import {
   useImportPlaceholderStore,
 } from '@/store/importPlaceholderStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
-import { anchorViewportCentre } from '@/utils/canvasViewport';
+import { anchorViewportCentre, fitNodesOnCanvas } from '@/utils/canvasViewport';
 import { isMac } from '@/utils/platform';
 import { getEdgeIdsBetweenSelectedNodes } from '@/utils/selection';
 
@@ -111,6 +113,7 @@ import {
   canStartRetainedSelectionMove,
   canDirectlyManipulateWithPointer,
   closestNodeElement,
+  frameDoubleClickTarget,
   isLassoStartTarget,
   isPanelTarget,
   resolveNodeDraggable,
@@ -501,6 +504,20 @@ const CanvasContent: React.FC<CanvasProps> = ({
   useCanvasFocusEscape(wrapperRef);
   const suppressNextPaneClickRef = useRef(false);
   const rfInstanceRef = useRef<ReactFlowInstance | null>(null);
+  const [frameZoom] = useState(createFrameZoomStore);
+  useEffect(
+    () =>
+      frameZoom.subscribe((next, previous) => {
+        if (next.suppressed === previous.suppressed || !next.suppressed.size)
+          return;
+        const changes = useCanvasStore
+          .getState()
+          .nodes.filter((node) => node.selected && next.suppressed.has(node.id))
+          .map(({ id }) => ({ id, type: 'select' as const, selected: false }));
+        if (changes.length) onNodesChange(changes);
+      }),
+    [frameZoom, onNodesChange],
+  );
   const lastDropRef = useRef<{ key: string; at: number } | null>(null);
   const mousePositionRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const {
@@ -948,7 +965,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
     nodesById,
   ]);
 
-  const visibleNodes = displayNodes;
+  const visibleNodes = useFrameHitTargets(displayNodes, frameZoom);
   // Upload cards join the nodes React Flow renders, and only those: routing
   // and everything that reads the store keep seeing stored nodes alone.
   const flow = useImportPlaceholderFlow(canvasId, visibleNodes, isNotMouse, {
@@ -1409,8 +1426,32 @@ const CanvasContent: React.FC<CanvasProps> = ({
       }}
     >
       <StepEdgeRoutingProvider nodes={visibleNodes} edges={visibleEdges}>
-        <FrameZoomProvider>
+        <FrameZoomContext.Provider value={frameZoom}>
           <ReactFlow
+            onDoubleClickCapture={(event) => {
+              const instance = rfInstanceRef.current;
+              if (
+                !instance ||
+                event.defaultPrevented ||
+                pendingNodeType ||
+                tool === 'lasso' ||
+                tool === 'annotate'
+              )
+                return;
+              const id = frameDoubleClickTarget(
+                event.target,
+                frameZoom.getState().regionByNode,
+              );
+              if (!id) return;
+              // Preempt both native pane zoom and the hidden child's preview.
+              event.stopPropagation();
+              const duration = window.matchMedia(
+                '(prefers-reduced-motion: reduce)',
+              ).matches
+                ? 0
+                : 300;
+              void fitNodesOnCanvas(instance, [id], 0.1, MAX_ZOOM, duration);
+            }}
             className={cn(
               isInitialViewportPending ? 'invisible' : 'space-canvas-enter',
               isStructuredReflowing && 'structured-reflow',
@@ -1659,7 +1700,7 @@ const CanvasContent: React.FC<CanvasProps> = ({
               <SketchOverlay rfInstance={rfInstanceRef.current} />
             )}
           </ReactFlow>
-        </FrameZoomProvider>
+        </FrameZoomContext.Provider>
       </StepEdgeRoutingProvider>
 
       {isInitialViewportPending && (

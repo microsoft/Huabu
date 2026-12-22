@@ -728,9 +728,7 @@ body,
   color: var(--color-fg-subtle);
 }
 
-/* Binary semantic visibility; hysteresis belongs to the presentation policy.
-  Keep text crisp throughout the handoff without changing node geometry.
-  Question's independent whole-card takeover animation remains below. */
+/* Interaction switches immediately. Only paint follows the zoom handoff. */
 .semantic-lod-placeholder,
 .semantic-lod-content {
   opacity: 1;
@@ -775,10 +773,30 @@ body,
   pointer-events: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .semantic-lod-placeholder,
-  .semantic-lod-content {
-    transition: none;
+[data-frame-region-owner][aria-hidden='true'] {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__node-note
+    .semantic-lod-placeholder[data-lod='minimal']
+    [data-study-label] {
+    transition: opacity var(--zoom-fade) ease;
+  }
+
+  [data-frame-region-owner],
+  [data-frame-header],
+  .react-flow__node-note .semantic-lod-node > .semantic-lod-placeholder,
+  .react-flow__node-note .semantic-lod-node > .semantic-lod-content {
+    transition:
+      opacity var(--zoom-fade) ease,
+      visibility var(--zoom-fade);
+  }
+
+  @starting-style {
+    [data-frame-region-owner] {
+      opacity: 0;
+    }
   }
 }
 

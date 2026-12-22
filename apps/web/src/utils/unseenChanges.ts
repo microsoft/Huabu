@@ -27,6 +27,21 @@ export interface UnseenMark {
   sources: UnseenSource[];
 }
 
+/** Group by the outermost visible overview, never by the immediate parent. */
+export function unseenMarkGroups(
+  marks: ReadonlyMap<string, UnseenMark>,
+  regions: ReadonlyMap<string, string>,
+) {
+  const groups = new Map<string, string[]>();
+  for (const id of marks.keys()) {
+    const owner = regions.get(id) ?? id;
+    const group = groups.get(owner);
+    if (group) group.push(id);
+    else groups.set(owner, [id]);
+  }
+  return groups;
+}
+
 /**
  * Identity of one state of a record. A record keeps its id when a later
  * change to the same node is folded into it, so the fingerprint is part of

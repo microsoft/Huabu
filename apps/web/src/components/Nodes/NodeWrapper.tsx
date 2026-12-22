@@ -59,7 +59,7 @@ import {
 import { nodeMetricsForSize } from './design/nodeDesign';
 import { DuplicateFilesNotice } from './DuplicateFilesNotice';
 import { frameRegionSurfaceStyle } from './frame/frameRegionStyle';
-import { FrameSurface } from './frame/FrameSurface.tsx';
+import { CanvasFrameSurface } from './frame/FrameSurface.tsx';
 import { useFrameSuppressed } from './frame/FrameZoomContext';
 import { NodeConnectionHandles } from './NodeConnectAffordance.tsx';
 import {
@@ -68,7 +68,11 @@ import {
 } from './NodeResizeControls';
 import { NodeTakeoverLayer } from './NodeTakeoverLayer.tsx';
 import { noteSurfaceStyle } from './note/noteDesign';
-import { ViewportSemanticPlaceholder } from './SemanticPlaceholder.tsx';
+import {
+  ViewportSemanticPlaceholder,
+  type SemanticLabel,
+} from './SemanticPlaceholder.tsx';
+import { zoomFadeStyle } from './semanticZoom/useZoomFade';
 import { selectSelectedCount } from './shared/selectedCount';
 
 import type { CanvasNodeType, NodeData } from './types.ts';
@@ -77,6 +81,7 @@ import type { ComponentPropsWithoutRef } from 'react';
 
 interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
   frameAppearance?: {
+    frameId: string;
     accent: string | null;
     borderRadius?: number;
   };
@@ -85,7 +90,7 @@ interface SurfaceRootProps extends ComponentPropsWithoutRef<'div'> {
 const SurfaceRoot = forwardRef<HTMLDivElement, SurfaceRootProps>(
   ({ frameAppearance, ...props }, ref) =>
     frameAppearance ? (
-      <FrameSurface ref={ref} {...frameAppearance} {...props} />
+      <CanvasFrameSurface ref={ref} {...frameAppearance} {...props} />
     ) : (
       <div ref={ref} {...props} />
     ),
@@ -219,7 +224,7 @@ interface NodeWrapperProps {
   overflow?: React.ReactNode;
   overlayContent?: React.ReactNode;
   /** Resolved lightweight text, shared with the node's ordinary content. */
-  farLabel?: { title: string; description?: string };
+  farLabel?: SemanticLabel;
   /**
    * Opt into the continuous zoom takeover. As the node shrinks on screen, the
    * node-supplied mark glides from the readable corner badge to a centred
@@ -415,7 +420,9 @@ export const NodeWrapper = memo(
     const keepsOverviewCard =
       type === 'pdf' || type === 'web' || type === 'video';
     const renderMode =
-      presentation.mode === 'minimal' && !keepsOverviewCard
+      presentation.mode === 'minimal' &&
+      !(type === 'note' && editing) &&
+      !keepsOverviewCard
         ? 'minimal'
         : 'full';
     const [nodeRoot, setNodeRoot] = useState<HTMLDivElement | null>(null);
@@ -789,7 +796,7 @@ export const NodeWrapper = memo(
             fontSize={takeover.fontSize}
             forceCollapsed={takeover.forceCollapsed}
             nodeRoot={nodeRoot}
-            suppressed={frameSuppressed && type !== 'question'}
+            suppressed={frameSuppressed}
           />
         )}
 
@@ -798,7 +805,7 @@ export const NodeWrapper = memo(
           data-node-surface={id}
           onKeyDown={handleCanvasFocusEscape}
           frameAppearance={
-            type === 'frame' ? { accent, borderRadius } : undefined
+            type === 'frame' ? { frameId: id, accent, borderRadius } : undefined
           }
           className={cn(
             // `transition` (not `transition-all`) intentionally
@@ -878,6 +885,7 @@ export const NodeWrapper = memo(
               borderColor: 'transparent',
             }),
             ...cardBoundaryStyle,
+            ...(type === 'note' && zoomFadeStyle),
             // Preserve the shared surface beneath the separate Frame-region veil.
             ...(frameSuppressed &&
               frameRegionSurfaceStyle(

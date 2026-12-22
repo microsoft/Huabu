@@ -111,6 +111,19 @@ export function isFrameBackgroundTarget(target: Element | null): boolean {
   return Boolean(node && node.matches(REACT_FLOW_NODE_FRAME));
 }
 
+export function frameDoubleClickTarget(
+  target: EventTarget | null,
+  regionByNode: ReadonlyMap<string, string>,
+): string | undefined {
+  if (!(target instanceof Element) || !canStartRetainedSelectionMove(target))
+    return;
+  const id = closestNodeElement(target)?.dataset.id;
+  if (!id) return;
+  return (
+    regionByNode.get(id) ?? (isFrameBackgroundTarget(target) ? id : undefined)
+  );
+}
+
 /**
  * Nodes are drawing surfaces under Lasso, but their controls keep native input.
  * Placement deliberately retains the narrower empty-pane policy.

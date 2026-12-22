@@ -135,6 +135,7 @@ function SelectionOutlineForNode({
         };
   const shellRadius = renderedRect.radius;
 
+  if (internalNode?.domAttributes?.inert) return null;
   return (
     <SelectionOutline
       data-canvas-grounding-exclude

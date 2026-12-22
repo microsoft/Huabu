@@ -76,6 +76,8 @@ curl -fsS -H "$AUTH" --data-binary @./diagram.png "$HUABU_RFS_URL/upload/diagram
 
 ## Mutate the Space safely
 
+Note previews use the first Markdown H1, falling back to `label`. Keep `label` short for Frame directories and consistent with the H1. Put essential details in `content`, never only in `label`. Place key points and representative images early.
+
 `POST execute` accepts `{ "runId"?: string, "operationId"?: string, "basis"?: string, "commands": [...] }`. Fetch `/capabilities/commands/$COMMAND` for one command's authoritative `schema`, `constraints`, `result`, and `examples` before constructing it, and include `X-Huabu-Host-Thread-Id: $HUABU_THREAD_ID` for edit attribution. Confirm with the user before destructive, broad, or hard-to-reverse edits.
 
 ```bash

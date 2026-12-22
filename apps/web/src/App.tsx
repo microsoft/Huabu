@@ -112,6 +112,14 @@ const playgroundRoutes = import.meta.env.DEV
         }),
       },
       {
+        path: '/playground/frame-zoom',
+        lazy: async () => ({
+          Component: (
+            await import('./pages/playground/FrameZoomPlaygroundPage')
+          ).default,
+        }),
+      },
+      {
         path: '/playground/design',
         lazy: async () => ({
           Component: (

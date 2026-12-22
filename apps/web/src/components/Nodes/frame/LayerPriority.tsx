@@ -1,0 +1,118 @@
+// Copyright (c) Microsoft Corporation.
+// Licensed under the MIT license.
+
+import { memo } from 'react';
+
+import { overviewTextBox } from './frameZoom';
+import { getAccentTokens, isWhiteAccent } from '../design/accentTokens';
+import { MIN_BODY_FONT } from '../design/farZoomDesign';
+
+import type { CSSProperties } from 'react';
+
+// One line grid lets the browser wrap the title first and spend the remaining
+// rows on the description, without measuring either text run during zoom.
+function lineGrid(lines: number, lineHeight: number): CSSProperties {
+  return {
+    display: '-webkit-box',
+    WebkitBoxOrient: 'vertical',
+    WebkitLineClamp: lines,
+    maxHeight: lines * lineHeight,
+    lineHeight: `${lineHeight}px`,
+    overflow: 'hidden',
+    overflowWrap: 'anywhere',
+    whiteSpace: 'normal',
+  };
+}
+
+const FrameIndex = memo(function FrameIndex({ names }: { names: string }) {
+  return (
+    <span
+      data-frame-region-summary=""
+      className="text-fg-muted text-xs leading-none whitespace-pre-line"
+    >
+      {names.includes('\n')
+        ? `•\u00a0${names.replaceAll('\n', '\n•\u00a0')}`
+        : names}
+    </span>
+  );
+});
+
+export function LayerLabel({
+  title,
+  description,
+  count,
+  accent,
+  width,
+  height,
+  zoom,
+  fontSize,
+}: {
+  title: string;
+  description?: string;
+  count: number;
+  accent?: string | null;
+  width: number;
+  height: number;
+  zoom: number;
+  fontSize: number;
+}) {
+  const lineHeight = fontSize + 4;
+  if (height < lineHeight || width < fontSize) return null;
+  const { lines, availableWidth, verticalInset } = overviewTextBox(
+    width,
+    height,
+    lineHeight,
+  );
+  const showCount =
+    availableWidth >= 2 * fontSize + 4 + String(count).length * MIN_BODY_FONT;
+  const showDescription = description && lines > 1;
+  const colors =
+    accent && !isWhiteAccent(accent) ? getAccentTokens(accent) : null;
+  return (
+    <div
+      data-frame-region-label=""
+      className="pointer-events-none absolute top-0 left-0 flex origin-top-left flex-col justify-center overflow-hidden"
+      style={{
+        width,
+        height,
+        paddingBlock: verticalInset,
+        paddingInline: (width - availableWidth) / 2,
+        textAlign: showDescription ? 'left' : 'center',
+        transform: `scale(${1 / zoom})`,
+      }}
+    >
+      <div
+        className="w-fit max-w-full self-center"
+        style={{ ...lineGrid(lines, lineHeight), fontSize }}
+      >
+        <span data-frame-region-title="" className="font-medium">
+          {title}
+        </span>
+        {showCount && (
+          <span
+            data-frame-region-count=""
+            className="inline-flex items-center justify-center rounded-full align-top text-xs whitespace-nowrap tabular-nums"
+            style={{
+              minWidth: 16,
+              height: 16,
+              marginBlock: (lineHeight - 16) / 2,
+              marginInlineStart: 3,
+              paddingInline: 3,
+              lineHeight: '16px',
+              color: colors?.fg ?? 'var(--fg-muted)',
+              backgroundColor: colors?.highlightBg ?? 'var(--bg-hover)',
+            }}
+          >
+            {count}
+          </span>
+        )}
+        {showDescription && (
+          <>
+            <br />
+            <FrameIndex names={description} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

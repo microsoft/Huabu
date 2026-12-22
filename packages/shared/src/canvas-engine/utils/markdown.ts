@@ -7,9 +7,14 @@ import { gfm } from 'micromark-extension-gfm';
 
 interface MarkdownNode {
   type: string;
+  depth?: number;
+  url?: string;
+  identifier?: string;
   value?: string;
   alt?: string | null;
   checked?: boolean | null;
+  ordered?: boolean | null;
+  start?: number | null;
   children?: MarkdownNode[];
   position?: {
     start: { line: number; offset?: number };
@@ -77,17 +82,97 @@ export function stripMarkdown(input: string): string {
 
 /** Flatten prose and list paragraphs without headings, block code, or list markers. */
 export function markdownExcerptParagraphs(input: string): string[] {
+  return markdownExcerptRows(input).map((row) => row.text);
+}
+
+export interface MarkdownExcerptRow {
+  text: string;
+  heading?: number;
+  image?: string;
+  marker?: string;
+  runs?: { type: 'strong' | 'inlineCode' | 'text'; text: string }[];
+}
+
+/** Keep display-only structure in the same traversal as the plain excerpt. */
+export function markdownExcerptRows(
+  input: string,
+  options:
+    | boolean
+    | { includeImages?: boolean; includeHeadings?: boolean } = {},
+): MarkdownExcerptRow[] {
+  const { includeImages, includeHeadings } =
+    typeof options === 'boolean'
+      ? { includeImages: options, includeHeadings: false }
+      : options;
   const tree = fromMarkdown(input, {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
-  function collect(node: MarkdownNode): string[] {
-    if (node.type === 'heading' || node.type === 'code') return [];
+  const definitions = new Map<string, string>();
+  if (includeImages) {
+    for (const node of tree.children) {
+      if (node.type === 'definition')
+        definitions.set(node.identifier, node.url);
+    }
+  }
+  function collect(node: MarkdownNode): MarkdownExcerptRow[] {
+    if (node.type === 'code' || (node.type === 'heading' && !includeHeadings))
+      return [];
+    if (node.type === 'list') {
+      return (node.children ?? []).flatMap((item, index) => {
+        const rows = collect(item);
+        if (rows[0] && !rows[0].marker) {
+          rows[0].marker = node.ordered ? `${(node.start ?? 1) + index}.` : '•';
+        }
+        return rows;
+      });
+    }
     if (BLOCK_CONTAINERS.has(node.type)) {
       return (node.children ?? []).flatMap(collect);
     }
+    if (
+      includeImages &&
+      node.type === 'paragraph' &&
+      node.children?.some(
+        (child) => child.type === 'image' || child.type === 'imageReference',
+      )
+    ) {
+      const rows: MarkdownExcerptRow[] = [];
+      let children: MarkdownNode[] = [];
+      for (const child of node.children) {
+        if (child.type !== 'image' && child.type !== 'imageReference') {
+          children.push(child);
+          continue;
+        }
+        if (children.length)
+          rows.push(...collect({ type: 'paragraph', children }));
+        children = [];
+        const image = child.url ?? definitions.get(child.identifier ?? '');
+        if (image) rows.push({ text: '', image });
+      }
+      if (children.length)
+        rows.push(...collect({ type: 'paragraph', children }));
+      return rows;
+    }
     const text = plainText(node).replace(/\s+/g, ' ').trim();
-    return text ? [text] : [];
+    if (!text) return [];
+    const row: MarkdownExcerptRow = { text };
+    if (node.type === 'heading') row.heading = node.depth;
+    if (
+      node.type === 'paragraph' &&
+      node.children?.some(
+        (child) => child.type === 'strong' || child.type === 'inlineCode',
+      )
+    ) {
+      row.runs = node.children.map((child) => ({
+        type:
+          child.type === 'strong' || child.type === 'inlineCode'
+            ? child.type
+            : 'text',
+        text: plainText(child).replace(/\s+/g, ' '),
+      }));
+    }
+    return [row];
   }
   return collect(tree);
 }

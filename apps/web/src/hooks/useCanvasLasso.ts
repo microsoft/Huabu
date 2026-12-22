@@ -204,7 +204,12 @@ export function useCanvasLasso({
         points: [start],
         captureTarget: wrapper,
         scopeKey,
-        selection: createAreaSelectionSession(true),
+        selection: createAreaSelectionSession(
+          true,
+          (id) =>
+            flowStore.getState().nodeLookup?.get(id)?.domAttributes?.inert ===
+            true,
+        ),
         nodesSelectionActive: flowStore.getState().nodesSelectionActive,
       };
       return true;

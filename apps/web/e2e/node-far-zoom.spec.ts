@@ -3,7 +3,10 @@
 
 import { expect, test } from '@playwright/test';
 
-import { FAR_ZOOM_DESIGN as FAR } from '../src/components/Nodes/design/farZoomDesign';
+import {
+  FAR_ZOOM_DESIGN as FAR,
+  notePreviewDesign,
+} from '../src/components/Nodes/design/farZoomDesign';
 import { NODE_BORDER_WIDTH } from '../src/components/Nodes/design/nodeBoundary';
 import { NODE_TYPOGRAPHY } from '../src/components/Nodes/design/nodeTypography';
 
@@ -16,6 +19,7 @@ import type * as ReactModule from 'react';
 import type * as DomModule from 'react-dom/client';
 
 const TYPES = ['note', 'web', 'pdf', 'office'] as const;
+const NOTE = notePreviewDesign(0.24);
 type NodeType = (typeof TYPES)[number];
 type FixtureOptions = {
   width?: number;
@@ -287,7 +291,7 @@ async function frames(page: Page) {
 }
 
 for (const size of [400, 102]) {
-  test(`text-only far cards share Note insets at ${size}px and restore overview spacing`, async ({
+  test(`text-only far cards preserve their own title insets at ${size}px and restore overview spacing`, async ({
     page,
   }) => {
     const audit = await mountNodes(page, {
@@ -330,8 +334,14 @@ for (const size of [400, 102]) {
               bottom: parseFloat(style.paddingBottom),
             };
           });
-          expect(box.left).toBeCloseTo(noteLabel.x - noteBox.x, 1);
-          expect(box.top).toBeCloseTo(noteLabel.y - noteBox.y, 1);
+          const inner = (size - 2 * NODE_BORDER_WIDTH) * zoom;
+          const inset = (minimum: number) =>
+            Math.min(6, Math.max(0, (inner - minimum) / 2)) +
+            NODE_BORDER_WIDTH * zoom;
+          expect(box.left).toBeCloseTo(inset(FAR.labelFont), 1);
+          expect(box.top).toBeCloseTo(inset(FAR.labelLine), 1);
+          expect(noteLabel.x - noteBox.x).toBeCloseTo(inset(NOTE.labelFont), 1);
+          expect(noteLabel.y - noteBox.y).toBeCloseTo(inset(NOTE.labelLine), 1);
           expect(box.right).toBeCloseTo(box.left - zoom, 1);
           expect(box.bottom).toBeCloseTo(box.top - zoom, 1);
         }
@@ -371,7 +381,7 @@ for (const size of [400, 102]) {
   });
 }
 
-test('dense Note titles require one complete 16px line without changing geometry', async ({
+test('dense Note titles require one complete 19px line without changing geometry', async ({
   page,
 }) => {
   const audit = await mountNodes(page, {
@@ -382,10 +392,10 @@ test('dense Note titles require one complete 16px line without changing geometry
   });
   const note = shell(page, 'note');
   const before = await page.evaluate(() => window.farZoomFixture.readState());
-  for (const zoom of [0.1, 0.095, 0.09, 0.085, 0.08, 0.095]) {
+  for (const zoom of [0.12, 0.107, 0.106, 0.09, 0.08, 0.11]) {
     await zoomTo(page, zoom, 'note');
     const label = note.locator('[data-study-label]');
-    if ((180 - 2 * NODE_BORDER_WIDTH) * zoom < FAR.labelLine) {
+    if ((180 - 2 * NODE_BORDER_WIDTH) * zoom < NOTE.labelLine) {
       await expect(label).toHaveAttribute('aria-hidden', 'true');
       await expect(label).toHaveCSS('opacity', '0');
       continue;
@@ -398,7 +408,7 @@ test('dense Note titles require one complete 16px line without changing geometry
       note.boundingBox(),
     ]);
     if (!labelBox || !nodeBox) throw new Error('Missing label geometry');
-    expect(labelBox.width).toBeGreaterThanOrEqual(12 - 0.1);
+    expect(labelBox.width).toBeGreaterThanOrEqual(14 - 0.1);
     expect(labelBox.x).toBeGreaterThanOrEqual(nodeBox.x);
     expect(labelBox.x + labelBox.width).toBeLessThanOrEqual(
       nodeBox.x + nodeBox.width + 0.1,
@@ -411,7 +421,7 @@ test('dense Note titles require one complete 16px line without changing geometry
   expect(audit.errors).toEqual([]);
 });
 
-test('Note far-zoom labels use 12px titles and fitting 10px descriptions in either theme', async ({
+test('Note previews use 14px titles and fitting 12px descriptions in either theme', async ({
   page,
 }) => {
   const audit = await mountNodes(page, {
@@ -432,23 +442,21 @@ test('Note far-zoom labels use 12px titles and fitting 10px descriptions in eith
       const title = node.locator('[data-study-title]');
       const description = node.locator('[data-study-description]');
       await expectLayers(node, true);
-      await expect(title).toHaveCSS('font-size', '12px');
-      await expect(title).toHaveCSS('line-height', '16px');
-      await expect(title).toHaveCSS('font-weight', '500');
+      await expect(title).toHaveCSS('font-size', '14px');
+      await expect(title).toHaveCSS('line-height', '19px');
+      await expect(title).toHaveCSS('font-weight', '600');
       const descriptionFits =
-        (400 - 2 * NODE_BORDER_WIDTH) * zoom - 2 * FAR.labelInset >=
-        FAR.labelLine +
-          FAR.descriptionGap +
-          FAR.descriptionMinLines * FAR.descriptionLine;
+        (400 - 2 * NODE_BORDER_WIDTH) * zoom - 2 * NOTE.labelInset >=
+        NOTE.labelLine + NOTE.descriptionGap + NOTE.descriptionLine;
       if (descriptionFits) {
         await expect(description).toBeVisible();
         await expect(description).toHaveText('Source details remain readable.');
-        await expect(description).toHaveCSS('font-size', '10px');
-        await expect(description).toHaveCSS('line-height', '16px');
+        await expect(description).toHaveCSS('font-size', '12px');
+        await expect(description).toHaveCSS('line-height', '17px');
         const clamp = await description.evaluate((element) =>
           Number(getComputedStyle(element).webkitLineClamp),
         );
-        expect(clamp).toBeGreaterThanOrEqual(2);
+        expect(clamp).toBeGreaterThanOrEqual(1);
         await expect(description).toHaveCSS('font-weight', '400');
         await expect(description).toHaveCSS('opacity', '1');
         const titleBox = await title.boundingBox();
@@ -473,7 +481,7 @@ test('Note far-zoom labels use 12px titles and fitting 10px descriptions in eith
       shell(page, type).locator('[data-far-description-divider]'),
     ).toHaveCount(0);
   }
-  await zoomTo(page, 0.3, 'note');
+  await zoomTo(page, 0.67, 'note');
   await expect(divider).toHaveCount(0);
   await expect(node.locator('.ProseMirror')).toContainText(
     'Source details remain readable.',
@@ -508,7 +516,9 @@ test('tall Note far labels fill available height with later paragraphs', async (
     await page.evaluate((theme) => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
     }, theme);
-    await expect(description).toHaveText(paragraphs.join(' '));
+    await expect(description.locator('[data-note-excerpt-row]')).toHaveText(
+      paragraphs,
+    );
     const metrics = await description.evaluate((element) => {
       const style = getComputedStyle(element);
       return {
@@ -558,7 +568,7 @@ test('ordinary Note, Web, PDF and Office fonts stay fixed during resize and scal
     }, width);
     await frames(page);
     for (const type of TYPES) {
-      await zoomTo(page, 0.5, type);
+      await zoomTo(page, type === 'note' ? 0.7 : 0.5, type);
       const node = shell(page, type);
       await expectLayers(node, false);
       const title = node.locator(`.semantic-lod-content ${selectors[type]}`);
@@ -600,7 +610,10 @@ test('ordinary Note, Web, PDF and Office fonts stay fixed during resize and scal
         range.selectNodeContents(el);
         return range.getBoundingClientRect().width;
       });
-      expect(zoomedWidth / textWidth).toBeCloseTo(1.5, 2);
+      expect(zoomedWidth / textWidth).toBeCloseTo(
+        type === 'note' ? 0.75 / 0.7 : 1.5,
+        2,
+      );
     }
   }
   expect(audit.writes).toEqual([]);
@@ -1075,9 +1088,20 @@ async function expectLayers(node: Locator, minimal: boolean) {
   await expect(body).toHaveCSS('visibility', minimal ? 'hidden' : 'visible');
   await expect(placeholder).toHaveCSS('opacity', minimal ? '1' : '0');
   await expect(placeholder).toHaveAttribute('aria-hidden', String(!minimal));
+  const fades = await node.evaluate(
+    (el) =>
+      !!el.closest('.react-flow__node-note') &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches,
+  );
   for (const layer of [body, placeholder]) {
-    await expect(layer).toHaveCSS('transition-duration', '0s');
-    await expect(layer).toHaveCSS('transition-property', 'none');
+    await expect(layer).toHaveCSS(
+      'transition-duration',
+      fades ? '0.15s, 0.15s' : '0s',
+    );
+    await expect(layer).toHaveCSS(
+      'transition-property',
+      fades ? 'opacity, visibility' : 'none',
+    );
   }
   if (minimal) await expect(body).toHaveCSS('pointer-events', 'none');
   else expect(await body.getAttribute('aria-hidden')).toBeNull();
@@ -1104,7 +1128,10 @@ async function geometry(node: Locator) {
   });
 }
 
-async function labelGeometry(node: Locator) {
+async function labelGeometry(
+  node: Locator,
+  design: typeof FAR | typeof NOTE = NOTE,
+) {
   return node.evaluate(
     (element, { design, borderWidth }) => {
       const shell = element as HTMLElement;
@@ -1179,7 +1206,7 @@ async function labelGeometry(node: Locator) {
         ),
       };
     },
-    { design: FAR, borderWidth: NODE_BORDER_WIDTH },
+    { design, borderWidth: NODE_BORDER_WIDTH },
   );
 }
 
@@ -1188,13 +1215,17 @@ async function expectLabelFit(
   zoom: number,
   hasDescription = true,
 ) {
-  const design = FAR;
+  const design = (await node.evaluate(
+    (el) => el.closest('.react-flow__node-note') !== null,
+  ))
+    ? NOTE
+    : FAR;
   await expect(node.locator('[data-study-label]')).toHaveCSS('opacity', '1');
   await expect(node.locator('[data-study-title]')).toHaveCSS(
     'overflow',
     'hidden',
   );
-  const box = await labelGeometry(node);
+  const box = await labelGeometry(node, design);
   expect(box.scale).toBeCloseTo(zoom, 4);
   expect(box.title.font).toBeCloseTo(design.labelFont, 3);
   expect(box.title.line).toBeCloseTo(design.labelLine, 3);
@@ -1241,7 +1272,7 @@ async function expectLabelFit(
   );
   if (
     hasDescription &&
-    lines >= FAR.descriptionMinLines &&
+    lines >= design.descriptionMinLines &&
     box.probe.height <= box.title.height + 0.1
   ) {
     expect(
@@ -1306,8 +1337,8 @@ test('words move intact to the next line and only overwide words break internall
   const title = 'Go Jupyter: Supercalifragilisticexpialidocious - Research';
   const audit = await mountNodes(page, {
     title,
-    // Keep this a wrap-boundary fixture with the current 12px title font.
-    width: 320,
+    // Keep this a wrap-boundary fixture with the 14px title font.
+    width: 380,
     height: 700,
     zoom: 0.2,
   });
@@ -1373,16 +1404,16 @@ test('continuous zoom keeps word metrics stable in both directions', async ({
     await zoomTo(page, zoom);
     await expectLayers(node, true);
     const word = node.locator('[data-study-title] [data-study-word]').first();
-    await expect(word).toHaveCSS('font-size', `${FAR.labelFont}px`);
+    await expect(word).toHaveCSS('font-size', `${NOTE.labelFont}px`);
     widths.push(await word.evaluate((el) => el.getBoundingClientRect().width));
     const box = await expectLabelFit(node, zoom);
-    expect(box.title.height).toBeCloseTo(FAR.labelLine, 2);
+    expect(box.title.height).toBeCloseTo(NOTE.labelLine, 2);
   }
   expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.02);
 });
 
 for (const type of TYPES) {
-  test(`${type}: real 400×320 node switches immediately at .24/.5 without geometry or history changes`, async ({
+  test(`${type}: real 400×320 node switches without geometry or history changes`, async ({
     page,
   }) => {
     const audit = await mountNodes(page);
@@ -1409,7 +1440,8 @@ for (const type of TYPES) {
     );
     expect(audit.requests).toEqual([]);
 
-    for (const zoom of [0.5, 0.24, 0.5]) {
+    const near = type === 'note' ? 0.7 : 0.5;
+    for (const zoom of [near, 0.24, near]) {
       await zoomTo(page, zoom);
       await expectLayers(node, zoom === 0.24);
       await expect(node).toHaveAttribute(
@@ -1505,7 +1537,9 @@ test('tiny labels hide but all four minimal shells retain their authored footpri
     for (const type of TYPES) {
       const node = shell(page, type);
       await expectLayers(node, true);
-      const labelFits = (320 - 2 * NODE_BORDER_WIDTH) * zoom >= FAR.labelLine;
+      const labelFits =
+        (320 - 2 * NODE_BORDER_WIDTH) * zoom >=
+        (type === 'note' ? NOTE : FAR).labelLine;
       if (type === 'note' || type === 'office') {
         await expect(node.locator('[data-study-label]')).toHaveAttribute(
           'aria-hidden',
@@ -1666,7 +1700,7 @@ for (const [width, height] of [
   [1000, 200],
   [2000, 1600],
 ]) {
-  test(`Note, Web, PDF and Office share 25/28 percent at ${width}x${height}`, async ({
+  test(`Note stays readable across the media 25/28 percent band at ${width}x${height}`, async ({
     page,
   }, testInfo) => {
     const audit = await mountNodes(page, {
@@ -1691,7 +1725,8 @@ for (const [width, height] of [
       [0.28, false],
     ] as const) {
       await zoomTo(page, zoom);
-      for (const type of TYPES) await expectLayers(shell(page, type), minimal);
+      for (const type of TYPES)
+        await expectLayers(shell(page, type), type === 'note' || minimal);
       if (zoom === 0.24)
         await testInfo.attach('unified-far-zoom', {
           body: await page.locator('#far-zoom-fixture').screenshot(),
@@ -1722,25 +1757,25 @@ test('shallow far Notes sacrifice vertical whitespace before hiding their title'
     [0.19, true],
     [0.2, true],
     [0.279, true],
-    [0.28, false],
-    [0.27, false],
+    [0.28, true],
+    [0.27, true],
     [0.24, true],
   ] as const) {
     await zoomTo(page, zoom);
     const node = shell(page, 'note');
     await expectLayers(node, minimal);
     if (minimal) {
-      const visible = 84 * zoom >= FAR.labelLine;
+      const visible = 84 * zoom >= NOTE.labelLine;
       await expect(node.locator('[data-study-label]')).toHaveAttribute(
         'aria-hidden',
         String(!visible),
       );
       if (visible) {
         const box = await labelGeometry(node);
-        const inset = Math.min(6, (84 * zoom - FAR.labelLine) / 2);
+        const inset = Math.min(6, (84 * zoom - NOTE.labelLine) / 2);
         expect(box.insets.top).toBeCloseTo(inset + zoom, 2);
-        expect(box.title.height).toBeCloseTo(FAR.labelLine, 2);
-        expect(box.title.font).toBeCloseTo(FAR.labelFont, 2);
+        expect(box.title.height).toBeCloseTo(NOTE.labelLine, 2);
+        expect(box.title.font).toBeCloseTo(NOTE.labelFont, 2);
         expect(box.insets.bottom).toBeGreaterThanOrEqual(zoom - 0.1);
         expect(box.description).toBeNull();
       }
