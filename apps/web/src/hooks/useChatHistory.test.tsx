@@ -2497,6 +2497,74 @@ describe('useChatHistory paging', () => {
 });
 
 describe('useChatHistory reconnect', () => {
+  it.each([true, false])(
+    'preserves the explicit retry of a requestless failed row (stale history first: %s)',
+    async (stale) => {
+      seedStore(false);
+      const chat = useChatStore.getState();
+      const legacy = {
+        role: 'user' as const,
+        content: 'same',
+        notDelivered: { reason: 'Unavailable' },
+      };
+      const old = { id: 'old', messages: [legacy] };
+      const unrelated = {
+        id: 'other',
+        messages: [{ role: 'user' as const, content: 'same' }],
+      };
+      const replacement = {
+        id: 'new',
+        messages: [
+          { role: 'user' as const, content: 'same', requestId: 'retry' },
+          {
+            role: 'assistant' as const,
+            parts: [{ kind: 'text' as const, text: 'Done' }],
+          },
+        ],
+      };
+      const load = async (turns: AgentHistoryPageResponse['turns']) => {
+        apiMocks.fetchHistoryPage.mockResolvedValue({
+          threadId: THREAD_ID,
+          turns,
+          hasMore: false,
+        });
+        await act(async () => chat.setHistoryLoaded(THREAD_ID, false));
+      };
+      chat.setMessages(THREAD_ID, [
+        {
+          id: 'old:0',
+          role: 'user',
+          content: 'same',
+          historyTurnId: 'old',
+          delivery: 'undelivered',
+        },
+      ]);
+      await renderHarness();
+      const current = () =>
+        useChatStore.getState().threadsById[THREAD_ID].messages;
+      const retry = {
+        id: 'old:0',
+        role: 'user' as const,
+        content: 'same',
+        requestId: 'retry',
+        delivery: 'confirming' as const,
+        sendingSince: 10,
+      };
+      act(() => chat.addMessage(THREAD_ID, retry));
+      if (stale) {
+        await load([unrelated, old]);
+        expect(current()).toContainEqual(expect.objectContaining(retry));
+      }
+      await load([unrelated, old, replacement]);
+      expect(current()).toMatchObject([
+        { id: 'other:0' },
+        { id: 'old:0', historyTurnId: 'new', requestId: 'retry' },
+        { id: 'new:1' },
+      ]);
+      expect(current()[1]).not.toHaveProperty('delivery', 'undelivered');
+    },
+  );
+
   it.each([
     'match',
     'other request',

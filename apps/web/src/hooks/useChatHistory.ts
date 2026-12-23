@@ -215,7 +215,16 @@ function historyTurnsToMessages(
       ),
     )
     .flatMap((message): ChatMessage[] => {
-      if (message.role !== 'user' || !message.requestId) return [message];
+      if (message.role !== 'user') return [message];
+      if (!message.requestId) {
+        // Retry reuses the exact legacy row ID for its new request.
+        if (
+          message.delivery === 'undelivered' &&
+          thread?.records.get(message.id)?.requestId
+        )
+          return [];
+        return [message];
+      }
       if (retired.has(message.requestId)) return [];
       return [
         {

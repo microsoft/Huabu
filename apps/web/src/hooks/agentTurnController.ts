@@ -1906,10 +1906,35 @@ export function stopAgentTurn(
       takeSteersAwaitingStop(tid);
       useChatStore.getState().setThreadStopping(tid, false);
       // A late Stop response must never settle a replacement request.
+      const activeRequestId = getActiveRequest(key);
       const currentRequestId =
-        getActiveRequest(key) ?? getAcceptanceSink(key)?.requestId;
-      if (requestId !== currentRequestId) return;
+        activeRequestId ?? getAcceptanceSink(key)?.requestId;
       const reconciled = !!requestId && response.request?.id === requestId;
+      // The received stream can close and release its sink before Stop returns.
+      // Retire only this direct bubble, never a queued or disconnected unknown send.
+      if (
+        reconciled &&
+        response.request?.accepted === false &&
+        !response.acceptance &&
+        (!currentRequestId || activeRequestId === requestId)
+      ) {
+        const thread = useChatStore.getState().threadsById[tid];
+        if (
+          thread?.serverInboxCanvasId !== undefined &&
+          thread.serverInboxCanvasId !== scopedCanvasId
+        )
+          return;
+        const cancelled = thread?.messages.find(
+          (message) =>
+            message.role === 'user' &&
+            message.requestId === requestId &&
+            message.delivery === 'confirming' &&
+            !message.queuedTurnId &&
+            !message.historyTurnId,
+        );
+        if (cancelled) removeThreadMessage(tid, cancelled.id);
+      }
+      if (requestId !== currentRequestId) return;
       if (!response.stopped && !reconciled) {
         // Nothing was running any more: the steer is an ordinary next turn.
         endSteering(threadId);

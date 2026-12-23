@@ -62,6 +62,7 @@ async function syncServerInbox(
           }
         : {}),
       serverInboxPollRevision: undefined,
+      serverInboxRemovalRevision: undefined,
       serverInboxRevision: undefined,
       queueControlToken:
         thread.serverInboxCanvasId === undefined
@@ -114,10 +115,11 @@ async function syncServerInbox(
       !thread ||
       thread.serverInboxCanvasId !== session.ownerCanvasId ||
       thread.queueControlToken !== control ||
-      latestAcceptanceSeq(key) !== acceptance ||
       thread.isStopping
     )
       return state;
+    const acceptanceChanged = latestAcceptanceSeq(key) !== acceptance;
+    if (acceptanceChanged && !removeId) return state;
     if (snapshot === null) {
       if (
         revision !== thread.serverInboxPollRevision ||
@@ -144,10 +146,30 @@ async function syncServerInbox(
             ),
         )
       : thread.messages;
-    if (snapshot.revision < (thread.serverInboxPollRevision ?? 0))
-      return messages.length === thread.messages.length
-        ? state
-        : patchThread(state, session.threadId, { messages });
+    const removalRevision = thread.serverInboxRemovalRevision ?? 0;
+    if (
+      acceptanceChanged ||
+      snapshot.revision <
+        Math.max(thread.serverInboxPollRevision ?? 0, removalRevision)
+    ) {
+      if (!removeId) return state;
+      // Fence older polls without treating a discarded snapshot as fully read.
+      return patchThread(
+        state,
+        session.threadId,
+        {
+          messages,
+          queuedTurns: thread.queuedTurns.filter(
+            (turn) => turn.id !== removeId,
+          ),
+          serverInboxRemovalRevision: Math.max(
+            removalRevision,
+            snapshot.revision,
+          ),
+        },
+        { remove: removeId },
+      );
+    }
     applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const scoped = snapshot.messages.filter(
@@ -222,6 +244,7 @@ async function syncServerInbox(
         messages,
         queuePaused: snapshot.paused,
         serverInboxPollRevision: snapshot.revision,
+        serverInboxRemovalRevision: undefined,
         queuedTurns: [
           ...remote,
           ...local.filter((turn) => !received.has(turn.id)),

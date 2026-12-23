@@ -95,6 +95,8 @@ export interface ChatThreadState {
   historyLoaded: boolean;
   serverInboxRevision?: number;
   serverInboxPollRevision?: number;
+  /** Minimum snapshot revision after applying only a named DELETE receipt. */
+  serverInboxRemovalRevision?: number;
   serverInboxCanvasId?: string;
   /** Ephemeral local pause/resume intent, including redundant controls. */
   queueControlToken?: symbol;
@@ -646,11 +648,14 @@ export const useChatStore = create<ChatState>()(
         set((state) => {
           const current = threadOf(state, threadId).messages;
           messages = preserveLoadedToolDetails(messages, current);
-          const incomingTurnIds = new Set(
-            messages.flatMap((message) =>
-              message.historyTurnId ? [message.historyTurnId] : [],
-            ),
-          );
+          const incomingTurnIds = new Set<string>();
+          const incomingRequests = new Set<string>();
+          for (const message of messages) {
+            if (message.historyTurnId)
+              incomingTurnIds.add(message.historyTurnId);
+            if (message.role === 'user' && message.requestId)
+              incomingRequests.add(message.requestId);
+          }
           const overlap = current.findIndex(
             (message) =>
               message.historyTurnId !== undefined &&
@@ -663,25 +668,24 @@ export const useChatStore = create<ChatState>()(
               break;
             }
           }
-          const preservedPrefix =
-            lastServerMessage >= 0
-              ? current.slice(0, lastServerMessage + 1)
-              : [];
+          // A retry can sit before the overlap. Its persisted request owns
+          // the stable bubble even when the original failure was on an older page.
+          const preservedPrefix = current
+            .slice(0, overlap >= 0 ? overlap : lastServerMessage + 1)
+            .filter(
+              (message) =>
+                message.role !== 'user' ||
+                !message.requestId ||
+                !incomingRequests.has(message.requestId),
+            );
           const preservedIds = new Set(
             preservedPrefix.map((message) => message.id),
           );
           return patchThread(state, threadId, {
-            messages: keepUnsentMessages(
-              current,
-              overlap >= 0
-                ? [...current.slice(0, overlap), ...messages]
-                : [
-                    ...preservedPrefix,
-                    ...messages.filter(
-                      (message) => !preservedIds.has(message.id),
-                    ),
-                  ],
-            ),
+            messages: keepUnsentMessages(current, [
+              ...preservedPrefix,
+              ...messages.filter((message) => !preservedIds.has(message.id)),
+            ]),
           });
         }),
 

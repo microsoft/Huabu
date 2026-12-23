@@ -123,17 +123,23 @@ Retry of a failed Chat Inbox row removes it before submitting one replacement. H
 
 Durable admission receipts force a full Inbox snapshot without clearing the current revision baseline. If polling observed acceptance or completion before the receipt arrived, this reconciles the newly server-owned local row even when the server revision is unchanged; older concurrent responses remain rejected.
 
+If another request starts while DELETE is in flight, a successful receipt still retires the named queue row or its unconfirmed transcript projection within the same Space, thread and control epoch. Its revision fences older polls without marking the discarded queue and pause snapshot as loaded. Failed DELETE requests do not retire records.
+
 Chat shows a direct submission immediately. At 300 ms from the start of send preparation, “Waiting for AI…” appears in the response row only if neither acceptance nor reply content has arrived. Agent acceptance replaces it with Thinking in the same row until the reply starts; receipt alone does not start Thinking. On reconnect, the stream replays the active invocation's recorded `accepted` event with request ID before the Agenetes tail. Only matching Space, thread and request identity clear a retained wait; neither generic metadata nor Inbox absence proves acceptance.
 
 The browser excludes the active request's pending or dispatching echo by Space, thread and request ID, and discards polls spanning an acceptance. History user items carry the envelope's optional `requestId` so identical prompts are distinct during reconnect and queue handoff. Follow-ups stay Queued through admission until the Agent takes them; Steer retains its own delivery feedback. A definitive rejection keeps the captured input on its original bubble or queue row for explicit retry, without repopulating the composer. Transport uncertainty is not a rejection and never triggers an automatic resend.
 
 If the direct stream disconnects after receipt but before acceptance, Chat retains the read-only bubble and requests a full scoped Inbox snapshot even at the same revision. A pending or actionable Inbox row takes over atomically. A dispatching row stays hidden behind the bubble, and absence alone does not prove acceptance: history replaces the bubble by request ID. Recovery neither resubmits the message nor starts Thinking.
 
+When Stop explicitly confirms cancellation of the named unaccepted direct send, Chat removes its pending bubble even if the received stream closed before the Stop response. This does not discard queued work or turn an uncertain Stop into a delivery failure.
+
 During preparation, history refreshes retain the optimistic bubble until a persisted request with the same identity replaces it. If a `not_started` history item also has a failed Chat Inbox record, the single history bubble owns Retry and Remove regardless of which response arrived first. Retry waits for a scoped Inbox snapshot before treating a history failure as absent from the queue; a failed lookup never authorizes a replacement. A transport that streams without an acceptance event clears the waiting indicator when output starts without fabricating a durable acknowledgement.
 
 If Remove succeeds but its follow-up refresh fails, the next manual Retry checks the refreshed history row rather than the ownership marker captured at click time. Only a scoped snapshot confirming absence and a matching undelivered row without Inbox ownership allow that retry.
 
 After a successful failed-item deletion for Retry, the same user record tracks the replacement request and its retired request IDs through save, queue admission and history hydration. An old failure cannot expose another Retry or start a second replacement. A failed replacement has its own Retry. Retired IDs are browser-local and last only as long as the record.
+
+For a legacy failure without a request ID, explicit Retry reuses the original history row ID. While that record holds the replacement request, hydration skips the requestless failure at that exact ID. The replacement's persisted request takes precedence over its local copy even before the overlapping history window. Message text never determines identity.
 
 ### Browser delivery projection
 
