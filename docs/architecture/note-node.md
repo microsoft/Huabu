@@ -215,6 +215,8 @@ An anchor's `javascript:` URL can only be activated by a click — browsers refu
 
 ## 7. Note-specific behaviours
 
+The canvas reader normalizes math delimiters for display and uses the editor's CJK emphasis and strikethrough extensions without changing stored Markdown or provenance fingerprints. The reader and editor share palette-validated color spans, including legacy attributes. The reader renders HTML break placeholders as line breaks and does not execute authored HTML. Formula output is excluded from both quotation text and lookup. While Annotate drags across a scrolling Note, the reader keeps the blocks between the press and the visible window mounted until release or cancellation.
+
 The shared `MilkdownPreview` optionally reports native text-selection snapshots for Chat selection actions. Reports require both selection endpoints inside the same ProseMirror surface; selected text preserves paragraph separators and code line breaks and includes its ProseMirror range, selected Markdown and short neighboring context. Markdown is serialized through the existing Milkdown serializer from a document slice with enclosing parents, preserving selected inline marks and block/list/code structure without unselected text. This callback does not change Note editing, link activation, block drag or provenance behavior. Chat owns Copy, Add as note and direct quoted-reference staging; Note previews use their existing editor-instance selection path instead of this callback.
 
 These exist only for notes, and none of them are guessable from the node model above.

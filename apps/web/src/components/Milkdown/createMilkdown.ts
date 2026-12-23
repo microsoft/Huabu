@@ -57,7 +57,6 @@ import {
 import { fingerprintMarkdownKeys } from '@huabu/shared/canvas-engine';
 
 import { toast } from '@/components/Common/Toast';
-import { getAccentTokens } from '@/components/Nodes/design/accentTokens';
 import {
   NOTE_CONTENT_HOST_SCOPE_CLASS,
   NOTE_FIRST_BLOCK_CLASS,
@@ -73,6 +72,12 @@ import { isMac } from '@/utils/platform';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
 import { cjkFriendlyEmphasisPlugins } from './cjkFriendlyEmphasis';
+import {
+  colorCssForAccent,
+  LEGACY_COLOR_DATA_ATTRS,
+  mapColorSpans,
+  type HuabuColorDataAttr,
+} from './colorSpans';
 import {
   configureLatexCodeFences,
   latexCodeBlockSchema,
@@ -924,15 +929,6 @@ const TEXT_COLOR_MARK_NAME = 'huabu_text_color';
 const BACKGROUND_COLOR_MARK_NAME = 'huabu_background_color';
 const HUABU_COLOR_MARKDOWN_NODE_TYPE = 'huabuColorSpan';
 
-type HuabuColorDataAttr =
-  | 'data-huabu-text-color'
-  | 'data-huabu-background-color';
-
-const LEGACY_COLOR_DATA_ATTRS: Record<HuabuColorDataAttr, string> = {
-  'data-huabu-text-color': 'data-sediment-text-color',
-  'data-huabu-background-color': 'data-sediment-background-color',
-};
-
 interface MarkdownNodeLike {
   type: string;
   value?: unknown;
@@ -962,85 +958,21 @@ function decodeHtml(value: string): string {
   return textarea.value;
 }
 
-function colorCssForAccent(
-  token: AccentToken,
-  kind: 'text' | 'background',
-): string {
-  const tokens = getAccentTokens(token);
-  return kind === 'text' ? tokens.fg : tokens.highlightBg;
-}
-
-function parseOpeningColorSpanHtml(value: unknown): Array<{
-  dataAttr: HuabuColorDataAttr;
-  token: AccentToken;
-}> {
-  if (typeof value !== 'string') return [];
-  const match = value.match(/^<span\b([^>]*)>$/i);
-  if (!match) return [];
-  const attrs = match[1] ?? '';
-  const parsed: Array<{ dataAttr: HuabuColorDataAttr; token: AccentToken }> =
-    [];
-  for (const dataAttr of [
-    'data-huabu-text-color',
-    'data-huabu-background-color',
-  ] as const) {
-    const acceptedAttrs = [dataAttr, LEGACY_COLOR_DATA_ATTRS[dataAttr]];
-    const tokenMatch = attrs.match(
-      new RegExp(`(?:${acceptedAttrs.join('|')})=["']([^"']+)["']`, 'i'),
-    );
-    const token = tokenMatch?.[1];
-    if (isAccentToken(token)) parsed.push({ dataAttr, token });
-  }
-  return parsed;
-}
-
-function isClosingSpanHtml(node: MarkdownNodeLike | undefined): boolean {
-  return node?.type === 'html' && /^<\/span>$/i.test(String(node.value ?? ''));
-}
-
 function collapseHuabuColorSpanNodes(node: MarkdownNodeLike): void {
   if (!Array.isArray(node.children)) return;
 
   for (const child of node.children) collapseHuabuColorSpanNodes(child);
 
-  const nextChildren: MarkdownNodeLike[] = [];
-  for (let index = 0; index < node.children.length; index++) {
-    const child = node.children[index];
-    if (child?.type !== 'html') {
-      nextChildren.push(child);
-      continue;
-    }
-
-    const parsed = parseOpeningColorSpanHtml(child.value);
-    if (parsed.length === 0) {
-      nextChildren.push(child);
-      continue;
-    }
-
-    const closeIndex = node.children.findIndex(
-      (candidate, candidateIndex) =>
-        candidateIndex > index && isClosingSpanHtml(candidate),
-    );
-    if (closeIndex === -1) {
-      nextChildren.push(child);
-      continue;
-    }
-
-    let children = node.children.slice(index + 1, closeIndex);
-    for (const color of parsed.slice().reverse()) {
-      children = [
-        {
-          type: HUABU_COLOR_MARKDOWN_NODE_TYPE,
-          dataAttr: color.dataAttr,
-          token: color.token,
-          children,
-        } satisfies HuabuColorMarkdownNode,
-      ];
-    }
-    nextChildren.push(...children);
-    index = closeIndex;
-  }
-  node.children = nextChildren;
+  node.children = mapColorSpans(
+    node.children,
+    (child) => child,
+    (color, children) =>
+      ({
+        type: HUABU_COLOR_MARKDOWN_NODE_TYPE,
+        ...color,
+        children,
+      }) satisfies HuabuColorMarkdownNode,
+  );
 }
 
 const huabuColorSpanRemarkPlugin = $remark(

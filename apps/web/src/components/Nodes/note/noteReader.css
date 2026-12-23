@@ -4,6 +4,8 @@
  */
 
 [data-note-reader] {
+  /* Tail offsets and the prefix height must share the same origin. */
+  position: relative;
   overflow-anchor: none;
   line-height: var(--node-body-line);
   overflow-wrap: anywhere;

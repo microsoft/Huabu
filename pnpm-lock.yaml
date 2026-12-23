@@ -458,6 +458,12 @@ importers:
       mermaid:
         specifier: 12.4.1
         version: 12.4.1
+      micromark-extension-cjk-friendly:
+        specifier: ^2.0.2
+        version: 2.0.2(micromark-util-types@2.0.2)(micromark@4.0.2)
+      micromark-extension-cjk-friendly-gfm-strikethrough:
+        specifier: ^2.0.1
+        version: 2.0.1(micromark-util-types@2.0.2)(micromark@4.0.2)
       pdfjs-dist:
         specifier: 5.4.296
         version: 5.4.296

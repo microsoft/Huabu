@@ -10,8 +10,16 @@ import {
 
 type Point = { x: number; y: number };
 const textBlocks = 'p,pre,th,td,h1,h2,h3,h4,h5,h6';
+const mathSelector = '[data-note-math]';
+
+function mathAt(node: Node) {
+  return (node instanceof Element ? node : node.parentElement)?.closest(
+    mathSelector,
+  );
+}
 
 function read(node: Node): string {
+  if (node instanceof Element && node.matches(mathSelector)) return '';
   if (node.nodeType === Node.TEXT_NODE)
     return quotationText(node.textContent ?? '');
   if (node instanceof HTMLBRElement) return '\n';
@@ -28,6 +36,8 @@ function read(node: Node): string {
 export function notePassage(root: Element, range: Range) {
   if (!root.contains(range.commonAncestorContainer) || range.collapsed)
     return null;
+  // Cloning a range wholly inside KaTeX would lose the outer math marker.
+  if (mathAt(range.commonAncestorContainer)) return null;
   const text = read(range.cloneContents()).replace(/\n\n$/, '');
   if (!text.trim()) return null;
   const before = document.createRange();
@@ -57,6 +67,23 @@ function caret(root: Element, point: Point) {
 
 // Retain the pressed character, not its screen position, while the Note scrolls.
 const pressed = new WeakMap<Element, Range>();
+const anchors = new WeakMap<Element, (index: number | null) => void>();
+
+export function registerPassageAnchor(
+  root: Element,
+  setAnchor: (index: number | null) => void,
+) {
+  anchors.set(root, setAnchor);
+  return () => {
+    anchors.delete(root);
+    pressed.delete(root);
+  };
+}
+
+export function releaseNotePassage(node: Element) {
+  const root = node.querySelector('[data-note-reader]');
+  if (root && pressed.delete(root)) anchors.get(root)?.(null);
+}
 
 export function readerIn(node: Element) {
   const root = node.querySelector('[data-note-reader]');
@@ -83,6 +110,11 @@ export function readerIn(node: Element) {
       const range = caret(root, point);
       if (!range) return null;
       pressed.set(root, range);
+      const start = range.startContainer;
+      const block = (
+        start instanceof Element ? start : start.parentElement
+      )?.closest<HTMLElement>('[data-note-block]');
+      if (block) anchors.get(root)?.(Number(block.dataset.noteBlock));
       return range.startOffset;
     },
     getRangeRectsAtPoints(start: Point | number, end: Point) {
@@ -105,6 +137,12 @@ export function readerIn(node: Element) {
         const walker = document.createTreeWalker(
           block,
           NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+          {
+            acceptNode: (n) =>
+              n instanceof Element && n.matches(mathSelector)
+                ? NodeFilter.FILTER_REJECT
+                : NodeFilter.FILTER_ACCEPT,
+          },
         );
         const places: { node: Node; offset: number }[] = [];
         let text = '';
@@ -143,8 +181,10 @@ export function readerIn(node: Element) {
       const a = first.places[run.from],
         b = last.places[run.to - 1];
       const range = document.createRange();
-      range.setStart(a.node, a.offset);
-      range.setEnd(b.node, b.offset + 1);
+      if (a.node instanceof HTMLBRElement) range.setStartBefore(a.node);
+      else range.setStart(a.node, a.offset);
+      if (b.node instanceof HTMLBRElement) range.setEndAfter(b.node);
+      else range.setEnd(b.node, b.offset + 1);
       return {
         whole: false,
         rects: [...range.getClientRects()].filter((r) => r.width > 0),

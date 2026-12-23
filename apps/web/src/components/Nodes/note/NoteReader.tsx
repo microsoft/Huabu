@@ -2,6 +2,8 @@
 // Licensed under the MIT license.
 
 import { useStore, useStoreApi } from '@xyflow/react';
+import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly';
+import { gfmStrikethroughCjkFriendly } from 'micromark-extension-cjk-friendly-gfm-strikethrough';
 import {
   createElement,
   Fragment,
@@ -18,9 +20,17 @@ import {
 import { createPortal } from 'react-dom';
 
 import { resolveNoteImageArtifact, type NoteImageSizes } from '@huabu/shared';
-import { parseNoteMarkdown, nodeRevisionOf } from '@huabu/shared/canvas-engine';
+import {
+  normalizeMathDelimiters,
+  parseNoteMarkdown,
+  nodeRevisionOf,
+} from '@huabu/shared/canvas-engine';
 
 import { resolveArtifactUrl } from '@/api/artifact';
+import {
+  colorCssForAccent,
+  mapColorSpans,
+} from '@/components/Milkdown/colorSpans';
 import {
   readMermaidPalette,
   renderMermaid,
@@ -32,7 +42,7 @@ import { isMac } from '@/utils/platform';
 import { normalizeSafeLinkHref } from '@/utils/safeLink';
 
 import { NOTE_SURFACE_DESIGN_CONFIG } from './noteDesign';
-import { notePassage } from './notePassage';
+import { notePassage, registerPassageAnchor } from './notePassage';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 
 import './noteReader.css';
@@ -61,7 +71,7 @@ function MathText({
       active = false;
     };
   }, [source, displayMode]);
-  return <span ref={el} />;
+  return <span data-note-math="" ref={el} />;
 }
 
 function Diagram({ source }: { source: string }) {
@@ -127,9 +137,25 @@ function renderPart(
 ): ReactNode {
   const children = () =>
     'children' in node &&
-    node.children.map((child, i) => (
-      <Fragment key={i}>{renderPart(child, definitions, props)}</Fragment>
-    ));
+    mapColorSpans<Part, ReactNode>(
+      node.children,
+      (child, i) => (
+        <Fragment key={i}>{renderPart(child, definitions, props)}</Fragment>
+      ),
+      ({ dataAttr, token }, content, i) => (
+        <span
+          key={i}
+          {...{ [dataAttr]: token }}
+          style={
+            dataAttr === 'data-huabu-text-color'
+              ? { color: colorCssForAccent(token, 'text') }
+              : { backgroundColor: colorCssForAccent(token, 'background') }
+          }
+        >
+          {content}
+        </span>
+      ),
+    );
   switch (node.type) {
     case 'math':
     case 'inlineMath':
@@ -160,6 +186,8 @@ function renderPart(
       return <blockquote>{children()}</blockquote>;
     case 'break':
       return <br />;
+    case 'html':
+      return /^<br\s*\/?>$/i.test(node.value) ? <br /> : node.value;
     case 'thematicBreak':
       return <hr />;
     case 'list':
@@ -366,7 +394,10 @@ export function createNoteSource(markdown: string) {
         definitions.set(node.identifier, node.url);
       if ('children' in node) node.children.forEach(collect);
     };
-    const tree = parseNoteMarkdown(markdown);
+    const tree = parseNoteMarkdown(normalizeMathDelimiters(markdown), [
+      cjkFriendlyExtension(),
+      gfmStrikethroughCjkFriendly({ singleTilde: false }),
+    ]);
     tree.children.forEach(collect);
     const blocks = tree.children.flatMap((node): Block[] => {
       if (node.type === 'definition') return [];
@@ -547,13 +578,26 @@ export const NoteReader = memo(function NoteReader(props: ReaderProps) {
       document.removeEventListener('scroll', sync, true);
     };
   }, [selectable, commenting, zoom, markdown]);
-  const start = clip ? indexAt(offsets, scrollTop + clip[0] - buffer) : 0;
-  const end = clip
+  const [anchor, setAnchor] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (el) return registerPassageAnchor(el, setAnchor);
+  }, []);
+  const visibleStart = clip
+    ? indexAt(offsets, scrollTop + clip[0] - buffer)
+    : 0;
+  const visibleEnd = clip
     ? Math.min(
         blocks.length,
         indexAt(offsets, scrollTop + clip[1] + buffer) + 1,
       )
     : prefix.count;
+  // Annotate suppresses native selection. Keep the contiguous drag range alive.
+  const start = anchor === null ? visibleStart : Math.min(visibleStart, anchor);
+  const end =
+    anchor === null
+      ? visibleEnd
+      : Math.min(blocks.length, Math.max(visibleEnd, anchor + 1));
   // Keep selected DOM nodes alive without mounting intervening pages.
   const indices = useMemo(() => {
     const items = new Set<number>();

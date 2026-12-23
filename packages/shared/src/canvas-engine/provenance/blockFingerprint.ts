@@ -31,7 +31,7 @@
  * so parsing semantics match.
  */
 
-import { fromMarkdown } from 'mdast-util-from-markdown';
+import { fromMarkdown, type Options } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { mathFromMarkdown } from 'mdast-util-math';
 import { gfm } from 'micromark-extension-gfm';
@@ -188,9 +188,12 @@ function normalizeMdast(
 /* ------------------------------------------------------------------ */
 
 /** Share the Note grammar with the canvas reader, without fingerprint normalization. */
-export function parseNoteMarkdown(markdown: string) {
+export function parseNoteMarkdown(
+  markdown: string,
+  extensions: NonNullable<Options['extensions']> = [],
+) {
   return fromMarkdown(markdown, {
-    extensions: [gfm(), math()],
+    extensions: [gfm(), math(), ...extensions],
     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
   });
 }
