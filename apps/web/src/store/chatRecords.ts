@@ -98,7 +98,7 @@ export function reconcileRecords(
       (item.queuedTurnId ||
         item.receivedInboxCanvasId ||
         (item.delivery === 'confirming' &&
-          !(pending.attempt.retryableInboxFailure && item.failedInboxCanvasId)))
+          !(pending.attempt.inboxFailure && item.failedInboxCanvasId)))
     )
       continue;
     const replacing =
@@ -121,7 +121,7 @@ export function reconcileRecords(
       continue;
     }
     const failed =
-      attempt?.retryableInboxFailure &&
+      attempt?.inboxFailure &&
       (item.delivery === 'undelivered' ||
         (item.failedInboxCanvasId === owner && !!owner));
     const record: UserRecord = {

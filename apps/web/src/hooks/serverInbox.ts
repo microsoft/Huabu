@@ -27,22 +27,29 @@ export function hasServerInbox(
 }
 
 export async function removeInboxTurn(session: ChatSession, id: string) {
-  await agentInboxApi.remove(session.ownerCanvasId, session.threadId, id);
-  const chat = useChatStore.getState();
-  const thread = chat.threadsById[session.threadId];
-  if (thread?.serverInboxCanvasId === session.ownerCanvasId)
-    chat.removeQueuedTurn(session.threadId, id);
-  await refreshServerInbox(session, true);
+  await syncServerInbox(session, true, id);
 }
 
 export async function refreshServerInbox(
   session: ChatSession,
   forceFullSnapshot = false,
 ): Promise<InboxSnapshot | undefined> {
+  return syncServerInbox(session, forceFullSnapshot);
+}
+
+async function syncServerInbox(
+  session: ChatSession,
+  forceFullSnapshot: boolean,
+  removeId?: string,
+): Promise<InboxSnapshot | undefined> {
   if (!hasServerInbox(session)) return;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
-    if (!thread || thread.serverInboxCanvasId === session.ownerCanvasId)
+    if (
+      removeId ||
+      !thread ||
+      thread.serverInboxCanvasId === session.ownerCanvasId
+    )
       return state;
     return patchThread(state, session.threadId, {
       serverInboxCanvasId: session.ownerCanvasId,
@@ -63,7 +70,12 @@ export async function refreshServerInbox(
     });
   });
   const before = useChatStore.getState().threadsById[session.threadId];
-  if (!before || before.isStopping) return;
+  if (
+    !before ||
+    before.isStopping ||
+    before.serverInboxCanvasId !== session.ownerCanvasId
+  )
+    return;
   // A poll can record a revision while filtering the active direct request.
   // Recover that row even if the receipt refresh failed and nothing changed.
   const needsFullSnapshot =
@@ -84,11 +96,17 @@ export async function refreshServerInbox(
   const control = before.queueControlToken;
   const key = turnKey(session.ownerCanvasId, session.threadId);
   const acceptance = latestAcceptanceSeq(key);
-  const snapshot = await agentInboxApi.get(
-    session.ownerCanvasId,
-    session.threadId,
-    revision,
-  );
+  const snapshot = removeId
+    ? await agentInboxApi.remove(
+        session.ownerCanvasId,
+        session.threadId,
+        removeId,
+      )
+    : await agentInboxApi.get(
+        session.ownerCanvasId,
+        session.threadId,
+        revision,
+      );
   let applied: InboxSnapshot | undefined;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
@@ -113,7 +131,23 @@ export async function refreshServerInbox(
         historyRevision: (thread.historyRevision ?? 0) + 1,
       });
     }
-    if (snapshot.revision < (thread.serverInboxPollRevision ?? 0)) return state;
+    // A poll can observe the committed deletion before DELETE returns. Only
+    // the receipt proves that the departed pending row was explicitly removed.
+    const messages = removeId
+      ? thread.messages.filter(
+          (item) =>
+            !(
+              item.role === 'user' &&
+              item.requestId === removeId &&
+              !item.historyTurnId &&
+              item.delivery === 'confirming'
+            ),
+        )
+      : thread.messages;
+    if (snapshot.revision < (thread.serverInboxPollRevision ?? 0))
+      return messages.length === thread.messages.length
+        ? state
+        : patchThread(state, session.threadId, { messages });
     applied = snapshot;
     const local = thread.queuedTurns.filter((turn) => !turn.serverOwned);
     const scoped = snapshot.messages.filter(
@@ -145,10 +179,12 @@ export async function refreshServerInbox(
             previous?.steer &&
             !snapshot.paused &&
             (message.status === 'pending' || message.status === 'dispatching'),
-          retryableInboxFailure:
-            message.status === 'failed' &&
-            message.source === 'chat' &&
-            !!request,
+          inboxFailure:
+            message.status === 'failed'
+              ? message.source === 'chat' && request
+                ? 'retryable'
+                : 'removeOnly'
+              : undefined,
           status: message.status === 'dispatching' ? 'sending' : 'pending',
           inboxError: message.error,
           prepared: previous?.prepared ?? {
@@ -179,25 +215,31 @@ export async function refreshServerInbox(
         message.requestId &&
         !received.has(message.requestId),
     );
-    return patchThread(state, session.threadId, {
-      queuePaused: snapshot.paused,
-      serverInboxPollRevision: snapshot.revision,
-      queuedTurns: [
-        ...remote,
-        ...local.filter((turn) => !received.has(turn.id)),
-      ],
-      ...(!thread.isStreaming
-        ? {
-            serverInboxRevision: snapshot.revision,
-            ...(departed.length || changed || awaitingHistory
-              ? {
-                  historyLoaded: false,
-                  historyRevision: (thread.historyRevision ?? 0) + 1,
-                }
-              : {}),
-          }
-        : {}),
-    });
+    return patchThread(
+      state,
+      session.threadId,
+      {
+        messages,
+        queuePaused: snapshot.paused,
+        serverInboxPollRevision: snapshot.revision,
+        queuedTurns: [
+          ...remote,
+          ...local.filter((turn) => !received.has(turn.id)),
+        ],
+        ...(!thread.isStreaming
+          ? {
+              serverInboxRevision: snapshot.revision,
+              ...(departed.length || changed || awaitingHistory
+                ? {
+                    historyLoaded: false,
+                    historyRevision: (thread.historyRevision ?? 0) + 1,
+                  }
+                : {}),
+            }
+          : {}),
+      },
+      removeId ? { remove: removeId } : undefined,
+    );
   });
   return applied;
 }

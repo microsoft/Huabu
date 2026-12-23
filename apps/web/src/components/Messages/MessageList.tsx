@@ -1202,7 +1202,9 @@ function VirtualMessageList({
                     ? t('chat.sendRejected', { reason: message.deliveryError })
                     : t('chat.sendNotDelivered')
                 }
-                onRetry={onRetry && (() => onRetry(message))}
+                onRetry={
+                  failure?.retry && onRetry ? () => onRetry(message) : undefined
+                }
                 onRemove={
                   onRemoveFailed && remove
                     ? () => onRemoveFailed(...remove)

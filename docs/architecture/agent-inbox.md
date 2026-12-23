@@ -56,6 +56,8 @@ The browser also invalidates pending Steer attempts synchronously on explicit St
 
 An unconfirmed injection becomes `uncertain` and is never automatically resent. An interrupting Stop failure leaves the message pending and pauses consumption. Removing a pending, uncertain, or failed message affects only the Inbox, not the active turn.
 
+Chat applies the complete DELETE snapshot under the same scope, control, acceptance and revision guards as polling. A failed Inbox head remains removable after history hydration, including RFS and scheduled messages; only failed Chat requests with a replacement payload support Inbox Retry.
+
 ## Automation
 
 Automation is a separate producer, not an Inbox state or workflow engine. The versioned tagged union has shared `schemaVersion`, `name`, `type`, and `enabled` fields; stored resources add `id` and delivery metadata. The first type is:

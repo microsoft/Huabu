@@ -63,7 +63,7 @@ export interface QueuedAgentTurn {
   /** Projection of the server Inbox, never consumed by the browser. */
   serverOwned?: boolean;
   /** Only definitively failed Chat submissions can be replaced on Retry. */
-  retryableInboxFailure?: boolean;
+  inboxFailure?: 'retryable' | 'removeOnly';
   /** A failed row's removal still reports the pause that Retry will lift. */
   retryResume?: { control: symbol; revision: number };
   inboxError?: string;

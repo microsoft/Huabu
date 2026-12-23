@@ -52,14 +52,18 @@ export function transcriptDelivery(
 
 export function canRetryQueuedTurn(turn: QueuedAgentTurn) {
   return (
-    !!turn.inboxError && (!turn.serverOwned || !!turn.retryableInboxFailure)
+    !!turn.inboxError &&
+    (!turn.serverOwned || turn.inboxFailure === 'retryable')
   );
 }
 
-export function failedMessageActions(message: ChatMessage) {
+export function failedMessageActions(
+  message: ChatMessage & { attempt?: QueuedAgentTurn },
+) {
   if (message.role !== 'user' || message.delivery !== 'undelivered') return;
   const { failedInboxCanvasId, requestId } = message;
   return {
+    retry: message.attempt?.inboxFailure !== 'removeOnly',
     remove:
       failedInboxCanvasId && requestId
         ? ([failedInboxCanvasId, requestId] as const)
