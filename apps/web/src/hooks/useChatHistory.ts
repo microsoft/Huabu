@@ -201,8 +201,10 @@ function historyTurnsToMessages(
   turns: AgentHistoryDisplayTurn[],
   threadId: string,
 ): ChatMessage[] {
-  const { requests, retired } = requestIndex(
-    useChatStore.getState().threadsById[threadId],
+  const thread = useChatStore.getState().threadsById[threadId];
+  const { requests, retired } = requestIndex(thread);
+  const directory = new Map(
+    thread?.historyPages?.flatMap((page) => page.requestIds ?? []),
   );
   return turns
     .flatMap((turn) =>
@@ -216,9 +218,34 @@ function historyTurnsToMessages(
       if (message.role !== 'user' || !message.requestId) return [message];
       if (retired.has(message.requestId)) return [];
       return [
-        { ...message, id: requests.get(message.requestId)?.id ?? message.id },
+        {
+          ...message,
+          id:
+            requests.get(message.requestId)?.id ??
+            directory.get(message.requestId) ??
+            message.id,
+        },
       ];
     });
+}
+
+function historyPage(
+  messages: ChatMessage[],
+  limit: number,
+  before?: string,
+): ChatHistoryPage {
+  const requestIds: [string, string][] = [];
+  for (const message of messages) {
+    if (message.role === 'user' && message.requestId)
+      requestIds.push([message.requestId, message.id]);
+  }
+  return {
+    before,
+    limit,
+    messageIds: messages.map((message) => message.id),
+    requestIds,
+    loaded: true,
+  };
 }
 
 function applyInitialHistoryPage(
@@ -234,11 +261,7 @@ function applyInitialHistoryPage(
     ),
   );
   state.setHistoryPages(response.threadId, [
-    {
-      limit: HISTORY_PAGE_TURNS,
-      messageIds: messages.map((message) => message.id),
-      loaded: true,
-    },
+    historyPage(messages, HISTORY_PAGE_TURNS),
   ]);
   state.setHistoryPageState(response.threadId, {
     before: response.before ?? null,
@@ -292,19 +315,13 @@ async function fetchLatestHistoryWindow(
     ]?.historyPages?.find((page) => page.before === undefined);
   const boundary = latestPage?.messageIds[0];
   const pages: ChatHistoryPage[] = [
-    {
-      limit,
-      messageIds: historyTurnsToMessages(latest.turns, threadId).map(
-        (m) => m.id,
-      ),
-      loaded: true,
-    },
+    historyPage(historyTurnsToMessages(latest.turns, threadId), limit),
   ];
-  let turns = latest.turns;
+  const bodies = [latest.turns];
   let before = latest.before;
   let hasMore = latest.hasMore;
-  let overlapsCache = overlaps(turns);
-  let fetchedTurnCount = turns.length;
+  let overlapsCache = overlaps(latest.turns);
+  let fetchedTurnCount = latest.turns.length;
 
   while (
     ((hadCachedHistory &&
@@ -321,23 +338,15 @@ async function fetchLatestHistoryWindow(
       limit,
       before,
     );
-    pages.unshift({
-      before,
-      limit,
-      messageIds: historyTurnsToMessages(older.turns, threadId).map(
-        (m) => m.id,
-      ),
-      loaded: true,
-    });
-    turns = [...older.turns, ...turns];
+    pages.unshift(
+      historyPage(historyTurnsToMessages(older.turns, threadId), limit, before),
+    );
+    bodies.unshift(older.turns);
     fetchedTurnCount += older.turns.length;
     if (pages.length > MAX_HISTORY_PAGES) {
       const middle = pages[1];
       if (middle) middle.loaded = false;
-      const retained = new Set(
-        pages.filter((page) => page.loaded).flatMap((page) => page.messageIds),
-      );
-      turns = turns.filter((turn) => retained.has(`${turn.id}:0`));
+      bodies.splice(1, 1);
     }
     before = older.before;
     hasMore = older.hasMore;
@@ -345,7 +354,7 @@ async function fetchLatestHistoryWindow(
   }
 
   return {
-    response: { ...latest, turns, before, hasMore },
+    response: { ...latest, turns: bodies.flat(), before, hasMore },
     hadCachedHistory,
     overlapsCache,
     pages,
@@ -397,7 +406,15 @@ function applyLatestHistoryWindow(
     const preservedPages = [
       ...pages.slice(0, overlap < 0 ? pages.length : overlap),
       ...(partial?.before && prefixIds.length
-        ? [{ ...partial, messageIds: prefixIds }]
+        ? [
+            {
+              ...partial,
+              messageIds: prefixIds,
+              requestIds: partial.requestIds?.filter(([, id]) =>
+                prefixIds.includes(id),
+              ),
+            },
+          ]
         : []),
     ];
     state.setHistoryPages(window.response.threadId, [
@@ -645,14 +662,10 @@ export function useChatHistory(
           hadCachedHistory: false,
           overlapsCache: false,
           pages: [
-            {
-              limit: HISTORY_PAGE_TURNS,
-              messageIds: historyTurnsToMessages(
-                response.turns,
-                response.threadId,
-              ).map((message) => message.id),
-              loaded: true,
-            },
+            historyPage(
+              historyTurnsToMessages(response.turns, response.threadId),
+              HISTORY_PAGE_TURNS,
+            ),
           ],
         };
       }
@@ -772,12 +785,7 @@ export function useChatHistory(
         const state = useChatStore.getState();
         const messages = historyTurnsToMessages(response.turns, threadId);
         state.setHistoryPages(threadId, [
-          {
-            before: requestedBefore,
-            limit: HISTORY_PAGE_TURNS,
-            messageIds: messages.map((message) => message.id),
-            loaded: true,
-          },
+          historyPage(messages, HISTORY_PAGE_TURNS, requestedBefore),
           ...(state.threadsById[threadId]?.historyPages ?? []),
         ]);
         state.prependHistoryMessages(threadId, messages);

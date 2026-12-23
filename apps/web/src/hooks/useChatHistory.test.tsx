@@ -428,6 +428,71 @@ describe('bounded history refill and completion', () => {
     ).toEqual(['old:0', 'old:1', 'latest:1']);
   });
 
+  it('retains the local reply across six catch-up pages and refills its evicted stable ID', async () => {
+    seedPages();
+    const state = useChatStore.getState();
+    state.addMessage(THREAD_ID, {
+      id: 'stable',
+      role: 'user',
+      content: 'Question',
+      requestId: 'sent',
+    });
+    state.addMessage(THREAD_ID, {
+      id: 'live',
+      role: 'assistant',
+      segments: [{ kind: 'text', text: 'Answer' }],
+    });
+    const page = (n: number): AgentHistoryPageResponse => ({
+      threadId: THREAD_ID,
+      turns: [
+        {
+          id: n === 0 ? 'latest' : `turn-${n}`,
+          messages: [
+            {
+              role: 'user',
+              content: 'Question',
+              requestId: n === 5 ? 'sent' : `other-${n}`,
+            },
+            { role: 'assistant', parts: [{ kind: 'text', text: 'Answer' }] },
+          ],
+        },
+      ],
+      before: `page-${n - 1}`,
+      hasMore: n > 0,
+    });
+    for (let n = 5; n >= 0; n--)
+      apiMocks.fetchHistoryPage.mockResolvedValueOnce(page(n));
+    await renderHarness();
+    await act(async () => state.markTurnCompleted(THREAD_ID, 'live'));
+    const thread = () => useChatStore.getState().threadsById[THREAD_ID];
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(6);
+    expect(
+      thread()
+        .messages.slice(-2)
+        .map((m) => m.id),
+    ).toEqual(['stable', 'turn-5:1']);
+    const pages = thread().historyPages ?? [];
+    act(() => {
+      state.setHistoryPages(THREAD_ID, [
+        ...pages.map((p) => ({
+          ...p,
+          before: p.before ?? 'page-5',
+          loaded: true,
+        })),
+        { limit: 3, loaded: true, messageIds: ['next:0'] },
+      ]);
+      state.trimHistoryCache(THREAD_ID, ['latest:1']);
+    });
+    const evicted = thread().historyPages?.find((p) => p.before === 'page-5');
+    if (!evicted || evicted.loaded) throw new Error('Expected eviction');
+    expect(thread().records.has('stable')).toBe(false);
+    apiMocks.fetchHistoryPage.mockResolvedValueOnce(page(5));
+    await act(async () => latestHistory.loadHistoryPage(evicted));
+    expect(latestHistory.historyPageError).toBeUndefined();
+    expect(thread().records.get('stable')?.requestId).toBe('sent');
+    expect(apiMocks.fetchHistoryPage).toHaveBeenCalledTimes(7);
+  });
+
   it('keeps visible history on a stale cursor until an explicit reload retry', async () => {
     const page = seedPages();
     apiMocks.fetchHistoryPage.mockRejectedValueOnce(
@@ -642,20 +707,16 @@ describe('bounded history refill and completion', () => {
         segments: [{ kind: 'text', text: 'New answer' }],
       });
       if (outcome === 'completed') {
-        useChatStore
-          .getState()
-          .addMessage(THREAD_ID, {
-            id: 'injected',
-            role: 'user',
-            content: 'More',
-          });
-        useChatStore
-          .getState()
-          .addMessage(THREAD_ID, {
-            id: 'after-steer',
-            role: 'assistant',
-            segments: [{ kind: 'text', text: 'New answer' }],
-          });
+        useChatStore.getState().addMessage(THREAD_ID, {
+          id: 'injected',
+          role: 'user',
+          content: 'More',
+        });
+        useChatStore.getState().addMessage(THREAD_ID, {
+          id: 'after-steer',
+          role: 'assistant',
+          segments: [{ kind: 'text', text: 'New answer' }],
+        });
       }
       const scrollRoot = document.createElement('div');
       const row = document.createElement('div');

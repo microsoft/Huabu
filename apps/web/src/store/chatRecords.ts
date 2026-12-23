@@ -192,6 +192,9 @@ export function reconcileRecords(
   if ((aliases.size || retry) && next.historyPages)
     next.historyPages = next.historyPages.map((page) => ({
       ...page,
+      requestIds: page.requestIds
+        ?.filter(([request]) => request !== retry?.from)
+        .map(([request, id]) => [request, aliases.get(id) ?? id]),
       messageIds: [
         ...new Set(
           page.messageIds

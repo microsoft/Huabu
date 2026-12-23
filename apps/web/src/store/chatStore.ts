@@ -532,6 +532,9 @@ export const useChatStore = create<ChatState>()(
                 ? {
                     ...page,
                     messageIds: page.messageIds.filter((id) => ids.has(id)),
+                    requestIds: page.requestIds?.filter(([, id]) =>
+                      ids.has(id),
+                    ),
                   }
                 : page,
             ),
