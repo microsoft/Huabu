@@ -3,6 +3,22 @@
 
 import { expect, type CDPSession, type Page } from '@playwright/test';
 
+export function themeForegroundHex(page: Page) {
+  return page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Missing canvas context');
+    context.fillStyle = getComputedStyle(document.documentElement)
+      .getPropertyValue('--fg-default')
+      .trim();
+    context.fillRect(0, 0, 1, 1);
+    return `#${[...context.getImageData(0, 0, 1, 1).data]
+      .slice(0, 3)
+      .map((channel) => channel.toString(16).padStart(2, '0'))
+      .join('')}`;
+  });
+}
+
 export async function expectSelectionToolbarOutsideSelection(page: Page) {
   const toolbar = page.locator('.selection-context-toolbar');
   await expect(toolbar).toBeVisible();

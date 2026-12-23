@@ -1,23 +1,64 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 import {
   openNewCanvas,
   personEdits,
   readViewportTransform,
   scaleOf,
+  themeForegroundHex,
 } from './helpers';
 
 test.use({ hasTouch: false, isMobile: false });
 
-test('long illustrated Notes window original blocks and keep selection and geometry', async ({
-  page,
-}) => {
+async function mountNote(page: Page, content: string) {
   await openNewCanvas(page);
   await page.keyboard.press('Escape');
   const canvasId = page.url().split('/canvas/')[1]?.split(/[?#]/)[0];
+  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
+    data: {
+      edits: personEdits([
+        {
+          type: 'CREATE_NODES',
+          nodes: [
+            {
+              id: 'node-reader',
+              nodeType: 'note',
+              data: { content, label: 'Reader' },
+              position: { x: 90, y: 80 },
+              size: { width: 560, height: 560 },
+            },
+          ],
+        },
+      ]),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  return page.locator('.react-flow__node[data-id="node-reader"]');
+}
+
+test('mixed-case Mermaid fences redraw in place when the theme changes', async ({
+  page,
+}) => {
+  const card = await mountNote(page, '```Mermaid\nflowchart LR\n A --> B\n```');
+  const image = card.locator('[data-note-reader] img');
+  await expect(image).toBeVisible();
+  const original = await image.getAttribute('src');
+  await page.evaluate(() => document.documentElement.classList.toggle('dark'));
+  const foreground = await themeForegroundHex(page);
+  await expect
+    .poll(async () =>
+      decodeURIComponent((await image.getAttribute('src')) ?? ''),
+    )
+    .toContain(foreground);
+  expect(await image.getAttribute('src')).not.toBe(original);
+});
+
+test('long illustrated Notes window original blocks and keep selection and geometry', async ({
+  page,
+}) => {
   const images: string[] = [];
   await page.route('**/artifact/*.svg', (route) => {
     images.push(route.request().url().split('/').pop() ?? '');
@@ -40,26 +81,7 @@ test('long illustrated Notes window original blocks and keep selection and geome
     '![Last](far.svg)',
     'End of document',
   ].join('\n\n');
-  const response = await page.request.post(`/api/canvas/${canvasId}/execute`, {
-    data: {
-      edits: personEdits([
-        {
-          type: 'CREATE_NODES',
-          nodes: [
-            {
-              id: 'node-reader',
-              nodeType: 'note',
-              data: { content, label: 'Reader' },
-              position: { x: 90, y: 80 },
-              size: { width: 560, height: 560 },
-            },
-          ],
-        },
-      ]),
-    },
-  });
-  expect(response.ok(), await response.text()).toBe(true);
-  const card = page.locator('.react-flow__node[data-id="node-reader"]');
+  const card = await mountNote(page, content);
   const viewport = card.locator('[data-note-content-viewport]');
   const reader = viewport.locator('[data-note-reader]');
   const geometry = () =>

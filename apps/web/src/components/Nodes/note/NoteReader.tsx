@@ -80,18 +80,34 @@ function Diagram({ source }: { source: string }) {
   useLayoutEffect(() => {
     const el = host.current;
     if (!el) return;
-    let active = true;
-    void renderMermaid(source, readMermaidPalette(el)).then(
-      (result) => {
-        if (active) setImage(result);
-      },
-      (error) => {
-        if (active)
+    let generation = 0;
+    let paletteKey = '';
+    const refresh = () => {
+      const palette = readMermaidPalette(el);
+      const key = JSON.stringify(palette);
+      if (key === paletteKey) return;
+      paletteKey = key;
+      const current = ++generation;
+      void renderMermaid(source, palette).then(
+        (result) => {
+          if (current === generation) setImage(result);
+        },
+        (error) => {
+          if (current !== generation) return;
+          setImage(undefined);
           console.warn('Note diagram could not render; showing source', error);
-      },
-    );
+        },
+      );
+    };
+    const observer = new MutationObserver(refresh);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+    refresh();
     return () => {
-      active = false;
+      generation++;
+      observer.disconnect();
     };
   }, [source]);
   return (
@@ -175,7 +191,7 @@ function renderPart(
     case 'inlineCode':
       return <code>{node.value}</code>;
     case 'code':
-      return node.lang === 'mermaid' ? (
+      return node.lang?.toLowerCase() === 'mermaid' ? (
         <Diagram key={node.value} source={node.value} />
       ) : (
         <pre>
