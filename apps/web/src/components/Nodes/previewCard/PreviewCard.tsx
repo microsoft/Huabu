@@ -28,7 +28,11 @@ import {
   tagRowsNeeded,
 } from './previewCardBudget';
 import { previewCardMetricsForSize } from './previewCardDesign';
-import { FAR_ZOOM_DESIGN } from '../design/farZoomDesign';
+import {
+  cardFonts,
+  FAR_CARD_DESIGN,
+  MIN_META_FONT,
+} from '../design/farZoomDesign';
 import { nodeAccentToken } from '../design/nodeAccentPolicy';
 import { NODE_BORDER_WIDTH } from '../design/nodeBoundary';
 import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
@@ -140,15 +144,22 @@ export interface PreviewCardProps {
   onRetry?: () => void;
   /** Lay out in screen pixels and counter-scale the card, not its font metrics. */
   farZoom?: number;
+  viewportZoom?: number;
 }
 
-/** Only the far card subscribes to continuous zoom; node owners stay derived. */
+/** Stop subscribing to zoom changes once all native sizes clear their floors. */
 export const ViewportPreviewCard = memo(function ViewportPreviewCard({
   minimal,
   ...props
 }: PreviewCardProps & { minimal: boolean }) {
-  const zoom = useStore((state) => (minimal ? state.transform[2] : 1));
-  return <PreviewCard {...props} farZoom={minimal ? zoom : undefined} />;
+  const zoom = useStore((state) => Math.min(1, state.transform[2]));
+  return (
+    <PreviewCard
+      {...props}
+      viewportZoom={zoom}
+      farZoom={minimal ? zoom : undefined}
+    />
+  );
 });
 
 export function PreviewMark({
@@ -287,6 +298,7 @@ function PreviewCardContent({
   error,
   onRetry,
   farZoom,
+  viewportZoom = 1,
 }: PreviewCardProps) {
   const { t } = useTranslation();
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'failed'>(
@@ -307,6 +319,18 @@ function PreviewCardContent({
   const baseMetrics = previewCardMetricsForSize(width, height);
   const far = farZoom !== undefined;
   const scale = farZoom ?? 1;
+  const fonts = cardFonts(
+    viewportZoom,
+    baseMetrics.title,
+    baseMetrics.description,
+    baseMetrics.meta,
+  );
+  const meta = far
+    ? Math.max(MIN_META_FONT, baseMetrics.meta * scale)
+    : fonts.meta;
+  const enlarged =
+    fonts.title > baseMetrics.title ||
+    fonts.description > baseMetrics.description;
   const horizontal = !textOnly && baseMetrics.horizontal;
   const farLayout = far
     ? resolveFarLabelLayout(
@@ -326,6 +350,7 @@ function PreviewCardContent({
               ? baseMetrics.verticalCoverMinHeight + NODE_BORDER_WIDTH
               : 0),
         ) * scale,
+        FAR_CARD_DESIGN,
       )
     : undefined;
   // Keep the cover orientation and scale; far text insets use Note's screen-space fit.
@@ -337,23 +362,23 @@ function PreviewCardContent({
     gap: baseMetrics.gap * scale,
     badgePadding: baseMetrics.badgePadding * scale,
     mark: baseMetrics.mark * scale,
-    meta: baseMetrics.meta * scale,
-    metaLine: baseMetrics.metaLine * scale,
-    title: far ? FAR_ZOOM_DESIGN.labelFont : baseMetrics.title,
-    titleLine: far ? FAR_ZOOM_DESIGN.labelLine : baseMetrics.titleLine,
-    description: far
-      ? FAR_ZOOM_DESIGN.descriptionFont
-      : baseMetrics.description,
+    meta,
+    metaLine: meta * NODE_TYPOGRAPHY.metadata.lineHeight,
+    title: far ? FAR_CARD_DESIGN.labelFont : fonts.title,
+    titleLine: far
+      ? FAR_CARD_DESIGN.labelLine
+      : fonts.title * NODE_TYPOGRAPHY.cardTitle.lineHeight,
+    description: far ? FAR_CARD_DESIGN.descriptionFont : fonts.description,
     descriptionLine: far
-      ? FAR_ZOOM_DESIGN.descriptionLine
-      : baseMetrics.descriptionLine,
+      ? FAR_CARD_DESIGN.descriptionLine
+      : fonts.description * NODE_TYPOGRAPHY.body.lineHeight,
     descriptionGap: far
-      ? FAR_ZOOM_DESIGN.descriptionGap
+      ? FAR_CARD_DESIGN.descriptionGap
       : baseMetrics.descriptionGap,
   };
   const fitSummaryToHeight = textOnly || metrics.horizontal;
   const maxSummaryLines = textOnly ? 6 : Infinity;
-  const minSummaryLines = far ? FAR_ZOOM_DESIGN.descriptionMinLines : 1;
+  const minSummaryLines = far ? FAR_CARD_DESIGN.descriptionMinLines : 1;
   // PDF cards at reading zoom divide a fixed text area by priority; see
   // previewCardBudget. Far zoom and other node types keep the flow layout.
   const budgeted = nodeType === 'pdf' && !far;
@@ -398,7 +423,7 @@ function PreviewCardContent({
       baseMetrics.innerHeight * CARD_COVER_SHARE,
       baseMetrics.verticalCoverMinHeight,
     ),
-    Math.max(0, verticalBody - baseMetrics.titleLine),
+    Math.max(0, verticalBody - metrics.titleLine),
   );
   const coverHeight = Math.max(minCoverHeight, verticalBody - lines.textHeight);
   const verticalBudget = budgeted && !textOnly && !horizontal;
@@ -542,7 +567,7 @@ function PreviewCardContent({
     }
     if (!info || !card) return;
     const coverBudget =
-      far && !fitSummaryToHeight
+      (far || enlarged) && !fitSummaryToHeight
         ? baseMetrics.verticalCoverMinHeight * scale
         : 0;
     let active = true;
@@ -560,7 +585,7 @@ function PreviewCardContent({
           (parseFloat(cardStyle.rowGap) || 0);
       const heading = titleRef.current;
       if (heading) {
-        if (far || (!textOnly && metrics.horizontal)) {
+        if (far || enlarged || (!textOnly && metrics.horizontal)) {
           // Allocate the title before measuring the summary, independently of
           // the previous clamp or whether the summary is currently visible.
           const infoStyle = getComputedStyle(info);
@@ -594,7 +619,12 @@ function PreviewCardContent({
           );
           heading.style.setProperty(
             '--card-title-lines',
-            String(Math.max(1, lines)),
+            String(
+              Math.max(
+                1,
+                !far && !metrics.horizontal ? Math.min(2, lines) : lines,
+              ),
+            ),
           );
           heading.style.maxHeight = lines === 0 ? '0px' : '';
         } else {
@@ -670,6 +700,7 @@ function PreviewCardContent({
     metrics.titleLine,
     textOnly,
     far,
+    enlarged,
     baseMetrics.verticalCoverMinHeight,
     scale,
   ]);
@@ -700,11 +731,12 @@ function PreviewCardContent({
     '--card-title-gap': `${far && nodeType === 'web' ? 0 : metrics.gap}px`,
     '--card-description-gap': `${metrics.descriptionGap}px`,
     '--card-title': `${metrics.title}px`,
-    '--card-title-weight': `${far ? FAR_ZOOM_DESIGN.labelWeight : NODE_TYPOGRAPHY.cardTitle.weight}`,
+    '--card-title-weight': `${far ? FAR_CARD_DESIGN.labelWeight : NODE_TYPOGRAPHY.cardTitle.weight}`,
     '--card-title-line': `${metrics.titleLine}px`,
     '--card-description': `${metrics.description}px`,
     '--card-description-line': `${metrics.descriptionLine}px`,
     '--card-meta': `${metrics.meta}px`,
+    '--card-body': `${metrics.description}px`,
     '--card-meta-line': `${metrics.metaLine}px`,
     '--card-image-radius': `${metrics.radius * 0.65 * scale}px`,
     '--card-divider-width': `${scale}px`,

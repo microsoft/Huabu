@@ -31,11 +31,17 @@ const FrameIndex = memo(function FrameIndex({ names }: { names: string }) {
   return (
     <span
       data-frame-region-summary=""
-      className="text-fg-muted text-xs leading-none whitespace-pre-line"
+      className="text-fg-muted block"
+      style={{ fontSize: MIN_BODY_FONT, lineHeight: 'inherit' }}
     >
-      {names.includes('\n')
-        ? `•\u00a0${names.replaceAll('\n', '\n•\u00a0')}`
-        : names}
+      {names.split('\n').map((name, index) => (
+        <span key={index} className="block ps-[1em]">
+          <span aria-hidden="true" className="-ms-[1em] inline-block w-[1em]">
+            •
+          </span>
+          {name}
+        </span>
+      ))}
     </span>
   );
 });
@@ -108,6 +114,7 @@ export function LayerLabel({
             className="inline-flex items-center justify-center rounded-full align-top text-xs whitespace-nowrap tabular-nums"
             style={{
               minWidth: 16,
+              fontSize: MIN_BODY_FONT,
               height: 16,
               marginBlock: (lineHeight - 16) / 2,
               marginInlineStart: 3,
@@ -120,12 +127,7 @@ export function LayerLabel({
             {count}
           </span>
         )}
-        {showDescription && (
-          <>
-            <br />
-            <FrameIndex names={description} />
-          </>
-        )}
+        {showDescription && <FrameIndex names={description} />}
       </div>
     </div>
   );

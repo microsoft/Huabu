@@ -187,11 +187,16 @@ function normalizeMdast(
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
-function parseTopLevel(markdown: string): MdastNode[] {
-  const tree = fromMarkdown(markdown, {
+/** Share the Note grammar with the canvas reader, without fingerprint normalization. */
+export function parseNoteMarkdown(markdown: string) {
+  return fromMarkdown(markdown, {
     extensions: [gfm(), math()],
     mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
-  }) as unknown as MdastNode;
+  });
+}
+
+function parseTopLevel(markdown: string): MdastNode[] {
+  const tree = parseNoteMarkdown(markdown) as unknown as MdastNode;
   return tree.children ?? [];
 }
 

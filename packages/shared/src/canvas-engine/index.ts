@@ -367,6 +367,7 @@ export { getEdgeLineType, getEdgePath } from './utils/edgePath.js';
 // ── Note block provenance (host-agnostic fingerprint) ─────────────────────
 export {
   fingerprintMarkdownBlocks,
+  parseNoteMarkdown,
   fingerprintMarkdownKeys,
   fingerprintMdastBlock,
   topLevelListItemMarkdown,

@@ -28,7 +28,8 @@
  *   (`NOTE_CONTENT_HOST_CLASS`), so the two cannot silently diverge.
  */
 
-import { resolveArtifactUrl } from '@/api/artifact';
+import { resolveNoteImageArtifact } from '@huabu/shared';
+
 import {
   NOTE_CONTENT_HOST_CLASS,
   NOTE_CONTENT_HOST_STYLE,
@@ -46,7 +47,7 @@ export interface OffscreenMeasureRequest {
   markdown: string;
   /** Canvas-space inner width from autoHeightContentWidth, including padding. */
   contentWidth: number;
-  /** Resolves artifact-key image `src`s. Absent outside a canvas. */
+  /** Resolves artifact size hints. Absent outside a canvas. */
   canvasId?: string;
   /** A pending load's own hints; null means that snapshot carries none. */
   noteImageSizes?: NoteImageSizes | null;
@@ -63,6 +64,7 @@ let hostPromise: Promise<Host> | null = null;
 let tail: Promise<unknown> = Promise.resolve();
 /** Latest canvas id, read by the instance's image resolver. */
 let activeCanvasId: string | undefined;
+let activeSizes: NoteImageSizes | undefined;
 
 /**
  * Measure the intrinsic content height of a markdown document as the
@@ -89,6 +91,7 @@ async function measureNow(
   host.instance.setMarkdown('');
   activeCanvasId = request.canvasId;
   const { noteImageSizes = getNoteImageSizes(activeCanvasId) } = request;
+  activeSizes = noteImageSizes ?? undefined;
   host.instance.setNoteImageSizes(activeCanvasId, noteImageSizes ?? undefined);
   host.content.style.width = `${request.contentWidth}px`;
   host.instance.setMarkdown(request.markdown);
@@ -150,8 +153,17 @@ async function buildHost(): Promise<Host> {
     previewMode: false,
     toolbarMode: 'none',
     noteImages: {},
-    resolveImageSrc: (src) =>
-      activeCanvasId ? resolveArtifactUrl(src, activeCanvasId) : src,
+    // Measuring an auto Note must not fetch every picture in the document.
+    // Give the replaced element its real aspect ratio from the Space hints.
+    resolveImageSrc: (src) => {
+      const ref =
+        activeCanvasId && resolveNoteImageArtifact(src, activeCanvasId);
+      const size = ref && activeSizes?.[ref.canvasId]?.[ref.key];
+      // Use the browser's default replaced-element dimensions without a hint.
+      const width = size ? size.width : 300;
+      const height = size ? size.height : 150;
+      return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"/>`)}`;
+    },
   });
 
   return { container, content, instance };
@@ -163,6 +175,7 @@ export async function destroyOffscreenMeasurer(): Promise<void> {
   hostPromise = null;
   tail = Promise.resolve();
   activeCanvasId = undefined;
+  activeSizes = undefined;
   if (!pending) return;
   const host = await pending.catch(() => null);
   if (!host) return;

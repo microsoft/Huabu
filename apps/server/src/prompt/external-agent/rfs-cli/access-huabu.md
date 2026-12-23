@@ -63,7 +63,7 @@ huabu-rfs upload --file ./diagram.png
 
 ## Mutate the Space safely
 
-Note previews use the first Markdown H1, falling back to `label`. Keep `label` short for Frame directories and consistent with the H1. Put essential details in `content`, never only in `label`. Place key points and representative images early.
+Note cards show the original Markdown at every zoom level. Keep `label` short for Frame directories and consistent with the first H1 if present. Put essential details in `content`, never only in `label`. Place key points and representative images early so they remain visible when zoomed out.
 
 `huabu-rfs execute` accepts `{ "runId"?: string, "commands": [...] }` (plus optional CLI flags `--basis <token>` and `--operation-id <uuid>`). Run `huabu-rfs execute --help <COMMAND>` for one command's authoritative schema and example before constructing it. Confirm with the user before destructive, broad, or hard-to-reverse edits.
 

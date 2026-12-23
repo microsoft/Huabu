@@ -7,7 +7,7 @@ import { memo } from 'react';
 import { NODE_TYPE_LABEL } from '@/config/nodeIcons';
 import { resolveFarLabelLayout } from '@/config/semanticZoom';
 
-import { notePreviewDesign } from './design/farZoomDesign';
+import { FAR_CARD_DESIGN, notePreviewDesign } from './design/farZoomDesign';
 import { NODE_BORDER_WIDTH } from './design/nodeBoundary';
 import { FarZoomLabel } from './semanticZoom/FarZoomLabel';
 import { useZoomFade } from './semanticZoom/useZoomFade';
@@ -71,7 +71,12 @@ export function SemanticPlaceholder({
     NODE_TYPE_LABEL[type] ||
     type;
 
-  const design = type === 'note' ? notePreviewDesign(zoom) : undefined;
+  const design =
+    type === 'note'
+      ? notePreviewDesign(zoom)
+      : type === 'office'
+        ? FAR_CARD_DESIGN
+        : undefined;
   const layout = resolveFarLabelLayout(
     Math.max(0, width - NODE_BORDER_WIDTH * 2) * zoom,
     Math.max(0, height - NODE_BORDER_WIDTH * 2) * zoom,

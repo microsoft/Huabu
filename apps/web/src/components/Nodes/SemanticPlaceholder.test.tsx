@@ -126,8 +126,12 @@ describe('Text-only minimal layer', () => {
         style: { accent: 'teal' },
       });
       expect(html).not.toContain('background:');
-      expect(html).toContain('font-size:12px');
-      expect(html).toContain('line-height:16px');
+      expect(html).toContain(
+        type === 'office' ? 'font-size:14px' : 'font-size:12px',
+      );
+      expect(html).toContain(
+        type === 'office' ? 'line-height:18px' : 'line-height:16px',
+      );
       expect(html).toContain('transform:scale(5)');
     },
   );

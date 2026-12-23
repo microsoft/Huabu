@@ -162,7 +162,7 @@ describe('Frame visual primitives', () => {
     render(160);
     expect(
       container.querySelector('[data-frame-region-summary]')?.textContent,
-    ).toContain('五\n•\u00a0六');
+    ).toBe('•一•二•三•四•五•六');
     expect(
       container.querySelector('[data-frame-region-title]')?.parentElement?.style
         .maxHeight,

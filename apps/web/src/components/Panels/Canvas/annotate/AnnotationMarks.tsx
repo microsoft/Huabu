@@ -11,6 +11,7 @@ import {
 
 import { cn } from '@/components/Common/cn';
 import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
+import { readerIn } from '@/components/Nodes/note/notePassage';
 import { usePageScroll } from '@/components/Nodes/web/pageProbe';
 
 import { noteBlockElements } from './annotationCapture';
@@ -205,7 +206,9 @@ export function NoteAnnotationMarks({
       const hostRect = host.getBoundingClientRect();
       // Screen px per layout px: the host is drawn under the Canvas zoom.
       const zoom = host.offsetHeight ? hostRect.height / host.offsetHeight : 1;
-      const editor = nodeElement && milkdownInstanceIn(nodeElement);
+      const editor =
+        nodeElement &&
+        (readerIn(nodeElement) ?? milkdownInstanceIn(nodeElement));
       const pictures = [
         ...host.querySelectorAll<HTMLImageElement>('.ProseMirror img[src]'),
       ];
