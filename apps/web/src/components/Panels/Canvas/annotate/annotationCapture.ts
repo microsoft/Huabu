@@ -5,7 +5,6 @@ import { parseArtifactRef } from '@huabu/shared';
 import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { milkdownInstanceIn } from '@/components/Milkdown/instanceRegistry';
-import { readerIn } from '@/components/Nodes/note/notePassage';
 
 import {
   blocksTouching,
@@ -66,10 +65,7 @@ export function noteBlockElements(nodeElement: Element): HTMLElement[] | null {
   );
   if (!root) return null;
   const blocks: HTMLElement[] = [];
-  for (const wrapper of root.children) {
-    const child = wrapper.hasAttribute('data-note-block')
-      ? wrapper.firstElementChild
-      : wrapper;
+  for (const child of root.children) {
     if (!(child instanceof HTMLElement)) continue;
     const parts = child.matches('ul, ol')
       ? [...child.children]
@@ -220,11 +216,7 @@ export function notePassageStart(
   nodeElement: Element,
   point: { x: number; y: number },
 ): PassageStart {
-  return (
-    (
-      readerIn(nodeElement) ?? milkdownInstanceIn(nodeElement)
-    )?.getDocumentPositionAt(point) ?? point
-  );
+  return milkdownInstanceIn(nodeElement)?.getDocumentPositionAt(point) ?? point;
 }
 
 /** A screen point moved to the nearest place inside a box. */
@@ -244,7 +236,7 @@ export function noteTextRects(
   end: { x: number; y: number },
 ): Box[] {
   const viewport = nodeElement.querySelector('[data-note-content-viewport]');
-  const editor = readerIn(nodeElement) ?? milkdownInstanceIn(nodeElement);
+  const editor = milkdownInstanceIn(nodeElement);
   if (!viewport || !editor) return [];
   const visible = boxOf(viewport);
   return editor
@@ -304,9 +296,7 @@ export function captureNoteAnnotation(args: {
     // would had it been selected in the expanded Note: text as written,
     // pictures inside it kept, the same context on either side.
     const visible = boxOf(viewport);
-    const passage = (
-      readerIn(args.nodeElement) ?? milkdownInstanceIn(args.nodeElement)
-    )?.getTextRangeAtPoints(
+    const passage = milkdownInstanceIn(args.nodeElement)?.getTextRangeAtPoints(
       args.passage.start,
       clampInto(args.passage.end, visible),
     );
@@ -366,9 +356,10 @@ export function captureNoteAnnotation(args: {
   // of what was pointed at and is quoted with the text.
   const first = touched[0];
   const last = touched[touched.length - 1];
-  const passage = (
-    readerIn(args.nodeElement) ?? milkdownInstanceIn(args.nodeElement)
-  )?.getTextRangeOfElements(blocks[first], blocks[last]);
+  const passage = milkdownInstanceIn(args.nodeElement)?.getTextRangeOfElements(
+    blocks[first],
+    blocks[last],
+  );
   if (!passage) return { kind: 'unavailable' };
   return {
     kind: 'captured',

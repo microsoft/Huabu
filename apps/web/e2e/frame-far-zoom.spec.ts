@@ -412,7 +412,7 @@ test('Note keeps the same document across the former preview threshold', async (
 }) => {
   const audit = await mountFrames(page, { narrow: true, initialZoom: 0.5 });
   const note = shell(page, 'note');
-  const reader = note.locator('[data-note-reader]');
+  const reader = note.locator('.ProseMirror');
   const body = note.locator('.semantic-lod-content');
   const overview = region(page, 'outer');
   await expect(reader).toBeVisible();
@@ -445,6 +445,24 @@ test('reduced motion removes the outgoing overview immediately', async ({
   await expect(body).toHaveCSS('transition-duration', '0s');
   await expect(body).toHaveCSS('opacity', '1');
   expect(await region(page, 'outer').count()).toBe(0);
+});
+
+test('idle Notes release Milkdown offscreen and rehydrate on return', async ({
+  page,
+}) => {
+  const audit = await mountFrames(page, { narrow: true, initialZoom: 1 });
+  const preview = shell(page, 'note').locator(
+    '[data-search-source-ready] .ProseMirror',
+  );
+  await expect(preview).toBeVisible();
+  await page.evaluate(() =>
+    window.frameZoomFixture.rf.setViewport({ x: -5000, y: 60, zoom: 1 }),
+  );
+  await expect(preview).toHaveCount(0);
+  await zoomTo(page, 1);
+  await expect(preview).toBeVisible();
+  expect(audit.writes).toEqual([]);
+  expect(audit.errors).toEqual([]);
 });
 
 test('grouped and standalone Notes keep the same illustrated preview', async ({
@@ -491,7 +509,7 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
   for (const zoom of [0.5, 0.64, 0.55]) {
     await zoomTo(page, zoom);
     for (const id of ['note', 'loose']) {
-      const preview = shell(page, id).locator('[data-note-reader]');
+      const preview = shell(page, id).locator('.ProseMirror');
       const sizes = await preview
         .locator('h1,p')
         .evaluateAll(
@@ -501,7 +519,7 @@ test('grouped and standalone Notes keep the same illustrated preview', async ({
         );
       expect(sizes[0]).toBeCloseTo(Math.max(14, 24 * zoom));
       expect(sizes[1]).toBeCloseTo(12);
-      const image = preview.locator('img');
+      const image = preview.locator('img[src]');
       await expect(image).toHaveAccessibleName('Route diagram');
       await expect(image).toBeInViewport();
       await expect
@@ -753,7 +771,7 @@ test('adjacent open Frames keep both Note previews when the camera pans', async 
       await window.frameZoomFixture.rf.setCenter(x, 350, { zoom: 0.54 });
     }, x);
     for (const id of ['note', 'other-note']) {
-      const preview = shell(page, id).locator('[data-note-reader]');
+      const preview = shell(page, id).locator('.ProseMirror');
       await expect(preview).toBeInViewport();
       await expect(preview).toContainText('Existing body text.');
       await expect(preview.locator('strong')).toHaveText('Resume');
@@ -827,7 +845,7 @@ test('single-column overview opens when a title fits before a full preview', asy
     } else {
       await expect(region(page, 'outer')).toHaveCount(0);
       await expect(
-        shell(page, 'note').locator('[data-note-reader] h1'),
+        shell(page, 'note').locator('.ProseMirror h1'),
       ).toBeVisible();
     }
   }
@@ -1320,9 +1338,7 @@ test('Frame region replaces mixed child content, retains footprints and edges, a
       'hidden',
     );
     if (id === 'note')
-      await expect(shell(page, id).locator('[data-note-reader]')).toHaveCount(
-        0,
-      );
+      await expect(shell(page, id).locator('.ProseMirror')).toHaveCount(0);
     else
       await expect(shell(page, id).locator('[data-study-label]')).toHaveCSS(
         'opacity',

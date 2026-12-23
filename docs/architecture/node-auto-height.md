@@ -76,7 +76,7 @@ The actual inner width is part of the key because it determines wrapping. Width 
 
 ## 6. Measurement
 
-**In place** — the virtual reader observes mounted blocks and the scroll viewport for local positioning and truncation only. Neither the estimated scroll extent nor any responsive width or height is eligible for the commit queue. Only the unscaled offscreen path measures intrinsic height.
+**In place** — the Milkdown preview observes its host and scroll viewport for truncation only. Responsive reflow never enters the commit queue. Only the unscaled offscreen path measures intrinsic height.
 
 **Offscreen** — one hidden Milkdown instance reused as a measuring tape ([`offscreenMeasurer.ts`](../../apps/web/src/components/Nodes/shared/height/measure/offscreenMeasurer.ts)). Requests capture Markdown, inner width, and canvas ID; the serialized measurer clears the previous document before updating image context, then sets each request's host width before replacing Markdown and sampling height. Clearing recreates NodeViews so a previous Note's Mermaid source/error state cannot leak into the next measurement, including identical documents in the same Space; interactive editors retain their source-mode state during edits. Host construction applies `NOTE_CONTENT_HOST_STYLE` once, using `style.setProperty` with string values for every `--` custom property because JavaScript property assignment does not register CSS variables. One editor build amortized across queued Notes keeps measurement affordable and guarantees a single CSS context. The host is positioned off-screen with `visibility: hidden` — `display: none` would measure zero.
 

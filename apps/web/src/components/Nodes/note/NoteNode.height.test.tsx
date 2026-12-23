@@ -69,6 +69,9 @@ vi.mock('@/components/Common/FloatingToolbar', () => ({
   FloatingToolbar: { ActionButton: () => null },
 }));
 vi.mock('@/components/Common/Loading', () => ({ Loading: () => null }));
+vi.mock('@/components/Milkdown/MilkdownPreview', () => ({
+  MilkdownPreview: ({ markdown }: { markdown: string }) => <p>{markdown}</p>,
+}));
 vi.mock('@/store/previewWorkspace/actions', () => ({
   openPreviewNode: vi.fn(),
 }));
@@ -150,12 +153,12 @@ describe('mounted Note reader', () => {
       mocks.mode = 'minimal';
       render();
       expect(viewport.querySelector('p')).toBe(first);
-      expect(viewport.querySelectorAll('p').length).toBeLessThan(40);
+      expect(first.textContent).toBe(mocks.nodes[0].data.content);
       act(() => {
         viewport.scrollTop = 5000;
         viewport.dispatchEvent(new Event('scroll'));
       });
-      expect(viewport.contains(first)).toBe(false);
+      expect(viewport.contains(first)).toBe(true);
       expect(mocks.propose).not.toHaveBeenCalled();
       expect(mocks.update).not.toHaveBeenCalled();
       expect(mocks.nodes[0].style).toEqual({ width: 400, height: 300 });

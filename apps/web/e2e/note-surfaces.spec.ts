@@ -95,8 +95,7 @@ test('Notes share a weaker accent surface across zoom inside and outside Frames'
             elements.every((node) => {
               const shell =
                 node.querySelector<HTMLElement>('.semantic-lod-node');
-              if (!shell || !node.querySelector('[data-note-reader]'))
-                return false;
+              if (!shell || !node.querySelector('.ProseMirror')) return false;
               const probe = document.createElement('span');
               probe.style.backgroundColor = 'var(--note-surface-background)';
               shell.append(probe);
@@ -112,7 +111,7 @@ test('Notes share a weaker accent surface across zoom inside and outside Frames'
       const results = await notes.evaluateAll((elements) =>
         elements.map((node) => {
           const shell = node.querySelector<HTMLElement>('.semantic-lod-node');
-          const reader = node.querySelector<HTMLElement>('[data-note-reader]');
+          const reader = node.querySelector<HTMLElement>('.ProseMirror');
           const host = node.querySelector<HTMLElement>(
             '[data-note-content-host]',
           );

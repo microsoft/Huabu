@@ -392,7 +392,7 @@ for (const height of [86, 180, 400]) {
       );
       const font = (tag: string) =>
         note
-          .locator(`[data-note-reader] ${tag}`)
+          .locator(`.ProseMirror ${tag}`)
           .first()
           .evaluate(
             (el, z) => parseFloat(getComputedStyle(el).fontSize) * z,
@@ -432,16 +432,14 @@ test('tall Notes fill available height with later paragraphs', async ({
     description: paragraphs.join('\n\n'),
   });
   const node = shell(page, 'note');
-  const description = node.locator('[data-note-reader] p');
+  const description = node.locator('.ProseMirror p');
   for (const theme of ['light', 'dark']) {
     await page.evaluate((theme) => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
     }, theme);
     await expect(description.first()).toHaveText(paragraphs[0]);
     await expect(description.nth(4)).toBeInViewport();
-    await expect
-      .poll(() => description.count())
-      .toBeLessThan(paragraphs.length);
+    await expect(description).toHaveCount(paragraphs.length);
     await test.info().attach(`tall-note-paragraphs-${theme}`, {
       body: await node.screenshot({
         path: test.info().outputPath(`tall-note-paragraphs-${theme}.png`),
@@ -458,7 +456,7 @@ test('40% mixed cards retain covers and readable text without moving the viewpor
 }) => {
   const audit = await mountNodes(page, { width: 480, height: 560, zoom: 0.4 });
   const before = await page.evaluate(() => window.farZoomFixture.readState());
-  await expect(shell(page, 'note').locator('[data-note-reader] h1')).toHaveCSS(
+  await expect(shell(page, 'note').locator('.ProseMirror h1')).toHaveCSS(
     'font-size',
     '35px',
   );
@@ -1366,7 +1364,7 @@ test('continuous zoom keeps word metrics stable in both directions', async ({
   ]) {
     await zoomTo(page, zoom);
     await expectLayers(node, true);
-    const word = node.locator('[data-note-reader] h1');
+    const word = node.locator('.ProseMirror h1');
     widths.push(
       await word.evaluate((el) => {
         const range = document.createRange();
@@ -1404,7 +1402,7 @@ for (const type of TYPES) {
         media
           ? '.preview-card__title'
           : type === 'note'
-            ? '[data-note-reader] h1'
+            ? '.ProseMirror h1'
             : '[data-study-title]',
       ),
     ).toHaveText(
@@ -1485,7 +1483,7 @@ for (const [language, title, description] of [
         const node = shell(page, type);
         await expectLayers(node, true);
         if (type === 'note') {
-          await expect(node.locator('[data-note-reader] h1')).toHaveText(title);
+          await expect(node.locator('.ProseMirror h1')).toHaveText(title);
           continue;
         }
         const box = await expectLabelFit(node, zoom);

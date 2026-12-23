@@ -150,7 +150,7 @@ async function buildHost(): Promise<Host> {
     initialMarkdown: '',
     editable: false,
     mermaidMode: 'render-only',
-    previewMode: false,
+    previewMode: true,
     toolbarMode: 'none',
     noteImages: {},
     // Measuring an auto Note must not fetch every picture in the document.

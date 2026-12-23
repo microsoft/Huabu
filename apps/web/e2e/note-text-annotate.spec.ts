@@ -390,7 +390,7 @@ test('the reader preserves Note formatting and excludes formulas from marked quo
     ].join('\n\n'),
     560,
   );
-  const reader = note.locator('[data-note-reader]');
+  const reader = note.locator('.ProseMirror');
   await expect(reader.locator('strong')).toHaveText('工单比对话活得久。');
   await expect(
     reader.locator('[data-huabu-text-color="orange"]'),
@@ -412,30 +412,6 @@ test('the reader preserves Note formatting and excludes formulas from marked quo
     'alpha  beta',
   );
   await expect(note.locator('[data-annotation-line]').first()).toBeVisible();
-});
-
-test('an almost full prefix settles without repeatedly removing the next block', async ({
-  page,
-}) => {
-  const canvasId = await openSpace(page);
-  await page.addStyleTag({ content: '[data-note-block] { height: 144px; }' });
-  const note = await addNote(
-    page,
-    canvasId,
-    'First\n\nSecond\n\nThird\n\nFourth',
-    300,
-  );
-  const reader = note.locator('[data-note-reader]');
-  await expect(reader.getByText('Third')).toBeAttached();
-  const stable = await reader.evaluate(async (el) => {
-    const third = el.children[2];
-    for (let i = 0; i < 10; i++) {
-      await new Promise(requestAnimationFrame);
-      if (!third || third !== el.children[2]) return false;
-    }
-    return true;
-  });
-  expect(stable).toBe(true);
 });
 
 test('a passage keeps its first character when the Note scrolls under the pointer', async ({
@@ -468,7 +444,6 @@ test('a passage keeps its first character when the Note scrolls under the pointe
   const released = await charsBox(last, 0, 9);
   await page.mouse.move(released.end.x, released.end.y, { steps: 6 });
   await page.mouse.up();
-  await expect(note.locator('[data-note-block="0"]')).toHaveCount(0);
   await comment(page, 'From here');
   const quote = (await staged(page, destination.threadId))[0]?.quote ?? '';
   // From the character pressed, not from whatever is now under that point.

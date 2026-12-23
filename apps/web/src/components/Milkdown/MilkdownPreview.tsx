@@ -71,6 +71,8 @@ export interface MilkdownPreviewProps {
   singleFile?: boolean;
   renderMermaid?: boolean;
   mermaidMode?: MermaidPresentationMode;
+  /** Omit editing plugins on display-only surfaces such as canvas Notes. */
+  previewMode?: boolean;
   onLoadError?: (error: Error) => void;
   /**
    * Show Crepe's block drag handle and call `onBlockDragStart` when the
@@ -141,6 +143,7 @@ export function MilkdownPreview(
     singleFile = false,
     renderMermaid = true,
     mermaidMode = 'interactive',
+    previewMode = false,
     onLoadError,
     enableBlockDrag = false,
     onBlockDragStart,
@@ -242,7 +245,7 @@ export function MilkdownPreview(
         // Disable Crepe's edit-time chrome (Toolbar / LinkTooltip /
         // Table reorder handles) when the surface is drag-only. See
         // `MilkdownFactoryOptions.previewMode`.
-        previewMode: enableBlockDrag || singleFile,
+        previewMode: enableBlockDrag || singleFile || previewMode,
         toolbarMode: 'none',
         linkActivation,
         onLinkClick: hasLinkCallback
@@ -312,6 +315,7 @@ export function MilkdownPreview(
     hasLinkCallback,
     singleFile,
     mermaidMode,
+    previewMode,
   ]);
 
   useEffect(() => {

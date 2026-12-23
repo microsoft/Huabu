@@ -378,7 +378,7 @@ test.describe('note auto height', () => {
         el.clientHeight,
         (el as HTMLElement).style.transform,
       ]);
-    const paragraph = note.locator('[data-note-reader] p').first();
+    const paragraph = note.locator('.ProseMirror p').first();
     await expect(paragraph).toHaveCSS('font-size', '18px');
     const original = await dimensions();
     for (const percent of [40, 100]) {

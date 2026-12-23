@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { toast } from '@/components/Common/Toast';
-import { releaseNotePassage } from '@/components/Nodes/note/notePassage';
 import {
   beginCanvasGesture,
   endCanvasGesture,
@@ -150,7 +149,7 @@ export function useCanvasAnnotate({
   const generation = useRef(0);
   const suppressClick = useAreaSelectionClickGuard(wrapperRef, scopeKey);
 
-  const finishGesture = useCallback(
+  const finish = useCallback(
     (commit: boolean) => {
       const session = sessionRef.current;
       if (!session) return;
@@ -233,20 +232,6 @@ export function useCanvasAnnotate({
       );
     },
     [setCapture, t, wrapperRef],
-  );
-  const finish = useCallback(
-    (commit: boolean) => {
-      const session = sessionRef.current;
-      try {
-        finishGesture(commit);
-      } finally {
-        if (session?.nodeId && session.passageStart !== null) {
-          const node = nodeElementOf(session.nodeId);
-          if (node) releaseNotePassage(node);
-        }
-      }
-    },
-    [finishGesture],
   );
   const cancel = useCallback(() => {
     // Also abandons a rectangle whose page has not answered yet.

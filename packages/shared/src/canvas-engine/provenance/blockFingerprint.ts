@@ -31,7 +31,7 @@
  * so parsing semantics match.
  */
 
-import { fromMarkdown, type Options } from 'mdast-util-from-markdown';
+import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { mathFromMarkdown } from 'mdast-util-math';
 import { gfm } from 'micromark-extension-gfm';
@@ -187,19 +187,11 @@ function normalizeMdast(
 /* Public API                                                          */
 /* ------------------------------------------------------------------ */
 
-/** Share the Note grammar with the canvas reader, without fingerprint normalization. */
-export function parseNoteMarkdown(
-  markdown: string,
-  extensions: NonNullable<Options['extensions']> = [],
-) {
-  return fromMarkdown(markdown, {
-    extensions: [gfm(), math(), ...extensions],
-    mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
-  });
-}
-
 function parseTopLevel(markdown: string): MdastNode[] {
-  const tree = parseNoteMarkdown(markdown) as unknown as MdastNode;
+  const tree = fromMarkdown(markdown, {
+    extensions: [gfm(), math()],
+    mdastExtensions: [gfmFromMarkdown(), mathFromMarkdown()],
+  }) as unknown as MdastNode;
   return tree.children ?? [];
 }
 

@@ -43,7 +43,7 @@ test('mixed-case Mermaid fences redraw in place when the theme changes', async (
   page,
 }) => {
   const card = await mountNote(page, '```Mermaid\nflowchart LR\n A --> B\n```');
-  const image = card.locator('[data-note-reader] img');
+  const image = card.locator('.ProseMirror img');
   await expect(image).toBeVisible();
   const original = await image.getAttribute('src');
   await page.evaluate(() => document.documentElement.classList.toggle('dark'));
@@ -56,7 +56,7 @@ test('mixed-case Mermaid fences redraw in place when the theme changes', async (
   expect(await image.getAttribute('src')).not.toBe(original);
 });
 
-test('long illustrated Notes window original blocks and keep selection and geometry', async ({
+test('read-only Milkdown keeps the document, selection and geometry across scroll and zoom', async ({
   page,
 }) => {
   const images: string[] = [];
@@ -83,7 +83,7 @@ test('long illustrated Notes window original blocks and keep selection and geome
   ].join('\n\n');
   const card = await mountNote(page, content);
   const viewport = card.locator('[data-note-content-viewport]');
-  const reader = viewport.locator('[data-note-reader]');
+  const reader = viewport.locator('.ProseMirror');
   const geometry = () =>
     card.evaluate((el) => [
       el.clientWidth,
@@ -93,23 +93,24 @@ test('long illustrated Notes window original blocks and keep selection and geome
   await expect(reader.locator('blockquote')).toHaveText('Quoted words');
   await expect(reader.locator('ul ul li')).toHaveText('inner');
   await expect(reader.locator('tbody td').first()).toHaveText('Apple');
-  expect(await reader.locator('pre').textContent()).toBe(
-    '  let x = 1;\n\n  x++;',
+  await expect(reader.locator('.cm-line')).toHaveText([
+    '  let x = 1;',
+    '',
+    '  x++;',
+  ]);
+  await expect(reader.locator('img[src]').first()).toHaveAttribute(
+    'alt',
+    'First',
   );
-  await expect(reader.locator('img')).toHaveAttribute('alt', 'First');
-  await expect(viewport.locator('.note-tail-loading')).toHaveCount(0);
-  await expect.poll(() => images).toEqual(['near.svg']);
+  await expect(viewport.locator('.note-preview-loading')).toBeHidden();
+  await expect.poll(() => images.includes('near.svg')).toBe(true);
   const initial = await geometry();
-  const counts = () =>
-    reader.evaluate((el) => [
-      el.childElementCount,
-      el.querySelectorAll('*').length,
-    ]);
-  const before = await counts();
-  expect(before[0]).toBeLessThan(35);
-  expect(before[1]).toBeLessThan(100);
+  const original = await reader.elementHandle();
+  await expect(reader).toHaveAttribute('contenteditable', 'false');
   await expect(
-    card.locator('[contenteditable=true],.milkdown,.semantic-lod-placeholder'),
+    card.locator(
+      '.ProseMirror[contenteditable=true],.semantic-lod-placeholder',
+    ),
   ).toHaveCount(0);
   await card.click({ position: { x: 30, y: 20 } });
   await expect(viewport).toHaveAttribute('data-note-scroll-enabled', 'true');
@@ -136,11 +137,14 @@ test('long illustrated Notes window original blocks and keep selection and geome
   await expect
     .poll(() => viewport.evaluate((el) => el.scrollTop))
     .toBeGreaterThan(17000);
-  await expect(reader.locator('h1')).toHaveCount(0);
+  await expect(reader.locator('h1')).not.toBeInViewport();
   expect(await page.evaluate(() => document.getSelection()?.toString())).toBe(
     'this',
   );
-  expect(images).toEqual(['near.svg']);
+  for (const key of ['Backspace', 'Delete']) {
+    await page.keyboard.press(key);
+    await expect(card).toBeAttached();
+  }
   await viewport.evaluate((el) => {
     el.scrollTop = 0;
   });
@@ -157,8 +161,6 @@ test('long illustrated Notes window original blocks and keep selection and geome
   });
   await expect(reader.getByText('End of document')).toBeVisible();
   await expect.poll(() => images.includes('far.svg')).toBe(true);
-  const bottom = await counts();
-  expect(bottom[0]).toBeLessThan(35);
   await viewport.evaluate((el) => {
     el.scrollTop = 0;
   });
@@ -184,11 +186,12 @@ test('long illustrated Notes window original blocks and keep selection and geome
     .locator('.react-flow__pane')
     .click({ position: { x: 200, y: 200 } });
   await expect(viewport).toHaveAttribute('data-note-scroll-enabled', 'false');
-  await expect.poll(async () => (await counts())[0]).toBeLessThan(before[0]);
+  expect(await original?.evaluate((el) => el.isConnected)).toBe(true);
   await expect(reader.locator('h1')).toHaveText('Original');
   expect(await geometry()).toEqual(initial);
-  console.log({ before, bottom, sizes, initial });
-  await reader.locator('h1').dblclick();
+  const title = await reader.locator('h1').boundingBox();
+  if (!title) throw new Error('Missing title');
+  await page.mouse.dblclick(title.x + 8, title.y + title.height / 2);
   const editor = page.locator(
     '.milkdown-note-preview .ProseMirror[contenteditable=true]',
   );

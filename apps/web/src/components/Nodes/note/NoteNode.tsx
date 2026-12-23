@@ -1,7 +1,12 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT license.
 
-import { type Node, type NodeProps, useStore } from '@xyflow/react';
+import {
+  type Node,
+  type NodeProps,
+  useStore,
+  useStoreApi,
+} from '@xyflow/react';
 import clsx from 'clsx';
 import { Download, Maximize2 } from 'lucide-react';
 import {
@@ -9,16 +14,24 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
+  lazy,
+  Suspense,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+
+import { nodeRevisionOf } from '@huabu/shared/canvas-engine';
 
 import { DropdownMenuItem } from '@/components/Common/DropdownMenu';
 import { FloatingToolbar } from '@/components/Common/FloatingToolbar';
-import { Loading } from '@/components/Common/Loading';
+import {
+  MilkdownPreview,
+  type MilkdownPreviewSelection,
+} from '@/components/Milkdown/MilkdownPreview';
 import { NoteAnnotationMarks } from '@/components/Panels/Canvas/annotate/AnnotationMarks';
+import { canvasReadability } from '@/config/canvasReadability';
 import { useIsNotMouse } from '@/hooks/useInputMode';
 import { useNodePresentation } from '@/hooks/useNodePresentation';
 import { useEditLockHolder } from '@/store/canvasPresence/editLock';
@@ -26,6 +39,7 @@ import useCanvasStore, { selectCanWriteCanvas } from '@/store/canvasStore';
 import { useGesturePreviewStore } from '@/store/gesturePreviewStore';
 import { useNoteImageSizes } from '@/store/noteImageSizesStore';
 import { openPreviewNode } from '@/store/previewWorkspace/actions';
+import { useToolStore } from '@/store/toolStore';
 import {
   canMoveHuabuPayload,
   canReadHuabuPayload,
@@ -41,13 +55,13 @@ import { MissingFileBanner } from '../MissingFileBanner';
 import { NodeWrapper } from '../NodeWrapper';
 import { useTrackNoteFixedHeight } from './heightMemory';
 import { NoteContentViewport } from './NoteContentViewport';
-import { createNoteSource, NoteReader } from './NoteReader';
 import {
   canScrollNote,
   containNoteWheel,
   noteScrollIndicator,
 } from './noteScroll';
 import { NoteTruncationOverlay } from './NoteTruncationOverlay';
+import { NODE_TYPOGRAPHY } from '../design/nodeTypography';
 import { useFrameSuppressed } from '../frame/FrameZoomContext';
 import { useDeferredHydration } from '../shared/nodeHydrationScheduler';
 import { selectSelectedCount } from '../shared/selectedCount';
@@ -55,6 +69,34 @@ import { selectSelectedCount } from '../shared/selectedCount';
 import type { CanvasNoteNodeData } from '../types';
 
 export type NoteNodeType = Node<CanvasNoteNodeData, 'note'>;
+
+const Comment = lazy(async () => ({
+  default: (await import('@/components/Messages/SelectionCommentAction'))
+    .SelectionCommentAction,
+}));
+
+function readableSize(native: number, floor: number) {
+  return `max(${native}px, calc(${floor} * var(--note-screen-px)))`;
+}
+
+const typography = {
+  '--node-title-size': readableSize(
+    NODE_TYPOGRAPHY.title.size,
+    canvasReadability.title,
+  ),
+  '--node-h2-size': readableSize(
+    NODE_TYPOGRAPHY.h2.size,
+    canvasReadability.heading,
+  ),
+  '--node-h3-size': `max(${NODE_TYPOGRAPHY.h3.size}px, var(--node-body-size))`,
+  '--node-h4-size': 'var(--node-body-size)',
+  '--node-h5-size': 'var(--node-body-size)',
+  '--node-h6-size': 'var(--node-body-size)',
+  '--node-body-size': readableSize(
+    NODE_TYPOGRAPHY.noteBody.size,
+    canvasReadability.body,
+  ),
+};
 
 function ZoomedTruncationOverlay() {
   const scale = useStore((s) => Math.min(3, Math.max(1, 1 / s.transform[2])));
@@ -98,16 +140,25 @@ export const NoteNode = memo(
     const canvasId = useCanvasStore((s) => s.canvasId);
     const noteImageSizes = useNoteImageSizes(canvasId ?? undefined);
     const presentation = useNodePresentation(id, 'note', 'none');
-    const visible = !useFrameSuppressed(id) && presentation.isVisible;
+    const suppressed = useFrameSuppressed(id);
+    const visible = !suppressed && presentation.isVisible;
     const selectedCount = useCanvasStore((s) => selectSelectedCount(s.nodes));
+    const [selection, setSelection] = useState<MilkdownPreviewSelection | null>(
+      null,
+    );
+    const [commenting, setCommenting] = useState(false);
+    const [scrollTop, setScrollTop] = useState(0);
+    const reading =
+      selected && selectedCount === 1 && (scrollTop > 0 || !!selection);
+    const exposed =
+      !suppressed && !data.contentMissing && (visible || commenting || reading);
     const scrollingEnabled = canScrollNote({
       selected: selected === true,
       selectedCount,
-      bodyVisible: visible,
+      bodyVisible: exposed,
       missing: data.contentMissing === true,
     });
     const scrollViewportRef = useRef<HTMLDivElement>(null);
-    const [scrollTop, setScrollTop] = useState(0);
     const isNotMouse = useIsNotMouse();
     const readingRequested = useGesturePreviewStore(
       (s) => s.noteReadingNodeId === id,
@@ -156,7 +207,27 @@ export const NoteNode = memo(
 
     const [hostHeight, setHostHeight] = useState(0);
     const [contentHeight, setContentHeight] = useState(0);
-    const hydrated = useDeferredHydration(!visible) && visible;
+    const hydrated = useDeferredHydration(!exposed, true) && exposed;
+    const selectTool = useToolStore((s) => s.mouseToolPreference === 'select');
+    const selectable = scrollingEnabled && !isNotMouse && selectTool;
+    useEffect(() => {
+      if (!hydrated || (!selectable && !commenting)) setSelection(null);
+      if (!hydrated) setCommenting(false);
+    }, [hydrated, selectable, commenting]);
+    const flow = useStoreApi();
+    useLayoutEffect(() => {
+      const host = previewHostRef.current;
+      if (!host || !hydrated) return;
+      for (const [name, value] of Object.entries(typography))
+        host.style.setProperty(name, value);
+      const update = (zoom: number) =>
+        host.style.setProperty('--note-screen-px', `${1 / zoom}px`);
+      update(flow.getState().transform[2]);
+      return flow.subscribe((state, previous) => {
+        if (state.transform[2] !== previous.transform[2])
+          update(state.transform[2]);
+      });
+    }, [flow, hydrated]);
     // Responsive measurements are scroll metrics, never intrinsic height hints.
     useEffect(() => {
       const host = previewHostRef.current;
@@ -198,7 +269,6 @@ export const NoteNode = memo(
     );
 
     const markdown = typeof data.content === 'string' ? data.content : '';
-    const source = useMemo(() => createNoteSource(markdown), [markdown]);
     const isTruncated =
       contentHeight > 0 && hostHeight > 0 && contentHeight - hostHeight > 1;
     const scrollIndicator = touchReading
@@ -412,30 +482,69 @@ export const NoteNode = memo(
                   setScrollTop(event.currentTarget.scrollTop)
                 }
               >
-                {hydrated ? (
-                  <NoteReader
-                    id={id}
-                    scrolling={scrollingEnabled}
-                    viewport={scrollViewportRef}
-                    scrollTop={scrollTop}
-                    selectable={scrollingEnabled && !isNotMouse}
-                    noteImageSizes={noteImageSizes}
+                {hydrated && (
+                  <MilkdownPreview
+                    previewMode
+                    markdown={markdown}
+                    mermaidMode="render-only"
+                    linkActivation="modifier"
+                    noteImageSizes={noteImageSizes ?? null}
                     onLinkClick={handleCardLinkClick}
-                    source={source}
+                    onTextSelection={
+                      selectable && !commenting ? setSelection : undefined
+                    }
                     canvasId={canvasId ?? undefined}
+                    className={clsx(
+                      'w-full',
+                      selectable
+                        ? 'nodrag select-text'
+                        : 'pointer-events-none select-none',
+                    )}
                   />
-                ) : (
-                  <div
-                    className="flex h-full w-full items-end justify-center"
-                    aria-hidden
-                  >
-                    <Loading
-                      variant="skeleton"
-                      layout="bare"
-                      className="w-full max-w-xs"
-                    />
-                  </div>
                 )}
+                {visible && (
+                  <div aria-hidden className="note-preview-loading" />
+                )}
+                {hydrated &&
+                  (selectable || commenting) &&
+                  selection?.selectionRect &&
+                  canvasId &&
+                  createPortal(
+                    <div
+                      className="nodrag bg-surface shadow-bottom fixed z-50 rounded-md"
+                      style={{
+                        left: selection.selectionRect.left,
+                        top: Math.max(0, selection.selectionRect.top - 36),
+                      }}
+                    >
+                      <Suspense fallback={null}>
+                        <Comment
+                          canvasId={canvasId}
+                          boundary={scrollViewportRef.current}
+                          selectionRect={selection.selectionRect}
+                          capture={() => ({
+                            quote: selection.text,
+                            contextBefore: selection.contextBefore,
+                            contextAfter: selection.contextAfter,
+                            source: {
+                              kind: 'note',
+                              canvasId,
+                              nodeId: id,
+                              snapshotRevision: nodeRevisionOf({
+                                content: markdown,
+                              }),
+                            },
+                          })}
+                          onEditingChange={setCommenting}
+                          onDismiss={() => {
+                            document.getSelection()?.removeAllRanges();
+                            setSelection(null);
+                          }}
+                        />
+                      </Suspense>
+                    </div>,
+                    document.body,
+                  )}
                 {hydrated ? (
                   <NoteAnnotationMarks
                     canvasId={canvasId}
