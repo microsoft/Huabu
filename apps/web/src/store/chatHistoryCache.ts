@@ -8,7 +8,11 @@ export interface ChatHistoryPage {
   before?: string;
   limit: number;
   messageIds: string[];
-  requestIds?: readonly [requestId: string, messageId: string][];
+  requestIds?: readonly [
+    requestId: string,
+    messageId: string,
+    turnId?: string,
+  ][];
   loaded: boolean;
 }
 

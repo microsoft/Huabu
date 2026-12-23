@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MessageList } from './MessageList';
 
+import type { ChatHistoryPage } from '@/store/chatHistoryCache';
 import type { ChatMessage } from '@/store/chatTypes';
 import type { ScrollSeekConfiguration } from 'react-virtuoso';
 
@@ -761,7 +762,7 @@ describe('manual virtual chat', () => {
   it('opens on a turn, marks its first message for a moment, and reads back for one not loaded yet', () => {
     const turns: ChatMessage[] = [
       {
-        id: 'turn-1:0',
+        id: 'local-first',
         role: 'user',
         content: 'First',
         historyTurnId: 'turn-1',
@@ -793,7 +794,7 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).toHaveBeenLastCalledWith(
       expect.objectContaining({ index: 0, align: 'start' }),
     );
-    expect(marked()).toEqual(['turn-1:0']);
+    expect(marked()).toEqual(['local-first']);
     act(() => vi.advanceTimersByTime(3000));
     expect(marked()).toEqual([]);
 
@@ -824,7 +825,96 @@ describe('manual virtual chat', () => {
     expect(virtual.jump).toHaveBeenLastCalledWith(
       expect.objectContaining({ align: 'start' }),
     );
-    expect(marked()).toEqual(['turn-1:0']);
+    expect(marked()).toEqual(['local-first']);
+  });
+
+  it.each(['local-id', 'previous:0', 'saved:0'])(
+    'opens and briefly marks the first user of a hydrated turn (%s)',
+    (id) => {
+      const messages: ChatMessage[] = [
+        {
+          id: 'other:0',
+          role: 'assistant',
+          historyTurnId: 'other',
+          segments: [],
+        },
+        { id, role: 'user', historyTurnId: 'saved', content: 'Question' },
+        {
+          id: 'saved:1',
+          role: 'assistant',
+          historyTurnId: 'saved',
+          segments: [],
+        },
+        {
+          id: 'saved:2',
+          role: 'user',
+          historyTurnId: 'saved',
+          content: 'Follow-up',
+        },
+      ];
+      render({ messages, openTurn: 'saved', openPositionRequestNonce: 1 });
+      expect(virtual.jump).toHaveBeenLastCalledWith(
+        expect.objectContaining({ index: 1, align: 'start' }),
+      );
+      const marked = () => container.querySelector('[data-chat-opened-turn]');
+      expect(marked()?.getAttribute('data-chat-message-id')).toBe(id);
+      act(() => vi.advanceTimersByTime(3000));
+      expect(marked()).toBeNull();
+    },
+  );
+
+  it('targets the stable user placeholder and marks it only after refill', () => {
+    const page: ChatHistoryPage = {
+      limit: 3,
+      loaded: false,
+      messageIds: ['stable', 'saved:1'],
+      requestIds: [['request', 'stable', 'saved']],
+    };
+    const request = { openTurn: 'saved', openPositionRequestNonce: 1 };
+    render({ ...request, messages: [], historyPages: [page] });
+    expect(virtual.jump).toHaveBeenLastCalledWith(
+      expect.objectContaining({ index: 0, align: 'start' }),
+    );
+    act(() => vi.advanceTimersByTime(3000));
+    render({
+      ...request,
+      historyPages: [{ ...page, loaded: true }],
+      messages: [
+        {
+          id: 'stable',
+          role: 'user',
+          historyTurnId: 'saved',
+          content: 'Question',
+        },
+        {
+          id: 'saved:1',
+          role: 'assistant',
+          historyTurnId: 'saved',
+          segments: [],
+        },
+      ],
+    });
+    expect(
+      container
+        .querySelector('[data-chat-opened-turn]')
+        ?.getAttribute('data-chat-message-id'),
+    ).toBe('stable');
+  });
+
+  it('prefers turn metadata over a reused ID and still opens legacy user rows', () => {
+    render({
+      messages: [
+        { id: 'old:0', role: 'user', historyTurnId: 'retry', content: 'Retry' },
+        { id: 'old:1', role: 'user', content: 'Original' },
+      ],
+      openTurn: 'old',
+      openPositionRequestNonce: 1,
+    });
+    expect(
+      container
+        .querySelector('[data-chat-opened-turn]')
+        ?.getAttribute('data-chat-message-id'),
+    ).toBe('old:1');
   });
 
   it('stops reading back for a turn once the reader takes the view', () => {

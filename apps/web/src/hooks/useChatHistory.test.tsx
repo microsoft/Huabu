@@ -485,6 +485,7 @@ describe('bounded history refill and completion', () => {
     });
     const evicted = thread().historyPages?.find((p) => p.before === 'page-5');
     if (!evicted || evicted.loaded) throw new Error('Expected eviction');
+    expect(evicted.requestIds).toContainEqual(['sent', 'stable', 'turn-5']);
     expect(thread().records.has('stable')).toBe(false);
     apiMocks.fetchHistoryPage.mockResolvedValueOnce(page(5));
     await act(async () => latestHistory.loadHistoryPage(evicted));

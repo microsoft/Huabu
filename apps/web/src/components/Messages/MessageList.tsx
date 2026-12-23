@@ -79,7 +79,7 @@ interface MessageListProps {
   openPosition?: MessageListPreferredPosition;
   /**
    * A turn to open on instead of `openPosition`, by its history id: the
-   * list goes to the turn's first message and tints its bubble for a moment.
+   * list goes to the turn's first user message and briefly tints its bubble.
    * A turn older than what is loaded is read first; one that cannot be
    * found leaves the list at `openPosition`.
    */
@@ -93,15 +93,9 @@ const EMPTY_PAGES: ChatHistoryPage[] = [];
 const TURN_MARK_MS = 2400;
 const WAITING_FOR_AI_DELAY_MS = 300;
 
-/** Whether a message belongs to a turn: its id is `<turn id>:<index>`. */
-function isOfTurn(messageId: string, turn: string): boolean {
-  return messageId.startsWith(`${turn}:`);
-}
-
 /**
  * The id of the first message that is not in the history yet: the opening
- * of a turn still running on the device that started it, whose messages
- * keep their local ids until the history names them.
+ * of a turn still running on the device that started it.
  */
 function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   let start: string | undefined;
@@ -115,9 +109,29 @@ function firstUnsettled(messages: readonly ChatMessage[]): string | undefined {
   return start;
 }
 
-/** The id of a turn's first message among `ids`, if any of it is there. */
-function firstOfTurn(ids: readonly string[], turn: string): string | undefined {
-  return ids.find((id) => isOfTurn(id, turn));
+/** Stable local user IDs need not carry the history turn's prefix. */
+function firstOfTurn(
+  ids: readonly string[],
+  byId: ReadonlyMap<string, ChatMessage>,
+  pages: readonly ChatHistoryPage[],
+  turn: string,
+): string | undefined {
+  const evictedUsers = new Map<string, string>();
+  for (const page of pages) {
+    if (page.loaded) continue;
+    for (const [, id, turnId] of page.requestIds ?? [])
+      if (turnId) evictedUsers.set(id, turnId);
+  }
+  let fallback: string | undefined;
+  for (const id of ids) {
+    const message = byId.get(id);
+    const turnId = message?.historyTurnId ?? evictedUsers.get(id);
+    if (turnId !== undefined ? turnId !== turn : !id.startsWith(`${turn}:`))
+      continue;
+    if (!message || message.role === 'user') return id;
+    fallback ??= id;
+  }
+  return fallback;
 }
 const FIRST_INDEX = 1_000_000;
 const CONTENT_INSET =
@@ -628,7 +642,9 @@ function VirtualMessageList({
     }
     if (explicit) {
       handledRequest.current = openPositionRequestNonce;
-      const turnStart = openTurn ? firstOfTurn(ids, openTurn) : undefined;
+      const turnStart = openTurn
+        ? firstOfTurn(ids, byId, historyPages, openTurn)
+        : undefined;
       // A turn still running on the device that started it is not in the
       // history yet, so its messages do not carry its id. Only when no
       // older history is left unread is a turn that is not among the loaded
@@ -1108,7 +1124,7 @@ function VirtualMessageList({
   // the opening put it.
   useEffect(() => {
     if (!soughtTurn || !isActive || isLoadingOlderHistory) return;
-    const turnStart = firstOfTurn(ids, soughtTurn);
+    const turnStart = firstOfTurn(ids, byId, historyPages, soughtTurn);
     if (turnStart) {
       jump(turnStart);
       setMarkedMessage(turnStart);
@@ -1132,6 +1148,8 @@ function VirtualMessageList({
     isActive,
     isLoadingOlderHistory,
     ids,
+    byId,
+    historyPages,
     messages,
     hasOlderHistory,
     olderHistoryError,

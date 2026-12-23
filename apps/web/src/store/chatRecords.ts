@@ -194,7 +194,7 @@ export function reconcileRecords(
       ...page,
       requestIds: page.requestIds
         ?.filter(([request]) => request !== retry?.from)
-        .map(([request, id]) => [request, aliases.get(id) ?? id]),
+        .map(([request, id, turn]) => [request, aliases.get(id) ?? id, turn]),
       messageIds: [
         ...new Set(
           page.messageIds

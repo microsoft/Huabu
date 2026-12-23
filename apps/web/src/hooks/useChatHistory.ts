@@ -203,9 +203,10 @@ function historyTurnsToMessages(
 ): ChatMessage[] {
   const thread = useChatStore.getState().threadsById[threadId];
   const { requests, retired } = requestIndex(thread);
-  const directory = new Map(
-    thread?.historyPages?.flatMap((page) => page.requestIds ?? []),
-  );
+  const directory = new Map<string, string>();
+  for (const page of thread?.historyPages ?? [])
+    for (const [request, id] of page.requestIds ?? [])
+      directory.set(request, id);
   return turns
     .flatMap((turn) =>
       historyItemsToMessages(
@@ -243,10 +244,10 @@ function historyPage(
   limit: number,
   before?: string,
 ): ChatHistoryPage {
-  const requestIds: [string, string][] = [];
+  const requestIds: [string, string, string?][] = [];
   for (const message of messages) {
     if (message.role === 'user' && message.requestId)
-      requestIds.push([message.requestId, message.id]);
+      requestIds.push([message.requestId, message.id, message.historyTurnId]);
   }
   return {
     before,
