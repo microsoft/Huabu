@@ -123,7 +123,7 @@ Retry of a failed Chat Inbox row removes it before submitting one replacement. H
 
 Durable admission receipts force a full Inbox snapshot without clearing the current revision baseline. If polling observed acceptance or completion before the receipt arrived, this reconciles the newly server-owned local row even when the server revision is unchanged; older concurrent responses remain rejected.
 
-If another request starts while DELETE is in flight, a successful receipt still retires the named queue row or its unconfirmed transcript projection within the same Space, thread and control epoch. Its revision fences older polls without marking the discarded queue and pause snapshot as loaded. Failed DELETE requests do not retire records.
+If another request starts or a local control such as Stop changes while DELETE is in flight, a successful receipt still retires the named queue row or its unconfirmed transcript projection within the same Space and thread. Its revision fences older polls without applying the stale queue or pause state or marking the snapshot as loaded. Stop blocks new removals until it settles. Failed DELETE requests do not retire records.
 
 Chat shows a direct submission immediately. At 300 ms from the start of send preparation, “Waiting for AI…” appears in the response row only if neither acceptance nor reply content has arrived. Agent acceptance replaces it with Thinking in the same row until the reply starts; receipt alone does not start Thinking. On reconnect, the stream replays the active invocation's recorded `accepted` event with request ID before the Agenetes tail. Only matching Space, thread and request identity clear a retained wait; neither generic metadata nor Inbox absence proves acceptance.
 

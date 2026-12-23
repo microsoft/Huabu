@@ -111,15 +111,14 @@ async function syncServerInbox(
   let applied: InboxSnapshot | undefined;
   useChatStore.setState((state) => {
     const thread = state.threadsById[session.threadId];
-    if (
-      !thread ||
-      thread.serverInboxCanvasId !== session.ownerCanvasId ||
-      thread.queueControlToken !== control ||
-      thread.isStopping
-    )
+    if (!thread || thread.serverInboxCanvasId !== session.ownerCanvasId)
       return state;
-    const acceptanceChanged = latestAcceptanceSeq(key) !== acceptance;
-    if (acceptanceChanged && !removeId) return state;
+    // Stop and acceptance invalidate the snapshot, not a committed removal.
+    const snapshotInvalidated =
+      thread.queueControlToken !== control ||
+      thread.isStopping ||
+      latestAcceptanceSeq(key) !== acceptance;
+    if (snapshotInvalidated && !removeId) return state;
     if (snapshot === null) {
       if (
         revision !== thread.serverInboxPollRevision ||
@@ -148,7 +147,7 @@ async function syncServerInbox(
       : thread.messages;
     const removalRevision = thread.serverInboxRemovalRevision ?? 0;
     if (
-      acceptanceChanged ||
+      snapshotInvalidated ||
       snapshot.revision <
         Math.max(thread.serverInboxPollRevision ?? 0, removalRevision)
     ) {

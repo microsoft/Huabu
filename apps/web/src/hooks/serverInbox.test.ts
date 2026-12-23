@@ -351,6 +351,77 @@ describe('server-owned Inbox UI', () => {
     },
   );
 
+  it.each(['during-stop', 'after-poll', 'failed'])(
+    'settles only the named removal across a later Stop: %s',
+    async (order) => {
+      const { threadId, ownerCanvasId } = session;
+      const chat = useChatStore.getState();
+      const current = () => useChatStore.getState().threadsById[threadId];
+      chat.setThreadLoading(threadId, true);
+      const original = {
+        paused: false,
+        revision: 1,
+        messages: [remote('b'), remote('c')],
+      };
+      mocks.get.mockResolvedValueOnce(original);
+      await refreshServerInbox(session);
+      const receipt = Promise.withResolvers<InboxSnapshot>();
+      const stop = Promise.withResolvers<{ stopped: boolean }>();
+      mocks.remove.mockReturnValueOnce(receipt.promise);
+      mocks.stop.mockReturnValueOnce(stop.promise);
+      const removal = removeInboxTurn(session, 'b');
+      stopAgentTurn(session);
+      // Stop blocks new removals but does not cancel the earlier DELETE.
+      await removeInboxTurn(session, 'c');
+      expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(
+        ownerCanvasId,
+        threadId,
+        'b',
+      );
+      const deleted = { paused: false, revision: 2, messages: [remote('c')] };
+      if (order === 'during-stop') {
+        receipt.resolve(deleted);
+        await removal;
+        expect(current().isStopping).toBe(true);
+        expect(current().queuePaused).toBe(true);
+        expect(current().queuedTurns.map((turn) => turn.id)).toEqual(['c']);
+      } else if (order === 'failed') {
+        receipt.reject(new Error('Offline'));
+        await expect(removal).rejects.toThrow('Offline');
+        expect(current().queuedTurns.map((turn) => turn.id)).toEqual([
+          'b',
+          'c',
+        ]);
+      }
+      stop.resolve({ stopped: true });
+      await vi.waitFor(() => expect(current().isStopping).toBe(false));
+      const latest = {
+        paused: true,
+        revision: 3,
+        messages:
+          order === 'failed' ? original.messages : [remote('c'), remote('d')],
+      };
+      mocks.get.mockResolvedValueOnce(latest);
+      await refreshServerInbox(session);
+      if (order === 'after-poll') {
+        expect(current().messages).toContainEqual(
+          expect.objectContaining({ requestId: 'b', delivery: 'confirming' }),
+        );
+        receipt.resolve(deleted);
+        await removal;
+      }
+      chat.mergeLatestHistoryMessages(threadId, []);
+      expect(current().queuePaused).toBe(true);
+      expect(current().queuedTurns.map((turn) => turn.id)).toEqual(
+        latest.messages.map((item) => item.id),
+      );
+      expect(current().messages).toEqual([]);
+      expect(mocks.stop).toHaveBeenCalledOnce();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(mocks.stream).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects a late poll after DELETE and applies the complete removal snapshot', async () => {
     const { threadId } = session;
     useChatStore.getState().setHistoryLoaded(threadId, true);
